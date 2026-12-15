@@ -373,7 +373,7 @@ public struct CalendarRootView: View {
             )
             .foregroundStyle(theme.textSecondary.color)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(theme.bgPrimary.color)
+            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
         } else {
             #if os(iOS)
             // The agenda can be entirely hidden on the inner display.
@@ -383,7 +383,7 @@ public struct CalendarRootView: View {
                 }
             }
             #else
-            theme.bgPrimary.color.ignoresSafeArea()
+            BrevWindowSurfaceBackground(role: .content).ignoresSafeArea()
             #endif
         }
     }
@@ -581,7 +581,7 @@ public struct CalendarRootView: View {
         )
         .foregroundStyle(theme.textSecondary.color)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.bgPrimary.color)
+        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
     }
 
     /// The Edit action for the detail pane — present only while the

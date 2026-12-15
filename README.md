@@ -37,7 +37,7 @@ with:
 - A real Mac app (not iPad-on-Mac via Catalyst): three-column layout,
   menu bar, keyboard shortcuts, hover states, translucent sidebar.
 - An iOS app rebuilt with modern SwiftUI.
-- Thirty-nine built-in themes out of the box (Nord, Nordic, Gruvbox, Solarized,
+- 45 built-in themes (Nord, Nordic, Gruvbox, Solarized,
   Catppuccin, Tokyo Night, Rosé Pine, Brev's own Paper / Forest /
   Slate, Basalt Shore, Carbon Night, and a developer-tool theme pack), plus user themes via JSON.
 - Sender avatars with a cascading resolution chain: Contacts →
@@ -190,17 +190,20 @@ using the same shortcut model as iPhone with compact, keyboard-navigable rows.
 
 ### Theming & appearance
 
-- 39 built-in themes including Nord, Nordic, Gruvbox Light/Dark, Solarized
+- 45 built-in themes (11 light, 34 dark) including Nord, Nordic, Gruvbox Light/Dark, Solarized
   Light/Dark, Catppuccin Latte/Mocha, Tokyo Night, Rosé Pine, Brev
   Mono Light / Mono Grey / Mono Dark / Paper / Forest / Slate, plus the developer-tool and
   terminal-classic packs (One Dark Pro, Tomorrow Day/Night,
   Synthwave Dusk, Cobalt Night, Amber Terminal, Basalt Shore, Carbon Night and others).
 - Light/dark pairing modes: follow system, always light, always
   dark — with independent light and dark theme choices.
-- Brev Mono Light and the softer Brev Mono Grey are the default light/dark
-  pair. Open Settings → Appearance and select Light or Dark to change
-  that palette. Mono Grey and Mono Dark use blue for controls and links.
-  Saved theme selections and custom accents are preserved.
+- New installations follow the system with Paper in light mode and Graphite
+  in dark mode. Carbon, Obsidian, Ash and Plum offer four more dark options.
+  Carbon Night and Brev Paper remain separate choices.
+- In Settings → Appearance, open either theme to search the collection,
+  compare both panes and reset either slot. Apply saves both choices.
+  Choose the theme accent, the system accent, Stone, Sand, Clay, Iris,
+  Sage or a custom color. Switching to a preset preserves your custom color.
 - User themes via JSON files in `themes/`.
 - Desktop window transparency: Off, Sidebars only, or Full windows.
   Sidebars only affects Mail and Settings sidebars; Full windows also covers

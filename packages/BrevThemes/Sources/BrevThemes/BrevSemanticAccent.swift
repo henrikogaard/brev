@@ -34,10 +34,13 @@ public extension BrevTheme {
         return semanticAccent == accent ? self : withAccent(semanticAccent)
     }
 
-    /// The colour of text and glyphs you can act on. Monochrome themes have a
-    /// grey `accent` that reads as plain text, so they use their blue `info`
-    /// token instead; every other theme keeps its accent (#398, #405).
+    /// Only the original Mono themes use their blue info token for actions.
+    /// Neutral accents in other themes and custom overrides are intentional.
     var semanticAccent: BrevColor {
-        !hasExplicitAccent && accent.isAchromatic && !info.isAchromatic ? info : accent
+        guard !hasExplicitAccent else { return accent }
+        switch id {
+        case "brev-mono-light", "brev-mono-grey", "brev-mono-dark": return info
+        default: return accent
+        }
     }
 }

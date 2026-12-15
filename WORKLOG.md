@@ -11095,3 +11095,9 @@ buttons, and package-aware localization.
 
 - Fixed the reproducibility failure on 02f5b3e1. Both tracked Xcode projects now include the three shared new-mail tones declared by the app manifests.
 - Regenerated with Tuist 4.119.4 on macmini-devbox. The iOS and Mac project hashes match the CI-generated files (29633df and a972136). Checked project syntax, both resource phases and the diff. No runtime changes. The app builds and packaging checks remain with CI.
+
+## 2026-12-15 — Agent — Graphite and Paper workspaces
+
+- Added six palettes to the existing 39. Graphite and Paper are the new installation defaults. Kept saved themes, custom accent colors, transparency controls and separate appearance slots. Unified pane fills, selection and monograms across Mail and the organizers. Updated Calendar, the Contacts directory, Tasks and the Appearance browser.
+- On macmini-devbox with Xcode 27.2, 31 theme tests, 177 Mac Mail tests and 34 Mac Settings tests passed. The iOS 27.2 simulator runs passed 139 iPhone Mail and 44 Settings tests plus 77 navigation and layout checks on each of iPad and Duo. Inspected the rendered panes, agenda, directory, tasks and Settings. Used sample data. Pinned the inline reply attribution locale and time zone to match its references. Lint, format, privacy, iOS snapshot inventory and diff checks passed.
+- The wider Mac screenshot sweep also found unrelated renderer and locale differences, and the native inspector blocked narrow resizing on unchanged main (300622f6) and the feature build. Kept unrelated baselines intact and separated the resize investigation from this change. No physical device, live account or spoken VoiceOver testing. Review materials against a real desktop wallpaper before release.

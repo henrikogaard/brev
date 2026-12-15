@@ -284,27 +284,34 @@ struct PIMNativeChromePresentationTests {
         #expect(TaskRowPresentation.overdueText() == "Overdue")
     }
 
-    @Test("the row label joins title, notes, due date and overdue")
+    @Test("the row label speaks list, due date, overdue and read-only, keeping notes in detail")
     func rowLabel() {
         let now = Self.day
         let yesterday = now.addingTimeInterval(-86400)
         let label = TaskRowPresentation.rowLabel(
             for: Self.task(due: yesterday, notes: "2 litres"),
             now: now,
-            calendar: Self.calendar
+            calendar: Self.calendar,
+            listTitle: "Groceries",
+            readOnly: true
         )
-        #expect(label.hasPrefix("Buy milk, 2 litres, Due "))
-        #expect(label.hasSuffix(", Overdue"))
+        #expect(label.hasPrefix("Buy milk, Groceries, Due "))
+        #expect(!label.contains("2 litres"))
+        #expect(label.hasSuffix(", Overdue, Read-only"))
     }
 
-    @Test("a bare task row label is the title, and an untitled one the placeholder")
+    @Test("undated tasks speak their due status, including those with placeholder titles")
     func rowLabelBare() {
         let now = Self.day
-        #expect(TaskRowPresentation.rowLabel(for: Self.task(), now: now, calendar: Self.calendar) == "Buy milk")
+        #expect(TaskRowPresentation.rowLabel(for: Self.task(), now: now, calendar: Self.calendar) == "Buy milk, No date")
         #expect(
             TaskRowPresentation.rowLabel(for: Self.task(title: nil), now: now, calendar: Self.calendar)
-                == "Untitled task"
+                == "Untitled task, No date"
         )
+        #expect(TaskRowPresentation.dateColumn(for: Self.task(), now: now, calendar: Self.calendar) == "No date")
+        #expect(TaskRowPresentation.dateColumn(for: Self.task(due: now), now: now, calendar: Self.calendar) == "Today")
+        #expect(TaskRowPresentation
+            .dateColumn(for: Self.task(status: .completed), now: now, calendar: Self.calendar) == "Completed")
     }
 
     @Test("floating date-only tasks avoid false overdue in Oslo and previous-day display west of UTC")
