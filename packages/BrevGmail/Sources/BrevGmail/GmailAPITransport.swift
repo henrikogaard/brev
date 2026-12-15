@@ -142,29 +142,6 @@ public extension GmailAPITransporting {
         try await getMessage(messageID: messageID, format: format)
     }
 
-    func getThread(threadID: String, metadataHeaders: [String] = []) async throws -> GmailThread {
-        throw GmailAPIError.invalidRequest
-    }
-
-    func createDraft(rawMIME: String, threadID: String? = nil) async throws -> GmailDraft {
-        throw GmailAPIError.invalidRequest
-    }
-
-    func updateDraft(id: String, rawMIME: String, threadID: String? = nil) async throws -> GmailDraft {
-        throw GmailAPIError.invalidRequest
-    }
-
-    func listDrafts(maxResults: Int, pageToken: String?) async throws -> GmailDraftPage {
-        throw GmailAPIError.invalidRequest
-    }
-
-    func deleteDraft(id: String) async throws { throw GmailAPIError.invalidRequest }
-    func sendDraft(id: String) async throws -> GmailMessage { throw GmailAPIError.invalidRequest }
-
-    func sendMessage(rawMIME: String, threadID: String? = nil) async throws -> GmailMessage {
-        throw GmailAPIError.invalidRequest
-    }
-
     func getMessages(
         messageIDs: [String],
         format: GmailMessageFormat,
@@ -175,8 +152,6 @@ public extension GmailAPITransporting {
             try await getMessage(messageID: id, format: format, metadataHeaders: metadataHeaders)
         }
     }
-
-    func listSendAs() async throws -> [GmailSendAs] { throw GmailAPIError.invalidRequest }
 }
 
 /// The HTTP verb and path/query used by a Gmail API request.
