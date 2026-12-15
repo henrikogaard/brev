@@ -638,7 +638,7 @@ struct UnifiedInboxListView: View {
                             #endif
                                 .refreshable { await pullToRefresh() }
                                 .brevIOSSoftScrollEdge()
-                                .brevBottomBarScrollInset()
+                                .brevBottomBarScrollInset(selecting: isInSelectionMode)
                                 // A selection step re-renders the two rows whose flags
                                 // change, not this list (#269).
                                 .modifier(ListRowSelectionTracking(

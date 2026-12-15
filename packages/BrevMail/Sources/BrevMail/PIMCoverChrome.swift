@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevDesign
 import BrevThemes
 import SwiftUI
 
@@ -32,6 +33,39 @@ struct PIMDoneButton: View {
     }
 }
 
+extension ToolbarItemPlacement {
+    /// Keep filtering opposite Sync, in the same position as the calendar layout menu.
+    static var pimFilter: ToolbarItemPlacement {
+        #if os(iOS)
+        .topBarLeading
+        #else
+        .secondaryAction
+        #endif
+    }
+}
+
+/// Give Sync the same toolbar slot and footprint in every organizer.
+struct PIMSyncButton: View {
+    let label: String
+    let canSync: Bool
+    let syncing: Bool
+    let action: () async -> Void
+
+    var body: some View {
+        Button {
+            Task { await action() }
+        } label: {
+            if syncing {
+                ProgressView().controlSize(.small)
+            } else {
+                Label(String(localized: "Sync Now", bundle: .module), systemImage: "arrow.triangle.2.circlepath")
+            }
+        }
+        .disabled(!canSync)
+        .accessibilityLabel(label)
+    }
+}
+
 /// Grids need seven readable days. Lists share more of the window with
 /// the selected record. Keep native split-view resizing within both ranges.
 enum PIMColumnLayout {
@@ -48,12 +82,10 @@ enum PIMColumnLayout {
                 maximum: max(300, width - 320)
             )
         case .agenda, .contacts, .tasks:
-            let proportion: CGFloat = self == .contacts ? 0.34 : 0.43
-            let minimum: CGFloat = self == .contacts ? 240 : 300
             return MailPaneColumnWidth(
-                minimum: max(minimum, width * (proportion - 0.05)),
-                ideal: max(minimum, width * proportion),
-                maximum: max(minimum, min(width - 360, width * 0.55))
+                minimum: max(300, width * 0.33),
+                ideal: max(300, width * 0.38),
+                maximum: max(300, min(width - 360, width * 0.55))
             )
         }
     }
@@ -68,6 +100,8 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
     @Binding var preferredCompactColumn: NavigationSplitViewColumn
     let layout: PIMColumnLayout
     let hasSources: Bool
+    @Binding var searchText: String
+    let searchPrompt: String
     let onDismiss: (() -> Void)?
     @ViewBuilder let list: () -> ListColumn
     @ViewBuilder let detail: () -> Detail
@@ -75,22 +109,45 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
+    @Environment(\.organizerHinge) private var hinge
+
     var body: some View {
-        if hasSources {
-            NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $preferredCompactColumn) {
-                list().toolbar {
-                    if horizontalSizeClass == .compact { done }
-                }
-            } detail: {
-                detail().toolbar { done }
-            }
-        } else {
+        if !hasSources {
             NavigationStack {
                 list()
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { done }
             }
+        } else if let division = hinge.organizerDivision {
+            // An automatic split can collapse to an empty detail or span the fold.
+            MailHingePanes(division: division, editor: .constant(nil)) {
+                NavigationStack { searchableList }
+            } reader: {
+                detail().toolbar { done }
+            }
+        } else {
+            NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $preferredCompactColumn) {
+                searchableList
+                    .navigationSplitViewColumnWidth(
+                        min: 300, ideal: layout == .calendarGrid ? 460 : 340,
+                        max: layout == .calendarGrid ? 760 : 460
+                    )
+                    .toolbar {
+                        if horizontalSizeClass == .compact { done }
+                    }
+            } detail: {
+                detail().toolbar { done }
+            }
+            .navigationSplitViewStyle(.balanced)
         }
+    }
+
+    private var searchableList: some View {
+        list()
+            .scrollContentBackground(.hidden)
+            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: searchPrompt)
     }
 
     @ToolbarContentBuilder
@@ -107,35 +164,24 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
     var body: some View {
         GeometryReader { proxy in
             let inset = workspace == nil ? 0 : BrevSectionSwitcher.desktopHeight
-            NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $preferredCompactColumn) {
+            if hasSources {
+                NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $preferredCompactColumn) {
+                    list()
+                        .padding(.bottom, inset)
+                        .brevMailPaneColumnWidth(layout.widths(in: proxy.size.width))
+                } detail: {
+                    detail()
+                        .padding(.bottom, columnVisibility == .detailOnly ? inset : 0)
+                }
+                .searchable(text: $searchText, prompt: searchPrompt)
+            } else {
+                // A hidden split still publishes its sidebar toggle and animates
+                // the divider during refresh. Setup has only one pane.
                 list()
-                    .padding(.bottom, inset)
-                    .brevMailPaneColumnWidth(layout.widths(in: proxy.size.width))
-            } detail: {
-                detail()
-                    .padding(.bottom, columnVisibility == .detailOnly ? inset : 0)
             }
         }
     }
     #endif
-}
-
-/// Adds the search field only while it has something to search.
-///
-/// A surface without a connected source has nothing to filter.
-struct PIMSearchableModifier: ViewModifier {
-    @Binding var text: String
-    let prompt: String
-    let isEnabled: Bool
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if isEnabled {
-            content.searchable(text: $text, prompt: prompt)
-        } else {
-            content
-        }
-    }
 }
 
 extension View {

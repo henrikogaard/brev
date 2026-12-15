@@ -19,6 +19,7 @@ The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro
 
 | Test | Reference | Verification |
 | --- | --- | --- |
+| `BrevMailRootViewSnapshotTests/rootViewCompactLayout()` | `BrevMailRootViewSnapshotTests/rootViewCompactLayout.root-compact.png` | Compact Mailboxes uses the full phone viewport. The initial sync message, Check Again, Compose and all four workspace buttons remain visible. |
 | `BrevMailRootViewSnapshotTests/rootViewWideLayout()` | `BrevMailRootViewSnapshotTests/rootViewWideLayout.root-wide.png` | #53: corrected the phone-cropped capture to the actual 960×600 initial empty-reader surface. Does not prove a loaded three-column layout. |
 | `MessageDetailViewSnapshotTests/bodyLoadErrorState()` | `MessageDetailViewSnapshotTests/bodyLoadErrorState.body-load-error.png` | #53: reviewed theme contrast refresh; error state/copy preserved. |
 | `BrevMailSnapshotTests/threadMessageCardCollapsedRenders()` | `BrevMailSnapshotTests/threadMessageCardCollapsedRenders.collapsed-brev-paper.png` | #53: explicit Brev Paper, fixed 12:00 timestamp and 480×80 capture; Sigrid Moen fixture preserved. |
@@ -81,7 +82,6 @@ from) the required lane.
 | --- | --- | --- |
 | `BrevMailSnapshotTests` | Remaining folder/theme cases still have fixture text/order differences from older references (English folder names versus the older Norwegian reference). | Resolve the intended fixture semantics before refreshing the remaining cases. |
 | `BrevMailViewSnapshotTests` | UIKit tests have no committed references; first-run recording is not platform drift evidence. | Review and record deterministic iOS 27 references as a dedicated baseline change. |
-| `BrevMailRootViewSnapshotTests/rootViewCompactLayout()` | Current compact fixture/layout differs from the committed reference. | Reconcile the intended compact surface before any re-record. |
 | `MessageNoteSheetSnapshotTests` | Existing references show semantic/layout differences on the current branch. | Review product intent before recording. |
 | `AllAttachmentsViewSnapshotTests`, `ImportProgressBannerSnapshotTests`, `SavedSearchEditorViewSnapshotTests`, `MessageRawSourceSheetSnapshotTests` | No committed UIKit references. | Add reviewed references in separate focused changes. |
 
@@ -336,3 +336,18 @@ and sync status. The provider picker explains the optional setup step.
 The existing source setup references still match in light, dark and AX3.
 The day grid prints times in the fixture’s UTC calendar so the labels
 agree with the hour ruler.
+
+### Inbox and organizer alignment (2026-12-15)
+
+Recorded on iPhone 17 Pro with Xcode 27.2, iOS 27.2 and English (US).
+Three switcher references compare Mail and Calendar at identical widths
+in light, dark and AX3. Three organizer position references include the
+full-width background behind the shared dock. The Mailboxes reference
+stayed unchanged. Three setup references and six compact and wide covers
+align the connection buttons while allowing accessibility labels to wrap.
+The root suite now includes the compact Mailboxes reference in CI. The
+old empty folder state predated the initial account check. The fixture
+mounts the window switcher and uses the phone’s safe area instead of a
+fixed height. In the 960 × 600 empty reader the obsolete bottom toolbar
+is gone and the prompt centers in the available height. The running app
+check covers Search and Compose with a populated inbox.

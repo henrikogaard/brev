@@ -41,7 +41,7 @@ public struct TasksRootView: View {
     /// nil (default) shows no button.
     private let onOpenSettings: ((SettingsSection) -> Void)?
     @State private var columnVisibility = NavigationSplitViewVisibility
-        .automatic
+        .doubleColumn
     /// Drives iOS push navigation onto the detail column on selection.
     @State private var preferredCompactColumn = NavigationSplitViewColumn
         .sidebar
@@ -89,6 +89,8 @@ public struct TasksRootView: View {
             preferredCompactColumn: $preferredCompactColumn,
             layout: .tasks,
             hasSources: model.hasSources,
+            searchText: Bindable(model).searchText,
+            searchPrompt: String(localized: "Search tasks", bundle: .module),
             onDismiss: onDismiss
         ) {
             listColumn
@@ -104,72 +106,46 @@ public struct TasksRootView: View {
         // the screen pushes the nav bar offscreen-left.
         .frame(minWidth: 760, minHeight: 480)
         #endif
-        .modifier(PIMSearchableModifier(
-            text: Bindable(model).searchText,
-            prompt: String(
-                localized: "Search tasks",
-                bundle: .module
-            ),
-            isEnabled: showsSearch
-        ))
         .task { await model.load() }
-        #if os(macOS)
-            .onChange(of: shouldShowNoSourcesInDetail, initial: true) { _, shouldShow in
-                columnVisibility = shouldShow ? .detailOnly : .doubleColumn
+        .task { await editing?.load() }
+        .task { await model.observeSourceChanges() }
+        .task { await editing?.observeSourceChanges() }
+        .task {
+            await editing?.observeOfflineQueueChanges {
+                await model.load()
             }
-        #endif
-            .task { await editing?.load() }
-            .task { await model.observeSourceChanges() }
-            .task { await editing?.observeSourceChanges() }
-            .task {
-                await editing?.observeOfflineQueueChanges {
-                    await model.load()
+        }
+        .onChange(of: model.selectedTaskID, initial: true) { _, newValue in
+            if newValue != nil {
+                preferredCompactColumn = .detail
+            }
+        }
+        .onChange(of: editorRequest != nil) { _, editing in
+            workspace?.route.isEditing = editing
+        }
+        .sheet(item: $editorRequest) { request in
+            if let editing {
+                editorSheet(for: request, editing: editing)
+                    .pimEditorSheetAppearance(theme)
+            }
+        }
+        .alert(
+            String(localized: "Delete this task?", bundle: .module),
+            isPresented: Binding(
+                get: { taskPendingDeletion != nil },
+                set: { if !$0 { taskPendingDeletion = nil } }
+            )
+        ) {
+            Button(String(localized: "Delete", bundle: .module), role: .destructive) {
+                if let task = taskPendingDeletion {
+                    Task { await delete(task) }
                 }
+                taskPendingDeletion = nil
             }
-            .onChange(of: model.selectedTaskID, initial: true) { _, newValue in
-                if newValue != nil {
-                    preferredCompactColumn = .detail
-                }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
+                taskPendingDeletion = nil
             }
-            .onChange(of: editorRequest != nil) { _, editing in
-                workspace?.route.isEditing = editing
-            }
-            .sheet(item: $editorRequest) { request in
-                if let editing {
-                    editorSheet(for: request, editing: editing)
-                        .pimEditorSheetAppearance(theme)
-                }
-            }
-            .alert(
-                String(localized: "Delete this task?", bundle: .module),
-                isPresented: Binding(
-                    get: { taskPendingDeletion != nil },
-                    set: { if !$0 { taskPendingDeletion = nil } }
-                )
-            ) {
-                Button(String(localized: "Delete", bundle: .module), role: .destructive) {
-                    if let task = taskPendingDeletion {
-                        Task { await delete(task) }
-                    }
-                    taskPendingDeletion = nil
-                }
-                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                    taskPendingDeletion = nil
-                }
-            }
-    }
-
-    /// Search is available only while a source can provide tasks.
-    private var showsSearch: Bool {
-        model.hasSources
-    }
-
-    private var shouldShowNoSourcesInDetail: Bool {
-        #if os(macOS)
-        !model.isLoading && !model.hasSources
-        #else
-        false
-        #endif
+        }
     }
 
     // MARK: - List column
@@ -215,15 +191,15 @@ public struct TasksRootView: View {
             content
         }
         .toolbar {
-            #if os(iOS)
             if model.hasSources { toolbarContent }
-            #else
-            toolbarContent
+            #if os(macOS)
+            if let onDismiss {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Done", bundle: .module), action: onDismiss)
+                }
+            }
             #endif
         }
-        #if os(iOS)
-        .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 360)
-        #endif
     }
 
     @ViewBuilder
@@ -235,15 +211,11 @@ public struct TasksRootView: View {
                     String(localized: "Loading tasks", bundle: .module)
                 )
         } else if !model.hasSources {
-            #if os(macOS)
-            EmptyView()
-            #else
             PIMNoSourcesView(
                 kind: .tasks,
                 symbol: "checklist",
                 onOpenSettings: onOpenSettings
             )
-            #endif
         } else if model.sections.isEmpty {
             emptyState(
                 symbol: "checklist",
@@ -294,13 +266,7 @@ public struct TasksRootView: View {
 
     @ViewBuilder
     private var detailColumn: some View {
-        if shouldShowNoSourcesInDetail {
-            PIMNoSourcesView(
-                kind: .tasks,
-                symbol: "checklist",
-                onOpenSettings: onOpenSettings
-            )
-        } else if let task = model.task(id: model.selectedTaskID) {
+        if let task = model.task(id: model.selectedTaskID) {
             TaskDetailView(
                 task: task,
                 collection: model.collection(for: task),
@@ -453,18 +419,23 @@ public struct TasksRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var completedToggle: some View {
+        Toggle(String(localized: "Completed", bundle: .module), isOn: Bindable(model).showsCompleted)
+            .accessibilityLabel(String(localized: "Show completed tasks", bundle: .module))
+        #if os(macOS)
+            .toggleStyle(.button)
+        #endif
+    }
+
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        #if os(macOS)
-        if let onDismiss {
-            ToolbarItem(placement: .cancellationAction) {
-                Button(String(localized: "Done", bundle: .module), action: onDismiss)
-            }
-        }
-        #endif
         if !model.allCollections.isEmpty {
-            ToolbarItem(placement: .secondaryAction) {
+            ToolbarItem(placement: .pimFilter) {
                 Menu {
+                    #if os(iOS)
+                    completedToggle
+                    Divider()
+                    #endif
                     Button {
                         model.selectedCollectionID = nil
                     } label: {
@@ -510,19 +481,9 @@ public struct TasksRootView: View {
                     )
                 )
             }
-            ToolbarItem(placement: .secondaryAction) {
-                Toggle(
-                    String(localized: "Completed", bundle: .module),
-                    isOn: Bindable(model).showsCompleted
-                )
-                .toggleStyle(.button)
-                .accessibilityLabel(
-                    String(
-                        localized: "Show completed tasks",
-                        bundle: .module
-                    )
-                )
-            }
+            #if os(macOS)
+            ToolbarItem(placement: .secondaryAction) { completedToggle }
+            #endif
         }
         if let editing,
            editing.canAuthor, editing.defaultTarget != nil {
@@ -544,26 +505,13 @@ public struct TasksRootView: View {
             }
         }
         ToolbarItem(placement: .primaryAction) {
-            Button {
-                Task {
-                    await editing?.replayPendingWrites()
-                    await model.syncAll()
-                }
-            } label: {
-                if model.syncingSourceIDs.isEmpty {
-                    Label(
-                        String(localized: "Sync Now", bundle: .module),
-                        systemImage: "arrow.triangle.2.circlepath"
-                    )
-                } else {
-                    ProgressView()
-                        .controlSize(.small)
-                }
+            PIMSyncButton(
+                label: String(localized: "Sync tasks now", bundle: .module),
+                canSync: model.canSyncAny, syncing: !model.syncingSourceIDs.isEmpty
+            ) {
+                await editing?.replayPendingWrites()
+                await model.syncAll()
             }
-            .disabled(!model.canSyncAny)
-            .accessibilityLabel(
-                String(localized: "Sync tasks now", bundle: .module)
-            )
         }
     }
 }

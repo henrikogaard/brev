@@ -305,6 +305,16 @@ struct CalendarBrowsingModelTests {
         }
     }
 
+    @Test("Agenda, contacts and tasks share the same list and detail boundary")
+    func organizerListGeometry() {
+        for width: CGFloat in [760, 1024, 1440, 1800] {
+            let agenda = PIMColumnLayout.agenda.widths(in: width)
+            #expect(PIMColumnLayout.contacts.widths(in: width) == agenda)
+            #expect(PIMColumnLayout.tasks.widths(in: width) == agenda)
+            #expect(agenda.ideal <= width - 360)
+        }
+    }
+
     @Test("Switching from agenda to month expands the calendar and leaves event details visible")
     func calendarWindowLayout() async throws {
         let events = (0 ..< 16).map { index in

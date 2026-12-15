@@ -57,7 +57,7 @@ private struct MailListSearchToolbar: ViewModifier {
                 .toolbar(removing: selecting ? .search : nil)
                 .toolbar {
                     if compact, !selecting {
-                        DefaultToolbarItem(kind: .search, placement: .bottomBar)
+                        DefaultToolbarItem(kind: .search, placement: .topBarLeading)
                     }
                 }
         } else {
@@ -85,8 +85,14 @@ private struct MailListSearchModifier: ViewModifier {
         )
     }
 
+    // A narrow iPad list can inherit compact traits even alongside a
+    // visible reader. Keep its title clear of the sidebar and search buttons.
+    private var usesToolbarSearch: Bool {
+        horizontalSizeClass == .compact && unfoldedEditor == nil && UIDevice.current.userInterfaceIdiom == .phone
+    }
+
     private var placement: SearchFieldPlacement {
-        guard horizontalSizeClass == .compact, unfoldedEditor == nil else {
+        guard usesToolbarSearch else {
             return .navigationBarDrawer(displayMode: .always)
         }
         #if compiler(>=6.2)
@@ -107,7 +113,7 @@ private struct MailListSearchModifier: ViewModifier {
                 Label(token.title, systemImage: token.symbolName)
             }
             .modifier(MailListSearchToolbar(
-                compact: horizontalSizeClass == .compact && unfoldedEditor == nil,
+                compact: usesToolbarSearch,
                 selecting: navigation.isInSelectionMode && !isPresented && !navigation.hasActiveSearch
             ))
             .searchScopes(mailboxScope, activation: .onSearchPresentation) {

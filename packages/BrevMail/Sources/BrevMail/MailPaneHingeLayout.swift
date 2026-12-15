@@ -36,12 +36,17 @@ struct HingeDivisionObservation: Equatable, Sendable {
 
     static let empty = HingeDivisionObservation(containerSize: .zero, divisionRect: nil)
 
+    /// Connected organizers and setup must use the same window coordinates.
+    var organizerDivision: MailPaneDivisionGeometry? {
+        MailPaneHingeLayoutPolicy.normalizedContainerDivision(
+            in: containerSize, divisionRect: divisionRect
+        )
+    }
+
     /// Keep setup copy and its button in the first pane without assuming a device width.
     var organizerSetupInsets: EdgeInsets {
         var insets = EdgeInsets()
-        guard let division = MailPaneHingeLayoutPolicy.normalizedContainerDivision(
-            in: containerSize, divisionRect: divisionRect
-        ) else { return insets }
+        guard let division = organizerDivision else { return insets }
         switch division.orientation {
         case .vertical: insets.trailing = containerSize.width - division.frame.minX
         case .horizontal: insets.bottom = containerSize.height - division.frame.minY

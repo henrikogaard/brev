@@ -192,7 +192,8 @@ struct PIMNativeChromeSnapshotTests {
             VStack(spacing: BrevSpacing.lg) {
                 BrevSectionSwitcher(selection: .constant(.calendar))
                     .frame(width: 320)
-                BrevSectionSwitcher(selection: .constant(.mail), inToolbar: true)
+                BrevSectionSwitcher(selection: .constant(.mail))
+                    .frame(width: 320)
             }
             .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large),
             variant: variant, named: "switcher"

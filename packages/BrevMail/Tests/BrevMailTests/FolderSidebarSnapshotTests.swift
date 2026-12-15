@@ -48,7 +48,8 @@ struct FolderSidebarSnapshotTests {
         let view = PIMNavigation(
             columnVisibility: .constant(.doubleColumn),
             preferredCompactColumn: .constant(.sidebar),
-            layout: .calendarGrid, hasSources: true, onDismiss: nil
+            layout: .calendarGrid, hasSources: true,
+            searchText: .constant(""), searchPrompt: "Search events", onDismiss: nil
         ) {
             Button("Last event") {}
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)

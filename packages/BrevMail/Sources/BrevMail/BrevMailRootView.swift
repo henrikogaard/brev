@@ -1459,7 +1459,6 @@ public struct BrevMailRootView: View {
     }
 
     // The dock belongs to the window, outside navigation and column toolbars.
-    // The compact message list still shares its toolbar with Compose.
     private var switcherWorkspace: BrevWorkspace? {
         guard let workspace else { return nil }
         guard workspace.route.section == .mail else { return workspace }
@@ -1467,13 +1466,12 @@ public struct BrevMailRootView: View {
         #if os(macOS)
         return navigation.isReadingFocused ? nil : mailWorkspace
         #else
-        if unfoldedDivision != nil {
-            return showsUnfoldedList || unfoldedEditor != nil ? nil : workspace
-        }
-        if horizontalSizeClass == .compact {
-            return preferredCompactColumn == .sidebar ? workspace : nil
-        }
-        return splitViewVisibility == .all ? workspace : nil
+        // The list, Mailboxes and every organizer use the same window-level
+        // row. Only the pushed reader and actions that need the bottom edge
+        // (selection and an active hinge editor) displace it.
+        guard !navigation.isInSelectionMode, !isCompactReaderPresented,
+              unfoldedEditor == nil else { return nil }
+        return workspace
         #endif
     }
 
@@ -1484,7 +1482,7 @@ public struct BrevMailRootView: View {
         if let workspace, workspace.route.section != .mail {
             workspace.organizer(workspace.route.section)
             #if os(iOS)
-                .environment(\.organizerSetupInsets, rootHingeObservation.organizerSetupInsets)
+                .environment(\.organizerHinge, rootHingeObservation)
             #endif
         } else {
             mailRootCommandContextContent
@@ -1577,7 +1575,7 @@ public struct BrevMailRootView: View {
         if isCompactReaderPresented {
             EmptyView()
         } else {
-            // Clears the list's floating search and compose bar instead of
+            // Clears the workspace dock or the selection toolbar instead of
             // covering it (the bar is about 56 pt tall plus its margin).
             undoToastContent(bottomPadding: BrevSpacing.xl + 40)
         }
@@ -2137,18 +2135,27 @@ public struct BrevMailRootView: View {
         // In portrait the automatic iPad style can launch into a full-screen
         // empty reader. Give the message list a column while room permits.
         .navigationSplitViewStyle(.balanced)
+        .task {
+            // In portrait, iPadOS restores the two-column split before it
+            // can present an open Mailboxes overlay on return from an organizer.
+            guard horizontalSizeClass == .regular, splitViewVisibility == .all,
+                  UIDevice.current.userInterfaceIdiom == .pad else { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            splitViewVisibility = .all
+        }
         #else
         .modifier(ReaderFocusVisibility(
-            visibility: $splitViewVisibility, focused: navigation.isReadingFocused, columns: mailSplitColumnCount
-        ))
-        .onChange(of: mailSplitColumnCount) { oldCount, newCount in
-            navigation.isReadingFocused = false
-            splitViewVisibility = MailRootSidebarTogglePolicy.normalized(
-                splitViewVisibility,
-                fromColumnCount: oldCount,
-                toColumnCount: newCount
-            )
-        }
+                visibility: $splitViewVisibility, focused: navigation.isReadingFocused, columns: mailSplitColumnCount
+            ))
+            .onChange(of: mailSplitColumnCount) { oldCount, newCount in
+                navigation.isReadingFocused = false
+                splitViewVisibility = MailRootSidebarTogglePolicy.normalized(
+                    splitViewVisibility,
+                    fromColumnCount: oldCount,
+                    toColumnCount: newCount
+                )
+            }
         #endif
     }
 
@@ -4237,20 +4244,19 @@ public struct BrevMailRootView: View {
                     VStack(spacing: 0) {
                         Text(verbatim: selectedMessageDestinationTitle)
                             .font(.title3.bold())
-                        HStack(spacing: BrevSpacing.xs) {
-                            if let context = selectedMessageDestinationContext {
-                                Text(verbatim: context).truncationMode(.middle)
-                                if selectedMessageDestinationUnreadCount != nil {
-                                    Text(verbatim: "·").accessibilityHidden(true)
+                        if let subtitle = selectedMessageDestinationSubtitle {
+                            ViewThatFits(in: .horizontal) {
+                                Text(verbatim: subtitle)
+                                if let unread = MailRootMessageListTitlePolicy
+                                    .subtitle(unreadCount: selectedMessageDestinationUnreadCount) {
+                                    Text(verbatim: unread)
                                 }
                             }
-                            if let unread = MailRootMessageListTitlePolicy
-                                .subtitle(unreadCount: selectedMessageDestinationUnreadCount) {
-                                Text(verbatim: unread).layoutPriority(1)
-                            }
+                            .truncationMode(.middle)
+                            .font(.caption)
+                            .foregroundStyle(theme.textSecondary.color)
+                            .accessibilityLabel(Text(verbatim: subtitle))
                         }
-                        .font(.caption)
-                        .foregroundStyle(theme.textSecondary.color)
                     }
                     .lineLimit(1)
                     .accessibilityElement(children: .combine)
@@ -4284,15 +4290,8 @@ public struct BrevMailRootView: View {
                 }
             }
         }
-        // Share the existing toolbar rather than shortening the message list.
         if !navigation.isInSelectionMode {
-            if let workspace, switcherWorkspace == nil {
-                ToolbarItem(placement: .bottomBar) {
-                    BrevSectionSwitcher(selection: workspace.selection, inToolbar: true)
-                }
-            }
-            ToolbarItem(placement: .bottomBar) { Spacer() }
-            ToolbarItem(placement: .bottomBar) {
+            ToolbarItem(placement: .primaryAction) {
                 composeToolbarButton
             }
         }
@@ -4356,7 +4355,8 @@ public struct BrevMailRootView: View {
         Button {
             navigation.beginSelection()
         } label: {
-            Text("Select", bundle: .module)
+            Label(String(localized: "Select", bundle: .module), systemImage: "checkmark.circle")
+                .labelStyle(.iconOnly)
         }
         .accessibilityLabel(String(localized: "Select messages", bundle: .module))
     }

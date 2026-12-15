@@ -630,10 +630,6 @@ public struct MessageListView: View {
             }
             #endif
         }
-        // iOS contributes no toolbar items of its own: the bottom bar
-        // carries only the search capsule and Compose (Apple's layout),
-        // so a stats pill would crowd the field (see `toolbarList` in
-        // `BrevMailRootView`).
     }
 
     private func confirmBlockSender() async {
@@ -1342,7 +1338,7 @@ public struct MessageListView: View {
                         .environment(\.defaultMinListRowHeight, 26)
                         .refreshable { await pullToRefresh() }
                         .brevIOSSoftScrollEdge()
-                        .brevBottomBarScrollInset()
+                        .brevBottomBarScrollInset(selecting: navigation.isInSelectionMode)
                         // Reads the selection in its own body, so a selection step re-renders
                         // the two rows whose flags change instead of this whole list (#269).
                         .modifier(ListRowSelectionTracking(
@@ -5288,7 +5284,7 @@ extension View {
     /// theme-aware bottom fade behind the glass dock so rows dissolve smoothly
     /// underneath without sender or snippet collision.
     @ViewBuilder
-    func brevBottomBarScrollInset() -> some View {
+    func brevBottomBarScrollInset(selecting: Bool) -> some View {
         #if os(iOS)
         // Stacking the system blur with our dock fade obscures an entire
         // message in the short pane above a horizontal hinge.
@@ -5304,7 +5300,9 @@ extension View {
             #endif
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            MessageListBottomBarFade()
+            // The window-level switcher already sits outside the scroll view.
+            // Only the floating selection actions overlap its last row.
+            if selecting { MessageListBottomBarFade() }
         }
         #else
         self

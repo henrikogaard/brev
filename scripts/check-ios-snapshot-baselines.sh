@@ -43,6 +43,7 @@ required=(
   "$snapshot_root/PhoneMailboxSnapshotTests/phoneCompose-accessibility.accessibility.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/phoneCompose-accessibility.standard.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/narrowCompose.narrow-compose.png"
+  "$snapshot_root/BrevMailRootViewSnapshotTests/rootViewCompactLayout.root-compact.png"
   "$snapshot_root/BrevMailRootViewSnapshotTests/rootViewWideLayout.root-wide.png"
   "$snapshot_root/MessageDetailViewSnapshotTests/bodyLoadErrorState.body-load-error.png"
   "$snapshot_root/FolderSidebarSnapshotTests/allInboxesGlobalAlignment.all-inboxes-global-alignment.png"
@@ -91,7 +92,6 @@ fi
 for suite in \
   BrevMailSnapshotTests \
   BrevMailViewSnapshotTests \
-  BrevMailRootViewSnapshotTests \
   MessageNoteSheetSnapshotTests \
   AllAttachmentsViewSnapshotTests \
   ImportProgressBannerSnapshotTests \

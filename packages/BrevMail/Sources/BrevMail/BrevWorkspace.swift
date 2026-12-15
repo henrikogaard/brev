@@ -174,11 +174,11 @@ private struct BrevWorkspaceHost: ViewModifier {
 
 #if os(iOS)
 extension EnvironmentValues {
-    @Entry var organizerSetupInsets = EdgeInsets()
+    @Entry var organizerHinge = HingeDivisionObservation.empty
 }
 #endif
 
-/// The same destinations in the sidebar, organizer and compact Mail toolbar.
+/// The window owns one switcher across Mail and the organizers.
 struct BrevSectionSwitcher: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -191,7 +191,6 @@ struct BrevSectionSwitcher: View {
     private let buttonHeight: CGFloat = 32
     private let symbolSize: CGFloat = 16
     #else
-    var inToolbar = false
     private let buttonHeight: CGFloat = 44
     private let symbolSize: CGFloat = 19
     #endif
@@ -201,14 +200,8 @@ struct BrevSectionSwitcher: View {
         track
             .frame(width: 180, height: Self.desktopHeight)
         #else
-        if inToolbar {
-            // The native toolbar supplies the outer glass and the search transition.
-            buttons(labelled: false)
-                .frame(width: buttonHeight * CGFloat(BrevSection.allCases.count))
-        } else {
-            track
-                .frame(maxWidth: 420)
-        }
+        track
+            .frame(maxWidth: 420)
         #endif
     }
 
@@ -279,15 +272,17 @@ struct BrevSectionSwitcher: View {
 
 #if os(iOS)
 extension View {
-    /// A single bottom edge for Mailboxes and every organizer, outside native toolbars.
+    /// A single bottom edge for Mailboxes, message lists and every organizer, outside native toolbars.
     func workspaceDock(selection: Binding<BrevSection>?, trailingInset: CGFloat) -> some View {
         // A native bottom toolbar can draw through a safe-area inset. Give
-        // navigation its own bounds so Compose and sync status stay above us.
+        // navigation its own bounds so native actions stay above the switcher.
         VStack(spacing: 0) {
             self.frame(maxWidth: .infinity, maxHeight: .infinity)
             if let selection {
                 BrevSectionSwitcher(selection: selection)
                     .padding(.trailing, trailingInset)
+                    .frame(maxWidth: .infinity)
+                    .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
             }
         }
     }

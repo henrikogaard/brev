@@ -26,14 +26,16 @@ import UIKit
 @Suite("BrevMailRootView snapshots")
 @MainActor
 struct BrevMailRootViewSnapshotTests {
-    @Test("Root view renders compact layout with sidebar and list in default theme")
+    @Test("Compact Mailboxes keeps the setup action and workspace dock in bounds")
     func rootViewCompactLayout() {
         let theme = BrevTheme.brevPaper
         let view = BrevMailRootView(
             backend: MockBackend(),
             onChangeTheme: { _ in }
         )
-        .frame(width: 390, height: 780)
+        .environment(\.brevWorkspace, BrevWorkspace(
+            route: BrevWorkspaceRoute(), selection: .constant(.mail)
+        ) { _ in AnyView(EmptyView()) })
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
 
