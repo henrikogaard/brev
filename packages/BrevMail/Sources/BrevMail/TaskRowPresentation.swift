@@ -13,12 +13,28 @@
 import BrevCalendar
 import Foundation
 
-/// Accessibility text for a task row (audit finding P4).
-///
-/// The row exposes two elements: a text element that speaks the title,
-/// notes, due date and "Overdue", and the completion toggle, labelled
-/// "Completed" with Yes or No as its value.
+/// Due dates and accessibility text shared by task rows and their sections.
 enum TaskRowPresentation {
+    enum DueGroup: String, CaseIterable {
+        case today, upcoming, undated, completed
+
+        var title: String {
+            switch self {
+            case .today: String(localized: "Today & overdue", bundle: .module)
+            case .upcoming: String(localized: "Upcoming", bundle: .module)
+            case .undated: String(localized: "No date", bundle: .module)
+            case .completed: String(localized: "Completed", bundle: .module)
+            }
+        }
+    }
+
+    static func dueGroup(for task: PIMTask, now: Date, calendar: Calendar) -> DueGroup {
+        if task.isCompleted { return .completed }
+        guard task.due != nil else { return .undated }
+        let localDue = TaskDraft.initialPickerDueDate(for: task, calendar: calendar)
+        return calendar.compare(localDue, to: now, toGranularity: .day) == .orderedDescending ? .upcoming : .today
+    }
+
     /// Smallest touch target for the completion toggle, in points.
     static let minimumToggleSize: CGFloat = 44
 
@@ -58,19 +74,34 @@ enum TaskRowPresentation {
         String(localized: "Overdue", bundle: .module)
     }
 
-    /// Title, notes, due date and "Overdue", comma-joined.
-    static func rowLabel(for task: PIMTask, now: Date, calendar: Calendar) -> String {
+    /// The title button and completion control are separately accessible.
+    static func rowLabel(
+        for task: PIMTask, now: Date, calendar: Calendar, listTitle: String? = nil, readOnly: Bool = false
+    ) -> String {
         var parts = [task.title ?? String(localized: "Untitled task", bundle: .module)]
-        if let notes = task.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
-            parts.append(notes)
-        }
+        if let listTitle { parts.append(listTitle) }
         if let dueText = dueText(for: task, calendar: calendar) {
             parts.append(String(localized: "Due \(dueText)", bundle: .module))
+        } else if !task.isCompleted {
+            parts.append(DueGroup.undated.title)
         }
         if isOverdue(task, now: now, calendar: calendar) {
             parts.append(overdueText())
         }
+        if task.isCompleted { parts.append(completedText(for: task)) }
+        if readOnly { parts.append(String(localized: "Read-only", bundle: .module)) }
         return parts.joined(separator: ", ")
+    }
+
+    static func completedText(for task: PIMTask) -> String {
+        task.status == .cancelled ? String(localized: "Cancelled", bundle: .module) : toggleLabel()
+    }
+
+    static func dateColumn(for task: PIMTask, now: Date, calendar: Calendar) -> String {
+        if task.isCompleted { return completedText(for: task) }
+        guard let due = dueText(for: task, calendar: calendar) else { return DueGroup.undated.title }
+        let localDue = TaskDraft.initialPickerDueDate(for: task, calendar: calendar)
+        return calendar.isDate(localDue, inSameDayAs: now) ? String(localized: "Today", bundle: .module) : due
     }
 
     /// The abbreviated due date shown for a task, honoring floating date-only semantics.

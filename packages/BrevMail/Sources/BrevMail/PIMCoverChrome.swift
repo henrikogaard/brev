@@ -14,6 +14,16 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
+extension Binding where Value == String? {
+    /// Back keeps the selection. Tapping the same row again still needs to push detail.
+    func showingPIMDetail(in column: Binding<NavigationSplitViewColumn>) -> Self {
+        Binding(get: { wrappedValue }, set: { id in
+            wrappedValue = id
+            if id != nil { column.wrappedValue = .detail }
+        })
+    }
+}
+
 /// The navigation-bar Done button the Calendar, Contacts and Tasks covers
 /// share on iOS (audit findings P1 and P2).
 ///
@@ -83,9 +93,9 @@ enum PIMColumnLayout {
             )
         case .agenda, .contacts, .tasks:
             return MailPaneColumnWidth(
-                minimum: max(300, width * 0.33),
-                ideal: max(300, width * 0.38),
-                maximum: max(300, min(width - 360, width * 0.55))
+                minimum: 300,
+                ideal: min(480, max(300, width * 0.38)),
+                maximum: max(300, min(560, width - 360, width * 0.46))
             )
         }
     }
@@ -108,6 +118,7 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
 
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.brevTheme) private var theme
 
     @Environment(\.organizerHinge) private var hinge
 
@@ -145,9 +156,13 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
     private var searchableList: some View {
         list()
             .scrollContentBackground(.hidden)
-            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: searchPrompt)
+            .brevMailPaneSurface(.content)
+            .searchable(
+                text: $searchText, placement: .navigationBarDrawer(displayMode: .always),
+                prompt: Text(searchPrompt).foregroundStyle(theme.textSecondary.color)
+            )
+            .toolbarColorScheme(theme.mode.colorScheme, for: .navigationBar)
+            .environment(\.colorScheme, theme.mode.colorScheme)
     }
 
     @ToolbarContentBuilder
@@ -167,13 +182,20 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
             if hasSources {
                 NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $preferredCompactColumn) {
                     list()
+                        .scrollContentBackground(.hidden)
                         .padding(.bottom, inset)
+                        .brevMailPaneSurface(.content)
                         .brevMailPaneColumnWidth(layout.widths(in: proxy.size.width))
                 } detail: {
                     detail()
                         .padding(.bottom, columnVisibility == .detailOnly ? inset : 0)
+                        .background(BrevSplitViewColumnTransparencyFixer())
                 }
-                .searchable(text: $searchText, prompt: searchPrompt)
+                .searchable(
+                    text: $searchText,
+                    placement: columnVisibility == .detailOnly ? .automatic : .sidebar,
+                    prompt: searchPrompt
+                )
             } else {
                 // A hidden split still publishes its sidebar toggle and animates
                 // the divider during refresh. Setup has only one pane.

@@ -156,7 +156,7 @@ public struct CalendarEventDetailView: View {
             #endif
                 .padding(BrevSpacing.xl)
         }
-        .background(theme.bgPrimary.color)
+        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
         .accessibilityElement(children: .contain)
         .accessibilityLabel(
             String(localized: "Event details", bundle: .module)
@@ -628,7 +628,7 @@ public struct CalendarEventDetailView: View {
 
     private var collectionColor: Color {
         guard let hex = collection?.colorHex else {
-            return theme.accent.color
+            return theme.info.color
         }
         return BrevColor(hex).color
     }

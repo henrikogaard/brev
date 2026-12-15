@@ -15,15 +15,8 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// The alphabetically-sectioned contacts list inside the Contacts
-/// surface (ADR-0072).
-///
-/// Renders pre-grouped `LetterSection`s — already filtered for hidden
-/// collections, the group filter, and the local search query — with a
-/// monogram avatar, name, and org/email subtitle per row.
+/// Continuous directory with a letter menu for long lists.
 public struct ContactsListView: View {
-    @Environment(\.brevTheme) private var theme
-
     /// Letter buckets in alphabetical order ("#" trails).
     let sections: [ContactsBrowsingModel.LetterSection]
     /// Selection shared with the detail pane.
@@ -38,27 +31,70 @@ public struct ContactsListView: View {
     }
 
     public var body: some View {
-        List(selection: $selectedContactID) {
-            ForEach(sections) { section in
-                Section {
+        ScrollViewReader { proxy in
+            List {
+                ForEach(sections) { section in
                     ForEach(section.contacts) { contact in
-                        ContactRowView(contact: contact)
-                            .tag(contact.id)
-                            .listRowBackground(PIMSelectionRowBackground(
-                                isSelected: selectedContactID == contact.id
-                            ))
+                        let selected = selectedContactID == contact.id
+                        Button { selectedContactID = contact.id } label: {
+                            ContactRowView(contact: contact, isSelected: selected)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(PIMSelectionRowBackground(isSelected: selected))
                     }
-                } header: {
-                    Text(section.letter)
-                        .brevFont(.subheadline, desktopSize: 14)
-                        .foregroundStyle(theme.textSecondary.color)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .accessibilityLabel(String(localized: "Contacts", bundle: .module))
+            .modifier(DirectorySelection(selection: $selectedContactID, proxy: proxy) {
+                sections.flatMap { $0.contacts.map(\.id) }
+            })
+            .toolbar {
+                if sections.count > 1, sections.reduce(0, { $0 + $1.contacts.count }) >= 20 {
+                    ToolbarItem(placement: .secondaryAction) {
+                        Menu {
+                            ForEach(sections) { section in
+                                if let first = section.contacts.first {
+                                    Button(section.letter) { proxy.scrollTo(first.id, anchor: .top) }
+                                }
+                            }
+                        } label: {
+                            Label(String(localized: "Jump to letter", bundle: .module), systemImage: "textformat.abc")
+                        }
+                    }
                 }
             }
         }
-        .listStyle(.plain)
-        .accessibilityLabel(
-            String(localized: "Contacts", bundle: .module)
-        )
+    }
+}
+
+/// Organizer rows use separate plain buttons so List never paints over
+/// the theme selection or selects a task through its completion control.
+struct DirectorySelection: ViewModifier {
+    @Binding var selection: String?
+    let proxy: ScrollViewProxy
+    let rowIDs: () -> [String]
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: selection, initial: true) { _, id in
+                if let id { proxy.scrollTo(id) }
+            }
+        #if os(macOS)
+            .focusable()
+            .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { key in
+                let ids = rowIDs()
+                guard !ids.isEmpty else { return .ignored }
+                let down = key.key == .downArrow
+                let index = selection.flatMap { ids.firstIndex(of: $0) } ?? (down ? -1 : ids.count)
+                selection = ids[min(ids.count - 1, max(0, index + (down ? 1 : -1)))]
+                return .handled
+            }
+        #endif
     }
 }
 
@@ -72,8 +108,10 @@ public struct ContactRowView: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let contact: PIMContact
+    let isSelected: Bool
 
-    public init(contact: PIMContact) {
+    public init(contact: PIMContact, isSelected: Bool = false) {
+        self.isSelected = isSelected
         self.contact = contact
     }
 
@@ -83,7 +121,8 @@ public struct ContactRowView: View {
 
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(contact.displayName)
-                    .brevFont(.subheadline, desktopSize: 14)
+                    .brevFont(.subheadline, desktopSize: 13)
+                    .fontWeight(isSelected ? .semibold : .medium)
                     .foregroundStyle(theme.textPrimary.color)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 if let subtitle = ContactPresentation.subtitle(
@@ -97,10 +136,9 @@ public struct ContactRowView: View {
             }
         }
         .padding(.vertical, BrevSpacing.xxs)
-        #if os(macOS)
-            .frame(minHeight: 44, alignment: .leading)
-        #endif
-            .accessibilityElement(children: .combine)
+        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -117,9 +155,10 @@ struct ContactMonogram: View {
             .lineLimit(1)
             .minimumScaleFactor(0.4)
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
-            .foregroundStyle(theme.accentTextOnTint(opacity: 0.14).color)
+            .foregroundStyle(theme.textPrimary.color)
             .frame(width: diameter, height: diameter)
-            .background(Circle().fill(theme.accent.color.opacity(0.14)))
+            .background(Circle().fill(theme.bgTertiary.color))
+            .overlay(Circle().strokeBorder(theme.border.color))
             .accessibilityHidden(true)
     }
 }

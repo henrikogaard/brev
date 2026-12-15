@@ -98,7 +98,7 @@ public struct ContactDetailView: View {
                     )
                 }
                 #if os(macOS)
-                if !contact.emails.isEmpty, !contact.phones.isEmpty {
+                if !emails.isEmpty, !phones.isEmpty {
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .top, spacing: BrevSpacing.xl) {
                             contactMethods
@@ -114,7 +114,7 @@ public struct ContactDetailView: View {
                 #else
                 contactMethods
                 #endif
-                if !contact.urls.isEmpty {
+                if !urls.isEmpty {
                     urlsSection
                 }
                 if !contact.dates.isEmpty {
@@ -157,7 +157,7 @@ public struct ContactDetailView: View {
             #endif
                 .padding(BrevSpacing.xl)
         }
-        .background(theme.bgPrimary.color)
+        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
         .accessibilityElement(children: .contain)
         .accessibilityLabel(
             String(localized: "Contact details", bundle: .module)
@@ -253,21 +253,48 @@ public struct ContactDetailView: View {
             .foregroundStyle(theme.textTertiary.color)
     }
 
+    private var emails: [PIMContactField] { contact.emails.filter { !$0.value.allSatisfy(\.isWhitespace) } }
+    private var phones: [PIMContactField] { contact.phones.filter { !$0.value.allSatisfy(\.isWhitespace) } }
+    private var urls: [PIMContactField] { contact.urls.filter { !$0.value.allSatisfy(\.isWhitespace) } }
+
+    private func contactMethod<Content: View>(_ value: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs, content: content)
+            Spacer(minLength: BrevSpacing.sm)
+            Button {
+                #if os(macOS)
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(value, forType: .string)
+                #else
+                UIPasteboard.general.string = value
+                #endif
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .foregroundStyle(theme.semanticAccent.color)
+                #if os(iOS)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                #endif
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Copy", bundle: .module))
+            .accessibilityValue(value)
+            .help(String(localized: "Copy", bundle: .module))
+        }
+    }
+
     @ViewBuilder
     private var contactMethods: some View {
-        if !contact.emails.isEmpty {
+        if !emails.isEmpty {
             detailSection(
                 title: String(localized: "Email", bundle: .module),
                 symbol: "envelope"
             ) {
                 ForEach(
-                    Array(contact.emails.enumerated()),
+                    Array(emails.enumerated()),
                     id: \.offset
                 ) { _, field in
-                    VStack(
-                        alignment: .leading,
-                        spacing: BrevSpacing.xxs
-                    ) {
+                    contactMethod(field.value) {
                         if let url = URL(
                             string: "mailto:\(field.value)"
                         ) {
@@ -276,9 +303,11 @@ public struct ContactDetailView: View {
                             } label: {
                                 Text(field.value)
                                     .brevFont(.body)
-                                    .foregroundStyle(
-                                        theme.accent.color
-                                    )
+                                    .foregroundStyle(theme.semanticAccent.color)
+                                #if os(iOS)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                                #endif
                             }
                             .buttonStyle(.plain)
                         } else {
@@ -295,19 +324,16 @@ public struct ContactDetailView: View {
                 }
             }
         }
-        if !contact.phones.isEmpty {
+        if !phones.isEmpty {
             detailSection(
                 title: String(localized: "Phone", bundle: .module),
                 symbol: "phone"
             ) {
                 ForEach(
-                    Array(contact.phones.enumerated()),
+                    Array(phones.enumerated()),
                     id: \.offset
                 ) { _, field in
-                    VStack(
-                        alignment: .leading,
-                        spacing: BrevSpacing.xxs
-                    ) {
+                    contactMethod(field.value) {
                         fieldText(field.value)
                         fieldLabel(
                             field.label,
@@ -361,18 +387,22 @@ public struct ContactDetailView: View {
             symbol: "link"
         ) {
             ForEach(
-                Array(contact.urls.enumerated()),
+                Array(urls.enumerated()),
                 id: \.offset
             ) { _, field in
-                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                contactMethod(field.value) {
                     if let url = URL(string: field.value),
-                       url.scheme?.hasPrefix("http") == true {
+                       ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
                         Button {
                             openURL(url)
                         } label: {
                             Text(field.value)
                                 .brevFont(.body)
-                                .foregroundStyle(theme.accent.color)
+                                .foregroundStyle(theme.semanticAccent.color)
+                            #if os(iOS)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            #endif
                         }
                         .buttonStyle(.plain)
                     } else {

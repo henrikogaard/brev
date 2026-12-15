@@ -160,7 +160,7 @@ struct CalendarEventChip: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: BrevRadius.sm)
-                    .fill(chipColor.opacity(isSelected ? 0.45 : 0.18))
+                    .fill(isSelected ? theme.selection.color : theme.bgSecondary.color)
             )
             .contentShape(Rectangle())
         }
@@ -178,11 +178,11 @@ struct CalendarEventChip: View {
         )
     }
 
-    /// The collection's provider color, or the theme accent when the
+    /// The collection's provider color, or the theme info color when the
     /// provider sent none (Rule 1 exempts data-driven colors).
     private var chipColor: Color {
         guard let hex = collection?.colorHex else {
-            return theme.accent.color
+            return theme.info.color
         }
         return BrevColor(hex).color
     }
@@ -300,8 +300,7 @@ struct CalendarDayColumn: View {
                 height: height,
                 alignment: .topLeading
             )
-            .background(tint.opacity(0.16))
-            .background(theme.bgPrimary.color)
+            .background(selected ? theme.selection.color : theme.bgSecondary.color)
             .overlay(alignment: .leading) { tint.frame(width: 3) }
             .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
             .overlay {
@@ -327,7 +326,7 @@ struct CalendarDayColumn: View {
 
     private func blockColor(for event: PIMEvent) -> Color {
         guard let hex = collectionFor(event)?.colorHex else {
-            return theme.accent.color
+            return theme.info.color
         }
         return BrevColor(hex).color
     }
