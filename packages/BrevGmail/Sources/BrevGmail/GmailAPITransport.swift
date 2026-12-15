@@ -482,6 +482,23 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
     ) async throws -> Response {
         let data = try await perform(request)
         guard !data.isEmpty else { throw GmailAPIError.malformedResponse }
+        return try Self.decode(type, from: data)
+    }
+
+    /// Sends `request` and decodes its JSON response, or returns `empty` when Gmail
+    /// answers with no body. Some list endpoints answer an empty list with
+    /// `204 No Content` instead of `{}`; filters do (seen live on 2026-12-15).
+    func send<Response: Decodable>(
+        _ request: GmailAPIRequest,
+        decoding type: Response.Type,
+        ifEmpty empty: Response
+    ) async throws -> Response {
+        let data = try await perform(request)
+        guard !data.isEmpty else { return empty }
+        return try Self.decode(type, from: data)
+    }
+
+    private static func decode<Response: Decodable>(_ type: Response.Type, from data: Data) throws -> Response {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch {
@@ -852,6 +869,47 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
         case .get, .put, .delete: return true
         case .post, .patch: return false
         }
+    }
+}
+
+// The connector gives the backend this transport, and the backend saves drafts,
+// sends mail and reads send-as aliases through it. Without these members the
+// protocol's defaults answered every one of those calls with `invalidRequest`.
+// The typed client already builds the requests, so the transport delegates to it.
+public extension GmailAPITransport {
+    /// Creates a Gmail draft from raw MIME source.
+    func createDraft(rawMIME: String, threadID: String? = nil) async throws -> GmailDraft {
+        try await GmailAPIClient(transport: self).createDraft(rawMIME: rawMIME, threadID: threadID)
+    }
+
+    /// Replaces a Gmail draft's raw MIME source.
+    func updateDraft(id: String, rawMIME: String, threadID: String? = nil) async throws -> GmailDraft {
+        try await GmailAPIClient(transport: self).updateDraft(id: id, rawMIME: rawMIME, threadID: threadID)
+    }
+
+    /// Lists Gmail drafts with their message identifiers.
+    func listDrafts(maxResults: Int, pageToken: String?) async throws -> GmailDraftPage {
+        try await GmailAPIClient(transport: self).listDrafts(maxResults: maxResults, pageToken: pageToken)
+    }
+
+    /// Deletes a Gmail draft.
+    func deleteDraft(id: String) async throws {
+        try await GmailAPIClient(transport: self).deleteDraft(id: id)
+    }
+
+    /// Sends an existing Gmail draft.
+    func sendDraft(id: String) async throws -> GmailMessage {
+        try await GmailAPIClient(transport: self).sendDraft(id: id)
+    }
+
+    /// Sends raw MIME through Gmail.
+    func sendMessage(rawMIME: String, threadID: String? = nil) async throws -> GmailMessage {
+        try await GmailAPIClient(transport: self).sendMessage(rawMIME: rawMIME, threadID: threadID)
+    }
+
+    /// Lists send-as aliases and signatures.
+    func listSendAs() async throws -> [GmailSendAs] {
+        try await GmailAPIClient(transport: self).listSendAs()
     }
 }
 

@@ -1,5 +1,21 @@
 # Worklog
 
+## 2026-12-15 — Agent — fix/gmail-live-qa
+
+- Goal: fix the Gmail failures found in the first live test of #455 and #456 on macmini-devbox, using a disposable Gmail account.
+- Found live: sending, draft autosave and server rules failed. Block Sender did nothing. Sign-in, labels and Auto-Reply with Grant access worked.
+- Changed:
+  - `GmailAPITransport` now implements `createDraft`, `updateDraft`, `listDrafts`, `deleteDraft`, `sendDraft`, `sendMessage` and `listSendAs`, delegating to `GmailAPIClient`. The connector hands the backend this transport, and the backend sends and saves drafts through it. Until now every one of those calls fell through to the protocol default, which throws `invalidRequest`.
+  - `users.settings.filters.list` answers `204 No Content` with an empty body when an account has no filters. A read-only probe against the test account confirmed this. A new `send(_:decoding:ifEmpty:)` treats that reply as an empty list; before, it failed as `malformedResponse`. Server rules, saving a rule and Block Sender all list filters first.
+- Verification:
+  - New tests failed before the fix with the live errors (`invalidRequest`, `malformedResponse`) and pass after it.
+  - `swift test` BrevGmail: 327 passed.
+  - swiftformat and swiftlint pass on the changed files.
+- Not changed, noted for the PR:
+  - The sidebar offers no top-level "New Folder" for Gmail, only "New Subfolder…" or the Move To sheet.
+  - Auto-Reply has no subject field.
+  - Deleting a parent label keeps its nested labels, as the code intends.
+
 ## 2026-12-14 — Agent — feat/gmail-settings-api (Gmail stack, layer 2 of 2)
 
 - Goal: Gmail accounts get working Auto-Reply, server rules (Gmail filters) and Block Sender. Stacked on `feat/gmail-labels-sync-smime`.

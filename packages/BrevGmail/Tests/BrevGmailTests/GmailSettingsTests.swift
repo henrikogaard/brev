@@ -69,6 +69,16 @@ struct GmailSettingsTests {
         ])
     }
 
+    /// Seen live on 2026-12-15: an account with no filters gets `204 No Content`
+    /// and an empty body, not `{}`. Server rules, saving a rule and Block Sender all
+    /// list filters first, so treating that as unreadable broke all three.
+    @Test("an account without filters lists none from Gmail's empty 204 reply")
+    func emptyFilterList() async throws {
+        let executor = SettingsExecutor { _ in (204, "") }
+        #expect(try await Self.client(executor).listFilters().isEmpty)
+        #expect(try await Self.service(executor).serverRules(for: Self.source).isEmpty)
+    }
+
     // MARK: Vacation mapping
 
     @Test("maps a server vacation responder to the single Gmail responder")
@@ -413,8 +423,9 @@ struct GmailSettingsTests {
 
     @Test("block sender creates a filter that moves mail to Spam")
     func blockSender() async throws {
+        // An account without filters gets `204 No Content`, as Gmail answers.
         let executor = SettingsExecutor { request in
-            request.httpMethod == "GET" ? (200, "{}") : (200, #"{"id":"b1"}"#)
+            request.httpMethod == "GET" ? (204, "") : (200, #"{"id":"b1"}"#)
         }
         try await Self.service(executor).blockSender(email: " spam@x.com ")
         let requests = await executor.requests()

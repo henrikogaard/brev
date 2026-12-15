@@ -602,7 +602,8 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
     public func listFilters() async throws -> [GmailFilter] {
         let response: GmailFilterListResponse = try await transport.send(
             GmailAPIRequest(method: .get, path: "/users/\(Self.pathComponent(userID))/settings/filters"),
-            decoding: GmailFilterListResponse.self
+            decoding: GmailFilterListResponse.self,
+            ifEmpty: GmailFilterListResponse(filter: nil)
         )
         return response.filter ?? []
     }
