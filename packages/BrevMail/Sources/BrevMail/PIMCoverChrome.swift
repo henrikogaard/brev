@@ -14,6 +14,16 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
+extension Binding where Value == String? {
+    /// Back keeps the selection. Tapping the same row again still needs to push detail.
+    func showingPIMDetail(in column: Binding<NavigationSplitViewColumn>) -> Self {
+        Binding(get: { wrappedValue }, set: { id in
+            wrappedValue = id
+            if id != nil { column.wrappedValue = .detail }
+        })
+    }
+}
+
 /// The navigation-bar Done button the Calendar, Contacts and Tasks covers
 /// share on iOS (audit findings P1 and P2).
 ///

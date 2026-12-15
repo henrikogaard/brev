@@ -14,6 +14,7 @@ import BrevCalendar
 @testable import BrevMail
 import BrevSettings
 import Foundation
+import SwiftUI
 import Testing
 
 /// Presentation contracts for the iOS PIM covers (audit findings P1-P4):
@@ -30,6 +31,24 @@ struct PIMNativeChromePresentationTests {
         #expect(BrevSection(link: .event(id: "event")) == .calendar)
         #expect(BrevSection(link: .contact(id: "person")) == .contacts)
         #expect(BrevSection(link: .task(id: "task")) == .tasks)
+    }
+
+    @Test("Reopening a selected organizer row after Back shows its detail again")
+    @MainActor
+    func reopenSelection() {
+        var id: String? = "event"
+        var column = NavigationSplitViewColumn.sidebar
+        let selection = Binding(get: { id }, set: { id = $0 })
+            .showingPIMDetail(in: Binding(get: { column }, set: { column = $0 }))
+        selection.wrappedValue = "event"
+        #expect(column == .detail)
+        column = .sidebar
+        selection.wrappedValue = nil
+        #expect(id == nil)
+        #expect(column == .sidebar)
+        selection.wrappedValue = "other"
+        #expect(id == "other")
+        #expect(column == .detail)
     }
 
     @Test("An incoming section change waits until the open editor closes")

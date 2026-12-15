@@ -244,10 +244,7 @@ public struct TasksRootView: View {
         } else {
             TasksListView(
                 sections: sections,
-                selectedTaskID: Binding(get: { model.selectedTaskID }, set: {
-                    model.selectedTaskID = $0
-                    preferredCompactColumn = .detail
-                }),
+                selectedTaskID: Bindable(model).selectedTaskID.showingPIMDetail(in: $preferredCompactColumn),
                 onToggleCompleted: { task in Task { await changeCompletion(task) } },
                 canEdit: { editing?.canEdit($0) == true },
                 listTitle: { model.groupsByList ? model.source(for: $0)?.displayName : model.listTitle(for: $0) },

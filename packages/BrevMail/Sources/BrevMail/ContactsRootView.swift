@@ -218,10 +218,7 @@ public struct ContactsRootView: View {
         } else {
             ContactsListView(
                 sections: sections,
-                selectedContactID: Binding(get: { model.selectedContactID }, set: {
-                    model.selectedContactID = $0
-                    preferredCompactColumn = .detail
-                })
+                selectedContactID: Bindable(model).selectedContactID.showingPIMDetail(in: $preferredCompactColumn)
             )
         }
     }

@@ -268,6 +268,10 @@ public struct CalendarRootView: View {
         .toolbar { toolbarContent }
     }
 
+    private var occurrenceSelection: Binding<PIMEventOccurrence.ID?> {
+        Bindable(model).selectedOccurrenceID.showingPIMDetail(in: $preferredCompactColumn)
+    }
+
     @ViewBuilder
     private var content: some View {
         if model.isLoading, model.events.isEmpty {
@@ -290,8 +294,7 @@ public struct CalendarRootView: View {
                 CalendarAgendaView(
                     days: model.days,
                     collectionFor: { model.collection(for: $0) },
-                    selectedOccurrenceID: Bindable(model)
-                        .selectedOccurrenceID
+                    selectedOccurrenceID: occurrenceSelection
                 )
             case .day:
                 CalendarDayView(
@@ -301,8 +304,7 @@ public struct CalendarRootView: View {
                     ),
                     placements: model.timedLanes(onDay: model.selectedDay),
                     collectionFor: { model.collection(for: $0) },
-                    selectedOccurrenceID: Bindable(model)
-                        .selectedOccurrenceID
+                    selectedOccurrenceID: occurrenceSelection
                 )
             case .week:
                 CalendarWeekView(
@@ -310,8 +312,7 @@ public struct CalendarRootView: View {
                     allDayFor: { model.allDayEvents(onDay: $0) },
                     lanesFor: { model.timedLanes(onDay: $0) },
                     collectionFor: { model.collection(for: $0) },
-                    selectedOccurrenceID: Bindable(model)
-                        .selectedOccurrenceID,
+                    selectedOccurrenceID: occurrenceSelection,
                     onSelectDay: { day in
                         model.selectDay(day)
                         model.viewMode = .day
@@ -322,8 +323,7 @@ public struct CalendarRootView: View {
                     weeks: model.selectedMonthWeeks,
                     eventsFor: { model.events(onDay: $0) },
                     collectionFor: { model.collection(for: $0) },
-                    selectedOccurrenceID: Bindable(model)
-                        .selectedOccurrenceID,
+                    selectedOccurrenceID: occurrenceSelection,
                     onSelectDay: { day in
                         model.selectDay(day)
                         model.viewMode = .day
