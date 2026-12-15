@@ -71,6 +71,30 @@ workspaces. Do not put values in prompts, knowledge files, logs, or tracked file
 - Keep #11/#14 open until their acceptance evidence and maintainer acceptance
   are recorded; #3 depends on #11.
 
+## Gmail live smoke
+
+`scripts/gmail-live-smoke.sh` runs the native Gmail backend against a disposable
+Gmail account through the production wiring (`GmailAccountConnector.standard`
+and `provision`). It sends mail, so use a dedicated test account. It covers
+labels (including nested delete), send, drafts, junk, Trash, server rules,
+Block Sender and a read of the vacation responder.
+
+- Set `BREV_LIVE_GMAIL_CLIENT_ID` and `BREV_LIVE_GMAIL_REFRESH_TOKEN`, plus
+  `BREV_LIVE_GMAIL_CLIENT_SECRET` when the OAuth client has one. Without the
+  first two the script prints a skip line and exits 0; `--require-live` makes
+  that exit 2.
+- Get the refresh token once with
+  `scripts/gmail-live-smoke.sh --sign-in --token-file <path>`. It opens the
+  consent page, requests Brev's Gmail grant plus `gmail.settings.basic`, and
+  writes the token to the file with mode 600 without printing it. Later runs
+  read it with `--token-file <path>`.
+- Server rules and Block Sender need `gmail.settings.basic`; without it they
+  print SKIP, or FAIL with `--require-settings`.
+- Safety: every object is named `Brev Smoke <8 hex>`, is deleted at the end
+  even after a failure, and output never shows addresses, tokens or bodies.
+  Only the sent message stays, in Trash.
+- `--compile-only` builds the generated runner without network access.
+
 References: [Google Picker setup](https://developers.google.com/workspace/drive/picker/guides/web-picker),
 [OAuth consent configuration](https://developers.google.com/workspace/guides/configure-oauth-consent),
 [Calendar, Contacts & Tasks design](../design/calendar-contacts-tasks.md).

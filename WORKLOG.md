@@ -8,10 +8,15 @@
   - `GmailAPITransport` now implements `createDraft`, `updateDraft`, `listDrafts`, `deleteDraft`, `sendDraft`, `sendMessage` and `listSendAs`, delegating to `GmailAPIClient`. The connector hands the backend this transport, and the backend sends and saves drafts through it. Until now every one of those calls fell through to the protocol default, which throws `invalidRequest`.
   - `users.settings.filters.list` answers `204 No Content` with an empty body when an account has no filters. A read-only probe against the test account confirmed this. A new `send(_:decoding:ifEmpty:)` treats that reply as an empty list; before, it failed as `malformedResponse`. Server rules, saving a rule and Block Sender all list filters first.
   - Deleting a Gmail label now deletes its nested labels first, deepest first, and stops at the first failure. Gmail's web client does the same, and Brev's confirmation already said "and all subfolders". Live, the child had survived as a stray label.
+  - Removed every default implementation in `GmailAPITransporting` and `GmailAPIClientProtocol` that only threw `invalidRequest`. A production type that misses a Gmail call now fails to build. The defaults moved to `GmailTestDoubleDefaults.swift` in the test target. `GmailAPIClient` used as a transport lacked `getThread` and now delegates to its transport.
+  - New opt-in `scripts/gmail-live-smoke.sh` (with `--sign-in --token-file` to get a refresh token) and `scripts/test-gmail-live-smoke.sh`, wired into `scripts/test.sh`. Documented in `docs/qa/google-integration-setup.md`.
 - Verification:
   - New tests failed before the fix with the live errors (`invalidRequest`, `malformedResponse`) and pass after it.
   - `swift test` BrevGmail: 329 passed.
   - swiftformat and swiftlint pass on the changed files.
+  - Guard check: deleting `listSendAs` from the `GmailAPITransport` extension fails `swift build` with `type 'GmailAPITransport' does not conform to protocol 'GmailAPITransporting'`.
+  - `swift test` BrevGmail: 329 passed after the default move. `scripts/test-gmail-live-smoke.sh` passes; `scripts/gmail-live-smoke.sh --compile-only` builds the runner. shellcheck clean on both scripts.
+  - Not run: the live smoke itself (no credentials in this session).
 - Not changed, noted for the PR:
   - The sidebar offers no top-level "New Folder" for Gmail, only "New Subfolder…" or the Move To sheet.
   - Auto-Reply has no subject field.
