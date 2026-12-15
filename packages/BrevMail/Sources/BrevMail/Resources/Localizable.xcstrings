@@ -232,6 +232,17 @@
         }
       }
     },
+    "Set up mail first. Then choose whether to connect Calendar, Contacts and Tasks.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sett opp e-post først. Deretter kan du velge om du vil koble til Kalender, Kontakter og Oppgaver."
+          }
+        }
+      }
+    },
     "Welcome to Brev": {
       "extractionState": "manual",
       "localizations": {
@@ -13106,13 +13117,13 @@
         }
       }
     },
-    "Pick an event from the agenda.": {
+    "Select an event to see its details.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Velg en hendelse fra agendaen."
+            "value": "Velg en hendelse for å se detaljer."
           }
         }
       }

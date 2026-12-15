@@ -45,6 +45,15 @@ struct PhoneMailboxSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
+    @Test("iPhone onboarding introduces the optional services before sign-in")
+    func organizerPicker() {
+        let session = AppSessionTests.organizerSession(provider: BrevAccount.imapSMTPBackendIdentifier)
+        let host = lightHost(LoginView(session: session).brevTheme(.brevMonoLight))
+        assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
+                       named: "services",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
     // UIKit controls otherwise inherit the simulator's last appearance during a light fixture.
     private func lightHost<Content: View>(_ view: Content) -> UIHostingController<Content> {
         let host = UIHostingController(rootView: view)

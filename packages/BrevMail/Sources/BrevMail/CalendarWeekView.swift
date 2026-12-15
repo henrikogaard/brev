@@ -69,9 +69,9 @@ public struct CalendarWeekView: View {
             if days.contains(where: { !allDayFor($0).isEmpty }) {
                 allDayRow
             }
-            ScrollView {
+            CalendarTimeGrid(minimumHourHeight: hourHeight) { hourHeight in
                 HStack(spacing: 0) {
-                    hourRuler
+                    hourRuler(hourHeight: hourHeight)
                     ForEach(days, id: \.self) { day in
                         CalendarDayColumn(
                             placements: lanesFor(day),
@@ -103,15 +103,15 @@ public struct CalendarWeekView: View {
                 } label: {
                     VStack(spacing: BrevSpacing.xxs) {
                         Text(day.formatted(
-                            .dateTime.weekday(.abbreviated)
+                            CalendarGridLayout.displayStyle(.dateTime.weekday(.abbreviated), calendar: calendar)
                         ))
                         .brevFont(.caption)
                         .foregroundStyle(theme.textSecondary.color)
-                        Text(day.formatted(.dateTime.day()))
+                        Text(day.formatted(CalendarGridLayout.displayStyle(.dateTime.day(), calendar: calendar)))
                             .brevFont(.subheadline)
                             .foregroundStyle(
                                 isToday(day)
-                                    ? theme.bgPrimary.color
+                                    ? theme.onAccent.color
                                     : theme.textPrimary.color
                             )
                             .lineLimit(1)
@@ -131,7 +131,7 @@ public struct CalendarWeekView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(
                     day.formatted(
-                        .dateTime.weekday(.wide).month().day()
+                        CalendarGridLayout.displayStyle(.dateTime.weekday(.wide).month().day(), calendar: calendar)
                     )
                 )
                 .accessibilityHint(
@@ -177,10 +177,10 @@ public struct CalendarWeekView: View {
 
     // MARK: - Hour ruler
 
-    private var hourRuler: some View {
+    private func hourRuler(hourHeight: CGFloat) -> some View {
         VStack(spacing: 0) {
             ForEach(0 ..< 24, id: \.self) { hour in
-                Text(hourText(hour))
+                Text(verbatim: CalendarGridLayout.hourLabel(hour, calendar: calendar))
                     .brevFont(.caption)
                     .foregroundStyle(theme.textTertiary.color)
                     .frame(height: hourHeight, alignment: .top)
@@ -192,12 +192,5 @@ public struct CalendarWeekView: View {
 
     private func isToday(_ day: Date) -> Bool {
         calendar.isDate(day, inSameDayAs: now)
-    }
-
-    private func hourText(_ hour: Int) -> String {
-        var components = DateComponents()
-        components.hour = hour
-        let date = calendar.date(from: components) ?? Date()
-        return date.formatted(.dateTime.hour())
     }
 }

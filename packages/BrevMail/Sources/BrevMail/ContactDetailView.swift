@@ -97,71 +97,23 @@ public struct ContactDetailView: View {
                         lineLimit: nil
                     )
                 }
-                if !contact.emails.isEmpty {
-                    detailSection(
-                        title: String(localized: "Email", bundle: .module),
-                        symbol: "envelope"
-                    ) {
-                        ForEach(
-                            Array(contact.emails.enumerated()),
-                            id: \.offset
-                        ) { _, field in
-                            VStack(
-                                alignment: .leading,
-                                spacing: BrevSpacing.xxs
-                            ) {
-                                if let url = URL(
-                                    string: "mailto:\(field.value)"
-                                ) {
-                                    Button {
-                                        openURL(url)
-                                    } label: {
-                                        Text(field.value)
-                                            .brevFont(.body)
-                                            .foregroundStyle(
-                                                theme.accent.color
-                                            )
-                                    }
-                                    .buttonStyle(.plain)
-                                } else {
-                                    fieldText(field.value)
-                                }
-                                fieldLabel(
-                                    field.label,
-                                    fallback: String(
-                                        localized: "Email",
-                                        bundle: .module
-                                    )
-                                )
-                            }
+                #if os(macOS)
+                if !contact.emails.isEmpty, !contact.phones.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: BrevSpacing.xl) {
+                            contactMethods
+                        }
+                        .frame(minWidth: 600, alignment: .leading)
+                        VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+                            contactMethods
                         }
                     }
+                } else {
+                    contactMethods
                 }
-                if !contact.phones.isEmpty {
-                    detailSection(
-                        title: String(localized: "Phone", bundle: .module),
-                        symbol: "phone"
-                    ) {
-                        ForEach(
-                            Array(contact.phones.enumerated()),
-                            id: \.offset
-                        ) { _, field in
-                            VStack(
-                                alignment: .leading,
-                                spacing: BrevSpacing.xxs
-                            ) {
-                                fieldText(field.value)
-                                fieldLabel(
-                                    field.label,
-                                    fallback: String(
-                                        localized: "Phone",
-                                        bundle: .module
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }
+                #else
+                contactMethods
+                #endif
                 if !contact.urls.isEmpty {
                     urlsSection
                 }
@@ -198,8 +150,12 @@ public struct ContactDetailView: View {
                 }
                 provenanceFooter
             }
-            .padding(BrevSpacing.xl)
             .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(macOS)
+                .frame(maxWidth: 720)
+                .frame(maxWidth: .infinity)
+            #endif
+                .padding(BrevSpacing.xl)
         }
         .background(theme.bgPrimary.color)
         .accessibilityElement(children: .contain)
@@ -232,69 +188,13 @@ public struct ContactDetailView: View {
 
     // MARK: - Actions
 
-    /// Edit/Delete affordances for writable sources — plain buttons so
-    /// the row reads as inline text actions, not chrome.
     private var actionRow: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: BrevSpacing.lg) {
-                actionButtons
-            }
-            .fixedSize(horizontal: true, vertical: false)
-
-            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                actionButtons
-            }
-        }
-        .accessibilityElement(children: .contain)
-    }
-
-    @ViewBuilder
-    private var actionButtons: some View {
-        if let onEdit {
-            Button {
-                onEdit()
-            } label: {
-                Label(
-                    String(localized: "Edit", bundle: .module),
-                    systemImage: "pencil"
-                )
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.accent.color)
-            }
-            .buttonStyle(.plain)
-        }
-        if onDelete != nil {
-            Button(role: .destructive) {
-                showsDeleteConfirmation = true
-            } label: {
-                Label(
-                    String(localized: "Delete", bundle: .module),
-                    systemImage: "trash"
-                )
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.danger.color)
-            }
-            .buttonStyle(.plain)
-        }
-        if let deepLinkURL {
-            Button {
-                PIMDeepLinkCopy.copy(deepLinkURL)
-            } label: {
-                Label(
-                    String(localized: "Copy Link", bundle: .module),
-                    systemImage: "link"
-                )
-                .brevFont(.subheadline)
-                .foregroundStyle(theme.accent.color)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint(
-                String(
-                    localized: "Copies a link that reopens this contact in Brev",
-                    bundle: .module
-                )
-            )
-        }
+        PIMDetailActions(
+            onEdit: onEdit,
+            onDelete: onDelete == nil ? nil : { showsDeleteConfirmation = true },
+            link: deepLinkURL,
+            linkHint: String(localized: "Copies a link that reopens this contact in Brev", bundle: .module)
+        )
     }
 
     /// The brev:// link that reopens this cached contact (#10).
@@ -351,6 +251,75 @@ public struct ContactDetailView: View {
         Text(ContactPresentation.fieldLabel(label, fallback: fallback))
             .brevFont(.caption)
             .foregroundStyle(theme.textTertiary.color)
+    }
+
+    @ViewBuilder
+    private var contactMethods: some View {
+        if !contact.emails.isEmpty {
+            detailSection(
+                title: String(localized: "Email", bundle: .module),
+                symbol: "envelope"
+            ) {
+                ForEach(
+                    Array(contact.emails.enumerated()),
+                    id: \.offset
+                ) { _, field in
+                    VStack(
+                        alignment: .leading,
+                        spacing: BrevSpacing.xxs
+                    ) {
+                        if let url = URL(
+                            string: "mailto:\(field.value)"
+                        ) {
+                            Button {
+                                openURL(url)
+                            } label: {
+                                Text(field.value)
+                                    .brevFont(.body)
+                                    .foregroundStyle(
+                                        theme.accent.color
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            fieldText(field.value)
+                        }
+                        fieldLabel(
+                            field.label,
+                            fallback: String(
+                                localized: "Email",
+                                bundle: .module
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        if !contact.phones.isEmpty {
+            detailSection(
+                title: String(localized: "Phone", bundle: .module),
+                symbol: "phone"
+            ) {
+                ForEach(
+                    Array(contact.phones.enumerated()),
+                    id: \.offset
+                ) { _, field in
+                    VStack(
+                        alignment: .leading,
+                        spacing: BrevSpacing.xxs
+                    ) {
+                        fieldText(field.value)
+                        fieldLabel(
+                            field.label,
+                            fallback: String(
+                                localized: "Phone",
+                                bundle: .module
+                            )
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private var addressesSection: some View {

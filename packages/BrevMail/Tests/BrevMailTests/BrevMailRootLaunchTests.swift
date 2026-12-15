@@ -45,6 +45,46 @@ final class BrevMailRootLaunchTests: XCTestCase {
     }
 
     @MainActor
+    func testSwitcherReplacesTheVisiblePaneAndReturnsToMail() {
+        let route = BrevWorkspaceRoute()
+        var visible: BrevSection?
+        let workspace = BrevWorkspace(
+            route: route,
+            selection: Binding(get: { route.section }, set: { route.open($0) })
+        ) { section in
+            AnyView(Color.clear
+                .onAppear { visible = section }
+                .onDisappear {
+                    if visible == section { visible = nil }
+                }
+                .id(section))
+        }
+        let root = BrevMailRootView(backend: MockBackend())
+            .environment(\.brevWorkspace, workspace)
+            .brevTheme(.brevMonoLight)
+        let host = UIHostingController(rootView: root)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+
+        // A binding alone can update the highlighted button without ever
+        // replacing Mail. Observe the mounted content in the same window.
+        for section in [BrevSection.calendar, .contacts, .tasks, .mail] {
+            workspace.open(section)
+            let expected = section == .mail ? nil : section
+            let deadline = Date().addingTimeInterval(3)
+            repeat {
+                window.layoutIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            } while visible != expected && Date() < deadline
+            XCTAssertEqual(visible, expected)
+        }
+    }
+
+    @MainActor
     func testRemovedHingeObserverCannotOverwriteTheNewSection() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
         let observer = HingeDivisionRegionObserver.HingeDivisionObserverView()

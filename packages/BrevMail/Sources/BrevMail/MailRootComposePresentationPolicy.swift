@@ -368,13 +368,9 @@ enum MailRootSettingsToolbarPolicy {
         ) == .navigationTitleMenu
     }
 
-    /// Whether the Mailboxes screen mounts Apple Mail's bottom status + Compose
-    /// bar on iOS.
-    ///
-    /// On regular-width iPad split views the adjacent message list column
-    /// already mounts Compose in its bottom bar, so the sidebar omits the
-    /// duplicate bar and leaves room for the anchored utility dock (#398).
-    static func showsSidebarBottomBar(
+    /// Compact Mailboxes puts Compose and sync status in the navigation bar.
+    /// On iPad the adjacent inbox already provides these actions.
+    static func showsSidebarActions(
         platform: MailRootToolbarPlatform,
         hasContent: Bool,
         isCompactWidth: Bool = true

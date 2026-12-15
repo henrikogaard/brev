@@ -50,8 +50,9 @@ public struct TaskDetailView: View {
 
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 header
+                PIMDetailActions(onEdit: onEdit, onDelete: onDelete, link: PIMDeepLinkPolicy.url(forTaskID: task.id))
                 if isPendingSync {
                     PIMPendingSyncBadge()
                 }
@@ -67,17 +68,36 @@ public struct TaskDetailView: View {
                     )
                 }
                 BrevDivider()
-                fields
+                #if os(macOS)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: BrevSpacing.xxl) {
+                        taskDates
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                        taskDates
+                    }
+                }
+                #else
+                taskDates
+                #endif
+                notes
                 provenance
             }
-            .padding(BrevSpacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(macOS)
+                .frame(maxWidth: 720)
+                .frame(maxWidth: .infinity)
+                .padding(BrevSpacing.xl)
+            #else
+                .padding(BrevSpacing.md)
+            #endif
         }
         .background(theme.bgPrimary.color)
     }
 
     private var header: some View {
-        HStack(spacing: BrevSpacing.sm) {
+        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
             Image(
                 systemName: task.isCompleted
                     ? "checkmark.circle.fill" : "circle"
@@ -93,39 +113,12 @@ public struct TaskDetailView: View {
             .brevFont(.title)
             .foregroundStyle(theme.textPrimary.color)
             .strikethrough(task.isCompleted)
-            Spacer()
-            if let url = PIMDeepLinkPolicy.url(forTaskID: task.id) {
-                BrevIconButton(
-                    systemName: "link",
-                    accessibilityLabel: "copyLink.lower",
-                    bundle: .module
-                ) {
-                    PIMDeepLinkCopy.copy(url)
-                }
-            }
-            if let onEdit {
-                BrevIconButton(
-                    systemName: "pencil",
-                    accessibilityLabel: "editTask.lower",
-                    bundle: .module
-                ) {
-                    onEdit()
-                }
-            }
-            if let onDelete {
-                BrevIconButton(
-                    systemName: "trash",
-                    accessibilityLabel: "Delete task",
-                    bundle: .module
-                ) {
-                    onDelete()
-                }
-            }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     @ViewBuilder
-    private var fields: some View {
+    private var taskDates: some View {
         field(String(localized: "Status", bundle: .module)) {
             Text(statusText)
                 .brevFont(.body)
@@ -154,6 +147,10 @@ public struct TaskDetailView: View {
                 .foregroundStyle(theme.textPrimary.color)
             }
         }
+    }
+
+    @ViewBuilder
+    private var notes: some View {
         if let notes = task.notes,
            !notes.trimmingCharacters(in: .whitespacesAndNewlines)
            .isEmpty {

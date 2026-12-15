@@ -4,6 +4,13 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Calendar opens Day near the selected or first meeting. Timed events keep their calendar color on a narrow stripe with readable text alongside.
+- Calendar, Contacts and Tasks now share labeled actions that wrap on narrow screens. Mac asks before deleting a task. Contact initials follow the chosen accent on both platforms.
+
+- The four mode buttons stay in place across Mailboxes, the inbox, Calendar, Contacts and Tasks. On Mac the last row stays clear of the buttons. On iPhone the inbox keeps Search and Compose up top. On iPad and unfolded Duo you can browse events, contacts and tasks alongside their details.
+- Calendar uses more of a large Mac window for the grid and shows more events on busy days. Contacts and Tasks place related fields side by side where space permits. Calendar time labels now follow the time zone used to position events.
+- On iPhone and iPad, account setup explains when you can connect Calendar, Contacts and Tasks before you sign in.
+
 - Fixed: new-mail alerts and the macOS drop-down panel now appear only for unread Inbox arrivals; sent mail, drafts, spam and trash no longer alert.
 - Gmail accounts gained several features and fixes:
   - Create, rename and delete Gmail labels from the sidebar. Renaming a parent label also renames its nested labels.

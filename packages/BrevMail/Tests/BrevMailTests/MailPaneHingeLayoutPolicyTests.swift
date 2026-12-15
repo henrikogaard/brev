@@ -27,6 +27,9 @@ struct MailPaneHingeLayoutPolicyTests {
             containerSize: CGSize(width: 669, height: 906),
             divisionRect: CGRect(x: 0, y: 431.5, width: 669, height: 40)
         )
+        #expect(landscape.organizerDivision?.orientation == .vertical)
+        #expect(portrait.organizerDivision?.orientation == .horizontal)
+        #expect(HingeDivisionObservation.empty.organizerDivision == nil)
         #expect(landscape.organizerSetupInsets.trailing == 495.5)
         #expect(landscape.organizerSetupInsets.bottom == 0)
         #expect(portrait.organizerSetupInsets.bottom == 474.5)

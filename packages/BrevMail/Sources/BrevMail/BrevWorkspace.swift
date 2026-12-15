@@ -174,21 +174,23 @@ private struct BrevWorkspaceHost: ViewModifier {
 
 #if os(iOS)
 extension EnvironmentValues {
-    @Entry var organizerSetupInsets = EdgeInsets()
+    @Entry var organizerHinge = HingeDivisionObservation.empty
 }
 #endif
 
-/// The same destinations in the sidebar, organizer and compact Mail toolbar.
+/// The window owns one switcher across Mail and the organizers.
 struct BrevSectionSwitcher: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
     @Binding var selection: BrevSection
     #if os(macOS)
     @State private var hovered: BrevSection?
+    // The minimum Mail sidebar is 180 pt. Keep the same four hit targets even
+    // when the leading pane is an entire calendar or a full-width setup page.
+    static let desktopHeight: CGFloat = 32 + 2 * (BrevSpacing.xs + BrevSpacing.sm)
     private let buttonHeight: CGFloat = 32
     private let symbolSize: CGFloat = 16
     #else
-    var inToolbar = false
     private let buttonHeight: CGFloat = 44
     private let symbolSize: CGFloat = 19
     #endif
@@ -196,16 +198,10 @@ struct BrevSectionSwitcher: View {
     var body: some View {
         #if os(macOS)
         track
-            .frame(maxWidth: 260)
+            .frame(width: 180, height: Self.desktopHeight)
         #else
-        if inToolbar {
-            // The native toolbar supplies the outer glass and the search transition.
-            buttons(labelled: false)
-                .frame(width: buttonHeight * CGFloat(BrevSection.allCases.count))
-        } else {
-            track
-                .frame(maxWidth: 420)
-        }
+        track
+            .frame(maxWidth: 420)
         #endif
     }
 
@@ -240,7 +236,7 @@ struct BrevSectionSwitcher: View {
                             .frame(height: 21)
                         if labelled {
                             Text(verbatim: section.title)
-                                .font(.caption.weight(selected ? .semibold : .medium))
+                                .font(.caption.weight(.medium))
                                 .fixedSize()
                                 .padding(.horizontal, BrevSpacing.xs)
                         }
@@ -273,3 +269,22 @@ struct BrevSectionSwitcher: View {
         }
     }
 }
+
+#if os(iOS)
+extension View {
+    /// A single bottom edge for Mailboxes, message lists and every organizer, outside native toolbars.
+    func workspaceDock(selection: Binding<BrevSection>?, trailingInset: CGFloat) -> some View {
+        // A native bottom toolbar can draw through a safe-area inset. Give
+        // navigation its own bounds so native actions stay above the switcher.
+        VStack(spacing: 0) {
+            self.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let selection {
+                BrevSectionSwitcher(selection: selection)
+                    .padding(.trailing, trailingInset)
+                    .frame(maxWidth: .infinity)
+                    .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
+            }
+        }
+    }
+}
+#endif

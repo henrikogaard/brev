@@ -342,7 +342,7 @@ public struct CalendarEventEditorView: View {
             .background(
                 Circle().fill(selected ? theme.accent.color : theme.bgSecondary.color)
             )
-            .foregroundStyle(selected ? theme.bgPrimary.color : theme.textPrimary.color)
+            .foregroundStyle(selected ? theme.onAccent.color : theme.textPrimary.color)
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         #else
@@ -352,7 +352,7 @@ public struct CalendarEventEditorView: View {
             .background(
                 Circle().fill(selected ? theme.accent.color : theme.bgSecondary.color)
             )
-            .foregroundStyle(selected ? theme.bgPrimary.color : theme.textPrimary.color)
+            .foregroundStyle(selected ? theme.onAccent.color : theme.textPrimary.color)
         #endif
     }
 

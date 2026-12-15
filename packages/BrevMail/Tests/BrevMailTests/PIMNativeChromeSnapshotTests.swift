@@ -11,6 +11,7 @@
  */
 
 #if canImport(UIKit)
+import BrevBackend
 import BrevCalendar
 import BrevDesign
 @testable import BrevMail
@@ -191,11 +192,58 @@ struct PIMNativeChromeSnapshotTests {
             VStack(spacing: BrevSpacing.lg) {
                 BrevSectionSwitcher(selection: .constant(.calendar))
                     .frame(width: 320)
-                BrevSectionSwitcher(selection: .constant(.mail), inToolbar: true)
+                BrevSectionSwitcher(selection: .constant(.mail))
+                    .frame(width: 320)
             }
             .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large),
             variant: variant, named: "switcher"
         )
+    }
+
+    @Test("Mailbox and organizer toolbars keep one bottom edge for all four modes")
+    func workspacePositions() {
+        for section in BrevSection.allCases {
+            let view = Group {
+                switch section {
+                case .mail:
+                    let account = BrevAccount(id: "work", displayName: "Work", emailAddress: "work@example.org")
+                    let source = MailSourceSection(
+                        id: MailSourceID(accountID: account.id, mailboxID: "inbox"),
+                        account: account,
+                        mailbox: Mailbox(id: "inbox", email: account.emailAddress, displayName: "Work"),
+                        folders: [Folder(id: "in", name: "Inbox", role: .inbox, unreadCount: 3)]
+                    )
+                    NavigationStack {
+                        FolderSidebar(navigation: MailNavigationState(), folders: [], sourceSections: [source],
+                                      onManageProfiles: {}, onOpenSettings: {})
+                            .mailboxStatus("Up to date")
+                            .navigationTitle("Mailboxes")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    Button {} label: {
+                                        Image(systemName: "square.and.pencil")
+                                            .foregroundStyle(BrevTheme.brevMonoLight.accent.color)
+                                            .frame(minWidth: 44, minHeight: 44)
+                                    }
+                                }
+                            }
+                    }
+                case .calendar: CalendarRootView(model: CalendarBrowsingModel(), onOpenSettings: { _ in })
+                case .contacts: ContactsRootView(model: ContactsBrowsingModel(), onOpenSettings: { _ in })
+                case .tasks: TasksRootView(model: TasksBrowsingModel(), onOpenSettings: { _ in })
+                }
+            }
+            .workspaceDock(selection: .constant(section), trailingInset: 0)
+            .brevTheme(.brevMonoLight)
+            // Render each selection from the same phone viewport, including
+            // the Mailboxes toolbar and the shared switcher.
+            let host = UIHostingController(rootView: view)
+            host.overrideUserInterfaceStyle = .light
+            assertSnapshot(of: host, as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
+                           named: "dock-\(section.symbol)",
+                           record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+        }
     }
 
     // MARK: - Calendar grids (P3)
@@ -255,6 +303,15 @@ struct PIMNativeChromeSnapshotTests {
         .padding(.horizontal, 16)
         .frame(maxHeight: .infinity, alignment: .top)
         Self.snapshot(rows, variant: variant, named: "task-rows")
+    }
+
+    @Test("Task actions wrap below a long title", arguments: Variant.allCases)
+    func taskDetail(variant: Variant) {
+        Self.snapshot(TaskDetailView(
+            task: Self.task("t1", "Confirm the revised launch date with Harbour Logistics",
+                            due: Self.date(day: 15, hour: 12), notes: "Check the delivery window."),
+            onEdit: {}, onDelete: {}
+        ), variant: variant, named: "task-detail")
     }
 
     @Test("contact initials and full names stay legible", arguments: Variant.allCases)

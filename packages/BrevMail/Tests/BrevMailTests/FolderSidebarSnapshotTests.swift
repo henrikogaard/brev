@@ -25,6 +25,83 @@ import Testing
 @Suite("Folder sidebar snapshots")
 @MainActor
 struct FolderSidebarSnapshotTests {
+    @Test("Desktop switcher has four equal slots in both appearances", arguments: ["dark", "light"])
+    func workspaceDock(mode: String) {
+        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        let view = BrevSectionSwitcher(selection: .constant(.calendar))
+            .background(theme.bgPrimary.color)
+            .brevTheme(theme)
+            .environment(\.colorScheme, theme.mode.colorScheme)
+        let host = NSHostingController(rootView: view)
+        assertSnapshot(
+            of: organizerImage(of: host, size: CGSize(width: 180, height: BrevSectionSwitcher.desktopHeight)),
+            as: .image,
+            named: mode,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    @Test("The native split gives the month room and reserves the dock only in the leading column")
+    func organizerColumns() async throws {
+        let route = BrevWorkspaceRoute()
+        let workspace = BrevWorkspace(route: route, selection: .constant(.calendar)) { _ in AnyView(EmptyView()) }
+        let view = PIMNavigation(
+            columnVisibility: .constant(.doubleColumn),
+            preferredCompactColumn: .constant(.sidebar),
+            layout: .calendarGrid, hasSources: true,
+            searchText: .constant(""), searchPrompt: "Search events", onDismiss: nil
+        ) {
+            Button("Last event") {}
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        } detail: {
+            Button("Event detail") {}
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        }
+        .environment(\.brevWorkspace, workspace)
+        .overlay(alignment: .bottomLeading) {
+            BrevSectionSwitcher(selection: workspace.selection)
+        }
+        .frame(width: 1800, height: 900)
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer { window.close() }
+        let last = try await MailHostedControl.element(in: window, containing: "Last event", role: .button)
+        let detail = try await MailHostedControl.element(in: window, containing: "Event detail", role: .button)
+        let dock = try await MailHostedControl.element(in: window, containing: BrevSection.mail.title, role: .button)
+        #expect(last.frame.maxX - dock.frame.minX > 950)
+        #expect(last.frame.minY > dock.frame.maxY)
+        #expect(detail.frame.minY < dock.frame.midY)
+    }
+
+    @Test("The four desktop destinations stay in the same place across sidebar sizes")
+    func stableWorkspaceButtons() async throws {
+        func frames(for section: BrevSection, width: CGFloat) async throws -> [CGRect] {
+            let view = BrevSectionSwitcher(selection: .constant(section))
+                .frame(width: width, height: 420, alignment: .bottomLeading)
+                .frame(width: 1200, alignment: .leading)
+                .brevTheme(.brevMonoDark)
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.isReleasedWhenClosed = false
+            window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+            window.orderBack(nil)
+            defer { window.close() }
+            var result: [CGRect] = []
+            for destination in BrevSection.allCases {
+                let button = try await MailHostedControl.element(in: window, containing: destination.title, role: .button)
+                result.append(button.frame)
+            }
+            return result
+        }
+        let reference = try await frames(for: .mail, width: 180)
+        #expect(reference.allSatisfy { $0.width >= 32 && $0.height >= 32 })
+        for section in BrevSection.allCases {
+            let current = try await frames(for: section, width: section == .calendar ? 1200 : 360)
+            #expect(current == reference)
+        }
+    }
+
     @Test("Bokmål Retry fits at the minimum sidebar width beside Settings")
     func localizedRetryFits() async throws {
         let title = "Synkronisering avbrutt"
@@ -83,8 +160,11 @@ struct FolderSidebarSnapshotTests {
             let expanded: Set<MailSourceID> = scope == "collapsed" ? [] : [privateSource, workSource]
             try defaults.set(JSONEncoder().encode(expanded), forKey: "mailbox.disclosureState")
             let nav = MailNavigationState()
-            if scope == "mailbox" { nav.selectFolder("inbox", in: workSource) }
-            else { nav.selectUnifiedInbox() }
+            if scope == "mailbox" {
+                nav.selectFolder("inbox", in: workSource)
+            } else {
+                nav.selectUnifiedInbox()
+            }
             let view = FolderSidebar(navigation: nav, folders: [],
                                      sourceSections: scope == "profile" ? [sources[1]] : sources,
                                      profiles: profiles,

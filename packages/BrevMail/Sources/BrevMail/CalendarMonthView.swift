@@ -18,8 +18,8 @@ import SwiftUI
 /// The month grid inside the Calendar surface (ADR-0072 #6).
 ///
 /// Complete weeks covering the displayed month; cells borrowed from
-/// adjacent months render dimmed. Each cell shows its day number plus up
-/// to three event chips with a "+N more" overflow — tapping a cell
+/// adjacent months render dimmed. Each cell shows its day number and
+/// as many event chips as fit with a "+N more" overflow — tapping a cell
 /// selects the day and the root view switches to the day layout. On a
 /// compact iPhone the chips become event dots and the whole cell is one
 /// button whose label lists the day's events.
@@ -47,8 +47,7 @@ public struct CalendarMonthView: View {
     /// Clock for the today highlight.
     let now: Date
 
-    /// The most chips a cell renders before collapsing into "+N more".
-    private static let maxVisibleChips = 3
+    private static let minimumWeekHeight: CGFloat = 96
 
     public init(
         weeks: [[CalendarGridLayout.MonthDay]],
@@ -69,25 +68,36 @@ public struct CalendarMonthView: View {
     public var body: some View {
         VStack(spacing: 0) {
             weekdayHeader
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(
-                        Array(weeks.enumerated()),
-                        id: \.offset
-                    ) { _, week in
-                        HStack(alignment: .top, spacing: 0) {
-                            ForEach(week) { cell in
-                                dayCell(cell)
-                            }
-                        }
-                    }
-                }
+            #if os(macOS)
+            GeometryReader { viewport in
+                let height = floor(viewport.size.height / CGFloat(max(weeks.count, 1)))
+                grid(height: max(Self.minimumWeekHeight, height))
             }
+            #else
+            grid(height: Self.minimumWeekHeight)
+            #endif
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(
             String(localized: "Month view", bundle: .module)
         )
+    }
+
+    private func grid(height: CGFloat) -> some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(
+                    Array(weeks.enumerated()),
+                    id: \.offset
+                ) { _, week in
+                    HStack(alignment: .top, spacing: 0) {
+                        ForEach(week) { cell in
+                            dayCell(cell, height: height)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - Weekday header
@@ -138,11 +148,11 @@ public struct CalendarMonthView: View {
     }
 
     @ViewBuilder
-    private func dayCell(_ cell: CalendarGridLayout.MonthDay) -> some View {
+    private func dayCell(_ cell: CalendarGridLayout.MonthDay, height: CGFloat) -> some View {
         if usesCompactCells {
             compactDayCell(cell)
         } else {
-            chipDayCell(cell)
+            chipDayCell(cell, height: height)
         }
     }
 
@@ -162,10 +172,8 @@ public struct CalendarMonthView: View {
     @ViewBuilder
     private func dayNumber(_ cell: CalendarGridLayout.MonthDay) -> some View {
         #if os(macOS)
-        // The macOS window keeps its original fixed box.
-        Text(cell.day.formatted(.dateTime.day()))
-            .brevFont(.caption)
-            .padding(.leading, BrevSpacing.xs)
+        Text(verbatim: calendar.component(.day, from: cell.day).formatted(.number.grouping(.never)))
+            .brevFont(.caption, desktopSize: 12)
             .foregroundStyle(dayNumberColor(cell))
             .frame(width: 22, height: 22)
             .background(Circle().fill(isToday(cell.day) ? theme.accent.color : Color.clear))
@@ -181,7 +189,7 @@ public struct CalendarMonthView: View {
     }
 
     private func dayNumberColor(_ cell: CalendarGridLayout.MonthDay) -> Color {
-        if isToday(cell.day) { return theme.bgPrimary.color }
+        if isToday(cell.day) { return theme.onAccent.color }
         return cell.inMonth ? theme.textPrimary.color : theme.textTertiary.color
     }
 
@@ -230,9 +238,16 @@ public struct CalendarMonthView: View {
         )
     }
 
-    private func chipDayCell(_ cell: CalendarGridLayout.MonthDay) -> some View {
+    private func chipDayCell(_ cell: CalendarGridLayout.MonthDay, height: CGFloat) -> some View {
         let dayEvents = eventsFor(cell.day)
-        let visible = dayEvents.prefix(Self.maxVisibleChips)
+        #if os(macOS)
+        // Reserve 28 pt for the date and padding, and one line for overflow
+        // only when the last event would not fit.
+        let slots = Int((height - 28) / 21)
+        let visible = dayEvents.prefix(dayEvents.count > slots ? Int((height - 43) / 21) : slots)
+        #else
+        let visible = dayEvents.prefix(3)
+        #endif
         let overflow = dayEvents.count - visible.count
         return VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
             Button {
@@ -272,7 +287,7 @@ public struct CalendarMonthView: View {
         }
         .padding(.horizontal, 2)
         .padding(.vertical, BrevSpacing.xxs)
-        .frame(maxWidth: .infinity, minHeight: 96, alignment: .top)
+        .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
         .opacity(cell.inMonth ? 1 : 0.55)
         .background(
             Rectangle()

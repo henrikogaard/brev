@@ -35,8 +35,10 @@ struct WorkspacePlaceholderIcon: View {
 struct PIMNoSourcesView: View {
     @Environment(\.brevTheme) private var theme
 
-    #if os(iOS)
-    @Environment(\.organizerSetupInsets) private var setupInsets
+    #if os(macOS)
+    @Environment(\.brevWorkspace) private var workspace
+    #else
+    @Environment(\.organizerHinge) private var hinge
     #endif
 
     let kind: PIMNoSourcesPresentation.Kind
@@ -59,15 +61,17 @@ struct PIMNoSourcesView: View {
                     .foregroundStyle(theme.textSecondary.color)
             }
             if let onOpenSettings {
-                BrevButton(verbatim: copy.actionTitle) {
+                BrevButton(verbatim: copy.actionTitle, expands: true) {
                     onOpenSettings(PIMNoSourcesPresentation.settingsSection)
                 }
+                .frame(maxWidth: 220)
                 .environment(\.brevTheme, theme.withAccent(theme.semanticAccent))
             }
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: 420)
         .padding(BrevSpacing.xl)
+        .padding(.bottom, workspace == nil ? 0 : BrevSectionSwitcher.desktopHeight)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
         #else
@@ -86,8 +90,12 @@ struct PIMNoSourcesView: View {
                 .frame(maxWidth: 340)
         } actions: {
             if let onOpenSettings {
-                Button(copy.actionTitle) {
+                Button {
                     onOpenSettings(PIMNoSourcesPresentation.settingsSection)
+                } label: {
+                    Text(copy.actionTitle)
+                        .frame(minWidth: 180, maxWidth: 200)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
@@ -97,7 +105,7 @@ struct PIMNoSourcesView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(setupInsets)
+        .padding(hinge.organizerSetupInsets)
         .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
         #endif
     }

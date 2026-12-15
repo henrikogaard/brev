@@ -58,7 +58,7 @@ public struct TasksListView: View {
                     }
                 } header: {
                     Text(section.title)
-                        .brevFont(.subheadline)
+                        .brevFont(.subheadline, desktopSize: 14)
                         .foregroundStyle(theme.textSecondary.color)
                 }
             }
@@ -118,7 +118,7 @@ public struct TaskRowView: View {
         Text(task.title ?? String(
             localized: "Untitled task", bundle: .module
         ))
-        .brevFont(.subheadline)
+        .brevFont(.subheadline, desktopSize: 14)
         .foregroundStyle(
             task.isCompleted
                 ? theme.textSecondary.color
@@ -238,6 +238,9 @@ public struct TaskRowView: View {
                     systemName: task.isCompleted
                         ? "checkmark.circle.fill" : "circle"
                 )
+                .brevFont(.body, desktopSize: 17)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
                 .foregroundStyle(
                     task.isCompleted
                         ? theme.success.color : theme.textTertiary.color
@@ -261,7 +264,7 @@ public struct TaskRowView: View {
                 titleText
                 if let subtitle {
                     Text(subtitle)
-                        .brevFont(.caption)
+                        .brevFont(.caption, desktopSize: 12)
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(1)
                 }
@@ -269,7 +272,8 @@ public struct TaskRowView: View {
             Spacer(minLength: BrevSpacing.sm)
             if let dueText = TaskRowPresentation.dueText(for: task, calendar: calendar) {
                 Text(verbatim: dueText)
-                    .brevFont(.caption)
+                    .brevFont(.caption, desktopSize: 12)
+                    .layoutPriority(1)
                     .foregroundStyle(
                         TaskRowPresentation.isOverdue(task, now: now, calendar: calendar)
                             ? theme.danger.color
@@ -278,6 +282,7 @@ public struct TaskRowView: View {
             }
         }
         .padding(.vertical, BrevSpacing.xxs)
+        .frame(minHeight: 44)
         .accessibilityElement(children: .combine)
     }
     #endif

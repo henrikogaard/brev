@@ -136,11 +136,12 @@ Anything not listed is roadmap, not release-blocker.
 
 ### Calendar, Contacts, and Tasks
 
-- Switch between Mail, Calendar, Contacts and Tasks at the bottom of
-  the mailbox sidebar or from the inbox toolbar on iPhone and iPad.
-  On Mac, hover over an icon to see its name. When the sidebar is hidden,
-  the switcher stays below the message list. The Window menu also opens
-  each service in a separate window.
+- On Mac, switch between Mail, Calendar, Contacts and Tasks at the
+  bottom left of the window, even with the sidebar hidden. Hover over
+  an icon to see its name. The Window menu also opens each service in a
+  separate window. On iPhone and iPad, the same four buttons appear below
+  Mailboxes, the inbox and each of the three services. Find Search and
+  Compose at the top of the inbox.
 - After adding a mail account, choose Mail only or connect individual
   services with Google or a compatible DAV server. Each new connection
   syncs immediately and follows the mail fetch schedule. Existing choices

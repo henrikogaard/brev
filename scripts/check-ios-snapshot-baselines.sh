@@ -10,6 +10,9 @@ workflow="$repo_root/.github/workflows/build.yml"
 
 required=(
   "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError.submission-error.png"
+  "$snapshot_root/PIMNativeChromeSnapshotTests/taskDetail-variant.task-detail-light.png"
+  "$snapshot_root/PIMNativeChromeSnapshotTests/taskDetail-variant.task-detail-dark.png"
+  "$snapshot_root/PIMNativeChromeSnapshotTests/taskDetail-variant.task-detail-ax3.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/noSources-variant.no-sources-calendar-ax3.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/noSources-variant.no-sources-calendar-dark.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/noSources-variant.no-sources-calendar-light.png"
@@ -17,6 +20,11 @@ required=(
   "$snapshot_root/PIMNativeChromeSnapshotTests/workspace-variant.switcher-ax3.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/workspace-variant.switcher-dark.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/workspace-variant.switcher-light.png"
+  "$snapshot_root/PIMNativeChromeSnapshotTests/workspacePositions.dock-envelope.png"
+  "$snapshot_root/PIMNativeChromeSnapshotTests/workspacePositions.dock-calendar.png"
+  "$snapshot_root/PIMNativeChromeSnapshotTests/workspacePositions.dock-person-2.png"
+  "$snapshot_root/PIMNativeChromeSnapshotTests/workspacePositions.dock-checklist.png"
+  "$snapshot_root/PhoneMailboxSnapshotTests/organizerPicker.services.png"
   "$snapshot_root/PhoneMessageListSnapshotTests/expandedSelection-dark.nested-selection-dark.png"
   "$snapshot_root/PhoneMessageListSnapshotTests/expandedSelection-dark.nested-selection-light.png"
   "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/SettingsFormSnapshotTests/forms.source-setup-ax3.png"
@@ -35,6 +43,7 @@ required=(
   "$snapshot_root/PhoneMailboxSnapshotTests/phoneCompose-accessibility.accessibility.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/phoneCompose-accessibility.standard.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/narrowCompose.narrow-compose.png"
+  "$snapshot_root/BrevMailRootViewSnapshotTests/rootViewCompactLayout.root-compact.png"
   "$snapshot_root/BrevMailRootViewSnapshotTests/rootViewWideLayout.root-wide.png"
   "$snapshot_root/MessageDetailViewSnapshotTests/bodyLoadErrorState.body-load-error.png"
   "$snapshot_root/FolderSidebarSnapshotTests/allInboxesGlobalAlignment.all-inboxes-global-alignment.png"
@@ -83,7 +92,6 @@ fi
 for suite in \
   BrevMailSnapshotTests \
   BrevMailViewSnapshotTests \
-  BrevMailRootViewSnapshotTests \
   MessageNoteSheetSnapshotTests \
   AllAttachmentsViewSnapshotTests \
   ImportProgressBannerSnapshotTests \

@@ -538,19 +538,19 @@ struct MailRootSettingsToolbarPolicyTests {
             canManageProfiles: true
         ))
 
-        #expect(MailRootSettingsToolbarPolicy.showsSidebarBottomBar(platform: .iOS, hasContent: true))
-        #expect(MailRootSettingsToolbarPolicy.showsSidebarBottomBar(
+        #expect(MailRootSettingsToolbarPolicy.showsSidebarActions(platform: .iOS, hasContent: true))
+        #expect(MailRootSettingsToolbarPolicy.showsSidebarActions(
             platform: .iOS,
             hasContent: true,
             isCompactWidth: true
         ))
-        #expect(!MailRootSettingsToolbarPolicy.showsSidebarBottomBar(
+        #expect(!MailRootSettingsToolbarPolicy.showsSidebarActions(
             platform: .iOS,
             hasContent: true,
             isCompactWidth: false
         ))
-        #expect(!MailRootSettingsToolbarPolicy.showsSidebarBottomBar(platform: .iOS, hasContent: false))
-        #expect(!MailRootSettingsToolbarPolicy.showsSidebarBottomBar(platform: .macOS, hasContent: true))
+        #expect(!MailRootSettingsToolbarPolicy.showsSidebarActions(platform: .iOS, hasContent: false))
+        #expect(!MailRootSettingsToolbarPolicy.showsSidebarActions(platform: .macOS, hasContent: true))
     }
 }
 
