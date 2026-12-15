@@ -1,5 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261214</title><pubDate>Mon, 14 Dec 2026 21:09:57 GMT</pubDate><sparkle:version>2026121420</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261214</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at 2bfadc6f08e030caf6c379c13250f20d90c88b99.
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261215</title><pubDate>Tue, 15 Dec 2026 16:17:22 GMT</pubDate><sparkle:version>2026121515</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261215</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at 300622f69e30c14eb5cc159179dc989b9aa2e040.
+
+- Merge pull request #460 from henrikogaard/feature/mail-appearance (300622f6)
+- Merge pull request #459 from henrikogaard/fix/launch-matrix-relative-path (838d1162)
+- Merge pull request #458 from henrikogaard/feature/basalt-appearance (e33fe618)
+- fix(build): include new-mail tones in both generated Xcode projects (e64d4854)
+- Merge pull request #457 from henrikogaard/fix/mac-workspace-switcher (b15f2d39)
+- feat(mail): customize folders and new-mail tones and refine Compact and alerts (02f5b3e1)
+- test(ios): align native mail sheet snapshots with the resolved action colors (debb63cf)
+- test(scripts): use a compiled stand-in so the launch-matrix test runs on macOS 15 (4177e810)
+- fix(calendar): keep the private invitation card constructible in mail threads (d4528a3d)
+- feat(calendar): align agenda events and add a time format setting (583372a9)
+- feat(appearance): add two dark palettes and unify action colors across modes (f6d4cdc2)
+- fix(ui): keep the workspace switcher and organizer panes steady across modes (15e80c33)
+- fix(ui): align organizer details and improve calendar legibility at compact widths (3d2b6652)
+- fix(ui): keep workspace navigation steady and fit organizer panes to the window (2b0be0b8)
+- fix(scripts): match the running app when the launch matrix gets a relative path (f7bd403a)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261215.dmg" length="46697751" type="application/octet-stream" sparkle:edSignature="GrCVudKcj2D5A9jyZbSvswdr88fuzPiWB0eROHroFkw/0kioOaSVpFtR+CQKGjeMc8VO3u93sxa/2ARNYJR/BA==" /></item><item><title>0.3.0-nightly.20261214</title><pubDate>Mon, 14 Dec 2026 21:09:57 GMT</pubDate><sparkle:version>2026121420</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261214</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 2bfadc6f08e030caf6c379c13250f20d90c88b99.
 
 - Merge pull request #451 from henrikogaard/fix/acp-reconnect-sigpipe (2bfadc6f)
 - test(ios): drive Duo fold transitions through a single window observation (3bab8d18)
@@ -35,7 +51,7 @@
 - Merge pull request #452 from henrikogaard/feature/ios-adaptive-polish (595adebd)
 - fix(ios): align mailbox, reader and settings layouts across iPhone and iPad (e70a2b17)
 - fix(macos): preserve local agent routes during bridge activation (78e17d3d)
-- test(ai): handle broken pipes when replacing the simulated ACP bridge (bd515b34)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261214.dmg" length="46367745" type="application/octet-stream" sparkle:edSignature="aM4o2VwU33APYe3ErlIqJzG71nHlCkazTKhNLE1P8Ey84cGt8kvpPk/kzvmqWXSANY34YDiy/rflwF9wJIIaAw==" /></item><item><title>0.3.0-nightly.20261213</title><pubDate>Mon, 14 Dec 2026 00:16:47 GMT</pubDate><sparkle:version>2026121323</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261213</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at df24f8c5b0df15199706d4e61102e4629a1fbf9f.
+- test(ai): handle broken pipes when replacing the simulated ACP bridge (bd515b34)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261214.dmg" length="46367745" type="application/octet-stream" sparkle:edSignature="aM4o2VwU33APYe3ErlIqJzG71nHlCkazTKhNLE1P8Ey84cGt8kvpPk/kzvmqWXSANY34YDiy/rflwF9wJIIaAw==" /></item><item><title>0.3.0-nightly.20261213</title><pubDate>Mon, 14 Dec 2026 00:16:47 GMT</pubDate><sparkle:version>2026121323</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261213</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at df24f8c5b0df15199706d4e61102e4629a1fbf9f.
 
 - Merge pull request #450 from henrikogaard/fix/ios-mailboxes-duo-unfold (df24f8c5)
 - docs: reconcile Duo changelog and worklog entries with main (396987e7)
@@ -306,6 +322,4 @@
 - feat(macos): Brev's own look — category colours, account cards, flat toolbar, sender card, Settings (#405) (#406) (3210f674)
 - fix(mail): avoid building offscreen mailbox rows during list updates (#404) (bbe75163)
 - perf(mail): fix SQLite depth limit, search/triage latency, and macOS UI polish (#403) (976b69da)
-- perf(mail,gmail): accelerate search and scrolling, fix macOS inspector, list, and reader UX (#402) (910fb9d5)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261204.dmg" length="38386459" type="application/octet-stream" sparkle:edSignature="QDYN15Uya6JIQ3qUyWhKWv+YXlMhVz04AJMBkMLBqYft46gs2f3jzjGxFu2VOzBHF7/DPHzeQ3Ff+fRcPl5QDQ==" /></item><item><title>0.3.0-nightly.20261203</title><pubDate>Thu, 03 Dec 2026 11:42:41 GMT</pubDate><sparkle:version>2026120311</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261203</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 82a27be26cf25cf933c554752f22ebb132c82ac6.
-
-- perf(mail,avatars): fix macOS mailbox scroll lag and polish UI/UX (#400) (82a27be2)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261203.dmg" length="37895410" type="application/octet-stream" sparkle:edSignature="iVe0flBgIdUEeGr2nRO3iqK2rhNb4P2HCVN6OVmZyiIaMYS9UHTsmwybIcPRknjFQahHdvVfAhpgVmcNIOrcCA==" /></item></channel></rss>
+- perf(mail,gmail): accelerate search and scrolling, fix macOS inspector, list, and reader UX (#402) (910fb9d5)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261204.dmg" length="38386459" type="application/octet-stream" sparkle:edSignature="QDYN15Uya6JIQ3qUyWhKWv+YXlMhVz04AJMBkMLBqYft46gs2f3jzjGxFu2VOzBHF7/DPHzeQ3Ff+fRcPl5QDQ==" /></item></channel></rss>
