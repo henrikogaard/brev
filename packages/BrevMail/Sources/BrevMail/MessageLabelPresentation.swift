@@ -79,11 +79,31 @@ enum MessageLabelPresentation {
     /// Labels a user can apply, derived from the folder list: Gmail exposes
     /// each user label as a mailbox whose path is the label name. Role folders
     /// and the `[Gmail]` system tree are excluded; sorted case-insensitively.
+    ///
+    /// The name is built from folder names along the parent chain, not taken
+    /// from the folder ID: Gmail over IMAP uses the path as the ID, but the
+    /// Gmail API backend uses opaque label IDs such as `Label_7`, while
+    /// `MessageHeader.labels` always carries names.
     static func candidateLabels(from folders: [Folder]) -> [String] {
-        folders
+        let folderByID = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return folders
             .filter { $0.role == .custom && !isGmailSystemTree($0.id) }
-            .map(\.id)
+            .map { labelName(of: $0, folderByID: folderByID) }
             .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    /// The full `Parent/Child` label name of `folder`, stopping at a missing or repeated parent.
+    private static func labelName(of folder: Folder, folderByID: [Folder.ID: Folder]) -> String {
+        // An IMAP folder ID is already the label path, even when its parent is not listed.
+        if folder.id == folder.name || folder.id.hasSuffix("/" + folder.name) { return folder.id }
+        var names = [folder.name]
+        var visited: Set<Folder.ID> = [folder.id]
+        var parentID = folder.parentID
+        while let id = parentID, visited.insert(id).inserted, let parent = folderByID[id] {
+            names.append(parent.name)
+            parentID = parent.parentID
+        }
+        return names.reversed().joined(separator: "/")
     }
 
     private static func isGmailSystemTree(_ folderID: Folder.ID) -> Bool {

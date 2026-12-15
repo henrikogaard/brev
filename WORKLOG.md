@@ -10,6 +10,12 @@
   - String Catalog entries with `nb` translations.
 - Verification: new `FolderCreationPresentationTests.swift` failed to compile before the change and passes after; focused `swift test --package-path packages/BrevMail --filter` over the new, sidebar-presentation, label-presentation and snapshot suites: 84 tests passed.
 - Skipped: rendered UI (context menus and alerts are not snapshot-testable; to be checked on a test Mac), live Gmail and IMAP creation, tuist builds (not run on this machine).
+- Live run on macmini-devbox (combined QA build with #462 and #464, disposable Gmail account):
+  - "Ny etikett …" on the account row, "Ny underetikett …" on a label and "Ny etikett …" at the end of the Labels menu all appear. The labels are created on the server.
+  - Two bugs found:
+    - The sidebar showed none of create, nested create, rename or delete for 2–3 minutes or until a relaunch. `performFolderMutation` reloaded folders only when the selected folder matched the request's folder. Rename and delete pass the right-clicked folder, and create selects the new folder. New `MailRootCommandMutationResponsePolicy.canApplyFolderMutationResponse` checks only that the request is still active.
+    - The Labels menu listed Gmail API folder IDs (`Label_7`) and never checked applied labels, because `candidateLabels` used folder IDs while `MessageHeader.labels` holds names. Candidates are now built from folder names along the parent chain, and IMAP path IDs are kept.
+  - Both fixes were red-tested first (missing policy member; `Label_N` candidates) and pass. The focused BrevMail suites passed (27 tests), and swiftformat and swiftlint are clean.
 
 ## 2026-12-14 — Agent — fix/launch-matrix-relative-path
 
