@@ -159,7 +159,7 @@ struct PIMNativeChromeSnapshotTests {
         }
 
         var theme: BrevTheme {
-            self == .dark ? .brevMonoDark : .brevMonoLight
+            self == .dark ? .graphite : .paper
         }
     }
 
@@ -340,6 +340,42 @@ struct PIMNativeChromeSnapshotTests {
                             due: Self.date(day: 15, hour: 12), notes: "Check the delivery window."),
             onEdit: {}, onDelete: {}
         ), variant: variant, named: "task-detail")
+    }
+
+    @Test("Connected Contacts shares a canvas across tablet and hinge panes", arguments: [false, true])
+    func directory(hinge: Bool) {
+        let size = hinge ? CGSize(width: 669, height: 951) : CGSize(width: 1024, height: 768)
+        let division = hinge ? CGRect(x: 332, y: 0, width: 5, height: size.height) : nil
+        let contacts = ["Anders Vik", "Anna Lind", "Elias Hall", "Ingrid Dahl", "Jonas Ryland"].map { name in
+            PIMContact(id: name, sourceID: "s1", collectionID: "people", providerItemKey: name,
+                       displayName: name, organization: "Studio North", syncedAt: Self.today)
+        }
+        let selected = contacts[3]
+        let theme = hinge ? BrevTheme.graphite : .carbon
+        let view = PIMNavigation(
+            columnVisibility: .constant(.doubleColumn), preferredCompactColumn: .constant(.sidebar),
+            layout: .contacts, hasSources: true, searchText: .constant(""), searchPrompt: "Search contacts", onDismiss: nil
+        ) {
+            ContactsListView(sections: [.init(id: "people", letter: "A", contacts: contacts)],
+                             selectedContactID: .constant(selected.id))
+                .navigationTitle("Contacts")
+        } detail: {
+            ContactDetailView(contact: selected, onEdit: {}, onDelete: {})
+        }
+        .environment(\.organizerHinge, HingeDivisionObservation(containerSize: size, divisionRect: division))
+        .brevTheme(theme)
+        .tint(theme.accent.color)
+        let host = UIHostingController(rootView: view)
+        host.overrideUserInterfaceStyle = .dark
+        let traits = UITraitCollection(traitsFrom: [
+            .init(displayScale: 2), .init(horizontalSizeClass: .regular),
+            .init(userInterfaceStyle: .dark)
+        ])
+        let config = ViewImageConfig(size: size, traits: traits)
+        assertSnapshot(
+            of: host, as: .image(on: config, traits: traits), named: hinge ? "duo" : "ipad",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
     }
 
     @Test("contact initials and full names stay legible", arguments: Variant.allCases)

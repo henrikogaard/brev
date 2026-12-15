@@ -220,15 +220,31 @@ struct AppearanceSection: View {
         #endif
     }
 
+    @ViewBuilder
+    private var accentOptions: some View {
+        ForEach(AppearanceAccentSource.availableSources) { source in
+            Text(source.title).tag(AppearanceAccentChoice.source(source))
+        }
+        Divider()
+        ForEach(AppearanceAccentPreset.allCases) { preset in
+            Label {
+                Text(preset.title)
+            } icon: {
+                Image(systemName: "circle.fill")
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(preset.color(for: activeTheme.mode).color)
+            }
+            .tag(AppearanceAccentChoice.preset(preset))
+        }
+    }
+
     #if os(iOS)
     /// Accent source as a native menu row; the custom color and the way back
     /// to the theme accent follow as plain rows.
     @ViewBuilder
     private var iOSAccentRows: some View {
         Picker(selection: accentSourceBinding) {
-            ForEach(AppearanceAccentSource.availableSources) { source in
-                Text(source.title).tag(source)
-            }
+            accentOptions
         } label: {
             HStack(spacing: BrevSpacing.sm) {
                 accentSample
@@ -241,7 +257,7 @@ struct AppearanceSection: View {
         .id(String(localized: "Accent source", bundle: .module))
         .accessibilityLabel(String(localized: "Accent source", bundle: .module))
         .accessibilityHint(accentColorSubtitle)
-        if themeSettings.accentSource == .custom {
+        if AppearanceAccentChoice(themeSettings) == .source(.custom) {
             ColorPicker(
                 String(localized: "Accent color", bundle: .module),
                 selection: accentColorBinding,
@@ -310,16 +326,14 @@ struct AppearanceSection: View {
             HStack(spacing: BrevSpacing.sm) {
                 accentSample
                 Picker(String(localized: "Accent source", bundle: .module), selection: accentSourceBinding) {
-                    ForEach(AppearanceAccentSource.availableSources) { source in
-                        Text(source.title).tag(source)
-                    }
+                    accentOptions
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
                 .id(String(localized: "Accent source", bundle: .module))
             }
 
-            if themeSettings.accentSource == .custom {
+            if AppearanceAccentChoice(themeSettings) == .source(.custom) {
                 ColorPicker(
                     String(localized: "Accent color", bundle: .module),
                     selection: accentColorBinding,
@@ -354,27 +368,18 @@ struct AppearanceSection: View {
             #else
             String(localized: "Follows \(effectiveBaseTheme.name) and changes with your theme.", bundle: .module)
             #endif
+        case .custom where themeSettings.accentPreset != nil:
+            String(localized: "Adapts to both light and dark themes.", bundle: .module)
         case .custom:
             String(localized: "Your color is saved unchanged. Controls adjust for contrast when needed.", bundle: .module)
         }
     }
 
-    private var accentSourceBinding: Binding<AppearanceAccentSource> {
+    private var accentSourceBinding: Binding<AppearanceAccentChoice> {
         Binding(
-            get: {
-                #if os(iOS)
-                themeSettings.accentSource == .system ? .theme : themeSettings.accentSource
-                #else
-                themeSettings.accentSource
-                #endif
-            },
-            set: { source in
-                updateThemeSettings {
-                    if source == .custom, $0.accentHex == nil {
-                        $0.accentHex = activeTheme.accent.hex
-                    }
-                    $0.accentSource = source
-                }
+            get: { AppearanceAccentChoice(themeSettings) },
+            set: { choice in
+                updateThemeSettings { choice.apply(to: &$0, fallbackHex: activeTheme.accent.hex) }
             }
         )
     }
@@ -401,16 +406,13 @@ struct AppearanceSection: View {
     }
 
     private func themeChoice(_ mode: BrevThemeMode) -> some View {
-        let candidate = themeSettings.selectedTheme(for: mode)
+        let candidate = themeSettings.preview(
+            of: themeSettings.selectedTheme(for: mode),
+            increasedContrast: colorSchemeContrast == .increased
+        )
         return Button { pickerSlot = candidate } label: {
             HStack(spacing: BrevSpacing.sm) {
-                SelectedThemeSummary(
-                    label: mode == .light ? String(localized: "Light", bundle: .module) : String(
-                        localized: "Dark",
-                        bundle: .module
-                    ),
-                    candidate: candidate
-                )
+                SelectedThemeSummary(candidate: candidate)
                 Spacer(minLength: BrevSpacing.xs)
                 Image(systemName: "chevron.right")
                     .brevFont(.caption)
@@ -442,6 +444,7 @@ struct AppearanceSection: View {
             set: { color in
                 updateThemeSettings {
                     $0.accentHex = AccentColorCodec.hex(from: color)
+                    $0.accentPreset = nil
                     $0.accentSource = .custom
                 }
             }
@@ -469,9 +472,42 @@ struct AppearanceSection: View {
     }
 }
 
+enum AppearanceAccentChoice: Hashable {
+    case source(AppearanceAccentSource)
+    case preset(AppearanceAccentPreset)
+
+    init(_ settings: AppearanceThemeSettings) {
+        if settings.accentSource == .custom, let preset = settings.accentPreset {
+            self = .preset(preset)
+        } else {
+            let source = settings.accentSource
+            self = .source(AppearanceAccentSource.availableSources.contains(source) ? source : .theme)
+        }
+    }
+
+    func apply(to settings: inout AppearanceThemeSettings, fallbackHex: String) {
+        switch self {
+        case .source(let source):
+            settings.accentSource = source
+            if source == .custom {
+                settings.accentPreset = nil
+                settings.accentHex = settings.accentHex ?? fallbackHex
+            }
+        case .preset(let preset):
+            settings.accentSource = .custom
+            settings.accentPreset = preset
+        }
+    }
+}
+
+private extension BrevThemeMode {
+    var pickerLabel: String {
+        self == .light ? String(localized: "Light", bundle: .module) : String(localized: "Dark", bundle: .module)
+    }
+}
+
 private struct SelectedThemeSummary: View {
     @Environment(\.brevTheme) private var theme
-    let label: String
     let candidate: BrevTheme
 
     var body: some View {
@@ -480,7 +516,7 @@ private struct SelectedThemeSummary: View {
                 .frame(width: 58, height: 40)
 
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(label)
+                Text(candidate.mode.pickerLabel)
                     .brevFont(.caption)
                     .foregroundStyle(theme.textTertiary.color)
                 Text(candidate.name)
@@ -489,8 +525,63 @@ private struct SelectedThemeSummary: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(String(localized: "\(label) theme, \(candidate.name)", bundle: .module))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Keep only edits in the sheet. Dismissal drops them and Apply preserves unrelated settings changes.
+struct ThemePickerDraft {
+    var filter: BrevThemeMode?
+    var query = ""
+    private var choices: [BrevThemeMode: BrevTheme] = [:]
+
+    init(filter: BrevThemeMode?) {
+        self.filter = filter
+    }
+
+    func candidates(in group: BrevThemeGroup) -> [BrevTheme] {
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return BrevTheme.brevBuiltIns.filter {
+            $0.group == group && (filter == nil || $0.mode == filter)
+                && (search.isEmpty || $0.name.localizedStandardContains(search))
+        }
+    }
+
+    mutating func select(_ candidate: BrevTheme) {
+        choices[candidate.mode] = candidate
+    }
+
+    mutating func reset(_ mode: BrevThemeMode) {
+        select(AppearanceThemeSettings.defaults.selectedTheme(for: mode))
+    }
+
+    func applying(to settings: AppearanceThemeSettings) -> AppearanceThemeSettings {
+        var result = settings
+        for candidate in choices.values {
+            result.selectTheme(candidate)
+        }
+        return result
+    }
+}
+
+extension AppearanceThemeSettings {
+    /// Preview both slots with their resolved accents even when the app is pinned to one mode.
+    func preview(of candidate: BrevTheme, increasedContrast: Bool) -> BrevTheme {
+        var preview = self
+        preview.mode = .followSystem
+        preview.selectTheme(candidate)
+        return preview.resolvedTheme(prefersDark: candidate.mode == .dark, increasedContrast: increasedContrast)
+    }
+}
+
+private extension BrevThemeGroup {
+    var pickerTitle: String {
+        switch self {
+        case .neutrals: String(localized: "Neutrals", bundle: .module)
+        case .warm: String(localized: "Warm", bundle: .module)
+        case .color: String(localized: "Color", bundle: .module)
+        case .highContrast: String(localized: "High Contrast", bundle: .module)
+        }
     }
 }
 
@@ -498,13 +589,10 @@ struct ThemePickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.brevTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorSchemeContrast) private var contrast
     @Binding var themeSettings: AppearanceThemeSettings
-    @State private var selectedMode: BrevThemeMode
+    @State private var draft: ThemePickerDraft
     let onSettingsChanged: () -> Void
-
-    private var modeLabel: String {
-        selectedMode == .dark ? String(localized: "Dark", bundle: .module) : String(localized: "Light", bundle: .module)
-    }
 
     private var columns: [GridItem] {
         dynamicTypeSize.isAccessibilitySize
@@ -518,71 +606,87 @@ struct ThemePickerSheet: View {
         onSettingsChanged: @escaping () -> Void
     ) {
         _themeSettings = themeSettings
-        _selectedMode = State(initialValue: initialMode)
+        _draft = State(initialValue: ThemePickerDraft(filter: initialMode))
         self.onSettingsChanged = onSettingsChanged
     }
 
-    private var candidates: [BrevTheme] {
-        BrevTheme.brevBuiltIns.filter { $0.mode == selectedMode }
-    }
+    private var preview: AppearanceThemeSettings { draft.applying(to: themeSettings) }
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                Text(
-                    "Pick one light and one dark palette. Brev uses the appropriate theme for the selected mode.",
-                    bundle: .module
-                )
-                .brevFont(.subheadline)
+            VStack(spacing: BrevSpacing.sm) {
+                #if os(macOS)
+                BrevSearchField(text: $draft.query, prompt: String(localized: "Search themes", bundle: .module))
+                #else
+                HStack(spacing: BrevSpacing.sm) {
+                    Image(systemName: "magnifyingglass").accessibilityHidden(true)
+                    TextField(
+                        String(localized: "Search themes", bundle: .module), text: $draft.query,
+                        prompt: Text("Search themes", bundle: .module).foregroundStyle(theme.textSecondary.color)
+                    )
+                    .foregroundStyle(theme.textPrimary.color)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    if !draft.query.isEmpty {
+                        SettingsIconButton(
+                            systemName: "xmark.circle.fill",
+                            label: String(localized: "Clear search", bundle: .module)
+                        ) {
+                            draft.query = ""
+                        }
+                    }
+                }
                 .foregroundStyle(theme.textSecondary.color)
-                .fixedSize(horizontal: false, vertical: true)
-
-                Picker(String(localized: "Theme appearance", bundle: .module), selection: $selectedMode) {
-                    Text("Light", bundle: .module).tag(BrevThemeMode.light)
-                    Text("Dark", bundle: .module).tag(BrevThemeMode.dark)
+                .padding(.leading, BrevSpacing.md)
+                .frame(minHeight: 44)
+                .background(theme.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md))
+                #endif
+                Picker(String(localized: "Theme appearance", bundle: .module), selection: $draft.filter) {
+                    Text("Theme filter: All", bundle: .module).tag(BrevThemeMode?.none)
+                    Text("Light", bundle: .module).tag(BrevThemeMode?.some(.light))
+                    Text("Dark", bundle: .module).tag(BrevThemeMode?.some(.dark))
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
 
-                ScrollView {
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: BrevSpacing.sm) {
-                        ForEach(candidates) { candidate in
-                            Button {
-                                themeSettings.selectTheme(candidate)
-                                onSettingsChanged()
-                            } label: {
-                                ThemeTile(
-                                    candidate: candidate,
-                                    isSelected: themeSettings.selectedTheme(for: selectedMode).id == candidate.id
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(String(
-                                localized: "\(candidate.name), \(modeLabel) theme",
-                                bundle: .module
-                            ))
-                            .accessibilityValue(
-                                themeSettings.selectedTheme(for: selectedMode).id == candidate.id
-                                    ? String(localized: "Selected", bundle: .module)
-                                    : ""
-                            )
+                GeometryReader { proxy in
+                    // Let both previews scroll away when the keyboard or large text needs the space.
+                    let wide = proxy.size.width >= 540 && !dynamicTypeSize.isAccessibilitySize
+                    let pinned = dynamicTypeSize <= .xLarge && proxy.size.height > (wide ? 240 : 380)
+                    VStack(spacing: BrevSpacing.sm) {
+                        if pinned { comparison(wide: wide) }
+                        ScrollView {
+                            if !pinned, draft.query.isEmpty { comparison(wide: wide) }
+                            themes
+                            if !pinned, !draft.query.isEmpty { comparison(wide: wide) }
                         }
+                        .id(draft.filter)
+                        .id(draft.query)
+                        #if os(iOS)
+                            .scrollDismissesKeyboard(.interactively)
+                        #endif
                     }
                 }
+                #if os(macOS)
+                HStack(spacing: BrevSpacing.sm) {
+                    Spacer()
+                    cancelButton
+                    applyButton
+                }
+                #endif
             }
             .padding(BrevSpacing.lg)
-            .background(theme.bgSecondary.color.ignoresSafeArea())
+            .background(theme.bgPrimary.color.ignoresSafeArea())
             .tint(theme.semanticAccent.color)
-            .navigationTitle(String(localized: "Choose themes", bundle: .module))
+            .navigationTitle(String(localized: "All Themes", bundle: .module))
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
-            #endif
                 .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(String(localized: "Done", bundle: .module)) { dismiss() }
-                            .foregroundStyle(theme.textPrimary.color)
-                    }
+                    ToolbarItem(placement: .cancellationAction) { cancelButton }
+                    ToolbarItem(placement: .confirmationAction) { applyButton }
                 }
+            #endif
         }
         #if os(macOS)
         .frame(minWidth: 620, minHeight: 520)
@@ -591,10 +695,136 @@ struct ThemePickerSheet: View {
         .presentationDragIndicator(.visible)
         #endif
     }
+
+    private var cancelButton: some View {
+        Button(String(localized: "Cancel", bundle: .module)) { dismiss() }
+            .keyboardShortcut(.cancelAction)
+    }
+
+    private var applyButton: some View {
+        Button(String(localized: "Apply", bundle: .module)) {
+            themeSettings = preview
+            onSettingsChanged()
+            dismiss()
+        }
+        .keyboardShortcut(.defaultAction)
+        .disabled(themeSettings == preview)
+    }
+
+    private func comparison(wide: Bool) -> some View {
+        let layout = wide ? AnyLayout(HStackLayout(spacing: BrevSpacing.md)) : AnyLayout(VStackLayout(spacing: BrevSpacing.sm))
+        return layout {
+            ForEach([BrevThemeMode.light, .dark], id: \.self) { mode in
+                let current = preview.selectedTheme(for: mode)
+                let resetLabel = mode == .dark ? String(localized: "Reset dark theme", bundle: .module)
+                    : String(localized: "Reset light theme", bundle: .module)
+                VStack(spacing: BrevSpacing.xs) {
+                    HStack(spacing: BrevSpacing.xs) {
+                        Text(mode.pickerLabel)
+                            .foregroundStyle(theme.textSecondary.color)
+                        Text(current.name)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(theme.textPrimary.color)
+                        Spacer(minLength: 0)
+                        SettingsIconButton(systemName: "arrow.counterclockwise", label: resetLabel) { draft.reset(mode) }
+                            .disabled(current.id == AppearanceThemeSettings.defaults.selectedTheme(for: mode).id)
+                    }
+                    .brevFont(.subheadline)
+                    if dynamicTypeSize.isAccessibilitySize {
+                        ThemeSwatch(candidate: resolved(current)).frame(height: 66)
+                    } else {
+                        ThemeMailPreview(candidate: resolved(current))
+                    }
+                }
+            }
+        }
+    }
+
+    private var themes: some View {
+        let groups = BrevThemeGroup.allCases.map { (group: $0, items: draft.candidates(in: $0)) }.filter { !$0.items.isEmpty }
+        return LazyVStack(alignment: .leading, spacing: BrevSpacing.sm) {
+            if groups.isEmpty {
+                Text("No matching themes", bundle: .module)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .frame(maxWidth: .infinity)
+            }
+            ForEach(groups, id: \.group) { group, items in
+                Text(group.pickerTitle)
+                    .brevFont(.headline)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.top, BrevSpacing.sm)
+                LazyVGrid(columns: columns, alignment: .leading, spacing: BrevSpacing.sm) {
+                    ForEach(items) { candidate in
+                        let selected = preview.selectedTheme(for: candidate.mode).id == candidate.id
+                        Button {
+                            draft.select(candidate)
+                        } label: {
+                            ThemeTile(candidate: resolved(candidate), isSelected: selected)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(candidate.name)
+                        .accessibilityValue(candidate.mode.pickerLabel)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+            }
+        }
+    }
+
+    private func resolved(_ candidate: BrevTheme) -> BrevTheme {
+        themeSettings.preview(of: candidate, increasedContrast: contrast == .increased)
+    }
 }
 
 enum AppearancePreferenceKey {
     static let transparentMainTitlebar = "window.transparentMainTitlebar"
+}
+
+/// Local sample mail keeps the selected row, reader and action on the same canvas.
+private struct ThemeMailPreview: View {
+    let candidate: BrevTheme
+
+    var body: some View {
+        HStack(spacing: BrevSpacing.sm) {
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                Text("Alex Morgan", bundle: .module)
+                    .fontWeight(.semibold)
+                    .padding(BrevSpacing.sm)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(candidate.selection.color)
+                    .overlay(alignment: .leading) { candidate.accent.color.frame(width: 2) }
+                    .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+                Text("Design team", bundle: .module)
+                    .padding(.horizontal, BrevSpacing.sm)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            candidate.separator.color.frame(width: 1)
+            VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                HStack(spacing: BrevSpacing.xs) {
+                    Text("Updated project notes", bundle: .module)
+                        .fontWeight(.semibold)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrowshape.turn.up.left")
+                        .foregroundStyle(candidate.accent.color)
+                        .padding(BrevSpacing.xs)
+                        .background(candidate.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.sm))
+                }
+                Text("Thanks for the update. I'll send the details before our next meeting.", bundle: .module)
+                    .foregroundStyle(candidate.textSecondary.color)
+                    .lineLimit(3)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .brevFont(.caption)
+        .foregroundStyle(candidate.textPrimary.color)
+        .padding(BrevSpacing.sm)
+        .background(candidate.bgPrimary.color)
+        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
+        .overlay(RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(candidate.border.color))
+        .accessibilityHidden(true)
+    }
 }
 
 private struct ThemeTile: View {
@@ -605,8 +835,11 @@ private struct ThemeTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             ThemeSwatch(candidate: candidate)
-                .frame(height: 66)
+                .frame(height: 48)
             HStack(spacing: BrevSpacing.xs) {
+                Image(systemName: candidate.mode == .light ? "sun.max" : "moon")
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textSecondary.color)
                 Text(candidate.name)
                     .brevFont(.footnote)
                     .foregroundStyle(theme.textPrimary.color)
@@ -620,7 +853,7 @@ private struct ThemeTile: View {
         }
         .padding(.horizontal, BrevSpacing.sm)
         .padding(.vertical, BrevSpacing.sm)
-        .background(isSelected ? theme.selection.color : theme.bgPrimary.color)
+        .background(isSelected ? theme.selection.color : theme.bgSecondary.color)
         .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
         .overlay {
             RoundedRectangle(cornerRadius: BrevRadius.md)
@@ -634,18 +867,21 @@ private struct ThemeSwatch: View {
     let candidate: BrevTheme
 
     var body: some View {
-        let accent = candidate.withActionAccent.readableAccent.color
+        let accent = candidate.accent.color
         GeometryReader { proxy in
             let unit = proxy.size.height / 10
-            HStack(spacing: unit) {
+            HStack(spacing: 0) {
                 VStack(spacing: unit) {
-                    Capsule().fill(accent)
+                    Capsule().fill(candidate.textPrimary.color)
+                        .padding(unit * 0.6)
+                        .background(candidate.selection.color)
+                        .overlay(alignment: .leading) { accent.frame(width: 2) }
                     Capsule().fill(candidate.textSecondary.color.opacity(0.6))
                     Capsule().fill(candidate.textSecondary.color.opacity(0.6))
                 }
                 .padding(unit)
-                .frame(width: proxy.size.width * 0.30)
-                .background(candidate.bgSecondary.color)
+                .frame(width: proxy.size.width * 0.40)
+                candidate.separator.color.frame(width: 1)
                 VStack(alignment: .leading, spacing: unit) {
                     Capsule().fill(candidate.textPrimary.color).frame(width: proxy.size.width * 0.33)
                     HStack(spacing: unit) {
@@ -653,11 +889,11 @@ private struct ThemeSwatch: View {
                         Capsule().fill(candidate.textSecondary.color).frame(height: unit)
                     }
                     .padding(unit * 0.6)
-                    .background(candidate.selection.color, in: RoundedRectangle(cornerRadius: unit * 0.6))
+                    .background(candidate.bgSecondary.color, in: RoundedRectangle(cornerRadius: unit * 0.6))
                     Capsule().fill(candidate.textSecondary.color.opacity(0.65))
                 }
                 .padding(.vertical, unit * 1.4)
-                .padding(.trailing, unit)
+                .padding(.horizontal, unit)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }

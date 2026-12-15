@@ -22,10 +22,10 @@ struct BrevSemanticAccentTests {
         #expect(!BrevColor("#2F6FDE").isAchromatic)
     }
 
-    @Test("monochrome themes use their blue, every other theme keeps its accent")
+    @Test("original Mono themes use their blue, every other theme keeps its accent")
     func semanticAccent() {
         for theme in BrevTheme.brevBuiltIns {
-            let expected = theme.accent.isAchromatic && !theme.info.isAchromatic ? theme.info : theme.accent
+            let expected = theme.id.hasPrefix("brev-mono-") ? theme.info : theme.accent
             #expect(theme.semanticAccent == expected, "\(theme.id)")
         }
         #expect(BrevTheme.brevMonoLight.semanticAccent == BrevTheme.brevMonoLight.info)

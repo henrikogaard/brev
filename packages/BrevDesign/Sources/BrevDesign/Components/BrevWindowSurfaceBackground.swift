@@ -74,9 +74,9 @@ public struct BrevWindowSurfaceBackground: View {
     @ViewBuilder
     private var solidBackground: some View {
         switch role {
-        case .sidebar, .messageContent, .card:
+        case .card:
             theme.bgSecondary.color
-        case .mainWindow, .content, .settings, .utility:
+        case .mainWindow, .sidebar, .content, .messageContent, .settings, .utility:
             theme.bgPrimary.color
         }
     }

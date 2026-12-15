@@ -431,6 +431,47 @@ struct TasksEditingModelTests {
         #expect(reopened.completedAt == nil)
     }
 
+    @Test("undo restores the previous status and timestamp with the latest provider version")
+    func undoCompletion() async throws {
+        let (model, _) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "list1", sourceID: "s1")]]
+        )
+        await model.load()
+        for status in [PIMTaskStatus.inProcess, .completed, .cancelled] {
+            var original = Self.task(status: status)
+            original.completedAt = status == .completed ? Self.fixedNow.addingTimeInterval(-3600) : nil
+            var current = try await model.toggleCompleted(original)
+            current.providerVersion = "new"
+            current.notes = "Keep this change"
+            let restored = try await model.undoCompletion(of: current, restoring: original)
+            #expect(restored.status == original.status)
+            #expect(restored.completedAt == original.completedAt)
+            #expect(restored.providerVersion == "new")
+            #expect(restored.notes == "Keep this change")
+        }
+    }
+
+    @Test("undo cannot apply a previous status to a different or read-only task")
+    func undoRequiresWritableOriginal() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [
+                Self.collection(id: "list1", sourceID: "s1"),
+                Self.collection(id: "locked", sourceID: "s1", isReadOnly: true)
+            ]]
+        )
+        await model.load()
+        let readOnly = Self.task(collectionID: "locked")
+        await #expect(throws: PIMTaskWriteService.WriteError.notWritable) {
+            try await model.undoCompletion(of: readOnly, restoring: readOnly)
+        }
+        await #expect(throws: PIMTaskWriteService.WriteError.notWritable) {
+            try await model.undoCompletion(of: Self.task(), restoring: Self.task(id: "other"))
+        }
+        #expect(writer.calls.isEmpty)
+    }
+
     // MARK: - Errors
 
     @Test("create without a writable target surfaces notWritable")
