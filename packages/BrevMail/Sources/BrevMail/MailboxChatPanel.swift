@@ -248,7 +248,9 @@ struct MailboxChatPanel: View {
     let onOpenSettings: (() -> Void)?
     let onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)?
 
-    @State private var draft = ""
+    @State private var localDraft = ""
+    private let sharedDraft: Binding<String>?
+    private var draft: Binding<String> { sharedDraft ?? $localDraft }
     @State private var showAIConsent = false
     @State private var includeAttachmentsForNextMessage = false
     @State private var isAttachmentIndexingEnabled = false
@@ -258,6 +260,7 @@ struct MailboxChatPanel: View {
 
     init(
         scope: MailboxChatScope,
+        draft: Binding<String>? = nil,
         sourceID: MailSourceID? = nil,
         senderDisplayName: String? = nil,
         aiBackend: (any AIBackend)?,
@@ -290,6 +293,7 @@ struct MailboxChatPanel: View {
         let initialScope = context.scope(for: initialChipKind) ?? scope
 
         self.scope = scope
+        sharedDraft = draft
         self.sourceID = sourceID
         self.senderDisplayName = senderDisplayName
         self.aiBackend = aiBackend
@@ -609,7 +613,7 @@ struct MailboxChatPanel: View {
                 subject: scopePromptSubject,
                 disabledReason: disabledReason
             ),
-            text: $draft,
+            text: draft,
             axis: .vertical
         )
         .textFieldStyle(.plain)
@@ -1063,7 +1067,7 @@ struct MailboxChatPanel: View {
     }
 
     private var isSendDisabled: Bool {
-        isComposerDisabled || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        isComposerDisabled || draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var controllerConfigurationID: String {
@@ -1168,7 +1172,7 @@ struct MailboxChatPanel: View {
     }
 
     private func send() async {
-        let message = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else { return }
         switch MailboxChatComposerPolicy.sendOutcome(disabledReason: disabledReason) {
         case .send:
@@ -1181,7 +1185,7 @@ struct MailboxChatPanel: View {
         }
         let allowAttachments = canIncludeAttachmentsForNextMessage && includeAttachmentsForNextMessage
         includeAttachmentsForNextMessage = false
-        draft = ""
+        draft.wrappedValue = ""
         await controller.send(userText: message, allowAttachmentReading: allowAttachments)
     }
 

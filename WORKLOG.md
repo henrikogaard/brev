@@ -11095,3 +11095,9 @@ buttons, and package-aware localization.
 
 - Fixed the reproducibility failure on 02f5b3e1. Both tracked Xcode projects now include the three shared new-mail tones declared by the app manifests.
 - Regenerated with Tuist 4.119.4 on macmini-devbox. The iOS and Mac project hashes match the CI-generated files (29633df and a972136). Checked project syntax, both resource phases and the diff. No runtime changes. The app builds and packaging checks remain with CI.
+
+## 2026-12-15 — Agent — Mac reader and inspector sizing
+
+- Reproduced the 1,341 pt window floor on unchanged main (300622f6). Hosted the inspector inside each detail column and let the vertical split share its available width. Preserved the 300 pt reader budget and the 1,100 pt overlay transition. Kept unsent questions in memory per window and mailbox. Grouped the tabs with the toggle and used theme text for its glyph.
+- Verified on macmini-devbox with macOS 27.0 and Xcode 27.2. Passed 132 tests in 15 suites, including real-window resizing, reader-below and Assistant transitions, inspector state, chat routing and four rendered toolbar comparisons. Used the app’s hidden title in the toolbar fixture. Strict lint, formatting and diff checks passed.
+- Mac-only layout using sample mail. No live mailbox, model calls, older OS or physical device checks. Verify custom divider widths and in-progress chat actions when switching the reader layout before release.

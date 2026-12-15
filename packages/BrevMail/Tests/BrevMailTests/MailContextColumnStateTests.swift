@@ -18,6 +18,21 @@ import Testing
 
 @Suite("Mail Context column state")
 struct MailContextColumnStateTests {
+    @Test("inspector drafts stay with their source when a window switches layout or mailbox")
+    func windowDrafts() {
+        var drafts = MailContextDrafts()
+        let home = MailSourceID(accountID: "private", mailboxID: "inbox")
+        let work = MailSourceID(accountID: "work", mailboxID: "inbox")
+        drafts[home] = "Lunch?"
+        #expect(drafts[work].isEmpty)
+        #expect(drafts[nil].isEmpty)
+        drafts[work] = "Project"
+        #expect(drafts[home] == "Lunch?")
+        drafts[home] = ""
+        #expect(drafts[home].isEmpty)
+        #expect(drafts[work] == "Project")
+    }
+
     @Test("selected message defaults chat to its sender")
     func selectedMessageDefaultsChatToSender() {
         let selected = Self.header(senderEmail: "ada@example.com")
