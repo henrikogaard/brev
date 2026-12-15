@@ -24,13 +24,16 @@ struct PIMDetailActions: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: BrevSpacing.lg) { buttons }
+            HStack(spacing: BrevSpacing.sm) { buttons }
+                .fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: BrevSpacing.sm) { buttons }
+                .labelStyle(.titleOnly)
                 .fixedSize(horizontal: true, vertical: false)
             VStack(alignment: .leading, spacing: BrevSpacing.sm) { buttons }
         }
         .buttonStyle(.plain)
         .brevFont(.subheadline)
-        .foregroundStyle(theme.semanticAccent.color)
+        .foregroundStyle(theme.textPrimary.color)
         .accessibilityElement(children: .contain)
     }
 
@@ -39,6 +42,8 @@ struct PIMDetailActions: View {
         if let onEdit {
             Button(action: onEdit) {
                 label(String(localized: "Edit", bundle: .module), "pencil")
+                    .foregroundStyle(theme.semanticAccent.color)
+                    .fontWeight(.semibold)
             }
         }
         if let onDelete {
@@ -57,9 +62,13 @@ struct PIMDetailActions: View {
 
     private func label(_ title: String, _ image: String) -> some View {
         Label(title, systemImage: image)
+            .padding(.horizontal, BrevSpacing.md)
         #if os(iOS)
             .frame(minHeight: 44)
+        #else
+            .frame(minHeight: 32)
         #endif
+            .background(theme.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md))
             .contentShape(Rectangle())
     }
 }

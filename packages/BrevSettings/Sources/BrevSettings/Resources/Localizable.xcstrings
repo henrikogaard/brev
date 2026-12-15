@@ -740,6 +740,23 @@
         }
       }
     },
+    "Adapts to both light and dark themes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adapts to both light and dark themes."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilpasser seg både lyse og mørke temaer."
+          }
+        }
+      }
+    },
     "Add": {
       "extractionState": "manual",
       "localizations": {
@@ -1120,6 +1137,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "All e-post i innboksen"
+          }
+        }
+      }
+    },
+    "All Themes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Themes"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle temaer"
           }
         }
       }
@@ -1615,6 +1649,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gjelder sidepaneler, lister, lesing, skriving og innstillinger."
+          }
+        }
+      }
+    },
+    "Apply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruk"
           }
         }
       }
@@ -3305,6 +3356,23 @@
         }
       }
     },
+    "Clay": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clay"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leire"
+          }
+        }
+      }
+    },
     "Clear cached avatars": {
       "extractionState": "manual",
       "localizations": {
@@ -3449,6 +3517,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Samle relaterte meldinger i samtaletråder."
+          }
+        }
+      }
+    },
+    "Color": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Color"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Farger"
           }
         }
       }
@@ -6624,6 +6709,23 @@
         }
       }
     },
+    "High Contrast": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "High Contrast"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Høy kontrast"
+          }
+        }
+      }
+    },
     "Hosted provider with a compatible chat-completions API.": {
       "extractionState": "manual",
       "localizations": {
@@ -7252,6 +7354,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Svar på invitasjoner"
+          }
+        }
+      }
+    },
+    "Iris": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Iris"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Iris"
           }
         }
       }
@@ -8872,6 +8991,23 @@
         }
       }
     },
+    "Neutrals": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neutrals"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nøytrale"
+          }
+        }
+      }
+    },
     "New Smart View": {
       "extractionState": "manual",
       "localizations": {
@@ -9187,6 +9323,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ingen mapper samsvarer"
+          }
+        }
+      }
+    },
+    "No matching themes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching themes"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen temaer samsvarer med søket"
           }
         }
       }
@@ -10841,6 +10994,23 @@
         }
       }
     },
+    "Theme filter: All": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle"
+          }
+        }
+      }
+    },
     "Time format": {
       "extractionState": "manual",
       "localizations": {
@@ -11890,6 +12060,23 @@
         }
       }
     },
+    "Reset dark theme": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset dark theme"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilbakestill mørkt tema"
+          }
+        }
+      }
+    },
     "Reset index state": {
       "extractionState": "manual",
       "localizations": {
@@ -11903,6 +12090,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tilbakestill indekstilstand"
+          }
+        }
+      }
+    },
+    "Reset light theme": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset light theme"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilbakestill lyst tema"
           }
         }
       }
@@ -12425,6 +12629,40 @@
         }
       }
     },
+    "Sage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sage"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Salvie"
+          }
+        }
+      }
+    },
+    "Sand": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sand"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sand"
+          }
+        }
+      }
+    },
     "Sat": {
       "extractionState": "manual",
       "localizations": {
@@ -12736,6 +12974,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Søk i teksten inne i vedlegg på denne enheten."
+          }
+        }
+      }
+    },
+    "Search themes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search themes"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søk i temaer"
           }
         }
       }
@@ -14256,6 +14511,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Status hentet fra dine lagrede innstillinger."
+          }
+        }
+      }
+    },
+    "Stone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stone"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stein"
           }
         }
       }
@@ -15904,6 +16176,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Venter"
+          }
+        }
+      }
+    },
+    "Warm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warm"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Varme"
           }
         }
       }

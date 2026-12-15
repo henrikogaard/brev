@@ -44,27 +44,33 @@ public struct CalendarAgendaView: View {
     }
 
     public var body: some View {
-        List(selection: $selectedOccurrenceID) {
-            ForEach(days) { section in
-                Section {
-                    ForEach(section.events) { occurrence in
-                        eventRow(occurrence)
-                            .tag(occurrence.id)
+        ScrollViewReader { proxy in
+            List {
+                ForEach(days) { section in
+                    Section {
+                        ForEach(section.events) { occurrence in
+                            let selected = selectedOccurrenceID == occurrence.id
+                            Button { selectedOccurrenceID = occurrence.id } label: {
+                                eventRow(occurrence)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                             .listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets(
                                 top: 3, leading: BrevSpacing.md, bottom: 3, trailing: BrevSpacing.md
                             ))
-                            .listRowBackground(PIMSelectionRowBackground(
-                                isSelected: selectedOccurrenceID
-                                    == occurrence.id
-                            ))
+                            .listRowBackground(PIMSelectionRowBackground(isSelected: selected))
+                        }
+                    } header: {
+                        CalendarAgendaHeader(day: section.day, now: now)
                     }
-                } header: {
-                    CalendarAgendaHeader(day: section.day, now: now)
                 }
             }
+            .listStyle(.plain)
+            .modifier(DirectorySelection(selection: $selectedOccurrenceID, proxy: proxy) {
+                days.flatMap { $0.events.map(\.id) }
+            })
         }
-        .listStyle(.plain)
         .accessibilityLabel(
             String(localized: "Calendar events", bundle: .module)
         )
@@ -93,7 +99,8 @@ struct CalendarAgendaHeader: View {
         HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
             Text(day.map { CalendarEventPresentation.daySectionTitle(for: $0, calendar: calendar, now: now) }
                 ?? String(localized: "Undated", bundle: .module))
-                .brevFont(.headline, desktopSize: 16)
+                .brevFont(.subheadline, desktopSize: 13)
+                .fontWeight(.semibold)
                 .foregroundStyle(today ? theme.semanticAccent.color : theme.textPrimary.color)
             if let day, today || isTomorrow(day) {
                 Text(day.formatted(CalendarGridLayout.displayStyle(.dateTime.weekday().month().day(), calendar: calendar)))
@@ -148,7 +155,7 @@ public struct CalendarEventRowView: View {
                     eventSummary
                 }
             } else {
-                HStack(spacing: BrevSpacing.md) {
+                HStack(spacing: BrevSpacing.sm) {
                     timeColumn
                     eventSummary
                 }
@@ -219,7 +226,6 @@ public struct CalendarEventRowView: View {
         .padding(.vertical, BrevSpacing.sm)
         .padding(.horizontal, BrevSpacing.md)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .background(collectionColor.opacity(0.09), in: RoundedRectangle(cornerRadius: BrevRadius.md))
         .overlay(alignment: .leading) {
             Capsule()
                 .fill(collectionColor)
@@ -228,12 +234,12 @@ public struct CalendarEventRowView: View {
         }
     }
 
-    /// The collection's provider color, or the theme accent when the
+    /// The collection's provider color, or the theme info color when the
     /// provider sent none — never a literal (Rule 1 exempts data-driven
     /// colors; the hex comes from the collection record).
     private var collectionColor: Color {
         guard let hex = collection?.colorHex else {
-            return theme.semanticAccent.color
+            return theme.info.color
         }
         return BrevColor(hex).color
     }

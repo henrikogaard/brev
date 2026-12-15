@@ -18,7 +18,7 @@ import SwiftUI
 
 /// The Contacts browsing surface (ADR-0072, issue #8).
 ///
-/// A two-column split: the alphabetically-sectioned contact list
+/// A two-column split: the alphabetical contact list
 /// (searchable, group-filterable) on the leading side and the read-only
 /// contact detail on the trailing side. On iOS the split collapses into
 /// push navigation. All content comes from the local sync cache — the
@@ -184,6 +184,7 @@ public struct ContactsRootView: View {
 
     @ViewBuilder
     private var content: some View {
+        let sections = model.sections
         if model.isLoading, model.contacts.isEmpty {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -196,7 +197,7 @@ public struct ContactsRootView: View {
                 symbol: "person.crop.circle.badge.plus",
                 onOpenSettings: onOpenSettings
             )
-        } else if model.sections.isEmpty {
+        } else if sections.isEmpty {
             emptyState(
                 symbol: "person.crop.circle",
                 title: String(
@@ -216,8 +217,8 @@ public struct ContactsRootView: View {
             )
         } else {
             ContactsListView(
-                sections: model.sections,
-                selectedContactID: Bindable(model).selectedContactID
+                sections: sections,
+                selectedContactID: Bindable(model).selectedContactID.showingPIMDetail(in: $preferredCompactColumn)
             )
         }
     }
@@ -254,7 +255,7 @@ public struct ContactsRootView: View {
             )
             .foregroundStyle(theme.textSecondary.color)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(theme.bgPrimary.color)
+            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
         }
     }
 
