@@ -52,6 +52,8 @@ public struct FolderSidebar: View {
     @AppStorage("mailbox.disclosureState") private var mailboxDisclosureData = Data()
     @AppStorage(MailboxViewPreferenceKey.listDensity) private var listDensityRaw = MailboxListDensity.platformDefault.rawValue
     @AppStorage(MailboxFavorites.storageKey) private var favoritesData = Data()
+    @AppStorage(FolderAppearancePreferences.storageKey) private var appearanceData = Data()
+    @State private var editingAppearance: SourceFolderID?
     @State private var showsFavoritesEditor = false
     @State private var selectedFavoriteID: MailboxFavoriteID?
     #if os(macOS)
@@ -416,6 +418,28 @@ public struct FolderSidebar: View {
                 )
             leaveHiddenSmartViewIfNeeded(isSelected: selectedHidden)
         }
+        .sheet(item: $editingAppearance) { target in
+            let folders = contextFolders(sourceID: target.sourceID)
+            if let folder = folders.first(where: { $0.id == target.folderID }) {
+                let preferences = FolderAppearancePreferences(data: appearanceData)
+                let styles = preferences.resolved(in: folders, sourceID: target.sourceID)
+                FolderAppearanceEditor(
+                    title: displayName(for: folder, sourceID: target.sourceID),
+                    role: folder.role,
+                    symbol: systemImage(for: folder.role),
+                    inherited: folder.parentID.flatMap { styles[$0] } ?? FolderAppearance(),
+                    initial: preferences[target]
+                ) { updated in
+                    guard contextFolders(sourceID: target.sourceID).contains(where: { $0.id == target.folderID }) else { return }
+                    var latest = FolderAppearancePreferences(data: appearanceData)
+                    latest[target] = updated
+                    appearanceData = latest.data
+                }
+                .brevSheetAppearance(theme)
+            } else {
+                Color.clear.onAppear { editingAppearance = nil }
+            }
+        }
         .sheet(isPresented: $showsFavoritesEditor) {
             MailboxFavoritesEditor(data: $favoritesData, candidates: favoriteCandidates)
         }
@@ -579,7 +603,7 @@ public struct FolderSidebar: View {
                                 in: theme
                             )
                         )
-                        .brevFont(.body, desktopSize: 14)
+                        .brevFont(.body, desktopSize: sidebarType.symbol)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
                 trailing: { EmptyView() }
@@ -871,8 +895,8 @@ public struct FolderSidebar: View {
                     destinationRow(
                         title: favorite.title,
                         subtitle: favorite.subtitle,
-                        systemImage: favorite.symbol,
-                        iconTint: FolderSidebarIconTint.folderColor(
+                        systemImage: favorite.displaySymbol,
+                        iconTint: favorite.appearance.tint(in: theme) ?? FolderSidebarIconTint.folderColor(
                             for: favorite.role, isSelected: activeFavoriteID == favorite.id, in: theme
                         ),
                         unreadCount: favorite.count,
@@ -886,6 +910,11 @@ public struct FolderSidebar: View {
                             case .folder(let destination):
                                 navigation.selectFolder(destination.folderID, in: destination.sourceID)
                             }
+                        }
+                    }
+                    .contextMenu {
+                        if let destination = favoriteFolder(favorite.id) {
+                            folderContextMenu(folder: destination.folder, sourceID: destination.sourceID)
                         }
                     }
                 }
@@ -1189,10 +1218,12 @@ public struct FolderSidebar: View {
                 collapsedFolderIDs: collapsedIDs
             )
             if let sourceID {
+                let styles = FolderAppearancePreferences(data: appearanceData).resolved(in: folders, sourceID: sourceID)
                 ForEach(rows.map { ScopedFolderRow(row: $0, sourceID: sourceID) }) { scoped in
                     folderListRow(
                         scoped.row,
                         sourceID: sourceID,
+                        appearance: styles[scoped.row.folder.id] ?? FolderAppearance(),
                         activeFavoriteID: activeFavoriteID,
                         contextMetrics: FolderContextMenuMetrics(
                             hasChildren: scoped.row.hasChildren,
@@ -1223,6 +1254,7 @@ public struct FolderSidebar: View {
     private func folderListRow(
         _ row: FolderSidebarRow,
         sourceID: MailSourceID?,
+        appearance: FolderAppearance = FolderAppearance(),
         activeFavoriteID: MailboxFavoriteID?,
         contextMetrics: FolderContextMenuMetrics
     ) -> some View {
@@ -1230,8 +1262,10 @@ public struct FolderSidebar: View {
         let selected = isSelected(folder, in: sourceID, activeFavoriteID: activeFavoriteID)
         return destinationRow(
             title: displayName(for: folder, sourceID: sourceID),
-            systemImage: systemImage(for: folder.role),
-            iconTint: FolderSidebarIconTint.folderColor(for: folder.role, isSelected: selected, in: theme),
+            systemImage: appearance.icon?.rawValue ?? systemImage(for: folder.role),
+            iconTint: appearance.tint(in: theme) ?? FolderSidebarIconTint.folderColor(
+                for: folder.role, isSelected: selected, in: theme
+            ),
             unreadCount: folder.unreadCount,
             isSelected: selected,
             depth: row.depth,
@@ -1404,7 +1438,7 @@ public struct FolderSidebar: View {
     }
 
     private var favoriteCandidates: [MailboxFavorite] {
-        MailboxFavorite.candidates(sections: sourceSections)
+        MailboxFavorite.candidates(sections: sourceSections, preferences: FolderAppearancePreferences(data: appearanceData))
     }
 
     private var visibleFavorites: [MailboxFavorite] {
@@ -1458,6 +1492,8 @@ public struct FolderSidebar: View {
         }
     }
 
+    #endif
+
     private func favoriteFolder(_ id: MailboxFavoriteID) -> (folder: Folder, sourceID: MailSourceID)? {
         guard case .folder(let destination) = id,
               let folder = sourceSections.first(where: { $0.id == destination.sourceID })?
@@ -1465,13 +1501,14 @@ public struct FolderSidebar: View {
         return (folder, destination.sourceID)
     }
 
+    #if os(macOS)
     private func desktopFavoritesSection(activeFavoriteID: MailboxFavoriteID?) -> some View {
         let isActionFocused = focusedHeaderControl == .favoritesActions
         return VStack(alignment: .leading, spacing: 0) {
             SidebarHoverableSectionHeader { isHovered in
                 HStack(spacing: BrevSpacing.xs) {
                     Text("Favorites", bundle: .module)
-                        .brevFont(.body, desktopSize: 14)
+                        .brevFont(.body, desktopSize: sidebarType.section)
                         .fontWeight(.semibold)
                         .foregroundStyle(FolderSidebarSectionHeaderStyle.titleColor(in: theme))
                         .accessibilityAddTraits(.isHeader)
@@ -1511,10 +1548,10 @@ public struct FolderSidebar: View {
                         isSelected: isSelected
                     ) {
                         if showSidebarIcons {
-                            Image(systemName: favorite.symbol)
-                                .brevFont(.body, desktopSize: 14)
+                            Image(systemName: favorite.displaySymbol)
+                                .brevFont(.body, desktopSize: sidebarType.symbol)
                                 .foregroundStyle(
-                                    FolderSidebarIconTint.folderColor(
+                                    favorite.appearance.tint(in: theme) ?? FolderSidebarIconTint.folderColor(
                                         for: favorite.role,
                                         isSelected: isSelected,
                                         in: theme
@@ -1670,7 +1707,7 @@ public struct FolderSidebar: View {
                                 .accessibilityHidden(true)
                         }
                         Text(verbatim: section.title)
-                            .brevFont(.body, desktopSize: 14)
+                            .brevFont(.body, desktopSize: sidebarType.section)
                             .fontWeight(.semibold)
                             .foregroundStyle(FolderSidebarSectionHeaderStyle.titleColor(in: theme))
                             .lineLimit(2)
@@ -1808,7 +1845,7 @@ public struct FolderSidebar: View {
                     leading: {
                         Image(systemName: "arrow.up.circle")
                             .foregroundStyle(theme.warning.color)
-                            .brevFont(.body, desktopSize: 14)
+                            .brevFont(.body, desktopSize: sidebarType.symbol)
                             .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                     },
                     trailing: {
@@ -1844,7 +1881,7 @@ public struct FolderSidebar: View {
                 } label: {
                     HStack(spacing: BrevSpacing.xs) {
                         Text("Smart Views", bundle: .module)
-                            .brevFont(.body, desktopSize: 14)
+                            .brevFont(.body, desktopSize: sidebarType.section)
                             .fontWeight(.semibold)
                             .foregroundStyle(FolderSidebarSectionHeaderStyle.titleColor(in: theme))
                             .lineLimit(1)
@@ -1980,7 +2017,7 @@ public struct FolderSidebar: View {
                                 in: theme
                             )
                         )
-                        .brevFont(.body, desktopSize: 14)
+                        .brevFont(.body, desktopSize: sidebarType.symbol)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
                 trailing: {
@@ -2010,7 +2047,7 @@ public struct FolderSidebar: View {
                     leading: {
                         Image(systemName: row.symbolName)
                             .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: isSelected, in: theme))
-                            .brevFont(.body, desktopSize: 14)
+                            .brevFont(.body, desktopSize: sidebarType.symbol)
                             .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                     },
                     trailing: { EmptyView() }
@@ -2043,7 +2080,7 @@ public struct FolderSidebar: View {
                                 in: theme
                             )
                         )
-                        .brevFont(.body, desktopSize: 14)
+                        .brevFont(.body, desktopSize: sidebarType.symbol)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
                 trailing: {
@@ -2074,7 +2111,7 @@ public struct FolderSidebar: View {
                                 in: theme
                             )
                         )
-                        .brevFont(.body, desktopSize: 14)
+                        .brevFont(.body, desktopSize: sidebarType.symbol)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                 },
                 trailing: {
@@ -2166,7 +2203,7 @@ public struct FolderSidebar: View {
                             leading: {
                                 Image(systemName: contribution.sfSymbolName)
                                     .foregroundStyle(FolderSidebarIconTint.macOSRowColor(isSelected: false, in: theme))
-                                    .brevFont(.body, desktopSize: 14)
+                                    .brevFont(.body, desktopSize: sidebarType.symbol)
                                     .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                             },
                             trailing: { EmptyView() }
@@ -2196,7 +2233,7 @@ public struct FolderSidebar: View {
                 leading()
             }
             Text(verbatim: title)
-                .brevFont(.body, desktopSize: 15)
+                .brevFont(.body, desktopSize: sidebarType.folder)
                 .fontWeight(isSelected ? .semibold : .regular)
                 .foregroundStyle(theme.textPrimary.color)
                 .lineLimit(1)
@@ -2288,7 +2325,7 @@ public struct FolderSidebar: View {
 
     private var sidebarActionsLabel: some View {
         Image(systemName: "ellipsis")
-            .brevFont(.body, desktopSize: 14)
+            .brevFont(.body, desktopSize: sidebarType.symbol)
             .foregroundStyle(theme.textSecondary.color)
             .frame(minWidth: sidebarMetrics.disclosureHitSize, minHeight: sidebarMetrics.disclosureHitSize)
             .contentShape(Rectangle())
@@ -2355,7 +2392,7 @@ public struct FolderSidebar: View {
                 HStack(spacing: BrevSpacing.sm) {
                     Image(systemName: "tray.2")
                         .foregroundStyle(theme.textSecondary.color)
-                        .brevFont(.body, desktopSize: 14)
+                        .brevFont(.body, desktopSize: sidebarType.symbol)
                         .frame(width: sidebarMetrics.iconWidth, alignment: .center)
                     Text(verbatim: activeMailbox?.email ?? String(localized: "Mailbox", bundle: .module))
                         .brevFont(.footnote)
@@ -2414,10 +2451,12 @@ public struct FolderSidebar: View {
                 collapsedFolderIDs: collapsedIDs
             )
             if let sourceID {
+                let styles = FolderAppearancePreferences(data: appearanceData).resolved(in: folders, sourceID: sourceID)
                 ForEach(rows.map { ScopedFolderRow(row: $0, sourceID: sourceID) }) { scoped in
                     folderRow(
                         scoped.row,
                         sourceID: sourceID,
+                        appearance: styles[scoped.row.folder.id] ?? FolderAppearance(),
                         activeFavoriteID: activeFavoriteID,
                         contextMetrics: FolderContextMenuMetrics(
                             hasChildren: scoped.row.hasChildren,
@@ -2533,6 +2572,7 @@ public struct FolderSidebar: View {
     private func folderRow(
         _ row: FolderSidebarRow,
         sourceID: MailSourceID?,
+        appearance: FolderAppearance = FolderAppearance(),
         activeFavoriteID: MailboxFavoriteID?,
         contextMetrics: FolderContextMenuMetrics
     ) -> some View {
@@ -2551,10 +2591,10 @@ public struct FolderSidebar: View {
             } label: {
                 HStack(spacing: folderLabelSpacing) {
                     if showSidebarIcons {
-                        roleIcon(for: folder.role, isSelected: selected)
+                        roleIcon(for: folder.role, appearance: appearance, isSelected: selected)
                     }
                     Text(title)
-                        .brevFont(.body, desktopSize: 15)
+                        .brevFont(.body, desktopSize: sidebarType.folder)
                         .fontWeight(selected ? .semibold : .regular)
                         .foregroundStyle(theme.textPrimary.color)
                         .lineLimit(1)
@@ -2854,6 +2894,15 @@ public struct FolderSidebar: View {
                 Label(presentation.title, systemImage: presentation.symbolName)
             }
             .disabled(!presentation.isEnabled)
+        case .customizeFolder:
+            Button {
+                if let sourceID {
+                    editingAppearance = SourceFolderID(sourceID: sourceID, folderID: folder.id)
+                }
+            } label: {
+                Label(presentation.title, systemImage: presentation.symbolName)
+            }
+            .disabled(!presentation.isEnabled)
         case .setLocalName:
             Button {
                 if let sourceID {
@@ -2988,6 +3037,8 @@ public struct FolderSidebar: View {
         #endif
     }
 
+    private var sidebarType: MailListTypography { MailListTypography(density: mailboxListDensity) }
+
     private var mailboxListDensity: MailboxListDensity {
         MailboxListDensity(rawValue: listDensityRaw) ?? .comfortable
     }
@@ -3020,10 +3071,12 @@ public struct FolderSidebar: View {
 
     #if os(macOS)
     @ViewBuilder
-    private func roleIcon(for role: FolderRole, isSelected: Bool) -> some View {
-        Image(systemName: systemImage(for: role))
-            .foregroundStyle(FolderSidebarIconTint.folderColor(for: role, isSelected: isSelected, in: theme))
-            .brevFont(.body, desktopSize: 16)
+    private func roleIcon(for role: FolderRole, appearance: FolderAppearance, isSelected: Bool) -> some View {
+        Image(systemName: appearance.icon?.rawValue ?? systemImage(for: role))
+            .foregroundStyle(appearance.tint(in: theme) ?? FolderSidebarIconTint.folderColor(
+                for: role, isSelected: isSelected, in: theme
+            ))
+            .brevFont(.body, desktopSize: sidebarType.folderSymbol)
             .frame(width: sidebarMetrics.iconWidth, alignment: .center)
     }
     #endif
@@ -3033,7 +3086,7 @@ public struct FolderSidebar: View {
     private func unreadBadge(_ count: Int, isSelected: Bool = false) -> some View {
         if count > 0 {
             Text(verbatim: "\(count)")
-                .brevFont(.caption, desktopSize: 12)
+                .brevFont(.caption, desktopSize: sidebarType.folderCount)
                 .fontWeight(isSelected ? .medium : .regular)
                 .foregroundStyle(FolderSidebarSectionHeaderStyle.unreadCountColor(isSelected: isSelected, in: theme))
                 .monospacedDigit()

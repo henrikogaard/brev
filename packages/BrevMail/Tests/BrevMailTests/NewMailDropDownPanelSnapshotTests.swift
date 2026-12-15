@@ -26,19 +26,21 @@ import Testing
 @Suite("New-mail drop-down panel snapshots")
 @MainActor
 struct NewMailDropDownPanelSnapshotTests {
-    @Test("drop-down panel shows sender, one-line preview, and action buttons", arguments: ["light", "dark"])
+    @Test("New mail with a wrapping preview or a private alert without Archive", arguments: ["light", "dark", "private"])
     func dropDownPanel(_ mode: String) {
-        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        let isPrivate = mode == "private"
+        let theme: BrevTheme = isPrivate ? .basaltShore : mode == "dark" ? .brevMonoDark : .brevMonoLight
         let payload = NewMailPanelPayload(
             route: NotificationMailRoute(accountID: "acct-1", folderID: "inbox", messageID: "msg-1"),
-            senderName: "Maya Okafor",
-            senderEmail: "maya@northwind.example",
-            previewLine: "Q4 roadmap: final review — Can you sign off before Thursday?",
+            senderName: isPrivate ? "New mail" : "Maya Okafor",
+            senderEmail: isPrivate ? "" : "maya@northwind.example",
+            previewLine: isPrivate ? "" : "Q4 roadmap: final review — Can you sign off before Thursday?",
             receivedAt: Date(timeIntervalSince1970: 1_794_500_000)
         )
 
         let view = NewMailDropDownPanelView(
             payload: payload,
+            canArchive: !isPrivate,
             onArchive: {},
             onMarkRead: {},
             onReply: {},
@@ -52,10 +54,12 @@ struct NewMailDropDownPanelSnapshotTests {
         .environment(\.locale, Locale(identifier: "en_US"))
 
         let host = NSHostingController(rootView: view)
-        host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
+        host.view.appearance = NSAppearance(named: theme.mode == .dark ? .darkAqua : .aqua)
+        #expect(host.view.fittingSize.width == 412)
+        #expect(host.view.fittingSize.height <= 164)
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 412, height: 136)),
+            of: organizerImage(of: host, size: host.view.fittingSize),
+            as: .image,
             named: "new-mail-panel-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -77,7 +81,7 @@ struct NewMailDropDownPanelSnapshotTests {
             accounts: [.preview],
             authorizationStatus: { .authorized }
         )
-        .frame(width: 620, height: 680)
+        .frame(width: 620, height: 760)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .environment(\.colorScheme, .light)
@@ -86,8 +90,8 @@ struct NewMailDropDownPanelSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: .aqua)
         assertSnapshot(
-            of: host,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 620, height: 680)),
+            of: organizerImage(of: host, size: host.view.fittingSize),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "mac-notification-section-panel-toggle",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

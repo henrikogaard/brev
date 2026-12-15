@@ -270,6 +270,8 @@ import SwiftUI
 /// Keep the native editor inside the list column so opening the AI sidebar
 /// cannot collapse search into a toolbar icon.
 struct MessageListSearchField: View {
+    @AppStorage(MailboxViewPreferenceKey.listDensity) private var density = MailboxListDensity.platformDefault
+    @AppStorage(MailboxViewPreferenceKey.textSize) private var textSize = MailboxTextSize.medium
     @Binding var text: String
     let prompt: String
     /// Changes to this value pull focus into the field. Supplied by
@@ -284,10 +286,12 @@ struct MessageListSearchField: View {
     /// Called when Escape is pressed while the field is already empty.
     var onCancel: (() -> Void)?
     var body: some View {
+        let type = MailListTypography(density: density)
         BrevSearchField(
             text: $text,
             prompt: prompt,
-            size: .full,
+            size: type.searchSize,
+            pointSize: type.isCompact ? type.sender(textSize) : nil,
             help: String(localized: "Search, like “from Maya last week”", bundle: .module),
             focusRequestID: focusRequestID,
             onBeginEditing: onBeginEditing,

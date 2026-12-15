@@ -29,6 +29,11 @@ public struct MoveToSheet: View {
     @State private var recentFolderIDs: [Folder.ID]
     @State private var newFolderName = ""
 
+    @AppStorage(FolderAppearancePreferences.storageKey) private var appearanceData = Data()
+    private var folderStyles: [Folder.ID: FolderAppearance] {
+        FolderAppearancePreferences(data: appearanceData).resolved(in: allFolders, sourceID: sourceID)
+    }
+
     private let allFolders: [Folder]
     private let messageIDs: [String]
     private let title: String
@@ -82,13 +87,14 @@ public struct MoveToSheet: View {
         NavigationStack {
             List {
                 Section {
+                    let styles = folderStyles
                     let candidates = filteredFolders
                     if candidates.isEmpty {
                         emptyState
                             .listRowBackground(Color.clear)
                     } else {
                         ForEach(candidates) { folder in
-                            nativeFolderRow(folder)
+                            nativeFolderRow(folder, appearance: styles[folder.id])
                         }
                     }
                 } footer: {
@@ -131,7 +137,7 @@ public struct MoveToSheet: View {
         .presentationDragIndicator(.visible)
     }
 
-    private func nativeFolderRow(_ folder: Folder) -> some View {
+    private func nativeFolderRow(_ folder: Folder, appearance: FolderAppearance?) -> some View {
         let isCurrent = folder.id == currentFolderID
         let name = displayName(for: folder)
         return Button {
@@ -139,8 +145,8 @@ public struct MoveToSheet: View {
             Task { await performMove(to: folder) }
         } label: {
             HStack(spacing: BrevSpacing.md) {
-                Image(systemName: systemImage(for: folder.role))
-                    .foregroundStyle(theme.accent.color)
+                Image(systemName: appearance?.icon?.rawValue ?? systemImage(for: folder.role))
+                    .foregroundStyle(appearance?.tint(in: theme) ?? theme.accent.color)
                     .frame(width: 24, alignment: .center)
                     .accessibilityHidden(true)
                 Text(verbatim: name)
@@ -249,12 +255,13 @@ public struct MoveToSheet: View {
     private var folderList: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
+                let styles = folderStyles
                 let candidates = filteredFolders
                 if candidates.isEmpty {
                     emptyState
                 } else {
                     ForEach(candidates) { folder in
-                        folderRow(folder)
+                        folderRow(folder, appearance: styles[folder.id])
                         if folder.id != candidates.last?.id {
                             BrevDivider()
                                 .padding(.horizontal, BrevSpacing.md)
@@ -287,7 +294,7 @@ public struct MoveToSheet: View {
     }
 
     #if os(macOS)
-    private func folderRow(_ folder: Folder) -> some View {
+    private func folderRow(_ folder: Folder, appearance: FolderAppearance?) -> some View {
         let isCurrent = folder.id == currentFolderID
         let title = displayName(for: folder)
         return Button {
@@ -295,8 +302,8 @@ public struct MoveToSheet: View {
             Task { await performMove(to: folder) }
         } label: {
             HStack(spacing: BrevSpacing.sm) {
-                Image(systemName: systemImage(for: folder.role))
-                    .foregroundStyle(isCurrent ? theme.accent.color : theme.textSecondary.color)
+                Image(systemName: appearance?.icon?.rawValue ?? systemImage(for: folder.role))
+                    .foregroundStyle(appearance?.tint(in: theme) ?? (isCurrent ? theme.accent.color : theme.textSecondary.color))
                     .frame(width: 20, alignment: .center)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: title)
@@ -489,6 +496,7 @@ public struct LocalFolderDestinationSheet: View {
             allFolders: folders,
             messageIDs: messageIDs,
             title: title,
+            sourceID: MailSourceID(accountID: localBackend.account.id, mailboxID: localBackend.account.id),
             onMove: onMove,
             onCreateFolder: { name in
                 let folder = try await localBackend.createFolder(name: name, parentID: nil)

@@ -37,6 +37,8 @@ required=(
   "$snapshot_root/PhoneMailboxSnapshotTests/summaryRetry.summary-retry.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/inbox-dark.dark.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/inbox-dark.light.png"
+  "$snapshot_root/PhoneMailboxSnapshotTests/folderAppearance-accessibility.accessibility.png"
+  "$snapshot_root/PhoneMailboxSnapshotTests/folderAppearance-accessibility.dark.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/mailboxes-dark.dark.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/mailboxes-dark.light.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/twoAccountMailboxes-dark.dark.png"

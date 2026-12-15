@@ -5,6 +5,13 @@ All notable changes to Brev are documented here.
 ## [Unreleased]
 
 - Create a top-level folder from an account's context menu in the sidebar; Gmail accounts call it New Label…, and nested ones are New Nested Label…. A message's Labels menu can create and apply a new label in one step.
+
+- Choose Chime, Ripple or Tap for new mail in Settings → Notifications → Alert tone. Use Test notification to hear your choice. The default remains the system sound.
+
+- Choose folder icons and colors on Mac, iPhone and iPad. Subfolders inherit each choice independently, with separate overrides and resets. Favorites and Move To show the same choices.
+- Compact on Mac now uses smaller mailbox headings, sidebar labels, search and message text. Other densities keep their sizes.
+- The optional Mac new-mail alert gives the sender more emphasis and the preview up to two lines. Archive, Mark as Read and Reply share a single action row. Hiding previews shows one generic title.
+
 - Calendar’s agenda aligns start and end times alongside each event. Calendar colors, locations and video meeting indicators make the day easier to scan. With larger accessibility text, times move above the title.
 - Choose System, 24-hour or 12-hour time for Calendar on Mac, iPhone and iPad. Search Settings for “24h” to find Time format. Invitations and the schedule in Today follow the same choice.
 
