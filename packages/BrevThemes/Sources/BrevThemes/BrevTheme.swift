@@ -134,9 +134,9 @@ public struct BrevTheme: Identifiable, Codable, Sendable, Hashable {
 }
 
 public extension BrevTheme {
-    /// Returns this theme with an accent that is readable on all three surfaces.
+    /// Returns this theme with an accent that is readable on both panes, controls, hover and selection.
     func withReadableAccent(increasedContrast: Bool = false) -> BrevTheme {
-        let surfaces = [bgPrimary, bgSecondary, bgTertiary]
+        let surfaces = [bgPrimary, bgSecondary, bgTertiary, selection]
         let target = increasedContrast ? 7.0 : 4.5
         if surfaces.allSatisfy({ accent.contrastRatio(against: $0) >= target }) {
             return self

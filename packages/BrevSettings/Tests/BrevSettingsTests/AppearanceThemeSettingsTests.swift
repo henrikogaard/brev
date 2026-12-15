@@ -25,10 +25,10 @@ struct AppearanceThemeSettingsTests {
         let settings = AppearanceThemeSettings.load(from: defaults)
 
         #expect(settings.mode == .followSystem)
-        #expect(settings.lightThemeID == "brev-mono-light")
-        #expect(settings.darkThemeID == "brev-mono-grey")
-        #expect(settings.resolvedThemeID(prefersDark: false) == "brev-mono-light")
-        #expect(settings.resolvedThemeID(prefersDark: true) == "brev-mono-grey")
+        #expect(settings.lightThemeID == "paper")
+        #expect(settings.darkThemeID == "graphite")
+        #expect(settings.resolvedThemeID(prefersDark: false) == "paper")
+        #expect(settings.resolvedThemeID(prefersDark: true) == "graphite")
         #expect(settings.followsSystemAppearance)
     }
 
@@ -51,9 +51,9 @@ struct AppearanceThemeSettingsTests {
     func darkActionContrast() {
         var settings = AppearanceThemeSettings.defaults
         let theme = settings.resolvedTheme(prefersDark: true)
-        #expect(!theme.accent.isAchromatic)
+        #expect(theme.accent.isAchromatic)
         #expect(theme.accent != theme.info)
-        #expect(theme.accent.hex == "#89BEFF")
+        #expect(theme.accent.hex == "#C9C9CD")
         let high = settings.resolvedTheme(prefersDark: true, increasedContrast: true)
         #expect(high.accent.contrastRatio(against: high.bgTertiary) >= 7)
         settings.accentSource = .custom
@@ -62,6 +62,50 @@ struct AppearanceThemeSettingsTests {
             let custom = settings.resolvedTheme(prefersDark: true)
             #expect(custom.accent.hex == gray)
             #expect(custom.semanticAccent == custom.accent)
+        }
+    }
+
+    @Test("editing a preset keeps the original theme and custom hex through backup and restore")
+    func presetPersistence() throws {
+        let defaults = try Self.makeDefaults()
+        defaults.set("carbon-night", forKey: "appearance.themeID")
+        var settings = AppearanceThemeSettings.load(from: defaults)
+        #expect(settings.mode == .alwaysDark)
+        #expect(settings.darkThemeID == "carbon-night")
+        #expect(!AppearanceThemeSettings.hasSavedValue(in: defaults))
+        settings.accentHex = "#E9AB93"
+        settings.accentSource = .custom
+        settings.accentPreset = .clay
+        settings.save(to: defaults)
+        let data = try JSONEncoder().encode(AppearanceThemeSettings.load(from: defaults))
+        let decoded = try JSONDecoder().decode(AppearanceThemeSettings.self, from: data)
+        #expect(decoded == settings)
+        settings.mode = .followSystem
+        #expect(settings.resolvedTheme(prefersDark: false).accent.hex == "#864432")
+        #expect(settings.resolvedTheme(prefersDark: true).accent.hex == "#E9AB93")
+        settings.accentPreset = nil
+        settings.save(to: defaults)
+        #expect(AppearanceThemeSettings.load(from: defaults).accentPreset == nil)
+        #expect(settings.accentHex == "#E9AB93")
+    }
+
+    @Test("each preset is legible without recoloring identities or selection")
+    func presetContrast() {
+        for theme in BrevTheme.brevBuiltIns {
+            var settings = AppearanceThemeSettings.defaults
+            settings.selectTheme(theme)
+            settings.accentSource = .custom
+            for preset in AppearanceAccentPreset.allCases {
+                settings.accentPreset = preset
+                let result = settings.resolvedTheme(prefersDark: theme.mode == .dark)
+                #expect(result.avatarPalette == theme.avatarPalette)
+                #expect(result.selection == theme.selection)
+                #expect(result.danger == theme.danger)
+                #expect(result.onAccent.contrastRatio(against: result.accent) >= 4.5)
+                for surface in [theme.bgPrimary, theme.bgSecondary, theme.bgTertiary, theme.selection] {
+                    #expect(result.accent.contrastRatio(against: surface) >= 4.5, "\(theme.id) \(preset)")
+                }
+            }
         }
     }
 
@@ -89,7 +133,7 @@ struct AppearanceThemeSettingsTests {
         defaults.set("brev-mono-dark", forKey: AppearanceThemeSettings.Key.darkThemeID)
         let settings = AppearanceThemeSettings.load(from: defaults)
         #expect(settings.resolvedTheme(prefersDark: true).id == BrevTheme.brevMonoDark.id)
-        #expect(settings.resolvedTheme(prefersDark: false).id == BrevTheme.brevMonoLight.id)
+        #expect(settings.resolvedTheme(prefersDark: false).id == BrevTheme.paper.id)
     }
 
     @Test("saving and resolving preserves a custom accent override")
@@ -112,7 +156,7 @@ struct AppearanceThemeSettingsTests {
             [resolved.bgPrimary, resolved.bgSecondary, resolved.bgTertiary]
                 .allSatisfy { resolved.accent.contrastRatio(against: $0) >= 4.5 }
         )
-        #expect(resolved.bgPrimary == BrevTheme.brevMonoGrey.bgPrimary)
+        #expect(resolved.bgPrimary == BrevTheme.graphite.bgPrimary)
 
         var reset = restored
         reset.accentHex = nil
@@ -124,7 +168,7 @@ struct AppearanceThemeSettingsTests {
         #expect(
             AppearanceThemeSettings.load(from: defaults)
                 .resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: true)
-                .accent == BrevTheme.brevMonoGrey.withActionAccent.accent
+                .accent == BrevTheme.graphite.withActionAccent.accent
         )
     }
 
@@ -270,7 +314,7 @@ struct AppearanceThemeSettingsTests {
             prefersDark: false
         )
 
-        #expect(resolved.accent == BrevTheme.brevMonoLight.withActionAccent.readableAccent)
+        #expect(resolved.accent == BrevTheme.paper.withActionAccent.readableAccent)
     }
     #endif
 
@@ -340,8 +384,8 @@ struct AppearanceThemeSettingsTests {
             darkThemeID: "missing-dark"
         )
 
-        #expect(settings.resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: false).id == BrevTheme.brevMonoLight.id)
-        #expect(settings.resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: true).id == BrevTheme.brevMonoGrey.id)
+        #expect(settings.resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: false).id == BrevTheme.paper.id)
+        #expect(settings.resolvedTheme(in: BrevTheme.brevBuiltIns, prefersDark: true).id == BrevTheme.graphite.id)
     }
 
     @Test("unsaved appearance theme settings are distinguishable from defaults")

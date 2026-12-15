@@ -13,7 +13,7 @@
 import Foundation
 
 // Brev-owned themes. Each is a single ColorScheme pinned palette; the
-// system "follow appearance" pair defaults to monochrome light + dark.
+// system "follow appearance" pair defaults to Paper + Graphite.
 //
 // All hex values are sRGB. Lint rule `no_literal_colors_in_views`
 // applies to *view* code, not to theme palettes — palettes are the
@@ -22,7 +22,7 @@ import Foundation
 public extension BrevTheme {
     // MARK: - Brev Mono Light
 
-    /// Neutral monochrome light theme. Default system-light variant.
+    /// Neutral monochrome light theme.
     static let brevMonoLight = BrevTheme(
         id: "brev-mono-light",
         name: "Brev Mono Light",
@@ -58,7 +58,7 @@ public extension BrevTheme {
 
     // MARK: - Brev Mono Grey
 
-    /// Soft charcoal monochrome theme. Default system-dark variant.
+    /// Soft charcoal monochrome theme.
     static let brevMonoGrey = BrevTheme(
         id: "brev-mono-grey",
         name: "Brev Mono Grey",
@@ -158,7 +158,7 @@ public extension BrevTheme {
             BrevColor("#B58A2E"),
             BrevColor("#5C7D90")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Brev Forest (light)
 
@@ -195,7 +195,7 @@ public extension BrevTheme {
             BrevColor("#A87A2F"),
             BrevColor("#4D7387")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Brev Slate (dark)
 
@@ -231,7 +231,7 @@ public extension BrevTheme {
             BrevColor("#C9A86E"),
             BrevColor("#86B0BD")
         ]
-    )
+    ).withWorkspaceRoles()
 
     /// Basalt Shore adapts the Ghostty palette's charcoal, sea glass and ochre.
     static let basaltShore = BrevTheme(
@@ -259,7 +259,7 @@ public extension BrevTheme {
             BrevColor("#8FB8D4"), BrevColor("#7FD8C4"), BrevColor("#D2B071"), BrevColor("#BCAAD4"),
             BrevColor("#DD7A72"), BrevColor("#7CBFA0"), BrevColor("#729FC0"), BrevColor("#A68FC0")
         ]
-    )
+    ).withWorkspaceRoles()
 
     /// Carbon Night borrows the ink and blue of Ghostty's GitHub Dark High Contrast.
     static let carbonNight = BrevTheme(
@@ -287,12 +287,13 @@ public extension BrevTheme {
             BrevColor("#71B7FF"), BrevColor("#CB9EFF"), BrevColor("#F0B72F"), BrevColor("#39C5CF"),
             BrevColor("#FF9492"), BrevColor("#26CD4D"), BrevColor("#91CBFF"), BrevColor("#DBB7FF")
         ]
-    )
+    ).withWorkspaceRoles()
 
     /// Stable list of built-in themes, in the order they appear in the
     /// settings picker.
     static let brevBuiltIns: [BrevTheme] = [
         .brevMonoLight, .brevMonoGrey, .brevMonoDark,
+        .graphite, .carbon, .obsidian, .ash, .plum, .paper,
         .basaltShore, .carbonNight,
         .brevPaper, .brevForest, .brevSlate,
         .nord, .nordic,
@@ -357,7 +358,7 @@ public extension BrevTheme {
             BrevColor("#D08770"),
             BrevColor("#5E81AC")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Nordic (dark)
 
@@ -394,7 +395,7 @@ public extension BrevTheme {
             BrevColor("#BE9D88"),
             BrevColor("#BBC3D4")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Gruvbox Light
 
@@ -430,7 +431,7 @@ public extension BrevTheme {
             BrevColor("#D65D0E"),
             BrevColor("#7C6F64")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Gruvbox Dark
 
@@ -466,7 +467,7 @@ public extension BrevTheme {
             BrevColor("#FE8019"),
             BrevColor("#928374")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Solarized Light
 
@@ -502,7 +503,7 @@ public extension BrevTheme {
             BrevColor("#CB4B16"),
             BrevColor("#6C71C4")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Solarized Dark
 
@@ -538,7 +539,7 @@ public extension BrevTheme {
             BrevColor("#CB4B16"),
             BrevColor("#6C71C4")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Catppuccin Latte (light)
 
@@ -574,7 +575,7 @@ public extension BrevTheme {
             BrevColor("#FE640B"),
             BrevColor("#7287FD")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Catppuccin Mocha (dark)
 
@@ -610,7 +611,7 @@ public extension BrevTheme {
             BrevColor("#FAB387"),
             BrevColor("#74C7EC")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Tokyo Night (dark)
 
@@ -646,7 +647,7 @@ public extension BrevTheme {
             BrevColor("#FF9E64"),
             BrevColor("#7DCFFF")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Rosé Pine (dark)
 
@@ -682,7 +683,7 @@ public extension BrevTheme {
             BrevColor("#E0DEF4"),
             BrevColor("#908CAA")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Forge Light
 
@@ -719,7 +720,7 @@ public extension BrevTheme {
             BrevColor("#BC4C00"),
             BrevColor("#57606A")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Forge Dark
 
@@ -756,7 +757,7 @@ public extension BrevTheme {
             BrevColor("#DB6D28"),
             BrevColor("#8B949E")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - One Dark Pro
 
@@ -793,7 +794,7 @@ public extension BrevTheme {
             BrevColor("#D19A66"),
             BrevColor("#ABB2BF")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Command Dark
 
@@ -830,7 +831,7 @@ public extension BrevTheme {
             BrevColor("#F97316"),
             BrevColor("#C6CAD3")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Blurple Night
 
@@ -867,7 +868,7 @@ public extension BrevTheme {
             BrevColor("#F47FFF"),
             BrevColor("#B5BAC1")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Midnight Terminal
 
@@ -904,7 +905,7 @@ public extension BrevTheme {
             BrevColor("#FB923C"),
             BrevColor("#9DE7B3")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Cobalt Night
 
@@ -941,7 +942,7 @@ public extension BrevTheme {
             BrevColor("#FB923C"),
             BrevColor("#B7C7E6")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Code Candy Dark
 
@@ -978,7 +979,7 @@ public extension BrevTheme {
             BrevColor("#FFB86C"),
             BrevColor("#D5CCEA")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Pearl Light
 
@@ -1015,7 +1016,7 @@ public extension BrevTheme {
             BrevColor("#C2410C"),
             BrevColor("#536078")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Evergreen Night
 
@@ -1052,7 +1053,7 @@ public extension BrevTheme {
             BrevColor("#E69875"),
             BrevColor("#D3C6AA")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Ink Wave
 
@@ -1089,7 +1090,7 @@ public extension BrevTheme {
             BrevColor("#FFA066"),
             BrevColor("#DCD7BA")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Mirage Ember
 
@@ -1126,7 +1127,7 @@ public extension BrevTheme {
             BrevColor("#FFAD66"),
             BrevColor("#B8C0CC")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Oceanic Dark
 
@@ -1163,7 +1164,7 @@ public extension BrevTheme {
             BrevColor("#F78C6C"),
             BrevColor("#A7B4C2")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Amber Terminal
 
@@ -1200,7 +1201,7 @@ public extension BrevTheme {
             BrevColor("#E67E22"),
             BrevColor("#E8BE72")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Owl Blue
 
@@ -1237,7 +1238,7 @@ public extension BrevTheme {
             BrevColor("#F78C6C"),
             BrevColor("#D6DEEB")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Synthwave Dusk
 
@@ -1274,7 +1275,7 @@ public extension BrevTheme {
             BrevColor("#FF9E64"),
             BrevColor("#D8B4FE")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Zenwritten Light
 
@@ -1311,7 +1312,7 @@ public extension BrevTheme {
             BrevColor("#803D1C"),
             BrevColor("#5C5C5C")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Zenwritten Dark
 
@@ -1348,7 +1349,7 @@ public extension BrevTheme {
             BrevColor("#D68C67"),
             BrevColor("#BBBBBB")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Tender
 
@@ -1385,7 +1386,7 @@ public extension BrevTheme {
             BrevColor("#F5A742"),
             BrevColor("#EEEEEE")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Tomorrow Day
 
@@ -1422,7 +1423,7 @@ public extension BrevTheme {
             BrevColor("#F5871F"),
             BrevColor("#4D4D4C")
         ]
-    )
+    ).withWorkspaceRoles()
 
     // MARK: - Tomorrow Night
 
@@ -1459,5 +1460,5 @@ public extension BrevTheme {
             BrevColor("#DE935F"),
             BrevColor("#C5C8C6")
         ]
-    )
+    ).withWorkspaceRoles()
 }

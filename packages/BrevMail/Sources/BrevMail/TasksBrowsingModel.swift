@@ -24,11 +24,10 @@ import Foundation
 @Observable
 @MainActor
 public final class TasksBrowsingModel {
-    /// One task list bucket in the list view — a synced collection.
+    /// A due-date group or a synced task list.
     public struct ListSection: Identifiable, Hashable, Sendable {
         public let id: String
-        /// The collection's display name, or the source name when the
-        /// collection record is missing.
+        /// Localized date group, list name or fallback source name.
         public let title: String
         public var tasks: [PIMTask]
 
@@ -65,6 +64,8 @@ public final class TasksBrowsingModel {
     public var selectedTaskID: PIMTask.ID?
     /// Whether completed/cancelled tasks render in the list.
     public var showsCompleted = true
+    /// Date grouping is the default. List grouping keeps the provider's order.
+    var groupsByList = false
     /// One-line notice when a brev://task deep link names a record
     /// that is no longer in the cache.
     public private(set) var deepLinkNotice: String?
@@ -122,28 +123,37 @@ public final class TasksBrowsingModel {
         }
     }
 
-    /// Collection-grouped sections for the list, ordered by collection
-    /// display name then provider position inside each section.
+    /// Sections after applying the current list, completion and search filters.
     public var sections: [ListSection] {
-        var byCollection: [PIMCollection.ID: [PIMTask]] = [:]
-        for task in visibleTasks {
-            byCollection[task.collectionID, default: []].append(task)
+        sections(at: now(), calendar: .current)
+    }
+
+    func sections(at date: Date, calendar: Calendar) -> [ListSection] {
+        let visible = visibleTasks
+        if groupsByList { return listSections(visible) }
+        let groups = Dictionary(grouping: visible) {
+            TaskRowPresentation.dueGroup(for: $0, now: date, calendar: calendar)
         }
-        return byCollection.keys.sorted { lhs, rhs in
-            collectionTitle(for: lhs).localizedCaseInsensitiveCompare(
-                collectionTitle(for: rhs)
-            ) == .orderedAscending
-        }.map { collectionID in
-            ListSection(
-                id: collectionID,
-                title: collectionTitle(for: collectionID),
-                tasks: (byCollection[collectionID] ?? []).sorted {
-                    ($0.position ?? "\u{7FFF}")
-                        .localizedStandardCompare(
-                            $1.position ?? "\u{7FFF}"
-                        ) == .orderedAscending
-                }
-            )
+        return TaskRowPresentation.DueGroup.allCases.compactMap { group in
+            guard var tasks = groups[group] else { return nil }
+            if group == .today || group == .upcoming {
+                // Resolve floating days once per task, outside the sort comparator.
+                tasks = tasks.map { ($0, TaskDraft.initialPickerDueDate(for: $0, calendar: calendar)) }
+                    .sorted { $0.1 < $1.1 }.map(\.0)
+            }
+            return ListSection(id: group.rawValue, title: group.title, tasks: tasks)
+        }
+    }
+
+    private func listSections(_ visible: [PIMTask]) -> [ListSection] {
+        Dictionary(grouping: visible, by: \.collectionID).compactMap { id, tasks -> ListSection? in
+            guard let first = tasks.first else { return nil }
+            let ordered = tasks.sorted {
+                ($0.position ?? "\u{7FFF}").localizedStandardCompare($1.position ?? "\u{7FFF}") == .orderedAscending
+            }
+            return ListSection(id: id, title: listTitle(for: first), tasks: ordered)
+        }.sorted {
+            $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
         }
     }
 
@@ -381,22 +391,11 @@ public final class TasksBrowsingModel {
 
     // MARK: - Helpers
 
-    /// Display name for a collection ID — the discovered collection's
-    /// name, else the owning source's name, else a generic label.
-    private func collectionTitle(for collectionID: PIMCollection.ID) -> String {
-        for (sourceID, collections) in collectionsBySource {
-            if let collection = collections.first(where: {
-                $0.id == collectionID
-            }) {
-                return collection.displayName
-            }
-            _ = sourceID
-        }
-        return String(localized: "Tasks", bundle: .module)
+    func listTitle(for task: PIMTask) -> String {
+        collection(for: task)?.displayName ?? sourceName(for: task.sourceID)
     }
 
-    /// Local-only match over title and notes — the fields the list
-    /// renders.
+    /// Keep notes searchable even though they only appear in the detail pane.
     static func matches(_ task: PIMTask, query: String) -> Bool {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return true }

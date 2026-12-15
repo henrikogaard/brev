@@ -514,6 +514,45 @@ struct TasksBrowsingModelTests {
 
     // MARK: - Sections
 
+    @Test("date grouping keeps the filters and separates undated and completed tasks")
+    func dateGrouping() async throws {
+        var today = Self.task(id: "today", sourceID: "s", collectionID: "list")
+        today.due = Self.fixedNow
+        var late = Self.task(id: "late", sourceID: "s", collectionID: "list")
+        late.due = Self.fixedNow.addingTimeInterval(-86400)
+        var future = Self.task(id: "future", sourceID: "s", collectionID: "other")
+        future.due = Self.fixedNow.addingTimeInterval(172_800)
+        let undated = Self.task(id: "undated", sourceID: "s", collectionID: "list")
+        let done = Self.task(id: "done", sourceID: "s", collectionID: "list", status: .completed)
+        let (model, _) = try await makeModel(
+            sources: [Self.source(id: "s")],
+            tasks: ["s": [today, done, future, undated, late]]
+        )
+        await model.load()
+        #expect(model.sections.map(\.title) == ["Today & overdue", "Upcoming", "No date", "Completed"])
+        #expect(model.sections.map { $0.tasks.map(\.id) } == [["late", "today"], ["future"], ["undated"], ["done"]])
+        #expect(model.listTitle(for: today) == "s")
+        model.selectedCollectionID = "list"
+        model.showsCompleted = false
+        model.searchText = "today"
+        #expect(model.sections.flatMap(\.tasks).map(\.id) == ["today"])
+    }
+
+    @Test("floating deadlines group by the local calendar day on either side of UTC")
+    func floatingDeadline() throws {
+        var task = Self.task(id: "t", sourceID: "s", collectionID: "c")
+        task.due = try #require(ISO8601DateFormatter().date(from: "2026-12-13T00:00:00Z"))
+        task.dueIsDateOnly = true
+        let now = try #require(ISO8601DateFormatter().date(from: "2026-12-12T23:30:00Z"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        #expect(TaskRowPresentation.dueGroup(for: task, now: now, calendar: calendar) == .upcoming)
+        calendar.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        #expect(TaskRowPresentation.dueGroup(for: task, now: now, calendar: calendar) == .today)
+        task.status = .cancelled
+        #expect(TaskRowPresentation.dueGroup(for: task, now: now, calendar: calendar) == .completed)
+    }
+
     @Test("sections group by collection and sort by position")
     func sectionGrouping() async throws {
         let (model, _) = try await makeModel(
@@ -547,6 +586,7 @@ struct TasksBrowsingModelTests {
 
         await model.load()
 
+        model.groupsByList = true
         #expect(model.sections.map(\.title) == ["Alpha", "Beta"])
         #expect(model.sections[0].tasks.map(\.id) == ["t1", "t2"])
     }

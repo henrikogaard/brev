@@ -312,6 +312,10 @@ struct CalendarBrowsingModelTests {
             #expect(PIMColumnLayout.contacts.widths(in: width) == agenda)
             #expect(PIMColumnLayout.tasks.widths(in: width) == agenda)
             #expect(agenda.ideal <= width - 360)
+            #expect(agenda.minimum <= agenda.ideal)
+            #expect(agenda.ideal <= agenda.maximum)
+            #expect(agenda.ideal <= 480)
+            #expect(agenda.maximum <= 560)
         }
     }
 
