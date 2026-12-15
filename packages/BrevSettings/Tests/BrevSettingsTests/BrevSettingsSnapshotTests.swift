@@ -346,6 +346,25 @@ struct AIWriterSectionMacSnapshotTests {
                 size: CGSize(width: 960, height: 640))
     }
 
+    @Test("Terminal themes preview the saved dark palette", arguments: [BrevTheme.basaltShore, .carbonNight])
+    func darkPalette(theme: BrevTheme) {
+        var settings = AppearanceThemeSettings.defaults
+        settings.selectTheme(theme)
+        let picker = ThemePickerSheet(themeSettings: .constant(settings), initialMode: .dark, onSettingsChanged: {})
+        capture(picker, theme: theme, name: "theme-picker-" + theme.id, size: CGSize(width: 640, height: 560))
+    }
+
+    @Test("Appearance previews both saved themes and the resolved control accent", arguments: ["light", "dark"])
+    func appearancePane(_ mode: String) throws {
+        let suite = "AppearancePane-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsPersistenceStore(defaults: defaults)
+        let theme = AppearanceThemeSettings.defaults.resolvedTheme(prefersDark: mode == "dark")
+        capture(AppearanceSection(activeTheme: .constant(theme), settingsStore: store),
+                theme: theme, name: "appearance-" + mode, size: CGSize(width: 700, height: 800))
+    }
+
     @Test("Settings surfaces share readable light and dark layout", arguments: ["light", "dark"])
     func settingsSurfaces(_ mode: String) {
         guard #available(macOS 26.0, *) else { return }
@@ -380,8 +399,6 @@ struct AIWriterSectionMacSnapshotTests {
                                      sourceID: MailSourceID(accountID: "account", mailboxID: "personal"),
                                      settings: .defaults, settingsStore: store),
                 theme: theme, name: "folders-narrow-" + mode, size: CGSize(width: 380, height: 600))
-        capture(AppearanceSection(activeTheme: .constant(theme), settingsStore: store),
-                theme: theme, name: "appearance-" + mode, size: CGSize(width: 700, height: 800))
         capture(MailboxViewSection(settingsStore: store),
                 theme: theme, name: "mailbox-view-" + mode, size: CGSize(width: 700, height: 720))
     }

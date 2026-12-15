@@ -10,6 +10,9 @@ workflow="$repo_root/.github/workflows/build.yml"
 
 required=(
   "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError.submission-error.png"
+  "$snapshot_root/PIMNativeChromeSnapshotTests/agenda-variant.agenda-light.png"
+  "$snapshot_root/PIMNativeChromeSnapshotTests/agenda-variant.agenda-dark.png"
+  "$snapshot_root/PIMNativeChromeSnapshotTests/agenda-variant.agenda-ax3.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/taskDetail-variant.task-detail-light.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/taskDetail-variant.task-detail-dark.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/taskDetail-variant.task-detail-ax3.png"
@@ -34,6 +37,8 @@ required=(
   "$snapshot_root/PhoneMailboxSnapshotTests/summaryRetry.summary-retry.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/inbox-dark.dark.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/inbox-dark.light.png"
+  "$snapshot_root/PhoneMailboxSnapshotTests/folderAppearance-accessibility.accessibility.png"
+  "$snapshot_root/PhoneMailboxSnapshotTests/folderAppearance-accessibility.dark.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/mailboxes-dark.dark.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/mailboxes-dark.light.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/twoAccountMailboxes-dark.dark.png"
@@ -67,6 +72,12 @@ required=(
   "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/SettingsFormSnapshotTests/forms.appearance-light.png"
   "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/SettingsFormSnapshotTests/forms.appearance-dark.png"
   "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/SettingsFormSnapshotTests/forms.appearance-ax3.png"
+  "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/SettingsFormSnapshotTests/forms.themes-light.png"
+  "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/SettingsFormSnapshotTests/forms.themes-dark.png"
+  "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/SettingsFormSnapshotTests/forms.themes-ax3.png"
+  "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/SettingsFormSnapshotTests/forms.pim-sources-light.png"
+  "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/SettingsFormSnapshotTests/forms.pim-sources-dark.png"
+  "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/SettingsFormSnapshotTests/forms.pim-sources-ax3.png"
 )
 
 for reference in "${required[@]}"; do

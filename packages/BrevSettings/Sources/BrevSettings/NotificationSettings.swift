@@ -11,6 +11,7 @@
  */
 
 import Foundation
+import UserNotifications
 
 public extension Notification.Name {
     static let brevNotificationSettingsDidChange = Notification.Name(
@@ -83,6 +84,45 @@ public enum NotificationAlertFilter: String, CaseIterable, Sendable, Codable, Id
     }
 }
 
+/// The device's incoming mail tone. Quiet hours and account overrides still decide whether to play it.
+public enum NewMailSound: String, CaseIterable, Codable, Sendable {
+    case system
+    case chime
+    case ripple
+    case tap
+
+    /// Localized name used by the notification picker.
+    public var title: String {
+        switch self {
+        case .system: String(localized: "System Default", bundle: .module)
+        case .chime: String(localized: "Chime", bundle: .module)
+        case .ripple: String(localized: "Ripple", bundle: .module)
+        case .tap: String(localized: "Tap", bundle: .module)
+        }
+    }
+
+    var fileName: String? {
+        switch self {
+        case .system: nil
+        case .chime: "BrevChime.wav"
+        case .ripple: "BrevRipple.wav"
+        case .tap: "BrevTap.wav"
+        }
+    }
+
+    /// Reads only the tone so delivery does not decode all account overrides for each message.
+    public static func load(from defaults: UserDefaults) -> Self {
+        defaults.string(forKey: NotificationSettings.Key.newMailSound).flatMap(Self.init(rawValue:)) ?? .system
+    }
+
+    /// Lets the system play the alert once, falling back to its default if a resource is missing.
+    public func notificationSound(enabled: Bool, bundle: Bundle = .main) -> UNNotificationSound? {
+        guard enabled else { return nil }
+        guard let fileName, bundle.url(forResource: fileName, withExtension: nil) != nil else { return .default }
+        return UNNotificationSound(named: UNNotificationSoundName(rawValue: fileName))
+    }
+}
+
 public struct NotificationSettings: Equatable, Sendable, Codable {
     public struct AccountOverride: Codable, Equatable, Sendable, Identifiable {
         public var id: String { accountID }
@@ -100,6 +140,7 @@ public struct NotificationSettings: Equatable, Sendable, Codable {
         static let badgeEnabled = "notifications.badgeEnabled"
         static let badgePolicy = "notifications.badgePolicy"
         static let soundEnabled = "notifications.soundEnabled"
+        static let newMailSound = "notifications.newMailSound"
         static let showPreviews = "notifications.showPreviews"
         static let accountOverrides = "notifications.accountOverrides"
         static let quietHoursEnabled = "notifications.quietHoursEnabled"
@@ -134,6 +175,8 @@ public struct NotificationSettings: Equatable, Sendable, Codable {
     /// messages with quick Archive, Mark as read, and Reply buttons (#307).
     /// Off by default; per-device only.
     public var newMailPanelEnabled = false
+    /// Incoming mail tone for this device, independent of muting or restoring a backup.
+    public var newMailSound: NewMailSound = .system
 
     public static let defaults = NotificationSettings(
         notificationsEnabled: true,
@@ -214,7 +257,8 @@ public struct NotificationSettings: Equatable, Sendable, Codable {
                 for: Key.newMailPanelEnabled,
                 defaultValue: Self.defaults.newMailPanelEnabled,
                 defaults: defaults
-            )
+            ),
+            newMailSound: NewMailSound.load(from: defaults)
         )
     }
 
@@ -223,6 +267,7 @@ public struct NotificationSettings: Equatable, Sendable, Codable {
         defaults.set(badgeEnabled, forKey: Key.badgeEnabled)
         defaults.set(badgePolicy.rawValue, forKey: Key.badgePolicy)
         defaults.set(soundEnabled, forKey: Key.soundEnabled)
+        defaults.set(newMailSound.rawValue, forKey: Key.newMailSound)
         defaults.set(showPreviews, forKey: Key.showPreviews)
         if let data = try? JSONEncoder().encode(accountOverrides) {
             defaults.set(data, forKey: Key.accountOverrides)

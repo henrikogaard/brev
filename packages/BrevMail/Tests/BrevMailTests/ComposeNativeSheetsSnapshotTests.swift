@@ -40,11 +40,17 @@ struct ComposeNativeSheetsSnapshotTests {
         testName: String = #function,
         line: UInt = #line
     ) {
-        let host = UIHostingController(rootView: view.environment(\.brevTheme, theme).htmlBodyRenderTarget(.staticSnapshot))
+        let host = UIHostingController(rootView: view
+            .environment(\.brevTheme, theme.withActionAccent)
+            .environment(\.locale, Locale(identifier: "en_US"))
+            .environment(\.timeZone, TimeZone(identifier: "UTC")!)
+            .tint(theme.withActionAccent.accent.color)
+            .htmlBodyRenderTarget(.staticSnapshot))
         // A real window gives navigation bars and the searchable drawer their
         // normal appearance; a detached hosting view renders them washed out.
         let window = UIWindow(frame: CGRect(origin: .zero, size: size))
         host.overrideUserInterfaceStyle = theme.mode == .dark ? .dark : .light
+        window.overrideUserInterfaceStyle = host.overrideUserInterfaceStyle
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
@@ -53,7 +59,9 @@ struct ComposeNativeSheetsSnapshotTests {
         host.view.layoutIfNeeded()
         assertSnapshot(
             of: host,
-            as: .image(size: size, traits: traits),
+            as: .image(size: size, traits: .init(traitsFrom: [
+                traits, .init(userInterfaceStyle: host.overrideUserInterfaceStyle)
+            ])),
             named: name,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil,
             fileID: fileID,

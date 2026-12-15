@@ -330,7 +330,7 @@ struct ThreadInlineChildRow: View {
         #if os(iOS)
         (textSize.listTitlePointSize + 2) * textScale
         #else
-        max(11.5, textSize.listTitlePointSize - 0.5)
+        MailListTypography(density: density).childSender(textSize)
         #endif
     }
 
@@ -338,7 +338,7 @@ struct ThreadInlineChildRow: View {
         #if os(iOS)
         (textSize.listDetailPointSize + 1.5) * textScale
         #else
-        max(11.5, textSize.captionPointSize)
+        MailListTypography(density: density).childDetail(textSize)
         #endif
     }
 
@@ -346,7 +346,7 @@ struct ThreadInlineChildRow: View {
         #if os(iOS)
         max(11.5, textSize.captionPointSize) * metadataScale
         #else
-        max(11.5, textSize.captionPointSize)
+        MailListTypography(density: density).childDetail(textSize)
         #endif
     }
 

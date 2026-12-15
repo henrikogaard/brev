@@ -43,9 +43,9 @@ struct MailboxFavoritesEditor: View {
                                     .frame(width: 22)
                                     .dynamicTypeSize(...DynamicTypeSize.large)
                                     .accessibilityHidden(true)
-                                Image(systemName: favorite.symbol).frame(width: 22)
+                                Image(systemName: favorite.displaySymbol).frame(width: 22)
                                     .dynamicTypeSize(...DynamicTypeSize.large)
-                                    .foregroundStyle(FolderSidebarIconTint.folderColor(
+                                    .foregroundStyle(favorite.appearance.tint(in: theme) ?? FolderSidebarIconTint.folderColor(
                                         for: favorite.role, isSelected: preferences.isVisible(favorite), in: theme
                                     ))
                                 VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
@@ -127,8 +127,8 @@ struct MailboxFavoritesEditor: View {
                                 Text(verbatim: [favorite.title, favorite.subtitle].compactMap { $0 }.joined(separator: " · "))
                                     .lineLimit(1)
                             } icon: {
-                                Image(systemName: favorite.symbol).frame(width: 18)
-                                    .foregroundStyle(theme.textSecondary.color)
+                                Image(systemName: favorite.displaySymbol).frame(width: 18)
+                                    .foregroundStyle(favorite.appearance.tint(in: theme) ?? theme.textSecondary.color)
                             }
                         }
                         .toggleStyle(.checkbox)

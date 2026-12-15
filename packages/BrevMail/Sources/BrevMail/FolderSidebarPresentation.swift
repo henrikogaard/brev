@@ -309,6 +309,7 @@ enum FolderSidebarContextMenuAction: Hashable, Sendable {
     case collapseAll
     case expandAll
     case markAllAsRead
+    case customizeFolder
     case setLocalName
     case clearLocalName
     case hideFromMailboxList
@@ -661,6 +662,12 @@ enum FolderSidebarPresentation {
         appendSection(
             &sections,
             actions: [
+                .init(
+                    action: .customizeFolder,
+                    title: String(localized: "Customize Folder", bundle: .module) + "…",
+                    symbolName: "paintpalette",
+                    isEnabled: presentation.canSetLocalName
+                ),
                 .init(
                     action: .setLocalName,
                     title: String(localized: "Set Local Name…", bundle: .module),

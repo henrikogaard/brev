@@ -105,9 +105,9 @@ enum CalendarContactsScopePresentation {
 
             CalendarContactsCapabilityPresentation(
                 kind: .googleSourceEnablement,
-                title: String(localized: "Google Calendar & Contacts", bundle: .module),
+                title: String(localized: "Google Calendar, Contacts & Tasks", bundle: .module),
                 detail: String(
-                    localized: "Enable Calendar or Contacts on a connected Google account from the Sources list; authorization adds the read-only scope for that feature.",
+                    localized: "Choose Calendar, Contacts or Tasks under Sources. Google asks for read access to each service you choose.",
                     bundle: .module
                 ),
                 status: .available,
@@ -193,6 +193,8 @@ struct CalendarContactsSection: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.settingsSearchTarget) private var searchTarget
 
+    @AppStorage(CalendarClockFormat.key) private var clockFormat = CalendarClockFormat.system
+
     /// Live source-list model; nil in previews and tests that only render
     /// the capability summary.
     let model: PIMSourceSettingsModel?
@@ -213,14 +215,22 @@ struct CalendarContactsSection: View {
     }
 
     var body: some View {
-        SectionScaffold(
-            title: String(localized: "Calendar & Contacts", bundle: .module),
-            subtitle: String(
-                localized: "Connect optional Google or DAV sources; available actions depend on the source.",
-                bundle: .module
-            )
-        ) {
+        SectionScaffold(title: SettingsSection.calendarContacts.title) {
             SettingsGroupStack {
+                SettingsGroup(title: String(localized: "Calendar", bundle: .module), subtitle: "", symbolName: "calendar") {
+                    SettingsPickerRow(
+                        symbolName: "clock",
+                        title: CalendarClockFormat.settingTitle,
+                        subtitle: String(localized: "System follows your device’s clock.", bundle: .module),
+                        selection: $clockFormat,
+                        selectionTitle: clockFormat.title
+                    ) {
+                        ForEach(CalendarClockFormat.allCases, id: \.self) { format in
+                            Text(format.title).tag(format)
+                        }
+                    }
+                }
+
                 if let model {
                     PIMSourcesSettingsView(
                         model: model,
@@ -231,7 +241,7 @@ struct CalendarContactsSection: View {
                     SettingsInfoCallout(
                         symbolName: "calendar.badge.exclamationmark",
                         message: String(
-                            localized: "Calendar and contact sources are not available right now.",
+                            localized: "Calendar, contact and task sources are unavailable right now.",
                             bundle: .module
                         ),
                         tone: .info

@@ -190,8 +190,8 @@ struct ThreadInlineChildRowSnapshotTests {
         host.view.frame = CGRect(x: 0, y: 0, width: 400, height: 248)
 
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 400, height: 248)),
+            of: organizerImage(of: host, size: CGSize(width: 400, height: 248)),
+            as: .image,
             named: "expanded-thread-\(theme.id)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

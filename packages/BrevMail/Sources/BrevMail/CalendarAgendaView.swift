@@ -22,9 +22,6 @@ import SwiftUI
 /// time range, title, and location. Cancelled events stay visible with a
 /// strikethrough so a provider cancellation never looks like a deletion.
 public struct CalendarAgendaView: View {
-    @Environment(\.brevTheme) private var theme
-    @Environment(\.calendar) private var calendar
-
     /// Day buckets in chronological order.
     let days: [CalendarBrowsingModel.DaySection]
     /// Resolves an event's collection for color and provenance.
@@ -53,34 +50,23 @@ public struct CalendarAgendaView: View {
                     ForEach(section.events) { occurrence in
                         eventRow(occurrence)
                             .tag(occurrence.id)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(
+                                top: 3, leading: BrevSpacing.md, bottom: 3, trailing: BrevSpacing.md
+                            ))
                             .listRowBackground(PIMSelectionRowBackground(
                                 isSelected: selectedOccurrenceID
                                     == occurrence.id
                             ))
                     }
                 } header: {
-                    Text(sectionTitle(for: section))
-                        .brevFont(.subheadline)
-                        .foregroundStyle(theme.textSecondary.color)
+                    CalendarAgendaHeader(day: section.day, now: now)
                 }
             }
         }
         .listStyle(.plain)
         .accessibilityLabel(
             String(localized: "Calendar events", bundle: .module)
-        )
-    }
-
-    private func sectionTitle(
-        for section: CalendarBrowsingModel.DaySection
-    ) -> String {
-        guard let day = section.day else {
-            return String(localized: "Undated", bundle: .module)
-        }
-        return CalendarEventPresentation.daySectionTitle(
-            for: day,
-            calendar: calendar,
-            now: now
         )
     }
 
@@ -94,6 +80,38 @@ public struct CalendarAgendaView: View {
     }
 }
 
+/// Pair relative day labels with the date without repeating it on later days.
+struct CalendarAgendaHeader: View {
+    @Environment(\.brevTheme) private var theme
+    @Environment(\.calendar) private var calendar
+
+    let day: Date?
+    let now: Date
+
+    var body: some View {
+        let today = day.map { calendar.isDate($0, inSameDayAs: now) } ?? false
+        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+            Text(day.map { CalendarEventPresentation.daySectionTitle(for: $0, calendar: calendar, now: now) }
+                ?? String(localized: "Undated", bundle: .module))
+                .brevFont(.headline, desktopSize: 16)
+                .foregroundStyle(today ? theme.semanticAccent.color : theme.textPrimary.color)
+            if let day, today || isTomorrow(day) {
+                Text(day.formatted(CalendarGridLayout.displayStyle(.dateTime.weekday().month().day(), calendar: calendar)))
+                    .brevFont(.subheadline, desktopSize: 13)
+                    .foregroundStyle(theme.textSecondary.color)
+            }
+        }
+        .textCase(nil)
+        .padding(.vertical, BrevSpacing.xs)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func isTomorrow(_ day: Date) -> Bool {
+        guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: now) else { return false }
+        return calendar.isDate(day, inSameDayAs: tomorrow)
+    }
+}
+
 /// One event row in the agenda list — time range, title, location,
 /// join-link and collection provenance. Extracted so the row renders
 /// identically in the List and in snapshot fixtures (List rows do not
@@ -101,6 +119,9 @@ public struct CalendarAgendaView: View {
 public struct CalendarEventRowView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.calendar) private var calendar
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .subheadline) private var timeWidth: CGFloat = 76
+    @ScaledMetric(relativeTo: .subheadline) private var compactTimeWidth: CGFloat = 56
 
     /// The occurrence row — projected or raw — being rendered.
     let occurrence: PIMEventOccurrence
@@ -117,67 +138,94 @@ public struct CalendarEventRowView: View {
     }
 
     public var body: some View {
-        HStack(alignment: .top, spacing: BrevSpacing.sm) {
-            RoundedRectangle(cornerRadius: BrevRadius.sm)
-                .fill(collectionColor)
-                .frame(width: 3)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                HStack(spacing: BrevSpacing.xs) {
-                    Text(CalendarEventPresentation.agendaTimeText(
-                        for: occurrence,
-                        calendar: calendar
-                    ))
-                    .brevFont(.caption, desktopSize: 12)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .frame(minWidth: 96, alignment: .leading)
-
-                    Text(event.summary
-                        ?? CalendarEventPresentation.untitledTitle())
-                        .brevFont(.subheadline, desktopSize: 14)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .strikethrough(event.status == .cancelled)
-                        .lineLimit(2)
-                }
-
-                HStack(spacing: BrevSpacing.xs) {
-                    if let location = event.location, !location.isEmpty {
-                        Label {
-                            Text(location)
-                        } icon: {
-                            Image(systemName: "mappin")
-                        }
-                        .brevFont(.caption, desktopSize: 12)
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                    Text(CalendarEventPresentation.agendaTimeText(for: occurrence, calendar: calendar))
+                        .brevFont(.subheadline)
+                        .monospacedDigit()
                         .foregroundStyle(theme.textSecondary.color)
-                        .lineLimit(1)
-                    }
-                    if event.conferenceURL != nil {
-                        Image(systemName: "video")
-                            .brevFont(.caption, desktopSize: 12)
-                            .foregroundStyle(theme.accent.color)
-                            .accessibilityLabel(
-                                String(
-                                    localized: "Has a join link",
-                                    bundle: .module
-                                )
-                            )
-                    }
-                    if let collection {
-                        Text(collection.displayName)
-                            .brevFont(.caption, desktopSize: 12)
-                            .foregroundStyle(theme.textTertiary.color)
-                            .lineLimit(1)
-                    }
+                    eventSummary
+                }
+            } else {
+                HStack(spacing: BrevSpacing.md) {
+                    timeColumn
+                    eventSummary
                 }
             }
         }
-        .padding(.vertical, BrevSpacing.xxs)
-        #if os(macOS)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(minHeight: 44, alignment: .leading)
-        #endif
-            .accessibilityElement(children: .combine)
+        .fixedSize(horizontal: false, vertical: true)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var timeColumn: some View {
+        let times = CalendarEventPresentation.agendaTimes(for: occurrence, calendar: calendar)
+        let cycle = (calendar.locale ?? .current).hourCycle
+        let usesDayPeriod = cycle == .oneToTwelve || cycle == .zeroToEleven
+        return VStack(alignment: .trailing, spacing: BrevSpacing.xxs) {
+            Text(times.start)
+                .brevFont(.subheadline, desktopSize: 14)
+                .fontWeight(.semibold)
+                .foregroundStyle(theme.textPrimary.color)
+            if let end = times.end {
+                Text(end)
+                    .brevFont(.caption, desktopSize: 12)
+                    .foregroundStyle(theme.textSecondary.color)
+            }
+        }
+        .monospacedDigit()
+        .lineLimit(occurrence.start == nil || event.isAllDay ? 2 : 1)
+        .multilineTextAlignment(.trailing)
+        .minimumScaleFactor(0.8)
+        .frame(width: usesDayPeriod ? timeWidth : compactTimeWidth, alignment: .trailing)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(CalendarEventPresentation.agendaTimeText(for: occurrence, calendar: calendar))
+    }
+
+    private var eventSummary: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+            Text(event.summary ?? CalendarEventPresentation.untitledTitle())
+                .brevFont(.subheadline, desktopSize: 14)
+                .fontWeight(.semibold)
+                .foregroundStyle(theme.textPrimary.color)
+                .strikethrough(event.status == .cancelled)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+
+            let metadata = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: BrevSpacing.xxs))
+                : AnyLayout(HStackLayout(spacing: BrevSpacing.sm))
+            metadata {
+                if let collection {
+                    Text(collection.displayName)
+                }
+                if let location = event.location, !location.isEmpty {
+                    HStack(spacing: BrevSpacing.xxs) {
+                        Image(systemName: "mappin.and.ellipse")
+                            .accessibilityHidden(true)
+                        Text(location)
+                    }
+                }
+                if event.conferenceURL != nil {
+                    Image(systemName: "video")
+                        .foregroundStyle(theme.semanticAccent.color)
+                        .accessibilityLabel(String(localized: "Has a join link", bundle: .module))
+                }
+            }
+            .brevFont(.caption, desktopSize: 12)
+            .foregroundStyle(theme.textSecondary.color)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+        }
+        .padding(.vertical, BrevSpacing.sm)
+        .padding(.horizontal, BrevSpacing.md)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background(collectionColor.opacity(0.09), in: RoundedRectangle(cornerRadius: BrevRadius.md))
+        .overlay(alignment: .leading) {
+            Capsule()
+                .fill(collectionColor)
+                .frame(width: 3)
+                .padding(.vertical, BrevSpacing.sm)
+        }
     }
 
     /// The collection's provider color, or the theme accent when the
@@ -185,7 +233,7 @@ public struct CalendarEventRowView: View {
     /// colors; the hex comes from the collection record).
     private var collectionColor: Color {
         guard let hex = collection?.colorHex else {
-            return theme.accent.color
+            return theme.semanticAccent.color
         }
         return BrevColor(hex).color
     }

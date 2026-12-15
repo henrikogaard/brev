@@ -37,9 +37,9 @@ with:
 - A real Mac app (not iPad-on-Mac via Catalyst): three-column layout,
   menu bar, keyboard shortcuts, hover states, translucent sidebar.
 - An iOS app rebuilt with modern SwiftUI.
-- Thirty-seven built-in themes out of the box (Nord, Nordic, Gruvbox, Solarized,
+- Thirty-nine built-in themes out of the box (Nord, Nordic, Gruvbox, Solarized,
   Catppuccin, Tokyo Night, Rosé Pine, Brev's own Paper / Forest /
-  Slate, and a developer-tool theme pack), plus user themes via JSON.
+  Slate, Basalt Shore, Carbon Night, and a developer-tool theme pack), plus user themes via JSON.
 - Sender avatars with a cascading resolution chain: Contacts →
   Gravatar → BIMI → favicon → generated initials.
 - Zero telemetry. No analytics, no crash reporting. Verifiable.
@@ -83,7 +83,16 @@ Anything not listed is roadmap, not release-blocker.
 ### Mail — read, organize, compose
 
 - Folder sidebar with capability-gated right-click actions: create
-  subfolder, rename, delete, empty trash/junk, refresh.
+  subfolder, rename, delete, empty trash/junk, refresh. Right-click a
+  folder on Mac or touch and hold it on iPhone or iPad and choose
+  **Customize Folder**. Pick an icon, a color or both. Each choice flows
+  to subfolders independently. Choose **Use parent** to restore inheritance
+  or **Use default** to go back to the standard appearance. Choices stay
+  on this device.
+- In **Settings → Notifications → Alert tone**, choose System Default,
+  Chime, Ripple or Tap for new mail. Use **Test notification** to hear it
+  when notifications and sounds are allowed. The tone stays on this device.
+  Muting an account or using quiet hours still silences incoming mail.
 - Smart Views with all/any conditions for sender, recipients, subject/preview,
   date, message status, mailbox, and folder. Searches use cached mail from the
   active profile; Sent and Trash inclusion is explicit. Manage visibility and
@@ -145,10 +154,14 @@ Anything not listed is roadmap, not release-blocker.
 - After adding a mail account, choose Mail only or connect individual
   services with Google or a compatible DAV server. Each new connection
   syncs immediately and follows the mail fetch schedule. Existing choices
-  stay in place. In Settings → Accounts → Calendar & Contacts, turn on
+  stay in place. Open Calendar, Contacts & Tasks in Settings (under Accounts on Mac) and turn on
   Background sync for an older paused source. Editing is a separate choice
   and requires a writable source.
-- Events: day/week/month browsing, event detail with attendee state,
+- Search Settings for **24h** and open **Time format** to choose a
+  24-hour or 12-hour calendar clock. **System** follows your device.
+  This changes how Brev displays times on this device. Event times and
+  time zones stay the same.
+- Events: agenda/day/week/month browsing, event detail with attendee state,
   and create/edit/delete including recurring-edit scopes for the whole
   series or this-and-future occurrences. Single-occurrence edits are
   not supported yet.
@@ -177,15 +190,17 @@ using the same shortcut model as iPhone with compact, keyboard-navigable rows.
 
 ### Theming & appearance
 
-- 37 built-in themes: Nord, Nordic, Gruvbox Light/Dark, Solarized
+- 39 built-in themes including Nord, Nordic, Gruvbox Light/Dark, Solarized
   Light/Dark, Catppuccin Latte/Mocha, Tokyo Night, Rosé Pine, Brev
   Mono Light / Mono Grey / Mono Dark / Paper / Forest / Slate, plus the developer-tool and
   terminal-classic packs (One Dark Pro, Tomorrow Day/Night,
-  Synthwave Dusk, Cobalt Night, Amber Terminal, and others).
+  Synthwave Dusk, Cobalt Night, Amber Terminal, Basalt Shore, Carbon Night and others).
 - Light/dark pairing modes: follow system, always light, always
   dark — with independent light and dark theme choices.
 - Brev Mono Light and the softer Brev Mono Grey are the default light/dark
-  pair; saved theme selections and custom accents are preserved.
+  pair. Open Settings → Appearance and select Light or Dark to change
+  that palette. Mono Grey and Mono Dark use blue for controls and links.
+  Saved theme selections and custom accents are preserved.
 - User themes via JSON files in `themes/`.
 - Desktop window transparency: Off, Sidebars only, or Full windows.
   Sidebars only affects Mail and Settings sidebars; Full windows also covers

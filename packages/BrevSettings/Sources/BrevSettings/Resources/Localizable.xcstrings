@@ -255,6 +255,17 @@
         }
       }
     },
+    "12-hour": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "12-timers"
+          }
+        }
+      }
+    },
     "12:00 AM": {
       "extractionState": "manual",
       "localizations": {
@@ -284,6 +295,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "14 dager"
+          }
+        }
+      }
+    },
+    "24-hour": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "24-timers"
           }
         }
       }
@@ -1032,6 +1054,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Varsle kun når en VIP-avsender sender deg e-post."
+          }
+        }
+      }
+    },
+    "Alert tone": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Varseltone"
           }
         }
       }
@@ -2584,13 +2617,13 @@
         }
       }
     },
-    "Calendar & Contacts": {
+    "Calendar, Contacts & Tasks": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kalender og Kontakter"
+            "value": "Kalender, kontakter og oppgaver"
           }
         }
       }
@@ -2617,13 +2650,13 @@
         }
       }
     },
-    "Calendar and contact sources are not available right now.": {
+    "Calendar, contact and task sources are unavailable right now.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kalender- og kontaktkilder er ikke tilgjengelige akkurat nå."
+            "value": "Kilder for kalendere, kontakter og oppgaver er ikke tilgjengelige akkurat nå."
           }
         }
       }
@@ -2877,6 +2910,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sjekker api.github.com for siste Brev-versjon. Kjører bare når du velger Sjekk nå."
+          }
+        }
+      }
+    },
+    "Chime": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klokkespill"
           }
         }
       }
@@ -3681,17 +3725,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Koble til og synkroniser"
-          }
-        }
-      }
-    },
-    "Connect optional Google or DAV sources; available actions depend on the source.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Koble til valgfrie Google- eller DAV-kilder; tilgjengelige handlinger avhenger av kilden."
           }
         }
       }
@@ -5384,13 +5417,13 @@
         }
       }
     },
-    "Enable Calendar or Contacts on a connected Google account from the Sources list; authorization adds the read-only scope for that feature.": {
+    "Choose Calendar, Contacts or Tasks under Sources. Google asks for read access to each service you choose.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slå på Kalender eller Kontakter på en tilkoblet Google-konto fra Kilder-listen; autorisasjon legger til det skrivebeskyttede omfanget for den funksjonen."
+            "value": "Velg Kalender, Kontakter eller Oppgaver under Kilder. Google ber om lesetilgang til hver tjeneste du velger."
           }
         }
       }
@@ -5406,13 +5439,13 @@
         }
       }
     },
-    "Enable PIM features on a connected Google account with feature-triggered authorization.": {
+    "Add a Google account to choose which services to sync.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slå på PIM-funksjoner på en tilkoblet Google-konto med funksjonsutløst autorisasjon."
+            "value": "Legg til en Google-konto for å velge hvilke tjenester du vil synkronisere."
           }
         }
       }
@@ -6414,13 +6447,13 @@
         }
       }
     },
-    "Google Calendar & Contacts": {
+    "Google Calendar, Contacts & Tasks": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Google Kalender og Kontakter"
+            "value": "Google Kalender, kontakter og oppgaver"
           }
         }
       }
@@ -9899,13 +9932,13 @@
         }
       }
     },
-    "Optional Google and DAV connections that power calendar and contacts features.": {
+    "Connect calendars, contacts and task lists from Google or DAV.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Valgfrie Google- og DAV-tilkoblinger som driver kalender- og kontaktfunksjoner."
+            "value": "Koble til kalendere, kontakter og oppgavelister fra Google eller DAV."
           }
         }
       }
@@ -10793,6 +10826,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Synkronisering satt på pause"
+          }
+        }
+      }
+    },
+    "System follows your device’s clock.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System følger klokkeformatet på enheten."
+          }
+        }
+      }
+    },
+    "Time format": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tidsformat"
           }
         }
       }
@@ -12162,6 +12217,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tilbakekalt"
+          }
+        }
+      }
+    },
+    "Ripple": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Krusning"
           }
         }
       }
@@ -14067,6 +14133,17 @@
         }
       }
     },
+    "Services": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tjenester"
+          }
+        }
+      }
+    },
     "Sources": {
       "extractionState": "manual",
       "localizations": {
@@ -14492,6 +14569,17 @@
         }
       }
     },
+    "System Default": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Systemstandard"
+          }
+        }
+      }
+    },
     "System accent": {
       "extractionState": "manual",
       "localizations": {
@@ -14510,6 +14598,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Systemaksent er tilgjengelig på Mac. Denne enheten bruker temaets aksentfarge."
+          }
+        }
+      }
+    },
+    "Tap": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lett slag"
           }
         }
       }
@@ -15391,6 +15490,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bruk OpenAI-kompatible tjenester, et selvhostet endepunkt eller en lokal modell som Ollama."
+          }
+        }
+      }
+    },
+    "Use Test notification to hear the selected tone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruk «Testvarsel» for å høre den valgte tonen."
           }
         }
       }

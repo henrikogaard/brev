@@ -10,12 +10,60 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import AVFAudio
 @testable import BrevSettings
 import Foundation
 import Testing
+import UserNotifications
 
 @Suite("NotificationSettings")
 struct NotificationSettingsTests {
+    @Test("new mail keeps the system sound until a tone is chosen, including for unknown preferences")
+    func alertToneDefaultsAndRoundTrip() throws {
+        let defaults = try Self.makeDefaults()
+        var settings = NotificationSettings.load(from: defaults)
+        #expect(settings.newMailSound == .system)
+        settings.newMailSound = .ripple
+        settings.soundEnabled = false
+        settings.save(to: defaults)
+        #expect(!PreferenceSyncAllowlist.keys.contains(NotificationSettings.Key.newMailSound))
+        let loaded = NotificationSettings.load(from: defaults)
+        #expect(loaded.newMailSound == .ripple)
+        #expect(!loaded.soundEnabled)
+        defaults.set("unknown", forKey: "notifications.newMailSound")
+        #expect(NotificationSettings.load(from: defaults).newMailSound == .system)
+    }
+
+    @Test("a silent delivery stays silent with every tone and missing resources fall back to the system sound")
+    func alertToneDelivery() {
+        for tone in NewMailSound.allCases {
+            #expect(tone.notificationSound(enabled: false) == nil)
+            #expect(tone.notificationSound(enabled: true, bundle: .module) == .default)
+        }
+    }
+
+    #if os(macOS)
+    @Test("each named alert has a distinct, short, playable PCM file in the shared app resources")
+    func bundledTones() throws {
+        let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../apps/Shared/Sounds").standardizedFileURL
+        let resources = try #require(Bundle(url: directory))
+        #expect(NewMailSound.system.fileName == nil)
+        var names = Set<String>()
+        for tone in NewMailSound.allCases where tone != .system {
+            let fileName = try #require(tone.fileName)
+            #expect(names.insert(fileName).inserted)
+            let sound = try #require(tone.notificationSound(enabled: true, bundle: resources))
+            #expect(sound != .default)
+            let file = try AVAudioFile(forReading: directory.appendingPathComponent(fileName))
+            #expect(file.fileFormat.commonFormat == .pcmFormatInt16)
+            #expect(file.fileFormat.channelCount == 1)
+            #expect(file.length > 0)
+            #expect(Double(file.length) / file.fileFormat.sampleRate < 1)
+        }
+    }
+    #endif
+
     @Test("legacy push preference migrates to local notifications")
     func legacyPushPreferenceMigratesToLocalNotifications() throws {
         let defaults = try Self.makeDefaults()

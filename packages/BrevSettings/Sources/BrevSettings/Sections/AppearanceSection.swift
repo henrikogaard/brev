@@ -27,7 +27,7 @@ struct AppearanceSection: View {
     @State private var themeSettings: AppearanceThemeSettings
     @State private var windowAppearance: WindowAppearancePreferences
     @State private var mailboxSettings: MailboxViewSettings
-    @State private var isThemePickerPresented = false
+    @State private var pickerSlot: BrevTheme?
     @State private var isResetConfirmationPresented = false
 
     private let appearanceControls = AppearanceControlsPolicy.current
@@ -54,11 +54,11 @@ struct AppearanceSection: View {
             subtitle: appearanceSubtitle
         ) {
             SettingsGroupStack {
+                themeGroup
                 #if os(macOS)
                 DesktopInterfaceSettings(settingsStore: settingsStore)
                 #endif
                 FontSectionSettings(settingsStore: settingsStore)
-                themeGroup
                 #if os(iOS)
                 Section {
                     SettingsMailPreview(settings: mailboxSettings)
@@ -93,10 +93,10 @@ struct AppearanceSection: View {
         .onReceive(NotificationCenter.default.publisher(for: .brevAppearanceThemeSettingsDidChange)) { _ in
             themeSettings = settingsStore.appearanceThemeSettings()
         }
-        .sheet(isPresented: $isThemePickerPresented) {
+        .sheet(item: $pickerSlot) { slot in
             ThemePickerSheet(
                 themeSettings: $themeSettings,
-                initialMode: themeSettings.resolvedThemeMode(prefersDark: prefersDarkTheme),
+                initialMode: slot.mode,
                 onSettingsChanged: persistAndApplyThemeSettings
             )
         }
@@ -204,6 +204,7 @@ struct AppearanceSection: View {
                 }
 
                 themePairRow
+                    .id(String(localized: "Themes", bundle: .module))
 
                 accentColorRow
             }
@@ -229,8 +230,11 @@ struct AppearanceSection: View {
                 Text(source.title).tag(source)
             }
         } label: {
-            Text("Accent", bundle: .module)
-                .foregroundStyle(theme.textPrimary.color)
+            HStack(spacing: BrevSpacing.sm) {
+                accentSample
+                Text("Accent", bundle: .module)
+                    .foregroundStyle(theme.textPrimary.color)
+            }
         }
         .pickerStyle(.menu)
         .tint(theme.textSecondary.color)
@@ -243,7 +247,6 @@ struct AppearanceSection: View {
                 selection: accentColorBinding,
                 supportsOpacity: false
             )
-            .id(String(localized: "Accent color", bundle: .module))
         }
         if themeSettings.accentSource != .theme {
             Button(String(localized: "Follow theme", bundle: .module)) {
@@ -296,16 +299,25 @@ struct AppearanceSection: View {
         .id(String(localized: "Accent color", bundle: .module))
     }
 
+    private var accentSample: some View {
+        Circle().fill(activeTheme.semanticAccent.color)
+            .frame(width: 16, height: 16)
+            .accessibilityHidden(true)
+    }
+
     private var accentColorControls: some View {
         VStack(alignment: .trailing, spacing: BrevSpacing.sm) {
-            Picker(String(localized: "Accent source", bundle: .module), selection: accentSourceBinding) {
-                ForEach(AppearanceAccentSource.availableSources) { source in
-                    Text(source.title).tag(source)
+            HStack(spacing: BrevSpacing.sm) {
+                accentSample
+                Picker(String(localized: "Accent source", bundle: .module), selection: accentSourceBinding) {
+                    ForEach(AppearanceAccentSource.availableSources) { source in
+                        Text(source.title).tag(source)
+                    }
                 }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .id(String(localized: "Accent source", bundle: .module))
             }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .id(String(localized: "Accent source", bundle: .module))
 
             if themeSettings.accentSource == .custom {
                 ColorPicker(
@@ -373,110 +385,42 @@ struct AppearanceSection: View {
         )
     }
 
-    @ViewBuilder
     private var themePairRow: some View {
-        #if os(iOS)
-        iOSThemePairRow
-        #else
-        macThemePairRow
-        #endif
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: BrevSpacing.md) {
+                themeChoice(.light)
+                themeChoice(.dark)
+            }
+
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                themeChoice(.light)
+                themeChoice(.dark)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    #if os(iOS)
-    /// One tappable row with a disclosure chevron instead of a "Choose…" link.
-    private var iOSThemePairRow: some View {
-        Button {
-            isThemePickerPresented = true
-        } label: {
-            HStack(spacing: BrevSpacing.md) {
-                Text("Themes", bundle: .module)
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textPrimary.color)
-                Spacer(minLength: BrevSpacing.sm)
-                VStack(alignment: .trailing, spacing: BrevSpacing.xxs) {
-                    Text(themeSettings.selectedTheme(for: .light).name)
-                    Text(themeSettings.selectedTheme(for: .dark).name)
-                }
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textSecondary.color)
+    private func themeChoice(_ mode: BrevThemeMode) -> some View {
+        let candidate = themeSettings.selectedTheme(for: mode)
+        return Button { pickerSlot = candidate } label: {
+            HStack(spacing: BrevSpacing.sm) {
+                SelectedThemeSummary(
+                    label: mode == .light ? String(localized: "Light", bundle: .module) : String(
+                        localized: "Dark",
+                        bundle: .module
+                    ),
+                    candidate: candidate
+                )
+                Spacer(minLength: BrevSpacing.xs)
                 Image(systemName: "chevron.right")
-                    .imageScale(.small)
+                    .brevFont(.caption)
                     .foregroundStyle(theme.textTertiary.color)
                     .accessibilityHidden(true)
             }
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel(String(localized: "Choose light and dark themes", bundle: .module))
-        .accessibilityValue(
-            String(
-                localized: "Light \(themeSettings.selectedTheme(for: .light).name), dark \(themeSettings.selectedTheme(for: .dark).name)",
-                bundle: .module
-            )
-        )
-    }
-    #endif
-
-    @ViewBuilder
-    private var macThemePairRow: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                themePairLabel
-                VStack(alignment: .leading, spacing: BrevSpacing.md) {
-                    selectedThemePair
-                    chooseThemesButton
-                }
-                .settingsStackedControl()
-            }
-        } else {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: BrevSpacing.md) {
-                    themePairLabel
-                    Spacer(minLength: BrevSpacing.md)
-                    selectedThemePair
-                    chooseThemesButton
-                }
-
-                VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-                    themePairLabel
-                    HStack(spacing: BrevSpacing.md) {
-                        selectedThemePair
-                        chooseThemesButton
-                    }
-                    .settingsStackedControl()
-                }
-            }
-        }
-    }
-
-    private var themePairLabel: some View {
-        SettingsRowLabel(
-            symbolName: "swatchpalette",
-            title: String(localized: "Themes", bundle: .module),
-            subtitle: String(localized: "Your saved light and dark pair.", bundle: .module)
-        )
-    }
-
-    private var selectedThemePair: some View {
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: BrevSpacing.sm))
-            : AnyLayout(HStackLayout(spacing: BrevSpacing.md))
-        return layout {
-            SelectedThemeSummary(
-                label: String(localized: "Light", bundle: .module),
-                candidate: themeSettings.selectedTheme(for: .light)
-            )
-            SelectedThemeSummary(
-                label: String(localized: "Dark", bundle: .module),
-                candidate: themeSettings.selectedTheme(for: .dark)
-            )
-        }
-    }
-
-    private var chooseThemesButton: some View {
-        SettingsButton(String(localized: "Choose…", bundle: .module)) {
-            isThemePickerPresented = true
-        }
-        .accessibilityLabel(String(localized: "Choose light and dark themes", bundle: .module))
+        .buttonStyle(.plain)
     }
 
     private func themeSettingsBinding<Value>(
@@ -533,7 +477,7 @@ private struct SelectedThemeSummary: View {
     var body: some View {
         HStack(spacing: BrevSpacing.xs) {
             ThemeSwatch(candidate: candidate)
-                .frame(width: 28, height: 20)
+                .frame(width: 58, height: 40)
 
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                 Text(label)
@@ -550,7 +494,7 @@ private struct SelectedThemeSummary: View {
     }
 }
 
-private struct ThemePickerSheet: View {
+struct ThemePickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.brevTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -558,10 +502,14 @@ private struct ThemePickerSheet: View {
     @State private var selectedMode: BrevThemeMode
     let onSettingsChanged: () -> Void
 
+    private var modeLabel: String {
+        selectedMode == .dark ? String(localized: "Dark", bundle: .module) : String(localized: "Light", bundle: .module)
+    }
+
     private var columns: [GridItem] {
         dynamicTypeSize.isAccessibilitySize
             ? [GridItem(.flexible())]
-            : [GridItem(.adaptive(minimum: 168, maximum: 240), spacing: BrevSpacing.sm)]
+            : [GridItem(.adaptive(minimum: 145, maximum: 240), spacing: BrevSpacing.sm)]
     }
 
     init(
@@ -610,7 +558,7 @@ private struct ThemePickerSheet: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(String(
-                                localized: "\(candidate.name), \(selectedMode == .dark ? "dark" : "light") theme",
+                                localized: "\(candidate.name), \(modeLabel) theme",
                                 bundle: .module
                             ))
                             .accessibilityValue(
@@ -623,13 +571,18 @@ private struct ThemePickerSheet: View {
                 }
             }
             .padding(BrevSpacing.lg)
+            .background(theme.bgSecondary.color.ignoresSafeArea())
+            .tint(theme.semanticAccent.color)
             .navigationTitle(String(localized: "Choose themes", bundle: .module))
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "Done", bundle: .module)) { dismiss() }
-                        .foregroundStyle(theme.textPrimary.color)
+            #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+            #endif
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(String(localized: "Done", bundle: .module)) { dismiss() }
+                            .foregroundStyle(theme.textPrimary.color)
+                    }
                 }
-            }
         }
         #if os(macOS)
         .frame(minWidth: 620, minHeight: 520)
@@ -650,38 +603,28 @@ private struct ThemeTile: View {
     let isSelected: Bool
 
     var body: some View {
-        HStack(spacing: BrevSpacing.sm) {
+        VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             ThemeSwatch(candidate: candidate)
-                .frame(width: 34, height: 24)
-
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                .frame(height: 66)
+            HStack(spacing: BrevSpacing.xs) {
                 Text(candidate.name)
                     .brevFont(.footnote)
                     .foregroundStyle(theme.textPrimary.color)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(candidate.mode == .dark ? String(localized: "Dark", bundle: .module) : String(
-                    localized: "Light",
-                    bundle: .module
-                ))
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
-            }
-
-            Spacer()
-
-            if isSelected {
-                Image(systemName: "checkmark")
-                    .foregroundStyle(theme.accent.color)
+                Spacer(minLength: 0)
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(theme.semanticAccent.color)
+                }
             }
         }
-        .frame(minHeight: 50)
         .padding(.horizontal, BrevSpacing.sm)
         .padding(.vertical, BrevSpacing.sm)
         .background(isSelected ? theme.selection.color : theme.bgPrimary.color)
         .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
         .overlay {
             RoundedRectangle(cornerRadius: BrevRadius.md)
-                .stroke(isSelected ? theme.accent.color : theme.border.color, lineWidth: 1)
+                .strokeBorder(isSelected ? theme.semanticAccent.color : theme.border.color, lineWidth: isSelected ? 2 : 1)
         }
         .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md))
     }
@@ -691,12 +634,37 @@ private struct ThemeSwatch: View {
     let candidate: BrevTheme
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: BrevRadius.sm)
-                .fill(candidate.bgPrimary.color)
-            RoundedRectangle(cornerRadius: BrevRadius.sm)
-                .stroke(candidate.accent.color, lineWidth: 2)
+        let accent = candidate.withActionAccent.readableAccent.color
+        GeometryReader { proxy in
+            let unit = proxy.size.height / 10
+            HStack(spacing: unit) {
+                VStack(spacing: unit) {
+                    Capsule().fill(accent)
+                    Capsule().fill(candidate.textSecondary.color.opacity(0.6))
+                    Capsule().fill(candidate.textSecondary.color.opacity(0.6))
+                }
+                .padding(unit)
+                .frame(width: proxy.size.width * 0.30)
+                .background(candidate.bgSecondary.color)
+                VStack(alignment: .leading, spacing: unit) {
+                    Capsule().fill(candidate.textPrimary.color).frame(width: proxy.size.width * 0.33)
+                    HStack(spacing: unit) {
+                        Circle().fill(accent)
+                        Capsule().fill(candidate.textSecondary.color).frame(height: unit)
+                    }
+                    .padding(unit * 0.6)
+                    .background(candidate.selection.color, in: RoundedRectangle(cornerRadius: unit * 0.6))
+                    Capsule().fill(candidate.textSecondary.color.opacity(0.65))
+                }
+                .padding(.vertical, unit * 1.4)
+                .padding(.trailing, unit)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
+        .background(candidate.bgPrimary.color)
+        .clipShape(RoundedRectangle(cornerRadius: BrevRadius.sm))
+        .overlay(RoundedRectangle(cornerRadius: BrevRadius.sm).strokeBorder(candidate.border.color))
+        .accessibilityHidden(true)
     }
 }
 

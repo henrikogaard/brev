@@ -23,13 +23,17 @@ struct MailboxFavorite: Identifiable, Equatable, Sendable {
     let title: String
     let subtitle: String?
     let symbol: String
+    var appearance = FolderAppearance()
+    var displaySymbol: String { appearance.icon?.rawValue ?? symbol }
     /// The mailbox type behind the favourite; drives its macOS icon colour (#405).
     let role: FolderRole
     let count: Int
     let countDescription: String
     let isDefault: Bool
 
-    static func candidates(sections: [MailSourceSection]) -> [Self] {
+    static func candidates(
+        sections: [MailSourceSection], preferences: FolderAppearancePreferences = .init()
+    ) -> [Self] {
         guard !sections.isEmpty else { return [] }
         let inboxes = sections.flatMap { $0.folders.filter { $0.role == .inbox } }
         let unread = inboxes.reduce(0) { $0 + $1.unreadCount }
@@ -53,6 +57,7 @@ struct MailboxFavorite: Identifiable, Equatable, Sendable {
                 result.append(Self(id: .folder(SourceFolderID(sourceID: section.id, folderID: folder.id)),
                                    title: title, subtitle: role == .inbox ? nil : section.title,
                                    symbol: role == .drafts ? "doc.text" : role == .sent ? "paperplane" : "tray",
+                                   appearance: preferences.appearance(for: folder, in: section),
                                    role: role, count: count, countDescription: countDescription,
                                    isDefault: role == .inbox))
             }

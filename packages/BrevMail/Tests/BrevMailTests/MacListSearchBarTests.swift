@@ -23,6 +23,37 @@ import Testing
 @Suite("MacListSearchBar", .serialized)
 @MainActor
 struct MacListSearchBarTests {
+    @Test("Compact search keeps its query while the editor and placeholder resize")
+    func compactSearchSizing() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let view = MessageListSearchField(text: .constant("Oslo"), prompt: "Search")
+            .frame(width: 300)
+            .defaultAppStorage(defaults)
+        let host = NSHostingController(rootView: view)
+        let window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.layoutIfNeeded()
+        let field = try #require(Self.firstView(of: NSSearchField.self, in: host.view))
+        #expect(field.bounds.height == 40)
+        defaults.set("compact", forKey: MailboxViewPreferenceKey.listDensity)
+        await Self.waitUntil(in: window) { field.bounds.height == 32 }
+        #expect(field.bounds.height == 32)
+        #expect(field.font?.pointSize == 12)
+        defaults.set("large", forKey: MailboxViewPreferenceKey.textSize)
+        await Self.waitUntil(in: window) { field.font?.pointSize == 14 }
+        #expect(field.font?.pointSize == 14)
+        let prompt = try #require(field.placeholderAttributedString)
+        #expect(prompt.attribute(.font, at: 0, effectiveRange: nil) as? NSFont == field.font)
+        #expect(field.stringValue == "Oslo")
+        defaults.set("comfortable", forKey: MailboxViewPreferenceKey.listDensity)
+        await Self.waitUntil(in: window) { field.bounds.height == 40 }
+        #expect(field.bounds.height == 40)
+        #expect(field.font?.pointSize == 15)
+    }
+
     @Test("Escape invokes onCancel only when the macOS search field is already empty")
     func escapeCancelsOnlyWhenEmpty() throws {
         var text = "peanuts"

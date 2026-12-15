@@ -49,7 +49,8 @@ struct SnoozePickerSnapshotTests {
 
     @Test("quick options render as an inset-grouped list", arguments: [false, true])
     func quickOptions(dark: Bool) {
-        let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
+        let theme = (dark ? BrevTheme.brevMonoDark : .brevMonoLight).withActionAccent
+        let style: UIUserInterfaceStyle = dark ? .dark : .light
         let view = SnoozePickerView(
             header: Self.header(),
             sourceID: nil,
@@ -61,9 +62,11 @@ struct SnoozePickerSnapshotTests {
         .environment(\.locale, Locale(identifier: "en_US"))
         .brevTheme(theme)
         let host = UIHostingController(rootView: view)
+        // The detached host has no window to apply the preferred navigation bar appearance.
+        host.overrideUserInterfaceStyle = style
         assertSnapshot(
             of: host,
-            as: .image(on: .iPhone13Pro, traits: .init(displayScale: 2)),
+            as: .image(on: .iPhone13Pro, traits: .init(traitsFrom: [.init(displayScale: 2), .init(userInterfaceStyle: style)])),
             named: dark ? "dark" : "light",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -81,8 +84,9 @@ struct SnoozePickerSnapshotTests {
         )
         .environment(\.locale, Locale(identifier: "en_US"))
         .environment(\.dynamicTypeSize, .accessibility5)
-        .brevTheme(.brevMonoLight)
+        .brevTheme(.brevMonoLight.withActionAccent)
         let host = UIHostingController(rootView: view)
+        host.overrideUserInterfaceStyle = .light
         let traits = UITraitCollection(traitsFrom: [
             .init(displayScale: 2),
             .init(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)

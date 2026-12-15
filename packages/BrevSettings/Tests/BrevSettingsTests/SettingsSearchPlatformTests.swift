@@ -40,10 +40,21 @@ struct SettingsSearchPlatformTests {
         #expect(SettingsSearchPlatformAdjustment.iOSTitles(from: shared) == shared)
     }
 
+    #if os(iOS)
+    @Test("accent color search reaches the picker even when custom color is hidden")
+    func accentColorSearch() {
+        #expect(SettingsSection.appearance.searchScrollTarget(for: "Accent color") == "Accent source")
+    }
+    #endif
+
     @Test("a row that can be hidden leads to the switch that shows it")
     func openAtLoginLandsOnItsSwitch() {
         let target = SettingsSection.notifications.searchScrollTarget(for: "Open Brev at login")
         #expect(target == "Keep checking mail in the background")
+        #if os(macOS)
         #expect(SettingsSection.notifications.searchableControlTitles.contains(target))
+        #else
+        #expect(!SettingsSection.notifications.searchableControlTitles.contains(target))
+        #endif
     }
 }

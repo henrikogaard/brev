@@ -488,6 +488,7 @@ public struct BrevMailRootView: View {
     @AppStorage(MailKeyboardPreferences.singleKeyShortcuts) private var singleKeyShortcutsEnabled = true
     @AppStorage(MailboxSourcePreferencesStorage.storageKey) private var mailboxSourcePreferencesData = Data()
     @AppStorage(FolderVisibilityPreferencesStorage.storageKey) private var folderVisibilityPreferencesData = Data()
+    @AppStorage(FolderAppearancePreferences.storageKey) private var folderAppearanceData = Data()
     @AppStorage(FolderAliasPreferencesStorage.storageKey) private var folderAliasPreferencesData = Data()
     @State private var localMessageWorkflowStateData = Data()
     @AppStorage(SmartMailboxSettings.storageKey) private var smartMailboxData = Data()
@@ -6150,11 +6151,21 @@ public struct BrevMailRootView: View {
             }
         case .renameFolder(let target):
             await performFolderMutation(sourceFolderID: target.folder.id) {
-                _ = try await renameFolder(
+                let priorFolders = sourceSections.first { $0.id == target.sourceID }?.folders ?? []
+                let renamed = try await renameFolder(
                     id: target.folder.id,
                     name: trimmedName,
                     sourceID: target.sourceID
                 )
+                if let source = target.sourceID, renamed.id != target.folder.id {
+                    var preferences = FolderAppearancePreferences(data: folderAppearanceData)
+                    preferences.move(
+                        SourceFolderID(sourceID: source, folderID: target.folder.id),
+                        to: renamed.id,
+                        in: priorFolders
+                    )
+                    folderAppearanceData = preferences.data
+                }
             }
         case .setLocalName(let target):
             setFolderLocalName(target, name: trimmedName)
@@ -6174,6 +6185,11 @@ public struct BrevMailRootView: View {
         case .deleteFolder(let target):
             await performFolderMutation(sourceFolderID: target.folder.id) {
                 try await deleteFolder(id: target.folder.id, sourceID: target.sourceID)
+                if let source = target.sourceID {
+                    var preferences = FolderAppearancePreferences(data: folderAppearanceData)
+                    preferences[SourceFolderID(sourceID: source, folderID: target.folder.id)] = FolderAppearance()
+                    folderAppearanceData = preferences.data
+                }
             }
         case .flushFolder(let target):
             await performFolderMutation(sourceFolderID: target.folder.id) {

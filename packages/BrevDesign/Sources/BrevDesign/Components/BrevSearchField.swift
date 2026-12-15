@@ -37,6 +37,7 @@ public struct BrevSearchField: View {
         text: Binding<String>,
         prompt: String,
         size: BrevSearchFieldSize = .compact,
+        pointSize: CGFloat? = nil,
         help: String? = nil,
         focusRequestID: Int = 0,
         onBeginEditing: (() -> Void)? = nil,
@@ -46,7 +47,8 @@ public struct BrevSearchField: View {
     ) {
         self.size = size
         editor = NativeSearchField(
-            text: text, prompt: prompt, size: size, help: help, focusRequestID: focusRequestID,
+            text: text, prompt: prompt, pointSize: pointSize ?? (size == .full ? 15 : 14),
+            help: help, focusRequestID: focusRequestID,
             onBeginEditing: onBeginEditing, onEndEditing: onEndEditing, onCancel: onCancel, onCommand: onCommand
         )
     }
@@ -94,13 +96,13 @@ private final class NativeField: NSSearchField {
 }
 
 private struct NativeSearchField: NSViewRepresentable {
-    private var font: NSFont { .systemFont(ofSize: size == .full ? 15 : 14) }
+    private var font: NSFont { .systemFont(ofSize: pointSize) }
     private static let magnifier = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: 16, weight: .regular))
     @Environment(\.brevTheme) private var theme
     @Binding var text: String
     let prompt: String
-    let size: BrevSearchFieldSize
+    let pointSize: CGFloat
     let help: String?
     let focusRequestID: Int
     let onBeginEditing: (() -> Void)?
@@ -112,7 +114,6 @@ private struct NativeSearchField: NSViewRepresentable {
         let searchField = NativeField()
         searchField.delegate = context.coordinator
         if onEndEditing != nil { context.coordinator.startMonitoringOutsideClicks(of: searchField) }
-        searchField.font = font
         searchField.drawsBackground = false
         searchField.toolTip = help
         searchField.setAccessibilityHelp(help)
@@ -130,6 +131,9 @@ private struct NativeSearchField: NSViewRepresentable {
     }
 
     func updateNSView(_ searchField: NSSearchField, context: Context) {
+        if searchField.font != font {
+            searchField.font = font
+        }
         if searchField.stringValue != text {
             searchField.stringValue = text
         }
