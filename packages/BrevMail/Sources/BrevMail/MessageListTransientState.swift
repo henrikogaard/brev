@@ -54,6 +54,20 @@ final class MessageListDialogState {
     var isBulkPermanentDeletePresented = false
     var pendingBlockSenderHeader: MessageHeader?
     var pendingSnoozeHeaders: [MessageHeader] = []
+    /// The message a new label will be applied to once created.
+    var pendingNewLabelHeader: MessageHeader?
+    var newLabelName = ""
+
+    func presentNewLabel(for header: MessageHeader) {
+        newLabelName = ""
+        pendingNewLabelHeader = header
+    }
+
+    func clearPendingNewLabel() {
+        guard pendingNewLabelHeader != nil else { return }
+        pendingNewLabelHeader = nil
+        newLabelName = ""
+    }
 
     func clearSwipeMore() {
         guard swipeMoreHeader != nil else { return }
@@ -129,6 +143,7 @@ struct MessageListDialogsHost<SwipeMoreContent: View>: View {
     let onConfirmBulkPermanentDelete: () -> Void
     let onConfirmBlockSender: () -> Void
     let onConfirmSnooze: (Date) -> Void
+    let onConfirmNewLabel: (MessageHeader, String) -> Void
     @ViewBuilder let swipeMoreActions: (MessageHeader) -> SwipeMoreContent
 
     var body: some View {
@@ -187,6 +202,23 @@ struct MessageListDialogsHost<SwipeMoreContent: View>: View {
                     Text("Block this sender?", bundle: .module)
                 }
             }
+            .alert(
+                String(localized: "newLabel.action", bundle: .module),
+                isPresented: isNewLabelAlertPresented,
+                presenting: dialogState.pendingNewLabelHeader
+            ) { header in
+                TextField(String(localized: "Name", bundle: .module), text: newLabelNameBinding)
+                Button(String(localized: "Create", bundle: .module)) {
+                    // Dismissal clears dialog state before the async action can read it.
+                    let name = dialogState.newLabelName
+                    dialogState.clearPendingNewLabel()
+                    onConfirmNewLabel(header, name)
+                }
+                .disabled(dialogState.newLabelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
+                    dialogState.clearPendingNewLabel()
+                }
+            }
             .sheet(isPresented: isSnoozePickerPresented) {
                 if let header = dialogState.pendingSnoozeHeaders.first {
                     SnoozePickerView(
@@ -233,6 +265,22 @@ struct MessageListDialogsHost<SwipeMoreContent: View>: View {
             set: { isPresented in
                 if !isPresented { dialogState.clearPendingBlockSender() }
             }
+        )
+    }
+
+    private var isNewLabelAlertPresented: Binding<Bool> {
+        Binding(
+            get: { dialogState.pendingNewLabelHeader != nil },
+            set: { isPresented in
+                if !isPresented { dialogState.clearPendingNewLabel() }
+            }
+        )
+    }
+
+    private var newLabelNameBinding: Binding<String> {
+        Binding(
+            get: { dialogState.newLabelName },
+            set: { dialogState.newLabelName = $0 }
         )
     }
 

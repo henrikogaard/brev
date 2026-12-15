@@ -530,6 +530,9 @@ public struct MessageListView: View {
                     onConfirmSnooze: { wakeAt in
                         snoozePendingHeaders(until: wakeAt)
                     },
+                    onConfirmNewLabel: { header, name in
+                        Task { await createAndApplyLabel(named: name, to: header) }
+                    },
                     swipeMoreActions: { header in
                         swipeMoreActionButtons(for: header)
                     }
@@ -1889,9 +1892,10 @@ public struct MessageListView: View {
         if backend.capabilities.contains(.labels),
            let labelService = backend.extensionService(MessageLabelManaging.self) {
             let candidates = MessageLabelPresentation.candidateLabels(from: allFolders)
-            if !candidates.isEmpty {
+            let canCreate = backend.extensionService(ProviderLabelCatalogManaging.self) != nil
+            if MessageLabelPresentation.showsLabelMenu(candidateCount: candidates.count, canCreate: canCreate) {
                 Divider()
-                messageLabelMenu(for: header, candidates: candidates, service: labelService)
+                messageLabelMenu(for: header, candidates: candidates, canCreate: canCreate, service: labelService)
             }
         }
         pluginMessageContextMenuItems
@@ -1913,6 +1917,7 @@ public struct MessageListView: View {
     private func messageLabelMenu(
         for header: MessageHeader,
         candidates: [String],
+        canCreate: Bool,
         service: any MessageLabelManaging
     ) -> some View {
         Menu {
@@ -1922,6 +1927,15 @@ public struct MessageListView: View {
                     Task { await setLabel(label, isEnabled: !isApplied, for: header, service: service) }
                 } label: {
                     Label(label, systemImage: isApplied ? "checkmark" : "tag")
+                }
+                .disabled(isMutationActionBlocked)
+            }
+            if canCreate {
+                if !candidates.isEmpty { Divider() }
+                Button {
+                    dialogState.presentNewLabel(for: header)
+                } label: {
+                    Label(String(localized: "New Label…", bundle: .module), systemImage: "plus")
                 }
                 .disabled(isMutationActionBlocked)
             }
@@ -4780,6 +4794,27 @@ public struct MessageListView: View {
             return try await backend.messages(in: folder, sourceID: sourceID, pageToken: pageToken)
         }
         return try await backend.messages(in: folder, pageToken: pageToken)
+    }
+
+    /// Creates a top-level label, then applies it to `header` through the same
+    /// optimistic path as toggling an existing label. Creation errors surface in
+    /// the mutation-error banner.
+    private func createAndApplyLabel(named rawName: String, to header: MessageHeader) async {
+        guard canStartMutation(),
+              let catalog = backend.extensionService(ProviderLabelCatalogManaging.self),
+              let service = backend.extensionService(MessageLabelManaging.self)
+        else { return }
+        mutationErrorStatus = nil
+        do {
+            guard let name = try await MessageLabelCreation.createTopLevelLabel(
+                named: rawName,
+                sourceID: workflowSourceID,
+                catalog: catalog
+            ) else { return }
+            await setLabel(name, isEnabled: true, for: header, service: service)
+        } catch {
+            mutationErrorStatus = MessageListPresentation.mutationErrorStatus(for: error)
+        }
     }
 
     /// Adds or removes one provider label on a message, optimistically

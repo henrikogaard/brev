@@ -71,14 +71,17 @@ private enum MailRootImportError: LocalizedError {
 }
 
 private enum MailFolderNamePrompt: Equatable {
-    case createSubfolder(MailFolderActionTarget)
+    case createSubfolder(MailFolderActionTarget, isLabel: Bool)
+    /// Top-level folder (or label, for `.labels` accounts) in a server account.
+    case createFolder(sourceID: MailSourceID?, accountName: String, isLabel: Bool)
     case renameFolder(MailFolderActionTarget)
     case setLocalName(MailFolderActionTarget)
     case createLocalFolder
 
     var title: String {
         switch self {
-        case .createSubfolder: return String(localized: "newSubfolder.action", bundle: .module)
+        case .createSubfolder(_, let isLabel): return FolderSidebarPresentation.subfolderPromptTitle(isLabel: isLabel)
+        case .createFolder(_, _, let isLabel): return FolderSidebarPresentation.newFolderPromptTitle(isLabel: isLabel)
         case .renameFolder: return String(localized: "renameFolder.action", bundle: .module)
         case .setLocalName: return String(localized: "setLocalName.action", bundle: .module)
         case .createLocalFolder: return String(localized: "newLocalFolder.action", bundle: .module)
@@ -87,7 +90,7 @@ private enum MailFolderNamePrompt: Equatable {
 
     var actionTitle: String {
         switch self {
-        case .createSubfolder: return String(localized: "Create", bundle: .module)
+        case .createSubfolder, .createFolder: return String(localized: "Create", bundle: .module)
         case .renameFolder: return String(localized: "Rename", bundle: .module)
         case .setLocalName: return String(localized: "Save", bundle: .module)
         case .createLocalFolder: return String(localized: "Create", bundle: .module)
@@ -96,7 +99,7 @@ private enum MailFolderNamePrompt: Equatable {
 
     var textFieldTitle: String {
         switch self {
-        case .createSubfolder: return String(localized: "Name", bundle: .module)
+        case .createSubfolder, .createFolder: return String(localized: "Name", bundle: .module)
         case .renameFolder: return String(localized: "New name", bundle: .module)
         case .setLocalName: return String(localized: "Local name", bundle: .module)
         case .createLocalFolder: return String(localized: "Name", bundle: .module)
@@ -105,8 +108,12 @@ private enum MailFolderNamePrompt: Equatable {
 
     var message: String {
         switch self {
-        case .createSubfolder(let target):
-            return String(localized: "Parent folder: \(target.folder.name)", bundle: .module)
+        case .createSubfolder(let target, let isLabel):
+            return isLabel
+                ? String(localized: "Parent label: \(target.folder.name)", bundle: .module)
+                : String(localized: "Parent folder: \(target.folder.name)", bundle: .module)
+        case .createFolder(_, let accountName, _):
+            return String(localized: "Account: \(accountName)", bundle: .module)
         case .renameFolder(let target):
             return String(localized: "Folder: \(target.folder.name)", bundle: .module)
         case .setLocalName(let target):
@@ -2514,6 +2521,9 @@ public struct BrevMailRootView: View {
             onNewLocalFolder: localBackend == nil ? nil : {
                 folderNamePrompt = .createLocalFolder
                 folderNameDraft = ""
+            },
+            onNewFolder: { sourceID in
+                presentCreateFolderPrompt(sourceID: sourceID)
             }
         )
         #if os(macOS)
@@ -6046,7 +6056,24 @@ public struct BrevMailRootView: View {
         guard canStartCommandMutation() else { return }
         clearRootStatus()
         folderConfirmation = nil
-        folderNamePrompt = .createSubfolder(MailFolderActionTarget(folder: folder, sourceID: sourceID))
+        folderNamePrompt = .createSubfolder(
+            MailFolderActionTarget(folder: folder, sourceID: sourceID),
+            isLabel: backend(for: sourceID).capabilities.contains(.labels)
+        )
+        folderNameDraft = ""
+    }
+
+    private func presentCreateFolderPrompt(sourceID: MailSourceID?) {
+        guard canStartCommandMutation() else { return }
+        clearRootStatus()
+        folderConfirmation = nil
+        let accountName = sourceID.flatMap { id in sourceSections.first { $0.id == id }?.title }
+            ?? selectedBackend.account.displayName
+        folderNamePrompt = .createFolder(
+            sourceID: sourceID,
+            accountName: accountName,
+            isLabel: backend(for: sourceID).capabilities.contains(.labels)
+        )
         folderNameDraft = ""
     }
 
@@ -6132,21 +6159,19 @@ public struct BrevMailRootView: View {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return }
         switch prompt {
-        case .createSubfolder(let target):
+        case .createSubfolder(let target, _):
             await performFolderMutation(sourceFolderID: target.folder.id) {
                 let created = try await createFolder(
                     name: trimmedName,
                     parentID: target.folder.id,
                     sourceID: target.sourceID
                 )
-                if let sourceID = target.sourceID {
-                    navigation.selectFolder(created.id, in: sourceID)
-                } else {
-                    navigation.selectFolder(created.id, in: nil)
-                    navigation.selectedMessageID = nil
-                    navigation.currentFolderHeaders = []
-                    navigation.endSelection()
-                }
+                selectCreatedFolder(created, sourceID: target.sourceID)
+            }
+        case .createFolder(let sourceID, _, _):
+            await performFolderMutation(sourceFolderID: navigation.selectedFolderID ?? "") {
+                let created = try await createFolder(name: trimmedName, parentID: nil, sourceID: sourceID)
+                selectCreatedFolder(created, sourceID: sourceID)
             }
         case .renameFolder(let target):
             await performFolderMutation(sourceFolderID: target.folder.id) {
@@ -6166,6 +6191,17 @@ public struct BrevMailRootView: View {
                 _ = try await localBackend.createFolder(name: trimmedName, parentID: nil)
                 onLocalFoldersChanged?()
             }
+        }
+    }
+
+    private func selectCreatedFolder(_ created: Folder, sourceID: MailSourceID?) {
+        if let sourceID {
+            navigation.selectFolder(created.id, in: sourceID)
+        } else {
+            navigation.selectFolder(created.id, in: nil)
+            navigation.selectedMessageID = nil
+            navigation.currentFolderHeaders = []
+            navigation.endSelection()
         }
     }
 

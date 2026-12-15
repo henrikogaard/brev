@@ -89,4 +89,26 @@ enum MessageLabelPresentation {
     private static func isGmailSystemTree(_ folderID: Folder.ID) -> Bool {
         folderID.hasPrefix("[Gmail]") || folderID.hasPrefix("[Google Mail]")
     }
+
+    /// The Labels menu shows when there are labels to toggle or when the
+    /// provider can create one.
+    static func showsLabelMenu(candidateCount: Int, canCreate: Bool) -> Bool {
+        candidateCount > 0 || canCreate
+    }
+}
+
+/// Creates a label from the message Labels menu so it can be applied at once.
+enum MessageLabelCreation {
+    /// Creates a top-level label named `rawName` (trimmed) and returns the name
+    /// to apply to the message, or nil when the trimmed name is empty. Labels
+    /// are referenced by name on messages, matching `MessageHeader.labels`.
+    static func createTopLevelLabel(
+        named rawName: String,
+        sourceID: MailSourceID,
+        catalog: any ProviderLabelCatalogManaging
+    ) async throws -> String? {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        return try await catalog.createLabel(name: name, parentID: nil, sourceID: sourceID).name
+    }
 }

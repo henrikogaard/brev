@@ -1,5 +1,16 @@
 # Worklog
 
+## 2026-12-15 — Agent — feature/create-folders-and-labels
+
+- Goal: let a server account create a top-level folder (IMAP) or label (Gmail) from the sidebar, and create-and-apply a label from a message's Labels menu.
+- Changed:
+  - `FolderSidebarPresentation.accountCreateFolderAction` picks "New Folder…" / "New Label…" from capabilities (`.folderCreate`, `.labels`); the local account gets none. `FolderSidebar` shows it in the iOS and macOS account header menus and the single-account mailbox menu via the new `onNewFolder` callback. `BrevMailRootView` gains the `.createFolder` name prompt (create with `parentID: nil`, then select the new folder like a subfolder).
+  - Label accounts say "New Nested Label…" / "Parent label:" for the per-folder item and prompt.
+  - `MessageListView` Labels menu gains "New Label…" when the backend offers `ProviderLabelCatalogManaging`; `MessageLabelCreation` creates the label and the existing `setLabel` applies it by name. The menu now also shows when there are no labels yet.
+  - String Catalog entries with `nb` translations.
+- Verification: new `FolderCreationPresentationTests.swift` failed to compile before the change and passes after; focused `swift test --package-path packages/BrevMail --filter` over the new, sidebar-presentation, label-presentation and snapshot suites: 84 tests passed.
+- Skipped: rendered UI (context menus and alerts are not snapshot-testable; to be checked on a test Mac), live Gmail and IMAP creation, tuist builds (not run on this machine).
+
 ## 2026-12-14 — Agent — fix/launch-matrix-relative-path
 
 - Goal: `scripts/main-window-launch-matrix.sh` given a relative app path reported every launch as a quit and left each launched app running, because `ps` lists the executable by its absolute path.

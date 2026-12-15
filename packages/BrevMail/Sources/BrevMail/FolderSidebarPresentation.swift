@@ -378,7 +378,58 @@ public struct FolderLoadError: Equatable, Sendable {
     }
 }
 
+/// The account-level "New Folder…" / "New Label…" context-menu item.
+struct FolderSidebarAccountCreateAction: Equatable, Sendable {
+    let title: String
+    let symbolName: String
+    /// True when the account models folders as labels (`.labels`).
+    let isLabel: Bool
+    let isEnabled: Bool
+}
+
 enum FolderSidebarPresentation {
+    /// The account-level create item for a server account, chosen from its
+    /// capabilities only. Nil for the local account (it has "New Local
+    /// Folder…") and for accounts that cannot create folders. A nil
+    /// `accountID` is the single selected server account.
+    static func accountCreateFolderAction(
+        accountID: BrevAccount.ID?,
+        capabilities: BackendCapabilities,
+        isActionBlocked: Bool
+    ) -> FolderSidebarAccountCreateAction? {
+        guard accountID != LocalMailBackend.accountID, capabilities.contains(.folderCreate) else { return nil }
+        let isLabel = capabilities.contains(.labels)
+        return FolderSidebarAccountCreateAction(
+            title: isLabel
+                ? String(localized: "New Label…", bundle: .module)
+                : String(localized: "New Folder…", bundle: .module),
+            symbolName: isLabel ? "tag" : "folder.badge.plus",
+            isLabel: isLabel,
+            isEnabled: !isActionBlocked
+        )
+    }
+
+    /// Title of the per-folder create item; label accounts say "Nested Label".
+    static func subfolderActionTitle(capabilities: BackendCapabilities) -> String {
+        capabilities.contains(.labels)
+            ? String(localized: "New Nested Label…", bundle: .module)
+            : String(localized: "New Subfolder…", bundle: .module)
+    }
+
+    /// Title of the per-folder create prompt.
+    static func subfolderPromptTitle(isLabel: Bool) -> String {
+        isLabel
+            ? String(localized: "newNestedLabel.action", bundle: .module)
+            : String(localized: "newSubfolder.action", bundle: .module)
+    }
+
+    /// Title of the account-level create prompt.
+    static func newFolderPromptTitle(isLabel: Bool) -> String {
+        isLabel
+            ? String(localized: "newLabel.action", bundle: .module)
+            : String(localized: "newFolder.action", bundle: .module)
+    }
+
     /// Whether a source exposes the provider-backed label/thread model used by
     /// the native sidebar presentation. The combination deliberately stays
     /// provider-neutral so generic IMAP sources keep their existing chrome.
@@ -623,7 +674,7 @@ enum FolderSidebarPresentation {
             actions: [
                 .init(
                     action: .newSubfolder,
-                    title: String(localized: "New Subfolder…", bundle: .module),
+                    title: subfolderActionTitle(capabilities: capabilities),
                     symbolName: "folder.badge.plus",
                     isEnabled: presentation.canCreateSubfolder
                 )
