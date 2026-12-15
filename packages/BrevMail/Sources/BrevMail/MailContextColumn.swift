@@ -20,9 +20,47 @@ import SwiftUI
 #if os(macOS)
 import AppKit
 
+extension EnvironmentValues {
+    @Entry var inspectorChat: MailboxChatController?
+}
+
+/// Keep one conversation above the replaceable split-view layouts. Only the panel
+/// observes transcript updates, so streaming an answer never invalidates the whole window.
+struct MailInspectorChatSession: ViewModifier {
+    struct Route: Equatable {
+        let sourceID: MailSourceID?
+        let provider: String?
+        let revision: Int
+    }
+
+    let route: Route
+    @State private var chat = MailboxChatController(
+        scope: .account, sourceID: nil, aiBackend: nil, search: { _, _ in [] }
+    )
+
+    func body(content: Content) -> some View {
+        content.environment(\.inspectorChat, chat)
+            .onChange(of: route) {
+                // The panel's configuration task doesn't run while the inspector is hidden.
+                chat.discardIfRouteChanged(sourceID: route.sourceID, provider: route.provider, revision: route.revision)
+            }
+    }
+}
+
+/// Window-local draft text survives transitions between Mail layouts.
+struct MailContextDrafts {
+    private var drafts: [MailSourceID?: String] = [:]
+
+    subscript(sourceID: MailSourceID?) -> String {
+        get { drafts[sourceID] ?? "" }
+        set { drafts[sourceID] = newValue.isEmpty ? nil : newValue }
+    }
+}
+
 /// Trailing AI Sidebar inspector: sender facts above a mailbox chat shell.
 struct MailContextColumn: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.inspectorChat) private var inspectorChat
 
     var selectedHeader: MessageHeader?
     var sourceID: MailSourceID?
@@ -56,6 +94,7 @@ struct MailContextColumn: View {
     /// nil draws them at the top of the column.
     var tabSelection: Binding<MailContextColumnTab>?
     var usesInlineTabs = false
+    var chatDraft: Binding<String>?
 
     @State private var senderPanelState: SenderContextPanelState = .idle
     @State private var senderLoadGeneration = 0
@@ -106,9 +145,7 @@ struct MailContextColumn: View {
         }
     }
 
-    /// Both tabs stay mounted and the inactive one is hidden, so switching to
-    /// Sender keeps the chat's conversation, draft and pending confirmations
-    /// (its controller lives in the panel's state).
+    /// Keep both tabs mounted so switching to Sender preserves the field and scroll state.
     private var selectedTabContent: some View {
         ZStack {
             tabPane(.sender) {
@@ -130,6 +167,8 @@ struct MailContextColumn: View {
                 if aiBackend != nil {
                     MailboxChatPanel(
                         scope: mailboxChatScope,
+                        draft: chatDraft,
+                        sharedController: inspectorChat,
                         sourceID: sourceID,
                         senderDisplayName: resolvedSenderDisplayName,
                         aiBackend: aiBackend,
@@ -525,6 +564,7 @@ enum SenderContextPanelStatePolicy {
 
 /// Applies the macOS AI Sidebar as an in-window trailing column.
 struct MailContextInspectorModifier: ViewModifier {
+    @Environment(\.brevTheme) private var theme
     @Binding var isPresented: Bool
     @Binding var selectedTab: MailContextColumnTab
     let onToggle: () -> Void
@@ -549,6 +589,7 @@ struct MailContextInspectorModifier: ViewModifier {
     var onOpenCalendar: (() -> Void)?
     var onOpenContacts: (() -> Void)?
     var showsOverlay = false
+    var chatDraft: Binding<String>?
     var onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)?
     var toolRuntime: MailboxToolRuntime?
     var memoryStore: AgentMemoryStore?
@@ -562,6 +603,7 @@ struct MailContextInspectorModifier: ViewModifier {
         return Button(action: onToggle) {
             Label(title, systemImage: MailContextColumnVisibility.toolbarSymbolName)
                 .labelStyle(.iconOnly)
+                .foregroundStyle(theme.textPrimary.color)
         }
         .accessibilityLabel(title)
         .accessibilityValue(isPresented || showsOverlay
@@ -602,7 +644,8 @@ struct MailContextInspectorModifier: ViewModifier {
             // The opt-in AppKit toolbar has no SwiftUI items, so the
             // column draws its own tabs there.
             tabSelection: $selectedTab,
-            usesInlineTabs: showsOverlay || BrevMailToolbarRuntime.usesNativeToolbar
+            usesInlineTabs: showsOverlay || BrevMailToolbarRuntime.usesNativeToolbar,
+            chatDraft: chatDraft
         )
 
         if platform == .macOS, let width = MailPaneColumnWidthPolicy.mailContext(platform: platform) {
@@ -624,16 +667,14 @@ struct MailContextInspectorModifier: ViewModifier {
                             // its overflow menu.
                             #if compiler(>=6.2)
                             if #available(macOS 26.0, *) {
+                                ToolbarSpacer(.flexible, placement: .primaryAction)
                                 if isPresented {
                                     ToolbarItem(placement: .primaryAction) {
-                                        // Lines the first pill up with the column's
-                                        // content edge below the toolbar.
                                         MailContextTabBar(selection: $selectedTab)
                                             .padding(.leading, BrevSpacing.xs)
                                     }
                                     .sharedBackgroundVisibility(.hidden)
                                 }
-                                ToolbarSpacer(.flexible, placement: .primaryAction)
                             } else if isPresented {
                                 ToolbarItem(placement: .primaryAction) {
                                     MailContextTabBar(selection: $selectedTab)

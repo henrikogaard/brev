@@ -280,9 +280,9 @@ private extension View {
 
     private func mailPaneNavigationBarColor(for role: WindowSurfaceRole, theme: BrevTheme) -> Color {
         switch role {
-        case .sidebar, .messageContent, .card:
+        case .card:
             theme.bgSecondary.color
-        case .mainWindow, .content, .settings, .utility:
+        case .mainWindow, .sidebar, .content, .messageContent, .settings, .utility:
             theme.bgPrimary.color
         }
     }

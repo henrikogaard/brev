@@ -49,9 +49,9 @@ struct ThemePreferencesTests {
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        #expect(ThemePreferences.resolvedForLaunch(prefersDark: false, defaults: defaults).id == BrevTheme.brevMonoLight.id)
-        #expect(ThemePreferences.resolvedForLaunch(prefersDark: true, defaults: defaults).id == BrevTheme.brevMonoGrey.id)
-        #expect(ThemePreferences.resolvedForLaunch(prefersDark: true, defaults: defaults).accent.hex == "#89BEFF")
+        #expect(ThemePreferences.resolvedForLaunch(prefersDark: false, defaults: defaults).id == BrevTheme.paper.id)
+        #expect(ThemePreferences.resolvedForLaunch(prefersDark: true, defaults: defaults).id == BrevTheme.graphite.id)
+        #expect(ThemePreferences.resolvedForLaunch(prefersDark: true, defaults: defaults).accent.hex == "#C9C9CD")
         #expect(ThemePreferences.followsSystemAppearance(defaults: defaults))
 
         ThemePreferences.save(.tokyoNight, defaults: defaults)

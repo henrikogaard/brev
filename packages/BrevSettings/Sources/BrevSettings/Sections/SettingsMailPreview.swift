@@ -124,10 +124,7 @@ struct SettingsMailPreview: View {
         let swatch = palette.isEmpty
             ? theme.accent
             : palette[InitialsAvatar.colorIndex(email: sender, paletteCount: palette.count)]
-        let foreground = switch (InitialsAvatar.foregroundStyle(forBackgroundHex: swatch.hex), theme.mode) {
-        case (.dark, .light), (.light, .dark): theme.textPrimary.color
-        case (.dark, .dark), (.light, .light): theme.bgPrimary.color
-        }
+        let foreground = theme.avatarForeground(on: swatch).color
         Text(InitialsAvatar.initials(displayName: sender, email: sender))
             .font(.system(size: avatarSize * 0.42, weight: .semibold, design: .rounded))
             .foregroundStyle(foreground)

@@ -78,6 +78,15 @@ struct InlineReplySnapshotTests {
         aiWriterOn: Bool,
         aiPreview: ComposeAIPreviewState? = nil
     ) throws {
+        // Match the quoted attribution in these fixtures regardless of the host region.
+        let previousLocale = ComposeReplyFormatter.localeOverride
+        let previousZone = ComposeReplyFormatter.timeZoneOverride
+        ComposeReplyFormatter.localeOverride = Locale(identifier: "nb_NO")
+        ComposeReplyFormatter.timeZoneOverride = TimeZone(identifier: "Europe/Oslo")
+        defer {
+            ComposeReplyFormatter.localeOverride = previousLocale
+            ComposeReplyFormatter.timeZoneOverride = previousZone
+        }
         let theme = try #require(Self.theme(named: themeName))
         let backend = MockBackend(supportsScheduledSend: false)
         let original = MessageHeader(

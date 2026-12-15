@@ -11129,3 +11129,31 @@ buttons, and package-aware localization.
 
 - Fixed the reproducibility failure on 02f5b3e1. Both tracked Xcode projects now include the three shared new-mail tones declared by the app manifests.
 - Regenerated with Tuist 4.119.4 on macmini-devbox. The iOS and Mac project hashes match the CI-generated files (29633df and a972136). Checked project syntax, both resource phases and the diff. No runtime changes. The app builds and packaging checks remain with CI.
+
+## 2026-12-15 — Agent — Graphite and Paper workspaces
+
+- Added six palettes to the existing 39. Graphite and Paper are the new installation defaults. Kept saved themes, custom accent colors, transparency controls and separate appearance slots. Unified pane fills, selection and monograms across Mail and the organizers. Updated Calendar, the Contacts directory, Tasks and the Appearance browser.
+- On macmini-devbox with Xcode 27.2, 31 theme tests, 177 Mac Mail tests and 34 Mac Settings tests passed. The iOS 27.2 simulator runs passed 139 iPhone Mail and 44 Settings tests plus 77 navigation and layout checks on each of iPad and Duo. Inspected the rendered panes, agenda, directory, tasks and Settings. Used sample data. Pinned the inline reply attribution locale and time zone to match its references. Lint, format, privacy, iOS snapshot inventory and diff checks passed.
+- The wider Mac screenshot sweep also found unrelated renderer and locale differences, and the native inspector blocked narrow resizing on unchanged main (300622f6) and the feature build. Kept unrelated baselines intact and separated the resize investigation from this change. No physical device, live account or spoken VoiceOver testing. Review materials against a real desktop wallpaper before release.
+
+## 2026-12-15 — Agent — PR #466 organizer selection
+
+- Fixed compact Calendar navigation after Back. Agenda, Day, Week and Month request detail on every activation, even when the event ID stays the same. Shared this behavior with Contacts and Tasks and kept clearing selection from pushing a detail view.
+- The new regression test failed to build before the binding existed. It passed in 89 iPhone simulator tests and 178 macOS tests with Xcode 27.2. Lint and diff checks passed. Physical device checks were outside this review fix.
+
+## 2026-12-15 — Agent — PR #466 macOS 26 review images
+
+- The macOS 26 reader job on fc524f68 selected its own OS-specific references. Reviewed its eight mismatches from run 49602886960 against the checked-in images and the macOS 27 renders. Updated seven row references for muted initials and neutral selection and the dark reader example for contrasting initials. No thresholds changed.
+- Verified the artifact digest and the copied files. The Mac mini runs macOS 27, so the macOS 26 comparison runs on the hosted runner.
+
+## 2026-12-15 — Agent — Mac reader and inspector sizing
+
+- Reproduced the 1,341 pt window floor on unchanged main (300622f6). Hosted the inspector inside each detail column and let the vertical split share its available width. Preserved the 300 pt reader budget and the 1,100 pt overlay transition. Kept unsent questions in memory per window and mailbox. Grouped the tabs with the toggle and used theme text for its glyph.
+- Verified on macmini-devbox with macOS 27.0 and Xcode 27.2. Passed 132 tests in 15 suites, including real-window resizing, reader-below and Assistant transitions, inspector state, chat routing and four rendered toolbar comparisons. Used the app’s hidden title in the toolbar fixture. Strict lint, formatting and diff checks passed.
+- Mac-only layout using sample mail. No live mailbox, model calls, older OS or physical device checks. Verify custom divider widths and in-progress chat actions when switching the reader layout before release.
+
+## 2026-12-15 — Agent — PR #467 inspector chat continuity
+
+- Kept one chat controller above the Mac reader layouts. Preserve the selected scope and typed confirmation across pane replacement. Clear stale history and confirmations on mailbox or provider changes, including while hidden. Keep one-message attachment consent local to the panel.
+- Verified the combined changes with 178 tests in 16 suites on macmini-devbox (macOS 27.0, Xcode 27.2), including a mounted inspector replacement, route isolation, solid and glass resizing, and toolbar and chat snapshots. Pinned the toolbar comparison to solid and reviewed the two updated dark references against the merged theme. No threshold changes. Strict lint, formatting and diff checks passed.
+- Sample mail and offline provider doubles only. No live model, real mailbox or physical device tests. No changes to storage, network calls, privacy policy, setup or release procedure.

@@ -220,13 +220,12 @@ enum FolderSidebarSurfacePolicy {
         guard isMacOS26OrLater, !reduceTransparency else {
             return .themedSurface
         }
-        // Out of the box on macOS 26 (before the user saves an explicit
-        // Window Transparency override), let NavigationSplitView's native
-        // floating Liquid Glass column shine cleanly.
+        // Temper automatic glass with the same canvas as the message list.
+        // Explicit glass and user-selected opacity still take precedence.
         if !hasSavedMode {
             let overlayOpacity = hasSavedSidebarOpacity
                 ? clampedOverlayOpacity(preferences.sidebarOpacity)
-                : 0
+                : 0.85
             return .nativeFloatingGlass(overlayOpacity: overlayOpacity)
         }
         switch preferences.mode {
@@ -535,7 +534,7 @@ private struct MacSidebarPaneSurfaceModifier: ViewModifier {
             case .nativeFloatingGlass(let overlayOpacity):
                 ZStack {
                     if overlayOpacity > 0 {
-                        theme.bgSecondary.color
+                        theme.bgPrimary.color
                             .opacity(overlayOpacity)
                             .ignoresSafeArea()
                     }

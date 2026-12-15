@@ -234,6 +234,7 @@ struct BrevSectionSwitcher: View {
                             .symbolVariant(selected ? .fill : .none)
                             .font(.system(size: symbolSize, weight: selected ? .medium : .regular))
                             .frame(height: 21)
+                            .foregroundStyle(selected ? theme.semanticAccent.color : theme.textSecondary.color)
                         if labelled {
                             Text(verbatim: section.title)
                                 .font(.caption.weight(.medium))
@@ -245,14 +246,14 @@ struct BrevSectionSwitcher: View {
                     .frame(minWidth: buttonHeight, maxWidth: .infinity, minHeight: buttonHeight)
                     .background {
                         if selected {
-                            Capsule().fill(theme.semanticAccent.color.opacity(theme.mode == .dark ? 0.32 : 0.18))
+                            Capsule().fill(theme.selection.color)
                             if contrast == .increased {
                                 Capsule().strokeBorder(theme.textPrimary.color, lineWidth: 1)
                             }
                         }
                         #if os(macOS)
                         if !selected, hovered == section {
-                            Capsule().fill(theme.textPrimary.color.opacity(0.08))
+                            Capsule().fill(theme.bgTertiary.color)
                         }
                         #endif
                     }

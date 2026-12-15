@@ -22,7 +22,7 @@ public enum ContactPresentation {
     /// of given + family name, else the display name's leading words.
     public static func initials(for contact: PIMContact) -> String {
         let letters = [contact.givenName, contact.familyName]
-            .compactMap { $0?.first }
+            .compactMap { $0?.first(where: { !$0.isWhitespace }) }
             .map { String($0).uppercased() }
         if !letters.isEmpty {
             return letters.joined()
@@ -38,26 +38,20 @@ public enum ContactPresentation {
         return String(localized: "contact.unknown", bundle: .module)
     }
 
-    /// Secondary line under a contact's name: job title + organization,
-    /// else the first email or phone so the row is never bare.
+    /// Prefer role and organization, then a distinct, populated email or phone.
     public static func subtitle(for contact: PIMContact) -> String? {
-        var parts: [String] = []
-        if let jobTitle = contact.jobTitle, !jobTitle.isEmpty {
-            parts.append(jobTitle)
+        let name = contact.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        func distinct(_ field: String?) -> String? {
+            guard let value = field?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !value.isEmpty, value.localizedCaseInsensitiveCompare(name) != .orderedSame else { return nil }
+            return value
         }
-        if let organization = contact.organization, !organization.isEmpty {
-            parts.append(organization)
+        let parts = [contact.jobTitle, contact.organization].compactMap(distinct)
+        if let first = parts.first {
+            return parts.count == 2 && first.localizedCaseInsensitiveCompare(parts[1]) != .orderedSame
+                ? parts.joined(separator: " · ") : first
         }
-        if !parts.isEmpty {
-            return parts.joined(separator: " · ")
-        }
-        if let email = contact.emails.first?.value, !email.isEmpty {
-            return email
-        }
-        if let phone = contact.phones.first?.value, !phone.isEmpty {
-            return phone
-        }
-        return nil
+        return (contact.emails + contact.phones).lazy.compactMap { distinct($0.value) }.first
     }
 
     /// Localizes standard field types while preserving custom labels.
@@ -117,11 +111,8 @@ public enum ContactPresentation {
     /// Alphabetical section key for a contact — the display name's first
     /// letter uppercased, or "#" for contacts starting with a non-letter.
     public static func sectionKey(for contact: PIMContact) -> String {
-        guard let first = contact.displayName.first else { return "#" }
-        let letter = String(first).uppercased()
-        return letter.range(of: "[A-Z]", options: .regularExpression) != nil
-            ? letter
-            : "#"
+        guard let first = contact.displayName.first(where: { !$0.isWhitespace }), first.isLetter else { return "#" }
+        return String(first).localizedUppercase
     }
 
     /// The local-only search corpus — names, nickname, organization,
