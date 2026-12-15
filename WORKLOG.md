@@ -11107,6 +11107,12 @@ buttons, and package-aware localization.
 - Fixed compact Calendar navigation after Back. Agenda, Day, Week and Month request detail on every activation, even when the event ID stays the same. Shared this behavior with Contacts and Tasks and kept clearing selection from pushing a detail view.
 - The new regression test failed to build before the binding existed. It passed in 89 iPhone simulator tests and 178 macOS tests with Xcode 27.2. Lint and diff checks passed. Physical device checks were outside this review fix.
 
+## 2026-12-15 — Agent — PR #468 iOS mode switcher and Search
+
+- Move the four modes to the trailing edge in side-by-side Duo and wide landscape iPad windows. Keep the full list height, title and unread count. Share the native Search button across phone lists on iOS 26 and later. iPad keeps its search field.
+- Built BrevIOS Debug on macmini-devbox with Xcode 27.2 using isolated DerivedData after the default package resolver stalled. The isolated package resolution, 4 launch tests and 119 Swift tests passed on iPhone 17 Pro, including the three updated Contacts snapshots. Strict lint, formatting, snapshot inventory and diff checks passed.
+- With iOS 27.2 demo data, checked all four 44 pt buttons at fixed coordinates and returned to the selected message on Duo and 11-inch iPad. Checked iPhone search results and cancellation, a 110° bend, the search cursor after folding and reopening, and portrait iPad. The live organizer screens used setup states. The connected Contacts snapshots used fixtures. No physical device, live services, spoken VoiceOver or separate Release run. CI covers the Release launch guard.
+
 ## 2026-12-15 — Agent — Duo reader space
 
 - Give a flat landscape Duo a narrower list and phone reader margins. Put the mode switcher inside the leading navigation destination so the final row can scroll above it and the detail has the full height. Keep a bent screen aligned to its hinge.

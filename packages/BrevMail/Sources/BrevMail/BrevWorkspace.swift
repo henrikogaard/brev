@@ -175,7 +175,6 @@ private struct BrevWorkspaceHost: ViewModifier {
 #if os(iOS)
 extension EnvironmentValues {
     @Entry var organizerHinge = HingeDivisionObservation.empty
-    @Entry var paneSwitcher: Binding<BrevSection>?
 }
 #endif
 
@@ -184,7 +183,7 @@ struct BrevSectionSwitcher: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
     @Binding var selection: BrevSection
-    var floating = false
+    var vertical = false
     #if os(macOS)
     @State private var hovered: BrevSection?
     // The minimum Mail sidebar is 180 pt. Keep the same four hit targets even
@@ -193,6 +192,7 @@ struct BrevSectionSwitcher: View {
     private let buttonHeight: CGFloat = 32
     private let symbolSize: CGFloat = 16
     #else
+    static let railWidth: CGFloat = 44 + 2 * BrevSpacing.xxs
     private let buttonHeight: CGFloat = 44
     private let symbolSize: CGFloat = 19
     #endif
@@ -203,7 +203,7 @@ struct BrevSectionSwitcher: View {
             .frame(width: 180, height: Self.desktopHeight)
         #else
         track
-            .frame(maxWidth: 420)
+            .frame(maxWidth: vertical ? Self.railWidth : 420)
         #endif
     }
 
@@ -212,107 +212,118 @@ struct BrevSectionSwitcher: View {
             #if os(macOS)
             buttons(labelled: false)
             #else
-            ViewThatFits(in: .horizontal) {
-                buttons(labelled: true)
-                buttons(labelled: false)
+            if vertical {
+                VStack(spacing: BrevSpacing.xs) { sectionButtons(labelled: false) }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    buttons(labelled: true)
+                    buttons(labelled: false)
+                }
             }
             #endif
         }
-        .padding(BrevSpacing.xs)
+        .padding(vertical ? BrevSpacing.xxs : BrevSpacing.xs)
         .background {
-            if floating {
+            if vertical {
                 Color.clear.brevGlassCapsule()
             } else {
                 Capsule().fill(theme.textPrimary.color.opacity(0.055))
             }
         }
-        .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.sm)
+        .padding(.horizontal, vertical ? 0 : BrevSpacing.md)
+        .padding(.vertical, vertical ? 0 : BrevSpacing.sm)
     }
 
     private func buttons(labelled: Bool) -> some View {
-        HStack(spacing: 0) {
-            ForEach(BrevSection.allCases, id: \.self) { section in
-                let selected = selection == section
-                Button {
-                    if !selected { selection = section }
-                } label: {
-                    VStack(spacing: BrevSpacing.xxs) {
-                        Image(systemName: section.symbol)
-                            .symbolVariant(selected ? .fill : .none)
-                            .font(.system(size: symbolSize, weight: selected ? .medium : .regular))
-                            .frame(height: 21)
-                            .foregroundStyle(selected ? theme.semanticAccent.color : theme.textSecondary.color)
-                        if labelled {
-                            Text(verbatim: section.title)
-                                .font(.caption.weight(.medium))
-                                .fixedSize()
-                                .padding(.horizontal, BrevSpacing.xs)
-                        }
+        HStack(spacing: 0) { sectionButtons(labelled: labelled) }
+    }
+
+    private func sectionButtons(labelled: Bool) -> some View {
+        ForEach(BrevSection.allCases, id: \.self) { section in
+            let selected = selection == section
+            Button {
+                if !selected { selection = section }
+            } label: {
+                VStack(spacing: BrevSpacing.xxs) {
+                    Image(systemName: section.symbol)
+                        .symbolVariant(selected ? .fill : .none)
+                        .font(.system(size: symbolSize, weight: selected ? .medium : .regular))
+                        .frame(height: 21)
+                        .foregroundStyle(selected ? theme.semanticAccent.color : theme.textSecondary.color)
+                    if labelled {
+                        Text(verbatim: section.title)
+                            .font(.caption.weight(.medium))
+                            .fixedSize()
+                            .padding(.horizontal, BrevSpacing.xs)
                     }
-                    .foregroundStyle(selected ? theme.textPrimary.color : theme.textSecondary.color)
-                    .frame(minWidth: buttonHeight, maxWidth: .infinity, minHeight: buttonHeight)
-                    .background {
-                        if selected {
-                            Capsule().fill(theme.selection.color)
-                            if contrast == .increased {
-                                Capsule().strokeBorder(theme.textPrimary.color, lineWidth: 1)
-                            }
-                        }
-                        #if os(macOS)
-                        if !selected, hovered == section {
-                            Capsule().fill(theme.bgTertiary.color)
-                        }
-                        #endif
-                    }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: section.title))
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .help(section.title)
-                #if os(macOS)
-                    .onHover { inside in hovered = inside ? section : nil }
-                #endif
+                .foregroundStyle(selected ? theme.textPrimary.color : theme.textSecondary.color)
+                .frame(minWidth: buttonHeight, maxWidth: .infinity, minHeight: buttonHeight)
+                .background {
+                    if selected {
+                        Capsule().fill(vertical ? theme.textPrimary.color.opacity(0.17) : theme.selection.color)
+                        if contrast == .increased {
+                            Capsule().strokeBorder(theme.textPrimary.color, lineWidth: 1)
+                        }
+                    }
+                    #if os(macOS)
+                    if !selected, hovered == section {
+                        Capsule().fill(theme.bgTertiary.color)
+                    }
+                    #endif
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: section.title))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .help(section.title)
+            #if os(macOS)
+                .onHover { inside in hovered = inside ? section : nil }
+            #endif
         }
     }
 }
 
 #if os(iOS)
-extension View {
-    /// Apply inside each navigation destination so the list can scroll its final row clear.
-    func paneDock(trailingInset: CGFloat) -> some View {
-        modifier(PaneDock(trailingInset: trailingInset))
-    }
-}
+enum WorkspaceDockPlacement {
+    case bottom, systemEdge, side
 
-private struct PaneDock: ViewModifier {
-    @Environment(\.paneSwitcher) private var selection
-    let trailingInset: CGFloat
-
-    func body(content: Content) -> some View {
-        content.safeAreaInset(edge: .bottom, spacing: 0) {
-            if let selection {
-                BrevSectionSwitcher(selection: selection, floating: true)
-                    .padding(.trailing, trailingInset)
-                    .frame(maxWidth: .infinity)
-            }
+    static func resolve(size: CGSize, isPad: Bool, division: MailPaneDivisionOrientation?) -> Self {
+        if let division {
+            return division == .vertical && size.height >= 560 ? .systemEdge : .bottom
         }
+        // Leave room for two readable columns beside a dedicated iPad rail.
+        if isPad, size.width >= 900, size.height >= 320, size.width > size.height { return .side }
+        return .bottom
     }
 }
 
 extension View {
-    func workspaceDock(selection: Binding<BrevSection>?, inLeadingPane: Bool) -> some View {
-        // A native bottom toolbar can draw through a safe-area inset. Give
-        // navigation its own bounds so native actions stay above the switcher.
+    func workspaceDock(selection: Binding<BrevSection>?, placement: WorkspaceDockPlacement) -> some View {
+        // Keep both navigation stacks mounted while rotating or editing. Only iPad
+        // needs extra space. On Duo the native action strip already has a gutter.
         VStack(spacing: 0) {
             self.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .environment(\.paneSwitcher, inLeadingPane ? selection : nil)
-            if let selection, !inLeadingPane {
+                .padding(.trailing, placement == .side ? BrevSectionSwitcher.railWidth + 2 * BrevSpacing.md : 0)
+                .background {
+                    if placement == .side {
+                        BrevWindowSurfaceBackground(role: .content).ignoresSafeArea()
+                    }
+                }
+            if let selection, placement == .bottom {
                 BrevSectionSwitcher(selection: selection)
                     .frame(maxWidth: .infinity)
                     .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
+            }
+        }
+        .overlay {
+            if let selection, placement != .bottom {
+                BrevSectionSwitcher(selection: selection, vertical: true)
+                    .padding(.trailing, placement == .systemEdge ? BrevSpacing.xl : BrevSpacing.md)
+                    .padding(.bottom, BrevSpacing.xxl)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .ignoresSafeArea(.container, edges: .trailing)
             }
         }
     }

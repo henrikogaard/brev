@@ -45,18 +45,26 @@ extension View {
 }
 
 /// Keep one searchable view alive across folding, including its field tokens and focus.
-private struct MailListSearchToolbar: ViewModifier {
-    let compact: Bool
-    let selecting: Bool
+struct WorkspaceSearchToolbar: ViewModifier {
+    let isPhone: Bool
+    var selecting = false
+
+    var placement: SearchFieldPlacement {
+        guard isPhone else { return .navigationBarDrawer(displayMode: .always) }
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) { return .toolbar }
+        #endif
+        return .navigationBarDrawer(displayMode: .automatic)
+    }
 
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26, *) {
             content
-                .searchToolbarBehavior(compact ? .minimize : .automatic)
+                .searchToolbarBehavior(isPhone ? .minimize : .automatic)
                 .toolbar(removing: selecting ? .search : nil)
                 .toolbar {
-                    if compact, !selecting {
+                    if isPhone, !selecting {
                         DefaultToolbarItem(kind: .search, placement: .topBarLeading)
                     }
                 }
@@ -74,7 +82,6 @@ private struct MailListSearchModifier: ViewModifier {
     let configuration: MailListSearchConfiguration
 
     @Environment(\.unfoldedMailEditor) private var unfoldedEditor
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var isPresented = false
     @State private var recents = MailRecentSearches.load()
 
@@ -85,20 +92,11 @@ private struct MailListSearchModifier: ViewModifier {
         )
     }
 
-    // A narrow iPad list can inherit compact traits even alongside a
-    // visible reader. Keep its title clear of the sidebar and search buttons.
-    private var usesToolbarSearch: Bool {
-        horizontalSizeClass == .compact && unfoldedEditor == nil && UIDevice.current.userInterfaceIdiom == .phone
-    }
-
-    private var placement: SearchFieldPlacement {
-        guard usesToolbarSearch else {
-            return .navigationBarDrawer(displayMode: .always)
-        }
-        #if compiler(>=6.2)
-        if #available(iOS 26, *) { return .toolbar }
-        #endif
-        return .navigationBarDrawer(displayMode: .automatic)
+    private var toolbar: WorkspaceSearchToolbar {
+        WorkspaceSearchToolbar(
+            isPhone: unfoldedEditor != nil || UIDevice.current.userInterfaceIdiom == .phone,
+            selecting: navigation.isInSelectionMode && !isPresented && !navigation.hasActiveSearch
+        )
     }
 
     func body(content: Content) -> some View {
@@ -107,15 +105,12 @@ private struct MailListSearchModifier: ViewModifier {
                 text: $navigation.searchFreeText,
                 tokens: $navigation.searchTokens,
                 isPresented: $isPresented,
-                placement: placement,
+                placement: toolbar.placement,
                 prompt: Text(MessageListSearchFieldPolicy.searchPrompt(platform: .iOS))
             ) { token in
                 Label(token.title, systemImage: token.symbolName)
             }
-            .modifier(MailListSearchToolbar(
-                compact: usesToolbarSearch,
-                selecting: navigation.isInSelectionMode && !isPresented && !navigation.hasActiveSearch
-            ))
+            .modifier(toolbar)
             .searchScopes(mailboxScope, activation: .onSearchPresentation) {
                 if configuration.showsMailboxScope {
                     Text("Current mailbox", bundle: .module).tag(MailSearchMailboxScope.currentMailbox)

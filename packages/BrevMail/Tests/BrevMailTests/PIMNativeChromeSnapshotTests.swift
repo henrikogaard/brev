@@ -262,7 +262,7 @@ struct PIMNativeChromeSnapshotTests {
                 case .tasks: TasksRootView(model: TasksBrowsingModel(), onOpenSettings: { _ in })
                 }
             }
-            .workspaceDock(selection: .constant(section), inLeadingPane: false)
+            .workspaceDock(selection: .constant(section), placement: .bottom)
             .brevTheme(.brevMonoLight)
             // Render each selection from the same phone viewport, including
             // the Mailboxes toolbar and the shared switcher.
@@ -342,14 +342,14 @@ struct PIMNativeChromeSnapshotTests {
         ), variant: variant, named: "task-detail")
     }
 
-    @Test("Flat Duo keeps the switcher in the directory and the full height for the reader")
+    @Test("Flat Duo keeps the switcher outside the full-height directory and reader")
     func flatDirectory() {
         let size = CGSize(width: 867, height: 629)
         let flat = MailPaneHingeLayoutPolicy.workspaceObservation(
             windowSafeArea: CGRect(origin: .zero, size: size),
             windowDivisionRect: CGRect(x: 455.5, y: 0, width: 40, height: 669), isActive: false
         )
-        directorySnapshot(observation: flat, named: "flat", showsDock: true)
+        directorySnapshot(observation: flat, named: "flat", dock: .systemEdge)
     }
 
     @Test("Connected Contacts shares a canvas across tablet and hinge panes", arguments: [false, true])
@@ -358,12 +358,12 @@ struct PIMNativeChromeSnapshotTests {
         let division = hinge ? CGRect(x: 332, y: 0, width: 5, height: size.height) : nil
         directorySnapshot(
             observation: HingeDivisionObservation(containerSize: size, divisionRect: division),
-            named: hinge ? "duo" : "ipad"
+            named: hinge ? "duo" : "ipad", dock: hinge ? nil : .side
         )
     }
 
     private func directorySnapshot(
-        observation: HingeDivisionObservation, named: String, showsDock: Bool = false, testName: String = #function
+        observation: HingeDivisionObservation, named: String, dock: WorkspaceDockPlacement?, testName: String = #function
     ) {
         let size = observation.containerSize
         let contacts = ["Anders Vik", "Anna Lind", "Elias Hall", "Ingrid Dahl", "Jonas Ryland"].map { name in
@@ -383,7 +383,7 @@ struct PIMNativeChromeSnapshotTests {
             ContactDetailView(contact: selected, onEdit: {}, onDelete: {})
         }
         .environment(\.organizerHinge, observation)
-        .workspaceDock(selection: showsDock ? .constant(.contacts) : nil, inLeadingPane: showsDock)
+        .workspaceDock(selection: dock == nil ? nil : .constant(.contacts), placement: dock ?? .bottom)
         .brevTheme(theme)
         .tint(theme.accent.color)
         let host = UIHostingController(rootView: view)
@@ -392,7 +392,11 @@ struct PIMNativeChromeSnapshotTests {
             .init(displayScale: 2), .init(horizontalSizeClass: .regular),
             .init(userInterfaceStyle: .dark)
         ])
-        let config = ViewImageConfig(size: size, traits: traits)
+        let gutter: CGFloat = dock == .systemEdge ? 84 : 0
+        let config = ViewImageConfig(
+            safeArea: UIEdgeInsets(top: 0, left: 0, bottom: 0, right: gutter),
+            size: CGSize(width: size.width + gutter, height: size.height), traits: traits
+        )
         assertSnapshot(
             of: host, as: .image(on: config, traits: traits), named: named,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil,

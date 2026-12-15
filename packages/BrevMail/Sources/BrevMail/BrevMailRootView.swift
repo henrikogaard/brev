@@ -1452,14 +1452,17 @@ public struct BrevMailRootView: View {
             }
         }
         #else
-        let division = workspace?.route.section == .mail ? unfoldedDivision : rootHingeObservation.organizerDivision
-        return workspacePanes.workspaceDock(
-            selection: switcherWorkspace?.selection, inLeadingPane: division?.orientation == .vertical
+        workspacePanes.workspaceDock(
+            selection: switcherWorkspace?.selection,
+            placement: workspace == nil ? .bottom : .resolve(
+                size: rootHingeObservation.containerSize, isPad: UIDevice.current.userInterfaceIdiom == .pad,
+                division: rootHingeObservation.organizerDivision?.orientation
+            )
         )
         #endif
     }
 
-    // The window owns the selection even when the leading pane hosts the switcher.
+    // All four sections use one window-level switcher.
     private var switcherWorkspace: BrevWorkspace? {
         guard let workspace else { return nil }
         guard workspace.route.section == .mail else { return workspace }
@@ -1467,9 +1470,6 @@ public struct BrevMailRootView: View {
         #if os(macOS)
         return navigation.isReadingFocused ? nil : mailWorkspace
         #else
-        // The list, Mailboxes and every organizer use the same window-level
-        // row. Only the pushed reader and actions that need the bottom edge
-        // (selection and an active hinge editor) displace it.
         guard !navigation.isInSelectionMode, !isCompactReaderPresented,
               unfoldedEditor == nil else { return nil }
         return workspace
@@ -3812,7 +3812,7 @@ public struct BrevMailRootView: View {
         #endif
         .brevFontSection(.messageList)
         .brevMailPaneSurface(.messageList)
-        // Compact iOS keeps Search in the toolbar, regular width above the
+        // iPhone keeps Search in the toolbar, iPad above the
         // mailbox actions. macOS places a collapsible magnifying-glass button in this
         // column's toolbar section (see `toolbarList`) that reveals an in-pane
         // `NSSearchField` directly above the list, keeping search input, scope
@@ -3820,6 +3820,7 @@ public struct BrevMailRootView: View {
         #if os(iOS)
             .mailListSearch(navigation: navigation, configuration: listSearchConfiguration)
             .navigationTitle(Text(verbatim: selectedMessageDestinationTitle))
+            .navigationBarTitleDisplayMode(.inline)
             .mailListNavigationSubtitle(usesCompactListHeading || navigation
                 .isInSelectionMode ? nil : selectedMessageDestinationSubtitle)
             .navigationBarBackButtonHidden(navigation.isInSelectionMode)
@@ -4260,6 +4261,9 @@ public struct BrevMailRootView: View {
                         }
                     }
                     .lineLimit(1)
+                    // The system drops a principal item that competes with Search
+                    // and the three trailing actions in the narrow Duo toolbar.
+                    .frame(maxWidth: unfoldedDivision?.orientation == .vertical ? 72 : nil)
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
                 }
@@ -5746,13 +5750,10 @@ public struct BrevMailRootView: View {
     }
 
     private var unfoldedMailboxPane: some View {
-        let inset = messageListHingeTrailingClearance
-        return NavigationStack {
+        NavigationStack {
             sidebarPane
-                .paneDock(trailingInset: inset)
                 .navigationDestination(isPresented: $showsUnfoldedList) {
                     messageListPane
-                        .paneDock(trailingInset: inset)
                         .environment(\.mailListHasUnfoldedReader, true)
                 }
         }

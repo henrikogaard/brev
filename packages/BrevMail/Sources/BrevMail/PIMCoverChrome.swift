@@ -126,7 +126,6 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
         if !hasSources {
             NavigationStack {
                 list()
-                    .paneDock(trailingInset: hinge.organizerSetupInsets.trailing)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { done }
             }
@@ -134,7 +133,7 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
             // An automatic split can collapse to an empty detail or span the fold.
             MailHingePanes(division: division, editor: .constant(nil)) {
                 NavigationStack {
-                    searchableList.paneDock(trailingInset: division.orientation == .vertical ? division.frame.width / 2 : 0)
+                    searchableList
                 }
             } reader: {
                 detail().toolbar { done }
@@ -157,13 +156,18 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
     }
 
     private var searchableList: some View {
-        list()
+        let toolbar = WorkspaceSearchToolbar(
+            isPhone: hinge.organizerDivision != nil ||
+                (horizontalSizeClass == .compact && UIDevice.current.userInterfaceIdiom == .phone)
+        )
+        return list()
             .scrollContentBackground(.hidden)
             .brevMailPaneSurface(.content)
             .searchable(
-                text: $searchText, placement: .navigationBarDrawer(displayMode: .always),
+                text: $searchText, placement: toolbar.placement,
                 prompt: Text(searchPrompt).foregroundStyle(theme.textSecondary.color)
             )
+            .modifier(toolbar)
             .toolbarColorScheme(theme.mode.colorScheme, for: .navigationBar)
             .environment(\.colorScheme, theme.mode.colorScheme)
     }

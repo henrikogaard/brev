@@ -25,6 +25,24 @@ import Testing
 /// compiling it, so plural and `nb` forms are checked in the catalog source.
 @Suite("PIM native chrome presentation")
 struct PIMNativeChromePresentationTests {
+    #if os(iOS)
+    @Test("Duo shares the system edge, a wide iPad reserves space and other windows use the bottom row")
+    func workspacePlacement() {
+        func placement(_ width: CGFloat, _ height: CGFloat, pad: Bool = false,
+                       division: MailPaneDivisionOrientation? = nil) -> WorkspaceDockPlacement {
+            WorkspaceDockPlacement.resolve(size: CGSize(width: width, height: height), isPad: pad, division: division)
+        }
+        #expect(placement(867, 629, division: .vertical) == .systemEdge)
+        #expect(placement(669, 906, division: .horizontal) == .bottom)
+        #expect(placement(1194, 834, pad: true) == .side)
+        #expect(placement(834, 1194, pad: true) == .bottom)
+        #expect(placement(660, 550, pad: true) == .bottom)
+        #expect(placement(867, 350) == .bottom)
+        #expect(placement(867, 350, division: .vertical) == .bottom)
+        #expect(placement(1100, 250, pad: true) == .bottom)
+    }
+    #endif
+
     @Test("The main switcher includes Mail and every organizer in the same order")
     func workspaceDestinations() {
         #expect(BrevSection.allCases == [.mail, .calendar, .contacts, .tasks])

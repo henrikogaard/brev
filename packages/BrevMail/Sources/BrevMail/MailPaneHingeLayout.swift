@@ -560,10 +560,11 @@ struct HingeDivisionRegionObserver: UIViewRepresentable {
                     windowDivisionRect: division.frame, isActive: division.isActive
                 )
             } else {
-                // The reader needs its actual local intersection, including when
-                // the keyboard is present. Ordinary windows also keep local sizing.
+                // Measure the window for the iPad rail. A keyboard-shortened
+                // portrait viewport is still portrait. The reader stays local.
+                let useWindow = !syncsSplitViewTiling && traitCollection.userInterfaceIdiom == .pad
                 observation = MailPaneHingeLayoutPolicy.roundedObservation(
-                    containerSize: bounds.size, divisionRect: activeDivisionRect()
+                    containerSize: useWindow ? window.bounds.size : bounds.size, divisionRect: activeDivisionRect()
                 )
             }
             if syncsSplitViewTiling {
