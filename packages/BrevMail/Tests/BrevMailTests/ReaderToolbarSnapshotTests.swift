@@ -147,6 +147,9 @@ struct ReaderToolbarSnapshotTests {
         // Request the inspector at both widths. Narrow windows must still
         // render the three-column toolbar, wide windows the sender tabs.
         defaults.set(true, forKey: "mail.aiSidebar.presented")
+        // Keep native backdrop sampling out of the toolbar comparison.
+        // The resize test above exercises both solid and glass windows.
+        defaults.set(WindowTranslucencyMode.solid.rawValue, forKey: WindowAppearancePreferenceKey.mode)
         let navigation = MailNavigationState()
         let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
         let root = BrevMailRootView(

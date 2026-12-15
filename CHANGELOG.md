@@ -11,7 +11,7 @@ All notable changes to Brev are documented here.
 - Choose Chime, Ripple or Tap for new mail in Settings → Notifications → Alert tone. Use Test notification to hear your choice. The default remains the system sound.
 
 - Choose folder icons and colors on Mac, iPhone and iPad. Subfolders inherit each choice independently, with separate overrides and resets. Favorites and Move To show the same choices.
-- The Mac mail window now shrinks with the sender sidebar open, preserves room to read, and brings the sidebar back when space allows. Unsent sidebar questions stay with their mailbox while you switch layouts.
+- The Mac mail window now shrinks with the sender sidebar open, preserves room to read, and brings the sidebar back when space allows. Switching reader layouts keeps your sidebar draft, conversation, search scope and pending confirmations in place.
 - Compact on Mac now uses smaller mailbox headings, sidebar labels, search and message text. Other densities keep their sizes.
 - The optional Mac new-mail alert gives the sender more emphasis and the preview up to two lines. Archive, Mark as Read and Reply share a single action row. Hiding previews shows one generic title.
 

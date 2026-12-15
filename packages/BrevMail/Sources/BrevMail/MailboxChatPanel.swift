@@ -254,13 +254,13 @@ struct MailboxChatPanel: View {
     @State private var showAIConsent = false
     @State private var includeAttachmentsForNextMessage = false
     @State private var isAttachmentIndexingEnabled = false
-    @State private var actionConfirmations: [UUID: String] = [:]
-    @State private var selectedChipKind: MailboxChatScopeChipKind
+    private var selectedChipKind: MailboxChatScopeChipKind { controller.selectedChip(in: scopeContext) }
     @StateObject private var controller: MailboxChatController
 
     init(
         scope: MailboxChatScope,
         draft: Binding<String>? = nil,
+        sharedController: MailboxChatController? = nil,
         sourceID: MailSourceID? = nil,
         senderDisplayName: String? = nil,
         aiBackend: (any AIBackend)?,
@@ -312,8 +312,7 @@ struct MailboxChatPanel: View {
         self.onOpenCitation = onOpenCitation
         self.onOpenSettings = onOpenSettings
         self.onScheduleFollowUpReminder = onScheduleFollowUpReminder
-        _selectedChipKind = State(initialValue: initialChipKind)
-        _controller = StateObject(wrappedValue: MailboxChatController(
+        _controller = StateObject(wrappedValue: sharedController ?? MailboxChatController(
             scope: initialScope,
             sourceID: sourceID,
             aiBackend: aiBackend,
@@ -369,9 +368,9 @@ struct MailboxChatPanel: View {
             aiConsentGiven: $aiConsentGiven
         ))
         .task(id: controllerConfigurationID) {
-            guard let effectiveScope else { return }
+            guard !Task.isCancelled else { return }
             controller.configure(
-                scope: effectiveScope,
+                scope: effectiveScope ?? scope,
                 sourceID: sourceID,
                 aiBackend: aiBackend,
                 aiRouteRevision: aiRouteRevision,
@@ -392,10 +391,6 @@ struct MailboxChatPanel: View {
             includeAttachmentsForNextMessage = false
         }
         .onChange(of: controllerConfigurationID) { _, _ in
-            includeAttachmentsForNextMessage = false
-        }
-        .onChange(of: scopeContextIdentity) { _, _ in
-            selectedChipKind = scopeContext.defaultChipKind
             includeAttachmentsForNextMessage = false
         }
         .task(id: attachmentConsentAccountID) {
@@ -472,7 +467,7 @@ struct MailboxChatPanel: View {
                 if selectedChipKind != chip.kind {
                     includeAttachmentsForNextMessage = false
                 }
-                selectedChipKind = chip.kind
+                controller.selectChip(chip.kind, in: scopeContext)
             } label: {
                 scopeChip(chip)
             }
@@ -500,7 +495,7 @@ struct MailboxChatPanel: View {
 
     @ViewBuilder
     private var transcriptSection: some View {
-        if controller.turns.isEmpty {
+        if !showsCurrentSession || controller.turns.isEmpty {
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                 Text(emptyTranscriptTitle)
                     .brevFont(.subheadline)
@@ -914,8 +909,8 @@ struct MailboxChatPanel: View {
             let presentation = MailboxActionAgentReviewPresentation.review(for: plan)
             let isConfirmingCurrentPlan = controller.confirmingPlanID == plan.id
             let confirmationBinding = Binding(
-                get: { actionConfirmations[plan.id, default: ""] },
-                set: { actionConfirmations[plan.id] = $0 }
+                get: { controller.actionConfirmations[plan.id, default: ""] },
+                set: { controller.actionConfirmations[plan.id] = $0 }
             )
 
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
@@ -959,7 +954,7 @@ struct MailboxChatPanel: View {
 
                 HStack {
                     Button(presentation.cancelButtonTitle) {
-                        actionConfirmations[plan.id] = ""
+                        controller.actionConfirmations[plan.id] = nil
                     }
                     .disabled(controller.isSending || isConfirmingCurrentPlan)
 
@@ -968,7 +963,7 @@ struct MailboxChatPanel: View {
                     if let confirmButtonTitle = presentation.confirmButtonTitle {
                         Button(confirmButtonTitle, role: presentation.isDestructive ? .destructive : nil) {
                             let phrase = confirmationBinding.wrappedValue
-                            actionConfirmations[plan.id] = ""
+                            controller.actionConfirmations[plan.id] = nil
                             Task {
                                 await controller.confirmAction(planID: plan.id, phrase: phrase)
                             }
@@ -1060,9 +1055,16 @@ struct MailboxChatPanel: View {
     }
 
     private var isComposerDisabled: Bool {
-        !MailboxChatComposerPolicy.isComposerInteractive(
+        !showsCurrentSession || !MailboxChatComposerPolicy.isComposerInteractive(
             isSending: controller.isSending,
             disabledReason: disabledReason
+        )
+    }
+
+    private var showsCurrentSession: Bool {
+        controller.matchesSession(
+            scope: effectiveScope ?? scope, sourceID: sourceID, aiBackend: aiBackend,
+            aiRouteRevision: aiRouteRevision, focusedFolder: focusedFolder
         )
     }
 
@@ -1095,18 +1097,6 @@ struct MailboxChatPanel: View {
             actionSourceScope: actionSourceScope,
             senderName: senderDisplayName
         )
-    }
-
-    private var scopeContextIdentity: String {
-        [
-            Self.senderEmail(from: scope) ?? "no-sender",
-            senderDisplayName ?? "no-sender-name",
-            focusedFolder.map { "\($0.id):\(focusedFolderDisplayName ?? $0.name)" } ?? "no-folder",
-            actionSourceScope.accountName ?? "no-account",
-            sourceID?.accountID ?? "no-account",
-            sourceID?.mailboxID ?? "no-mailbox",
-        ]
-        .joined(separator: "|")
     }
 
     private var effectiveScope: MailboxChatScope? {
@@ -1172,6 +1162,7 @@ struct MailboxChatPanel: View {
     }
 
     private func send() async {
+        guard showsCurrentSession else { return }
         let message = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else { return }
         switch MailboxChatComposerPolicy.sendOutcome(disabledReason: disabledReason) {
@@ -1239,13 +1230,6 @@ struct MailboxChatPanel: View {
             scope.mailboxAddress ?? "no-mailbox-address"
         ]
         .joined(separator: ":")
-    }
-
-    private static func senderEmail(from scope: MailboxChatScope) -> String? {
-        if case .sender(let email) = scope {
-            return email
-        }
-        return nil
     }
 }
 

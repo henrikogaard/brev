@@ -11117,3 +11117,9 @@ buttons, and package-aware localization.
 - Reproduced the 1,341 pt window floor on unchanged main (300622f6). Hosted the inspector inside each detail column and let the vertical split share its available width. Preserved the 300 pt reader budget and the 1,100 pt overlay transition. Kept unsent questions in memory per window and mailbox. Grouped the tabs with the toggle and used theme text for its glyph.
 - Verified on macmini-devbox with macOS 27.0 and Xcode 27.2. Passed 132 tests in 15 suites, including real-window resizing, reader-below and Assistant transitions, inspector state, chat routing and four rendered toolbar comparisons. Used the app’s hidden title in the toolbar fixture. Strict lint, formatting and diff checks passed.
 - Mac-only layout using sample mail. No live mailbox, model calls, older OS or physical device checks. Verify custom divider widths and in-progress chat actions when switching the reader layout before release.
+
+## 2026-12-15 — Agent — PR #467 inspector chat continuity
+
+- Kept one chat controller above the Mac reader layouts. Preserve the selected scope and typed confirmation across pane replacement. Clear stale history and confirmations on mailbox or provider changes, including while hidden. Keep one-message attachment consent local to the panel.
+- Verified the combined changes with 178 tests in 16 suites on macmini-devbox (macOS 27.0, Xcode 27.2), including a mounted inspector replacement, route isolation, solid and glass resizing, and toolbar and chat snapshots. Pinned the toolbar comparison to solid and reviewed the two updated dark references against the merged theme. No threshold changes. Strict lint, formatting and diff checks passed.
+- Sample mail and offline provider doubles only. No live model, real mailbox or physical device tests. No changes to storage, network calls, privacy policy, setup or release procedure.

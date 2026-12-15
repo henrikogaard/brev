@@ -20,6 +20,33 @@ import SwiftUI
 #if os(macOS)
 import AppKit
 
+extension EnvironmentValues {
+    @Entry var inspectorChat: MailboxChatController?
+}
+
+/// Keep one conversation above the replaceable split-view layouts. Only the panel
+/// observes transcript updates, so streaming an answer never invalidates the whole window.
+struct MailInspectorChatSession: ViewModifier {
+    struct Route: Equatable {
+        let sourceID: MailSourceID?
+        let provider: String?
+        let revision: Int
+    }
+
+    let route: Route
+    @State private var chat = MailboxChatController(
+        scope: .account, sourceID: nil, aiBackend: nil, search: { _, _ in [] }
+    )
+
+    func body(content: Content) -> some View {
+        content.environment(\.inspectorChat, chat)
+            .onChange(of: route) {
+                // The panel's configuration task doesn't run while the inspector is hidden.
+                chat.discardIfRouteChanged(sourceID: route.sourceID, provider: route.provider, revision: route.revision)
+            }
+    }
+}
+
 /// Window-local draft text survives transitions between Mail layouts.
 struct MailContextDrafts {
     private var drafts: [MailSourceID?: String] = [:]
@@ -33,6 +60,7 @@ struct MailContextDrafts {
 /// Trailing AI Sidebar inspector: sender facts above a mailbox chat shell.
 struct MailContextColumn: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.inspectorChat) private var inspectorChat
 
     var selectedHeader: MessageHeader?
     var sourceID: MailSourceID?
@@ -117,9 +145,7 @@ struct MailContextColumn: View {
         }
     }
 
-    /// Both tabs stay mounted and the inactive one is hidden, so switching to
-    /// Sender keeps the chat's conversation, draft and pending confirmations
-    /// (its controller lives in the panel's state).
+    /// Keep both tabs mounted so switching to Sender preserves the field and scroll state.
     private var selectedTabContent: some View {
         ZStack {
             tabPane(.sender) {
@@ -142,6 +168,7 @@ struct MailContextColumn: View {
                     MailboxChatPanel(
                         scope: mailboxChatScope,
                         draft: chatDraft,
+                        sharedController: inspectorChat,
                         sourceID: sourceID,
                         senderDisplayName: resolvedSenderDisplayName,
                         aiBackend: aiBackend,

@@ -2407,6 +2407,10 @@ public struct BrevMailRootView: View {
             } else {
                 #if os(macOS)
                 mailSplitView
+                    .modifier(MailInspectorChatSession(route: .init(
+                        sourceID: navigation.selectedSourceID, provider: selectedAIBackend?.identifier,
+                        revision: aiBackendsGeneration
+                    )))
                     .onGeometryChange(for: Bool.self) { proxy in
                         MailContextColumnVisibility.needsOverlay(
                             width: proxy.size.width, columnCount: mailSplitColumnCount, sidebarHidden: isMailSidebarHidden

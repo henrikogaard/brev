@@ -18,6 +18,44 @@ import Testing
 
 @Suite("Mail Context column state")
 struct MailContextColumnStateTests {
+    @Test("a reader layout change keeps chat scope, answers and confirmation text within one mailbox and route")
+    @MainActor
+    func inspectorChatSession() {
+        let source = MailSourceID(accountID: "work", mailboxID: "inbox")
+        let context = MailboxChatScopeContext(senderEmail: "ada@example.com", folder: Self.inbox, sourceID: source)
+        let card = UUID()
+        let answer = MailboxChatTurnKind.answer(text: "Two messages", citations: [], providerLabel: "Test")
+        let chat = MailboxChatController(
+            scope: .account, sourceID: source, aiBackend: nil, turns: [answer], search: { _, _ in [] }
+        )
+        chat.selectChip(.account, in: context)
+        chat.actionConfirmations[card] = "pending"
+        var restored = context
+        restored.senderName = "Ada"
+        #expect(chat.selectedChip(in: restored) == .account)
+        chat.configure(scope: .account, sourceID: source, aiBackend: nil, search: { _, _ in [] })
+        #expect(chat.turns == [answer])
+        #expect(chat.actionConfirmations[card] == "pending")
+        #expect(!chat.matchesSession(
+            scope: .account, sourceID: source, aiBackend: nil, aiRouteRevision: 2, focusedFolder: Self.inbox
+        ))
+
+        restored.senderEmail = "grace@example.com"
+        #expect(chat.selectedChip(in: restored) == .sender)
+        chat.configure(scope: .account, sourceID: source, aiBackend: nil, aiRouteRevision: 2, search: { _, _ in [] })
+        #expect(chat.turns.isEmpty)
+        #expect(chat.actionConfirmations.isEmpty)
+        chat.actionConfirmations[card] = "other"
+        let home = MailSourceID(accountID: "home", mailboxID: "inbox")
+        chat.configure(scope: .account, sourceID: home, aiBackend: nil, aiRouteRevision: 2, search: { _, _ in [] })
+        #expect(chat.actionConfirmations.isEmpty)
+        chat.actionConfirmations[card] = "current"
+        chat.discardIfRouteChanged(sourceID: home, provider: nil, revision: 2)
+        #expect(chat.actionConfirmations[card] == "current")
+        chat.discardIfRouteChanged(sourceID: home, provider: "new-provider", revision: 2)
+        #expect(chat.actionConfirmations.isEmpty)
+    }
+
     @Test("inspector drafts stay with their source when a window switches layout or mailbox")
     func windowDrafts() {
         var drafts = MailContextDrafts()
