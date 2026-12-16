@@ -22,21 +22,24 @@ for entitlements in \
   done
 done
 
-# iOS builds carry opt-in aps-environment + remote-notification background mode,
-# and registerForRemoteNotifications() MUST remain gated behind PushRelaySettings opt-in.
+# The closed-app push relay is retired (#428): iOS carries no APNs entitlement
+# and no remote-notification background mode. Background fetch stays, because
+# BGAppRefreshTask drives local new-mail alerts.
 IOS_ENTITLEMENTS="$ROOT/apps/iOS/Resources/BrevIOS.entitlements"
 IOS_INFO_PLIST="$ROOT/apps/iOS/Resources/Info.plist"
-IOS_APP_SWIFT="$ROOT/apps/iOS/Sources/BrevApp.swift"
-if ! "$PLIST_BUDDY" -c "Print :aps-environment" "$IOS_ENTITLEMENTS" >/dev/null 2>&1; then
-  echo "test-remote-push-retired.sh: apps/iOS/Resources/BrevIOS.entitlements missing aps-environment" >&2
+for key in aps-environment com.apple.developer.aps-environment; do
+  if "$PLIST_BUDDY" -c "Print :$key" "$IOS_ENTITLEMENTS" >/dev/null 2>&1; then
+    echo "test-remote-push-retired.sh: apps/iOS/Resources/BrevIOS.entitlements still contains $key" >&2
+    exit 1
+  fi
+done
+IOS_BACKGROUND_MODES="$("$PLIST_BUDDY" -c "Print :UIBackgroundModes" "$IOS_INFO_PLIST" 2>/dev/null || true)"
+if grep -q "remote-notification" <<<"$IOS_BACKGROUND_MODES"; then
+  echo "test-remote-push-retired.sh: apps/iOS/Resources/Info.plist still declares the remote-notification background mode" >&2
   exit 1
 fi
-if ! "$PLIST_BUDDY" -c "Print :UIBackgroundModes" "$IOS_INFO_PLIST" 2>/dev/null | grep -q "remote-notification"; then
-  echo "test-remote-push-retired.sh: apps/iOS/Resources/Info.plist missing remote-notification background mode" >&2
-  exit 1
-fi
-if ! grep -q "pushSettings.isEnabled" "$IOS_APP_SWIFT"; then
-  echo "test-remote-push-retired.sh: apps/iOS/Sources/BrevApp.swift must gate APNs registration on PushRelaySettings opt-in" >&2
+if ! grep -qx '[[:space:]]*fetch' <<<"$IOS_BACKGROUND_MODES"; then
+  echo "test-remote-push-retired.sh: apps/iOS/Resources/Info.plist lost the fetch background mode local alerts need" >&2
   exit 1
 fi
 
@@ -47,7 +50,17 @@ for retired_file in \
   "$ROOT/packages/BrevBackend/Tests/BrevBackendTests/RemotePushRegistrationCoordinatorPolicyTests.swift" \
   "$ROOT/scripts/test-macos-push-entitlements.sh" \
   "$ROOT/scripts/test-ios-push-entitlements.sh" \
-  "$ROOT/scripts/verify-ios-apns-app.sh"; do
+  "$ROOT/scripts/verify-ios-apns-app.sh" \
+  "$ROOT/tools/push-wake-relay" \
+  "$ROOT/docs/design/push-wake-relay.md" \
+  "$ROOT/packages/BrevBackend/Sources/BrevBackend/PushRelayClient.swift" \
+  "$ROOT/packages/BrevBackend/Sources/BrevBackend/PushRelayModels.swift" \
+  "$ROOT/packages/BrevBackend/Sources/BrevBackend/PushWatchManaging.swift" \
+  "$ROOT/packages/BrevMail/Sources/BrevMail/PushWakeCoordinator.swift" \
+  "$ROOT/packages/BrevSettings/Sources/BrevSettings/PushRelaySettings.swift" \
+  "$ROOT/packages/BrevSettings/Sources/BrevSettings/PushRelaySecretStore.swift" \
+  "$ROOT/packages/BrevSettings/Sources/BrevSettings/PushRelayRegistrationController.swift" \
+  "$ROOT/packages/BrevSettings/Sources/BrevSettings/Sections/PushRelaySettingsGroup.swift"; do
   if [[ -e "$retired_file" ]]; then
     echo "test-remote-push-retired.sh: retired file remains at ${retired_file#$ROOT/}" >&2
     exit 1
@@ -55,10 +68,27 @@ for retired_file in \
 done
 
 if rg -n \
-  'registerForRemoteNotifications|didRegisterForRemoteNotificationsWithDeviceToken' \
-  "$ROOT/apps/macOS" "$ROOT/packages" \
+  'registerForRemoteNotifications|didRegisterForRemoteNotificationsWithDeviceToken|didReceiveRemoteNotification' \
+  "$ROOT/apps" "$ROOT/packages" \
   --glob '*.swift' --glob '!**/.build/**'; then
-  echo "test-remote-push-retired.sh: macOS app or packages must not invoke APNs registration" >&2
+  echo "test-remote-push-retired.sh: apps or packages must not register for or handle APNs remote notifications" >&2
+  exit 1
+fi
+
+# `\b` lets the local upgrade cleanup (`RetiredPushRelayCleanup`) through.
+if rg -n \
+  '\b(PushRelay|PushWake|PushWatch|PushDeviceToken)|brevPushRelay|JMAPWebPush|PushSubscription/set' \
+  "$ROOT/apps" "$ROOT/packages" \
+  --glob '*.swift' --glob '!**/.build/**'; then
+  echo "test-remote-push-retired.sh: push relay, JMAP WebPush, or push watch code returned" >&2
+  exit 1
+fi
+
+if rg -n \
+  'users\.watch|/watch"|/stop"|watchMailbox|stopWatch|GmailWatch|GmailPubSubTopic' \
+  "$ROOT/apps" "$ROOT/packages" \
+  --glob '*.swift' --glob '!**/.build/**'; then
+  echo "test-remote-push-retired.sh: Gmail users.watch wiring returned" >&2
   exit 1
 fi
 
