@@ -1065,10 +1065,14 @@ provider's own synchronization settings apply.
   synthetic demo mailbox never requests or reads Contacts, including when
   access was granted during an earlier real-mailbox run.
 - **Recent recipients.** Brev keeps a separate, local-only list of addresses
-  learned from already-cached correspondence and successful sends. It is never
-  added to Apple Contacts, never uploaded, and can be removed individually or
-  cleared from Settings → Compose. Successful immediate sends, including quick
-  replies and notification replies, mark the recipient
+  learned from already-cached correspondence and successful sends. Opening
+  Compose or changing the sending mailbox can read up to 250 cached headers
+  each from Inbox and Sent for that mailbox. This uses no message bodies and
+  makes no mail requests. Suggestions from history stay within the sending
+  account. You can remove an address across accounts or clear history in
+  Settings → Compose. New correspondence can add an address again. Brev
+  never uploads this list or adds it to Apple Contacts. Successful immediate
+  sends, including quick replies and notification replies, mark the recipient
   as written to. For sender warnings, Brev compares addresses with these
   records and the recipients of your own messages in locally cached Sent
   folders. It compares domains on device; there is no reputation lookup.

@@ -2696,21 +2696,31 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     public func discard(draftID: String) async throws {
+        let stored = try await draftStaging.draft(accountID: account.id, draftID: draftID)
+        try await discard(draftID: draftID, confirmedRemoteID: stored == nil ? draftID : nil, sourceID: nil)
+    }
+
+    /// Keep the confirmed ID even when recording Gmail's acknowledgement locally failed.
+    public func discard(draftID: String, confirmedRemoteID: String?, sourceID: MailSourceID?) async throws {
+        try validateSource(sourceID)
         try requireConnected()
         let stored = try await draftStaging.draft(accountID: account.id, draftID: draftID)
-        try await draftOperations.withOperation(identifiers: [draftID, stored?.id ?? "", stored?.remoteID ?? ""]) { lease in
-            try await self.performDiscard(draftID: draftID, lease: lease)
+        let identifiers = [draftID, stored?.id, stored?.remoteID, confirmedRemoteID].compactMap { $0 }
+        try await draftOperations.withOperation(identifiers: identifiers) { lease in
+            try await self.performDiscard(draftID: draftID, confirmedRemoteID: confirmedRemoteID, lease: lease)
         }
     }
 
-    private func performDiscard(draftID: String, lease: GmailDraftOperationCoordinator.Lease) async throws {
+    private func performDiscard(
+        draftID: String, confirmedRemoteID: String?, lease: GmailDraftOperationCoordinator.Lease
+    ) async throws {
         let stored = try await draftStaging.draft(accountID: account.id, draftID: draftID)
         if let scheduledStore,
            try await scheduledStore.scheduledDraft(accountID: account.id, draftID: stored?.id ?? draftID) != nil {
             throw GmailScheduledSendError.inFlight
         }
         try await draftOperations.check(lease)
-        if let remoteID = stored?.remoteID ?? (stored == nil ? draftID : nil) {
+        if let remoteID = stored?.remoteID ?? confirmedRemoteID {
             do { try await transport.deleteDraft(id: remoteID) }
             catch GmailAPIError.httpFailure(statusCode: 404) {
                 // A prior discard may have succeeded remotely before local cleanup failed.

@@ -120,13 +120,14 @@ Anything not listed is roadmap, not release-blocker.
   conversation foundation includes source-owned domain models, indexed Gmail
   cache lookup and an IMAP reply-identifier cache index. References ingestion,
   reader integration and consented remote discovery remain pending.
-- Compose: chip-style recipient fields with separate Cc/Bcc rows, recipient
-  autocomplete from local Apple Contacts (read-only), a separate removable
-  recent-recipient list, and available CardDAV sources; attachment picker with
-  multipart upload, Reply / Reply All /
-  Forward with quoted-text placement preference, signature
-  selection per account (with explicit "No signature" persistence),
-  Save Draft, single-flight send/save, AI preview before apply.
+- Compose suggests addresses in To, Cc and Bcc after two characters. Search
+  synced Google and CardDAV contacts, optional read-only Apple Contacts, and
+  recent senders and recipients from the sending account. Remove individual
+  addresses or clear history in Settings → Compose.
+- Attach files, reply, reply all or forward with a choice of quote placement.
+  Pick a signature per account, including “No signature”. Save or discard
+  drafts, preview AI changes before applying them, and send once even if
+  you tap twice.
 - Drag-and-drop messages onto sidebar folders.
 - Gmail Send Later keeps a durable local queue with frozen message content.
   Outbox shows schedules for the selected account and supports time changes,

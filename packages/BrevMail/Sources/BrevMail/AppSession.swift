@@ -449,6 +449,8 @@ public final class AppSession {
     /// Owns contact sync and the cached contact set per contacts source
     /// (ADR-0072). Nil in sessions built without PIM support.
     public let pimContactSyncService: PIMContactSyncService?
+    /// Composer-only cache lookup for mail providers without a contact service.
+    let composeContactLookup: PIMContactLookupAdapter?
 
     /// Owns task sync and the cached task set per tasks source
     /// (ADR-0072 #12). Nil in sessions built without PIM support.
@@ -580,6 +582,11 @@ public final class AppSession {
         self.pimCollectionService = pimCollectionService
         self.pimEventSyncService = pimEventSyncService
         self.pimContactSyncService = pimContactSyncService
+        if let pimSourceCoordinator, let pimContactSyncService {
+            composeContactLookup = PIMContactLookupAdapter(coordinator: pimSourceCoordinator, syncService: pimContactSyncService)
+        } else {
+            composeContactLookup = nil
+        }
         self.pimTaskSyncService = pimTaskSyncService
         self.pimEventWriteService = pimEventWriteService
         self.pimContactWriteService = pimContactWriteService

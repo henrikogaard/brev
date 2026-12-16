@@ -334,6 +334,15 @@ public final class JMAPBackend: MailBackend,
 
     // MARK: - Folders
 
+    /// Read the local mailbox catalog without issuing Mailbox/get on a cold cache.
+    public func cachedFolders(in sourceID: MailSourceID) async throws -> [Folder] {
+        try validateSource(sourceID)
+        guard sourceID.mailboxID == account.id else { throw MailBackendError.notFound(id: sourceID.mailboxID) }
+        await ensureHydratedFromStore()
+        let cached = lock.withLock { Array(mailboxesByID.values) }
+        return Self.sortedFolders(from: cached)
+    }
+
     /// Returns all JMAP mailboxes mapped to `Folder`, hydrating cached folders offline on cold start.
     public func folders() async throws -> [Folder] {
         await ensureHydratedFromStore()
@@ -1323,7 +1332,6 @@ public final class JMAPBackend: MailBackend,
 
     /// Destroys a remote JMAP draft (resolving restored local draft IDs to their canonical server ID) and clears staging.
     public func discard(draftID: String) async throws {
-        let (session, accountId) = try requireConnectedSession()
         enum DiscardTarget {
             case remote(remoteID: String, localID: String?)
             case localOnly(localID: String)
@@ -1356,6 +1364,7 @@ public final class JMAPBackend: MailBackend,
             }
             return
         case .remote(let remoteID, let localID):
+            let (session, accountId) = try requireConnectedSession()
             do {
                 _ = try await client.setEmails(
                     session: session,

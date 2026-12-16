@@ -6,6 +6,9 @@ All notable changes to Brev are documented here.
 
 - The security documentation now says plainly that Brev detects incoming S/MIME encrypted and signed mail but does not yet decrypt it or verify signatures.
 
+- To, Cc and Bcc now show tappable suggestions below the active field, including saved contacts and recent senders and recipients from cached Inbox and Sent mail.
+- Discard closes a new message without trying to delete an unsaved draft on the server. When autosave is running, Brev waits for it and keeps the draft open if deletion fails.
+
 - Auto-Reply has a subject field where the account supports it, and hides options the account can't store, such as weekday repeats on Gmail. Turning the responder off and saving now says it is disabled.
 
 - Create a top-level folder from an account's context menu in the sidebar; Gmail accounts call it New Label…, and nested ones are New Nested Label…. A message's Labels menu can create and apply a new label in one step.

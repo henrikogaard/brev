@@ -1,5 +1,12 @@
 # Worklog
 
+## 2026-12-16 — Agent — fix/compose-recipients
+
+- Restored To, Cc and Bcc lookup from saved contacts and recent senders and recipients. Rank before limiting, read only cached headers for the selected mailbox and respect cleared history. Keep suggestions below the field and use the current text after rapid edits.
+- Discard waits for an active autosave, skips remote deletion for fresh messages and keeps failed deletes retryable. Once staging starts, the original sending mailbox owns that draft.
+- On the Mac mini, reproduced the tap-through and rapid input failures with demo mail. Checked contact and history selection, scrolling and reopening Compose after Discard on iPhone 17 Pro and folded Duo. Passed 179 iOS and 177 macOS focused mail tests, two additional Mac snapshots and 76 provider and Settings tests. SwiftUI logged view-update warnings in the iOS layout harness. Strict lint, formatting, privacy audit and snapshot baseline checks passed.
+- No live address books, server writes or physical devices used. Verify account-specific behavior with a test mailbox before release.
+
 ## 2026-12-15 — Agent — fix/docs-match-code
 
 - Goal: fix doc claims that a read-only product assessment found to disagree with the code on `origin/main` (300622f6).

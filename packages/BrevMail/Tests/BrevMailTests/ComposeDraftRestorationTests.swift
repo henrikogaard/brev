@@ -17,6 +17,23 @@ import Testing
 
 @Suite("ComposeDraftRestoration")
 struct ComposeDraftRestorationTests {
+    @Test("discard never sends an unpersisted editor ID to a provider")
+    func discardTargets() {
+        let draft = Draft(id: "local", remoteID: "server")
+        #expect(ComposeDraftRestoration.discardID(
+            for: Draft(id: "fresh"), isServerSourced: false, hasLocalCopy: false
+        ) == nil)
+        #expect(ComposeDraftRestoration.discardID(
+            for: draft, isServerSourced: true, hasLocalCopy: false
+        ) == "server")
+        #expect(ComposeDraftRestoration.discardID(
+            for: draft, isServerSourced: true, hasLocalCopy: true
+        ) == "local")
+        #expect(ComposeDraftRestoration.discardID(
+            for: Draft(id: "staged"), isServerSourced: false, hasLocalCopy: true
+        ) == "staged")
+    }
+
     @Test("literal CID text remains editable without attachments", arguments: [
         "<p>Please explain cid:photo in this text</p>",
         "<p>Please explain CID:photo in this text</p>",

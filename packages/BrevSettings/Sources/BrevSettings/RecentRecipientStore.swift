@@ -101,6 +101,10 @@ public struct RecentRecipientStore {
     /// Maximum records retained for any one account to keep local lookup bounded.
     public static let maximumRecipientsPerAccount = 500
 
+    // Compose indexes cached headers off the main actor while Settings can clear history.
+    // Serialize the entire read/modify/write across store instances, then notify outside the lock.
+    private static let writeLock = NSLock()
+
     private enum Key {
         static let recipients = "compose.recentRecipients.v1"
         static let dismissedAtByRecipientID = "compose.recentRecipients.dismissedAtByRecipientID.v1"
@@ -117,11 +121,21 @@ public struct RecentRecipientStore {
     /// Records local correspondence without creating or modifying Apple Contacts.
     public func record(_ observations: [RecentRecipientObservation]) {
         guard !observations.isEmpty else { return }
+        if Self.writeLock.withLock({ merge(observations) }) { notifyReaders() }
+    }
 
+    private func merge(_ observations: [RecentRecipientObservation]) -> Bool {
         var byID = Dictionary(
             uniqueKeysWithValues: storedRecipients().map { ($0.id, $0) }
         )
         let dismissedAtByRecipientID = storedDismissedAtByRecipientID()
+        // Remove applies to all accounts, including those whose history has not been indexed yet.
+        let dismissedByEmail = Dictionary(
+            dismissedAtByRecipientID.compactMap { id, date -> (String, Date)? in
+                guard let separator = id.firstIndex(of: "|") else { return nil }
+                return (String(id[id.index(after: separator)...]), date)
+            }, uniquingKeysWith: max
+        )
         let clearedAt = defaults.object(forKey: Key.clearedAt) as? Date
         var didChange = false
         for observation in observations {
@@ -133,7 +147,7 @@ public struct RecentRecipientStore {
             if let clearedAt, observation.date <= clearedAt {
                 continue
             }
-            if let dismissedAt = dismissedAtByRecipientID[id], observation.date <= dismissedAt {
+            if let dismissedAt = dismissedByEmail[email], observation.date <= dismissedAt {
                 continue
             }
             let displayName = normalizedDisplayName(observation.displayName)
@@ -170,7 +184,7 @@ public struct RecentRecipientStore {
             }
         }
 
-        guard didChange else { return }
+        guard didChange else { return false }
 
         let retained = Dictionary(grouping: byID.values, by: \.accountID)
             .values
@@ -181,7 +195,7 @@ public struct RecentRecipientStore {
             }
             .sorted(by: newestFirst)
         save(retained)
-        if observations.contains(where: \.wasSentTo) { notifyReaders() }
+        return observations.contains(where: \.wasSentTo)
     }
 
     /// Addresses this account has actually sent to; incoming mail alone never adds an address.
@@ -215,9 +229,13 @@ public struct RecentRecipientStore {
     public func remove(email: String) {
         let normalized = normalizedEmail(email)
         guard !normalized.isEmpty else { return }
+        if Self.writeLock.withLock({ dismiss(normalized) }) { notifyReaders() }
+    }
+
+    private func dismiss(_ normalized: String) -> Bool {
         let existing = storedRecipients()
         let removed = existing.filter { normalizedEmail($0.email) == normalized }
-        guard !removed.isEmpty else { return }
+        guard !removed.isEmpty else { return false }
 
         var dismissedAtByRecipientID = storedDismissedAtByRecipientID()
         let dismissedAt = Date()
@@ -226,14 +244,16 @@ public struct RecentRecipientStore {
         }
         saveDismissedAtByRecipientID(dismissedAtByRecipientID)
         save(existing.filter { normalizedEmail($0.email) != normalized })
-        notifyReaders()
+        return true
     }
 
     /// Clears all Brev-only recent-recipient records without touching Apple Contacts.
     public func removeAll() {
-        defaults.removeObject(forKey: Key.recipients)
-        defaults.removeObject(forKey: Key.dismissedAtByRecipientID)
-        defaults.set(Date(), forKey: Key.clearedAt)
+        Self.writeLock.withLock {
+            defaults.removeObject(forKey: Key.recipients)
+            defaults.removeObject(forKey: Key.dismissedAtByRecipientID)
+            defaults.set(Date(), forKey: Key.clearedAt)
+        }
         notifyReaders()
     }
 
@@ -242,12 +262,14 @@ public struct RecentRecipientStore {
         let normalizedAccountID = accountID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedAccountID.isEmpty else { return }
 
-        save(storedRecipients().filter { $0.accountID != normalizedAccountID })
+        Self.writeLock.withLock {
+            save(storedRecipients().filter { $0.accountID != normalizedAccountID })
+            let prefix = "\(normalizedAccountID)|"
+            saveDismissedAtByRecipientID(
+                storedDismissedAtByRecipientID().filter { !$0.key.hasPrefix(prefix) }
+            )
+        }
         notifyReaders()
-        let prefix = "\(normalizedAccountID)|"
-        saveDismissedAtByRecipientID(
-            storedDismissedAtByRecipientID().filter { !$0.key.hasPrefix(prefix) }
-        )
     }
 
     private func notifyReaders() {

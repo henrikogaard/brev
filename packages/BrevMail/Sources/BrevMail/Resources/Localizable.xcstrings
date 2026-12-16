@@ -2672,13 +2672,13 @@
         }
       }
     },
-    "A reopened draft must stay in its original account and mailbox.": {
+    "A saved draft must stay in its original account and mailbox.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Et gjenåpnet utkast må beholdes i den opprinnelige kontoen og postkassen."
+            "value": "Et lagret utkast må beholdes i den opprinnelige kontoen og postkassen."
           }
         }
       }

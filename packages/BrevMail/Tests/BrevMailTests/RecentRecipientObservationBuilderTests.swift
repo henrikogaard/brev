@@ -12,11 +12,52 @@
 
 import BrevBackend
 @testable import BrevMail
+import BrevSettings
 import Foundation
 import Testing
 
 @Suite("RecentRecipientObservationBuilder")
 struct RecentRecipientObservationBuilderTests {
+    @Test("opening compose learns from unopened Inbox and Sent caches only and respects removals")
+    func learnsCachedCorrespondence() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = RecentRecipientStore(defaults: defaults)
+        let recorder = RecentRecipientRecorder(store: store)
+        let me = Correspondent(email: "me@example.org")
+        let alias = Correspondent(email: "work@example.org")
+        let account = BrevAccount(id: "a", displayName: "Me", emailAddress: me.email)
+        let source = MailSourceID(accountID: account.id, mailboxID: "work")
+        let section = MailSourceSection(
+            id: source, account: account, mailbox: Mailbox(id: "work", email: alias.email, displayName: "Work"),
+            folders: [Folder(id: "i", name: "Inbox", role: .inbox), Folder(id: "s", name: "Sent", role: .sent),
+                      Folder(id: "junk", name: "Spam", role: .spam)]
+        )
+        func message(_ id: String, from: Correspondent, to: Correspondent) -> MessageHeader {
+            MessageHeader(id: id, threadID: id, folderID: id, from: from, to: [to],
+                          subject: "", snippet: "", date: .now.addingTimeInterval(-60))
+        }
+        let backend = BoundedHeaderTrackingBackend(account: account, headersByFolderID: [
+            "i": [message("i", from: Correspondent(name: "Ada", email: "one@example.org"), to: alias)],
+            "s": [message("s", from: me, to: Correspondent(email: "two@example.org"))]
+        ])
+        await recorder.recordCachedHistory(backend: backend, source: source, sections: [section])
+        #expect(backend.boundedRequests.map(\.folderID) == ["i", "s"])
+        #expect(backend.boundedRequests.allSatisfy { $0.limit <= 250 })
+        #expect(backend.unboundedCallCount == 0 && backend.folderReadCount == 0)
+        #expect(store.recipients(matching: "Ada", accountID: "a").first?.email == "one@example.org")
+        #expect(store.recipients(matching: "two", accountID: "other").isEmpty)
+        #expect(store.allRecipients().map(\.email).sorted() == ["one@example.org", "two@example.org"])
+        #expect(store.writtenAddresses(accountID: "a").isEmpty)
+        store.remove(email: "two@example.org")
+        await recorder.recordCachedHistory(backend: backend, source: source, sections: [section])
+        #expect(store.allRecipients().map(\.email) == ["one@example.org"])
+        store.removeAll()
+        await recorder.recordCachedHistory(backend: backend, source: source, sections: [section])
+        #expect(store.allRecipients().isEmpty)
+    }
+
     @Test("indexes cached correspondents while excluding the owning account")
     func indexesCachedCorrespondentsWhileExcludingOwningAccount() {
         let date = Date(timeIntervalSince1970: 1_700_000_000)

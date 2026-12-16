@@ -233,6 +233,8 @@ struct RecentRecipientStoreTests {
         store.remove(email: "ada@example.org")
         store.record([
             RecentRecipientObservation(accountID: "personal", displayName: "Ada", email: "ada@example.org", date: oldDate),
+            // The other mailbox's cached history may be indexed for the first time after removal.
+            RecentRecipientObservation(accountID: "work", displayName: "Ada", email: "ADA@example.org", date: oldDate),
         ])
 
         #expect(store.allRecipients().isEmpty)

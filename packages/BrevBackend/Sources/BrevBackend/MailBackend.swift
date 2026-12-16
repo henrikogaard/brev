@@ -320,6 +320,10 @@ public protocol MailBackend: AnyObject, Sendable {
     /// Discard a draft.
     func discard(draftID: String) async throws
 
+    /// Discard a composer draft with its last confirmed remote identity. A nil remote ID
+    /// must never promote a failed first save's local staging ID to a server ID.
+    func discard(draftID: String, confirmedRemoteID: String?, sourceID: MailSourceID?) async throws
+
     /// Send a draft. Returns the resulting message id (or scheduled
     /// time, if the draft had `scheduledFor` set) plus non-fatal
     /// warnings for follow-up work that must not retry delivery.
@@ -975,6 +979,14 @@ public extension MailBackend {
             mimeType: mimeType,
             data: data
         )
+    }
+
+    func discard(draftID: String, confirmedRemoteID _: String?, sourceID: MailSourceID?) async throws {
+        if let sourceID {
+            try await discard(draftID: draftID, sourceID: sourceID)
+        } else {
+            try await discard(draftID: draftID)
+        }
     }
 
     func discard(draftID: String, sourceID: MailSourceID) async throws {

@@ -799,6 +799,54 @@ struct ComposeRichTextV2Tests {
         #expect(afterOverlapQuote.isEqual(to: beforeQuote))
     }
 
+    @Test("discarding before autosave closes locally even when the provider would reject deletion")
+    func discardFreshDraft() async throws {
+        let backend = GatedFirstSaveBackend(backing: MockBackend())
+        await backend.rejectNextDiscard()
+        let harness = try ComposeViewHarness(backend: backend)
+        defer { harness.dispose() }
+        await harness.render { harness.editor != nil }
+        let editor = try #require(harness.editor)
+        editor.insertText("Unsent", replacementRange: NSRange(location: 0, length: 0))
+        let mounted = try #require(harness.mounted)
+        await mounted.discardDraft()
+        #expect(harness.didUnmountOnClose)
+        #expect(await backend.discardAttempts().isEmpty)
+        #expect(await backend.recordedSavedDrafts().isEmpty)
+    }
+
+    @Test("discard waits for autosave, preserves failed deletions and never saves again after retry")
+    func discardDuringAutosave() async throws {
+        let backing = MockBackend()
+        let backend = GatedFirstSaveBackend(backing: backing)
+        let harness = try ComposeViewHarness(backend: backend)
+        defer { harness.dispose() }
+        await harness.render { harness.editor != nil }
+        let editor = try #require(harness.editor)
+        let mounted = try #require(harness.mounted)
+        editor.insertText("Unsent", replacementRange: NSRange(location: 0, length: 0))
+        await harness.render { editor.string == "Unsent" }
+        let save = Task { await mounted.autoSaveDraftAfterInactivity() }
+        await backend.waitForFirstSavePaused()
+        #expect(mounted.locksSenderToOriginalSource)
+        await backend.rejectNextDiscard()
+        let discard = Task { await mounted.discardDraft() }
+        await Task.yield()
+        #expect(await backend.discardAttempts().isEmpty)
+        await backend.releaseFirstSave()
+        await save.value
+        await discard.value
+        let draft = try #require(await backend.recordedSavedDrafts().first)
+        #expect(await backend.discardAttempts() == [draft.id])
+        #expect(!harness.didUnmountOnClose)
+        #expect(try await backing.draft(for: draft.id) != nil)
+        await mounted.discardDraft()
+        #expect(harness.didUnmountOnClose)
+        #expect(await backend.discardAttempts() == [draft.id, draft.id])
+        #expect(try await backing.draft(for: draft.id) == nil)
+        #expect(await backend.recordedSavedDrafts().count == 1)
+    }
+
     @Test("close() serializes newer edits and inline images behind an in-flight autosave and reuses its remote draft ID")
     func closeSerializesNewerEditsBehindInFlightAutoSaveAndReusesRemoteID() async throws {
         let backing = MockBackend()
@@ -1062,7 +1110,13 @@ struct ComposeRichTextV2Tests {
             )
         }
 
-        func discard(draftID: String) async throws { try await backing.discard(draftID: draftID) }
+        func rejectNextDiscard() async { await gate.rejectNextDiscard() }
+        func discardAttempts() async -> [String] { await gate.discards }
+        func discard(draftID: String) async throws {
+            try await gate.recordDiscard(draftID)
+            try await backing.discard(draftID: draftID)
+        }
+
         func send(draft: Draft) async throws -> SendResult { try await backing.send(draft: draft) }
         func search(_ query: SearchQuery) async throws -> [MessageHeader] {
             try await backing.search(query)
@@ -1090,6 +1144,18 @@ struct ComposeRichTextV2Tests {
         private var pauseWaiter: CheckedContinuation<Void, Never>?
         private var releaseWaiter: CheckedContinuation<Void, Never>?
         private var savedDrafts: [Draft] = []
+        private var rejectDiscard = false
+        private(set) var discards: [String] = []
+
+        func rejectNextDiscard() { rejectDiscard = true }
+
+        func recordDiscard(_ id: String) throws {
+            discards.append(id)
+            if rejectDiscard {
+                rejectDiscard = false
+                throw MailBackendError.notConnected
+            }
+        }
 
         func pauseIfFirstSave() async {
             guard !didPauseFirst else { return }
@@ -1157,7 +1223,7 @@ struct ComposeRichTextV2Tests {
                     host?.rootView = AnyView(EmptyView())
                     host?.layoutSubtreeIfNeeded()
                 },
-                onCompletion: { [weak self] completion in
+                onCompletion: { [weak self] completion, _ in
                     if case .savedDraft(let draft) = completion {
                         self?.savedDrafts.append(draft)
                     }

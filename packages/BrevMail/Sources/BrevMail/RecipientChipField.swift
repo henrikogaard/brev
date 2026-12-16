@@ -33,8 +33,6 @@ struct RecipientChipField<Accessory: View>: View {
     @Binding var inputText: String
     let suggestions: [RecipientAutocompleteSuggestion]
     private let suggestionInput: String
-    let onInputTextChanged: (String) -> Void
-    let onSuggestionSelected: (RecipientAutocompleteSuggestion) -> Void
     let trailingAccessory: Accessory
     /// Compose-level focus, so the container can focus this field when the
     /// sheet opens and move on from it with Return. Nil outside compose.
@@ -56,8 +54,6 @@ struct RecipientChipField<Accessory: View>: View {
         recipients: Binding<[String]>,
         inputText: Binding<String>,
         suggestions: [RecipientAutocompleteSuggestion] = [],
-        onInputTextChanged: @escaping (String) -> Void = { _ in },
-        onSuggestionSelected: @escaping (RecipientAutocompleteSuggestion) -> Void = { _ in },
         focusedField: FocusState<ComposeFocusField?>.Binding? = nil,
         field: ComposeFocusField = .to,
         onSubmit: (() -> Void)? = nil,
@@ -70,14 +66,25 @@ struct RecipientChipField<Accessory: View>: View {
         self.labelWidth = labelWidth
         self.suggestions = suggestions
         suggestionInput = inputText.wrappedValue
-        self.onInputTextChanged = onInputTextChanged
-        self.onSuggestionSelected = onSuggestionSelected
         self.trailingAccessory = trailingAccessory()
         _recipients = recipients
         _inputText = inputText
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+            inputRow
+            if isFocused, !suggestions.isEmpty, !suggestionsDismissed {
+                RecipientSuggestionList(
+                    suggestions: displayedSuggestions,
+                    highlightedEmail: highlightedSuggestion?.email.lowercased(),
+                    onSelect: selectSuggestion
+                )
+            }
+        }
+    }
+
+    private var inputRow: some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: BrevSpacing.xs) {
@@ -88,6 +95,8 @@ struct RecipientChipField<Accessory: View>: View {
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
                     labelView
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
                         .frame(width: labelWidth, alignment: .leading)
                     fieldContent
                     trailingAccessory
@@ -162,8 +171,7 @@ struct RecipientChipField<Accessory: View>: View {
                         case .commit(let text):
                             inputText = text
                             commitInput()
-                        case .none:
-                            onInputTextChanged(newValue)
+                        case .none: break
                         }
                     }
                     .onChange(of: suggestions.isEmpty) { _, empty in
@@ -185,7 +193,6 @@ struct RecipientChipField<Accessory: View>: View {
                             suggestionsDismissed = true
                         } else {
                             inputText = ""
-                            onInputTextChanged("")
                         }
                     }
                 #endif
@@ -195,14 +202,6 @@ struct RecipientChipField<Accessory: View>: View {
                     .brevFont(.caption)
                     .foregroundStyle(theme.danger.color)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-            if isFocused, !suggestions.isEmpty, !suggestionsDismissed {
-                RecipientSuggestionList(
-                    suggestions: displayedSuggestions,
-                    highlightedEmail: highlightedSuggestion?.email.lowercased()
-                ) { suggestion in
-                    selectSuggestion(suggestion)
-                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -303,7 +302,6 @@ struct RecipientChipField<Accessory: View>: View {
             recipients.append(suggestion.email)
         }
         inputText = ""
-        onSuggestionSelected(suggestion)
     }
 
     private func commitInput() {
@@ -319,7 +317,6 @@ struct RecipientChipField<Accessory: View>: View {
             recipients.append(addr)
         }
         inputText = ""
-        onInputTextChanged("")
     }
 }
 
@@ -370,8 +367,6 @@ extension RecipientChipField where Accessory == EmptyView {
         recipients: Binding<[String]>,
         inputText: Binding<String>,
         suggestions: [RecipientAutocompleteSuggestion] = [],
-        onInputTextChanged: @escaping (String) -> Void = { _ in },
-        onSuggestionSelected: @escaping (RecipientAutocompleteSuggestion) -> Void = { _ in },
         focusedField: FocusState<ComposeFocusField?>.Binding? = nil,
         field: ComposeFocusField = .to,
         onSubmit: (() -> Void)? = nil
@@ -382,8 +377,6 @@ extension RecipientChipField where Accessory == EmptyView {
             recipients: recipients,
             inputText: inputText,
             suggestions: suggestions,
-            onInputTextChanged: onInputTextChanged,
-            onSuggestionSelected: onSuggestionSelected,
             focusedField: focusedField,
             field: field,
             onSubmit: onSubmit
@@ -397,6 +390,7 @@ extension RecipientChipField where Accessory == EmptyView {
 /// matching the mail-client pattern rather than floating chips.
 struct RecipientSuggestionList: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let suggestions: [RecipientAutocompleteSuggestion]
     var highlightedEmail: String?
@@ -404,32 +398,42 @@ struct RecipientSuggestionList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(suggestions) { suggestion in
+            ForEach(suggestions, id: \.email) { suggestion in
                 Button {
                     onSelect(suggestion)
                 } label: {
                     HStack(spacing: BrevSpacing.sm) {
-                        Image(systemName: "person.crop.circle")
-                            .foregroundStyle(theme.textTertiary.color)
+                        Image(systemName: suggestion.source == .recentRecipients ? "clock" : "person.crop.circle")
+                            .foregroundStyle(theme.textSecondary.color)
+                            .frame(width: 22)
                             .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 1) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(suggestion.title)
                                 .brevFont(.subheadline)
+                                .fontWeight(.medium)
                                 .foregroundStyle(theme.textPrimary.color)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                                .truncationMode(.middle)
+                            Text(suggestion.title == suggestion.email ? suggestion.sourceLabel : suggestion.email)
+                                .brevFont(.caption)
+                                .foregroundStyle(theme.textSecondary.color)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                                .truncationMode(.middle)
+                        }
+                        if suggestion.title != suggestion.email, !dynamicTypeSize.isAccessibilitySize {
+                            Spacer(minLength: 0)
+                            Text(suggestion.sourceLabel)
+                                .brevFont(.caption)
+                                .foregroundStyle(theme.textSecondary.color)
                                 .lineLimit(1)
-                            HStack(spacing: BrevSpacing.xs) {
-                                Text(suggestion.subtitle)
-                                Text(suggestion.sourceLabel)
-                            }
-                            .brevFont(.caption)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .lineLimit(1)
+                                .frame(maxWidth: 100, alignment: .trailing)
+                                .layoutPriority(-1)
                         }
                     }
                     .padding(.horizontal, BrevSpacing.sm)
                     .padding(.vertical, BrevSpacing.xs)
                     #if os(iOS)
-                        .frame(minHeight: 44)
+                        .frame(minHeight: 50)
                     #endif
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
@@ -438,8 +442,12 @@ struct RecipientSuggestionList: View {
                 .background(highlightedEmail == suggestion.email.lowercased() ? theme.selection.color : Color.clear)
                 .accessibilityAddTraits(highlightedEmail == suggestion.email.lowercased() ? .isSelected : [])
                 .help(String(localized: "Add \(suggestion.email)", bundle: .module))
+                if suggestion.email != suggestions.last?.email {
+                    BrevDivider().padding(.leading, 38)
+                }
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .background(
             RoundedRectangle(cornerRadius: BrevRadius.sm)
                 .fill(theme.bgSecondary.color)
