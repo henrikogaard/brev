@@ -21,11 +21,13 @@ enum ComposeCompletionFeedback: Equatable, Sendable {
 }
 
 enum ComposeCompletionPresentation {
+    static var draftSavedMessage: String { String(localized: "Draft saved.", bundle: .module) }
+
     /// Maps a compose completion to rail or toast feedback.
     static func feedback(for completion: ComposeCompletion) -> ComposeCompletionFeedback? {
         switch completion {
         case .savedDraft:
-            return .toast(message: String(localized: "Draft saved.", bundle: .module), tone: .success)
+            return .toast(message: draftSavedMessage, tone: .success)
         case .sentMessage(_, let result, _):
             if result.warnings.contains(.sentCopyAppendFailed) {
                 return .topStatus(MailRootStatus(

@@ -24,12 +24,31 @@ touch "$export_dir/DistributionSummary.plist" "$export_dir/ExportOptions.plist" 
 SH
 chmod +x "$WORK/bin/xcodebuild"
 
+verify_test_dmg() {
+  local dmg="$1" log="$WORK/verify.log" status
+  local verify=(bash "$WORK/scripts/release-artifact-verify.sh" --skip-gatekeeper --skip-stapler)
+  if "${verify[@]}" --dmg-path "$dmg" 2>"$log"; then
+    cat "$log" >&2
+    return 0
+  else
+    status=$?
+  fi
+  cat "$log" >&2
+  # A freshly created image can stay busy for all of the verifier's mount attempts.
+  # Retry only that failure on a new file, retaining the original checksum.
+  if ! grep -Fqx 'hdiutil: attach failed - Resource temporarily unavailable' "$log"; then
+    return "$status"
+  fi
+  echo "Retrying the test mount on a fresh copy of $(basename "$dmg")" >&2
+  cp "$dmg" "$WORK/retry.dmg"
+  "${verify[@]}" --dmg-path "$WORK/retry.dmg" --checksum-path "$dmg.sha256"
+}
+
 # Exclude Homebrew's optional create-dmg for the fallback run.
 export PATH="$WORK/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export TEST_APP="Brev.app"
 bash "$WORK/scripts/release-dmg.sh" --skip-notarize --version 1.2.3
-DMG="$WORK/build/release/Brev-1.2.3.dmg"
-bash "$WORK/scripts/release-artifact-verify.sh" --dmg-path "$DMG" --skip-gatekeeper --skip-stapler
+verify_test_dmg "$WORK/build/release/Brev-1.2.3.dmg"
 
 # Model create-dmg's --app-drop-link behavior, asserting the staging contract.
 cat > "$WORK/bin/create-dmg" <<'SH'
@@ -60,8 +79,7 @@ SH
 chmod +x "$WORK/bin/create-dmg"
 export TEST_APP="Brev Nightly.app"
 bash "$WORK/scripts/release-dmg.sh" --ring nightly --skip-notarize --version 1.2.3-nightly.20261008
-bash "$WORK/scripts/release-artifact-verify.sh" \
-  --dmg-path "$WORK/build/release/Brev-Nightly-20261008.dmg" --skip-gatekeeper --skip-stapler
+verify_test_dmg "$WORK/build/release/Brev-Nightly-20261008.dmg"
 
 # Both packaging paths above exercise real mounts. Test each malformed layout
 # directly so disk-image service contention cannot mask the expected rejection.

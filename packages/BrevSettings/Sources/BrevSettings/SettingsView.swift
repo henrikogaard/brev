@@ -105,7 +105,7 @@ public struct SettingsView: View {
         pimEventSyncService: PIMEventSyncService? = nil,
         pimContactSyncService: PIMContactSyncService? = nil,
         pimTaskSyncService: PIMTaskSyncService? = nil,
-        onEnableGooglePIMFeature: ((BrevAccount.ID, PIMSourceKind) async throws -> Void)? = nil,
+        onEnableGooglePIMFeature: ((BrevAccount.ID, PIMSourceKind, Bool) async throws -> Void)? = nil,
         onEnableGooglePIMWrite: ((BrevAccount.ID, PIMSourceKind) async throws -> Void)? = nil,
         onReauthorizeGooglePIMSource: ((BrevAccount.ID, PIMSourceKind) async throws -> Void)? = nil,
         isAddAccountAvailable: Bool = true,

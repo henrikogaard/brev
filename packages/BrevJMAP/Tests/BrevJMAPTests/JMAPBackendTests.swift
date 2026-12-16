@@ -184,6 +184,10 @@ struct JMAPBackendTests {
             transport: transport
         )
 
+        let source = MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
+        #expect(try await backend.cachedFolders(in: source).isEmpty)
+        // A failed first save has no provider identity. Discard even before connecting.
+        try await backend.discard(draftID: UUID().uuidString, confirmedRemoteID: nil, sourceID: source)
         try await backend.connect()
 
         #expect(backend.capabilities.contains(.jmapMail))
@@ -203,6 +207,7 @@ struct JMAPBackendTests {
 
         let folders = try await backend.folders()
         #expect(folders.count == 7)
+        #expect(try await backend.cachedFolders(in: source) == folders)
         #expect(folders.first(where: { $0.id == "mb-inbox" })?.role == .inbox)
         #expect(folders.first(where: { $0.id == "mb-inbox" })?.unreadCount == 3)
         #expect(folders.first(where: { $0.id == "mb-junk" })?.role == .spam)

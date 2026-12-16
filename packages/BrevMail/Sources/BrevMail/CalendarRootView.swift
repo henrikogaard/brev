@@ -268,6 +268,10 @@ public struct CalendarRootView: View {
         .toolbar { toolbarContent }
     }
 
+    private var occurrenceSelection: Binding<PIMEventOccurrence.ID?> {
+        Bindable(model).selectedOccurrenceID.showingPIMDetail(in: $preferredCompactColumn)
+    }
+
     @ViewBuilder
     private var content: some View {
         if model.isLoading, model.events.isEmpty {
@@ -290,8 +294,7 @@ public struct CalendarRootView: View {
                 CalendarAgendaView(
                     days: model.days,
                     collectionFor: { model.collection(for: $0) },
-                    selectedOccurrenceID: Bindable(model)
-                        .selectedOccurrenceID
+                    selectedOccurrenceID: occurrenceSelection
                 )
             case .day:
                 CalendarDayView(
@@ -301,8 +304,7 @@ public struct CalendarRootView: View {
                     ),
                     placements: model.timedLanes(onDay: model.selectedDay),
                     collectionFor: { model.collection(for: $0) },
-                    selectedOccurrenceID: Bindable(model)
-                        .selectedOccurrenceID
+                    selectedOccurrenceID: occurrenceSelection
                 )
             case .week:
                 CalendarWeekView(
@@ -310,8 +312,7 @@ public struct CalendarRootView: View {
                     allDayFor: { model.allDayEvents(onDay: $0) },
                     lanesFor: { model.timedLanes(onDay: $0) },
                     collectionFor: { model.collection(for: $0) },
-                    selectedOccurrenceID: Bindable(model)
-                        .selectedOccurrenceID,
+                    selectedOccurrenceID: occurrenceSelection,
                     onSelectDay: { day in
                         model.selectDay(day)
                         model.viewMode = .day
@@ -322,8 +323,7 @@ public struct CalendarRootView: View {
                     weeks: model.selectedMonthWeeks,
                     eventsFor: { model.events(onDay: $0) },
                     collectionFor: { model.collection(for: $0) },
-                    selectedOccurrenceID: Bindable(model)
-                        .selectedOccurrenceID,
+                    selectedOccurrenceID: occurrenceSelection,
                     onSelectDay: { day in
                         model.selectDay(day)
                         model.viewMode = .day
@@ -339,29 +339,40 @@ public struct CalendarRootView: View {
     private var detailColumn: some View {
         if let occurrence = model.selectedOccurrence {
             let event = occurrence.event
-            CalendarEventDetailView(
-                event: event,
-                occurrence: occurrence,
-                collection: model.collection(for: event),
-                source: model.source(for: event),
-                onEdit: editAction(for: occurrence),
-                onDelete: deleteAction(for: occurrence),
-                onSaveAttachment: saveAction(for: event),
-                eligibleSaveAttachments: Set(
-                    resolvedDriveSaveTargets
-                        .filter { $0.eventID == event.id }
-                        .map(\.attachment)
-                ),
-                isRecurring: editing?.needsScopeChoice(for: event)
-                    ?? false,
-                laterOccurrenceReadOnly: false,
-                seriesCoverageLimited: model.incompleteSeriesReason(
-                    for: event
-                ) != nil,
-                isPendingSync: editing?.isPendingSync(event.id) ?? false,
-                recurringDeleteScopes: editing?.availableScopes(for: event)
-                    ?? CalendarRecurringEditScope.allCases
-            )
+            let source = model.source(for: event)
+            let collection = model.collection(for: event)
+            PIMDetailEditor(
+                source: source,
+                collection: collection,
+                canAuthor: editing?.canAuthor == true,
+                canEdit: editing?.canEdit(event) == true,
+                openEditor: { await presentEditor(for: occurrence) }
+            ) { onEdit in
+                CalendarEventDetailView(
+                    event: event,
+                    occurrence: occurrence,
+                    collection: collection,
+                    source: source,
+                    onEdit: onEdit,
+                    onDelete: deleteAction(for: occurrence),
+                    onSaveAttachment: saveAction(for: event),
+                    eligibleSaveAttachments: Set(
+                        resolvedDriveSaveTargets
+                            .filter { $0.eventID == event.id }
+                            .map(\.attachment)
+                    ),
+                    isRecurring: editing?.needsScopeChoice(for: event)
+                        ?? false,
+                    laterOccurrenceReadOnly: false,
+                    seriesCoverageLimited: model.incompleteSeriesReason(
+                        for: event
+                    ) != nil,
+                    isPendingSync: editing?.isPendingSync(event.id) ?? false,
+                    recurringDeleteScopes: editing?.availableScopes(for: event)
+                        ?? CalendarRecurringEditScope.allCases
+                )
+            }
+            .id(occurrence.id)
         } else if hasSelectableEvents {
             ContentUnavailableView(
                 String(localized: "No event selected", bundle: .module),
@@ -373,7 +384,7 @@ public struct CalendarRootView: View {
             )
             .foregroundStyle(theme.textSecondary.color)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(theme.bgPrimary.color)
+            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
         } else {
             #if os(iOS)
             // The agenda can be entirely hidden on the inner display.
@@ -383,7 +394,7 @@ public struct CalendarRootView: View {
                 }
             }
             #else
-            theme.bgPrimary.color.ignoresSafeArea()
+            BrevWindowSurfaceBackground(role: .content).ignoresSafeArea()
             #endif
         }
     }
@@ -581,21 +592,10 @@ public struct CalendarRootView: View {
         )
         .foregroundStyle(theme.textSecondary.color)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.bgPrimary.color)
+        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
     }
 
-    /// The Edit action for the detail pane — present only while the
-    /// event's collection is writable.
-    private func editAction(
-        for occurrence: PIMEventOccurrence
-    ) -> (() -> Void)? {
-        guard let editing, editing.canEdit(occurrence.event) else { return nil }
-        return {
-            Task { await presentEditor(for: occurrence) }
-        }
-    }
-
-    /// The Delete action for the detail pane — same writability gate.
+    /// Delete requires an existing grant, even when Edit can request one.
     private func deleteAction(
         for occurrence: PIMEventOccurrence
     ) -> ((CalendarRecurringEditScope?) -> Void)? {
@@ -609,7 +609,9 @@ public struct CalendarRootView: View {
     /// offers a stale (or misses a newly enabled) calendar.
     private func presentEditor(for occurrence: PIMEventOccurrence) async {
         await editing?.load()
-        editorRequest = .edit(occurrence)
+        guard !Task.isCancelled, let current = model.selectedOccurrence,
+              current.id == occurrence.id, editing?.canEdit(current.event) == true else { return }
+        editorRequest = .edit(current)
     }
 
     private func presentNewEvent() async {

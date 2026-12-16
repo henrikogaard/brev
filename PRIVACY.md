@@ -461,17 +461,17 @@ saved them.
 
 When you choose Calendar, Contacts, or Tasks for a Gmail API account during
 setup or in Settings → Accounts & Connections → Calendar & Contacts, Brev
-asks Google for read access to that service. Brev replaces your token only
-if the new grant belongs to the same account and covers mail, previously
+offers **Connect with editing** and **Connect read-only**. Google asks for
+the access you choose for that service. Brev replaces your token only if
+the new grant belongs to the same account and covers mail, previously
 granted services and the new service. Cancelling or declining leaves your
-existing connections unchanged. Editing requires a separate choice.
+existing connections unchanged.
 
-Enabling Editing on a calendar source in Settings → Accounts & Connections → Calendar & Contacts
-lets Brev write events to that source: `PUT`/`DELETE` to the collection
-URL for CalDAV, `events.insert`/`patch`/`delete` for Google Calendar.
-Google sources re-run the authorization first so the `calendar.events`
-scope is granted explicitly; a declined sheet leaves the source
-read-only. Every mutation carries the stored ETag as an `If-Match`
+Allowing editing on a calendar source lets Brev write events to that
+source using `PUT`/`DELETE` to the collection URL for CalDAV or
+`events.insert`/`patch`/`delete` for Google Calendar.
+Google must grant the `calendar.events` scope before editing is enabled.
+Every mutation carries the stored ETag as an `If-Match`
 precondition, so Brev never silently overwrites a newer server-side
 change — a conflict asks you to sync first. Turning Editing off is
 local-only: the provider grant remains but Brev stops issuing writes.
@@ -483,7 +483,7 @@ Enabling Editing on a contacts source works the same way: CardDAV
 sources write vCards with `PUT`/`DELETE` to the contact's
 address URL, Google sources call the People API's
 `people:createContact`/`updateContact`/`deleteContact`
-after re-authorizing with the `contacts` scope. Updates carry the
+with the `contacts` scope. Updates carry the
 stored etag precondition, CardDAV edits merge into the stored vCard so
 fields Brev does not read are preserved, and Google edits are masked to
 the fields Brev owns. A photo you set or remove in the editor travels
@@ -633,10 +633,19 @@ accepting an invite stays local. Defaults to off.
 ### Calendar, contacts, and tasks sources (Google and DAV)
 
 You can keep mail only, or connect individual services during account setup
-or in Settings → Accounts & Connections → Calendar & Contacts. Connecting
-a new source starts a read-only sync and stores a copy on this device.
-Background sync follows your mail fetch schedule. A manual schedule has no
-periodic refresh. Existing sources keep their sync and editing settings.
+or in Settings → Accounts & Connections → Calendar & Contacts. Each new
+connection offers editing by default. You can choose read-only access
+before connecting, or turn off **Allow editing** on the DAV form.
+Connecting reads your data and stores a copy on this device. It does not
+change any items on the server. Background sync follows your mail fetch
+schedule. A manual schedule has no periodic refresh.
+
+Existing sources keep their sync and editing settings. If editing is off,
+choose **Edit** on an eligible event, contact or task to allow editing for
+that source. Brev asks you to confirm and, for Google, requests permission
+for that service. Cancelling leaves editing off. Server restrictions still
+apply. You can turn off **Allow editing** in Settings at any time without
+revoking the provider grant.
 
 For CalDAV or CardDAV, you enter a separate credential for each source.
 Brev does not copy your mail password. Sources added during onboarding are
@@ -709,12 +718,11 @@ data directory so they stay readable offline; the cache stores each
 task's fields plus the provider's original payload so provider-specific
 data survives refreshes. Sync cursors live separately and are always
 deleted when the source is removed. A failed task list keeps its last
-snapshot — one unhealthy collection never empties the others. Task
-writes are a separate opt-in: enabling **Editing** on a tasks source
-lets Brev create, edit, complete, move, and delete provider tasks —
-for CalDAV via PUT/DELETE on the collection URLs, for Google via
-tasks.insert/patch/delete/move after re-authorizing the `tasks`
-scope. Every mutation carries a version precondition so a stale edit
+snapshot — one unhealthy collection never empties the others. Allowing
+editing on a tasks source lets Brev create, edit, complete, move and
+delete provider tasks using CalDAV PUT/DELETE on the collection URLs or
+Google tasks.insert/patch/delete/move with the `tasks` scope.
+Every mutation carries a version precondition so a stale edit
 never silently overwrites a newer server change; a task that changed
 remotely surfaces as a conflict instead.
 
@@ -1065,10 +1073,14 @@ provider's own synchronization settings apply.
   synthetic demo mailbox never requests or reads Contacts, including when
   access was granted during an earlier real-mailbox run.
 - **Recent recipients.** Brev keeps a separate, local-only list of addresses
-  learned from already-cached correspondence and successful sends. It is never
-  added to Apple Contacts, never uploaded, and can be removed individually or
-  cleared from Settings → Compose. Successful immediate sends, including quick
-  replies and notification replies, mark the recipient
+  learned from already-cached correspondence and successful sends. Opening
+  Compose or changing the sending mailbox can read up to 250 cached headers
+  each from Inbox and Sent for that mailbox. This uses no message bodies and
+  makes no mail requests. Suggestions from history stay within the sending
+  account. You can remove an address across accounts or clear history in
+  Settings → Compose. New correspondence can add an address again. Brev
+  never uploads this list or adds it to Apple Contacts. Successful immediate
+  sends, including quick replies and notification replies, mark the recipient
   as written to. For sender warnings, Brev compares addresses with these
   records and the recipients of your own messages in locally cached Sent
   folders. It compares domains on device; there is no reputation lookup.

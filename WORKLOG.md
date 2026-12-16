@@ -1,5 +1,95 @@
 # Worklog
 
+## 2026-12-16 — Agent — PR #470
+
+- On 8bff61e0, the repository self-test failed to mount its temporary Nightly disk image after six attempts. The test now retries once on a fresh copy only for that temporary resource error, using the original checksum and the unmodified release verifier.
+- On macmini-devbox (macOS 27.0), both real test images passed normally and with six forced Nightly attach failures followed by a real mount. Local fault injection reproduced the original failure and confirmed persistent contention, unrelated attach errors, a bad copy and malformed contents still fail. Bash syntax and ShellCheck passed. The synthetic installers skip signing and notarization. No change to shipped artifacts or release policy.
+
+- Investigated two 45-minute BrevMail timeouts on 62b09633. Reproduced a deadlock between a background recipient history write, a synchronous main-queue defaults observer and Clear History. Neither CI run had a stack sample to confirm the cause.
+- Serialize writes on the main actor. Merge cached addresses off the main actor and recheck history before saving so a concurrent clear or send wins. Bound the compose test wait for the first autosave.
+- The same macOS Command Line Tools reproducer returned with empty history after the fix. Passed 13 isolated store tests and two temporary autosave gate checks, strict concurrency typechecking of the store, changed Swift parsing, lint, formatting and privacy audit. Mac mini SSH signing was unavailable, so full BrevMail and Settings verification remains with CI.
+
+## 2026-12-16 — Agent — fix/compose-recipients
+
+- Restored To, Cc and Bcc lookup from saved contacts and recent senders and recipients. Rank before limiting, read only cached headers for the selected mailbox and respect cleared history. Keep suggestions below the field and use the current text after rapid edits.
+- Discard waits for an active autosave, skips remote deletion for fresh messages and keeps failed deletes retryable. Once staging starts, the original sending mailbox owns that draft.
+- On the Mac mini, reproduced the tap-through and rapid input failures with demo mail. Checked contact and history selection, scrolling and reopening Compose after Discard on iPhone 17 Pro and folded Duo. Passed 179 iOS and 177 macOS focused mail tests, two additional Mac snapshots and 76 provider and Settings tests. SwiftUI logged view-update warnings in the iOS layout harness. Strict lint, formatting, privacy audit and snapshot baseline checks passed.
+- No live address books, server writes or physical devices used. Verify account-specific behavior with a test mailbox before release.
+
+## 2026-12-15 — Agent — fix/docs-match-code
+
+- Goal: fix doc claims that a read-only product assessment found to disagree with the code on `origin/main` (300622f6).
+- Changed: `AGENTS.md` lists Microsoft Graph and JMAP as shipped backends (EWS stays future), names SQLite as the storage layer instead of RealmSwift (no `import RealmSwift` exists), and words Rule 4 as "Views don't see persistence types" to match `docs/design/architecture.md` invariant 3. `docs/design/privacy-and-security.md` and `architecture.md` no longer claim inbound S/MIME verification and decryption; `BrevCryptoProcessor` only detects encrypted and signed parts. This covers the "S/MIME claim is fixed" checklist line of #401.
+- Verification: `git grep 'import RealmSwift'` returns nothing; `BrevCryptoProcessor.process` returns `.encrypted` or `.signed(.unverified("Signature present"))` for real mail; `apps/macOS/Project.swift` and `apps/iOS/Project.swift` link `BrevMicrosoftGraph` and `BrevJMAP`.
+- Skipped: README claims (AI scope, single-occurrence edits, PIM offline queue) are already rewritten in open PR #461, so they are left to it.
+
+## 2026-12-15 — Agent — feature/auto-reply-subject
+
+- Goal: Auto-Reply gets a subject, and the pane shows only the options the provider can store.
+- Changed: `AutoReplyFeatures` (`.subject`, `.schedule`, `.weekdayRecurrence`, `.excludedRecipients`) and `AutoReplyManaging.autoReplyFeatures` (default: all but subject), mirroring `ServerRuleFeatures`. `VacationResponderSettings` and `VacationResponderDraft` gain `subject: String?` (last init parameter). Gmail maps it to `responseSubject` (nil draft keeps the server subject, empty clears it) and reports `[.subject, .schedule]`; `MockBackend` reports all four. The pane shows the subject field and each row only for supported features, builds the draft through `VacationResponderDraftState.makeDraft(features:)`, and shows "Vacation responder disabled." when the saved state is off.
+- Verification: `swift test` BrevBackend (MockBackend, VacationResponder), BrevGmail (GmailSettingsTests, 33), BrevSettings (VacationResponderDraftStateTests, ServerRuleEditorDraftTests). swiftformat and swiftlint on changed files.
+- Skipped: rendered pane check and snapshots (no Auto-Reply snapshot exists; no app build on this machine), live Gmail check.
+- Next: check the pane on a test Mac with Gmail and Mock accounts.
+
+## 2026-12-15 — Agent — feature/create-folders-and-labels
+
+- Goal: let a server account create a top-level folder (IMAP) or label (Gmail) from the sidebar, and create-and-apply a label from a message's Labels menu.
+- Changed:
+  - `FolderSidebarPresentation.accountCreateFolderAction` picks "New Folder…" / "New Label…" from capabilities (`.folderCreate`, `.labels`); the local account gets none. `FolderSidebar` shows it in the iOS and macOS account header menus and the single-account mailbox menu via the new `onNewFolder` callback. `BrevMailRootView` gains the `.createFolder` name prompt (create with `parentID: nil`, then select the new folder like a subfolder).
+  - Label accounts say "New Nested Label…" / "Parent label:" for the per-folder item and prompt.
+  - `MessageListView` Labels menu gains "New Label…" when the backend offers `ProviderLabelCatalogManaging`; `MessageLabelCreation` creates the label and the existing `setLabel` applies it by name. The menu now also shows when there are no labels yet.
+  - String Catalog entries with `nb` translations.
+- Verification: new `FolderCreationPresentationTests.swift` failed to compile before the change and passes after; focused `swift test --package-path packages/BrevMail --filter` over the new, sidebar-presentation, label-presentation and snapshot suites: 84 tests passed.
+- Skipped: rendered UI (context menus and alerts are not snapshot-testable; to be checked on a test Mac), live Gmail and IMAP creation, tuist builds (not run on this machine).
+- Live run on macmini-devbox (combined QA build with #462 and #464, disposable Gmail account):
+  - "Ny etikett …" on the account row, "Ny underetikett …" on a label and "Ny etikett …" at the end of the Labels menu all appear. The labels are created on the server.
+  - Two bugs found:
+    - The sidebar showed none of create, nested create, rename or delete for 2–3 minutes or until a relaunch. `performFolderMutation` reloaded folders only when the selected folder matched the request's folder. Rename and delete pass the right-clicked folder, and create selects the new folder. New `MailRootCommandMutationResponsePolicy.canApplyFolderMutationResponse` checks only that the request is still active.
+    - The Labels menu listed Gmail API folder IDs (`Label_7`) and never checked applied labels, because `candidateLabels` used folder IDs while `MessageHeader.labels` holds names. Candidates are now built from folder names along the parent chain, and IMAP path IDs are kept.
+  - Both fixes were red-tested first (missing policy member; `Label_N` candidates) and pass. The focused BrevMail suites passed (27 tests), and swiftformat and swiftlint are clean.
+  - Re-run on the fixed build (b6d16973): the sidebar showed create, nested create, rename and delete within 1–2 s without switching folders. The Labels menu listed names, nested labels as `Parent/Child`, and toggling a label on and off updated the row and the reader.
+
+## 2026-12-15 — Agent — fix/gmail-live-qa
+
+- Goal: fix the Gmail failures found in the first live test of #455 and #456 on macmini-devbox, using a disposable Gmail account.
+- Found live: sending, draft autosave and server rules failed. Block Sender did nothing. Sign-in, labels and Auto-Reply with Grant access worked.
+- Changed:
+  - `GmailAPITransport` now implements `createDraft`, `updateDraft`, `listDrafts`, `deleteDraft`, `sendDraft`, `sendMessage` and `listSendAs`, delegating to `GmailAPIClient`. The connector hands the backend this transport, and the backend sends and saves drafts through it. Until now every one of those calls fell through to the protocol default, which throws `invalidRequest`.
+  - `users.settings.filters.list` answers `204 No Content` with an empty body when an account has no filters. A read-only probe against the test account confirmed this. A new `send(_:decoding:ifEmpty:)` treats that reply as an empty list; before, it failed as `malformedResponse`. Server rules, saving a rule and Block Sender all list filters first.
+  - Deleting a Gmail label now deletes its nested labels first, deepest first, and stops at the first failure. Gmail's web client does the same, and Brev's confirmation already said "and all subfolders". Live, the child had survived as a stray label.
+  - Removed every default implementation in `GmailAPITransporting` and `GmailAPIClientProtocol` that only threw `invalidRequest`. A production type that misses a Gmail call now fails to build. The defaults moved to `GmailTestDoubleDefaults.swift` in the test target. `GmailAPIClient` used as a transport lacked `getThread` and now delegates to its transport.
+  - New opt-in `scripts/gmail-live-smoke.sh` (with `--sign-in --token-file` to get a refresh token) and `scripts/test-gmail-live-smoke.sh`, wired into `scripts/test.sh`. Documented in `docs/qa/google-integration-setup.md`.
+- Verification:
+  - New tests failed before the fix with the live errors (`invalidRequest`, `malformedResponse`) and pass after it.
+  - `swift test` BrevGmail: 329 passed.
+  - swiftformat and swiftlint pass on the changed files.
+  - Guard check: deleting `listSendAs` from the `GmailAPITransport` extension fails `swift build` with `type 'GmailAPITransport' does not conform to protocol 'GmailAPITransporting'`.
+  - `swift test` BrevGmail: 329 passed after the default move. `scripts/test-gmail-live-smoke.sh` passes; `scripts/gmail-live-smoke.sh --compile-only` builds the runner. shellcheck clean on both scripts.
+  - Not run: the live smoke itself (no credentials in this session).
+- Not changed, noted for the PR:
+  - The sidebar offers no top-level "New Folder" for Gmail, only "New Subfolder…" or the Move To sheet.
+  - Auto-Reply has no subject field.
+- Second live run (macmini-devbox, combined QA branch with #463 and #464, same disposable account):
+  - `scripts/gmail-live-smoke.sh --sign-in` got a refresh token with both Gmail scopes. The first `--require-live --require-settings` run failed two steps: nested label create ("This mail backend doesn't support that action") and Block Sender (HTTP 400).
+  - A probe showed why. Gmail's `labels.create` reply has no `type` (`labels.get` says `user`), and `settings.filters.create` refuses `addLabelIds: ["SPAM"]` with "Invalid label SPAM in AddLabelIds" but accepts `TRASH`. The probe deleted everything it created.
+  - Fixed: `GmailAPIClient` fills in `type: "user"` for create and patch replies. The Block Sender filter now adds `TRASH` and removes `INBOX`, as Gmail's "Delete it" filter does. The confirmation copy now says future messages won't reach the inbox (en and nb). The CHANGELOG entry is corrected.
+  - New tests failed before the fixes and pass after. `swift test` BrevGmail: 330 passed. swiftformat and swiftlint are clean on the changed files.
+  - Re-run: all 19 smoke steps PASS, exit 0.
+  - Blocked: the app-level UI pass (send, Empty Trash/Spam, sidebar label menus, Auto-Reply pane). A fresh Brev Test build hits a macOS keychain prompt for the `eu.brevmail.brev` item on the mini, and only Henrik can answer it.
+- Third live run (app UI, after Henrik approved deleting the test-only keychain items and the test container):
+  - Passed: sign-in, send (From shows the send-as address), server rules add/list/delete with the settings grant, and the Auto-Reply pane.
+  - Report Junk failed with HTTP 400. A probe showed Gmail answers "Cannot both add and remove the same label": the move into Spam added SPAM and also listed it under remove. `moveLabelChanges` now drops the destination from the remove list. The Gmail test double now rejects overlapping lists the same way; the new move-into-Spam test failed before the fix. BrevGmail: 331 passed.
+  - Confirming Block Sender did nothing. Dismissing the alert cleared the pending header before the `Task` in the confirm handler read it. This race existed in the message list, the unified inbox and the reader. All three alerts now use `alert(_:isPresented:presenting:)` and pass the header to the action, as the delete confirmation does. There is no automated test: BrevMail has no ViewInspector, and the race needs a real alert dismissal. Verified live in the fourth run.
+  - Also seen: two SwiftUI assertion crashes with the same stack (18:33 and 18:37 local, `_assertionFailure` in SwiftUI under `NSTableView makeRowViewForRow`, reached from `NSOutlineView removeFromSuperview` → `viewDidEndLiveResize`, no Brev frames) and two earlier exits without a report. No reproduction steps yet.
+- Fourth live run (build b6d16973, this branch merged with #463 and #464): Report Junk, Not Junk and Empty Spam pass with no error. Block Sender from the message list shows the new confirmation text, asks for the settings grant on first use, then creates the filter and moves the message out of the inbox; the rule was deleted again in Server rules. Block Sender from the reader and the unified inbox was not re-run. The app ran 20 minutes without a crash.
+
+## 2026-12-14 — Agent — fix/launch-matrix-relative-path
+
+- Goal: `scripts/main-window-launch-matrix.sh` given a relative app path reported every launch as a quit and left each launched app running, because `ps` lists the executable by its absolute path.
+- Change: the script resolves the bundle path to an absolute physical path before matching. `scripts/test-main-window-launch-matrix.sh` gains a case that runs a small compiled stand-in as the bundle executable (macOS 15 on CI kills a copy of `/bin/sleep`, even re-signed) and expects the "already running" refusal for a relative path.
+- Verification: the new test failed before the fix (exit 0, no refusal) and passes after; `shellcheck` clean. On macmini-devbox the isolated mock build of `main` 022eab3a ran the fixed script with a relative path: `default:ok 800:ok`, no app left running. The unfixed script on the same build reported 4/4 QUIT and left 4 apps open; with an absolute path it passed 16/16.
+- Skipped: nothing.
+
 ## 2026-12-14 — Agent — feat/gmail-settings-api (Gmail stack, layer 2 of 2)
 
 - Goal: Gmail accounts get working Auto-Reply, server rules (Gmail filters) and Block Sender. Stacked on `feat/gmail-labels-sync-smime`.
@@ -11094,3 +11184,80 @@ buttons, and package-aware localization.
 - Updated the repository description, README overview, provider support and availability. Replaced all six public screenshots at their existing paths and added 16 more. The gallery and JSON index pair each screen with dimensions, alt text, theme and website placement. The index points to the original artwork and alert sounds.
 - Captured 11 light and dark pairs from e64d4854 on macmini-devbox with Xcode 27.2. Used the isolated Mac test app on macOS 27 and dedicated iPhone 17 Pro and iPad Pro 11-inch (M5) simulators on 27.2. The temporary fixtures used fictional data. The Mac captured its own window. Kept QA records and test baselines separate.
 - Reviewed the 22 native PNGs, verified all 29 indexed assets and 97 local links, checked the exported archive, ran strict lint, formatting and diff checks. No app code changed. Skipped live providers, physical devices and distribution tests for this documentation change. The website can use the gallery and manifest directly.
+
+## 2026-12-15 — Agent — Graphite and Paper workspaces
+
+- Added six palettes to the existing 39. Graphite and Paper are the new installation defaults. Kept saved themes, custom accent colors, transparency controls and separate appearance slots. Unified pane fills, selection and monograms across Mail and the organizers. Updated Calendar, the Contacts directory, Tasks and the Appearance browser.
+- On macmini-devbox with Xcode 27.2, 31 theme tests, 177 Mac Mail tests and 34 Mac Settings tests passed. The iOS 27.2 simulator runs passed 139 iPhone Mail and 44 Settings tests plus 77 navigation and layout checks on each of iPad and Duo. Inspected the rendered panes, agenda, directory, tasks and Settings. Used sample data. Pinned the inline reply attribution locale and time zone to match its references. Lint, format, privacy, iOS snapshot inventory and diff checks passed.
+- The wider Mac screenshot sweep also found unrelated renderer and locale differences, and the native inspector blocked narrow resizing on unchanged main (300622f6) and the feature build. Kept unrelated baselines intact and separated the resize investigation from this change. No physical device, live account or spoken VoiceOver testing. Review materials against a real desktop wallpaper before release.
+
+## 2026-12-15 — Agent — PR #466 organizer selection
+
+- Fixed compact Calendar navigation after Back. Agenda, Day, Week and Month request detail on every activation, even when the event ID stays the same. Shared this behavior with Contacts and Tasks and kept clearing selection from pushing a detail view.
+- The new regression test failed to build before the binding existed. It passed in 89 iPhone simulator tests and 178 macOS tests with Xcode 27.2. Lint and diff checks passed. Physical device checks were outside this review fix.
+
+## 2026-12-15 — Agent — PR #468 iOS mode switcher and Search
+
+- Move the four modes to the trailing edge in side-by-side Duo and wide landscape iPad windows. Keep the full list height, title and unread count. Share the native Search button across phone lists on iOS 26 and later. iPad keeps its search field.
+- Built BrevIOS Debug on macmini-devbox with Xcode 27.2 using isolated DerivedData after the default package resolver stalled. The isolated package resolution, 4 launch tests and 119 Swift tests passed on iPhone 17 Pro, including the three updated Contacts snapshots. Strict lint, formatting, snapshot inventory and diff checks passed.
+- With iOS 27.2 demo data, checked all four 44 pt buttons at fixed coordinates and returned to the selected message on Duo and 11-inch iPad. Checked iPhone search results and cancellation, a 110° bend, the search cursor after folding and reopening, and portrait iPad. The live organizer screens used setup states. The connected Contacts snapshots used fixtures. No physical device, live services, spoken VoiceOver or separate Release run. CI covers the Release launch guard.
+
+## 2026-12-15 — Agent — Duo reader space
+
+- Give a flat landscape Duo a narrower list and phone reader margins. Put the mode switcher inside the leading navigation destination so the final row can scroll above it and the detail has the full height. Keep a bent screen aligned to its hinge.
+- On macmini-devbox with Xcode 27.2 and iOS 27.2, the app built and 80 tests passed on iPhone 17 Pro, including launch, fold transitions, pane policies and snapshots. Inspected the new flat Contacts reference. Lint, format, snapshot inventory and diff checks passed.
+- Compared the same demo message with 3aaaa541 on the 951 × 669 pt Duo simulator. The body grew from 292 to 445 pt and Quick Reply moved down 68 pt. Checked the last folder and message, unread count, Search, all four modes, a 110° bend and folding with a draft. No live accounts, physical Duo, spoken VoiceOver or separate Release build. CI covers the Release launch guard.
+
+## 2026-12-15 — Agent — PR #468 phone search
+
+- Hide the phone's bottom mode switcher from search presentation through results. On iOS 18 and later, draw phone Mail suggestions on the same themed surface as the reader. Keep the native field, scopes and tokens, and retain native suggestions on iPad and older systems.
+- The phone height test failed before the fix. With Xcode 27.2 on macmini-devbox, BrevIOS Debug built and 5 XCTest and 99 Swift Testing tests passed on the iOS 27.2 iPhone 17 Pro simulator, including the new Graphite and Paper snapshots and three Contacts comparisons. Strict lint, format, snapshot inventory and diff checks passed.
+- Used offline demo mail to check typing, submission and cancellation on iPhone, plus folding, reopening and sender selection with an open message on Duo. The bottom row returned on dismissal. No physical devices, live accounts, spoken VoiceOver, older iOS runtimes or separate Release test locally. CI runs the Release launch guard.
+
+## 2026-12-16 — Agent — PR #468 integration
+
+- Grouped the phone search entry with the other #468 notes to keep the worklog additions from main. Checked the combined tree for conflicts and preserved both sets of entries. No app or test code changed in this step.
+
+## 2026-12-15 — Agent — PR #466 macOS 26 review images
+
+- The macOS 26 reader job on fc524f68 selected its own OS-specific references. Reviewed its eight mismatches from run 49602886960 against the checked-in images and the macOS 27 renders. Updated seven row references for muted initials and neutral selection and the dark reader example for contrasting initials. No thresholds changed.
+- Verified the artifact digest and the copied files. The Mac mini runs macOS 27, so the macOS 26 comparison runs on the hosted runner.
+
+## 2026-12-15 — Agent — Mac reader and inspector sizing
+
+- Reproduced the 1,341 pt window floor on unchanged main (300622f6). Hosted the inspector inside each detail column and let the vertical split share its available width. Preserved the 300 pt reader budget and the 1,100 pt overlay transition. Kept unsent questions in memory per window and mailbox. Grouped the tabs with the toggle and used theme text for its glyph.
+- Verified on macmini-devbox with macOS 27.0 and Xcode 27.2. Passed 132 tests in 15 suites, including real-window resizing, reader-below and Assistant transitions, inspector state, chat routing and four rendered toolbar comparisons. Used the app’s hidden title in the toolbar fixture. Strict lint, formatting and diff checks passed.
+- Mac-only layout using sample mail. No live mailbox, model calls, older OS or physical device checks. Verify custom divider widths and in-progress chat actions when switching the reader layout before release.
+
+## 2026-12-15 — Agent — PR #467 inspector chat continuity
+
+- Kept one chat controller above the Mac reader layouts. Preserve the selected scope and typed confirmation across pane replacement. Clear stale history and confirmations on mailbox or provider changes, including while hidden. Keep one-message attachment consent local to the panel.
+- Verified the combined changes with 178 tests in 16 suites on macmini-devbox (macOS 27.0, Xcode 27.2), including a mounted inspector replacement, route isolation, solid and glass resizing, and toolbar and chat snapshots. Pinned the toolbar comparison to solid and reviewed the two updated dark references against the merged theme. No threshold changes. Strict lint, formatting and diff checks passed.
+- Sample mail and offline provider doubles only. No live model, real mailbox or physical device tests. No changes to storage, network calls, privacy policy, setup or release procedure.
+
+## 2026-12-16 — Agent — fix/live-resize-list-crash
+
+- Goal: find and fix the SwiftUI crash seen twice in the 2026-12-15 live Gmail run (EXC_BREAKPOINT in `-[NSTableView makeRowViewForRow:]` while an `NSOutlineView` was removed at the end of a live resize, with no Brev frames).
+- Cause: an animated AI Sidebar (`.inspector`) show or hide makes `NSSplitViewController` start a live resize on every view the inspector wraps. If SwiftUI removes a `List` in that subtree before the animation ends, AppKit ends the live resize on the departing table, asks it for row views, and SwiftUI traps. Before #467 the inspector wrapped the whole mail split view. On main it wraps only the detail column, but with the reading pane at the bottom that column still holds the message list. Choosing a folder clears the selection, which hides the sidebar, and swaps the list for its loading or empty state at the same time.
+- Fix: `MailContextInspectorModifier` gives the inspector its own copy of the presented state and updates it one step later in a transaction with animations disabled. No live resize starts. The sidebar now appears and disappears instantly instead of sliding.
+- Review: a close that starts in AppKit, such as dragging the divider, could meet the stale copy for one update and reopen. The binding's setter now writes to the owner and then copies back what the owner kept, because `setMailInspector` can refuse a change.
+- Verified on macmini-devbox (macOS 27.0) with isolated mock builds of main plus a temporary, uncommitted logging hook on `NSTableView` live-resize calls. Setup: reading pane at the bottom, AI Sidebar on. Steps: select an Inbox message, then choose an empty folder.
+  - Unfixed main crashed on the first try in 2 of 2 launches, with the same stack as the live run. The log showed the list removed while in live resize.
+  - Fixed build, rebuilt after the review change: 10 of 10 tries survived, with no live resize on any table. In the same build the hook did log a live resize when a window resize started, so it was active.
+  - The sidebar still shows with a selected message (sender tab rendered) and hides without one.
+  - The side layout on unfixed main did not reproduce: the inspector there wraps only the reader, which has no `List`.
+  - A build of the 2026-12-15 QA branch showed the message list going into live resize on every sidebar animation.
+- No automated regression test: inside `swift test` the process cannot activate (activation policy prohibited), so AppKit never animates the inspector and a test passes with or without the fix. A red test would have to activate the test process and take focus from whoever uses the machine.
+- Not checked: Subscriptions and All Attachments, which also put the list pane inside the inspector; live Gmail; older macOS; closing the sidebar by dragging its divider (a background CuaDriver drag starts a window resize instead, and a foreground drag would take over the shared screen).
+- CI flake fixed on the same branch: `test (BrevAI)` failed once in `ACPBridgeHost drops obsolete generation frames and isolates connection FD lifetime across reconnect` (`afterDisconnect: true`). The host shuts the old socket down and clears the hello at once, but closes the socket only when its read loop exits on a dispatch queue. The old peer gets `EPIPE` only after that close, and the test expected it at the moment the hello was cleared. The test now retries the stale write for up to 3 s. The write cannot block, because the host either still drains the socket or has already shut it down.
+  - Red: with a temporary 50 ms sleep before the read loop closes the socket, the old test failed at lines 802 and 815 every time.
+  - Green: the new test passed 20 of 20 runs with that delay, and 300 of 300 without it. The full BrevAI suite passed (139 tests).
+  - With the host's close temporarily turned off, the new test still fails. Both temporary source changes were reverted.
+
+## 2026-12-16 — Agent — Duo navigation and connected editing
+
+- Replaced the flat portrait split with a leading list drawer over a full-height detail in all four workspaces. Preserved the bent split, moved landscape mode controls below the reader actions, and kept Search from reclaiming Quick Reply on fold.
+- Offered editing during Google and DAV setup and from eligible items with confirmation. Preserved read-only choices and server limits, blocked disconnected writes and scoped Google contact groups to each account.
+- Verified on the Mac mini with Xcode 27.2. Passed 112 Calendar tests, 169 macOS Mail tests, 34 iOS Settings tests and 63 iOS Mail tests including the new failing-then-passing fold regression. Reviewed 14 updated or new snapshot images. Formatting, strict lint, privacy audit, iOS baseline checks and whitespace passed.
+- Built BrevIOS and ran Norwegian mock mail on the iOS 27.2 Duo simulator. Verified rotation, drawer and folder navigation, keyboard dismissal, retained search, folding and reopening with a typed reply, and the tabletop split. The simulator reported a data migration failure on boot but launched and ran the app. Retried interrupted builds on temporary storage after external drive stalls and low free space.
+- No live authorization or provider writes, physical device, Live Activity or full Mac app run. Used fixtures and simulator data to avoid touching live accounts. Check the native action strip with a Live Activity on hardware during review.

@@ -59,6 +59,9 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
 
     // MARK: AutoReplyManaging
 
+    /// Gmail stores a subject and dates, but no weekday repeats or skipped recipients.
+    var autoReplyFeatures: AutoReplyFeatures { [.subject, .schedule] }
+
     func vacationResponderSettings(for sourceID: MailSourceID) async throws -> [VacationResponderSettings] {
         try await mapped { try await [Self.vacationSettings(from: client.getVacationSettings())] }
     }
@@ -74,6 +77,7 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
         return try await mapped {
             var settings = try await client.getVacationSettings()
             settings.enableAutoReply = draft.isEnabled
+            if let subject = draft.subject { settings.responseSubject = subject }
             settings.responseBodyPlainText = draft.message
             // Gmail sends the HTML body when present, so clear it or the old text wins.
             settings.responseBodyHtml = nil
@@ -145,13 +149,15 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
 
     // MARK: Block sender
 
-    /// Creates Gmail's own "Block" filter: matching mail skips the inbox and goes to Spam.
+    /// Creates a block filter: new mail from the sender skips the inbox and goes to Trash.
     func blockSender(email: String) async throws {
         let address = try Self.blockableAddress(email)
         try await requireSettingsScope()
         let filter = GmailFilter(
             criteria: GmailFilterCriteria(from: address),
-            action: GmailFilterAction(addLabelIds: ["SPAM"], removeLabelIds: ["INBOX"])
+            // Gmail rejects SPAM in a filter action ("Invalid label SPAM in AddLabelIds"),
+            // so new mail goes to Trash, as Gmail's own "Delete it" filter does.
+            action: GmailFilterAction(addLabelIds: ["TRASH"], removeLabelIds: ["INBOX"])
         )
         try await mapped {
             if try await client.listFilters().contains(where: { $0.hasSameContent(as: filter) }) { return }
@@ -202,7 +208,8 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
                 recurrence: .none
             ),
             excludedRecipients: [],
-            replyFrom: nil
+            replyFrom: nil,
+            subject: settings.responseSubject.flatMap { $0.isEmpty ? nil : $0 }
         )
     }
 

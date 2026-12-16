@@ -14,6 +14,7 @@ import BrevCalendar
 @testable import BrevMail
 import BrevSettings
 import Foundation
+import SwiftUI
 import Testing
 
 /// Presentation contracts for the iOS PIM covers (audit findings P1-P4):
@@ -24,12 +25,49 @@ import Testing
 /// compiling it, so plural and `nb` forms are checked in the catalog source.
 @Suite("PIM native chrome presentation")
 struct PIMNativeChromePresentationTests {
+    #if os(iOS)
+    @Test("Duo shares the system edge, a wide iPad reserves space and other windows use the bottom row")
+    func workspacePlacement() {
+        func placement(_ width: CGFloat, _ height: CGFloat, pad: Bool = false,
+                       division: MailPaneDivisionOrientation? = nil) -> WorkspaceDockPlacement {
+            WorkspaceDockPlacement.resolve(size: CGSize(width: width, height: height), isPad: pad, division: division)
+        }
+        #expect(placement(867, 629, division: .vertical) == .systemEdge)
+        #expect(placement(669, 906, division: .horizontal) == .bottom)
+        #expect(placement(1194, 834, pad: true) == .side)
+        #expect(placement(834, 1194, pad: true) == .bottom)
+        #expect(placement(660, 550, pad: true) == .bottom)
+        #expect(placement(867, 350) == .bottom)
+        #expect(placement(867, 600, division: .vertical) == .bottom)
+        #expect(placement(867, 350, division: .vertical) == .bottom)
+        #expect(placement(1100, 250, pad: true) == .bottom)
+    }
+    #endif
+
     @Test("The main switcher includes Mail and every organizer in the same order")
     func workspaceDestinations() {
         #expect(BrevSection.allCases == [.mail, .calendar, .contacts, .tasks])
         #expect(BrevSection(link: .event(id: "event")) == .calendar)
         #expect(BrevSection(link: .contact(id: "person")) == .contacts)
         #expect(BrevSection(link: .task(id: "task")) == .tasks)
+    }
+
+    @Test("Reopening a selected organizer row after Back shows its detail again")
+    @MainActor
+    func reopenSelection() {
+        var id: String? = "event"
+        var column = NavigationSplitViewColumn.sidebar
+        let selection = Binding(get: { id }, set: { id = $0 })
+            .showingPIMDetail(in: Binding(get: { column }, set: { column = $0 }))
+        selection.wrappedValue = "event"
+        #expect(column == .detail)
+        column = .sidebar
+        selection.wrappedValue = nil
+        #expect(id == nil)
+        #expect(column == .sidebar)
+        selection.wrappedValue = "other"
+        #expect(id == "other")
+        #expect(column == .detail)
     }
 
     @Test("An incoming section change waits until the open editor closes")
@@ -284,27 +322,34 @@ struct PIMNativeChromePresentationTests {
         #expect(TaskRowPresentation.overdueText() == "Overdue")
     }
 
-    @Test("the row label joins title, notes, due date and overdue")
+    @Test("the row label speaks list, due date, overdue and read-only, keeping notes in detail")
     func rowLabel() {
         let now = Self.day
         let yesterday = now.addingTimeInterval(-86400)
         let label = TaskRowPresentation.rowLabel(
             for: Self.task(due: yesterday, notes: "2 litres"),
             now: now,
-            calendar: Self.calendar
+            calendar: Self.calendar,
+            listTitle: "Groceries",
+            readOnly: true
         )
-        #expect(label.hasPrefix("Buy milk, 2 litres, Due "))
-        #expect(label.hasSuffix(", Overdue"))
+        #expect(label.hasPrefix("Buy milk, Groceries, Due "))
+        #expect(!label.contains("2 litres"))
+        #expect(label.hasSuffix(", Overdue, Read-only"))
     }
 
-    @Test("a bare task row label is the title, and an untitled one the placeholder")
+    @Test("undated tasks speak their due status, including those with placeholder titles")
     func rowLabelBare() {
         let now = Self.day
-        #expect(TaskRowPresentation.rowLabel(for: Self.task(), now: now, calendar: Self.calendar) == "Buy milk")
+        #expect(TaskRowPresentation.rowLabel(for: Self.task(), now: now, calendar: Self.calendar) == "Buy milk, No date")
         #expect(
             TaskRowPresentation.rowLabel(for: Self.task(title: nil), now: now, calendar: Self.calendar)
-                == "Untitled task"
+                == "Untitled task, No date"
         )
+        #expect(TaskRowPresentation.dateColumn(for: Self.task(), now: now, calendar: Self.calendar) == "No date")
+        #expect(TaskRowPresentation.dateColumn(for: Self.task(due: now), now: now, calendar: Self.calendar) == "Today")
+        #expect(TaskRowPresentation
+            .dateColumn(for: Self.task(status: .completed), now: now, calendar: Self.calendar) == "Completed")
     }
 
     @Test("floating date-only tasks avoid false overdue in Oslo and previous-day display west of UTC")

@@ -55,6 +55,41 @@ struct GmailAPITransportTests {
         #expect(String(describing: transport).contains(secret) == false)
     }
 
+    /// The connector hands the backend this transport, and the backend saves drafts,
+    /// sends mail and reads send-as aliases through it. Each call must reach Gmail
+    /// rather than fall through to the protocol's throwing default.
+    @Test("sends draft, send and send-as calls to Gmail")
+    func sendsDraftAndSendCalls() async throws {
+        let executor = RecordingHTTPExecutor(response: .json(
+            #"{"id":"r1","labelIds":[],"message":{"id":"m1","labelIds":[]},"drafts":[],"sendAs":[]}"#
+        ))
+        let transport: any GmailAPITransporting = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: executor
+        )
+        let raw = "Subject: Brev\r\n\r\nBody"
+        let calls: [(String, String, @Sendable () async throws -> Void)] = [
+            ("POST", "/gmail/v1/users/me/drafts", { _ = try await transport.createDraft(rawMIME: raw, threadID: nil) }),
+            (
+                "PUT",
+                "/gmail/v1/users/me/drafts/r1",
+                { _ = try await transport.updateDraft(id: "r1", rawMIME: raw, threadID: nil) }
+            ),
+            ("GET", "/gmail/v1/users/me/drafts", { _ = try await transport.listDrafts(maxResults: 10, pageToken: nil) }),
+            ("POST", "/gmail/v1/users/me/drafts/send", { _ = try await transport.sendDraft(id: "r1") }),
+            ("DELETE", "/gmail/v1/users/me/drafts/r1", { try await transport.deleteDraft(id: "r1") }),
+            ("POST", "/gmail/v1/users/me/messages/send", { _ = try await transport.sendMessage(rawMIME: raw, threadID: nil) }),
+            ("GET", "/gmail/v1/users/me/settings/sendAs", { _ = try await transport.listSendAs() })
+        ]
+
+        for (method, path, call) in calls {
+            try await call()
+            let request = try #require(await executor.lastRequest())
+            #expect(request.httpMethod == method, "\(path)")
+            #expect(request.url?.path == path)
+        }
+    }
+
     @Test("classifies 401 as reauthentication and redacts the provider body")
     func classifiesUnauthorized() async {
         let body = "{\"error\":{\"code\":401,\"message\":\"Bearer token-that-must-not-leak expired\"}}"

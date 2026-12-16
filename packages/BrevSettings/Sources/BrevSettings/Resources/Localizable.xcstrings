@@ -1,6 +1,142 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Brev saves a copy on this device and syncs now and in the background.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev saves a copy on this device and syncs now and in the background."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev lagrer en kopi på denne enheten og synkroniserer nå og i bakgrunnen."
+          }
+        }
+      }
+    },
+    "Editing lets you create, change and delete items where the server allows it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Editing lets you create, change and delete items where the server allows it."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Med redigering kan du opprette, endre og slette elementer der tjeneren tillater det."
+          }
+        }
+      }
+    },
+    "Choose editing or read-only access for each service before signing in with Google.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose editing or read-only access for each service before signing in with Google."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg redigering eller bare lesetilgang for hver tjeneste før du logger på med Google."
+          }
+        }
+      }
+    },
+    "Connect with editing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect with editing"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til med redigering"
+          }
+        }
+      }
+    },
+    "Connect read-only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect read-only"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til med bare lesetilgang"
+          }
+        }
+      }
+    },
+    "Connect Google Calendar?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect Google Calendar?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til Google Kalender?"
+          }
+        }
+      }
+    },
+    "Connect Google Contacts?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect Google Contacts?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til Google Kontakter?"
+          }
+        }
+      }
+    },
+    "Connect Google Tasks?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect Google Tasks?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til Google Tasks?"
+          }
+        }
+      }
+    },
     " %lld/%lld folders complete, %lld messages indexed": {
       "extractionState": "manual",
       "localizations": {
@@ -740,6 +876,23 @@
         }
       }
     },
+    "Adapts to both light and dark themes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adapts to both light and dark themes."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilpasser seg både lyse og mørke temaer."
+          }
+        }
+      }
+    },
     "Add": {
       "extractionState": "manual",
       "localizations": {
@@ -1120,6 +1273,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "All e-post i innboksen"
+          }
+        }
+      }
+    },
+    "All Themes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Themes"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle temaer"
           }
         }
       }
@@ -1615,6 +1785,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gjelder sidepaneler, lister, lesing, skriving og innstillinger."
+          }
+        }
+      }
+    },
+    "Apply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruk"
           }
         }
       }
@@ -2437,17 +2624,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Brev viser innkommende invitasjoner i e-post og lar støttede kontoer svare fra meldingen."
-          }
-        }
-      }
-    },
-    "Brev saves a read-only copy on this device and syncs now and in the background.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev lagrer en skrivebeskyttet kopi på denne enheten og synkroniserer nå og i bakgrunnen."
           }
         }
       }
@@ -3305,6 +3481,23 @@
         }
       }
     },
+    "Clay": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clay"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leire"
+          }
+        }
+      }
+    },
     "Clear cached avatars": {
       "extractionState": "manual",
       "localizations": {
@@ -3449,6 +3642,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Samle relaterte meldinger i samtaletråder."
+          }
+        }
+      }
+    },
+    "Color": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Color"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Farger"
           }
         }
       }
@@ -3725,17 +3935,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Koble til og synkroniser"
-          }
-        }
-      }
-    },
-    "Connecting saves a copy on this device and syncs now and in the background. You can pause sync or allow editing separately in Settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev lagrer en kopi på denne enheten og synkroniserer nå og i bakgrunnen. Du kan sette synkroniseringen på pause eller tillate redigering i Innstillinger."
           }
         }
       }
@@ -5417,17 +5616,6 @@
         }
       }
     },
-    "Choose Calendar, Contacts or Tasks under Sources. Google asks for read access to each service you choose.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Velg Kalender, Kontakter eller Oppgaver under Kilder. Google ber om lesetilgang til hver tjeneste du velger."
-          }
-        }
-      }
-    },
     "Enable Contacts": {
       "extractionState": "manual",
       "localizations": {
@@ -6469,17 +6657,6 @@
         }
       }
     },
-    "Google asks for read access to each service you choose.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google ber om lesetilgang til hver tjeneste du velger."
-          }
-        }
-      }
-    },
     "Gravatar avatars": {
       "extractionState": "manual",
       "localizations": {
@@ -6620,6 +6797,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Skjul avansert lagring"
+          }
+        }
+      }
+    },
+    "High Contrast": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "High Contrast"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Høy kontrast"
           }
         }
       }
@@ -7252,6 +7446,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Svar på invitasjoner"
+          }
+        }
+      }
+    },
+    "Iris": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Iris"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Iris"
           }
         }
       }
@@ -8872,6 +9083,23 @@
         }
       }
     },
+    "Neutrals": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neutrals"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nøytrale"
+          }
+        }
+      }
+    },
     "New Smart View": {
       "extractionState": "manual",
       "localizations": {
@@ -9187,6 +9415,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ingen mapper samsvarer"
+          }
+        }
+      }
+    },
+    "No matching themes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching themes"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen temaer samsvarer med søket"
           }
         }
       }
@@ -10841,6 +11086,23 @@
         }
       }
     },
+    "Theme filter: All": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle"
+          }
+        }
+      }
+    },
     "Time format": {
       "extractionState": "manual",
       "localizations": {
@@ -11890,6 +12152,23 @@
         }
       }
     },
+    "Reset dark theme": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset dark theme"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilbakestill mørkt tema"
+          }
+        }
+      }
+    },
     "Reset index state": {
       "extractionState": "manual",
       "localizations": {
@@ -11903,6 +12182,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tilbakestill indekstilstand"
+          }
+        }
+      }
+    },
+    "Reset light theme": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset light theme"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilbakestill lyst tema"
           }
         }
       }
@@ -12425,6 +12721,40 @@
         }
       }
     },
+    "Sage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sage"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Salvie"
+          }
+        }
+      }
+    },
+    "Sand": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sand"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sand"
+          }
+        }
+      }
+    },
     "Sat": {
       "extractionState": "manual",
       "localizations": {
@@ -12736,6 +13066,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Søk i teksten inne i vedlegg på denne enheten."
+          }
+        }
+      }
+    },
+    "Search themes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search themes"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søk i temaer"
           }
         }
       }
@@ -14260,6 +14607,23 @@
         }
       }
     },
+    "Stone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stone"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stein"
+          }
+        }
+      }
+    },
     "Stop allowing images from %@": {
       "extractionState": "manual",
       "localizations": {
@@ -14411,6 +14775,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Emnelinje (valgfritt)"
+          }
+        }
+      }
+    },
+    "Subject of the automatic reply": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Emne for det automatiske svaret"
           }
         }
       }
@@ -15904,6 +16279,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Venter"
+          }
+        }
+      }
+    },
+    "Warm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warm"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Varme"
           }
         }
       }

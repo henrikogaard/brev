@@ -18,7 +18,7 @@ import SwiftUI
 
 /// The Contacts browsing surface (ADR-0072, issue #8).
 ///
-/// A two-column split: the alphabetically-sectioned contact list
+/// A two-column split: the alphabetical contact list
 /// (searchable, group-filterable) on the leading side and the read-only
 /// contact detail on the trailing side. On iOS the split collapses into
 /// push navigation. All content comes from the local sync cache — the
@@ -184,6 +184,7 @@ public struct ContactsRootView: View {
 
     @ViewBuilder
     private var content: some View {
+        let sections = model.sections
         if model.isLoading, model.contacts.isEmpty {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -196,7 +197,7 @@ public struct ContactsRootView: View {
                 symbol: "person.crop.circle.badge.plus",
                 onOpenSettings: onOpenSettings
             )
-        } else if model.sections.isEmpty {
+        } else if sections.isEmpty {
             emptyState(
                 symbol: "person.crop.circle",
                 title: String(
@@ -216,8 +217,8 @@ public struct ContactsRootView: View {
             )
         } else {
             ContactsListView(
-                sections: model.sections,
-                selectedContactID: Bindable(model).selectedContactID
+                sections: sections,
+                selectedContactID: Bindable(model).selectedContactID.showingPIMDetail(in: $preferredCompactColumn)
             )
         }
     }
@@ -227,22 +228,33 @@ public struct ContactsRootView: View {
     @ViewBuilder
     private var detailColumn: some View {
         if let contact = model.contact(id: model.selectedContactID) {
-            ContactDetailView(
-                contact: contact,
-                collection: model.collection(for: contact),
-                source: model.source(for: contact),
-                groupNames: groupNames(for: contact),
-                onEdit: editAction(for: contact),
-                onDelete: deleteAction(for: contact),
-                duplicates: ContactDuplicateSuggestions.candidates(
-                    for: contact,
-                    in: model.contacts
-                ),
-                onReviewDuplicate: { candidate in
-                    model.selectedContactID = candidate.id
-                },
-                isPendingSync: editing?.isPendingSync(contact.id) ?? false
-            )
+            let source = model.source(for: contact)
+            let collection = model.collection(for: contact)
+            PIMDetailEditor(
+                source: source,
+                collection: collection,
+                canAuthor: editing?.canAuthor == true,
+                canEdit: editing?.canEdit(contact) == true,
+                openEditor: { await presentEditor(for: contact) }
+            ) { onEdit in
+                ContactDetailView(
+                    contact: contact,
+                    collection: collection,
+                    source: source,
+                    groupNames: groupNames(for: contact),
+                    onEdit: onEdit,
+                    onDelete: deleteAction(for: contact),
+                    duplicates: ContactDuplicateSuggestions.candidates(
+                        for: contact,
+                        in: model.contacts
+                    ),
+                    onReviewDuplicate: { candidate in
+                        model.selectedContactID = candidate.id
+                    },
+                    isPendingSync: editing?.isPendingSync(contact.id) ?? false
+                )
+            }
+            .id(contact.id)
         } else {
             ContentUnavailableView(
                 String(localized: "No contact selected", bundle: .module),
@@ -254,7 +266,7 @@ public struct ContactsRootView: View {
             )
             .foregroundStyle(theme.textSecondary.color)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(theme.bgPrimary.color)
+            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
         }
     }
 
@@ -269,16 +281,7 @@ public struct ContactsRootView: View {
         }
     }
 
-    /// The Edit action for the detail pane — present only while the
-    /// contact's source is writable.
-    private func editAction(for contact: PIMContact) -> (() -> Void)? {
-        guard let editing, editing.canEdit(contact) else { return nil }
-        return {
-            Task { await presentEditor(for: contact) }
-        }
-    }
-
-    /// The Delete action for the detail pane — same writability gate.
+    /// Delete requires an existing grant, even when Edit can request one.
     private func deleteAction(for contact: PIMContact) -> (() -> Void)? {
         guard let editing, editing.canEdit(contact) else { return nil }
         return {
@@ -290,7 +293,9 @@ public struct ContactsRootView: View {
     /// offers a stale (or misses a newly enabled) address book.
     private func presentEditor(for contact: PIMContact) async {
         await editing?.load()
-        editorRequest = .edit(contact)
+        guard !Task.isCancelled, let current = model.contact(id: model.selectedContactID),
+              current.id == contact.id, editing?.canEdit(current) == true else { return }
+        editorRequest = .edit(current)
     }
 
     private func presentNewContact() async {

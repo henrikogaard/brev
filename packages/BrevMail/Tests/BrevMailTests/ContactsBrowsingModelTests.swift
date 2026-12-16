@@ -531,6 +531,29 @@ struct ContactsBrowsingModelTests {
         #expect(model.visibleContacts.map(\.id) == ["shown"])
     }
 
+    @Test("Google group keys resolve inside their account for provenance, hiding and filtering")
+    func scopedGoogleGroups() async throws {
+        let key = "contactGroups/myContacts"
+        var first = Self.collection(id: "s1|\(key)", sourceID: "s1")
+        first.providerKey = key
+        var second = Self.collection(id: "s2|\(key)", sourceID: "s2", isVisible: false)
+        second.providerKey = key
+        let alice = Self.contact(id: "alice", sourceID: "s1", groupKeys: [key])
+        let bob = Self.contact(id: "bob", sourceID: "s2", groupKeys: [key])
+        let model = try await makeModel(
+            sources: [Self.source(id: "s1", provider: .google), Self.source(id: "s2", provider: .google)],
+            collections: ["s1": [first], "s2": [second]],
+            contacts: ["s1": [alice], "s2": [bob]]
+        )
+        await model.load()
+        #expect(model.collection(for: alice)?.id == first.id)
+        #expect(model.visibleContacts.map(\.id) == ["alice"])
+        model.selectedCollectionID = first.id
+        #expect(model.visibleContacts.map(\.id) == ["alice"])
+        model.selectedCollectionID = second.id
+        #expect(model.visibleContacts.isEmpty)
+    }
+
     @Test("a Google contact hides only when every group is hidden")
     func groupKeysHiddenOnlyWhenAllHidden() async throws {
         let model = try await makeModel(

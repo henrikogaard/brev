@@ -242,6 +242,7 @@ public struct MessageDetailView: View {
     #if os(iOS)
     @Environment(\.openWindow) private var openWindow
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.isSideBySideMailReader) private var isSideBySideMailReader
     #endif
 
     /// Creates a source-owned message reader with capability-driven actions.
@@ -575,7 +576,8 @@ public struct MessageDetailView: View {
         MessageReaderLayoutPolicy.layout(platform: .macOS, density: mailboxListDensity)
         #else
         return MessageReaderLayoutPolicy.layout(
-            platform: MailPanePlatformPolicy.iOSPlatform(horizontalSizeClass: horizontalSizeClass),
+            platform: isSideBySideMailReader ? .iPhone : MailPanePlatformPolicy
+                .iOSPlatform(horizontalSizeClass: horizontalSizeClass),
             density: mailboxListDensity
         )
         #endif

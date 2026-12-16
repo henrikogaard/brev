@@ -503,8 +503,8 @@ struct BrevApp: App {
                 pimEventSyncService: session.pimEventSyncService,
                 pimContactSyncService: session.pimContactSyncService,
                 pimTaskSyncService: session.pimTaskSyncService,
-                onEnableGooglePIMFeature: { accountID, kind in
-                    _ = try await session.enableGooglePIMFeature(accountID: accountID, kind: kind)
+                onEnableGooglePIMFeature: { accountID, kind, allowEditing in
+                    _ = try await session.enableGooglePIMFeature(accountID: accountID, kind: kind, allowEditing: allowEditing)
                 },
                 onEnableGooglePIMWrite: { accountID, kind in
                     _ = try await session.enableGooglePIMWriteFeature(accountID: accountID, kind: kind)

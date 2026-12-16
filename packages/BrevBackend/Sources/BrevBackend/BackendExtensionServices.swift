@@ -18,7 +18,27 @@ import Foundation
 /// or `BackendFeature` support state.
 public protocol BackendExtensionService: Sendable {}
 
+/// Auto-reply fields a provider stores, so the UI hides the ones it would drop.
+public struct AutoReplyFeatures: OptionSet, Sendable, Hashable {
+    public let rawValue: Int
+
+    /// Creates a feature set from its raw bits.
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    /// The reply has its own subject line.
+    public static let subject = AutoReplyFeatures(rawValue: 1 << 0)
+    /// The reply is active between a start and an end date.
+    public static let schedule = AutoReplyFeatures(rawValue: 1 << 1)
+    /// The reply is sent only on chosen weekdays.
+    public static let weekdayRecurrence = AutoReplyFeatures(rawValue: 1 << 2)
+    /// Chosen recipients are skipped.
+    public static let excludedRecipients = AutoReplyFeatures(rawValue: 1 << 3)
+}
+
 public protocol AutoReplyManaging: BackendExtensionService {
+    /// Which auto-reply fields this provider stores. Defaults to dates, weekday repeats and
+    /// skipped recipients, without a subject.
+    var autoReplyFeatures: AutoReplyFeatures { get }
     func vacationResponderSettings(
         for sourceID: MailSourceID
     ) async throws -> [VacationResponderSettings]
@@ -30,6 +50,10 @@ public protocol AutoReplyManaging: BackendExtensionService {
 
     func deleteVacationResponder(id: String, sourceID: MailSourceID) async throws
     func resetVacationResponderCounter(id: String, sourceID: MailSourceID) async throws
+}
+
+public extension AutoReplyManaging {
+    var autoReplyFeatures: AutoReplyFeatures { [.schedule, .weekdayRecurrence, .excludedRecipients] }
 }
 
 /// Rule fields a provider stores, so the UI hides the ones it would drop.

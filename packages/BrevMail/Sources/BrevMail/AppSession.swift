@@ -449,6 +449,8 @@ public final class AppSession {
     /// Owns contact sync and the cached contact set per contacts source
     /// (ADR-0072). Nil in sessions built without PIM support.
     public let pimContactSyncService: PIMContactSyncService?
+    /// Composer-only cache lookup for mail providers without a contact service.
+    let composeContactLookup: PIMContactLookupAdapter?
 
     /// Owns task sync and the cached task set per tasks source
     /// (ADR-0072 #12). Nil in sessions built without PIM support.
@@ -580,6 +582,11 @@ public final class AppSession {
         self.pimCollectionService = pimCollectionService
         self.pimEventSyncService = pimEventSyncService
         self.pimContactSyncService = pimContactSyncService
+        if let pimSourceCoordinator, let pimContactSyncService {
+            composeContactLookup = PIMContactLookupAdapter(coordinator: pimSourceCoordinator, syncService: pimContactSyncService)
+        } else {
+            composeContactLookup = nil
+        }
         self.pimTaskSyncService = pimTaskSyncService
         self.pimEventWriteService = pimEventWriteService
         self.pimContactWriteService = pimContactWriteService
@@ -2684,7 +2691,8 @@ public final class AppSession {
     @discardableResult
     public func enableGooglePIMFeature(
         accountID: BrevAccount.ID,
-        kind: PIMSourceKind
+        kind: PIMSourceKind,
+        allowEditing: Bool
     ) async throws -> PIMSource {
         guard let pimSourceCoordinator else {
             throw MailBackendError.backendSpecific(
@@ -2702,7 +2710,7 @@ public final class AppSession {
                 message: String(localized: "Google PIM authorization is unavailable in this session.", bundle: .module)
             )
         }
-        try await googlePIMEnablementCoordinator(accountID, kind, false)
+        try await googlePIMEnablementCoordinator(accountID, kind, allowEditing)
         try Task.checkCancellation()
         let storedEmailAddress = await accountStore.accounts.first { $0.id == accountID }?.emailAddress
         let displayName = backends[accountID]?.account.emailAddress
@@ -2712,8 +2720,15 @@ public final class AppSession {
             kind: kind,
             accountID: accountID,
             displayName: displayName,
-            syncEnabled: true
+            syncEnabled: true,
+            writeEnabled: allowEditing
         )
+    }
+
+    /// Shared by Settings and the in-place Edit prompt on all three detail panes.
+    var pimEditingAccess: PIMEditingAccess? {
+        guard let pimSourceCoordinator else { return nil }
+        return PIMEditingAccess(coordinator: pimSourceCoordinator, authorizeGoogle: googlePIMEnablementCoordinator)
     }
 
     /// Grants editing on an already-connected Google PIM source (#7).
@@ -2728,29 +2743,13 @@ public final class AppSession {
         accountID: BrevAccount.ID,
         kind: PIMSourceKind
     ) async throws -> PIMSource {
-        guard let pimSourceCoordinator else {
-            throw MailBackendError.backendSpecific(
-                message: String(localized: "PIM sources are unavailable in this session.", bundle: .module)
-            )
-        }
-        guard let source = try await pimSourceCoordinator.googleSource(
-            accountID: accountID,
-            kind: kind
-        ) else {
+        guard let access = pimEditingAccess,
+              let source = try await access.coordinator.googleSource(accountID: accountID, kind: kind) else {
             throw MailBackendError.backendSpecific(
                 message: String(localized: "Connect the source before enabling editing.", bundle: .module)
             )
         }
-        guard let googlePIMEnablementCoordinator else {
-            throw MailBackendError.backendSpecific(
-                message: String(localized: "Google PIM authorization is unavailable in this session.", bundle: .module)
-            )
-        }
-        try await googlePIMEnablementCoordinator(accountID, kind, true)
-        return try await pimSourceCoordinator.setWriteEnabled(
-            true,
-            for: source.id
-        )
+        return try await access.enable(source)
     }
 
     /// Grants an additional account permission after the user confirmed the

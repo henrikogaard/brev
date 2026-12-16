@@ -52,7 +52,7 @@ struct ComposeHeaderAlignmentTests {
             existingDraftIsServerSourced: false,
             recoveryDefaults: defaults,
             onClose: {},
-            onCompletion: { _ in }
+            onCompletion: { _, _ in }
         )
         view.inspection = { mounted = $0 }
         let size = NSSize(width: 700, height: 600)

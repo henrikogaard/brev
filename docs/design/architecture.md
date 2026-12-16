@@ -32,7 +32,7 @@ Brev uses **Tuist** for Xcode project generation (`Workspace.swift`, `apps/*/Pro
 | `packages/BrevAvatars/` | Cascading sender avatar resolution and privacy-gated lookup pipeline |
 | `packages/BrevCalendar/` | Provider-neutral CalDAV/CardDAV/Google Calendar/Contacts/Tasks sync, authoring, ICS/vCard parsing |
 | `packages/BrevAI/` | `AIBackend` protocol, Apple Intelligence backend, OpenAI-compatible/Ollama BYOK backends, AI Writer/Summary/Assistant plumbing |
-| `packages/BrevCrypto/` | Local S/MIME verification/signing/encryption and at-rest store encryption helpers |
+| `packages/BrevCrypto/` | Local S/MIME detection, signing and encryption, and at-rest store encryption helpers |
 | `packages/BrevWidgets/` | Dependency-free App Group snapshot models and shared widget views |
 | `packages/BrevPlugins/` | Build-time UI extension plugin API (toolbar, message actions, reader cards, sidebar slots) |
 | `Plugins/BrevExamplePlugin/` | Reference build-time plugin exercising `BrevPlugins` |

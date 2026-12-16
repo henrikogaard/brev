@@ -14,6 +14,16 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
+extension Binding where Value == String? {
+    /// Back keeps the selection. Tapping the same row again still needs to push detail.
+    func showingPIMDetail(in column: Binding<NavigationSplitViewColumn>) -> Self {
+        Binding(get: { wrappedValue }, set: { id in
+            wrappedValue = id
+            if id != nil { column.wrappedValue = .detail }
+        })
+    }
+}
+
 /// The navigation-bar Done button the Calendar, Contacts and Tasks covers
 /// share on iOS (audit findings P1 and P2).
 ///
@@ -83,9 +93,9 @@ enum PIMColumnLayout {
             )
         case .agenda, .contacts, .tasks:
             return MailPaneColumnWidth(
-                minimum: max(300, width * 0.33),
-                ideal: max(300, width * 0.38),
-                maximum: max(300, min(width - 360, width * 0.55))
+                minimum: 300,
+                ideal: min(480, max(300, width * 0.38)),
+                maximum: max(300, min(560, width - 360, width * 0.46))
             )
         }
     }
@@ -108,8 +118,11 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
 
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.brevTheme) private var theme
 
     @Environment(\.organizerHinge) private var hinge
+    @State private var searchPresented = false
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         if !hasSources {
@@ -120,8 +133,13 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
             }
         } else if let division = hinge.organizerDivision {
             // An automatic split can collapse to an empty detail or span the fold.
-            MailHingePanes(division: division, editor: .constant(nil)) {
-                NavigationStack { searchableList }
+            MailHingePanes(division: division, editor: .constant(nil), showsDrawer: Binding(
+                get: { preferredCompactColumn != .detail },
+                set: { preferredCompactColumn = $0 ? .sidebar : .detail }
+            )) {
+                NavigationStack {
+                    searchableList
+                }
             } reader: {
                 detail().toolbar { done }
             }
@@ -143,11 +161,25 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
     }
 
     private var searchableList: some View {
-        list()
+        let toolbar = WorkspaceSearchToolbar(
+            isPhone: hinge.organizerDivision != nil ||
+                (horizontalSizeClass == .compact && UIDevice.current.userInterfaceIdiom == .phone)
+        )
+        return list()
             .scrollContentBackground(.hidden)
-            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: searchPrompt)
+            .brevMailPaneSurface(.content)
+            .searchable(
+                text: $searchText, isPresented: $searchPresented, placement: toolbar.placement,
+                prompt: Text(searchPrompt).foregroundStyle(theme.textSecondary.color)
+            )
+            .mailSearchFocus($searchFocused)
+            .onChange(of: hinge.isFlatPortrait && preferredCompactColumn == .detail) { _, hidden in
+                if hidden { searchFocused = false }
+            }
+            .modifier(toolbar)
+            .preference(key: WorkspaceSearchPresented.self, value: toolbar.isPhone && searchPresented)
+            .toolbarColorScheme(theme.mode.colorScheme, for: .navigationBar)
+            .environment(\.colorScheme, theme.mode.colorScheme)
     }
 
     @ToolbarContentBuilder
@@ -167,13 +199,20 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
             if hasSources {
                 NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $preferredCompactColumn) {
                     list()
+                        .scrollContentBackground(.hidden)
                         .padding(.bottom, inset)
+                        .brevMailPaneSurface(.content)
                         .brevMailPaneColumnWidth(layout.widths(in: proxy.size.width))
                 } detail: {
                     detail()
                         .padding(.bottom, columnVisibility == .detailOnly ? inset : 0)
+                        .background(BrevSplitViewColumnTransparencyFixer())
                 }
-                .searchable(text: $searchText, prompt: searchPrompt)
+                .searchable(
+                    text: $searchText,
+                    placement: columnVisibility == .detailOnly ? .automatic : .sidebar,
+                    prompt: searchPrompt
+                )
             } else {
                 // A hidden split still publishes its sidebar toggle and animates
                 // the divider during refresh. Setup has only one pane.

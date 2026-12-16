@@ -15,7 +15,7 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// The read-only task detail pane (ADR-0072 #12).
+/// The task detail pane (ADR-0072 #12).
 ///
 /// Shows the synced record's fields plus provenance (source, list,
 /// provider version) and the Copy Link / Edit / Delete affordances
@@ -29,6 +29,7 @@ public struct TaskDetailView: View {
     let source: PIMSource?
     let onEdit: (() -> Void)?
     let onDelete: (() -> Void)?
+    let onToggleCompleted: (() -> Void)?
     /// Whether this task has a queued offline edit waiting to sync.
     let isPendingSync: Bool
 
@@ -38,6 +39,7 @@ public struct TaskDetailView: View {
         source: PIMSource? = nil,
         onEdit: (() -> Void)? = nil,
         onDelete: (() -> Void)? = nil,
+        onToggleCompleted: (() -> Void)? = nil,
         isPendingSync: Bool = false
     ) {
         self.task = task
@@ -45,6 +47,7 @@ public struct TaskDetailView: View {
         self.source = source
         self.onEdit = onEdit
         self.onDelete = onDelete
+        self.onToggleCompleted = onToggleCompleted
         self.isPendingSync = isPendingSync
     }
 
@@ -52,6 +55,21 @@ public struct TaskDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 header
+                if let onToggleCompleted {
+                    Button(action: onToggleCompleted) {
+                        Label(
+                            task.isCompleted ? String(localized: "Reopen", bundle: .module)
+                                : String(localized: "Complete", bundle: .module),
+                            systemImage: task.isCompleted ? "arrow.uturn.backward" : "checkmark"
+                        )
+                        #if os(iOS)
+                        .frame(minHeight: 44)
+                        #endif
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(theme.semanticAccent.color)
+                }
                 PIMDetailActions(onEdit: onEdit, onDelete: onDelete, link: PIMDeepLinkPolicy.url(forTaskID: task.id))
                 if isPendingSync {
                     PIMPendingSyncBadge()
@@ -93,7 +111,7 @@ public struct TaskDetailView: View {
                 .padding(BrevSpacing.md)
             #endif
         }
-        .background(theme.bgPrimary.color)
+        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
     }
 
     private var header: some View {

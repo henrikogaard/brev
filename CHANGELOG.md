@@ -4,9 +4,33 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- New Calendar, Contacts and Tasks connections offer editing by default. You can opt for read-only access or enable editing later from an item’s Edit button. Existing choices and server restrictions are preserved.
+- Google contact filters now distinguish groups across accounts. Disconnecting a service also disables edits to its cached items.
+- On an unfolded iPhone Duo, portrait mode opens lists over a full-height reader. Landscape gives the mode switcher more space below message actions.
+
+- Fixed: on Mac, with the reading pane at the bottom and the AI Sidebar on, Brev could crash when you chose another folder while a message was selected. The AI Sidebar now opens and closes without sliding.
+
+- The security documentation now says plainly that Brev detects incoming S/MIME encrypted and signed mail but does not yet decrypt it or verify signatures.
+
+- To, Cc and Bcc now show tappable suggestions below the active field, including saved contacts and recent senders and recipients from cached Inbox and Sent mail.
+- Discard closes a new message without trying to delete an unsaved draft on the server. When autosave is running, Brev waits for it and keeps the draft open if deletion fails.
+
+- Auto-Reply has a subject field where the account supports it, and hides options the account can't store, such as weekday repeats on Gmail. Turning the responder off and saving now says it is disabled.
+
+- Create a top-level folder from an account's context menu in the sidebar; Gmail accounts call it New Label…, and nested ones are New Nested Label…. A message's Labels menu can create and apply a new label in one step.
+- Fixed: the sidebar did not show a new, renamed or deleted folder or label until a later refresh or relaunch, unless that folder was the one open.
+- Fixed: on Gmail accounts the message Labels menu listed internal IDs such as Label_7 instead of label names, and never showed which labels a message had.
+
+- New installations use Graphite in dark mode and Paper in light mode. Carbon, Obsidian, Ash and Plum bring the collection to 45 themes. Saved choices and transparency settings carry over. The theme browser previews both panes, searches by name and lets you try five accent presets without losing a custom color.
+- Mail, Calendar, Contacts and Tasks share a canvas across panes. Selections and initials use quieter colors, with improved text contrast across the collection. Calendar keeps each event’s color on its edge.
+- Contacts uses a continuous list with a jump menu for longer directories. Tasks groups by due date or list. Select a task separately from completing it, and undo the last change.
+- When iPhone Duo lies flat in landscape, messages get more width. Switch between Mail, Calendar, Contacts and Tasks along the right edge on unfolded landscape Duo and wide landscape iPad. On iPhone, tap the magnifying glass to search without keeping a search row above the list.
+- On iPhone, search hides the bottom mode switcher until you close search. On iOS 18 and later, Mail suggestions use your theme across the entire search pane, including on unfolded Duo.
+
 - Choose Chime, Ripple or Tap for new mail in Settings → Notifications → Alert tone. Use Test notification to hear your choice. The default remains the system sound.
 
 - Choose folder icons and colors on Mac, iPhone and iPad. Subfolders inherit each choice independently, with separate overrides and resets. Favorites and Move To show the same choices.
+- The Mac mail window now shrinks with the sender sidebar open, preserves room to read, and brings the sidebar back when space allows. Switching reader layouts keeps your sidebar draft, conversation, search scope and pending confirmations in place.
 - Compact on Mac now uses smaller mailbox headings, sidebar labels, search and message text. Other densities keep their sizes.
 - The optional Mac new-mail alert gives the sender more emphasis and the preview up to two lines. Archive, Mark as Read and Reply share a single action row. Hiding previews shows one generic title.
 
@@ -28,13 +52,20 @@ All notable changes to Brev are documented here.
 - Gmail accounts gained several features and fixes:
   - Create, rename and delete Gmail labels from the sidebar. Renaming a parent label also renames its nested labels.
   - Empty Trash and Empty Spam, which permanently delete those messages in Gmail.
-  - Auto-Reply, server rules (Gmail filters) and Block Sender. Block Sender adds a Gmail filter that sends the sender's new mail to Spam and moves their current Inbox mail there too. Gmail filters have no name or on/off switch, so the rule editor hides those fields. The first time you save one, Brev asks you to grant Google's extra Gmail settings permission.
+  - Auto-Reply, server rules (Gmail filters) and Block Sender. Block Sender adds a Gmail filter that moves the sender's new mail to Trash, because Gmail filters can't file mail into Spam, and moves their current Inbox mail to Spam. Gmail filters have no name or on/off switch, so the rule editor hides those fields. The first time you save one, Brev asks you to grant Google's extra Gmail settings permission.
   - Gmail's Social, Promotions, Updates and Forums tabs now place mail in Updates. Receipts in Gmail's Updates tab stay in Transactions, and mail in Gmail's Primary tab still follows Brev's own rules.
   - S/MIME signed and encrypted sending, using the same local certificates as IMAP accounts. Encrypted mail with Bcc recipients is refused for Gmail.
   - Faster first sync and catch-up: message details are fetched in batches of 25.
   - Report Junk and Not Junk use Gmail's Spam label directly.
   - Fixed: Bcc recipients did not receive Gmail messages that were sent without a saved Gmail draft, or that were scheduled.
   - Fixed: Send Now on a scheduled Gmail message could wait for the next delivery check when another check was already running.
+  - Fixed: Gmail accounts could not send mail, save drafts or load send-as addresses. Each attempt failed with "The Gmail request could not be created."
+  - Fixed: on a Gmail account without filters, server rules, saving a rule and Block Sender failed with "Gmail returned data Brev could not read."
+  - Fixed: deleting a Gmail label left its nested labels behind. They are now deleted with it, as in Gmail and as the confirmation says.
+  - Fixed: Block Sender failed on Gmail with "Gmail rejected the request", because Gmail refuses filters that file into Spam.
+  - Fixed: a Gmail label created in Brev could not get a nested label, be renamed or be deleted until the next full sync.
+  - Fixed: Report Junk on Gmail failed with "Gmail rejected the request (HTTP 400)".
+- Fixed: confirming Block Sender did nothing, in the message list, the unified inbox and the reader.
 
 - On iPhone and iPad, Mailboxes distinguishes accounts, selected folders and unread counts more clearly. Message initials have stronger contrast, conversation text uses more of the reading column, and Quick Reply follows that column on wide screens.
 - New iPad windows show the inbox alongside the reader when space permits. Settings shows the selected category above its detail pane. Account setup, compact compose controls, large-text recipient fields and the Calendar, Contacts and Tasks screens now follow the same visual conventions. The assistant’s attachment and send controls have larger tap targets.

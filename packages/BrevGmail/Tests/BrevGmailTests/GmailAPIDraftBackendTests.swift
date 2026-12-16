@@ -442,6 +442,21 @@ struct GmailAPIDraftBackendTests {
         #expect(await staging.draft(accountID: Self.account.id, draftID: "local") == nil)
     }
 
+    @Test("composer discard skips an unsaved UUID and uses a confirmed ID missing from staging")
+    func composerDiscardIdentity() async throws {
+        let transport = DraftBackendTransport()
+        let staging = InMemoryGmailDraftStagingStore()
+        let backend: any MailBackend = Self.backend(transport: transport, staging: staging)
+        try await backend.connect()
+        let source = MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
+        try await backend.discard(draftID: UUID().uuidString, confirmedRemoteID: nil, sourceID: source)
+        #expect(await transport.deletedDraftIDs().isEmpty)
+        await staging.setDraft(Draft(id: "local"), accountID: backend.account.id)
+        try await backend.discard(draftID: "local", confirmedRemoteID: "confirmed", sourceID: source)
+        #expect(await transport.deletedDraftIDs() == ["confirmed"])
+        #expect(await staging.draft(accountID: backend.account.id, draftID: "local") == nil)
+    }
+
     @Test("a staging failure prevents provider submission")
     func stagingFailureStopsSubmission() async throws {
         let transport = DraftBackendTransport()

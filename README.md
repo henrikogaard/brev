@@ -43,8 +43,8 @@ Brev with [sample mail](#running-the-macos-app-locally) before connecting an acc
 | Calendar, Contacts and Tasks | Connect Google services individually, or use CalDAV for events and tasks and CardDAV for contacts |
 
 Choose **Mail only** during setup or add the services you use. Each new service
-syncs when you connect it. Editing needs separate permission and a writable
-source. Provider support varies by account and build.
+syncs when you connect it. New connections offer editing by default where
+the provider allows it. You can also choose read-only access.
 See [provider setup](docs/design/providers.md) and [Google configuration](docs/qa/google-integration-setup.md).
 
 ## Screenshots
@@ -82,6 +82,8 @@ the same.
   <img src="docs/screenshots/macos-calendar-light.png" alt="A week on the Mac calendar with the Winter collection meeting selected and its notes open">
 </picture>
 
+On an unfolded iPhone Duo, open the inbox over the reader in portrait or
+use the two panes side by side in landscape.
 On iPad, [read a thread beside the inbox](docs/screenshots/ipad-mail-dark.png) or
 [see an event beside your agenda](docs/screenshots/ipad-calendar-light.png).
 [Browse the gallery and download original PNGs](docs/screenshots/README.md).
@@ -94,9 +96,9 @@ All screenshots use fictional data.
 - **Style your folders.** Right-click a folder on Mac or touch and hold it on
   iPhone or iPad. Choose **Customize Folder**. Subfolders inherit the icon and
   color independently, so a child can keep the family color and use its own icon.
-- **Adjust the layout.** Choose a light and dark pair from 39 themes, including
-  Basalt Shore and Carbon Night. Mac also has Compact type and adjustable window
-  transparency.
+- **Adjust the layout.** Pair any of 11 light and 34 dark themes. Brev starts
+  with Paper and Graphite. Preview an accent independently, then apply your
+  choices. On Mac, adjust window transparency and text density too.
 - **Choose a sound.** Go to **Settings → Notifications → Alert tone** and try
   [Chime](apps/Shared/Sounds/BrevChime.wav), [Ripple](apps/Shared/Sounds/BrevRipple.wav)
   or [Tap](apps/Shared/Sounds/BrevTap.wav). The system sound remains the default.
@@ -149,13 +151,14 @@ All screenshots use fictional data.
 - Threaded conversations support inline expansion and per-message actions.
   Related messages across folders use the local cache first. You can choose
   whether to fetch more from the provider.
-- Compose: chip-style recipient fields with separate Cc/Bcc rows, recipient
-  autocomplete from local Apple Contacts (read-only), a separate removable
-  recent-recipient list, and available CardDAV sources; attachment picker with
-  multipart upload, Reply / Reply All /
-  Forward with quoted-text placement preference, signature
-  selection per account (with explicit "No signature" persistence),
-  Save Draft, single-flight send/save, AI preview before apply.
+- Compose suggests addresses in To, Cc and Bcc after two characters. Search
+  synced Google and CardDAV contacts, optional read-only Apple Contacts, and
+  recent senders and recipients from the sending account. Remove individual
+  addresses or clear history in Settings → Compose.
+- Attach files, reply, reply all or forward with a choice of quote placement.
+  Pick a signature per account, including “No signature”. Save or discard
+  drafts, preview AI changes before applying them, and send once even if
+  you tap twice.
 - Drag-and-drop messages onto sidebar folders.
 - Gmail Send Later keeps a durable local queue with frozen message content.
   Outbox shows schedules for the selected account and supports time changes,
@@ -177,19 +180,32 @@ All screenshots use fictional data.
 - On Mac, switch between Mail, Calendar, Contacts and Tasks at the
   bottom left of the window, even with the sidebar hidden. Hover over
   an icon to see its name. The Window menu also opens each service in a
-  separate window. On iPhone and iPad, the same four buttons appear below
-  Mailboxes, the inbox and each of the three services. Find Search and
-  Compose at the top of the inbox.
-- For an older paused source, open Calendar, Contacts & Tasks in Settings
-  (under Accounts on Mac) and turn on Background sync.
-- Events support attendee details and recurring edits to one occurrence,
-  this and future occurrences or the entire series. Google Meet and Drive
-  actions depend on the connected service and granted permissions.
+  separate window. On iPhone and iPad, the same four buttons sit below the
+  current view or along the side in wide landscape layouts. On a flat
+  iPhone Duo in portrait, tap the sidebar button to reveal the list over
+  the reader. Choose a row or tap outside the list to return to the reader.
+  A bent Duo keeps each pane on its own side of the hinge.
+- After adding a mail account, choose Mail only or connect individual
+  services with Google or a compatible DAV server. Each new connection
+  syncs immediately and follows the mail fetch schedule. Existing choices
+  stay in place. Open Calendar, Contacts & Tasks in Settings (under Accounts on Mac) and turn on
+  Background sync for an older paused source. New connections offer editing
+  by default. You can choose read-only access instead. To enable editing
+  later, choose **Edit** on an event, contact or task and confirm access
+  for that service. Google may ask you to authorize the change. Server
+  restrictions still apply.
+- Search Settings for **24h** and open **Time format** to choose a
+  24-hour or 12-hour calendar clock. **System** follows your device.
+  This changes how Brev displays times on this device. Event times and
+  time zones stay the same.
+- Events: agenda/day/week/month browsing, event detail with attendee state,
+  and create/edit/delete for a single occurrence, this and future
+  occurrences, or the whole series.
 - Contacts: people browsing with names, addresses, organizations, and
   groups; create/edit/delete with group memberships on CardDAV books
   and Google groups. New contact groups cannot be created from Brev,
   and duplicate contacts are not merged.
-- Tasks are grouped by list. Create, edit, complete or delete a task.
+- Group tasks by due date or list. Create, edit, complete, reopen or delete a task.
   When offline, Brev queues supported changes to events, contacts and tasks
   for the next sync. [How offline writes work](docs/design/calendar-contacts-tasks.md#offline-pim-write-queue).
 
@@ -205,17 +221,20 @@ All screenshots use fictional data.
 
 ### Theming & appearance
 
-- 39 built-in themes including Nord, Nordic, Gruvbox Light/Dark, Solarized
+- 45 built-in themes (11 light, 34 dark) including Nord, Nordic, Gruvbox Light/Dark, Solarized
   Light/Dark, Catppuccin Latte/Mocha, Tokyo Night, Rosé Pine, Brev
   Mono Light / Mono Grey / Mono Dark / Paper / Forest / Slate, plus the developer-tool and
   terminal-classic packs (One Dark Pro, Tomorrow Day/Night,
   Synthwave Dusk, Cobalt Night, Amber Terminal, Basalt Shore, Carbon Night and others).
 - Light/dark pairing modes: follow system, always light, always
   dark — with independent light and dark theme choices.
-- Brev Mono Light and the softer Brev Mono Grey are the default light/dark
-  pair. Open Settings → Appearance and select Light or Dark to change
-  that palette. Mono Grey and Mono Dark use blue for controls and links.
-  Saved theme selections and custom accents are preserved.
+- New installations follow the system with Paper in light mode and Graphite
+  in dark mode. Carbon, Obsidian, Ash and Plum offer four more dark options.
+  Carbon Night and Brev Paper remain separate choices.
+- In Settings → Appearance, open either theme to search the collection,
+  compare both panes and reset either slot. Apply saves both choices.
+  Choose the theme accent, the system accent, Stone, Sand, Clay, Iris,
+  Sage or a custom color. Switching to a preset preserves your custom color.
 - User themes via JSON files in `themes/`.
 - Desktop window transparency: Off, Sidebars only, or Full windows.
   Sidebars only affects Mail and Settings sidebars; Full windows also covers

@@ -1,6 +1,295 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Allow editing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow editing"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat redigering"
+          }
+        }
+      }
+    },
+    "Allow event editing?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow event editing?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat redigering av hendelser?"
+          }
+        }
+      }
+    },
+    "Allow contact editing?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow contact editing?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat redigering av kontakter?"
+          }
+        }
+      }
+    },
+    "Allow task editing?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow task editing?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat redigering av oppgaver?"
+          }
+        }
+      }
+    },
+    "You’ll be able to create, change and delete items in “%@”. You can turn editing off in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You’ll be able to create, change and delete items in “%@”. You can turn editing off in Settings."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du kan opprette, endre og slette elementer i «%@». Du kan slå av redigering i Innstillinger."
+          }
+        }
+      }
+    },
+    "Couldn’t allow editing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t allow editing"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke slå på redigering"
+          }
+        }
+      }
+    },
+    "Editing is unavailable for this source.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Editing is unavailable for this source."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redigering er ikke tilgjengelig for denne kilden."
+          }
+        }
+      }
+    },
+    "Jump to letter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jump to letter"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gå til bokstav"
+          }
+        }
+      }
+    },
+    "Today & overdue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today & overdue"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I dag og forfalt"
+          }
+        }
+      }
+    },
+    "Upcoming": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upcoming"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kommende"
+          }
+        }
+      }
+    },
+    "No date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No date"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen dato"
+          }
+        }
+      }
+    },
+    "Group by": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Group by"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grupper etter"
+          }
+        }
+      }
+    },
+    "Read-only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read-only"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skrivebeskyttet"
+          }
+        }
+      }
+    },
+    "Complete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Complete"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fullfør"
+          }
+        }
+      }
+    },
+    "Reopen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reopen"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne på nytt"
+          }
+        }
+      }
+    },
+    "Completed task “%@”": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Completed task “%@”"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fullførte oppgaven «%@»"
+          }
+        }
+      }
+    },
+    "Reopened task “%@”": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reopened task “%@”"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpnet oppgaven «%@» på nytt"
+          }
+        }
+      }
+    },
     "Customize Folder": {
       "extractionState": "manual",
       "localizations": {
@@ -2502,13 +2791,13 @@
         }
       }
     },
-    "A reopened draft must stay in its original account and mailbox.": {
+    "A saved draft must stay in its original account and mailbox.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Et gjenåpnet utkast må beholdes i den opprinnelige kontoen og postkassen."
+            "value": "Et lagret utkast må beholdes i den opprinnelige kontoen og postkassen."
           }
         }
       }
@@ -2728,6 +3017,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Konto­innstillinger …"
+          }
+        }
+      }
+    },
+    "Account: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konto: %@"
           }
         }
       }
@@ -3925,13 +4225,13 @@
         }
       }
     },
-    "Block \"%@\"? Future messages from this address will be marked as junk.": {
+    "Block \"%@\"? Future messages from this address won't reach your inbox.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Blokker «%@»? Fremtidige meldinger fra denne adressen merkes som søppelpost."
+            "value": "Blokker «%@»? Fremtidige meldinger fra denne adressen havner ikke i innboksen."
           }
         }
       }
@@ -3965,17 +4265,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Blokker fremtidig e-post fra %@"
-          }
-        }
-      }
-    },
-    "Block this sender?": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Blokker denne avsenderen?"
           }
         }
       }
@@ -7678,17 +7967,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rediger planlagt sending"
-          }
-        }
-      }
-    },
-    "Editing is turned off for this source. Turn on “Allow editing” in Settings to change or delete it.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Redigering er slått av for denne kilden. Slå på «Tillat redigering» i Innstillinger for å endre eller slette den."
           }
         }
       }
@@ -11592,6 +11870,39 @@
         }
       }
     },
+    "New Folder…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny mappe …"
+          }
+        }
+      }
+    },
+    "New Label…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny etikett …"
+          }
+        }
+      }
+    },
+    "New Nested Label…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny underetikett …"
+          }
+        }
+      }
+    },
     "New Local Folder…": {
       "extractionState": "manual",
       "localizations": {
@@ -13162,6 +13473,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Personsøker"
+          }
+        }
+      }
+    },
+    "Parent label: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overordnet etikett: %@"
           }
         }
       }
@@ -20189,6 +20511,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ny lokal mappe"
+          }
+        }
+      }
+    },
+    "newFolder.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Folder"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny mappe"
+          }
+        }
+      }
+    },
+    "newLabel.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Label"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny etikett"
+          }
+        }
+      }
+    },
+    "newNestedLabel.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Nested Label"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny underetikett"
           }
         }
       }

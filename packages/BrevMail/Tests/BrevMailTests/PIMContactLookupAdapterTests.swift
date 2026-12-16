@@ -107,11 +107,13 @@ struct PIMContactLookupAdapterTests {
         @unchecked Sendable {
         private(set) var queries: [ContactLookupQuery] = []
         var results: [ContactLookupResult] = []
+        var offline = false
 
         func contacts(
             matching query: ContactLookupQuery
         ) async throws -> [ContactLookupResult] {
             queries.append(query)
+            if offline { throw URLError(.notConnectedToInternet) }
             return results
         }
     }
@@ -176,6 +178,33 @@ struct PIMContactLookupAdapterTests {
             syncService: syncService,
             fallback: fallback
         )
+    }
+
+    @Test("offline fallback cannot hide a matching local contact")
+    func offlineSuggestions() async throws {
+        let fallback = FallbackLookup()
+        fallback.offline = true
+        let adapter = try await makeAdapter(
+            sources: [source(id: "g1", name: "Google Contacts")],
+            contacts: ["g1": [contact(sourceID: "g1", key: "a", name: "Ada", emails: ["ada@example.org"])]],
+            fallback: fallback
+        )
+        func backend(_ identifier: String) -> BoundedHeaderTrackingBackend {
+            let account = BrevAccount(id: Self.mailSourceID.accountID, displayName: "User",
+                                      emailAddress: "me@example.org", backendIdentifier: identifier)
+            return BoundedHeaderTrackingBackend(account: account, headersByFolderID: [:])
+        }
+        #expect(ComposeRecipientAutocomplete
+            .contactLookup(backend: backend(BrevAccount.demoBackendIdentifier), session: adapter) == nil)
+        let provider = try #require(ComposeRecipientAutocomplete.contactLookup(
+            backend: backend(BrevAccount.gmailAPIBackendIdentifier), session: adapter
+        ))
+        let matches = try await provider.contacts(matching: ContactLookupQuery(
+            text: "Ada",
+            sourceID: Self.mailSourceID,
+            limit: 8
+        ))
+        #expect(matches.map(\.email) == ["ada@example.org"])
     }
 
     @Test("matches across every contacts source carry the source name")

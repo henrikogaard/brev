@@ -29,6 +29,7 @@ struct PIMDetailEditabilityHintTests {
             kind: .calendar,
             provider: .calDAV,
             displayName: "s1",
+            credentialAccount: "dav",
             enabledCapabilities: writable ? [.read, .write] : [.read],
             status: .ready,
             createdAt: fixedNow,
@@ -88,14 +89,43 @@ struct PIMDetailEditabilityHintTests {
         #expect(hint?.contains("Allow editing") == false)
     }
 
-    @Test("missing write capability points at the Allow editing toggle")
+    @Test("an old read-only preference can be changed here without a Settings banner")
     func writeDisabledHint() {
         let hint = PIMDetailEditabilityHint.text(
-            source: source(writable: false),
+            source: source(),
             collection: collection(),
             editActionsAvailable: false
         )
-        #expect(hint?.contains("Allow editing") == true)
+        #expect(hint == nil)
+        #expect(source().canRequestEditing(in: collection()))
+        #expect(!source().canRequestEditing(in: collection(isReadOnly: true)))
+        #expect(!source().canRequestEditing(in: nil))
+        #expect(!source(writable: true).canRequestEditing(in: collection()))
+    }
+
+    @Test("only the connected source can ask for editing", arguments: PIMSourceKind.allCases)
+    func connectedSources(kind: PIMSourceKind) {
+        var itemSource = source()
+        itemSource.kind = kind
+        itemSource.provider = kind == .contacts ? .cardDAV : .calDAV
+        var target = collection()
+        target.kind = kind
+        #expect(itemSource.canRequestEditing(in: target))
+        itemSource.credentialAccount = nil
+        #expect(!itemSource.canRequestEditing(in: target))
+        itemSource.provider = .google
+        #expect(!itemSource.canRequestEditing(in: target))
+        itemSource.linkedAccountID = "gmail"
+        #expect(itemSource.canRequestEditing(in: target))
+        #expect(itemSource.canRequestEditing(in: nil) == (kind == .contacts))
+        // Google system groups can lock membership without locking the contact.
+        target.isReadOnly = true
+        #expect(itemSource.canRequestEditing(in: target) == (kind == .contacts))
+        target.isReadOnly = false
+        for status in [PIMSourceStatus.authenticationRequired, .disconnected, .failed, .connecting] {
+            itemSource.status = status
+            #expect(!itemSource.canRequestEditing(in: target))
+        }
     }
 
     @Test("writable source with hidden actions stays undiagnosed")

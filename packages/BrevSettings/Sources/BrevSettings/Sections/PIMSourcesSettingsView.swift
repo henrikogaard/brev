@@ -601,13 +601,16 @@ struct PIMSourcesSettingsView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         SettingsButtonRow {
                             ForEach(missingKinds, id: \.self) { kind in
-                                SettingsButton(googleKindButtonTitle(kind)) {
+                                PIMGoogleConnectionButton(kind: kind, connect: { editing in
                                     Task {
                                         await model.enableGoogleFeature(
                                             accountID: account.id,
-                                            kind: kind
+                                            kind: kind,
+                                            allowEditing: editing
                                         )
                                     }
+                                }) { action in
+                                    SettingsButton(googleKindButtonTitle(kind), action: action)
                                 }
                                 .disabled(model.pendingGoogleAccountID != nil || model.isLoading)
                             }
@@ -759,6 +762,11 @@ struct PIMSourceConnectSheet: View {
             if showsEndpointFields {
                 Section {
                     if !hasPresetKind { kindPicker }
+                    Toggle(PIMSourceRowPresentation.editingToggleTitle, isOn: $form.allowEditing)
+                    Text(verbatim: PIMSourceSetupCopy.editingConsent)
+                        .brevFont(.callout)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(verbatim: PIMSourceSetupCopy.syncConsent)
                         .brevFont(.callout)
                         .foregroundStyle(theme.textSecondary.color)

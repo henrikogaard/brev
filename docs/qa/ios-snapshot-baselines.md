@@ -19,8 +19,15 @@ The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro
 
 | Test | Reference | Verification |
 | --- | --- | --- |
+| `PhoneMailboxSnapshotTests/searchPanel(dark:)` | `PhoneMailboxSnapshotTests/searchPanel-dark.*.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US. Field filters, sender suggestions and the space below them share the Graphite or Paper canvas. |
 | `PhoneMailboxSnapshotTests/folderAppearance(accessibility:)` | `PhoneMailboxSnapshotTests/folderAppearance-accessibility.*.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US. Four-column folder picker with an explicit airplane icon and inherited teal, in dark mode and at accessibility 3 in light mode. |
+| `PIMNativeChromeSnapshotTests/directory(hinge:)` | `PIMNativeChromeSnapshotTests/directory-hinge.*.png` | Same simulator. Duo uses the search button. Landscape iPad keeps the field visible and reserves room beside the detail for the switcher. |
+| `PIMNativeChromeSnapshotTests/flatDirectory()` | `PIMNativeChromeSnapshotTests/flatDirectory.flat.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US. Simulated flat Duo safe area, 390 pt directory, trailing switcher and full-height contact detail. |
+| `PIMNativeChromeSnapshotTests/portraitDirectory()` | `PIMNativeChromeSnapshotTests/portraitDirectory.drawer.png` | Same environment. Flat portrait Duo with a leading directory drawer, dimmed contact detail and bottom switcher. |
 | `PIMNativeChromeSnapshotTests/agenda(variant:)` | `PIMNativeChromeSnapshotTests/agenda-variant.agenda-*.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US. System clock in light, explicit 24-hour clock in dark, stacked times and location at accessibility 3. |
+| `PhoneMessageListSnapshotTests/portraitDrawerHeading()` | `PhoneMessageListSnapshotTests/portraitDrawerHeading.inbox.png` | Same environment. A 401 pt inbox drawer with the account name and a four-digit unread count below the toolbar. |
+| `SettingsFormSnapshotTests/sourceSetup(variant:)` | `SettingsFormSnapshotTests/forms.source-setup-*.png` | Same environment. DAV service choices and sync disclosure in light, dark and accessibility 3. |
+| `BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError()` | `BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError.submission-error.png` | Same environment. Editing enabled for a new connection, permission disclosure and server error. |
 | `SettingsFormSnapshotTests/pimSources(variant:)` | `SettingsFormSnapshotTests/forms.pim-sources-*.png` | Same environment. Time format above the source list in light, dark and accessibility 3. |
 | `BrevMailRootViewSnapshotTests/rootViewCompactLayout()` | `BrevMailRootViewSnapshotTests/rootViewCompactLayout.root-compact.png` | Compact Mailboxes uses the full phone viewport. The initial sync message, Check Again, Compose and all four workspace buttons remain visible. |
 | `BrevMailRootViewSnapshotTests/rootViewWideLayout()` | `BrevMailRootViewSnapshotTests/rootViewWideLayout.root-wide.png` | #53: corrected the phone-cropped capture to the actual 960×600 initial empty-reader surface. Does not prove a loaded three-column layout. |

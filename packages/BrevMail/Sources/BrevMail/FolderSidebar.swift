@@ -161,6 +161,9 @@ public struct FolderSidebar: View {
     /// "New Local Folder…" (ADR-0077) — always offered while a local backend
     /// exists, even when the local account is hidden for having no folders.
     private let onNewLocalFolder: (() -> Void)?
+    /// Account-level "New Folder…" / "New Label…" for a server account. The
+    /// source is nil in the single-account mailbox menu.
+    private let onNewFolder: ((MailSourceID?) -> Void)?
     /// Opens the mail assistant from its row under the account switcher
     /// (#306). Nil hides the row, e.g. when no AI backend is enabled.
     private var onOpenAssistant: (() -> Void)?
@@ -210,7 +213,8 @@ public struct FolderSidebar: View {
         onOpenContacts: (() -> Void)? = nil,
         onOpenTasks: (() -> Void)? = nil,
         onOpenMessages: (() -> Void)? = nil,
-        onNewLocalFolder: (() -> Void)? = nil
+        onNewLocalFolder: (() -> Void)? = nil,
+        onNewFolder: ((MailSourceID?) -> Void)? = nil
     ) {
         self.navigation = navigation
         self.folders = folders
@@ -249,6 +253,7 @@ public struct FolderSidebar: View {
         self.onOpenTasks = onOpenTasks
         self.onOpenMessages = onOpenMessages
         self.onNewLocalFolder = onNewLocalFolder
+        self.onNewFolder = onNewFolder
     }
 
     /// Adds the window chrome from #306: the Assistant row, the add-account
@@ -1178,6 +1183,7 @@ public struct FolderSidebar: View {
                     )
                 }
             }
+            accountNewFolderButton(accountID: section.account.id, sourceID: section.id)
         }
         if isExpanded {
             folderListRows(
@@ -1783,6 +1789,7 @@ public struct FolderSidebar: View {
                     )
                 }
             }
+            accountNewFolderButton(accountID: section.account.id, sourceID: section.id)
             if let onAddAccount {
                 Button(action: onAddAccount) {
                     Label(String(localized: "Add account", bundle: .module), systemImage: "plus")
@@ -2356,6 +2363,7 @@ public struct FolderSidebar: View {
                         )
                     }
                 }
+                accountNewFolderButton(accountID: nil, sourceID: nil, dividerBefore: onNewLocalFolder == nil)
             } label: {
                 #if os(iOS)
                 HStack(spacing: BrevSpacing.sm) {
@@ -2964,6 +2972,29 @@ public struct FolderSidebar: View {
             .disabled(!presentation.isEnabled || openAccountSettings == nil)
         case .openInNewWindow, .showInProfile, .properties, .downloadOffline:
             EmptyView()
+        }
+    }
+
+    /// "New Folder…" / "New Label…" for a server account, decided by capabilities.
+    @ViewBuilder
+    private func accountNewFolderButton(
+        accountID: BrevAccount.ID?,
+        sourceID: MailSourceID?,
+        dividerBefore: Bool = false
+    ) -> some View {
+        if let onNewFolder,
+           let action = FolderSidebarPresentation.accountCreateFolderAction(
+               accountID: accountID,
+               capabilities: capabilitiesForSource(sourceID),
+               isActionBlocked: isFolderActionBlocked
+           ) {
+            if dividerBefore { Divider() }
+            Button {
+                onNewFolder(sourceID)
+            } label: {
+                Label(action.title, systemImage: action.symbolName)
+            }
+            .disabled(!action.isEnabled)
         }
     }
 

@@ -49,6 +49,7 @@ struct NoReplyFollowUpSettingsTests {
     }
 
     @Test("account cleanup removes its pending and scoped reminders but keeps global manual reminders")
+    @MainActor
     func accountCleanup() {
         let suiteName = "NoReplyFollowUpSettingsTests.\(UUID())"
         let defaults = UserDefaults(suiteName: suiteName)!

@@ -18,6 +18,7 @@ import Testing
 @Suite("Closed-app push relay settings & controller (#11)")
 struct PushRelaySettingsTests {
     @Test("defaults are strictly off and round-trip locally without secrets or raw emails")
+    @MainActor
     func defaultsOffAndLocalRoundTrip() throws {
         let suite = "PushRelaySettingsTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

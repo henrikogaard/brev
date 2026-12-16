@@ -119,6 +119,7 @@ struct SettingsPersistenceStoreTests {
     }
 
     @Test("account cleanup removes workflow snoozes only from its injected suite")
+    @MainActor
     func accountCleanupRemovesInjectedWorkflowState() throws {
         let defaults = try Self.makeDefaults()
         let otherDefaults = try Self.makeDefaults()

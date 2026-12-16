@@ -43,12 +43,41 @@ enum RecipientAutocompleteSource: Equatable {
 struct RecipientAutocompleteCandidate {
     let result: ContactLookupResult
     let source: RecipientAutocompleteSource
+    var previouslySentTo = false
+
+    /// Rank before truncation. Equal scores retain provider order and recency.
+    func priority(matching query: String) -> Int {
+        let email = result.email.lowercased()
+        let name = result.displayName?.lowercased() ?? ""
+        let exact = email == query || email.hasPrefix(query + "@") || name == query
+        let prefix = email.hasPrefix(query) || name.hasPrefix(query)
+        let saved = source != .recentRecipients
+        let named = !name.isEmpty && name != email
+        return (exact ? 16 : 0) + (saved ? 8 : 0) + (previouslySentTo ? 4 : 0)
+            + (named ? 2 : 0) + (prefix ? 1 : 0)
+    }
 }
 
-enum ComposeRecipientField: Hashable {
-    case to
-    case cc
-    case bcc
+/// Identical searches in different address rows are distinct interactions.
+struct ComposeRecipientSearch: Equatable {
+    let field: ComposeFocusField
+    let query: ContactLookupQuery
+    let historyLoaded: Bool
+
+    init?(focus: ComposeFocusField?, to: String, cc: String, bcc: String, source: MailSourceID, historyLoaded: Bool) {
+        guard let focus else { return nil }
+        let input: String
+        switch focus {
+        case .to: input = to
+        case .cc: input = cc
+        case .bcc: input = bcc
+        case .subject, .body: return nil
+        }
+        guard let query = ComposeRecipientAutocomplete.query(text: input, sourceID: source) else { return nil }
+        field = focus
+        self.query = query
+        self.historyLoaded = historyLoaded
+    }
 }
 
 /// Rows are interactive only while the field still represents the lookup that produced them.
@@ -64,6 +93,14 @@ struct RecipientSuggestionBatch {
 enum ComposeRecipientAutocomplete {
     static let minimumQueryLength = 2
     static let maxSuggestions = 8
+
+    static func contactLookup(
+        backend: any MailBackend, session: (any ContactLookupProviding)?
+    ) -> (any ContactLookupProviding)? {
+        if let provider = backend.extensionService(ContactLookupProviding.self) { return provider }
+        guard backend.account.backendIdentifier != BrevAccount.demoBackendIdentifier else { return nil }
+        return session
+    }
 
     /// Keep a keyboard-selected recent address reachable when a higher-priority source fills the list.
     static func preservingHighlight(
@@ -81,7 +118,12 @@ enum ComposeRecipientAutocomplete {
         candidates: [RecipientAutocompleteCandidate], recipients: [String], isFinal: Bool
     ) -> [RecipientAutocompleteSuggestion]? {
         guard query(text: input, sourceID: sourceID) == request else { return nil }
-        let rows = suggestions(from: candidates, existingRecipients: recipients)
+        let needle = request.text.lowercased()
+        let ranked = candidates.filter { $0.result.sourceID == sourceID }
+            .map { ($0, $0.priority(matching: needle)) }
+            .sorted { $0.1 > $1.1 }
+            .map(\.0)
+        let rows = suggestions(from: ranked, existingRecipients: recipients)
         return isFinal || !rows.isEmpty ? rows : nil
     }
 

@@ -129,6 +129,7 @@ struct ReaderQuickReplyBar: View {
     @ScaledMetric(relativeTo: .body) private var sendGlyphSize: CGFloat = 17
     @Environment(\.unfoldedMailEditor) private var unfoldedEditor
     @Environment(\.isStackedMailReader) private var isStackedMailReader
+    @Environment(\.isBehindWorkspaceDrawer) private var hiddenByDrawer
     @FocusState private var isReplyFocused: Bool
     #else
     @ScaledMetric(relativeTo: .body) private var sendGlyphSize: CGFloat = 14
@@ -226,6 +227,9 @@ struct ReaderQuickReplyBar: View {
         )
         #if os(iOS)
         .focused($isReplyFocused)
+        .onChange(of: hiddenByDrawer) { _, hidden in
+            if hidden { isReplyFocused = false }
+        }
         .onChange(of: isReplyFocused) { _, focused in
             if focused {
                 unfoldedEditor?.wrappedValue = .reply

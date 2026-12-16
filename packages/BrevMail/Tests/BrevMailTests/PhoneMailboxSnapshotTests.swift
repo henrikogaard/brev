@@ -217,6 +217,24 @@ struct PhoneMailboxSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
+    @Test("Search suggestions fill the phone pane in Graphite and Paper", arguments: [true, false])
+    func searchPanel(dark: Bool) {
+        let sender = MailSearchSenderSuggestion(email: "studio@example.org", name: "Studio North")
+        let set = MailSearchSuggestionSet(senders: [sender], fieldTokens: [.field(.from), .field(.subject)])
+        let theme: BrevTheme = dark ? .graphite : .paper
+        let panel = MailSearchSuggestionPanel(
+            navigation: MailNavigationState(searchText: "Studio"), recents: .constant([]),
+            set: set, executions: [], finish: {}
+        )
+        .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        let host = UIHostingController(rootView: panel)
+        host.overrideUserInterfaceStyle = dark ? .dark : .light
+        assertSnapshot(of: host, as: .image(size: CGSize(width: 390, height: 292), traits: .init(displayScale: 2)),
+                       named: dark ? "graphite" : "paper",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
     @Test("search scope and filters fit a compact phone")
     func compactSearchOptions() {
         let view = MailSearchOptionsBar(execution: .constant(.cacheThenServer),

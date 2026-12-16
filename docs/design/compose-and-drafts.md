@@ -16,7 +16,9 @@ Composing, replying, forwarding, and reopening drafts across devices must feel a
   - File rows open Quick Look using the pending attachment bytes. Preview staging reuses the share filename sanitizer and a separate temporary directory per request. Dismissal, cancellation and composer close release the copy. A later preview or share prunes stale directories. Previewing has no effect on the draft or upload state.
   - The macOS file picker and iOS Photos and Files pickers prepare a bounded preview away from the main actor. The attachment keeps its original eligible bytes. Photos can convert unsupported or oversized images to JPEG. An import belongs to the current editor, draft and selection. Explicit Save and Send wait for it to finish. Native edits retain their formatting through selection updates, and macOS reconciles Undo and Redo before pending layout updates.
   - **Shared zero-WebKit rich HTML ↔ attributed text pipeline (`ComposeRichHTMLAttributedBuilder` / `ComposeRichTextHTMLSerializer`):** Uses explicit custom semantic attributes (`brevInlineCode`, `brevCodeBlockID`, `brevHeadingLevel`, `brevTableCell` paired with native AppKit `NSTextTable` on macOS) so tables, code blocks, headings, inline code, and `cid:` images edit, serialize, preview, and reopen losslessly across macOS and iOS without network fetches.
-- **Recipient handling & safety:** Chip-based To/Cc/Bcc fields with local Contacts, CardDAV, and removable recent-recipient autocomplete, per-account signature selection (including explicit "No signature"), single-flight Save/Send guards, and optional Send Later / Undo Send / no-reply follow-up reminders.
+- **Recipient autocomplete** starts at two characters in To, Cc or Bcc. The active field, query and sending source own the lookup. Exact matches, saved contacts and previous recipients rank ahead of incidental header matches. Deduplication excludes addresses already selected in any field before limiting the list to eight rows. The address book uses synced Google and CardDAV contacts, optional Apple Contacts and the existing configured CardDAV lookup. The demo uses fixture contacts.
+- **Recent correspondents** come from the sending account. Compose also reads at most 250 cached Inbox and 250 cached Sent headers from the selected mailbox, including in detached windows. Header observations never establish that the user sent a message. Removing a suggestion or clearing history suppresses older cached matches.
+- **Other compose controls** include per-account signature selection (including explicit "No signature"), single-flight Save/Send guards, and optional Send Later, Undo Send and no-reply follow-up reminders.
 
 ## Draft Reopening & Quote Preservation (Relaxed from Former ADRs `0038`/`0093`)
 
@@ -31,7 +33,8 @@ Composing, replying, forwarding, and reopening drafts across devices must feel a
 ## Crash Recovery
 
 - Crash recovery snapshots exist strictly for **unsaved new messages** after an unexpected crash or force-quit (replies/forwards rely on normal Drafts autosave).
-- Normal Send, Discard, or Close clears matching recovery state; stale async callbacks cannot overwrite newer drafts.
+- Normal Send, Discard or Close clears only matching recovery state in the selected mailbox. Stale async callbacks cannot overwrite newer drafts.
+- Discard cancels pending autosave and awaits any active write. An untouched provider needs no deletion. A staged draft uses its local ID with the last confirmed remote ID, while an unsaved edit of a server-only draft uses the provider identity. Failure keeps the editor open for retry. A draft stays with its mailbox once staging starts.
 - Recovery requires matching owned local draft/attachment bytes and never triggers silent network reconstruction.
 
 ## iOS Share Extension Attachment Handoff

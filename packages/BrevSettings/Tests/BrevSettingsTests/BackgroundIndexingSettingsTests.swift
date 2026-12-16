@@ -102,6 +102,7 @@ struct BackgroundIndexingSettingsTests {
     }
 
     @Test("progress store persists per-account state and clears on account removal")
+    @MainActor
     func progressStoreLifecycle() throws {
         let (defaults, suite) = try makeDefaults("progress")
         defer { defaults.removePersistentDomain(forName: suite) }

@@ -320,6 +320,10 @@ public protocol MailBackend: AnyObject, Sendable {
     /// Discard a draft.
     func discard(draftID: String) async throws
 
+    /// Discard a composer draft with its last confirmed remote identity. A nil remote ID
+    /// must never promote a failed first save's local staging ID to a server ID.
+    func discard(draftID: String, confirmedRemoteID: String?, sourceID: MailSourceID?) async throws
+
     /// Send a draft. Returns the resulting message id (or scheduled
     /// time, if the draft had `scheduledFor` set) plus non-fatal
     /// warnings for follow-up work that must not retry delivery.
@@ -350,10 +354,11 @@ public protocol MailBackend: AnyObject, Sendable {
 
     /// Block the sender of a message via the provider's block list.
     ///
-    /// Capability-gated by `.blockSender`. Messages from the blocked
-    /// address are expected to land in the spam/junk folder after this
-    /// call. View code must gate the action on the capability flag and
-    /// display a confirmatory UI before calling.
+    /// Capability-gated by `.blockSender`. New messages from the blocked
+    /// address are expected to stay out of the inbox after this call (Gmail
+    /// files them into Trash, because its filters cannot file into Spam).
+    /// View code must gate the action on the capability flag and display a
+    /// confirmatory UI before calling.
     func blockSender(email: String) async throws
 
     // MARK: Search
@@ -974,6 +979,14 @@ public extension MailBackend {
             mimeType: mimeType,
             data: data
         )
+    }
+
+    func discard(draftID: String, confirmedRemoteID _: String?, sourceID: MailSourceID?) async throws {
+        if let sourceID {
+            try await discard(draftID: draftID, sourceID: sourceID)
+        } else {
+            try await discard(draftID: draftID)
+        }
     }
 
     func discard(draftID: String, sourceID: MailSourceID) async throws {

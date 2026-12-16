@@ -13,36 +13,20 @@
 import BrevCalendar
 import Foundation
 
-/// Explains why a PIM detail pane offers no Edit/Delete actions for a
-/// synced item (UI/UX review 2026-09-27 M4/P1): a read-only detail with
-/// no hint looks broken, and the "Allow editing" toggle lives in
-/// Settings rather than on the pane itself.
+/// A server restriction cannot be lifted by changing Brev's editing preference.
 enum PIMDetailEditabilityHint {
-    /// - Parameters:
-    ///   - source: The item's owning source; nil when unresolved.
-    ///   - collection: The item's collection; nil when unresolved.
-    ///   - editActionsAvailable: Whether the pane shows Edit or Delete.
-    /// - Returns: A displayable hint, or nil when editing is available or
-    ///   the reason cannot be diagnosed (e.g. a provider that never
-    ///   supports writes).
     static func text(
         source: PIMSource?,
         collection: PIMCollection?,
         editActionsAvailable: Bool
     ) -> String? {
-        guard !editActionsAvailable, let source else { return nil }
+        guard !editActionsAvailable, source != nil else { return nil }
         if collection?.isReadOnly == true {
             return String(
                 localized: "This collection is read-only on the server.",
                 bundle: .module
             )
         }
-        guard !source.enabledCapabilities.contains(.write)
-        else { return nil }
-        return String(
-            localized:
-            "Editing is turned off for this source. Turn on “Allow editing” in Settings to change or delete it.",
-            bundle: .module
-        )
+        return nil
     }
 }
