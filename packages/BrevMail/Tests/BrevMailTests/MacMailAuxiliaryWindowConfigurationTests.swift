@@ -172,10 +172,12 @@ struct MacMailAuxiliaryWindowConfigurationTests {
         #expect(compose.contains("beginCountdown: { beginUndoSend(action: $0) }"))
         #expect(compose.contains("""
         send: { skipsSendGuard in
-                        // Tracked so quitting Brev mid-send waits for it (bounded).
-                        await ComposeDismissalSaveTracker.shared.track {
+                        // Tracked so quitting Brev mid-send waits for it (bounded). Run
+                        // in place so `isSending` is set in the same main-actor turn the
+                        // countdown ends; a close in between would save a draft of it.
+                        await ComposeDismissalSaveTracker.shared.perform {
                             await send(bypassingSendGuard: skipsSendGuard)
-                        }.value
+                        }
         """))
     }
 
@@ -442,6 +444,75 @@ struct MacMailAuxiliaryWindowCloseRoutingTests {
             reason: .teardown
         )
         #expect(reasons == [.teardown])
+    }
+}
+
+@Suite("MacDockedComposeTeardownView")
+struct MacDockedComposeTeardownViewTests {
+    @MainActor
+    private func makeWindow() -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: true
+        )
+        window.isReleasedWhenClosed = false
+        return window
+    }
+
+    @Test("closing the main window runs the docked reply's teardown close once")
+    @MainActor
+    func mainWindowCloseRunsTeardown() {
+        let window = makeWindow()
+        let probe = MacDockedComposeTeardownView()
+        var runs = 0
+        probe.teardownAction = { runs += 1; return true }
+        window.contentView?.addSubview(probe)
+        window.close()
+        #expect(runs == 1)
+        // SwiftUI can hand the action back before it removes the closed reply.
+        probe.teardownAction = { runs += 1; return true }
+        MacDockedComposeTeardownView.runAllTeardowns()
+        #expect(runs == 1)
+        probe.teardownAction = nil
+    }
+
+    @Test("quitting runs every docked reply's teardown close")
+    @MainActor
+    func quitRunsTeardown() {
+        let probe = MacDockedComposeTeardownView()
+        var runs = 0
+        probe.teardownAction = { runs += 1; return true }
+        MacDockedComposeTeardownView.runAllTeardowns()
+        #expect(runs == 1)
+    }
+
+    @Test("a docked reply that refuses to close is asked again on the next teardown")
+    @MainActor
+    func refusedTeardownStaysArmed() {
+        let probe = MacDockedComposeTeardownView()
+        var runs = 0
+        probe.teardownAction = { runs += 1; return false }
+        MacDockedComposeTeardownView.runAllTeardowns()
+        MacDockedComposeTeardownView.runAllTeardowns()
+        #expect(runs == 2)
+        probe.teardownAction = nil
+    }
+
+    @Test("another window closing does not touch the docked reply")
+    @MainActor
+    func otherWindowCloseIsIgnored() {
+        let main = makeWindow()
+        let other = makeWindow()
+        defer { main.close() }
+        let probe = MacDockedComposeTeardownView()
+        var runs = 0
+        probe.teardownAction = { runs += 1; return true }
+        main.contentView?.addSubview(probe)
+        other.close()
+        #expect(runs == 0)
+        probe.teardownAction = nil
     }
 }
 

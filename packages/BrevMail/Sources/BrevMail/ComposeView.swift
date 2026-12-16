@@ -813,6 +813,11 @@ public struct ComposeView: View {
                         )
                     }
                     .frame(width: 0, height: 0)
+                } else {
+                    // The docked reply has no window of its own: closing the
+                    // main window or quitting saves it the same way.
+                    MacDockedComposeTeardownBridge { handleMacCloseRequest(.teardown) }
+                        .frame(width: 0, height: 0)
                 }
             }
         #endif
@@ -891,7 +896,7 @@ public struct ComposeView: View {
                 pendingUndoSendTask?.cancel()
             }
             .onChange(of: autoSaveFingerprint) {
-                closeBaseline?.observe(autoSaveFingerprint, isVisibleContentUnchanged: !isDirtyForDismissal)
+                closeBaseline?.observe(autoSaveFingerprint)
                 scheduleAutoSaveAfterInactivity()
             }
             .modifier(ComposeFileImporter(
@@ -1747,18 +1752,12 @@ public struct ComposeView: View {
     /// - Returns: Whether the compose closed.
     @discardableResult
     private func handleMacCloseRequest(_ reason: ComposeMacCloseReason = .window) -> Bool {
-        // A recovered message is saved on close even when untouched, so it
-        // keeps a draft after its crash-recovery record is forgotten.
-        let hasWrittenDraftInSession = hasSavedDraftInSession
-            || inlineAttachmentSession.activeAutoSaveTask != nil
-            || inlineAttachmentSession.latestSavedRemoteID != nil
-            || isRecoverySession
         var state = dismissalState
         state.isDirty = isDirtyForMacClose
         switch ComposeDismissalPolicy.macCloseDecision(
             for: state,
             isSendingOrSaving: isSending || isSavingDraft || isStartingImmediateSend,
-            hasWrittenDraftInSession: hasWrittenDraftInSession,
+            hasWrittenDraftInSession: hasWrittenDraftForMacClose,
             reason: reason
         ) {
         case .ignore:
@@ -1774,6 +1773,16 @@ public struct ComposeView: View {
             close(savingWhileBusy: true)
         }
         return true
+    }
+
+    /// An autosave or save wrote, or is writing, this compose's draft. A
+    /// recovered message counts too: it is saved on close even when untouched,
+    /// so it keeps a draft after its crash-recovery record is forgotten.
+    private var hasWrittenDraftForMacClose: Bool {
+        hasSavedDraftInSession
+            || inlineAttachmentSession.activeAutoSaveTask != nil
+            || inlineAttachmentSession.latestSavedRemoteID != nil
+            || isRecoverySession
     }
 
     /// Visible edits, or a change only the autosave fingerprint sees.
@@ -2399,10 +2408,12 @@ public struct ComposeView: View {
             warn: { pendingSendGuardWarning = $0 },
             beginCountdown: { beginUndoSend(action: $0) },
             send: { skipsSendGuard in
-                // Tracked so quitting Brev mid-send waits for it (bounded).
-                await ComposeDismissalSaveTracker.shared.track {
+                // Tracked so quitting Brev mid-send waits for it (bounded). Run
+                // in place so `isSending` is set in the same main-actor turn the
+                // countdown ends; a close in between would save a draft of it.
+                await ComposeDismissalSaveTracker.shared.perform {
                     await send(bypassingSendGuard: skipsSendGuard)
-                }.value
+                }
             }
         )
     }
@@ -5444,6 +5455,17 @@ public struct ComposeView: View {
         ) else {
             return
         }
+        #if os(macOS)
+        // An untouched reply or prefill must not gain a draft just by staying
+        // open: the editor's first HTML and the quote upgrade change the
+        // fingerprint without any edit.
+        guard ComposeDismissalPolicy.allowsMacInactivityAutoSave(
+            isDirty: isDirtyForMacClose,
+            hasWrittenDraftInSession: hasWrittenDraftForMacClose
+        ) else {
+            return
+        }
+        #endif
         autoSaveDraftTask = Task { @MainActor in
             do {
                 try await Task.sleep(nanoseconds: ComposeAutoSavePolicy.inactivityDelayNanoseconds)
@@ -5816,6 +5838,9 @@ public struct ComposeView: View {
         )
 
         guard bodyText == provisionalSignedBody else { return }
+        if upgraded != bodyText {
+            closeBaseline?.expectBodyRewrite(to: upgraded)
+        }
         bodyText = upgraded
         self.provisionalSignedBody = upgraded
         insertedSignatureBody = ComposeSignatureBodyPolicy.managedSignatureBody(
@@ -5941,6 +5966,14 @@ public struct ComposeView: View {
         )
         currentSignatureContext = context
         if recoveredDraft == nil, restoredDraft == nil, let selected = context?.selectedSignature {
+            let signedBody = ComposeSignatureBodyPolicy.body(
+                afterSelecting: selected.body,
+                in: bodyText,
+                replacing: insertedSignatureBody
+            )
+            if signedBody != bodyText {
+                closeBaseline?.expectBodyRewrite(to: signedBody)
+            }
             applySignatureSelection(selected)
         }
     }
@@ -6015,6 +6048,80 @@ private struct ComposeNativeToolbarContentBridge: NSViewRepresentable {
         view.sendAction = sendAction
         view.windowCloseAction = windowCloseAction
         view.updateToolbar()
+    }
+}
+
+/// Places `MacDockedComposeTeardownView` behind a reply docked in the main
+/// window.
+private struct MacDockedComposeTeardownBridge: NSViewRepresentable {
+    let teardownAction: () -> Bool
+
+    func makeNSView(context _: Context) -> MacDockedComposeTeardownView {
+        let view = MacDockedComposeTeardownView()
+        view.teardownAction = teardownAction
+        return view
+    }
+
+    func updateNSView(_ view: MacDockedComposeTeardownView, context _: Context) {
+        view.teardownAction = teardownAction
+    }
+}
+
+/// Runs a reply docked in the main window through its own close when that
+/// window closes or Brev quits, so unsaved text is saved as a draft like a
+/// compose window's. A compose window gets the same from its window delegate.
+@MainActor
+final class MacDockedComposeTeardownView: NSView {
+    private static let liveViews = NSHashTable<MacDockedComposeTeardownView>.weakObjects()
+
+    /// The compose's close for teardown. Returns `false` when the compose
+    /// stays open (a send under way), so a later teardown asks again.
+    var teardownAction: (() -> Bool)?
+    private var hasTornDown = false
+    private var willCloseObserver: NSObjectProtocol?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        Self.liveViews.add(self)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Runs the teardown close of every docked reply. Used when Brev quits.
+    static func runAllTeardowns() {
+        for view in liveViews.allObjects {
+            view.runTeardown()
+        }
+    }
+
+    /// Runs the teardown close once; a refusal keeps it for the next teardown.
+    /// SwiftUI may hand the action back before it removes the closed reply,
+    /// so a finished teardown never runs again.
+    func runTeardown() {
+        guard !hasTornDown, let teardownAction, teardownAction() else { return }
+        hasTornDown = true
+        self.teardownAction = nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let willCloseObserver {
+            NotificationCenter.default.removeObserver(willCloseObserver)
+            self.willCloseObserver = nil
+        }
+        guard let window else { return }
+        willCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.runTeardown()
+            }
+        }
     }
 }
 

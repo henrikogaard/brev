@@ -46,4 +46,29 @@ struct ComposeDismissalSaveTrackerTests {
         #expect(tracker.hasPendingSaves)
         gate.continuation.finish()
     }
+
+    @Test("work run in place starts before anything else on the main actor, and is tracked until it returns")
+    func performRunsWorkInPlace() async {
+        let tracker = ComposeDismissalSaveTracker()
+        let gate = AsyncStream<Void>.makeStream()
+        var isSending = false
+        var seenByNextTurn: Bool?
+        let send = Task { @MainActor in
+            // A close landing on the next main-actor turn must already see the send.
+            Task { @MainActor in seenByNextTurn = isSending }
+            await tracker.perform {
+                isSending = true
+                for await _ in gate.stream {}
+            }
+        }
+        while seenByNextTurn == nil {
+            await Task.yield()
+        }
+        #expect(seenByNextTurn == true)
+        #expect(tracker.hasPendingSaves)
+        #expect(await !tracker.waitForPendingSaves(timeout: .milliseconds(20)))
+        gate.continuation.finish()
+        await send.value
+        #expect(!tracker.hasPendingSaves)
+    }
 }

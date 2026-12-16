@@ -39,6 +39,21 @@ final class ComposeDismissalSaveTracker {
         return task
     }
 
+    /// Runs `work` in place, tracked until it returns. Unlike `track`, no new
+    /// task stands between the caller and `work`, so state `work` sets before
+    /// its first suspension is visible to the caller's very next turn.
+    func perform(_ work: @MainActor () async -> Void) async {
+        let id = UUID()
+        let finished = AsyncStream<Void>.makeStream()
+        // Stands in for `work` while it runs, so `waitForPendingSaves` waits.
+        pending[id] = Task { @MainActor in
+            for await _ in finished.stream {}
+        }
+        await work()
+        finished.continuation.finish()
+        pending[id] = nil
+    }
+
     /// Waits until every save tracked so far has finished, or `timeout` has
     /// passed. A save that hangs is left running; the wait just stops.
     /// - Returns: `true` when all saves finished in time.

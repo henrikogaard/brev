@@ -214,6 +214,19 @@ struct ComposeDismissalPolicyTests {
         #expect(macDecision(state(), written: true, reason: .teardown) == .saveAndClose)
     }
 
+    // MARK: Inactivity autosave on Mac
+
+    @Test("an untouched compose on Mac is not autosaved, so closing it leaves no draft")
+    func untouchedMacComposeIsNotAutosaved() {
+        #expect(!ComposeDismissalPolicy.allowsMacInactivityAutoSave(isDirty: false, hasWrittenDraftInSession: false))
+    }
+
+    @Test("an edited compose, or one that already has a draft, is autosaved on Mac")
+    func editedMacComposeIsAutosaved() {
+        #expect(ComposeDismissalPolicy.allowsMacInactivityAutoSave(isDirty: true, hasWrittenDraftInSession: false))
+        #expect(ComposeDismissalPolicy.allowsMacInactivityAutoSave(isDirty: false, hasWrittenDraftInSession: true))
+    }
+
     // MARK: Opening baseline
 
     @Test("a recovered draft is compared against a blank compose on every platform")
@@ -261,7 +274,7 @@ struct ComposeDismissalPolicyTests {
     func unchangedComposeHasNoChanges() {
         var baseline = ComposeCloseBaseline(fingerprint())
         #expect(!baseline.hasChanges(comparedWith: fingerprint()))
-        baseline.observe(fingerprint(bodyHTML: "<p>Hello</p>"), isVisibleContentUnchanged: true)
+        baseline.observe(fingerprint(bodyHTML: "<p>Hello</p>"))
         #expect(!baseline.hasChanges(comparedWith: fingerprint(bodyHTML: "<p>Hello</p>")))
     }
 
@@ -274,9 +287,9 @@ struct ComposeDismissalPolicyTests {
     @Test("formatting a word without changing the text counts as a change")
     func formattingOnlyChangeIsAChange() {
         var baseline = ComposeCloseBaseline(fingerprint())
-        baseline.observe(fingerprint(bodyHTML: "<p>Hello</p>"), isVisibleContentUnchanged: true)
+        baseline.observe(fingerprint(bodyHTML: "<p>Hello</p>"))
         let bold = fingerprint(bodyHTML: "<p><b>Hello</b></p>")
-        baseline.observe(bold, isVisibleContentUnchanged: true)
+        baseline.observe(bold)
         #expect(baseline.hasChanges(comparedWith: bold))
     }
 
@@ -314,21 +327,36 @@ struct ComposeDismissalPolicyTests {
     }
 
     @Test("the editor's HTML for a body Brev rewrote itself, such as a quote arriving, is not a change")
-    func bodyRewriteWithUnchangedContentIsAdopted() {
+    func bodyRewriteByBrevIsAdopted() {
         var baseline = ComposeCloseBaseline(fingerprint(bodyText: "\n\n> provisional"))
-        baseline.observe(fingerprint(bodyText: "\n\n> provisional", bodyHTML: "<p>provisional</p>"),
-                         isVisibleContentUnchanged: true)
+        baseline.observe(fingerprint(bodyText: "\n\n> provisional", bodyHTML: "<p>provisional</p>"))
+        baseline.expectBodyRewrite(to: "\n\n> full quote")
+        // The text changes first; the editor's HTML for it follows.
+        baseline.observe(fingerprint(bodyText: "\n\n> full quote", bodyHTML: "<p>provisional</p>"))
         let upgraded = fingerprint(bodyText: "\n\n> full quote", bodyHTML: "<p>full quote</p>")
-        baseline.observe(upgraded, isVisibleContentUnchanged: true)
+        baseline.observe(upgraded)
         #expect(!baseline.hasChanges(comparedWith: upgraded))
+        // Only that one rewrite is adopted: formatting it afterwards is a change.
+        let bold = fingerprint(bodyText: "\n\n> full quote", bodyHTML: "<p><b>full quote</b></p>")
+        baseline.observe(bold)
+        #expect(baseline.hasChanges(comparedWith: bold))
+    }
+
+    @Test("a formatting edit followed by a whitespace-only text change still counts")
+    func formattingThenWhitespaceIsAChange() {
+        var baseline = ComposeCloseBaseline(fingerprint(bodyHTML: "<p>Hello</p>"))
+        baseline.observe(fingerprint(bodyHTML: "<p><b>Hello</b></p>"))
+        let withNewline = fingerprint(bodyText: "Hello\n", bodyHTML: "<p><b>Hello</b></p><p></p>")
+        baseline.observe(withNewline)
+        #expect(baseline.hasChanges(comparedWith: withNewline))
     }
 
     @Test("HTML for edited text is not adopted, and a later formatting change still counts")
     func editedTextHTMLIsNotAdopted() {
         var baseline = ComposeCloseBaseline(fingerprint())
-        baseline.observe(fingerprint(bodyHTML: "<p>Hello</p>"), isVisibleContentUnchanged: true)
+        baseline.observe(fingerprint(bodyHTML: "<p>Hello</p>"))
         let typed = fingerprint(bodyText: "Hello there", bodyHTML: "<p>Hello there</p>")
-        baseline.observe(typed, isVisibleContentUnchanged: false)
+        baseline.observe(typed)
         #expect(baseline.hasChanges(comparedWith: typed))
     }
 

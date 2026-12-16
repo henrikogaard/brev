@@ -119,6 +119,7 @@ enum ComposeMacCloseDecision: Equatable {
 /// which ignores the managed signature and the quoted original.
 struct ComposeCloseBaseline: Equatable {
     private var fingerprint: ComposeAutoSaveFingerprint
+    private var brevRewrittenBodyText: String?
 
     /// - Parameter fingerprint: The compose's fingerprint when it opened.
     init(_ fingerprint: ComposeAutoSaveFingerprint) {
@@ -126,20 +127,28 @@ struct ComposeCloseBaseline: Equatable {
     }
 
     /// Feeds every fingerprint change. The rich editor publishes its own HTML
-    /// for the opening text, and again whenever Brev rewrites the body itself
-    /// (the quoted original arriving after the reply opened). That HTML
-    /// becomes the opening HTML: the first HTML for unchanged text, or HTML
-    /// for new body text while the visible content is unchanged. HTML that
-    /// changes while the text stays the same is a formatting edit.
-    /// - Parameter isVisibleContentUnchanged: `ComposeDismissalPolicy.isDirty`
-    ///   finds no change in the recipients, subject, user body or attachments.
-    mutating func observe(_ current: ComposeAutoSaveFingerprint, isVisibleContentUnchanged: Bool) {
+    /// for the opening text; that first HTML becomes the opening HTML. So does
+    /// the HTML for a body Brev rewrites itself (see `expectBodyRewrite`).
+    /// Any other HTML change is the user's: a formatting edit counts even when
+    /// the text around it changes too.
+    mutating func observe(_ current: ComposeAutoSaveFingerprint) {
         guard let html = current.bodyHTML, html != fingerprint.bodyHTML,
               current.bodyFormat == fingerprint.bodyFormat else { return }
         let isFirstEditorHTML = fingerprint.bodyHTML == nil && current.bodyText == fingerprint.bodyText
-        let isBodyRewrite = isVisibleContentUnchanged && current.bodyText != fingerprint.bodyText
-        guard isFirstEditorHTML || isBodyRewrite else { return }
+        let isBrevRewrite = brevRewrittenBodyText == current.bodyText
+        guard isFirstEditorHTML || isBrevRewrite else { return }
         fingerprint = fingerprint.replacingBody(text: current.bodyText, html: html)
+        if isBrevRewrite {
+            brevRewrittenBodyText = nil
+        }
+    }
+
+    /// Brev is about to replace the body with `text` on its own (the quoted
+    /// original arriving after a reply opened, or the account's signature
+    /// loading). The editor's next HTML for exactly that text is adopted as
+    /// opening HTML, once.
+    mutating func expectBodyRewrite(to text: String) {
+        brevRewrittenBodyText = text
     }
 
     /// Counts files a prefill attaches after the compose opened (`mailto:`,
@@ -235,6 +244,17 @@ enum ComposeDismissalPolicy {
         if state.hasCompletedExplicitOperation { return .closeWithoutSaving }
         if !state.isDirty, !hasWrittenDraftInSession { return .closeWithoutSaving }
         return .saveAndClose
+    }
+
+    /// Whether the inactivity autosave may write a draft on Mac. An untouched
+    /// compose (a reply, a forward, a prefilled message) is not autosaved, so
+    /// closing it later leaves no draft behind.
+    /// - Parameters:
+    ///   - isDirty: The compose differs from what it opened with.
+    ///   - hasWrittenDraftInSession: This compose already has a draft to keep
+    ///     current.
+    static func allowsMacInactivityAutoSave(isDirty: Bool, hasWrittenDraftInSession: Bool) -> Bool {
+        isDirty || hasWrittenDraftInSession
     }
 
     /// Whether a compose is compared against a blank compose rather than what

@@ -422,14 +422,16 @@ enum MacMailAuxiliaryWindowCloseRouting {
     }
 }
 
-/// Lets quitting Brev save open compose windows first.
+/// Lets quitting Brev save open compose windows and docked replies first.
 public enum MacComposeWindowTermination {
-    /// Runs each open compose window's own close, which saves unsaved text as
-    /// a draft, then waits up to `timeout` for those saves. A pending undo-send
-    /// countdown is cancelled and its message saved as a draft; a send already
-    /// under way is left running and waited for within the same `timeout`.
+    /// Runs each open compose window's and docked reply's own close, which
+    /// saves unsaved text as a draft, then waits up to `timeout` for those
+    /// saves. A pending undo-send countdown is cancelled and its message saved
+    /// as a draft; a send already under way is left running and waited for
+    /// within the same `timeout`.
     @MainActor
     public static func closeComposeWindowsAndWaitForSaves(timeout: Duration) async {
+        MacDockedComposeTeardownView.runAllTeardowns()
         for window in NSApp.windows {
             let delegate = window.toolbar?.delegate as? MacComposeToolbarDelegate
             _ = MacMailAuxiliaryWindowCloseRouting.shouldCloseWindow(
