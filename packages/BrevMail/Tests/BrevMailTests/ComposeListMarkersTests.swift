@@ -39,6 +39,34 @@ struct ComposeListMarkersTests {
         #expect(ComposeListMarkers.items(in: text).map(\.marker) == ["1.", "2.", "1.", "•"])
     }
 
+    @Test("markers follow how the HTML saves the list: numbers for decimal, a bullet for every other format")
+    func markersFollowTheSerializer() {
+        let text = Self.body([("a", .lowercaseAlpha), ("b", .lowercaseAlpha), ("i", .lowercaseRoman), ("o", .circle)])
+        #expect(ComposeListMarkers.items(in: text).map(\.marker) == ["•", "•", "•", "•"])
+        #expect(ComposeRichTextHTMLSerializer.html(from: text).hasPrefix("<ul><li>a</li><li>b</li></ul><ul>"))
+        let alpha = NSTextList(markerFormat: .lowercaseAlpha, options: 0)
+        #expect(ComposeListMarkers.trailingMarker(in: NSAttributedString(), list: alpha) == "•")
+        let numbered = Self.body([("A", .decimal), ("B", .decimal)])
+        #expect(ComposeListMarkers.items(in: numbered).map(\.marker) == ["1.", "2."])
+    }
+
+    @Test("an edit in or right above a list can renumber the markers below it")
+    func editTouchesList() {
+        // "Plain\nA\nB\nEnd\nTail": A and B are numbered.
+        let text = Self.body([("Plain", nil), ("A", .decimal), ("B", .decimal), ("End", nil), ("Tail", nil)])
+        let string = text.string as NSString
+        let a = string.range(of: "A").location
+        let end = string.range(of: "End").location
+        let tail = string.range(of: "Tail").location
+        #expect(ComposeListMarkers.editTouchesList(in: text, editedRange: NSRange(location: a, length: 1)))
+        // The paragraph right above the list: joining or splitting it renumbers the list.
+        #expect(ComposeListMarkers.editTouchesList(in: text, editedRange: NSRange(location: 2, length: 0)))
+        #expect(ComposeListMarkers.editTouchesList(in: text, editedRange: NSRange(location: 0, length: 6)))
+        #expect(!ComposeListMarkers.editTouchesList(in: text, editedRange: NSRange(location: end, length: 2)))
+        #expect(!ComposeListMarkers.editTouchesList(in: text, editedRange: NSRange(location: tail, length: 0)))
+        #expect(!ComposeListMarkers.editTouchesList(in: NSAttributedString(), editedRange: NSRange(location: 0, length: 0)))
+    }
+
     @Test("an empty item between items keeps its marker and its number")
     func emptyItem() {
         let text = Self.body([("A", .decimal), ("", .decimal), ("C", .decimal)])
@@ -103,6 +131,8 @@ struct ComposeListMarkersTests {
         #expect(pending.beforeEdit(replacing: caret, with: "x", textLength: 9) == nil)
         #expect(pending.beforeEdit(replacing: caret, with: "\n", textLength: 6) == nil)
         #expect(pending.beforeEdit(replacing: caret, with: nil, textLength: 6) == nil)
+        // A paste of several lines drops it too: the list would cover only the first line.
+        #expect(pending.beforeEdit(replacing: caret, with: "foo\nbar", textLength: 6) == nil)
 
         let storage = NSTextStorage(string: "Intro\nItem")
         #expect(!pending.apply(to: storage), "only an armed edit takes the list")

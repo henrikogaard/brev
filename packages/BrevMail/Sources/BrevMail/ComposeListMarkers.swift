@@ -81,8 +81,10 @@ enum ComposeListMarkers {
     }
 
     /// Returns the markers of the list paragraphs that intersect `range`.
-    /// Numbering walks back only to the start of the first paragraph's run, so
-    /// drawing a screenful of a long message does not walk the whole message.
+    /// Numbering walks back to the start of the first paragraph's list, so the
+    /// cost is bounded by the lists in `range`, not by the message: text
+    /// outside those lists is never walked, but a draw near the end of a list
+    /// thousands of items long walks that whole list.
     static func items(in text: NSAttributedString, intersecting range: NSRange) -> [Item] {
         numberedItems(in: text, intersecting: range).map(\.item)
     }
@@ -106,11 +108,33 @@ enum ComposeListMarkers {
         return marker(for: list, itemNumber: list.startingItemNumber)
     }
 
-    /// The marker text for item `itemNumber`; ordered lists get a trailing
-    /// period, as the HTML `<ol>` renders it.
+    /// The marker text for item `itemNumber`, drawn the way the HTML
+    /// serializer saves the list: a decimal list is an `<ol>` and gets "1.",
+    /// every other format is a `<ul>` and gets a bullet.
     static func marker(for list: NSTextList, itemNumber: Int) -> String {
-        let marker = list.marker(forItemNumber: itemNumber)
-        return list.isOrdered ? marker + "." : marker
+        list.markerFormat == .decimal ? "\(itemNumber)." : "•"
+    }
+
+    /// Whether the edit at `editedRange` can change the markers of later
+    /// paragraphs: a list paragraph is among the edited ones or right after them.
+    ///
+    /// - Parameter editedRange: The edited characters, after the edit.
+    static func editTouchesList(in text: NSAttributedString, editedRange: NSRange) -> Bool {
+        let string = text.string as NSString
+        guard string.length > 0 else { return false }
+        let start = min(editedRange.location, string.length - 1)
+        var location = string.paragraphRange(for: NSRange(location: start, length: 0)).location
+        let end = NSMaxRange(editedRange)
+        // The edited paragraphs, then the one after them, which renumbers when
+        // the edit joins or splits its list.
+        var isFollowing = false
+        while location < string.length, !isFollowing {
+            isFollowing = location >= end && location > start
+            let paragraph = string.paragraphRange(for: NSRange(location: location, length: 0))
+            if list(at: paragraph.location, in: text) != nil { return true }
+            location = NSMaxRange(paragraph)
+        }
+        return false
     }
 
     private static func numberedItems(
@@ -184,12 +208,14 @@ struct ComposePendingList: Equatable {
     }
 
     /// The list to keep when an edit is about to replace `range` with
-    /// `replacement`: armed when it types text on the empty line, otherwise `nil`.
+    /// `replacement`: armed when it types one line of text on the empty line,
+    /// otherwise `nil`.
     ///
     /// - Parameter textLength: The text length before the edit.
     func beforeEdit(replacing range: NSRange, with replacement: String?, textLength: Int) -> ComposePendingList? {
+        // Return, or a paste of several lines, drops the list: it would cover only the first line.
         guard !isArmed, textLength == location, range == NSRange(location: location, length: 0),
-              let first = replacement?.first, !first.isNewline else { return nil }
+              let replacement, !replacement.isEmpty, !replacement.contains(where: \.isNewline) else { return nil }
         var armed = self
         armed.isArmed = true
         return armed
@@ -219,17 +245,31 @@ struct ComposePendingList: Equatable {
 }
 
 #if os(macOS)
+/// A list marker placed in the editor: the text to draw and where.
+struct ComposeListMarkerPlacement {
+    /// The list paragraph's first character, or `nil` for the empty last line.
+    let characterIndex: Int?
+    /// The marker with its font and color.
+    let marker: NSAttributedString
+    /// The marker's frame in view coordinates.
+    let frame: NSRect
+}
+
 extension ComposeRichTextView {
-    /// Paints the markers of the list paragraphs in `rect`, and of the empty
-    /// last line when the caret is there with a list waiting, in the
+    /// Paints the list markers in `rect`; see `listMarkerPlacements(in:)`.
+    func drawListMarkers(in rect: NSRect) {
+        for placement in listMarkerPlacements(in: rect) {
+            placement.marker.draw(at: placement.frame.origin)
+        }
+    }
+
+    /// The markers of the list paragraphs in `rect`, and of the empty last
+    /// line when the caret is there with a list waiting, placed in the
     /// paragraph's leading indent (the right-hand one for right-to-left text).
-    func drawListMarkers(
-        in rect: NSRect,
-        textStorage: NSTextStorage,
-        layoutManager: NSLayoutManager,
-        container: NSTextContainer
-    ) {
+    func listMarkerPlacements(in rect: NSRect) -> [ComposeListMarkerPlacement] {
+        guard let textStorage, let layoutManager, let container = textContainer else { return [] }
         let padding = container.lineFragmentPadding
+        var placements: [ComposeListMarkerPlacement] = []
         if textStorage.length > 0 {
             let visible = rect.offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y)
             let glyphs = layoutManager.glyphRange(forBoundingRect: visible, in: container)
@@ -243,8 +283,9 @@ extension ComposeRichTextView {
                 let attributes = textStorage.attributes(at: item.characterIndex, effectiveRange: nil)
                 let style = attributes[.paragraphStyle] as? NSParagraphStyle
                 let rightToLeft = isRightToLeft(style: style, lineGlyphs: lineGlyphs, layoutManager: layoutManager)
-                drawListMarker(
+                placements.append(listMarkerPlacement(
                     item.marker,
+                    characterIndex: item.characterIndex,
                     font: attributes[.font] as? NSFont,
                     color: attributes[.foregroundColor] as? NSColor,
                     fragment: fragment,
@@ -253,7 +294,7 @@ extension ComposeRichTextView {
                         : glyphLocation.x,
                     rightToLeft: rightToLeft,
                     baseline: glyphLocation.y
-                )
+                ))
             }
         }
 
@@ -262,15 +303,16 @@ extension ComposeRichTextView {
         let pending = pendingList.flatMap { $0.location == textStorage.length ? $0 : nil }
         let list = pending.map { NSTextList(markerFormat: $0.markerFormat, options: 0) } ?? typingStyle?.textLists.first
         guard selection.length == 0, selection.location == textStorage.length,
-              let marker = ComposeListMarkers.trailingMarker(in: textStorage, list: list) else { return }
+              let marker = ComposeListMarkers.trailingMarker(in: textStorage, list: list) else { return placements }
         let fragment = layoutManager.extraLineFragmentRect
-        guard fragment.height > 0 else { return }
+        guard fragment.height > 0 else { return placements }
         let font = typingAttributes[.font] as? NSFont ?? self.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
         let direction = typingStyle?.baseWritingDirection ?? .natural
         let rightToLeft = direction == .rightToLeft
             || (direction == .natural && NSParagraphStyle.defaultWritingDirection(forLanguage: nil) == .rightToLeft)
-        drawListMarker(
+        placements.append(listMarkerPlacement(
             marker,
+            characterIndex: nil,
             font: font,
             color: typingAttributes[.foregroundColor] as? NSColor,
             fragment: fragment,
@@ -280,12 +322,14 @@ extension ComposeRichTextView {
                 : layoutManager.extraLineFragmentUsedRect.minX - fragment.minX + padding,
             rightToLeft: rightToLeft,
             baseline: layoutManager.defaultBaselineOffset(for: font)
-        )
+        ))
+        return placements
     }
 
     /// Whether a list paragraph runs right to left: its base writing direction,
     /// or for a natural direction the lowest bidi level on its first line,
-    /// which is the paragraph's own level.
+    /// which is the paragraph's own level. The paragraph's closing newline is
+    /// left out: it reports level 0 even in a right-to-left paragraph.
     private func isRightToLeft(
         style: NSParagraphStyle?,
         lineGlyphs: NSRange,
@@ -297,48 +341,72 @@ extension ComposeRichTextView {
         default:
             guard lineGlyphs.length > 0 else { return false }
             var levels = [UInt8](repeating: 0, count: lineGlyphs.length)
-            let count = levels.withUnsafeMutableBufferPointer { buffer in
-                layoutManager.getGlyphs(
-                    in: lineGlyphs,
-                    glyphs: nil,
-                    properties: nil,
-                    characterIndexes: nil,
-                    bidiLevels: buffer.baseAddress
-                )
+            var characters = [Int](repeating: 0, count: lineGlyphs.length)
+            let count = levels.withUnsafeMutableBufferPointer { levelBuffer in
+                characters.withUnsafeMutableBufferPointer { characterBuffer in
+                    layoutManager.getGlyphs(
+                        in: lineGlyphs,
+                        glyphs: nil,
+                        properties: nil,
+                        characterIndexes: characterBuffer.baseAddress,
+                        bidiLevels: levelBuffer.baseAddress
+                    )
+                }
             }
-            return (levels.prefix(count).min() ?? 0) % 2 == 1
+            let string = (layoutManager.textStorage?.string ?? "") as NSString
+            let textLevels = zip(levels.prefix(count), characters.prefix(count)).compactMap { level, index in
+                index < string.length && string.character(at: index) == 0x0A ? nil : level
+            }
+            return (textLevels.min() ?? 0) % 2 == 1
         }
     }
 
-    /// Draws one marker a small gap outside the text's leading edge.
+    /// Places one marker a small gap outside the text's leading edge, inside
+    /// the indent. A marker too wide for the indent ("100." in large text) is
+    /// drawn smaller so it never covers the text; widening the indent instead
+    /// would change the layout as the list grows.
     ///
     /// - Parameters:
     ///   - fragment: The line fragment in text-container coordinates.
     ///   - textEdge: The x offset within the fragment where the text starts:
     ///     its left edge, or its right edge for right-to-left text.
     ///   - baseline: The baseline's y offset within the line fragment.
-    private func drawListMarker(
+    private func listMarkerPlacement(
         _ marker: String,
+        characterIndex: Int?,
         font: NSFont?,
         color: NSColor?,
         fragment: NSRect,
         textEdge: CGFloat,
         rightToLeft: Bool,
         baseline: CGFloat
-    ) {
-        let font = font ?? self.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        let string = NSAttributedString(string: marker, attributes: [
-            .font: font,
-            .foregroundColor: color ?? textColor ?? NSColor.textColor
-        ])
+    ) -> ComposeListMarkerPlacement {
+        var font = font ?? self.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let color = color ?? textColor ?? NSColor.textColor
         let gap: CGFloat = 6
-        let width = string.size().width
+        let minimumGap: CGFloat = 2
+        // The indent between the container edge and the text.
+        let room = rightToLeft ? fragment.width - textEdge : textEdge
+        var string = NSAttributedString(string: marker, attributes: [.font: font, .foregroundColor: color])
+        var size = string.size()
+        while size.width + minimumGap > room, font.pointSize > 4 {
+            let scaled = max(4, (font.pointSize * (room - minimumGap) / size.width * 2).rounded(.down) / 2)
+            font = NSFont(descriptor: font.fontDescriptor, size: min(scaled, font.pointSize - 0.5)) ?? font
+            string = NSAttributedString(string: marker, attributes: [.font: font, .foregroundColor: color])
+            size = string.size()
+        }
         let offset = rightToLeft
-            ? min(textEdge + gap, fragment.width - width)
-            : max(0, textEdge - gap - width)
-        let x = textContainerOrigin.x + fragment.minX + offset
-        let y = textContainerOrigin.y + fragment.minY + baseline - font.ascender
-        string.draw(at: NSPoint(x: x, y: y))
+            ? min(textEdge + gap, fragment.width - size.width)
+            : max(0, textEdge - gap - size.width)
+        let origin = NSPoint(
+            x: textContainerOrigin.x + fragment.minX + offset,
+            y: textContainerOrigin.y + fragment.minY + baseline - font.ascender
+        )
+        return ComposeListMarkerPlacement(
+            characterIndex: characterIndex,
+            marker: string,
+            frame: NSRect(origin: origin, size: size)
+        )
     }
 }
 #endif

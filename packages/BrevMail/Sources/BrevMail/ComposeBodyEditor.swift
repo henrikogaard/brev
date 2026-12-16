@@ -214,6 +214,22 @@ final class ComposeRichTextView: NSTextView, ComposeBodyEditorRichActions {
         didSet { needsDisplay = true }
     }
 
+    /// The characters the edit in progress leaves behind, so `didChangeText`
+    /// can tell whether list numbers below it need a redraw.
+    private var listEditRange: NSRange?
+
+    /// Drops the list waiting on the empty last line without applying it.
+    /// `NSTextView` keeps the list's indent in the typing attributes, so reset
+    /// it too, or new paragraphs would get the indent without the list.
+    func dropPendingList() {
+        guard pendingList != nil else { return }
+        pendingList = nil
+        typingAttributes[.paragraphStyle] = ComposeListMarkers.paragraphStyle(
+            from: typingAttributes[.paragraphStyle] as? NSParagraphStyle,
+            markerFormat: nil
+        )
+    }
+
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         if let textStorage, let layoutManager, let container = textContainer {
@@ -222,7 +238,7 @@ final class ComposeRichTextView: NSTextView, ComposeBodyEditorRichActions {
                 layoutManager: layoutManager,
                 container: container
             )
-            drawListMarkers(in: rect, textStorage: textStorage, layoutManager: layoutManager, container: container)
+            drawListMarkers(in: rect)
             if let quoteBarRange, NSMaxRange(quoteBarRange) <= textStorage.length {
                 let glyphRange = layoutManager.glyphRange(
                     forCharacterRange: quoteBarRange,
@@ -268,13 +284,20 @@ final class ComposeRichTextView: NSTextView, ComposeBodyEditorRichActions {
         if let pendingList, let textStorage {
             // Undo and redo restore text; only typing on the empty line takes the list.
             let isUndoing = undoManager?.isUndoing == true || undoManager?.isRedoing == true
-            self.pendingList = allowed && !isUndoing
+            let kept = allowed && !isUndoing
                 ? pendingList.beforeEdit(
                     replacing: affectedCharRange,
                     with: replacementString,
                     textLength: textStorage.length
                 )
                 : nil
+            if let kept { self.pendingList = kept } else { dropPendingList() }
+        }
+        if allowed {
+            listEditRange = NSRange(
+                location: affectedCharRange.location,
+                length: replacementString.map { ($0 as NSString).length } ?? affectedCharRange.length
+            )
         }
         return allowed
     }
@@ -285,6 +308,13 @@ final class ComposeRichTextView: NSTextView, ComposeBodyEditorRichActions {
             pendingList.apply(to: textStorage)
             self.pendingList = nil
         }
+        // NSTextView redraws only the changed lines, but the numbers below a
+        // list change move too, also when Undo or Redo makes the change.
+        if let listEditRange, let textStorage,
+           ComposeListMarkers.editTouchesList(in: textStorage, editedRange: listEditRange) {
+            setNeedsDisplay(visibleRect)
+        }
+        listEditRange = nil
         super.didChangeText()
     }
 
@@ -1204,13 +1234,7 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
         /// code, heading, table cell, or list formatting.
         private func clearRichFormatting() {
             guard let textView, textView.isRichText, let storage = textView.textStorage else { return }
-            if textView.pendingList != nil {
-                textView.pendingList = nil
-                textView.typingAttributes[.paragraphStyle] = ComposeListMarkers.paragraphStyle(
-                    from: textView.typingAttributes[.paragraphStyle] as? NSParagraphStyle,
-                    markerFormat: nil
-                )
-            }
+            textView.dropPendingList()
             let base = textView.lastAppearanceFont ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
             let selected = textView.selectedRange()
             let range = selected.length > 0 ? selected : editableRange(in: storage)
@@ -2264,6 +2288,9 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             if let pendingList {
                 // Undo and redo restore text; only typing on the empty line takes the list.
                 let isUndoing = textView.undoManager?.isUndoing == true || textView.undoManager?.isRedoing == true
+                // Unlike AppKit, UITextView keeps the list in the typing
+                // attributes, so Return or a multi-line paste here makes list
+                // items, drawn and saved alike; no indent to reset.
                 self.pendingList = allowed && !isUndoing
                     ? pendingList.beforeEdit(
                         replacing: range,

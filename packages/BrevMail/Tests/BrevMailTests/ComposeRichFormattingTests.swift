@@ -264,6 +264,109 @@ struct ComposeRichFormattingTests {
         #expect(harness.html == "Intro<br>Item")
     }
 
+    @Test(
+        "a list dropped by Return or a multi-line paste leaves no list indent on the new paragraphs",
+        arguments: ["\n", "foo\nbar", "\nfoo"]
+    )
+    func droppedListLeavesNoIndent(insertion: String) throws {
+        let harness = Harness(text: "Intro\n")
+        let editor = try harness.mount()
+        editor.setSelectedRange(NSRange(location: 6, length: 0))
+        try harness.perform(.bulletedList, in: editor)
+        if insertion == "\n" {
+            editor.insertNewline(nil)
+        } else {
+            // Paste plain text through AppKit's own paste path, on a private pasteboard.
+            let pasteboard = NSPasteboard(name: NSPasteboard.Name("brev-list-test-\(UUID().uuidString)"))
+            defer { pasteboard.releaseGlobally() }
+            pasteboard.clearContents()
+            pasteboard.setString(insertion, forType: .string)
+            try #require(editor.readSelection(from: pasteboard, type: .string))
+        }
+        editor.insertText("x", replacementRange: editor.selectedRange())
+        harness.flush.performFlush()
+        let storage = try #require(editor.textStorage)
+        storage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: storage.length)) { value, run, _ in
+            let style = value as? NSParagraphStyle
+            #expect(style?.headIndent ?? 0 == 0, "run \(run)")
+            #expect(style?.firstLineHeadIndent ?? 0 == 0, "run \(run)")
+            #expect(style?.textLists.isEmpty ?? true, "run \(run)")
+        }
+        let typingStyle = editor.typingAttributes[.paragraphStyle] as? NSParagraphStyle
+        #expect(typingStyle?.firstLineHeadIndent ?? 0 == 0)
+        #expect(harness.text == "Intro\n" + insertion + "x")
+        let html = try #require(harness.html)
+        #expect(!html.contains("<ul>") && !html.contains("<li>"), "\(html)")
+        #expect(html.hasPrefix("Intro<br>"))
+    }
+
+    @Test("a wide number never overlaps its item's text at the Large text size", arguments: [false, true])
+    func wideNumbersFit(rightToLeft: Bool) throws {
+        let word = rightToLeft ? "عنصر" : "Item"
+        let harness = Harness(text: (1 ... 100).map { "\(word) \($0)" }.joined(separator: "\n"))
+        harness.size = .large
+        let editor = try harness.mount()
+        editor.setSelectedRange(NSRange(location: 0, length: editor.string.utf16.count))
+        try harness.perform(.numberedList, in: editor)
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        let layoutManager = try #require(editor.layoutManager)
+        let container = try #require(editor.textContainer)
+        layoutManager.ensureLayout(for: container)
+        let placements = editor.listMarkerPlacements(in: editor.bounds)
+        #expect(placements.count == 100)
+        #expect(placements.last?.marker.string == "100.")
+        for placement in placements {
+            let index = try #require(placement.characterIndex)
+            // All of the item's first line, wherever its glyphs sit.
+            var lineGlyphs = NSRange()
+            _ = layoutManager.lineFragmentRect(
+                forGlyphAt: layoutManager.glyphIndexForCharacter(at: index),
+                effectiveRange: &lineGlyphs
+            )
+            var line = layoutManager.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil)
+            if (editor.string as NSString).character(at: NSMaxRange(line) - 1) == 0x0A { line.length -= 1 }
+            let glyphs = layoutManager.glyphRange(forCharacterRange: line, actualCharacterRange: nil)
+            let text = layoutManager.boundingRect(forGlyphRange: glyphs, in: container)
+                .offsetBy(dx: editor.textContainerOrigin.x, dy: editor.textContainerOrigin.y)
+            #expect(!placement.frame.intersects(text), "\(placement.marker.string) \(placement.frame) \(text)")
+            #expect(rightToLeft ? placement.frame.minX > text.maxX : placement.frame.maxX < text.minX)
+            #expect(placement.frame.minX >= editor.textContainerOrigin.x - 0.5)
+            #expect(placement.frame.maxX <= editor.textContainerOrigin.x + container.size.width + 0.5)
+        }
+        #expect(harness.html?.hasPrefix("<ol><li>\(word) 1</li>") == true)
+    }
+
+    @Test("Undo and Redo of Clear Formatting redraw the numbers below the change")
+    func undoRedrawsNumbersBelow() throws {
+        let harness = Harness(text: "A\nB\nC")
+        let editor = try harness.mount(inWindow: true)
+        let undoManager = try #require(editor.undoManager)
+        undoManager.groupsByEvent = false
+        editor.setSelectedRange(NSRange(location: 0, length: 5))
+        try harness.perform(.numberedList, in: editor)
+        undoManager.beginUndoGrouping()
+        editor.setSelectedRange(NSRange(location: 2, length: 1))
+        try harness.perform(.clearFormatting, in: editor)
+        editor.breakUndoCoalescing()
+        undoManager.endUndoGrouping()
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        #expect(editor.listMarkerPlacements(in: editor.bounds).map(\.marker.string) == ["1.", "1."])
+
+        let layoutManager = try #require(editor.layoutManager)
+        let cLine = layoutManager.lineFragmentRect(forGlyphAt: layoutManager.glyphIndexForCharacter(at: 4), effectiveRange: nil)
+            .offsetBy(dx: editor.textContainerOrigin.x, dy: editor.textContainerOrigin.y)
+        let cMarker = NSRect(x: cLine.minX, y: cLine.minY, width: 24, height: cLine.height)
+        for step in ["undo", "redo"] {
+            let invalidated = try InvalidationSpy.record(in: editor) {
+                if step == "undo" { undoManager.undo() } else { undoManager.redo() }
+            }
+            #expect(invalidated.contains { $0.contains(cMarker) }, "after \(step): \(invalidated)")
+        }
+        #expect(editor.listMarkerPlacements(in: editor.bounds).map(\.marker.string) == ["1.", "1."])
+        undoManager.undo()
+        #expect(editor.listMarkerPlacements(in: editor.bounds).map(\.marker.string) == ["1.", "2.", "3."])
+    }
+
     @Test("a right-to-left list item shows its marker in the right-hand indent")
     func rightToLeftMarker() throws {
         let harness = Harness(text: "مرحبا بالعالم")
@@ -306,6 +409,43 @@ struct ComposeRichFormattingTests {
     }
 
     // MARK: - Helpers
+
+    /// Records the rects a `ComposeRichTextView` marks for redraw, by adding a
+    /// recording override of `setNeedsDisplay(_:)` to that class once.
+    @MainActor
+    private enum InvalidationSpy {
+        private static var target: ComposeRichTextView?
+        private static var rects: [NSRect] = []
+        private static var isInstalled = false
+
+        static func record(in editor: ComposeRichTextView, during body: () -> Void) throws -> [NSRect] {
+            try install()
+            target = editor
+            rects = []
+            body()
+            target = nil
+            return rects
+        }
+
+        private static func install() throws {
+            guard !isInstalled else { return }
+            let selector = #selector(NSView.setNeedsDisplay(_:))
+            let inherited = try #require(class_getInstanceMethod(NSView.self, selector))
+            typealias Original = @convention(c) (NSView, Selector, NSRect) -> Void
+            let original = unsafeBitCast(method_getImplementation(inherited), to: Original.self)
+            let block: @convention(block) (NSView, NSRect) -> Void = { view, rect in
+                if view === InvalidationSpy.target { InvalidationSpy.rects.append(rect) }
+                original(view, selector, rect)
+            }
+            try #require(class_addMethod(
+                ComposeRichTextView.self,
+                selector,
+                imp_implementationWithBlock(block),
+                method_getTypeEncoding(inherited)
+            ))
+            isInstalled = true
+        }
+    }
 
     /// Renders the editor and reports whether anything is painted in the
     /// leading indent of the paragraph's first line (or of the empty last line

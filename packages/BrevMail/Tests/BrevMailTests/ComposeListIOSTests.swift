@@ -72,6 +72,39 @@ struct ComposeListIOSTests {
         #expect(harness.html == "Intro!<br>Item")
     }
 
+    /// AppKit drops the list but keeps its indent (2026-12-16 review); on iOS
+    /// the typing attributes keep the whole list, so the new lines become list
+    /// items. Either way the screen and the HTML must agree.
+    @Test(
+        "Return or a multi-line insert after a list on an empty line never leaves a list indent without a list",
+        arguments: ["\n", "foo\nbar", "\nfoo"]
+    )
+    func listIndentMatchesList(insertion: String) throws {
+        let harness = Harness(text: "Intro\n")
+        let mounted = try harness.mount()
+        defer { mounted.teardown() }
+        let editor = mounted.editor
+        let target = try #require(harness.targetBox.target)
+        editor.selectedRange = NSRange(location: 6, length: 0)
+        target.toggleBulletedList()
+        editor.insertText(insertion)
+        editor.insertText("x")
+        harness.flush.performFlush()
+        let storage = editor.textStorage
+        var hasList = false
+        storage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: storage.length)) { value, run, _ in
+            let style = value as? NSParagraphStyle
+            let isListItem = !(style?.textLists.isEmpty ?? true)
+            hasList = hasList || isListItem
+            #expect((style?.headIndent ?? 0 > 0) == isListItem, "run \(run)")
+            #expect((style?.firstLineHeadIndent ?? 0 > 0) == isListItem, "run \(run)")
+        }
+        #expect(harness.text == "Intro\n" + insertion + "x")
+        let html = try #require(harness.html)
+        #expect(html.contains("<li>") == hasList, "\(html)")
+        #expect(html.hasPrefix("Intro"))
+    }
+
     // MARK: - Helpers
 
     private static func editor(in view: UIView) -> ComposeBodyTextView? {
