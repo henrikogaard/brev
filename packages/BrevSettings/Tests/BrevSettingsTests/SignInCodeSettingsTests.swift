@@ -36,8 +36,48 @@ struct SignInCodeSettingsTests {
         settings.setAccountOverride(accountID: accountA, codesEnabled: false, linksEnabled: false)
         #expect(!settings.accountOverride(for: accountA).codesEnabled)
         #expect(settings.accountOverride(for: accountB).linksEnabled)
-        #expect(SignInCodeSettings.leavesMessageUnchanged)
+        #expect(settings.accountOverride(for: accountA).afterUse == .leaveUnchanged)
         #expect(SignInCodeSettings.panelTimeout == 60)
+    }
+
+    @Test("Post-use action defaults to leave unchanged, is per account and survives a consent change")
+    func afterUseAction() throws {
+        var settings = SignInCodeSettings.defaults
+        #expect(settings.accountOverride(for: accountA).afterUse == .leaveUnchanged)
+        settings.setAccountOverride(accountID: accountA, codesEnabled: true, linksEnabled: false, afterUse: .archive)
+        settings.setAccountOverride(accountID: accountB, codesEnabled: true, linksEnabled: false, afterUse: .markRead)
+        settings.setAccountOverride(accountID: accountA, codesEnabled: false, linksEnabled: true)
+        #expect(settings.accountOverride(for: accountA).afterUse == .archive)
+        #expect(settings.accountOverride(for: accountB).afterUse == .markRead)
+        #expect(settings.accountOverride(for: "other").afterUse == .leaveUnchanged)
+
+        let suite = "SignInCodeSettings-afterUse-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        settings.save(to: defaults)
+        let reloaded = SignInCodeSettings.load(from: defaults)
+        #expect(reloaded == settings)
+        let data = try #require(defaults.data(forKey: SignInCodeSettings.Key.accountOverrides))
+        let records = try #require(JSONSerialization.jsonObject(with: data) as? [String: [String: Any]])
+        #expect(records[accountA]?["afterUse"] as? String == "archive")
+        #expect(records[accountB]?["afterUse"] as? String == "markRead")
+    }
+
+    @Test("Records without a valid post-use action load with consent intact and leave unchanged", arguments: [
+        #"{"account":{"accountID":"account","codesEnabled":true,"linksEnabled":false}}"#,
+        #"{"account":{"accountID":"account","codesEnabled":true,"linksEnabled":false,"afterUse":"delete"}}"#,
+        #"{"account":{"accountID":"account","codesEnabled":true,"linksEnabled":false,"afterUse":7}}"#,
+        #"{"account":{"accountID":"account","codesEnabled":true,"linksEnabled":false,"afterUse":null}}"#
+    ])
+    func missingOrInvalidAfterUse(_ json: String) throws {
+        let suite = "SignInCodeSettings-legacy-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(Data(json.utf8), forKey: SignInCodeSettings.Key.accountOverrides)
+        let loaded = SignInCodeSettings.load(from: defaults).accountOverride(for: "account")
+        #expect(loaded.codesEnabled)
+        #expect(!loaded.linksEnabled)
+        #expect(loaded.afterUse == .leaveUnchanged)
     }
 
     @Test("Persistence writes only the supplied local defaults")

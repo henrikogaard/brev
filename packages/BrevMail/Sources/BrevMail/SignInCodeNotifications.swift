@@ -199,6 +199,8 @@ public struct SignInCodeLinkConfirmation: Identifiable, Equatable, Sendable,
     public var id: String { "\(accountID):\(messageID)" }
     public let accountID: String
     public let messageID: String
+    /// The folder the message arrived in, used only for the after-use action.
+    public let folderID: String?
     public let sender: String
     public let destination: String
     public let host: String
@@ -206,12 +208,14 @@ public struct SignInCodeLinkConfirmation: Identifiable, Equatable, Sendable,
     public init(
         accountID: String,
         messageID: String,
+        folderID: String? = nil,
         sender: String,
         destination: String,
         host: String
     ) {
         self.accountID = accountID
         self.messageID = messageID
+        self.folderID = folderID
         self.sender = sender
         self.destination = destination
         self.host = host
@@ -308,6 +312,9 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
     private let provenanceDefaults: UserDefaults
     /// Optional re-extractor for cold background notification wakes.
     public var backgroundReextractor: BackgroundReextractor?
+    /// Called with the message's identifiers after the person copies a code or
+    /// confirms opening a link; never on dismiss or expiry.
+    public var onUsed: (@MainActor (SignInCodeUsedMessage) -> Void)?
 
     var storedEntryCount: Int { entries.count }
 
@@ -481,6 +488,11 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
         else { return false }
 
         _ = pasteboard.writeConcealed(code)
+        onUsed?(SignInCodeUsedMessage(
+            accountID: presentation.accountID,
+            messageID: presentation.messageID,
+            folderID: presentation.folderID ?? route.folderID
+        ))
         return true
     }
 
@@ -526,6 +538,7 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
         let confirmation = SignInCodeLinkConfirmation(
             accountID: presentation.accountID,
             messageID: presentation.messageID,
+            folderID: presentation.folderID ?? route.folderID,
             sender: presentation.sender,
             destination: destination,
             host: host
@@ -533,6 +546,15 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
         guard confirmation.destinationURL != nil else { return nil }
         pendingLinkConfirmation = confirmation
         return confirmation
+    }
+
+    /// Reports that the person confirmed opening the link, so the after-use action can run.
+    public func noteLinkOpened(_ confirmation: SignInCodeLinkConfirmation) {
+        onUsed?(SignInCodeUsedMessage(
+            accountID: confirmation.accountID,
+            messageID: confirmation.messageID,
+            folderID: confirmation.folderID
+        ))
     }
 
     /// Clears the pending foreground link confirmation after the user opens or cancels it.

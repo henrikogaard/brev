@@ -119,6 +119,43 @@ struct SignInCodePanelTests {
         #expect(controller.activePresentation == nil)
     }
 
+    @Test("only Copy and Open report the message as used; dismiss, Escape and timeout do not")
+    func usedReportedOnlyForCopyAndOpen() async {
+        let controller = SignInCodePanelStateController(
+            pasteboard: MockConcealedPasteboard(),
+            clipboardClearDelay: nil,
+            copiedDismissDelay: .milliseconds(5),
+            isAppActive: { true }
+        )
+        var used: [SignInCodeUsedMessage] = []
+        controller.onUsed = { used.append($0) }
+        func present(_ id: String) {
+            controller.present(SignInCodePresentation(
+                accountID: "acct-1",
+                messageID: id,
+                folderID: "INBOX",
+                sender: "GitHub \(id)",
+                content: .code("482913"),
+                timeout: 60
+            ))
+        }
+        present("dismissed")
+        controller.dismissActive()
+        present("escaped")
+        #expect(controller.handleEscapeKey())
+        #expect(used.isEmpty)
+
+        present("copied")
+        controller.copyActiveCode()
+        await controller.awaitPendingCopyTasksForTesting()
+        #expect(used == [SignInCodeUsedMessage(accountID: "acct-1", messageID: "copied", folderID: "INBOX")])
+
+        present("opened")
+        controller.noteActiveUsed()
+        #expect(used.last == SignInCodeUsedMessage(accountID: "acct-1", messageID: "opened", folderID: "INBOX"))
+        #expect(used.count == 2)
+    }
+
     @Test("newer code from the same account and sender replaces older instead of stacking")
     func sameSenderReplacesOlder() {
         let controller = SignInCodePanelStateController(

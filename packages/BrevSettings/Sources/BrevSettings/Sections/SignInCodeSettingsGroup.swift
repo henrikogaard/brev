@@ -31,21 +31,27 @@ struct SignInCodeSettingsGroup: View {
     /// Whether to display inline sender authentication verification guidance
     /// on eligible account cards even before a toggle is enabled.
     let showsVerificationGuidance: Bool
+    /// Whether the account has somewhere to archive to (an Archive or All Mail
+    /// folder); Archive is offered as a post-use action only when it does.
+    let isArchiveAvailable: (BrevAccount.ID) async -> Bool
     /// Called after a consent change so the arrival controller can cancel
     /// pending work for the account.
     var onChange: (BrevAccount.ID) -> Void = { _ in }
     @State private var settings: SignInCodeSettings
+    @State private var archiveAvailability: [BrevAccount.ID: Bool] = [:]
     private let defaults: UserDefaults
 
     init(
         accounts: [BrevAccount],
         settingsStore: SettingsPersistenceStore,
         isAvailable: @escaping (BrevAccount.ID) -> Bool,
+        isArchiveAvailable: @escaping (BrevAccount.ID) async -> Bool = { _ in false },
         showsVerificationGuidance: Bool = false,
         onChange: @escaping (BrevAccount.ID) -> Void = { _ in }
     ) {
         self.accounts = accounts
         self.isAvailable = isAvailable
+        self.isArchiveAvailable = isArchiveAvailable
         self.showsVerificationGuidance = showsVerificationGuidance
         self.onChange = onChange
         defaults = settingsStore.defaults
@@ -126,6 +132,24 @@ struct SignInCodeSettingsGroup: View {
                 subtitle: String(localized: "Open a sign-in link after seeing its real destination.", bundle: .module),
                 isOn: binding(account.id, codes: false)
             )
+            SettingsPickerRow(
+                symbolName: "tray.and.arrow.down",
+                title: String(localized: "After using a code or link", bundle: .module),
+                subtitle: String(
+                    localized: "What happens to the message after you copy the code or open the link. Dismissing the panel never changes it.",
+                    bundle: .module
+                ),
+                selection: afterUseBinding(account.id)
+            ) {
+                Text("Leave unchanged", bundle: .module).tag(SignInCodeSettings.AfterUseAction.leaveUnchanged)
+                Text("Mark as read", bundle: .module).tag(SignInCodeSettings.AfterUseAction.markRead)
+                if archiveAvailability[account.id] == true {
+                    Text("Archive", bundle: .module).tag(SignInCodeSettings.AfterUseAction.archive)
+                }
+            }
+            .task(id: account.id) {
+                archiveAvailability[account.id] = await isArchiveAvailable(account.id)
+            }
             let current = settings.accountOverride(for: account.id)
             if showsVerificationGuidance || current.codesEnabled || current.linksEnabled {
                 SettingsInfoCallout(
@@ -147,6 +171,27 @@ struct SignInCodeSettingsGroup: View {
                 tone: .info
             )
         }
+    }
+
+    /// A stored Archive choice shows as Leave unchanged while the account has no
+    /// Archive destination, matching what the dispatch does.
+    private func afterUseBinding(_ accountID: BrevAccount.ID) -> Binding<SignInCodeSettings.AfterUseAction> {
+        Binding(
+            get: {
+                let stored = settings.accountOverride(for: accountID).afterUse
+                return stored == .archive && archiveAvailability[accountID] != true ? .leaveUnchanged : stored
+            },
+            set: { action in
+                let current = settings.accountOverride(for: accountID)
+                settings.setAccountOverride(
+                    accountID: accountID,
+                    codesEnabled: current.codesEnabled,
+                    linksEnabled: current.linksEnabled,
+                    afterUse: action
+                )
+                settings.save(to: defaults)
+            }
+        )
     }
 
     private func binding(_ accountID: BrevAccount.ID, codes: Bool) -> Binding<Bool> {

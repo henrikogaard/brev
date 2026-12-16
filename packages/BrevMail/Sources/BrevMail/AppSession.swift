@@ -655,6 +655,15 @@ public final class AppSession {
             }
         }
         panelController.themeProvider = { [weak self] in self?.theme ?? .brevMonoLight }
+        let afterUse = SignInCodeAfterUseDispatcher(
+            settings: { SignInCodeSettings.load(from: .standard) },
+            executor: notificationActionExecutor
+        )
+        let applyAfterUse: @MainActor (SignInCodeUsedMessage) -> Void = { message in
+            Task { await afterUse.apply(to: message) }
+        }
+        panelController.stateController.onUsed = applyAfterUse
+        notificationPresenter.onUsed = applyAfterUse
         notificationPresenter.backgroundReextractor = { [weak self] route in
             await self?.reextractSignInCodeForNotificationAction(route: route)
         }

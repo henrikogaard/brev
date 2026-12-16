@@ -133,6 +133,64 @@ struct SignInCodeNotificationTests {
         #expect(linkCategory.actions.map(\.identifier) == [SignInCodeNotificationPolicy.openLinkActionIdentifier])
     }
 
+    @Test("Copy code reports the used message; a refused copy and a cancelled link do not")
+    func copyCodeReportsUsedMessage() async {
+        let (provenanceDefaults, suiteName) = isolatedProvenanceDefaults()
+        defer { provenanceDefaults.removePersistentDomain(forName: suiteName) }
+        var codesEnabled = true
+        let presenter = SignInCodeNotificationPresenter(
+            scheduler: MockSignInNotificationScheduler(),
+            pasteboard: RecordingSignInPasteboard(),
+            settings: {
+                var consent = SignInCodeSettings()
+                consent.setAccountOverride(accountID: "acct-1", codesEnabled: codesEnabled, linksEnabled: true)
+                return consent
+            },
+            now: { Date(timeIntervalSince1970: 1_700_000_000) },
+            provenanceDefaults: provenanceDefaults
+        )
+        var used: [SignInCodeUsedMessage] = []
+        presenter.onUsed = { used.append($0) }
+        func present(_ id: String, _ content: SignInCodePresentation.Content) {
+            presenter.present(SignInCodePresentation(
+                accountID: "acct-1",
+                messageID: id,
+                folderID: "INBOX",
+                sender: "Linear",
+                content: content,
+                timeout: 60
+            ))
+        }
+
+        codesEnabled = false
+        present("refused", .code("111222"))
+        let refused = await presenter.handleCopyCodeAction(
+            route: NotificationMailRoute(accountID: "acct-1", folderID: "INBOX", messageID: "refused")
+        )
+        #expect(!refused)
+        #expect(used.isEmpty)
+
+        codesEnabled = true
+        present("link", .link(destination: "https://example.com/in", host: "example.com"))
+        let confirmation = await presenter.handleOpenLinkAction(
+            route: NotificationMailRoute(accountID: "acct-1", folderID: "INBOX", messageID: "link")
+        )
+        // Showing the confirmation, or cancelling it, never acts on the message.
+        #expect(confirmation?.folderID == "INBOX")
+        presenter.clearPendingLinkConfirmation()
+        #expect(used.isEmpty)
+
+        if let confirmation { presenter.noteLinkOpened(confirmation) }
+        #expect(used == [SignInCodeUsedMessage(accountID: "acct-1", messageID: "link", folderID: "INBOX")])
+
+        present("copied", .code("482913"))
+        let copied = await presenter.handleCopyCodeAction(
+            route: NotificationMailRoute(accountID: "acct-1", folderID: "INBOX", messageID: "copied")
+        )
+        #expect(copied)
+        #expect(used.last == SignInCodeUsedMessage(accountID: "acct-1", messageID: "copied", folderID: "INBOX"))
+    }
+
     private func isolatedProvenanceDefaults() -> (defaults: UserDefaults, suiteName: String) {
         let suiteName = "eu.brevmail.tests.signin-notif.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName) ?? .standard

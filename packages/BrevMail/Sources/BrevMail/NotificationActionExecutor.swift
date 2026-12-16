@@ -90,6 +90,12 @@ public final class NotificationActionExecutor {
         }
     }
 
+    /// Whether the account is connected and has an Archive destination.
+    public func canArchive(accountID: String) async -> Bool {
+        guard let backend = await resolveBackend(for: accountID) else { return false }
+        return await resolveArchiveFolder(for: backend, sourceID: nil) != nil
+    }
+
     private func resolveBackend(for accountID: String) async -> (any MailBackend)? {
         if let existing = backend(for: accountID) {
             return existing

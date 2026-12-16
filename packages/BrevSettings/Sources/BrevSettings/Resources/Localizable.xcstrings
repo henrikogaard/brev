@@ -562,6 +562,17 @@
         }
       }
     },
+    "After using a code or link": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Etter bruk av kode eller lenke"
+          }
+        }
+      }
+    },
     "AI Writer": {
       "extractionState": "manual",
       "localizations": {
@@ -7817,6 +7828,17 @@
         }
       }
     },
+    "Leave unchanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La stå uendret"
+          }
+        }
+      }
+    },
     "Let local AI agents on this Mac search and read cached mail through a private local socket, with no network ports and per-call approval in Brev for any change.": {
       "extractionState": "manual",
       "localizations": {
@@ -8292,6 +8314,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lavere dekning viser mer av den uskarpe bakgrunnen. Tekst og ikoner forblir tydelige."
+          }
+        }
+      }
+    },
+    "Mark as read": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merk som lest"
           }
         }
       }
@@ -16379,6 +16412,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vekter lastes bare ned når du trykker på Last ned, verifiseres med SHA-256, lagres lokalt utenfor sikkerhetskopier og kjører uten nett på denne enheten."
+          }
+        }
+      }
+    },
+    "What happens to the message after you copy the code or open the link. Dismissing the panel never changes it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hva som skjer med meldingen etter at du kopierer koden eller åpner lenken. Å lukke panelet endrer aldri meldingen."
           }
         }
       }
