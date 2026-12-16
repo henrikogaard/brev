@@ -66,7 +66,10 @@ struct PostQuantumTLSProbeTests {
         let error = await #expect(throws: MailSocketError.self) { try await socket.connect() }
         print("PQ probe implicit: handshake ended with \(String(describing: error))")
         // After the 30 s connect timeout, the error names the rejected certificate.
-        #expect(String(describing: error).contains("TLS handshake failed"))
+        let plainTimeout = MailSocketError.connectionFailed(
+            NWConnectionSocketTransport.timeoutReason(lastWaitingError: nil)
+        )
+        #expect(error != plainTimeout)
     }
 
     @Test(

@@ -188,6 +188,17 @@
         }
       }
     },
+    "Connection timed out before the handshake completed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tidsavbrudd for tilkoblingen før håndtrykket var fullført."
+          }
+        }
+      }
+    },
     "Couldn't encode the saved mail credential.": {
       "extractionState": "manual",
       "localizations": {
@@ -1416,6 +1427,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Denne planlagte meldingen er ikke lenger tilgjengelig."
+          }
+        }
+      }
+    },
+    "TLS handshake did not complete. The server certificate may not be trusted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TLS-håndtrykket ble ikke fullført. Serversertifikatet er kanskje ikke klarert."
+          }
+        }
+      }
+    },
+    "TLS handshake failed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TLS-håndtrykket mislyktes: %@"
           }
         }
       }

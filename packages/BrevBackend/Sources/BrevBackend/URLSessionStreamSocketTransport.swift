@@ -187,7 +187,10 @@ final class URLSessionStreamSocketTransport: MailSocketConnection, @unchecked Se
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + readTimeout) {
                 let timedOut = gate.resume(
                     throwing: MailSocketError.connectionFailed(
-                        "TLS handshake did not complete. The server certificate may not be trusted."
+                        String(
+                            localized: "TLS handshake did not complete. The server certificate may not be trusted.",
+                            bundle: .module
+                        )
                     )
                 )
                 if timedOut { task.cancel() }
@@ -200,7 +203,7 @@ final class URLSessionStreamSocketTransport: MailSocketConnection, @unchecked Se
                 if let error {
                     gate.resume(
                         throwing: MailSocketError.connectionFailed(
-                            "TLS handshake failed: \(error.localizedDescription)"
+                            String(localized: "TLS handshake failed: \(error.localizedDescription)", bundle: .module)
                         )
                     )
                 } else {

@@ -139,9 +139,12 @@ final class NWConnectionSocketTransport: MailSocketConnection, @unchecked Sendab
     /// on, such as a rejected certificate, or a plain timeout otherwise.
     static func timeoutReason(lastWaitingError: NWError?) -> String {
         if let lastWaitingError, case .tls = lastWaitingError {
-            return "TLS handshake failed: \(lastWaitingError.localizedDescription)"
+            return String(
+                localized: "TLS handshake failed: \(lastWaitingError.localizedDescription)",
+                bundle: .module
+            )
         }
-        return "Connection timed out before the handshake completed."
+        return String(localized: "Connection timed out before the handshake completed.", bundle: .module)
     }
 
     /// Read up to `maxLength` bytes from the stream.
