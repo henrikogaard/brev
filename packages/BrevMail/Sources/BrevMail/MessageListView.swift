@@ -1110,6 +1110,14 @@ public struct MessageListView: View {
     }
     #endif
 
+    /// Bulk Archive needs an archive folder and does nothing while that folder
+    /// is open: `bulkMove` drops headers that are already there. Without a
+    /// current folder, the rule is unchanged.
+    private var canBulkArchive: Bool {
+        guard let folder else { return archiveFolder != nil }
+        return MessageRowQuickActions.canArchive(folderID: folder.id, archiveFolderID: archiveFolder?.id)
+    }
+
     #if os(macOS)
     @ViewBuilder
     private func bulkActionBar(visibleHeaders: [MessageHeader]) -> some View {
@@ -1126,14 +1134,6 @@ public struct MessageListView: View {
         ) {
             bulkOverflowMenu(visibleHeaders: visibleHeaders)
         }
-    }
-
-    /// Bulk Archive needs an archive folder and does nothing while that folder
-    /// is open: `bulkMove` drops headers that are already there. Without a
-    /// current folder, the rule is unchanged.
-    private var canBulkArchive: Bool {
-        guard let folder else { return archiveFolder != nil }
-        return MessageRowQuickActions.canArchive(folderID: folder.id, archiveFolderID: archiveFolder?.id)
     }
 
     /// The bulk handlers shared by the action bar and, on macOS, the reader
