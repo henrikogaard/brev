@@ -11375,3 +11375,27 @@ buttons, and package-aware localization.
 - Verified locally: BrevSettings focused suites (RetiredPushRelayCleanup, Backup, SettingsSearch*, NotificationSettings, SettingsNavigationState, SecurityKeyMaterialMigration) 90 tests passed; BrevGmail 332 passed; BrevJMAP 48 passed; BrevBackend 1295 passed; BrevMail `NewMailNotificationCoordinatorTests` 6 passed and the BrevMail test target builds; swiftformat and swiftlint clean on changed files (14 pre-existing `statement_position` warnings in Gmail files untouched); privacy-audit, test-remote-push-retired and test-privacy-audit-coverage OK.
 - Not run locally: `tuist`/`xcodebuild` iOS and macOS app builds (CI `build (BrevIOS)` and `build (BrevMacOS)` cover them; no project file changes were needed because no files under `apps/` were added or removed), snapshot suites, full BrevMail/BrevSettings suites, device check that an upgraded iPhone no longer registers for APNs.
 - Review round 1: `test-remote-push-retired.sh` now requires `rg` and fails closed on any rg status other than 0/1 (proved: no rg → fails, rg exiting 2 → fails, real rg → OK). PRIVACY.md, CHANGELOG and the privacy design doc tell users of JMAP push or their own relay to delete that subscription/registration on their server. Removed 4 more orphaned relay strings from the BrevSettings catalog (unreferenced since before this branch).
+## 2026-12-16 — Agent — feature/post-quantum-tls (#401)
+
+- Goal: check whether Brev's mail transports offer post-quantum TLS key exchange (`X25519MLKEM768`), and make the security doc say what is and isn't post-quantum.
+- Docs: added "Post-quantum status" to `docs/design/privacy-and-security.md`. The S/MIME "Inbound verification & decryption: Supported" line was already corrected on main by 8850e600; checked it against `BrevCryptoProcessor` (production path returns only `.encrypted` or `.signed(.unverified)` from MIME types) and left it.
+- Loopback checks on this Mac (macOS 27.3, SDK 27.2), Homebrew OpenSSL 4.1 `s_server -trace` with a throwaway self-signed P-256 cert, driven by the new opt-in `PostQuantumTLSProbeTests` through `MailSocketConnectionFactory`. STARTTLS went through a throwaway python3 front that answered the IMAP or SMTP greeting and `STARTTLS`, then relayed bytes to `s_server`. No packet capture tool was used; the server trace is the evidence. Every ClientHello offered `supported_groups` GREASE, X25519MLKEM768 (4588), x25519, P-256, P-384, P-521 and sent `key_share` for GREASE, X25519MLKEM768 and x25519.
+
+  | Path | Server groups | ServerHello group | Result |
+  | --- | --- | --- | --- |
+  | Implicit TLS (two servers, 993 and 465 roles) | X25519MLKEM768 | X25519MLKEM768 | Client rejected the cert (alert 42) |
+  | Implicit TLS | X25519:P-256 | x25519 | Client rejected the cert (alert 42) |
+  | Implicit TLS | P-256 | P-256 after HelloRetryRequest | Client rejected the cert (alert 42) |
+  | IMAP STARTTLS | X25519MLKEM768 | X25519MLKEM768 | Client rejected the cert (alert 46) |
+  | SMTP STARTTLS | X25519MLKEM768 | X25519MLKEM768 | Client rejected the cert (alert 46) |
+  | IMAP STARTTLS | X25519:P-256 | x25519 | Client rejected the cert (alert 46) |
+  | SMTP STARTTLS | X25519:P-256 | x25519 | Client rejected the cert (alert 46) |
+
+- STARTTLS needed no change for post-quantum. `URLSessionStreamTask.startSecureConnection()` sends the same ClientHello as Network.framework.
+- Bugs found and fixed:
+  - STARTTLS with an untrusted certificate hung forever: after the in-place upgrade fails trust evaluation, the stream task never completes the handshake probe read, and its 30 s read timeout does not fire (seen for more than 5 minutes; a throwaway probe confirmed that only `cancel()` completes the read). `forceHandshakeCompletion` now cancels the task after 30 s and throws `connectionFailed`.
+  - Implicit TLS with an untrusted certificate sat in `.waiting(.tls(-9808))` until the 30 s connect timeout and reported "timed out". `NWConnectionSocketTransport` now fails at once on a TLS error while waiting and cancels the connection. After the fix the implicit probe fails in about 1 s with the certificate error.
+- Negotiated group: the SDK 27.2 headers and Network swiftinterface have no public API for the key-exchange group (`sec_protocol_metadata` exposes protocol version and cipher suite only), and `URLSessionStreamTask` exposes no TLS metadata. No diagnostics added; the server log or a capture is the way to see it.
+- Verification: transport suites (`NWConnectionSocketTransport|URLSessionStreamSocketTransport|MailSocket|PostQuantumTLSProbe|NetworkIMAPSessionTransport|NetworkSMTPSessionTransport|NetworkManageSieve`) passed, 30 tests in 9 suites, probe tests skipped without the env var. Probe runs above all passed after the fixes. swiftformat lint clean; swiftlint reports only two existing `identical_operands` warnings in `MailSocketError` tests. `git diff --check` clean.
+- Not checked: login and sync against a real classical or post-quantum mail server (the self-signed cert stops the handshake after the group is chosen), Dovecot or Postfix, packet captures, ManageSieve (same factory and transports), and iOS 26. All scratch certs, scripts and servers were removed.
+- Handoff, Mac mini: run the same probe on an iOS 26 simulator or device for implicit TLS and IMAP and SMTP STARTTLS, against PQ and classical servers.
