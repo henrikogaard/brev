@@ -115,12 +115,12 @@ struct MacMailAuxiliaryWindowConfigurationTests {
         var closeRequests = 0
         let fixture = ComposeAcceleratorFixture {}
         defer { fixture.window.close() }
-        fixture.bridge.windowCloseAction = {
+        fixture.bridge.windowCloseAction = { _ in
             closeRequests += 1
             return true
         }
         fixture.bridge.updateToolbar()
-        #expect(fixture.delegate.windowCloseAction?() == true)
+        #expect(fixture.delegate.windowCloseAction?(.window) == true)
         #expect(closeRequests == 1)
 
         fixture.bridge.removeFromSuperview()
@@ -170,7 +170,13 @@ struct MacMailAuxiliaryWindowConfigurationTests {
         """))
         // Send warnings run before the countdown; the countdown still owns the send.
         #expect(compose.contains("beginCountdown: { beginUndoSend(action: $0) }"))
-        #expect(compose.contains("send: { await send(bypassingSendGuard: $0) }"))
+        #expect(compose.contains("""
+        send: { skipsSendGuard in
+                        // Tracked so quitting Brev mid-send waits for it (bounded).
+                        await ComposeDismissalSaveTracker.shared.track {
+                            await send(bypassingSendGuard: skipsSendGuard)
+                        }.value
+        """))
     }
 
     @Test(
@@ -408,23 +414,34 @@ struct MacMailAuxiliaryWindowCloseRoutingTests {
     @Test("a compose window runs its content close first and closes when the content allows it")
     @MainActor
     func composeWindowRoutesCloseToContent() {
-        var requests = 0
-        #expect(MacMailAuxiliaryWindowCloseRouting.shouldCloseWindow(routingTo: {
-            requests += 1
+        var reasons: [ComposeMacCloseReason] = []
+        #expect(MacMailAuxiliaryWindowCloseRouting.shouldCloseWindow(routingTo: { reason in
+            reasons.append(reason)
             return true
         }))
-        #expect(requests == 1)
+        #expect(reasons == [.window])
     }
 
     @Test("a compose window stays open when its content refuses to close")
     @MainActor
     func composeWindowStaysOpenWhenContentRefuses() {
         var requests = 0
-        #expect(!MacMailAuxiliaryWindowCloseRouting.shouldCloseWindow(routingTo: {
+        #expect(!MacMailAuxiliaryWindowCloseRouting.shouldCloseWindow(routingTo: { _ in
             requests += 1
             return false
         }))
         #expect(requests == 1)
+    }
+
+    @Test("quit and main-window teardown reach the content as a teardown close")
+    @MainActor
+    func teardownReasonReachesContent() {
+        var reasons: [ComposeMacCloseReason] = []
+        _ = MacMailAuxiliaryWindowCloseRouting.shouldCloseWindow(
+            routingTo: { reasons.append($0); return true },
+            reason: .teardown
+        )
+        #expect(reasons == [.teardown])
     }
 }
 

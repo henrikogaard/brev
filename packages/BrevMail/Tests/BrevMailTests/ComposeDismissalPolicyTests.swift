@@ -140,38 +140,202 @@ struct ComposeDismissalPolicyTests {
 
     // MARK: macOS close (window close button, Command-W, File > Close, toolbar Close)
 
+    private func macDecision(
+        _ state: ComposeDismissalState,
+        written: Bool = false,
+        sendingOrSaving: Bool = false,
+        reason: ComposeMacCloseReason = .window
+    ) -> ComposeMacCloseDecision {
+        ComposeDismissalPolicy.macCloseDecision(
+            for: state,
+            isSendingOrSaving: sendingOrSaving,
+            hasWrittenDraftInSession: written,
+            reason: reason
+        )
+    }
+
     @Test("closing an untouched compose on Mac, including a prefilled reply, closes without saving a draft")
     func macCloseOfCleanComposeSkipsSave() {
-        #expect(ComposeDismissalPolicy.macCloseDecision(for: state(), hasWrittenDraftInSession: false)
-            == .closeWithoutSaving)
+        #expect(macDecision(state()) == .closeWithoutSaving)
     }
 
     @Test("closing an edited compose on Mac saves it as a draft")
     func macCloseOfDirtyComposeSaves() {
-        #expect(ComposeDismissalPolicy.macCloseDecision(for: state(isDirty: true), hasWrittenDraftInSession: false)
-            == .saveAndClose)
+        #expect(macDecision(state(isDirty: true)) == .saveAndClose)
     }
 
     @Test("a compose an autosave already wrote is saved again on close, even when it matches the opening state")
     func macCloseAfterAutosaveSaves() {
-        #expect(ComposeDismissalPolicy.macCloseDecision(for: state(), hasWrittenDraftInSession: true)
-            == .saveAndClose)
+        #expect(macDecision(state(), written: true) == .saveAndClose)
     }
 
     @Test("a finished send, save or discard closes without saving again")
     func macCloseAfterExplicitOperationSkipsSave() {
-        #expect(ComposeDismissalPolicy.macCloseDecision(
-            for: state(isDirty: true, hasCompletedExplicitOperation: true),
-            hasWrittenDraftInSession: true
-        ) == .closeWithoutSaving)
+        #expect(macDecision(state(isDirty: true, hasCompletedExplicitOperation: true), written: true)
+            == .closeWithoutSaving)
     }
 
-    @Test("closing on Mac is refused while sending, saving or counting down to send")
+    @Test("closing a window on Mac is refused while sending, saving, using AI or counting down to send")
     func macCloseIsRefusedMidOperation() {
-        #expect(ComposeDismissalPolicy.macCloseDecision(for: state(isDirty: true, isBusy: true),
-                                                        hasWrittenDraftInSession: false) == .ignore)
-        #expect(ComposeDismissalPolicy.macCloseDecision(for: state(isDirty: true, isUndoSendPending: true),
-                                                        hasWrittenDraftInSession: false) == .ignore)
+        #expect(macDecision(state(isDirty: true, isBusy: true)) == .ignore)
+        #expect(macDecision(state(isDirty: true, isBusy: true), sendingOrSaving: true) == .ignore)
+        #expect(macDecision(state(isDirty: true, isUndoSendPending: true)) == .ignore)
+    }
+
+    // MARK: Quit and main-window teardown
+
+    @Test("quitting during the undo-send countdown cancels the send and saves the message as a draft")
+    func teardownDuringCountdownSavesDraft() {
+        #expect(macDecision(state(isDirty: true, isUndoSendPending: true), reason: .teardown)
+            == .cancelCountdownThenSaveAndClose)
+    }
+
+    @Test("quitting while AI Writer runs saves what the compose has now, and nothing if it is untouched")
+    func teardownDuringAISaves() {
+        #expect(macDecision(state(isDirty: true, isBusy: true), reason: .teardown) == .saveAndClose)
+        #expect(macDecision(state(isBusy: true), written: true, reason: .teardown) == .saveAndClose)
+        #expect(macDecision(state(isBusy: true), reason: .teardown) == .closeWithoutSaving)
+    }
+
+    @Test("quitting mid-send or mid-save leaves that operation to finish")
+    func teardownMidSendLeavesItRunning() {
+        #expect(macDecision(state(isDirty: true, isBusy: true), sendingOrSaving: true, reason: .teardown) == .ignore)
+        #expect(macDecision(
+            state(isDirty: true, isBusy: true, isUndoSendPending: true),
+            sendingOrSaving: true,
+            reason: .teardown
+        ) == .ignore)
+    }
+
+    @Test("quitting closes clean composes without a draft and saves edited ones, like a window close")
+    func teardownOfIdleComposeMatchesWindowClose() {
+        #expect(macDecision(state(), reason: .teardown) == .closeWithoutSaving)
+        #expect(macDecision(state(isDirty: true), reason: .teardown) == .saveAndClose)
+        #expect(macDecision(state(), written: true, reason: .teardown) == .saveAndClose)
+    }
+
+    // MARK: Opening baseline
+
+    @Test("a recovered draft is compared against a blank compose on every platform")
+    func recoveredDraftComparesAgainstBlank() {
+        #expect(ComposeDismissalPolicy.comparesAgainstBlank(isRecoveredDraft: true, isPrefilledNewMessage: false, isMac: true))
+        #expect(ComposeDismissalPolicy.comparesAgainstBlank(isRecoveredDraft: true, isPrefilledNewMessage: false, isMac: false))
+    }
+
+    @Test("a prefilled new message counts as unsaved on iOS but as clean when untouched on Mac")
+    func prefilledNewMessageBaselineByPlatform() {
+        #expect(ComposeDismissalPolicy.comparesAgainstBlank(isRecoveredDraft: false, isPrefilledNewMessage: true, isMac: false))
+        #expect(!ComposeDismissalPolicy.comparesAgainstBlank(isRecoveredDraft: false, isPrefilledNewMessage: true, isMac: true))
+        #expect(!ComposeDismissalPolicy.comparesAgainstBlank(isRecoveredDraft: false, isPrefilledNewMessage: false, isMac: true))
+    }
+
+    // MARK: Changes beyond the visible text
+
+    private func fingerprint(
+        identityID: String? = nil,
+        bodyText: String = "Hello",
+        bodyHTML: String? = nil,
+        attachmentIDs: [UUID] = [],
+        inlineImageCIDs: [String] = [],
+        requestReadReceipt: Bool = false,
+        remindIfNoReply: Bool = false
+    ) -> ComposeAutoSaveFingerprint {
+        ComposeAutoSaveFingerprint(
+            senderID: "account",
+            identityID: identityID,
+            to: ["a@example.com"],
+            cc: [],
+            bcc: [],
+            subject: "Re: Hi",
+            bodyText: bodyText,
+            bodyHTML: bodyHTML,
+            bodyFormat: .richTextHTML,
+            attachmentIDs: attachmentIDs,
+            inlineImageCIDs: inlineImageCIDs,
+            requestReadReceipt: requestReadReceipt,
+            remindIfNoReply: remindIfNoReply
+        )
+    }
+
+    @Test("an unchanged compose has no changes, even after the editor first publishes its HTML")
+    func unchangedComposeHasNoChanges() {
+        var baseline = ComposeCloseBaseline(fingerprint())
+        #expect(!baseline.hasChanges(comparedWith: fingerprint()))
+        baseline.observe(fingerprint(bodyHTML: "<p>Hello</p>"), isVisibleContentUnchanged: true)
+        #expect(!baseline.hasChanges(comparedWith: fingerprint(bodyHTML: "<p>Hello</p>")))
+    }
+
+    @Test("changing the From alias counts as a change")
+    func aliasChangeIsAChange() {
+        let baseline = ComposeCloseBaseline(fingerprint())
+        #expect(baseline.hasChanges(comparedWith: fingerprint(identityID: "alias")))
+    }
+
+    @Test("formatting a word without changing the text counts as a change")
+    func formattingOnlyChangeIsAChange() {
+        var baseline = ComposeCloseBaseline(fingerprint())
+        baseline.observe(fingerprint(bodyHTML: "<p>Hello</p>"), isVisibleContentUnchanged: true)
+        let bold = fingerprint(bodyHTML: "<p><b>Hello</b></p>")
+        baseline.observe(bold, isVisibleContentUnchanged: true)
+        #expect(baseline.hasChanges(comparedWith: bold))
+    }
+
+    @Test("swapping one attachment for another counts as a change")
+    func attachmentSwapIsAChange() {
+        let baseline = ComposeCloseBaseline(fingerprint(attachmentIDs: [UUID()]))
+        #expect(baseline.hasChanges(comparedWith: fingerprint(attachmentIDs: [UUID()])))
+    }
+
+    @Test("files a prefill attaches after opening are part of the opening state")
+    func prefillAttachmentsJoinTheBaseline() {
+        let file = UUID()
+        var baseline = ComposeCloseBaseline(fingerprint())
+        baseline.includeOpeningAttachments([file])
+        #expect(!baseline.hasChanges(comparedWith: fingerprint(attachmentIDs: [file])))
+        #expect(baseline.hasChanges(comparedWith: fingerprint()))
+    }
+
+    @Test("toggling Read Receipt counts as a change")
+    func readReceiptToggleIsAChange() {
+        let baseline = ComposeCloseBaseline(fingerprint())
+        #expect(baseline.hasChanges(comparedWith: fingerprint(requestReadReceipt: true)))
+    }
+
+    @Test("toggling Remind Me counts as a change")
+    func remindMeToggleIsAChange() {
+        let baseline = ComposeCloseBaseline(fingerprint())
+        #expect(baseline.hasChanges(comparedWith: fingerprint(remindIfNoReply: true)))
+    }
+
+    @Test("adding an inline image counts as a change")
+    func inlineImageIsAChange() {
+        let baseline = ComposeCloseBaseline(fingerprint())
+        #expect(baseline.hasChanges(comparedWith: fingerprint(inlineImageCIDs: ["image1@brev"])))
+    }
+
+    @Test("the editor's HTML for a body Brev rewrote itself, such as a quote arriving, is not a change")
+    func bodyRewriteWithUnchangedContentIsAdopted() {
+        var baseline = ComposeCloseBaseline(fingerprint(bodyText: "\n\n> provisional"))
+        baseline.observe(fingerprint(bodyText: "\n\n> provisional", bodyHTML: "<p>provisional</p>"),
+                         isVisibleContentUnchanged: true)
+        let upgraded = fingerprint(bodyText: "\n\n> full quote", bodyHTML: "<p>full quote</p>")
+        baseline.observe(upgraded, isVisibleContentUnchanged: true)
+        #expect(!baseline.hasChanges(comparedWith: upgraded))
+    }
+
+    @Test("HTML for edited text is not adopted, and a later formatting change still counts")
+    func editedTextHTMLIsNotAdopted() {
+        var baseline = ComposeCloseBaseline(fingerprint())
+        baseline.observe(fingerprint(bodyHTML: "<p>Hello</p>"), isVisibleContentUnchanged: true)
+        let typed = fingerprint(bodyText: "Hello there", bodyHTML: "<p>Hello there</p>")
+        baseline.observe(typed, isVisibleContentUnchanged: false)
+        #expect(baseline.hasChanges(comparedWith: typed))
+    }
+
+    @Test("body text is left to the signature- and quote-aware content check")
+    func bodyTextAloneIsNotCompared() {
+        let baseline = ComposeCloseBaseline(fingerprint())
+        #expect(!baseline.hasChanges(comparedWith: fingerprint(bodyText: "Hello\n\n-- \nSignature")))
     }
 
     // MARK: User-authored body

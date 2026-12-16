@@ -12,11 +12,12 @@
 
 import Foundation
 
-/// Draft saves started by closing a compose. Quitting Brev waits for them, up
-/// to a time limit, so text typed since the last autosave reaches Drafts.
+/// Draft saves started by closing a compose, and sends past their undo
+/// countdown. Quitting Brev waits for them, up to a time limit, so text typed
+/// since the last autosave reaches Drafts and a send under way can finish.
 @MainActor
 final class ComposeDismissalSaveTracker {
-    /// The tracker `ComposeView.close()` reports its dismissal saves to.
+    /// The tracker `ComposeView` reports its dismissal saves and sends to.
     static let shared = ComposeDismissalSaveTracker()
 
     private var pending: [UUID: Task<Void, Never>] = [:]

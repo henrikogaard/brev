@@ -278,7 +278,7 @@ final class MacComposeToolbarDelegate: NSObject, NSToolbarDelegate {
     /// The compose's own close, run when the window is asked to close so
     /// unsaved work is saved the same way as the compose's Close button.
     /// Returns `false` when the compose refuses to close right now.
-    var windowCloseAction: (() -> Bool)?
+    var windowCloseAction: ((ComposeMacCloseReason) -> Bool)?
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         MacComposeToolbarItemIdentifier.defaultOrder
@@ -411,23 +411,31 @@ enum MacMailAuxiliaryWindowCloseRouting {
     /// Returns `true` when the window may close now. When the content
     /// registered a close action, that action runs first and its answer
     /// decides; a refusal keeps the window open, and AppKit beeps.
+    /// - Parameter reason: Passed on to the content's close action.
     @MainActor
-    static func shouldCloseWindow(routingTo contentCloseAction: (() -> Bool)?) -> Bool {
+    static func shouldCloseWindow(
+        routingTo contentCloseAction: ((ComposeMacCloseReason) -> Bool)?,
+        reason: ComposeMacCloseReason = .window
+    ) -> Bool {
         guard let contentCloseAction else { return true }
-        return contentCloseAction()
+        return contentCloseAction(reason)
     }
 }
 
 /// Lets quitting Brev save open compose windows first.
 public enum MacComposeWindowTermination {
     /// Runs each open compose window's own close, which saves unsaved text as
-    /// a draft, then waits up to `timeout` for those saves. A compose that is
-    /// sending or counting down to send refuses and is left as it is.
+    /// a draft, then waits up to `timeout` for those saves. A pending undo-send
+    /// countdown is cancelled and its message saved as a draft; a send already
+    /// under way is left running and waited for within the same `timeout`.
     @MainActor
     public static func closeComposeWindowsAndWaitForSaves(timeout: Duration) async {
         for window in NSApp.windows {
             let delegate = window.toolbar?.delegate as? MacComposeToolbarDelegate
-            _ = MacMailAuxiliaryWindowCloseRouting.shouldCloseWindow(routingTo: delegate?.windowCloseAction)
+            _ = MacMailAuxiliaryWindowCloseRouting.shouldCloseWindow(
+                routingTo: delegate?.windowCloseAction,
+                reason: .teardown
+            )
         }
         _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: timeout)
     }
@@ -573,7 +581,8 @@ struct MacMailAuxiliaryWindowPresenter: NSViewRepresentable {
         func dismantle() {
             isDismantled = true
             _ = MacMailAuxiliaryWindowCloseRouting.shouldCloseWindow(
-                routingTo: composeToolbarDelegate?.windowCloseAction
+                routingTo: composeToolbarDelegate?.windowCloseAction,
+                reason: .teardown
             )
             closeWindow(updateBinding: false)
         }
