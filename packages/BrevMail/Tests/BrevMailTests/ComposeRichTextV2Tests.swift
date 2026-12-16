@@ -802,6 +802,7 @@ struct ComposeRichTextV2Tests {
     @Test("discarding before autosave closes locally even when the provider would reject deletion")
     func discardFreshDraft() async throws {
         let backend = GatedFirstSaveBackend(backing: MockBackend())
+        await backend.releaseFirstSave()
         await backend.rejectNextDiscard()
         let harness = try ComposeViewHarness(backend: backend)
         defer { harness.dispose() }
@@ -827,7 +828,7 @@ struct ComposeRichTextV2Tests {
         editor.insertText("Unsent", replacementRange: NSRange(location: 0, length: 0))
         await harness.render { editor.string == "Unsent" }
         let save = Task { await mounted.autoSaveDraftAfterInactivity() }
-        await backend.waitForFirstSavePaused()
+        try await backend.waitForFirstSavePaused()
         #expect(mounted.locksSenderToOriginalSource)
         await backend.rejectNextDiscard()
         let discard = Task { await mounted.discardDraft() }
@@ -865,7 +866,7 @@ struct ComposeRichTextV2Tests {
         let inFlightAutoSave = Task { @MainActor in
             await mounted.autoSaveDraftAfterInactivity()
         }
-        await gatedBackend.waitForFirstSavePaused()
+        try await gatedBackend.waitForFirstSavePaused()
 
         // 2. While the first autosave is still in flight, add newer edits + an inline image and click Close.
         let end = (editor.string as NSString).length
@@ -885,7 +886,7 @@ struct ComposeRichTextV2Tests {
         }
 
         let recordedSaves = await gatedBackend.recordedSavedDrafts()
-        #expect(recordedSaves.count == 2)
+        try #require(recordedSaves.count == 2)
         let firstSavedRemoteID = try #require(recordedSaves[0].remoteID)
         #expect(recordedSaves[1].remoteID == firstSavedRemoteID)
         #expect(recordedSaves[1].htmlBody.contains("newer edit before close"))
@@ -1132,16 +1133,17 @@ struct ComposeRichTextV2Tests {
 
         func subscribeToChanges() -> AsyncStream<MailEvent> { backing.subscribeToChanges() }
 
-        func waitForFirstSavePaused() async { await gate.waitUntilPaused() }
+        func waitForFirstSavePaused() async throws {
+            try await gate.waitUntilPaused()
+        }
+
         func releaseFirstSave() async { await gate.release() }
         func recordedSavedDrafts() async -> [Draft] { await gate.recorded() }
     }
 
     private actor FirstSaveGate {
         private var didPauseFirst = false
-        private var isPaused = false
         private var isReleased = false
-        private var pauseWaiter: CheckedContinuation<Void, Never>?
         private var releaseWaiter: CheckedContinuation<Void, Never>?
         private var savedDrafts: [Draft] = []
         private var rejectDiscard = false
@@ -1160,9 +1162,6 @@ struct ComposeRichTextV2Tests {
         func pauseIfFirstSave() async {
             guard !didPauseFirst else { return }
             didPauseFirst = true
-            isPaused = true
-            pauseWaiter?.resume()
-            pauseWaiter = nil
             if !isReleased {
                 await withCheckedContinuation { continuation in
                     releaseWaiter = continuation
@@ -1170,10 +1169,17 @@ struct ComposeRichTextV2Tests {
             }
         }
 
-        func waitUntilPaused() async {
-            if isPaused { return }
-            await withCheckedContinuation { continuation in
-                pauseWaiter = continuation
+        func waitUntilPaused() async throws {
+            // A skipped autosave must fail the test instead of stranding the test process.
+            let deadline = ContinuousClock.now + .seconds(30)
+            do {
+                while !didPauseFirst, ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                try #require(didPauseFirst, "Autosave never reached the backend")
+            } catch {
+                release()
+                throw error
             }
         }
 

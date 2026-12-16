@@ -19,6 +19,7 @@ import Testing
 @Suite("RecentRecipientObservationBuilder")
 struct RecentRecipientObservationBuilderTests {
     @Test("opening compose learns from unopened Inbox and Sent caches only and respects removals")
+    @MainActor
     func learnsCachedCorrespondence() async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

@@ -16,6 +16,7 @@ import Foundation
 import Testing
 
 @Suite("RecentRecipientStore")
+@MainActor
 struct RecentRecipientStoreTests {
     @Test("only confirmed outgoing recipients in this account quiet sender warnings")
     func writtenRecipients() throws {
@@ -151,6 +152,42 @@ struct RecentRecipientStoreTests {
         let recipient = try #require(store.recipients(matching: "ada", accountID: "personal").first)
         #expect(recipient.displayName == "Ada Lovelace")
         #expect(recipient.lastCorrespondenceAt == newer)
+    }
+
+    @Test("background indexing publishes defaults changes on the main thread")
+    func recorderDoesNotBlockMainQueueObservers() async throws {
+        let defaults = try makeDefaults()
+        let store = RecentRecipientStore(defaults: defaults)
+        let recorder = RecentRecipientRecorder(store: store)
+        // Observe on the posting thread. A synchronous main-queue observer would
+        // deadlock the test if a background writer held the store lock.
+        let observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: defaults, queue: nil
+        ) { _ in
+            #expect(Thread.isMainThread)
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        await recorder.record([.init(accountID: "home", displayName: "Ada", email: "ada@example.org", date: .now)])
+        #expect(store.allRecipients().map(\.email) == ["ada@example.org"])
+    }
+
+    @Test("clearing history wins against in-flight cached mail without dropping new sends")
+    func concurrentClearAndSend() async throws {
+        let defaults = try makeDefaults()
+        let store = RecentRecipientStore(defaults: defaults)
+        let recorder = RecentRecipientRecorder(store: RecentRecipientStore(defaults: defaults))
+        let before = Date.now.addingTimeInterval(-60)
+        let cached = RecentRecipientObservation(accountID: "home", displayName: nil, email: "old@example.org", date: before)
+
+        async let indexing: Void = recorder.record([cached])
+        store.removeAll()
+        store.record([.init(accountID: "home", displayName: nil, email: "new@example.org", date: .now.addingTimeInterval(1),
+                            wasSentTo: true)])
+        await indexing
+
+        #expect(store.allRecipients().map(\.email) == ["new@example.org"])
+        #expect(store.writtenAddresses(accountID: "home") == ["new@example.org"])
     }
 
     @Test("recorder serializes deferred local correspondence writes")

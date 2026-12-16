@@ -60,12 +60,12 @@ extension RecentRecipientRecorder {
             headers += cached ?? []
         }
         guard !Task.isCancelled else { return }
-        record(headers: headers, accountID: account.id, excludingEmails: excluded)
+        await record(headers: headers, accountID: account.id, excludingEmails: excluded)
     }
 
     /// Extract correspondents on the recorder's executor, away from the mailbox transition.
-    func record(headers: [MessageHeader], accountID: String, excludingEmails: [String]) {
-        record(RecentRecipientObservationBuilder.observations(
+    func record(headers: [MessageHeader], accountID: String, excludingEmails: [String]) async {
+        await record(RecentRecipientObservationBuilder.observations(
             from: headers, accountID: accountID, excludingEmails: excludingEmails
         ))
     }

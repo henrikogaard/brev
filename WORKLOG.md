@@ -1,5 +1,11 @@
 # Worklog
 
+## 2026-12-16 — Agent — PR #470
+
+- Investigated two 45-minute BrevMail timeouts on 62b09633. Reproduced a deadlock between a background recipient history write, a synchronous main-queue defaults observer and Clear History. Neither CI run had a stack sample to confirm the cause.
+- Serialize writes on the main actor. Merge cached addresses off the main actor and recheck history before saving so a concurrent clear or send wins. Bound the compose test wait for the first autosave.
+- The same macOS Command Line Tools reproducer returned with empty history after the fix. Passed 13 isolated store tests and two temporary autosave gate checks, strict concurrency typechecking of the store, changed Swift parsing, lint, formatting and privacy audit. Mac mini SSH signing was unavailable, so full BrevMail and Settings verification remains with CI.
+
 ## 2026-12-16 — Agent — fix/compose-recipients
 
 - Restored To, Cc and Bcc lookup from saved contacts and recent senders and recipients. Rank before limiting, read only cached headers for the selected mailbox and respect cleared history. Keep suggestions below the field and use the current text after rapid edits.
