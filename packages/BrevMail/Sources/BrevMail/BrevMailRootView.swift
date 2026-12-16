@@ -8983,11 +8983,14 @@ public struct BrevMailRootView: View {
             return (false, false)
         }
 
-        guard let draft = quickReplyDraftValue(
-            id: UUID().uuidString, userText: userText, reply: reply, backend: replyBackend
+        let identity = quickReplyDraft.draftIdentityForSend(of: reply.draftID)
+        guard var draft = quickReplyDraftValue(
+            id: identity.id, userText: userText, reply: reply, backend: replyBackend
         ) else {
             return (false, false)
         }
+        // A resend replaces the draft a failed send left, through its server copy.
+        draft.remoteID = identity.remoteID
 
         let outcome = await NotificationInlineReplyPipeline.deliver(
             draft: draft, accountID: replyBackend.account.id,

@@ -74,6 +74,26 @@ struct ReaderReplyDraftTeardownTests {
         #expect(saved.map(\.text) == ["First, then more"])
     }
 
+    @Test("a resend after a failed send replaces the draft that send saved")
+    func resendReusesFailedSendDraft() throws {
+        let draft = ReaderReplyDraft()
+        let reply = try #require(policy.reply(to: Self.header(id: "a")))
+
+        let fresh = draft.draftIdentityForSend(of: reply.draftID) { "new-1" }
+        #expect(fresh.id == "new-1")
+        #expect(fresh.remoteID == nil)
+
+        draft.recordSavedDraft(id: "saved-1", remoteID: "Drafts:1", text: "First", for: reply.draftID)
+        let retry = draft.draftIdentityForSend(of: reply.draftID) { "new-2" }
+        // The retry's save replaces the failed send's draft, and the
+        // successful send then removes it, so nothing is left in Drafts.
+        #expect(retry.id == "saved-1")
+        #expect(retry.remoteID == "Drafts:1")
+
+        draft.forgetSavedDraft(for: reply.draftID)
+        #expect(draft.draftIdentityForSend(of: reply.draftID) { "new-3" }.id == "new-3")
+    }
+
     @Test("an undo-send countdown cannot send once the window is torn down")
     func teardownBlocksLaterDelivery() throws {
         let draft = ReaderReplyDraft()

@@ -176,6 +176,18 @@ final class ReaderReplyDraft {
         savedDrafts[key] = nil
     }
 
+    /// The draft identity a send of `key` saves under. A resend after a failed
+    /// send reuses the draft that send saved, so the save replaces it and the
+    /// successful send removes it instead of leaving it in Drafts.
+    /// - Parameter newDraftID: Makes the ID for a reply not saved before.
+    func draftIdentityForSend(
+        of key: String,
+        newDraftID: () -> String = { UUID().uuidString }
+    ) -> (id: String, remoteID: String?) {
+        guard let saved = savedDrafts[key] else { return (newDraftID(), nil) }
+        return (saved.id, saved.remoteID)
+    }
+
     /// Hands out every typed reply not yet in Drafts, once, and stops any
     /// later send. A reply whose send is under way is left to that send.
     /// - Parameter newDraftID: Makes the ID for a reply not saved before.
