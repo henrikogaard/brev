@@ -350,10 +350,11 @@ public protocol MailBackend: AnyObject, Sendable {
 
     /// Block the sender of a message via the provider's block list.
     ///
-    /// Capability-gated by `.blockSender`. Messages from the blocked
-    /// address are expected to land in the spam/junk folder after this
-    /// call. View code must gate the action on the capability flag and
-    /// display a confirmatory UI before calling.
+    /// Capability-gated by `.blockSender`. New messages from the blocked
+    /// address are expected to stay out of the inbox after this call (Gmail
+    /// files them into Trash, because its filters cannot file into Spam).
+    /// View code must gate the action on the capability flag and display a
+    /// confirmatory UI before calling.
     func blockSender(email: String) async throws
 
     // MARK: Search

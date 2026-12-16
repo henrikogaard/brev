@@ -48,6 +48,37 @@ final class MailboxChatController: ObservableObject {
     @Published private(set) var turns: [MailboxChatTurnKind]
     @Published private(set) var isSending = false
     @Published private(set) var confirmingPlanID: UUID?
+    @Published var actionConfirmations: [UUID: String] = [:]
+    @Published private var chipChoice: (kind: MailboxChatScopeChipKind, context: MailboxChatScopeContext)?
+
+    func selectChip(_ kind: MailboxChatScopeChipKind, in context: MailboxChatScopeContext) {
+        guard context.isChipEnabled(kind) else { return }
+        chipChoice = (kind, context)
+    }
+
+    func selectedChip(in context: MailboxChatScopeContext) -> MailboxChatScopeChipKind {
+        // Resolving a contact's display name after remounting doesn't change the search scope.
+        guard let chipChoice, chipChoice.context.sourceID == context.sourceID,
+              chipChoice.context.senderEmail == context.senderEmail,
+              chipChoice.context.folder?.id == context.folder?.id,
+              context.isChipEnabled(chipChoice.kind) else { return context.defaultChipKind }
+        return chipChoice.kind
+    }
+
+    func discardIfRouteChanged(sourceID: MailSourceID?, provider: String?, revision: Int) {
+        guard sourceID != self.sourceID || provider != aiBackend?.identifier || revision != aiRouteRevision else { return }
+        chipChoice = nil
+        configure(scope: .account, sourceID: nil, aiBackend: nil, search: { _, _ in [] })
+    }
+
+    func matchesSession(
+        scope: MailboxChatScope, sourceID: MailSourceID?, aiBackend: (any AIBackend)?,
+        aiRouteRevision: Int, focusedFolder: Folder?
+    ) -> Bool {
+        sessionPartitionKey == Self.partitionKey(
+            scope: scope, sourceID: sourceID, aiBackend: aiBackend, aiRouteRevision: aiRouteRevision, focusedFolder: focusedFolder
+        )
+    }
 
     private var scope: MailboxChatScope
     private var sourceID: MailSourceID?
@@ -172,6 +203,11 @@ final class MailboxChatController: ObservableObject {
         if nextKey != sessionPartitionKey {
             cancel()
             turns = []
+            actionConfirmations = [:]
+            if let chipChoice,
+               chipChoice.context.scope(for: chipChoice.kind) != scope || chipChoice.context.sourceID != sourceID {
+                self.chipChoice = nil
+            }
             agentHistory = []
             hasReadUntrustedContentInPartition = false
             pendingToolCallsByCardID = [:]

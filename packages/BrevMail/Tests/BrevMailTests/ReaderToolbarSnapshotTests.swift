@@ -58,7 +58,7 @@ struct ReaderToolbarSnapshotTests {
         .defaultAppStorage(defaults)
         .brevTheme(compact ? .brevMonoDark : .brevPaper)
         .environment(\.locale, .init(identifier: "nb_NO"))
-        let host = NSHostingController(rootView: root)
+        let host = NSHostingController(rootView: Self.mailWindow(root))
         host.sceneBridgingOptions = [.toolbars]
         let window = NSWindow(contentViewController: host)
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
@@ -87,6 +87,10 @@ struct ReaderToolbarSnapshotTests {
             window.layoutIfNeeded()
             #expect(window.toolbar?.items.contains { $0.label == title } == true)
             #expect(window.contentView?.bounds.width == width)
+            if width >= 1100 {
+                let reader = try #require(Self.readerWidth(in: host.view))
+                #expect(reader >= 299)
+            }
             #expect(navigation.selectedHeader?.id == header.id)
             #expect(defaults.bool(forKey: "mail.aiSidebar.presented"))
             for label in ["(private)", "(work)"] {
@@ -94,6 +98,43 @@ struct ReaderToolbarSnapshotTests {
                 #expect(card.frame.minX >= window.frame.minX)
                 #expect(card.frame.maxX <= window.frame.maxX)
             }
+        }
+
+        defaults.set(MailboxReadingPanePlacement.bottom.rawValue, forKey: MailboxViewPreferenceKey.readingPanePlacement)
+        await Self.settle(seconds: 0.6)
+        #expect(navigation.selectedHeader?.id == header.id)
+        #expect(window.toolbar?.items.contains { $0.label == String(localized: "Hide AI Sidebar", bundle: .module) } == true)
+        #expect(window.contentView?.bounds.width == 1100)
+
+        navigation.selectAssistantDestination()
+        await Self.settle(seconds: 0.6)
+        #expect(window.toolbar?.items.contains { $0.label == MailContextColumnVisibility.toolbarLabel } == true)
+        #expect(defaults.bool(forKey: "mail.aiSidebar.presented"))
+    }
+
+    // Full-height inspectors overlay the trailing safe area of the first
+    // split item, so its frame alone overstates usable reading space.
+    private static func readerWidth(in view: NSView) -> CGFloat? {
+        if let split = view as? NSSplitView,
+           let controller = split.delegate as? NSSplitViewController,
+           let inspector = controller.splitViewItems.first(where: { $0.behavior == .inspector }),
+           !inspector.isCollapsed {
+            return split.bounds.width - inspector.viewController.view.frame.width
+        }
+        for child in view.subviews {
+            if let width = readerWidth(in: child) { return width }
+        }
+        return nil
+    }
+
+    // Match the main window. The host's default “Untitled” item changes
+    // which actions fit and where AppKit places the overflow control.
+    @ViewBuilder
+    private static func mailWindow(_ root: some View) -> some View {
+        if #available(macOS 15, *) {
+            root.toolbar(removing: .title)
+        } else {
+            root
         }
     }
 
@@ -106,6 +147,9 @@ struct ReaderToolbarSnapshotTests {
         // Request the inspector at both widths. Narrow windows must still
         // render the three-column toolbar, wide windows the sender tabs.
         defaults.set(true, forKey: "mail.aiSidebar.presented")
+        // Keep native backdrop sampling out of the toolbar comparison.
+        // The resize test above exercises both solid and glass windows.
+        defaults.set(WindowTranslucencyMode.solid.rawValue, forKey: WindowAppearancePreferenceKey.mode)
         let navigation = MailNavigationState()
         let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
         let root = BrevMailRootView(
@@ -116,7 +160,7 @@ struct ReaderToolbarSnapshotTests {
         .brevTheme(theme)
         .defaultAppStorage(defaults)
         .environment(\.colorScheme, theme.mode.colorScheme)
-        let host = NSHostingController(rootView: root)
+        let host = NSHostingController(rootView: Self.mailWindow(root))
         host.sceneBridgingOptions = [.toolbars]
         let window = NSWindow(contentViewController: host)
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]

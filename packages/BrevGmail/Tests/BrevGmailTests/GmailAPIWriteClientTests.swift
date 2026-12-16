@@ -16,6 +16,23 @@ import Testing
 
 @Suite("Gmail API write client")
 struct GmailAPIWriteClientTests {
+    @Test("label create and patch replies without a type are user labels")
+    func labelRepliesWithoutTypeAreUserLabels() async throws {
+        // Gmail's real labels.create and labels.patch replies leave out `type`.
+        let executor = WriteRecordingExecutor(
+            body: #"{"id":"Label_9","name":"Brev QA","labelListVisibility":"labelShow","messageListVisibility":"show"}"#
+        )
+        let client = Self.client(executor: executor)
+
+        let created = try await client.createLabel(GmailLabelWrite(name: "Brev QA"))
+        let patched = try await client.patchLabel(id: "Label_9", with: GmailLabelWrite(name: "Brev QA"))
+
+        #expect(created.type == "user")
+        #expect(patched.type == "user")
+        #expect(created.labelListVisibility == "labelShow")
+        #expect(created.messageListVisibility == "show")
+    }
+
     @Test("modifies labels and sends base64url MIME")
     func modifiesAndSends() async throws {
         let executor = WriteRecordingExecutor(body: #"{"id":"m1","threadId":"t1","labelIds":["STARRED"]}"#)

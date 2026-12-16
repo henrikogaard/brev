@@ -491,12 +491,23 @@ import Testing
             sourceID: sourceID
         )
         #expect(savedResponder.isEnabled)
-        let disabledResponder = try await autoReply.saveVacationResponder(
+        let firstDisabled = try await autoReply.saveVacationResponder(
             VacationResponderDraft(id: savedResponder.id, name: "Holiday", isEnabled: false, message: "Back Tuesday."),
             sourceID: sourceID
         )
-        #expect(!disabledResponder.isEnabled)
-        #expect(disabledResponder.message == "Back Tuesday.")
+        #expect(!firstDisabled.isEnabled)
+        #expect(firstDisabled.message == "Back Tuesday.")
+        #expect(autoReply.autoReplyFeatures == [.subject, .schedule, .weekdayRecurrence, .excludedRecipients])
+        let withSubject = try await autoReply.saveVacationResponder(
+            VacationResponderDraft(
+                id: savedResponder.id, name: "Holiday", isEnabled: false, message: "Back Tuesday.",
+                subject: "Away until Tuesday"
+            ),
+            sourceID: sourceID
+        )
+        #expect(withSubject.subject == "Away until Tuesday")
+        #expect(try await autoReply.vacationResponderSettings(for: sourceID) == [withSubject])
+        let disabledResponder = withSubject
         #expect(try await autoReply.vacationResponderSettings(for: sourceID) == [disabledResponder])
         try await autoReply.deleteVacationResponder(id: disabledResponder.id, sourceID: sourceID)
         #expect(try await autoReply.vacationResponderSettings(for: sourceID).isEmpty)
