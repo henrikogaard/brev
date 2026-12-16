@@ -52,7 +52,9 @@ See [provider setup](docs/design/providers.md) and [Google configuration](docs/q
 ### From inbox to weekend plans
 
 Expand a thread in the list and pick the message you want to answer.
-Quick Reply follows that message. Open the full composer to format your reply,
+Quick Reply follows that message. When you start a new conversation,
+[recipient suggestions](docs/screenshots/ios-compose-light.png) include synced
+contacts and recent correspondents. Open the full composer to format your reply,
 preview an attachment or insert a photo in the text. Switch to Calendar to
 check a date without leaving Brev.
 
@@ -82,8 +84,8 @@ the same.
   <img src="docs/screenshots/macos-calendar-light.png" alt="A week on the Mac calendar with the Winter collection meeting selected and its notes open">
 </picture>
 
-On an unfolded iPhone Duo, open the inbox over the reader in portrait or
-use the two panes side by side in landscape.
+On an unfolded iPhone Duo, [open the inbox over the reader](docs/screenshots/duo-drawer-light.png)
+in portrait or [use two panes side by side](docs/screenshots/duo-mail-dark.png) in landscape.
 On iPad, [read a thread beside the inbox](docs/screenshots/ipad-mail-dark.png) or
 [see an event beside your agenda](docs/screenshots/ipad-calendar-light.png).
 [Browse the gallery and download original PNGs](docs/screenshots/README.md).
@@ -96,7 +98,7 @@ All screenshots use fictional data.
 - **Style your folders.** Right-click a folder on Mac or touch and hold it on
   iPhone or iPad. Choose **Customize Folder**. Subfolders inherit the icon and
   color independently, so a child can keep the family color and use its own icon.
-- **Adjust the layout.** Pair any of 11 light and 34 dark themes. Brev starts
+- **Adjust the layout.** Choose from [45 themes](docs/screenshots/ios-picker-dark.png). Brev starts
   with Paper and Graphite. Preview an accent independently, then apply your
   choices. On Mac, adjust window transparency and text density too.
 - **Choose a sound.** Go to **Settings → Notifications → Alert tone** and try
@@ -633,8 +635,8 @@ for bundled third-party notices.
 
 ## Privacy
 
-Brev collects no data. See [`PRIVACY.md`](PRIVACY.md) for the
-specifics.
+Brev collects no app telemetry. See [`PRIVACY.md`](PRIVACY.md) for details
+on local storage, provider connections and optional services.
 
 ## Author
 
