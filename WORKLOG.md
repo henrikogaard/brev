@@ -1,5 +1,21 @@
 # Worklog
 
+## 2026-12-16 — Agent — PR #470
+
+- On 8bff61e0, the repository self-test failed to mount its temporary Nightly disk image after six attempts. The test now retries once on a fresh copy only for that temporary resource error, using the original checksum and the unmodified release verifier.
+- On macmini-devbox (macOS 27.0), both real test images passed normally and with six forced Nightly attach failures followed by a real mount. Local fault injection reproduced the original failure and confirmed persistent contention, unrelated attach errors, a bad copy and malformed contents still fail. Bash syntax and ShellCheck passed. The synthetic installers skip signing and notarization. No change to shipped artifacts or release policy.
+
+- Investigated two 45-minute BrevMail timeouts on 62b09633. Reproduced a deadlock between a background recipient history write, a synchronous main-queue defaults observer and Clear History. Neither CI run had a stack sample to confirm the cause.
+- Serialize writes on the main actor. Merge cached addresses off the main actor and recheck history before saving so a concurrent clear or send wins. Bound the compose test wait for the first autosave.
+- The same macOS Command Line Tools reproducer returned with empty history after the fix. Passed 13 isolated store tests and two temporary autosave gate checks, strict concurrency typechecking of the store, changed Swift parsing, lint, formatting and privacy audit. Mac mini SSH signing was unavailable, so full BrevMail and Settings verification remains with CI.
+
+## 2026-12-16 — Agent — fix/compose-recipients
+
+- Restored To, Cc and Bcc lookup from saved contacts and recent senders and recipients. Rank before limiting, read only cached headers for the selected mailbox and respect cleared history. Keep suggestions below the field and use the current text after rapid edits.
+- Discard waits for an active autosave, skips remote deletion for fresh messages and keeps failed deletes retryable. Once staging starts, the original sending mailbox owns that draft.
+- On the Mac mini, reproduced the tap-through and rapid input failures with demo mail. Checked contact and history selection, scrolling and reopening Compose after Discard on iPhone 17 Pro and folded Duo. Passed 179 iOS and 177 macOS focused mail tests, two additional Mac snapshots and 76 provider and Settings tests. SwiftUI logged view-update warnings in the iOS layout harness. Strict lint, formatting, privacy audit and snapshot baseline checks passed.
+- No live address books, server writes or physical devices used. Verify account-specific behavior with a test mailbox before release.
+
 ## 2026-12-15 — Agent — fix/docs-match-code
 
 - Goal: fix doc claims that a read-only product assessment found to disagree with the code on `origin/main` (300622f6).

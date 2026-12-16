@@ -401,6 +401,12 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         try await folders(in: activeSourceID())
     }
 
+    /// Read the mailbox catalog without starting a folder sync on a cold cache.
+    public func cachedFolders(in sourceID: MailSourceID) async throws -> [Folder] {
+        let scope = try await resolveScope(for: sourceID)
+        return try await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)
+    }
+
     public func folders(in sourceID: MailSourceID) async throws -> [Folder] {
         let scope = try await resolveScope(for: sourceID)
         let cached = try await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)
@@ -1327,59 +1333,38 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
 
     public func discard(draftID: String, sourceID: MailSourceID) async throws {
         let scope = try await resolveScope(for: sourceID)
-        let persistedDraft = try? await store.stagedDraft(
-            idOrRemoteID: draftID,
-            accountID: account.id,
-            mailboxKey: scope.mailboxKey
+        let staged = try await store.stagedDraft(
+            idOrRemoteID: draftID, accountID: account.id, mailboxKey: scope.mailboxKey
         )
-        let (remoteID, draftKeys): (String?, Set<String>) = lock.withLock {
-            var keys: Set<String> = [draftID]
-            if let persistedDraft {
-                keys.insert(persistedDraft.id)
-                if let remote = persistedDraft.remoteID { keys.insert(remote) }
-            }
-            var resolvedRemote = persistedDraft?.remoteID
-            if let mapped = draftRemoteIDByLocalID.removeValue(forKey: draftID) {
-                stagedDraftsByRemoteID.removeValue(forKey: mapped)
-                keys.insert(mapped)
-                resolvedRemote = mapped
-            }
-            if let byRemote = stagedDraftsByRemoteID.removeValue(forKey: draftID) {
-                draftRemoteIDByLocalID.removeValue(forKey: byRemote.id)
-                keys.insert(byRemote.id)
-                resolvedRemote = draftID
-            }
-            if let persistedLocal = persistedDraft?.id {
-                draftRemoteIDByLocalID.removeValue(forKey: persistedLocal)
-            }
-            if let resolvedRemote {
-                stagedDraftsByRemoteID.removeValue(forKey: resolvedRemote)
-            }
-            stagedAttachmentsByID = stagedAttachmentsByID.filter { !keys.contains($0.value.draftID) }
-            return (resolvedRemote, keys)
+        var remoteID = staged?.remoteID
+        if staged == nil,
+           let header = try await store.message(accountID: account.id, mailboxKey: scope.mailboxKey, messageID: draftID),
+           try await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)
+           .contains(where: { $0.role == .drafts && $0.id == header.folderID }) {
+            // A draft opened from another device may only have a cached header.
+            remoteID = header.id
         }
-        try? await store.removeStagedDraft(
-            idOrRemoteID: draftID,
-            accountID: account.id,
-            mailboxKey: scope.mailboxKey
-        )
-        try? await store.removeStagedAttachments(
-            forDraftIDs: draftKeys,
-            accountID: account.id,
-            mailboxKey: scope.mailboxKey
-        )
+        // Preserve both the remote mapping and attachments until deletion is confirmed.
         if let remoteID {
             try requireConnected()
             do {
                 try await client.deleteMessage(id: remoteID, scope: scope)
-                try await store.removeMessages(
-                    ids: [remoteID],
-                    accountID: account.id,
-                    mailboxKey: scope.mailboxKey
-                )
+            } catch MicrosoftGraphError.notFound {
+                // The previous attempt may have failed during local cleanup.
             } catch {
                 throw Self.mapError(error)
             }
+            try await store.removeMessages(ids: [remoteID], accountID: account.id, mailboxKey: scope.mailboxKey)
+        }
+        let keys = Set([draftID, staged?.id, remoteID].compactMap { $0 })
+        try await store.removeStagedAttachments(forDraftIDs: keys, accountID: account.id, mailboxKey: scope.mailboxKey)
+        try await store.removeStagedDraft(idOrRemoteID: draftID, accountID: account.id, mailboxKey: scope.mailboxKey)
+        lock.withLock {
+            for key in keys {
+                draftRemoteIDByLocalID.removeValue(forKey: key)
+                stagedDraftsByRemoteID.removeValue(forKey: key)
+            }
+            stagedAttachmentsByID = stagedAttachmentsByID.filter { !keys.contains($0.value.draftID) }
         }
     }
 

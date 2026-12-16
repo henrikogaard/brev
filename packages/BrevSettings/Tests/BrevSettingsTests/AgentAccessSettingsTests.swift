@@ -194,6 +194,7 @@ struct AgentAccessSettingsTests {
     }
 
     @Test("removing an account revokes its agent-access grant so re-adding requires fresh opt-in")
+    @MainActor
     func removeAccountRevokesAgentGrant() {
         let suiteName = "eu.brevmail.tests.agent-access-revoke.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suiteName) else {

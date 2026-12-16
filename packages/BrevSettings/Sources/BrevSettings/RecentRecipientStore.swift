@@ -94,7 +94,10 @@ public struct RecipientSuggestionSettings: Equatable, Sendable {
 }
 
 /// Stores a private, removable list of recipients learned from local mail data.
-public struct RecentRecipientStore {
+///
+/// The only stored property is an immutable reference to thread-safe UserDefaults.
+/// All mutations run on the main actor because defaults can notify main-queue observers synchronously.
+public struct RecentRecipientStore: @unchecked Sendable {
     /// Tells open readers to reload the local outgoing-address evidence.
     public static let writtenAddressesDidChange = Notification.Name("mail.writtenAddressesDidChange")
 
@@ -115,14 +118,45 @@ public struct RecentRecipientStore {
     }
 
     /// Records local correspondence without creating or modifying Apple Contacts.
+    @MainActor
     public func record(_ observations: [RecentRecipientObservation]) {
         guard !observations.isEmpty else { return }
+        guard let data = merging(observations, into: historyInput()) else { return }
+        commit(data, includesSend: observations.contains(where: \.wasSentTo))
+    }
 
-        var byID = Dictionary(
-            uniqueKeysWithValues: storedRecipients().map { ($0.id, $0) }
+    @MainActor
+    fileprivate func commit(_ data: Data, includesSend: Bool) {
+        defaults.set(data, forKey: Key.recipients)
+        if includesSend { notifyReaders() }
+    }
+
+    fileprivate struct HistoryInput: Equatable, Sendable {
+        let recipients: Data?
+        let dismissals: Data?
+        let clearedAt: Date?
+    }
+
+    fileprivate func historyInput() -> HistoryInput {
+        HistoryInput(
+            recipients: defaults.data(forKey: Key.recipients),
+            dismissals: defaults.data(forKey: Key.dismissedAtByRecipientID),
+            clearedAt: defaults.object(forKey: Key.clearedAt) as? Date
         )
-        let dismissedAtByRecipientID = storedDismissedAtByRecipientID()
-        let clearedAt = defaults.object(forKey: Key.clearedAt) as? Date
+    }
+
+    fileprivate func merging(_ observations: [RecentRecipientObservation], into input: HistoryInput) -> Data? {
+        var byID = Dictionary(
+            uniqueKeysWithValues: decodeRecipients(input.recipients).map { ($0.id, $0) }
+        )
+        let dismissedAtByRecipientID = decodeDismissals(input.dismissals)
+        // Remove applies to all accounts, including those whose history has not been indexed yet.
+        let dismissedByEmail = Dictionary(
+            dismissedAtByRecipientID.compactMap { id, date -> (String, Date)? in
+                guard let separator = id.firstIndex(of: "|") else { return nil }
+                return (String(id[id.index(after: separator)...]), date)
+            }, uniquingKeysWith: max
+        )
         var didChange = false
         for observation in observations {
             let accountID = observation.accountID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -130,10 +164,10 @@ public struct RecentRecipientStore {
             guard !accountID.isEmpty, isLikelyEmail(email) else { continue }
 
             let id = "\(accountID)|\(email)"
-            if let clearedAt, observation.date <= clearedAt {
+            if let clearedAt = input.clearedAt, observation.date <= clearedAt {
                 continue
             }
-            if let dismissedAt = dismissedAtByRecipientID[id], observation.date <= dismissedAt {
+            if let dismissedAt = dismissedByEmail[email], observation.date <= dismissedAt {
                 continue
             }
             let displayName = normalizedDisplayName(observation.displayName)
@@ -170,7 +204,7 @@ public struct RecentRecipientStore {
             }
         }
 
-        guard didChange else { return }
+        guard didChange else { return nil }
 
         let retained = Dictionary(grouping: byID.values, by: \.accountID)
             .values
@@ -180,8 +214,7 @@ public struct RecentRecipientStore {
                     .prefix(Self.maximumRecipientsPerAccount)
             }
             .sorted(by: newestFirst)
-        save(retained)
-        if observations.contains(where: \.wasSentTo) { notifyReaders() }
+        return try? JSONEncoder().encode(retained)
     }
 
     /// Addresses this account has actually sent to; incoming mail alone never adds an address.
@@ -212,14 +245,16 @@ public struct RecentRecipientStore {
     }
 
     /// Removes a local recipient from every account without touching Apple Contacts.
+    @MainActor
     public func remove(email: String) {
         let normalized = normalizedEmail(email)
         guard !normalized.isEmpty else { return }
+
         let existing = storedRecipients()
         let removed = existing.filter { normalizedEmail($0.email) == normalized }
         guard !removed.isEmpty else { return }
 
-        var dismissedAtByRecipientID = storedDismissedAtByRecipientID()
+        var dismissedAtByRecipientID = decodeDismissals(defaults.data(forKey: Key.dismissedAtByRecipientID))
         let dismissedAt = Date()
         for recipient in removed {
             dismissedAtByRecipientID[recipient.id] = dismissedAt
@@ -230,6 +265,7 @@ public struct RecentRecipientStore {
     }
 
     /// Clears all Brev-only recent-recipient records without touching Apple Contacts.
+    @MainActor
     public func removeAll() {
         defaults.removeObject(forKey: Key.recipients)
         defaults.removeObject(forKey: Key.dismissedAtByRecipientID)
@@ -238,16 +274,17 @@ public struct RecentRecipientStore {
     }
 
     /// Removes all recent-recipient data scoped to an account being removed.
+    @MainActor
     public func removeAccount(_ accountID: String) {
         let normalizedAccountID = accountID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedAccountID.isEmpty else { return }
 
         save(storedRecipients().filter { $0.accountID != normalizedAccountID })
-        notifyReaders()
         let prefix = "\(normalizedAccountID)|"
         saveDismissedAtByRecipientID(
-            storedDismissedAtByRecipientID().filter { !$0.key.hasPrefix(prefix) }
+            decodeDismissals(defaults.data(forKey: Key.dismissedAtByRecipientID)).filter { !$0.key.hasPrefix(prefix) }
         )
+        notifyReaders()
     }
 
     private func notifyReaders() {
@@ -255,26 +292,32 @@ public struct RecentRecipientStore {
     }
 
     private func storedRecipients() -> [RecentRecipient] {
-        guard let data = defaults.data(forKey: Key.recipients),
+        decodeRecipients(defaults.data(forKey: Key.recipients))
+    }
+
+    private func decodeRecipients(_ data: Data?) -> [RecentRecipient] {
+        guard let data,
               let records = try? JSONDecoder().decode([RecentRecipient].self, from: data) else {
             return []
         }
         return records
     }
 
+    @MainActor
     private func save(_ records: [RecentRecipient]) {
         guard let data = try? JSONEncoder().encode(records) else { return }
         defaults.set(data, forKey: Key.recipients)
     }
 
-    private func storedDismissedAtByRecipientID() -> [String: Date] {
-        guard let data = defaults.data(forKey: Key.dismissedAtByRecipientID),
+    private func decodeDismissals(_ data: Data?) -> [String: Date] {
+        guard let data,
               let dismissals = try? JSONDecoder().decode([String: Date].self, from: data) else {
             return [:]
         }
         return dismissals
     }
 
+    @MainActor
     private func saveDismissedAtByRecipientID(_ dismissals: [String: Date]) {
         guard !dismissals.isEmpty else {
             defaults.removeObject(forKey: Key.dismissedAtByRecipientID)
@@ -347,8 +390,21 @@ public actor RecentRecipientRecorder {
     }
 
     /// Merges correspondence observations without blocking the caller's UI work.
-    public func record(_ observations: [RecentRecipientObservation]) {
-        store.record(observations)
+    public func record(_ observations: [RecentRecipientObservation]) async {
+        guard !observations.isEmpty else { return }
+        let includesSend = observations.contains(where: \.wasSentTo)
+        // Keep decoding, ranking and encoding off the main actor. If a send or
+        // removal won the race, reapply the observations to the latest history.
+        while !Task.isCancelled {
+            let input = store.historyInput()
+            guard let data = store.merging(observations, into: input) else { return }
+            let committed = await MainActor.run { [store] in
+                guard !Task.isCancelled, store.historyInput() == input else { return false }
+                store.commit(data, includesSend: includesSend)
+                return true
+            }
+            if committed { return }
+        }
     }
 }
 

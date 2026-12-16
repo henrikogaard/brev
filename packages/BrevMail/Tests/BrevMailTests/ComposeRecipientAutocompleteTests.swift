@@ -16,6 +16,47 @@ import Testing
 
 @Suite("ComposeRecipientAutocomplete")
 struct ComposeRecipientAutocompleteTests {
+    @Test("switching fields with the same query or finishing the history load refreshes suggestions")
+    func lookupIdentity() throws {
+        let source = MailSourceID(accountID: "a", mailboxID: "primary")
+        func search(_ field: ComposeFocusField?, loaded: Bool = true) -> ComposeRecipientSearch? {
+            ComposeRecipientSearch(focus: field, to: "To", cc: "Ada", bcc: "Ada", source: source, historyLoaded: loaded)
+        }
+        #expect(try #require(search(.bcc)).query.text == "Ada")
+        #expect(search(.cc) != search(.bcc))
+        #expect(search(.bcc, loaded: false) != search(.bcc))
+        #expect(search(.subject) == nil && search(.body) == nil && search(nil) == nil)
+    }
+
+    @Test("cached contacts and direct matches survive a full page of recent aliases")
+    func ranksBeforeLimiting() throws {
+        let source = MailSourceID(accountID: "a", mailboxID: "a")
+        let request = try #require(ComposeRecipientAutocomplete.query(text: "henr", sourceID: source))
+        func candidate(_ email: String, name: String? = nil,
+                       sourceType: RecipientAutocompleteSource = .recentRecipients) -> RecipientAutocompleteCandidate {
+            RecipientAutocompleteCandidate(
+                result: ContactLookupResult(id: email, displayName: name, email: email, sourceID: source),
+                source: sourceType
+            )
+        }
+        var candidates = (0 ..< 12).map { candidate("henrik+qa-\($0)@example.org") }
+        candidates += [
+            candidate("henry@example.org", name: "Henry"),
+            candidate("HENRIK+qa-1@example.org", name: "Henrik", sourceType: .cardDAV),
+            candidate("henr@example.org")
+        ]
+        var sent = candidate("henri@example.org")
+        sent.previouslySentTo = true
+        candidates.append(sent)
+        let rows = try #require(ComposeRecipientAutocomplete.updatedSuggestions(
+            for: request, input: "henr", sourceID: source, candidates: candidates, recipients: [], isFinal: true
+        ))
+        #expect(rows.count == 8)
+        #expect(rows.prefix(4).map(\.title) == ["henr@example.org", "Henrik", "henri@example.org", "Henry"])
+        #expect(rows[1].source == .cardDAV)
+        #expect(Set(rows.map { $0.email.lowercased() }).count == rows.count)
+    }
+
     @Test("late suggestion stages respect the live query, sender and committed addresses")
     func progressiveLookup() throws {
         let source = MailSourceID(accountID: "a", mailboxID: "a")

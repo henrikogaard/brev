@@ -6672,6 +6672,7 @@ public struct BrevMailRootView: View {
                 activeMailboxID: activeMailboxID
             ),
             senderOptions: senderResolution.options,
+            senderSections: senderSections,
             initialSenderOption: senderResolution.initialSender,
             backendForSenderSource: { sourceID in
                 backend(for: sourceID)
@@ -6697,6 +6698,11 @@ public struct BrevMailRootView: View {
             driveFeature: driveFeature,
             hostStyle: hostStyle,
             onClose: onClose,
+            onDiscard: {
+                guard navigation.composePresentationID == composePresentationID,
+                      toastState.ephemeralToast?.message == ComposeCompletionPresentation.draftSavedMessage else { return }
+                clearEphemeralToast()
+            },
             onAcceptedSend: { draft, result, sentSourceID, sendBackend in
                 registerAcceptedNoReplyFollowUp(
                     draft: draft,
@@ -6705,13 +6711,13 @@ public struct BrevMailRootView: View {
                     backend: sendBackend
                 )
             },
-            onCompletion: { completion in
+            onCompletion: { completion, sourceID in
                 if hostStyle == .inline {
                     handleDockedReplyCompletion(
                         completion,
                         composePresentationID: composePresentationID,
                         mailboxID: dockMailboxID,
-                        accountID: composeBackend.account.id,
+                        accountID: sourceID?.accountID ?? composeBackend.account.id,
                         sourceID: sourceID
                     )
                 } else {
@@ -6719,7 +6725,7 @@ public struct BrevMailRootView: View {
                         completion,
                         request: completionRequest,
                         composePresentationID: composePresentationID,
-                        accountID: composeBackend.account.id,
+                        accountID: sourceID?.accountID ?? composeBackend.account.id,
                         sourceID: sourceID
                     )
                 }

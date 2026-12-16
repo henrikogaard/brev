@@ -41,9 +41,31 @@ enum RecentRecipientObservationBuilder {
 }
 
 extension RecentRecipientRecorder {
+    /// Fill in the selected mailbox's history without opening folders or loading bodies.
+    func recordCachedHistory(backend: any MailBackend, source: MailSourceID, sections: [MailSourceSection]) async {
+        let account = backend.account
+        guard account.id == source.accountID,
+              let cache = backend.extensionService(BoundedCachedHeaderProviding.self) else { return }
+        // Detached windows resolve sender mailboxes without loading their folders.
+        var folders = sections.first { $0.id == source && $0.account.id == account.id }?.folders ?? []
+        if folders.isEmpty {
+            folders = await (try? backend.cachedFolders(in: source)) ?? []
+        }
+        let excluded = [account.emailAddress] + sections.filter { $0.account.id == account.id }.map(\.mailbox.email)
+        var headers: [MessageHeader] = []
+        for role in [FolderRole.inbox, .sent] {
+            guard !Task.isCancelled else { return }
+            guard let folder = folders.first(where: { $0.role == role }) else { continue }
+            let cached = try? await cache.cachedMessageHeaders(in: folder, sourceID: source, limit: 250)
+            headers += cached ?? []
+        }
+        guard !Task.isCancelled else { return }
+        await record(headers: headers, accountID: account.id, excludingEmails: excluded)
+    }
+
     /// Extract correspondents on the recorder's executor, away from the mailbox transition.
-    func record(headers: [MessageHeader], accountID: String, excludingEmails: [String]) {
-        record(RecentRecipientObservationBuilder.observations(
+    func record(headers: [MessageHeader], accountID: String, excludingEmails: [String]) async {
+        await record(RecentRecipientObservationBuilder.observations(
             from: headers, accountID: accountID, excludingEmails: excludingEmails
         ))
     }

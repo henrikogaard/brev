@@ -342,7 +342,11 @@ struct ComposeDraftPreservationTests {
             from: options[0].correspondent,
             senderOptions: options,
             initialSenderOption: options[0],
-            recoveryDefaults: defaults
+            prefill: ComposePrefill(subject: "Check ownership"),
+            recoveryDefaults: defaults,
+            onCompletion: { completion, source in
+                updateComposeDraftRecovery(for: completion, accountID: backend.account.id, sourceID: source, defaults: defaults)
+            }
         )
         view.inspection = { mounted = $0 }
         let host = NSHostingView(rootView: AnyView(view.defaultAppStorage(defaults)))
@@ -362,6 +366,17 @@ struct ComposeDraftPreservationTests {
         )
 
         #expect(compose.currentDraft().followUpRequest?.expectedMessageID == expected)
+        func recovery(_ source: MailSourceID) -> ComposeDraftRecoverySnapshot? {
+            ComposeDraftRecoveryStore.load(accountID: backend.account.id, sourceID: source, defaults: defaults)
+        }
+        #expect(!compose.locksSenderToOriginalSource)
+        await compose.autoSaveDraftAfterInactivity()
+        #expect(compose.locksSenderToOriginalSource)
+        #expect(recovery(firstSource) == nil)
+        #expect(recovery(secondSource)?.draftID == compose.currentDraft().id)
+        await compose.discardDraft()
+        #expect(recovery(secondSource) == nil)
+        #expect(try await backend.draft(for: compose.currentDraft().id, sourceID: secondSource) == nil)
     }
 
     @Test("native edit and Send retain restored rich semantics", arguments: [false, true], [false, true])
@@ -1049,7 +1064,7 @@ struct ComposeDraftPreservationTests {
                 onAcceptedSend: { [weak self] draft, result, sourceID, sendBackend in
                     self?.acceptedSends.append((draft, result, sourceID, ObjectIdentifier(sendBackend as AnyObject)))
                 },
-                onCompletion: { [weak self] completion in
+                onCompletion: { [weak self] completion, _ in
                     guard let self else { return }
                     completions.append(completion)
                     updateComposeDraftRecovery(for: completion, accountID: accountID, sourceID: sourceID, defaults: defaults)

@@ -68,6 +68,7 @@ private struct BrevRootAppearanceModifier: ViewModifier {
 
         content
             .environment(\.brevTheme, theme)
+            .environment(\.composeContactLookup, session.composeContactLookup)
             .environment(\.accountPermissionGrant, AccountPermissionGrantAction { [session] accountID, kind in
                 try await session.grantAccountPermission(accountID: accountID, kind: kind)
             })

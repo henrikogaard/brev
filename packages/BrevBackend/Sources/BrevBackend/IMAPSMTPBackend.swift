@@ -2391,8 +2391,11 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     }
 
     public func discard(draftID: String) async throws {
-        try await state.requireConnected()
-        try await deleteRemoteDraft(draftID)
+        if let remoteID = await remoteDraftID(for: draftID),
+           (try? Self.messageReference(from: remoteID)) != nil {
+            try await state.requireConnected()
+            try await deleteRemoteDraft(remoteID)
+        }
         await state.discardDraft(draftID: draftID)
         await draftStagingStore?.removeDraft(accountID: account.id, draftID: draftID)
     }
