@@ -825,22 +825,24 @@ struct UnifiedInboxListView: View {
                         .map { foldersForPermanentDelete(of: $0) } ?? []
                 ))
             }
-            .alert(String(localized: "Block Sender?", bundle: .module), isPresented: isBlockSenderAlertPresented) {
+            .alert(
+                String(localized: "Block Sender?", bundle: .module),
+                isPresented: isBlockSenderAlertPresented,
+                presenting: pendingBlockSenderItem
+            ) { item in
                 Button(String(localized: "blockSender.action", bundle: .module), role: .destructive) {
-                    Task { await confirmBlockSender() }
+                    // Dismissal clears the pending item before an asynchronous action can read it.
+                    performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
+                    Task { await blockSender(for: item) }
                 }
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
                     pendingBlockSenderItemID = nil
                 }
-            } message: {
-                if let item = pendingBlockSenderItem {
-                    Text(
-                        "Block \"\(item.header.from.email)\"? Future messages from this address will be marked as junk.",
-                        bundle: .module
-                    )
-                } else {
-                    Text("Block this sender?", bundle: .module)
-                }
+            } message: { item in
+                Text(
+                    "Block \"\(item.header.from.email)\"? Future messages from this address won't reach your inbox.",
+                    bundle: .module
+                )
             }
             .accountPermissionPrompt($blockSenderPermission) {
                 guard let item = blockSenderRetryItem else { return }
@@ -909,16 +911,6 @@ struct UnifiedInboxListView: View {
         #else
         false
         #endif
-    }
-
-    private func confirmBlockSender() async {
-        guard let item = pendingBlockSenderItem else {
-            pendingBlockSenderItemID = nil
-            return
-        }
-        performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
-        defer { pendingBlockSenderItemID = nil }
-        await blockSender(for: item)
     }
 
     /// Blocks the item's sender through its own backend (`blockSender` is a

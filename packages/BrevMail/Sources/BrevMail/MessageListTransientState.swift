@@ -141,7 +141,8 @@ struct MessageListDialogsHost<SwipeMoreContent: View>: View {
     let bulkSelectionCount: () -> Int
     let onConfirmDelete: (MessageHeader) -> Void
     let onConfirmBulkPermanentDelete: () -> Void
-    let onConfirmBlockSender: () -> Void
+    /// Receives the header the alert presented; dismissal clears dialog state first.
+    let onConfirmBlockSender: (MessageHeader) -> Void
     let onConfirmSnooze: (Date) -> Void
     let onConfirmNewLabel: (MessageHeader, String) -> Void
     @ViewBuilder let swipeMoreActions: (MessageHeader) -> SwipeMoreContent
@@ -185,22 +186,22 @@ struct MessageListDialogsHost<SwipeMoreContent: View>: View {
                     folders: allFolders
                 ))
             }
-            .alert(String(localized: "Block Sender?", bundle: .module), isPresented: isBlockSenderAlertPresented) {
+            .alert(
+                String(localized: "Block Sender?", bundle: .module),
+                isPresented: isBlockSenderAlertPresented,
+                presenting: dialogState.pendingBlockSenderHeader
+            ) { header in
                 Button(String(localized: "Block", bundle: .module), role: .destructive) {
-                    onConfirmBlockSender()
+                    onConfirmBlockSender(header)
                 }
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
                     dialogState.clearPendingBlockSender()
                 }
-            } message: {
-                if let header = dialogState.pendingBlockSenderHeader {
-                    Text(
-                        "Block \"\(header.from.email)\"? Future messages from this address will be marked as junk.",
-                        bundle: .module
-                    )
-                } else {
-                    Text("Block this sender?", bundle: .module)
-                }
+            } message: { header in
+                Text(
+                    "Block \"\(header.from.email)\"? Future messages from this address won't reach your inbox.",
+                    bundle: .module
+                )
             }
             .alert(
                 String(localized: "newLabel.action", bundle: .module),

@@ -275,6 +275,9 @@ public struct BrevMailRootView: View {
     // collapse back to the user's shared wide-window preference.
     @State private var usesInspectorOverlay = false
     @State private var inspectorOverlayPresented = false
+    // The pane can move between the detail column and an overlay. Keep
+    // unsent text in this window, scoped to the mailbox that owns it.
+    @State private var inspectorDrafts = MailContextDrafts()
 
     private var showsMailInspector: Bool {
         let requested = usesInspectorOverlay ? inspectorOverlayPresented : isMailContextColumnPresented
@@ -1390,21 +1393,21 @@ public struct BrevMailRootView: View {
             }
             .alert(
                 String(localized: "Block Sender?", bundle: .module),
-                isPresented: isReaderBlockSenderAlertPresented
-            ) {
+                isPresented: isReaderBlockSenderAlertPresented,
+                presenting: pendingReaderBlockSenderTarget
+            ) { target in
                 Button(String(localized: "Block", bundle: .module), role: .destructive) {
-                    Task { await confirmReaderBlockSender() }
+                    // Dismissal clears the pending target before an asynchronous action can read it.
+                    Task { await confirmReaderBlockSender(target: target, afterGrant: false) }
                 }
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
                     pendingReaderBlockSenderTarget = nil
                 }
-            } message: {
-                if let target = pendingReaderBlockSenderTarget {
-                    Text(String(
-                        localized: "Block \(target.header.from.email)?",
-                        bundle: .module
-                    ))
-                }
+            } message: { target in
+                Text(String(
+                    localized: "Block \(target.header.from.email)?",
+                    bundle: .module
+                ))
             }
             .accountPermissionPrompt($readerBlockSenderPermission) {
                 guard let target = readerBlockSenderRetryTarget else { return }
@@ -2187,18 +2190,23 @@ public struct BrevMailRootView: View {
             ) {
                 sidebarPane
             } detail: {
-                if showsStandaloneBrowser {
-                    messageListPane
-                        .brevMailFallbackToolbar { toolbarDetailChrome }
-                } else {
-                    assistantDestinationPane
-                    #if os(macOS)
-                    .padding(.bottom, switcherInset(in: .assistant))
-                    #endif
-                    #if os(macOS) && compiler(>=6.2)
-                    .brevMailFallbackToolbar { sidebarToggleToolbar(in: .assistant) }
-                    #endif
+                Group {
+                    if showsStandaloneBrowser {
+                        messageListPane
+                            .brevMailFallbackToolbar { toolbarDetailChrome }
+                    } else {
+                        assistantDestinationPane
+                        #if os(macOS)
+                        .padding(.bottom, switcherInset(in: .assistant))
+                        #endif
+                        #if os(macOS) && compiler(>=6.2)
+                        .brevMailFallbackToolbar { sidebarToggleToolbar(in: .assistant) }
+                        #endif
+                    }
                 }
+                #if os(macOS)
+                .modifier(mailInspector)
+                #endif
             }
         } else {
             switch readingPanePresentation {
@@ -2216,6 +2224,9 @@ public struct BrevMailRootView: View {
                     .padding(.bottom, switcherInset(in: .reader))
                     .anchorPreference(key: ReaderEdgeKey.self, value: .bounds) { $0 }
                     .background(ReaderListCollapse(focused: navigation.isReadingFocused))
+                    .frame(minWidth: readerMinimumWidth)
+                    .modifier(mailInspector)
+                    .navigationSplitViewColumnWidth(min: readerMinimumWidth ?? 300, ideal: 560)
                     #endif
                 }
                 #if os(macOS)
@@ -2235,6 +2246,11 @@ public struct BrevMailRootView: View {
                     bottomReadingPane
                     #if os(macOS)
                     .padding(.bottom, switcherInset(in: .list))
+                    // VSplitView includes both sidebar insets in its fitting
+                    // width. Let the outer detail column set the width once.
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                    .modifier(mailInspector)
+                    .navigationSplitViewColumnWidth(min: readerMinimumWidth ?? 300, ideal: 560)
                     #endif
                 }
             }
@@ -2347,6 +2363,47 @@ public struct BrevMailRootView: View {
         return MailRootReadingPanePresentationPolicy.presentation(for: readingPanePlacementRaw)
     }
 
+    #if os(macOS)
+    // Keep the inspector inside the detail column. Around the entire split view,
+    // AppKit counts its width again as a trailing safe area when sizing the reader.
+    private var mailInspector: MailContextInspectorModifier {
+        MailContextInspectorModifier(
+            isPresented: Binding(
+                get: { !usesInspectorOverlay && showsMailInspector },
+                set: { if !usesInspectorOverlay { setMailInspector($0) } }
+            ),
+            selectedTab: $mailContextTab,
+            onToggle: toggleMailInspector,
+            platform: mailPanePlatform,
+            selectedHeader: { navigation.selectedHeader },
+            sourceID: navigation.selectedSourceID,
+            backend: selectedBackend,
+            aiBackend: selectedAIBackend,
+            aiRouteRevision: aiBackendsGeneration,
+            actionFolders: mailboxActionFolders(for: navigation.selectedSourceID),
+            focusedFolder: selectedFolder,
+            actionSourceScope: mailboxActionSourceScope(for: navigation.selectedSourceID),
+            executeAction: { plan in
+                try await executeMailboxAction(plan: plan)
+            },
+            folderNameByID: mailContextFolderNameByID,
+            composeActions: composePresentationActions,
+            onOpenMessage: openMailContextMessage,
+            onShowAllFromSender: showAllMailFromSender,
+            onOpenSettings: onOpenSettings,
+            contactActions: senderContactActions,
+            onOpenCalendar: onOpenCalendar,
+            onOpenContacts: onOpenContacts,
+            showsOverlay: usesInspectorOverlay && showsMailInspector,
+            chatDraft: $inspectorDrafts[navigation.selectedSourceID],
+            onScheduleFollowUpReminder: scheduleCommittedFollowUpReminder,
+            toolRuntime: mailboxToolRuntime,
+            memoryStore: agentMemoryStore,
+            undoQueue: undoQueue
+        )
+    }
+    #endif
+
     private var mailContextWorkspace: some View {
         // The scroll edge blur is mounted per pane (see
         // `brevMailPaneScrollEdgeBlur`), not as one overlay here: a full-width
@@ -2357,39 +2414,10 @@ public struct BrevMailRootView: View {
             } else {
                 #if os(macOS)
                 mailSplitView
-                    .modifier(MailContextInspectorModifier(
-                        isPresented: Binding(
-                            get: { !usesInspectorOverlay && showsMailInspector },
-                            set: { if !usesInspectorOverlay { setMailInspector($0) } }
-                        ),
-                        selectedTab: $mailContextTab,
-                        onToggle: toggleMailInspector,
-                        platform: mailPanePlatform,
-                        selectedHeader: { navigation.selectedHeader },
-                        sourceID: navigation.selectedSourceID,
-                        backend: selectedBackend,
-                        aiBackend: selectedAIBackend,
-                        aiRouteRevision: aiBackendsGeneration,
-                        actionFolders: mailboxActionFolders(for: navigation.selectedSourceID),
-                        focusedFolder: selectedFolder,
-                        actionSourceScope: mailboxActionSourceScope(for: navigation.selectedSourceID),
-                        executeAction: { plan in
-                            try await executeMailboxAction(plan: plan)
-                        },
-                        folderNameByID: mailContextFolderNameByID,
-                        composeActions: composePresentationActions,
-                        onOpenMessage: openMailContextMessage,
-                        onShowAllFromSender: showAllMailFromSender,
-                        onOpenSettings: onOpenSettings,
-                        contactActions: senderContactActions,
-                        onOpenCalendar: onOpenCalendar,
-                        onOpenContacts: onOpenContacts,
-                        showsOverlay: usesInspectorOverlay && showsMailInspector,
-                        onScheduleFollowUpReminder: scheduleCommittedFollowUpReminder,
-                        toolRuntime: mailboxToolRuntime,
-                        memoryStore: agentMemoryStore,
-                        undoQueue: undoQueue
-                    ))
+                    .modifier(MailInspectorChatSession(route: .init(
+                        sourceID: navigation.selectedSourceID, provider: selectedAIBackend?.identifier,
+                        revision: aiBackendsGeneration
+                    )))
                     .onGeometryChange(for: Bool.self) { proxy in
                         MailContextColumnVisibility.needsOverlay(
                             width: proxy.size.width, columnCount: mailSplitColumnCount, sidebarHidden: isMailSidebarHidden
@@ -2857,17 +2885,6 @@ public struct BrevMailRootView: View {
         #endif
             .brevDesktopSizing()
             .brevMailFallbackToolbar { toolbarDetailChrome }
-        #if os(macOS)
-            // Declare the reader floor on the enclosing `NSSplitViewItem` rather
-            // than an inner `.frame(minWidth:)`: an inner frame sits inside the
-            // full-height inspector's trailing safe-area inset on macOS 26/27,
-            // which double-counted the inspector width into `window.minSize`
-            // (`1,341 pt`) and prevented four-column layouts at `1,024 pt`.
-            .navigationSplitViewColumnWidth(
-                min: readerMinimumWidth ?? 300,
-                ideal: 560
-            )
-        #endif
     }
 
     @ViewBuilder
@@ -3553,11 +3570,12 @@ public struct BrevMailRootView: View {
         #if os(macOS)
         VSplitView {
             messageListPane
-                .frame(minHeight: navigation.isReadingFocused ? 0 : 220,
+                .frame(minWidth: 0, maxWidth: .infinity,
+                       minHeight: navigation.isReadingFocused ? 0 : 220,
                        maxHeight: navigation.isReadingFocused ? 0 : .infinity)
                 .accessibilityHidden(navigation.isReadingFocused)
             readingPaneDetailPane
-                .frame(minHeight: 260)
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 260)
         }
         #else
         VStack(spacing: 0) {
@@ -5727,7 +5745,8 @@ public struct BrevMailRootView: View {
             splitViewVisibility: splitViewVisibility
         )
         #else
-        showsStandaloneBrowser ? nil : MailPaneColumnWidthPolicy.messageList(platform: mailPanePlatform)
+        // Only the side-by-side list owns a horizontal split item.
+        mailSplitColumnCount == 3 ? MailPaneColumnWidthPolicy.messageList(platform: mailPanePlatform) : nil
         #endif
     }
 
@@ -8548,11 +8567,6 @@ public struct BrevMailRootView: View {
             .init(command: .downloadOffline, header: header, sourceID: readerWorkflowSourceID(for: sourceID)),
             backend: backend(for: sourceID)
         )
-    }
-
-    private func confirmReaderBlockSender() async {
-        guard let target = pendingReaderBlockSenderTarget else { return }
-        await confirmReaderBlockSender(target: target, afterGrant: false)
     }
 
     private func confirmReaderBlockSender(target: DetachedReaderActionTarget, afterGrant: Bool) async {

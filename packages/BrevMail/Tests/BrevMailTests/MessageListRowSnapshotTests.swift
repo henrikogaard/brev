@@ -39,7 +39,7 @@ struct MessageListRowSnapshotTests {
                     await Task.yield()
                     confirmed.append(message.id)
                 }
-            }, onConfirmBulkPermanentDelete: {}, onConfirmBlockSender: {}, onConfirmSnooze: { _ in },
+            }, onConfirmBulkPermanentDelete: {}, onConfirmBlockSender: { _ in }, onConfirmSnooze: { _ in },
             onConfirmNewLabel: { _, _ in },
             swipeMoreActions: { _ in EmptyView() }
         ).frame(width: 400, height: 300)

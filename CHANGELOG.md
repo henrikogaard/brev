@@ -15,6 +15,7 @@ All notable changes to Brev are documented here.
 - Choose Chime, Ripple or Tap for new mail in Settings → Notifications → Alert tone. Use Test notification to hear your choice. The default remains the system sound.
 
 - Choose folder icons and colors on Mac, iPhone and iPad. Subfolders inherit each choice independently, with separate overrides and resets. Favorites and Move To show the same choices.
+- The Mac mail window now shrinks with the sender sidebar open, preserves room to read, and brings the sidebar back when space allows. Switching reader layouts keeps your sidebar draft, conversation, search scope and pending confirmations in place.
 - Compact on Mac now uses smaller mailbox headings, sidebar labels, search and message text. Other densities keep their sizes.
 - The optional Mac new-mail alert gives the sender more emphasis and the preview up to two lines. Archive, Mark as Read and Reply share a single action row. Hiding previews shows one generic title.
 
@@ -36,13 +37,20 @@ All notable changes to Brev are documented here.
 - Gmail accounts gained several features and fixes:
   - Create, rename and delete Gmail labels from the sidebar. Renaming a parent label also renames its nested labels.
   - Empty Trash and Empty Spam, which permanently delete those messages in Gmail.
-  - Auto-Reply, server rules (Gmail filters) and Block Sender. Block Sender adds a Gmail filter that sends the sender's new mail to Spam and moves their current Inbox mail there too. Gmail filters have no name or on/off switch, so the rule editor hides those fields. The first time you save one, Brev asks you to grant Google's extra Gmail settings permission.
+  - Auto-Reply, server rules (Gmail filters) and Block Sender. Block Sender adds a Gmail filter that moves the sender's new mail to Trash, because Gmail filters can't file mail into Spam, and moves their current Inbox mail to Spam. Gmail filters have no name or on/off switch, so the rule editor hides those fields. The first time you save one, Brev asks you to grant Google's extra Gmail settings permission.
   - Gmail's Social, Promotions, Updates and Forums tabs now place mail in Updates. Receipts in Gmail's Updates tab stay in Transactions, and mail in Gmail's Primary tab still follows Brev's own rules.
   - S/MIME signed and encrypted sending, using the same local certificates as IMAP accounts. Encrypted mail with Bcc recipients is refused for Gmail.
   - Faster first sync and catch-up: message details are fetched in batches of 25.
   - Report Junk and Not Junk use Gmail's Spam label directly.
   - Fixed: Bcc recipients did not receive Gmail messages that were sent without a saved Gmail draft, or that were scheduled.
   - Fixed: Send Now on a scheduled Gmail message could wait for the next delivery check when another check was already running.
+  - Fixed: Gmail accounts could not send mail, save drafts or load send-as addresses. Each attempt failed with "The Gmail request could not be created."
+  - Fixed: on a Gmail account without filters, server rules, saving a rule and Block Sender failed with "Gmail returned data Brev could not read."
+  - Fixed: deleting a Gmail label left its nested labels behind. They are now deleted with it, as in Gmail and as the confirmation says.
+  - Fixed: Block Sender failed on Gmail with "Gmail rejected the request", because Gmail refuses filters that file into Spam.
+  - Fixed: a Gmail label created in Brev could not get a nested label, be renamed or be deleted until the next full sync.
+  - Fixed: Report Junk on Gmail failed with "Gmail rejected the request (HTTP 400)".
+- Fixed: confirming Block Sender did nothing, in the message list, the unified inbox and the reader.
 
 - On iPhone and iPad, Mailboxes distinguishes accounts, selected folders and unread counts more clearly. Message initials have stronger contrast, conversation text uses more of the reading column, and Quick Reply follows that column on wide screens.
 - New iPad windows show the inbox alongside the reader when space permits. Settings shows the selected category above its detail pane. Account setup, compact compose controls, large-text recipient fields and the Calendar, Contacts and Tasks screens now follow the same visual conventions. The assistant’s attachment and send controls have larger tap targets.

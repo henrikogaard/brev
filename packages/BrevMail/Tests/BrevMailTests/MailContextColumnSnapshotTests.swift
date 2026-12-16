@@ -316,6 +316,48 @@ struct MailContextColumnSnapshotTests {
         #expect(openedCalendar && openedContacts)
     }
 
+    @Test("replacing the inspector pane retains its window's conversation")
+    func remountedInspectorChat() async throws {
+        let source = MailSourceID(accountID: "acct", mailboxID: "primary")
+        let route = MailInspectorChatSession.Route(sourceID: source, provider: SnapshotAIBackend().identifier, revision: 0)
+        var mounts: [MailboxChatController] = []
+        func root(bottom: Bool) -> some View {
+            MailContextColumn(sourceID: source, aiBackend: SnapshotAIBackend(), tabSelection: .constant(.chat))
+                .background(InspectorChatProbe { mounts.append($0) })
+                .id(bottom)
+                .modifier(MailInspectorChatSession(route: route))
+        }
+        let host = NSHostingController(rootView: root(bottom: false))
+        let window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 320, height: 480))
+        window.setFrameOrigin(NSPoint(x: -4000, y: -4000))
+        window.orderBack(nil)
+        defer { window.close() }
+        for _ in 0 ..< 100 where mounts.first?.matchesSession(
+            scope: .account, sourceID: source, aiBackend: SnapshotAIBackend(), aiRouteRevision: 0, focusedFolder: nil
+        ) != true {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let first = try #require(mounts.first)
+        try #require(first.matchesSession(
+            scope: .account, sourceID: source, aiBackend: SnapshotAIBackend(), aiRouteRevision: 0, focusedFolder: nil
+        ))
+        let card = UUID()
+        first.actionConfirmations[card] = "pending"
+        first.stageArchiveCards([])
+        let conversation = first.turns
+        try #require(!conversation.isEmpty)
+        host.rootView = root(bottom: true)
+        for _ in 0 ..< 100 where mounts.count < 2 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(mounts.count == 2)
+        #expect(mounts.last === first)
+        #expect(mounts.last?.turns == conversation)
+        #expect(mounts.last?.actionConfirmations[card] == "pending")
+    }
+
     @Test("Mailbox chat action review renders")
     func mailboxChatActionReviewState() {
         let theme = BrevTheme.brevPaper
@@ -574,6 +616,17 @@ private struct MessageListStateProbe: View {
             .onDisappear {
                 presentation.messageListDisappearances += 1
             }
+    }
+}
+
+private struct InspectorChatProbe: View {
+    @Environment(\.inspectorChat) private var chat
+    let onMount: (MailboxChatController) -> Void
+
+    var body: some View {
+        Color.clear.onAppear {
+            if let chat { onMount(chat) }
+        }
     }
 }
 
