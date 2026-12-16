@@ -48,7 +48,7 @@ struct CachedInboxBaseline {
             if let uidProvider = backend.extensionService(CachedInboxUIDProviding.self) {
                 maxUID = try await uidProvider.highestCachedUID(in: inbox)
             } else if backend.extensionService(BoundedCachedHeaderProviding.self) == nil {
-                maxUID = cachedHeaders.compactMap { PushWakeCoordinator.extractIMAPUID(from: $0.id, folderID: inbox.id) }.max()
+                maxUID = cachedHeaders.compactMap { Self.extractIMAPUID(from: $0.id, folderID: inbox.id) }.max()
             } else {
                 maxUID = nil
             }
@@ -136,10 +136,18 @@ struct CachedInboxBaseline {
             return true
         }
         if let maxUID = maxCachedIMAPUID,
-           let candidateUID = PushWakeCoordinator.extractIMAPUID(from: header.id, folderID: inboxFolderID),
+           let candidateUID = Self.extractIMAPUID(from: header.id, folderID: inboxFolderID),
            candidateUID > maxUID {
             return true
         }
         return false
+    }
+
+    /// Extracts a numeric IMAP UID from `IMAPSMTPBackend`'s canonical `"\(folderID):\(uid)"` header ID.
+    /// Returns `nil` for non-IMAP backends (such as Gmail opaque message IDs).
+    static func extractIMAPUID(from messageID: String, folderID: String) -> UInt32? {
+        let prefix = "\(folderID):"
+        guard messageID.hasPrefix(prefix) else { return nil }
+        return UInt32(messageID.dropFirst(prefix.count))
     }
 }

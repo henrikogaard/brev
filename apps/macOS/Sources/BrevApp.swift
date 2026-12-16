@@ -290,6 +290,7 @@ struct BrevApp: App {
                 reconcileBackgroundMail()
                 if !IsolatedMockConfiguration.isRequested() {
                     await RetiredSecurityMaterialMigration.run()
+                    RetiredPushRelayCleanup.run()
                 }
                 updateController.startIfConfigured()
                 // A mailto: launch URL can arrive in the app delegate before

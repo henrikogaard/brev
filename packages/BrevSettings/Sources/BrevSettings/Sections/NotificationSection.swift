@@ -45,8 +45,6 @@ struct NotificationSection: View {
     /// pending work and dismisses any visible panel (ADR-0088 §5).
     private let onSignInCodeConsentChanged: (BrevAccount.ID) -> Void
     private let authorizationStatusProvider: () async -> BrevSettingsNotificationAuthStatus
-    private let pushWatchProvider: @MainActor (BrevAccount.ID) -> (any PushWatchManaging)?
-    private let showPushRelaySection: Bool
 
     /// - Parameter authorizationStatus: Reads the system permission; tests inject a fixed status
     ///   because the notification center is unavailable in a test host.
@@ -59,9 +57,7 @@ struct NotificationSection: View {
         authorizationStatus: @escaping () async -> BrevSettingsNotificationAuthStatus = {
             let systemSettings = await UNUserNotificationCenter.current().notificationSettings()
             return BrevSettingsNotificationAuthStatus.map(systemSettings.authorizationStatus)
-        },
-        pushWatchProvider: @MainActor @escaping (BrevAccount.ID) -> (any PushWatchManaging)? = { _ in nil },
-        showPushRelaySection: Bool = true
+        }
     ) {
         self.settingsStore = settingsStore
         self.accounts = accounts
@@ -69,8 +65,6 @@ struct NotificationSection: View {
         self.signInArchiveAvailable = signInArchiveAvailable
         self.onSignInCodeConsentChanged = onSignInCodeConsentChanged
         authorizationStatusProvider = authorizationStatus
-        self.pushWatchProvider = pushWatchProvider
-        self.showPushRelaySection = showPushRelaySection
         _settings = State(initialValue: settingsStore.notificationSettings())
     }
 
@@ -94,13 +88,6 @@ struct NotificationSection: View {
                     showsVerificationGuidance: true,
                     onChange: onSignInCodeConsentChanged
                 )
-                if showPushRelaySection {
-                    PushRelaySettingsGroup(
-                        settingsStore: settingsStore,
-                        accounts: accounts,
-                        pushWatchProvider: pushWatchProvider
-                    )
-                }
             }
         }
         .task { await refreshAuthorizationStatus() }

@@ -628,33 +628,7 @@ public struct JMAPClient: Sendable {
         return response.body
     }
 
-    // MARK: - WebPush & EventSource
-
-    /// Submits a pre-encoded RFC 8620 §7.2 `PushSubscription/set` JSON body (from `JMAPWebPushSubscriptionSpec`).
-    public func sendPushSubscriptionRequest(
-        session: JMAPSession,
-        requestData: Data
-    ) async throws -> JMAPResponse {
-        let token = try await tokenProvider.bearerToken()
-        let request = JMAPHTTPRequest(
-            url: session.apiUrl,
-            method: "POST",
-            headers: [
-                "Authorization": "Bearer \(token)",
-                "Content-Type": "application/json",
-                "Accept": "application/json"
-            ],
-            body: requestData,
-            allowCrossOriginRedirects: false
-        )
-        let response = try await transport.send(request)
-        try JMAPSessionClient.validateHTTPStatus(response)
-        do {
-            return try JSONDecoder().decode(JMAPResponse.self, from: response.body)
-        } catch {
-            throw JMAPError.invalidResponse
-        }
-    }
+    // MARK: - EventSource
 
     /// Opens an RFC 8620 §7.3 `EventSource` SSE stream for live `StateChange` notifications.
     public func openEventSource(
