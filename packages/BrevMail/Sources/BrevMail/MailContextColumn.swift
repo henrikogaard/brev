@@ -595,6 +595,27 @@ struct MailContextInspectorModifier: ViewModifier {
     var memoryStore: AgentMemoryStore?
     var undoQueue: UndoQueue?
 
+    /// The column's own copy of `isPresented`, which changes without animation.
+    ///
+    /// AppKit animates an inspector by putting every view it wraps into live
+    /// resize. In some layouts, such as the reading pane at the bottom, those
+    /// views include the message list. Choosing a folder clears the selection,
+    /// which hides the column, and can swap the list for its loading or empty
+    /// state at the same moment. AppKit then ends the live resize on the
+    /// departing list, asks it for rows, and SwiftUI traps in
+    /// `-[NSTableView makeRowViewForRow:]`. A change without animation starts no
+    /// live resize. Nil only before `onChange(initial:)` first runs; until then
+    /// the column follows `isPresented` directly.
+    @State private var columnPresentation: Bool?
+
+    /// Shows or hides the column without animation, so AppKit starts no live
+    /// resize.
+    private func setColumnPresentation(_ presented: Bool) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { columnPresentation = presented }
+    }
+
     @ViewBuilder
     private var toggleButton: some View {
         let title = isPresented || showsOverlay
@@ -650,7 +671,16 @@ struct MailContextInspectorModifier: ViewModifier {
 
         if platform == .macOS, let width = MailPaneColumnWidthPolicy.mailContext(platform: platform) {
             content
-                .inspector(isPresented: $isPresented) {
+                .inspector(isPresented: Binding(
+                    get: { columnPresentation ?? isPresented },
+                    set: { presented in
+                        // A close that starts in AppKit, such as dragging the
+                        // divider, must not be undone by the stale copy. Keep
+                        // what the owner settled on, since it can refuse.
+                        isPresented = presented
+                        setColumnPresentation(isPresented)
+                    }
+                )) {
                     column
                         .inspectorColumnWidth(
                             min: width.minimum,
@@ -705,6 +735,9 @@ struct MailContextInspectorModifier: ViewModifier {
                             }
                             #endif
                         }
+                }
+                .onChange(of: isPresented, initial: true) { _, presented in
+                    setColumnPresentation(presented)
                 }
                 .overlay(alignment: .trailing) {
                     if showsOverlay {
