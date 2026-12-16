@@ -19,6 +19,7 @@ import Testing
 @MainActor
 private final class FakeAfterUseExecutor: SignInCodeAfterUseExecuting {
     var archiveAvailable = true
+    private(set) var canArchiveSources: [MailSourceID?] = []
     var markReadResult = true
     private(set) var markedRead: [NotificationMailRoute] = []
     private(set) var archived: [NotificationMailRoute] = []
@@ -33,7 +34,10 @@ private final class FakeAfterUseExecutor: SignInCodeAfterUseExecuting {
         return true
     }
 
-    func canArchive(accountID: String) async -> Bool { archiveAvailable }
+    func canArchive(accountID: String, sourceID: MailSourceID?) async -> Bool {
+        canArchiveSources.append(sourceID)
+        return archiveAvailable
+    }
 }
 
 @Suite("Sign-in code after-use action (#239, ADR-0088)")
@@ -95,6 +99,20 @@ struct SignInCodeAfterUseTests {
         await dispatcher(.archive, executor: executor).apply(to: noFolder)
         #expect(executor.archived.isEmpty)
         #expect(executor.markedRead.isEmpty)
+    }
+
+    @Test("The message's mail source reaches both the archive check and the action")
+    func sourceIDIsCarried() async {
+        let executor = FakeAfterUseExecutor()
+        let source = MailSourceID(accountID: "acct-1", mailboxID: "shared-1")
+        let used = SignInCodeUsedMessage(accountID: "acct-1", messageID: "msg-1", folderID: "INBOX", sourceID: source)
+        await dispatcher(.archive, executor: executor).apply(to: used)
+        #expect(executor.canArchiveSources == [source])
+        #expect(executor.archived == [NotificationMailRoute(
+            accountID: "acct-1", folderID: "INBOX", messageID: "msg-1", sourceID: source
+        )])
+        await dispatcher(.markRead, executor: executor).apply(to: used)
+        #expect(executor.markedRead.first?.sourceID == source)
     }
 
     @Test("A failed action is swallowed without retry")

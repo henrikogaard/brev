@@ -239,7 +239,8 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
         onUsed?(SignInCodeUsedMessage(
             accountID: active.accountID,
             messageID: active.messageID,
-            folderID: active.folderID
+            folderID: active.folderID,
+            sourceID: active.sourceID
         ))
     }
 
@@ -422,6 +423,8 @@ public final class SignInCodePanelController: SignInCodePresenting {
     private var panel: NSPanel?
     private var localKeyMonitor: Any?
     private var watchTask: Task<Void, Never>?
+    /// Opens a link and reports whether the system accepted it; tests inject a fake.
+    var urlOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     #endif
 
     public init(
@@ -447,6 +450,15 @@ public final class SignInCodePanelController: SignInCodePresenting {
     }
 
     #if os(macOS)
+    /// Opens `url` and reports the message as used only when the system opened it.
+    func openLink(_ url: URL) {
+        if urlOpener(url) {
+            stateController.noteActiveUsed()
+        }
+        stateController.dismissActive()
+        renderCurrentPanel()
+    }
+
     private func renderCurrentPanel() {
         guard let active = stateController.activePresentation else {
             hidePanel()
@@ -455,12 +467,7 @@ public final class SignInCodePanelController: SignInCodePresenting {
         let theme = themeProvider()
         let rootView = SignInCodePanelHostView(
             stateController: stateController,
-            onOpenLink: { [weak self] url in
-                NSWorkspace.shared.open(url)
-                self?.stateController.noteActiveUsed()
-                self?.stateController.dismissActive()
-                self?.renderCurrentPanel()
-            }
+            onOpenLink: { [weak self] url in self?.openLink(url) }
         )
         .brevSheetAppearance(theme)
 

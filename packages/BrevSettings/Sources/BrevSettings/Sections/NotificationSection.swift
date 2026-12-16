@@ -40,7 +40,7 @@ struct NotificationSection: View {
     private let signInAssessmentAvailable: (BrevAccount.ID) -> Bool
     /// Whether an account has an Archive destination, which gates the Archive
     /// post-use action for sign-in codes.
-    private let signInArchiveAvailable: (BrevAccount.ID) async -> Bool
+    private let signInArchiveAvailable: (BrevAccount.ID) async -> Bool?
     /// Called when per-account sign-in consent changes so the session cancels
     /// pending work and dismisses any visible panel (ADR-0088 §5).
     private let onSignInCodeConsentChanged: (BrevAccount.ID) -> Void
@@ -54,7 +54,7 @@ struct NotificationSection: View {
         settingsStore: SettingsPersistenceStore = .standard,
         accounts: [BrevAccount] = [],
         signInAssessmentAvailable: @escaping (BrevAccount.ID) -> Bool = { _ in false },
-        signInArchiveAvailable: @escaping (BrevAccount.ID) async -> Bool = { _ in false },
+        signInArchiveAvailable: @escaping (BrevAccount.ID) async -> Bool? = { _ in false },
         onSignInCodeConsentChanged: @escaping (BrevAccount.ID) -> Void = { _ in },
         authorizationStatus: @escaping () async -> BrevSettingsNotificationAuthStatus = {
             let systemSettings = await UNUserNotificationCenter.current().notificationSettings()

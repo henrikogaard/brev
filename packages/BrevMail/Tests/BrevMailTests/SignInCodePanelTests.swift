@@ -156,6 +156,29 @@ struct SignInCodePanelTests {
         #expect(used.count == 2)
     }
 
+    #if os(macOS)
+    @Test("Open reports the message as used only when the system opened the link")
+    func openLinkReportsOnlyWhenOpened() {
+        for opened in [true, false] {
+            let controller = SignInCodePanelController(pasteboard: MockConcealedPasteboard())
+            var used: [SignInCodeUsedMessage] = []
+            controller.stateController.onUsed = { used.append($0) }
+            controller.urlOpener = { _ in opened }
+            controller.stateController.present(SignInCodePresentation(
+                accountID: "acct-1",
+                messageID: "msg-1",
+                folderID: "INBOX",
+                sender: "GitHub",
+                content: .link(destination: "https://example.com/in", host: "example.com"),
+                timeout: 60
+            ))
+            controller.openLink(URL(string: "https://example.com/in")!)
+            #expect(used.count == (opened ? 1 : 0))
+            #expect(controller.stateController.activePresentation == nil)
+        }
+    }
+    #endif
+
     @Test("newer code from the same account and sender replaces older instead of stacking")
     func sameSenderReplacesOlder() {
         let controller = SignInCodePanelStateController(

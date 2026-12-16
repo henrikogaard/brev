@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 import BrevSettings
 import Foundation
 
@@ -22,11 +23,14 @@ public struct SignInCodeUsedMessage: Equatable, Sendable {
     public let messageID: String
     /// The folder the message arrived in; without it no action is taken.
     public let folderID: String?
+    /// The mail source the message belongs to, when the account has several.
+    public let sourceID: MailSourceID?
 
-    public init(accountID: String, messageID: String, folderID: String?) {
+    public init(accountID: String, messageID: String, folderID: String?, sourceID: MailSourceID? = nil) {
         self.accountID = accountID
         self.messageID = messageID
         self.folderID = folderID
+        self.sourceID = sourceID
     }
 }
 
@@ -39,8 +43,8 @@ public protocol SignInCodeAfterUseExecuting: AnyObject {
     func markRead(route: NotificationMailRoute) async -> Bool
     /// Archives the routed message; failures are reported only as `false`.
     func archive(route: NotificationMailRoute) async -> Bool
-    /// Whether the account currently has an Archive destination.
-    func canArchive(accountID: String) async -> Bool
+    /// Whether the account (and source) currently has an Archive destination.
+    func canArchive(accountID: String, sourceID: MailSourceID?) async -> Bool
 }
 
 extension NotificationActionExecutor: SignInCodeAfterUseExecuting {}
@@ -74,7 +78,8 @@ public final class SignInCodeAfterUseDispatcher {
         let route = NotificationMailRoute(
             accountID: message.accountID,
             folderID: folderID,
-            messageID: message.messageID
+            messageID: message.messageID,
+            sourceID: message.sourceID
         )
         switch settings().accountOverride(for: message.accountID).afterUse {
         case .leaveUnchanged:
@@ -82,7 +87,7 @@ public final class SignInCodeAfterUseDispatcher {
         case .markRead:
             _ = await executor.markRead(route: route)
         case .archive:
-            guard await executor.canArchive(accountID: message.accountID) else { return }
+            guard await executor.canArchive(accountID: message.accountID, sourceID: message.sourceID) else { return }
             _ = await executor.archive(route: route)
         }
     }

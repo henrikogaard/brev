@@ -862,9 +862,10 @@ public struct SettingsView: View {
                 },
                 signInArchiveAvailable: { accountID in
                     // Mirrors the Archive destination the notification executor uses.
+                    // nil while the account is not connected, so Settings shows the stored choice.
                     guard let backend = backendProvider(accountID),
                           let folders = try? await backend.folders()
-                    else { return false }
+                    else { return nil }
                     return folders.contains { $0.role == .archive || $0.role == .allMail }
                 },
                 onSignInCodeConsentChanged: onSignInCodeConsentChanged,

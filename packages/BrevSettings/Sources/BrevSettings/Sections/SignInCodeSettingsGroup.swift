@@ -33,11 +33,12 @@ struct SignInCodeSettingsGroup: View {
     let showsVerificationGuidance: Bool
     /// Whether the account has somewhere to archive to (an Archive or All Mail
     /// folder); Archive is offered as a post-use action only when it does.
-    let isArchiveAvailable: (BrevAccount.ID) async -> Bool
+    let isArchiveAvailable: (BrevAccount.ID) async -> Bool?
     /// Called after a consent change so the arrival controller can cancel
     /// pending work for the account.
     var onChange: (BrevAccount.ID) -> Void = { _ in }
     @State private var settings: SignInCodeSettings
+    /// Missing or nil means not known yet (for example the account is not connected).
     @State private var archiveAvailability: [BrevAccount.ID: Bool] = [:]
     private let defaults: UserDefaults
 
@@ -45,7 +46,7 @@ struct SignInCodeSettingsGroup: View {
         accounts: [BrevAccount],
         settingsStore: SettingsPersistenceStore,
         isAvailable: @escaping (BrevAccount.ID) -> Bool,
-        isArchiveAvailable: @escaping (BrevAccount.ID) async -> Bool = { _ in false },
+        isArchiveAvailable: @escaping (BrevAccount.ID) async -> Bool? = { _ in false },
         showsVerificationGuidance: Bool = false,
         onChange: @escaping (BrevAccount.ID) -> Void = { _ in }
     ) {
@@ -143,7 +144,9 @@ struct SignInCodeSettingsGroup: View {
             ) {
                 Text("Leave unchanged", bundle: .module).tag(SignInCodeSettings.AfterUseAction.leaveUnchanged)
                 Text("Mark as read", bundle: .module).tag(SignInCodeSettings.AfterUseAction.markRead)
-                if archiveAvailability[account.id] == true {
+                if archiveAvailability[account.id] == true
+                    || (archiveAvailability[account.id] == nil
+                        && settings.accountOverride(for: account.id).afterUse == .archive) {
                     Text("Archive", bundle: .module).tag(SignInCodeSettings.AfterUseAction.archive)
                 }
             }
@@ -173,13 +176,13 @@ struct SignInCodeSettingsGroup: View {
         }
     }
 
-    /// A stored Archive choice shows as Leave unchanged while the account has no
-    /// Archive destination, matching what the dispatch does.
+    /// A stored Archive choice shows as Leave unchanged only once the account is
+    /// known to have no Archive destination; while that is unknown it shows as stored.
     private func afterUseBinding(_ accountID: BrevAccount.ID) -> Binding<SignInCodeSettings.AfterUseAction> {
         Binding(
             get: {
                 let stored = settings.accountOverride(for: accountID).afterUse
-                return stored == .archive && archiveAvailability[accountID] != true ? .leaveUnchanged : stored
+                return stored == .archive && archiveAvailability[accountID] == false ? .leaveUnchanged : stored
             },
             set: { action in
                 let current = settings.accountOverride(for: accountID)

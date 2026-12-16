@@ -180,7 +180,7 @@ struct SignInCodeNotificationTests {
         presenter.clearPendingLinkConfirmation()
         #expect(used.isEmpty)
 
-        if let confirmation { presenter.noteLinkOpened(confirmation) }
+        if let confirmation { await presenter.noteLinkOpened(confirmation) }
         #expect(used == [SignInCodeUsedMessage(accountID: "acct-1", messageID: "link", folderID: "INBOX")])
 
         present("copied", .code("482913"))

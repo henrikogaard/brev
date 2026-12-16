@@ -659,11 +659,13 @@ public final class AppSession {
             settings: { SignInCodeSettings.load(from: .standard) },
             executor: notificationActionExecutor
         )
-        let applyAfterUse: @MainActor (SignInCodeUsedMessage) -> Void = { message in
+        panelController.stateController.onUsed = { message in
             Task { await afterUse.apply(to: message) }
         }
-        panelController.stateController.onUsed = applyAfterUse
-        notificationPresenter.onUsed = applyAfterUse
+        // Awaited by the iOS action handler, so the move or flag finishes before completion.
+        notificationPresenter.onUsed = { message in
+            await afterUse.apply(to: message)
+        }
         notificationPresenter.backgroundReextractor = { [weak self] route in
             await self?.reextractSignInCodeForNotificationAction(route: route)
         }
@@ -865,7 +867,8 @@ public final class AppSession {
             folderID: route.folderID,
             sender: sender,
             content: content,
-            timeout: SignInCodeSettings.panelTimeout
+            timeout: SignInCodeSettings.panelTimeout,
+            sourceID: route.sourceID
         )
     }
 

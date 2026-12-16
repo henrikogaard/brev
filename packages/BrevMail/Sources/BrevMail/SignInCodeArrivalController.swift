@@ -41,6 +41,8 @@ public struct SignInCodePresentation: Equatable, Sendable, CustomStringConvertib
     public let timeout: TimeInterval
     /// Message arrival date used to enforce the 10-minute freshness cutoff on notification actions.
     public let receivedAt: Date?
+    /// The mail source the message belongs to, when the account has several.
+    public let sourceID: MailSourceID?
 
     public init(
         accountID: String,
@@ -49,7 +51,8 @@ public struct SignInCodePresentation: Equatable, Sendable, CustomStringConvertib
         sender: String,
         content: Content,
         timeout: TimeInterval,
-        receivedAt: Date? = nil
+        receivedAt: Date? = nil,
+        sourceID: MailSourceID? = nil
     ) {
         self.accountID = accountID
         self.messageID = messageID
@@ -58,6 +61,7 @@ public struct SignInCodePresentation: Equatable, Sendable, CustomStringConvertib
         self.content = content
         self.timeout = timeout
         self.receivedAt = receivedAt
+        self.sourceID = sourceID
     }
 
     public var description: String { "SignInCodePresentation(redacted)" }
