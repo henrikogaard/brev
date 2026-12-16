@@ -57,8 +57,11 @@ struct MessageListRowTapRoutingTests {
         let handler = source[start.lowerBound ..< end.lowerBound]
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
 
+        // `allowsRowDoubleClick` keeps a double-click on a hover quick action
+        // from also opening the row (#427); MessageRowQuickActionsTests covers it.
         #expect(handler == """
-        TapGesture(count: 2).onEnded { guard folder?.role != .drafts else { return } onOpenInNewWindow?(header) } )
+        TapGesture(count: 2).onEnded { guard folder?.role != .drafts, Self.allowsRowDoubleClick else { return } \
+        onOpenInNewWindow?(header) } )
         """)
     }
 
