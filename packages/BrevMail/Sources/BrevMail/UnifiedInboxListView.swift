@@ -1082,17 +1082,22 @@ struct UnifiedInboxListView: View {
             refinement?.text = ""
             if refinement?.hasAttachments == true { refinement?.hasAttachments = nil }
         }
-        let filtered = categorized
-            .filter { navigation.mailboxFilter.matches($0, now: now, calendar: calendar) }
-            .filter { savedSearchQuery?.matches(
-                $0.header,
-                sourceID: $0.sourceID,
-                folderRole: $0.folder.role,
-                folderIDs: $0.folderMembershipIDs,
-                now: now,
-                calendar: calendar
-            ) ?? true }
-            .filter { item in
+        let filter = navigation.mailboxFilter
+        let filtered: [UnifiedInboxItem]
+        // An explicit empty source set matches nothing, even though isActive is false.
+        if !filter.isActive, filter.sourceIDs == nil, savedSearchQuery == nil {
+            filtered = categorized
+        } else {
+            filtered = categorized.filter { item in
+                guard filter.matches(item, now: now, calendar: calendar) else { return false }
+                guard savedSearchQuery?.matches(
+                    item.header,
+                    sourceID: item.sourceID,
+                    folderRole: item.folder.role,
+                    folderIDs: item.folderMembershipIDs,
+                    now: now,
+                    calendar: calendar
+                ) ?? true else { return false }
                 if let folderIDs {
                     let memberships = item.folderMembershipIDs ?? [item.folder.id]
                     guard let requested = folderIDs[item.sourceID], !requested.isDisjoint(with: memberships)
@@ -1100,6 +1105,7 @@ struct UnifiedInboxListView: View {
                 }
                 return refinement?.matches(item.header) ?? true
             }
+        }
         let threadedSourceIDs = Set(sourceSections.compactMap { section in
             backend(for: section.id)?.groupsMessagesIntoThreads == true ? section.id : nil
         })

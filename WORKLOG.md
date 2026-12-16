@@ -1,5 +1,12 @@
 # Worklog
 
+## 2026-12-17 — Agent — fix/mailbox-responsiveness
+
+- Profiled large folders and All Inboxes. Reuse ordered pages and shared snapshots, skip unused pin and snooze work, avoid duplicate read updates and mutate Gmail's current header index in place. An expanded conversation now shows its body during attachment loading.
+- On the Mac mini with Xcode 27.2, compared optimized builds against `6746ec14` using generated, newest-first headers grouped in threes. At 10,000 headers, median folder sorting and navigation took 5.06 → 0.49 ms and the unified list snapshot took 26.53 → 10.60 ms. Checksums matched at 500 and 10,000. A cached Gmail read update with a fake provider took 3.37 → 2.39 ms at 10,000.
+- Seven targeted probes reproduced the delays and unnecessary work before the change and passed afterward. Passed 297 macOS Mail tests including a hosted reader with a stalled invite, 46 Gmail tests, iOS syntax parsing, strict lint, formatting, privacy audit and diff checks.
+- These timings cover local processing. No live account or full app run on Mac or iOS. Check end-to-end latency with a large mailbox on device during review.
+
 ## 2026-12-16 — Agent — PR #470
 
 - On 8bff61e0, the repository self-test failed to mount its temporary Nightly disk image after six attempts. The test now retries once on a fresh copy only for that temporary resource error, using the original checksum and the unmodified release verifier.

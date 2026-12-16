@@ -60,6 +60,7 @@ enum UnifiedInboxThreadGrouping {
         }
     }
 
+    /// The input is already sorted. Only a promoted thread date can reorder the remaining parents.
     static func sortedParents(
         from items: [UnifiedInboxItem],
         counts: [String: Int],
@@ -68,6 +69,7 @@ enum UnifiedInboxThreadGrouping {
         effectiveDateOverrides: [SourceMessageID: Date]
     ) -> (items: [UnifiedInboxItem], dateOverrides: [SourceMessageID: Date]) {
         let parents = parents(from: items, counts: counts)
+        guard !effectiveDateOverrides.isEmpty else { return (parents, [:]) }
         let rowDateOverrides = MessageListRowDatePolicy.overrides(
             for: parents,
             from: items,

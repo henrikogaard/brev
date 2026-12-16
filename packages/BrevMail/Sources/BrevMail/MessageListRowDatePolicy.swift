@@ -21,6 +21,7 @@ enum MessageListRowDatePolicy {
         date: (Item) -> Date,
         effectiveDateOverrides: [ItemID: Date]
     ) -> [ItemID: Date] {
+        guard !effectiveDateOverrides.isEmpty else { return [:] }
         var groupsWithEffectiveOverrides: Set<GroupID> = []
         for member in visibleMembers {
             guard let group = groupKey(member) else { continue }

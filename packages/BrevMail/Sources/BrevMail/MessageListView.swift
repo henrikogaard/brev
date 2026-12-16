@@ -4628,20 +4628,25 @@ public struct MessageListView: View {
         allowsInPlacePatch: Bool = false,
         mutate: (inout MessageHeader) -> Void
     ) {
+        // Search keeps its own results, but ordinary browsing shares one folder buffer.
+        let sharesFolder = headers.sharesRetainedBuffer(with: loadedFolderHeaders)
         let updatedHeaders = MessageListHeaderMutation.updating(headers, ids: ids, mutate: mutate)
-        if allowsInPlacePatch {
-            presentationSnapshotCache.patchMetadataInPlace(
-                ids: ids,
-                newHeaders: updatedHeaders,
-                mutate: mutate
-            )
+        if !headers.sharesRetainedBuffer(with: updatedHeaders) {
+            if allowsInPlacePatch {
+                presentationSnapshotCache.patchMetadataInPlace(
+                    ids: ids,
+                    newHeaders: updatedHeaders,
+                    mutate: mutate
+                )
+            }
+            headers = updatedHeaders
         }
-        headers = updatedHeaders
-        loadedFolderHeaders = MessageListHeaderMutation.updating(
-            loadedFolderHeaders,
-            ids: ids,
-            mutate: mutate
+        let updatedFolder = sharesFolder ? updatedHeaders : MessageListHeaderMutation.updating(
+            loadedFolderHeaders, ids: ids, mutate: mutate
         )
+        if !loadedFolderHeaders.sharesRetainedBuffer(with: updatedFolder) {
+            loadedFolderHeaders = updatedFolder
+        }
     }
 
     private func removeCachedHeaders(ids: Set<MessageHeader.ID>) {

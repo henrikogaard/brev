@@ -856,15 +856,14 @@ struct ThreadMessageCard: View {
             try Task.checkCancellation()
             let rendered = await bodyRenderer.render(raw)
             try Task.checkCancellation()
-            let resolved = await resolvingInlineCIDImages(in: rendered)
-            try Task.checkCancellation()
             guard nativeHTMLImportGeneration == loadGeneration, header.id == messageID else { return }
-            renderedBody = resolved
+            // Show the processed body before a slow inline image or invite download.
+            // The same enrichment path also handles preloaded and re-expanded cards.
+            renderedBody = rendered
             renderedBodyRevision &+= 1
-            inlineCIDResolvedMessageID = messageID
-            onBodyLoaded?(messageID, resolved)
+            onBodyLoaded?(messageID, rendered)
             await updateDerivedBodyState()
-            while nativeHTMLImportRefreshPending {
+            while nativeHTMLImportRefreshPending, !Task.isCancelled, bodyLoadID == requestID {
                 nativeHTMLImportRefreshPending = false
                 await updateDerivedBodyState()
             }
@@ -900,11 +899,13 @@ struct ThreadMessageCard: View {
     private func updateDerivedBodyState() async {
         let request = nextNativeHTMLImportRequest()
         if inlineCIDResolvedMessageID != header.id,
-           let currentBody = renderedBody {
+           let currentBody = renderedBody, !currentBody.referencedInlineContentIDs.isEmpty {
             let resolved = await resolvingInlineCIDImages(in: currentBody)
             guard canApplyNativeHTMLImport(request), renderedBody?.html == currentBody.html else { return }
-            renderedBody = resolved
-            renderedBodyRevision &+= 1
+            if resolved.html != currentBody.html {
+                renderedBody = resolved
+                renderedBodyRevision &+= 1
+            }
             inlineCIDResolvedMessageID = header.id
         }
         guard canApplyNativeHTMLImport(request) else { return }
@@ -938,7 +939,7 @@ struct ThreadMessageCard: View {
     }
 
     private func canApplyNativeHTMLImport(_ request: MessageHTMLImportRequest) -> Bool {
-        request.matchesCurrent(
+        !Task.isCancelled && request.matchesCurrent(
             generation: nativeHTMLImportGeneration,
             messageKey: String(describing: header.id),
             stripTrackingPixels: stripTrackingPixels

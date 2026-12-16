@@ -925,10 +925,15 @@ public final class MailNavigationState {
         var preservesIDs = true
         for id in ids {
             guard let index = currentFolderIndex(of: id) else { continue }
-            mutate(&updated[index])
+            // The list may echo the reader's optimistic mark-read. Avoid copying the whole
+            // folder and publishing a second observation when the value already matches.
+            var header = updated[index]
+            mutate(&header)
+            if restoredSelectionHeader?.id == id { restoredSelectionHeader = header }
+            guard header != updated[index] else { continue }
+            updated[index] = header
             changed = true
-            if updated[index].id != id { preservesIDs = false }
-            if restoredSelectionHeader?.id == id { restoredSelectionHeader = updated[index] }
+            if header.id != id { preservesIDs = false }
         }
         guard changed else { return }
         isUpdatingHeaderMetadata = preservesIDs

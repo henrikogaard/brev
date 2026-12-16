@@ -292,8 +292,10 @@ struct MessageListPresentationSnapshot {
         }
 
         let patchedHeaders = patch(headers)
-        let patchedFiltered = patch(filteredUngroupedHeaders)
-        let patchedNavigation = patch(navigationHeaders)
+        let patchedFiltered = filteredUngroupedHeaders.sharesRetainedBuffer(with: headers)
+            ? patchedHeaders : patch(filteredUngroupedHeaders)
+        let patchedNavigation = navigationHeaders.sharesRetainedBuffer(with: filteredUngroupedHeaders)
+            ? patchedFiltered : patch(navigationHeaders)
         let patchedSections = dateSections.map { section -> MessageListVisibleDateSection in
             guard section.headers.contains(where: { updatedByID[$0.id] != nil }) else {
                 return section
@@ -417,6 +419,9 @@ enum MessageListNavigationHeaders {
     ) -> [MessageHeader] {
         // A matching conversation exposes its replies inline, even when those
         // replies do not match the list filter. Keep the same context in the reader.
+        if threadContext.isEmpty || headers.sharesRetainedBuffer(with: threadContext) {
+            return MessageListVisibleHeaders.headers(from: headers, groupByThread: false, pinnedIDs: pinnedIDs)
+        }
         let threadIDs = Set(headers.map(\.threadID))
         let matchedIDs = Set(headers.map(\.id))
         let replies = threadContext.filter {

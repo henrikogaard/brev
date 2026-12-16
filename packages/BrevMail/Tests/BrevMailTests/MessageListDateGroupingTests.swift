@@ -212,6 +212,9 @@ struct MessageListDateGroupingTests {
         #expect(buildCount == 1)
         #expect(second.unreadHeaderCount == 0)
         #expect(second.headers.first?.isRead == true)
+        #expect(second.filteredUngroupedHeaders.sharesRetainedBuffer(with: second.headers))
+        #expect(second.navigationHeaders.sharesRetainedBuffer(with: second.headers))
+        #expect(first.navigationHeaders.first?.isRead == false)
         #expect(second.dateSections.first?.visibleHeaders.first?.isRead == true)
     }
 

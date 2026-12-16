@@ -709,6 +709,23 @@ struct MailNavigationStateTests {
         #expect(state.composePresentationID == 1)
     }
 
+    @Test("replaying a reader's mark-read event keeps folder storage and selection intact")
+    func repeatedReadMutation() {
+        let state = MailNavigationState(selectedMessageID: "a", currentFolderHeaders: [
+            Self.makeHeader(id: "a"), Self.makeHeader(id: "b")
+        ])
+        state.updateHeader(id: "a") { $0.isRead = true }
+        let read = state.currentFolderHeaders
+        state.updateHeaders(ids: ["a", "missing"]) { $0.isRead = true }
+        #expect(state.currentFolderHeaders.sharesRetainedBuffer(with: read))
+        #expect(state.selectedHeader?.isRead == true)
+        let replay = MessageListHeaderMutation.updating(read, ids: ["a"]) { $0.isRead = true }
+        #expect(replay.sharesRetainedBuffer(with: read))
+        state.updateHeaders(ids: ["a", "b"]) { $0.isFlagged = true }
+        #expect(state.currentFolderHeaders.map(\.isFlagged) == [true, true])
+        #expect(!read[0].isFlagged)
+    }
+
     @Test("selectedHeader follows replacements, in-place edits and duplicate IDs")
     func selectedHeaderStaysCurrent() {
         let state = MailNavigationState()

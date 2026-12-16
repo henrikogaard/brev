@@ -1909,25 +1909,25 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         }
         if delta.upsertedLabels.isEmpty, delta.removedLabelIDs.isEmpty {
             lock.withLock {
-                guard var existing = cachedHeaderIndex else { return }
+                guard let version = cachedHeaderIndex?.version else { return }
                 // Only advance the cached index in-place when this delta committed
                 // directly on top of the version the index reflects. If a concurrent
                 // reconcile or sibling write landed first, discard the stale index
                 // so the next read rebuilds with all interleaved changes.
-                guard existing.version == transition.before else {
+                guard version == transition.before else {
                     cachedHeaderIndex = nil
                     return
                 }
                 let labels = labelCatalog
                 let labelNameByID = Self.labelNameMap(from: labels)
-                existing.applyDelta(
+                // Leave the storage unique unless a reader still holds a snapshot.
+                cachedHeaderIndex?.applyDelta(
                     upsertedMessages: delta.upsertedMessages,
                     removedMessageIDs: delta.removedMessageIDs,
                     labels: labels,
                     labelNameByID: labelNameByID,
                     newVersion: transition.after
                 )
-                cachedHeaderIndex = existing
             }
         }
         if !delta.removedMessageIDs.isEmpty {
