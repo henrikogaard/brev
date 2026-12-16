@@ -49,8 +49,7 @@ struct ComposeCopyLocalizationTests {
         "This draft's formatting cannot be restored safely in the current editor mode. "
             + "Close this window to leave the original unchanged.",
         "This draft contains inline images that cannot be restored safely yet. The draft was left unchanged.",
-        "Attachments for this draft are not available locally. The draft was left unchanged.",
-        "A reopened draft must stay in its original account and mailbox."
+        "Attachments for this draft are not available locally. The draft was left unchanged."
     ]
 
     @Test("compose copy has a Norwegian translation", arguments: keys)

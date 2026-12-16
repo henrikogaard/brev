@@ -334,8 +334,13 @@ enum ComposeHTMLBodyPolicy {
     /// `<blockquote>` (which our reader and other clients style as a quote)
     /// instead of escaped `&gt;` markers rendering literally in the copy.
     static func html(fromEditorText text: String) -> String {
-        let normalized = normalizeLineEndings(text)
-        let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = normalizeLineEndings(text).split(separator: "\n", omittingEmptySubsequences: false)
+        return html(fromLines: lines.map { (isQuote: $0.hasPrefix(">"), text: $0) })
+    }
+
+    /// Groups lines into escaped text joined by `<br>` and `<blockquote>`
+    /// runs. Whether a line is a quote is decided by the caller.
+    private static func html(fromLines lines: [(isQuote: Bool, text: Substring)]) -> String {
         var segments: [String] = []
         var textLines: [Substring] = []
         var quoteLines: [Substring] = []
@@ -358,12 +363,12 @@ enum ComposeHTMLBodyPolicy {
         }
 
         for line in lines {
-            if line.hasPrefix(">") {
+            if line.isQuote {
                 flushTextLines()
-                quoteLines.append(line)
+                quoteLines.append(line.text)
             } else {
                 flushQuoteLines()
-                textLines.append(line)
+                textLines.append(line.text)
             }
         }
         flushTextLines()
@@ -537,19 +542,15 @@ enum ComposeHTMLBodyPolicy {
 
     private static func appendEscapedRichText(_ text: String, to result: inout String) {
         guard !text.isEmpty else { return }
-        // An escaped `&gt;` is a `>` the serializer kept as text on purpose,
-        // such as a formatted `> ` line (#278). Only a literal `>` at a line
-        // start may still become a plain-text quote here.
-        let placeholder = "\u{E000}"
-        guard text.contains("&gt;"), !text.contains(placeholder) else {
-            result.append(html(fromEditorText: decodeHTMLEntities(text)))
-            return
-        }
-        let protected = text.replacingOccurrences(of: "&gt;", with: placeholder)
-        result.append(
-            html(fromEditorText: decodeHTMLEntities(protected))
-                .replacingOccurrences(of: placeholder, with: "&gt;")
-        )
+        // Only a literal `>` at a line start marks a plain-text quote line. An
+        // escaped `&gt;` is a `>` the serializer kept as text on purpose, such
+        // as a formatted `> ` line (#278), so quotes are found before decoding.
+        let lines = normalizeLineEndings(text)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { line in
+                (isQuote: line.hasPrefix(">"), text: Substring(decodeHTMLEntities(String(line))))
+            }
+        result.append(html(fromLines: lines))
     }
 
     private static func sanitizedRichHTMLTag(_ rawTag: String) -> String? {

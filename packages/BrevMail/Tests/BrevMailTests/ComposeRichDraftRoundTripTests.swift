@@ -143,6 +143,21 @@ struct ComposeRichDraftRoundTripTests {
         Fixture(name: "formatted run starting with >") {
             Authored("Use a>b here").bold(">b").text
         },
+        Fixture(name: "private-use character in a formatted quote line") {
+            Authored("Top\n> x\u{E000} y").bold("y").text
+        },
+        Fixture(name: "list item starting with > and a private-use character") {
+            Authored("> note \u{E000}").list(.disc, lines: ["> note \u{E000}"]).text
+        },
+        Fixture(name: "formatted quote line with a combining mark") {
+            Authored("Top\n> x\u{301}").bold("x\u{301}").text
+        },
+        Fixture(name: "combining mark directly after a formatted >") {
+            Authored("Top\n>\u{301} x").bold("x").text
+        },
+        Fixture(name: "combining mark directly after an unformatted >") {
+            Authored("Top\n>\u{301}x").text
+        },
         Fixture(name: "blank line after a list") {
             Authored("one\n\nafter").list(.disc, lines: ["one"]).text
         },
@@ -176,14 +191,32 @@ struct ComposeRichDraftRoundTripTests {
     func noEditSaveIsExact(fixture: Fixture) async throws {
         let saved = Self.savedHTML(for: fixture.build())
         let body = try await Self.prepare(saved)
+        // Mirror ComposeView.currentDraft(): the builder writes the editor's
+        // HTML, then an unedited restored body may substitute the saved bytes.
+        let editorText = body.attributedText.string
         let editorHTML = ComposeRichTextHTMLSerializer.html(from: body.attributedText)
-        #expect(editorHTML == body.initialEditorHTML)
-        let persisted = body.htmlBodyForSave(
-            currentBodyText: body.attributedText.string,
-            currentBodyHTML: editorHTML,
-            editedTopHTML: ComposeHTMLBodyPolicy.richHTML(fromEditorHTML: editorHTML)
+        var draft = ComposeDraftBuilder.draft(
+            id: "round-trip",
+            replyingTo: nil,
+            forwardingFrom: nil,
+            to: [],
+            cc: [],
+            bcc: [],
+            subject: "",
+            bodyText: editorText,
+            bodyHTML: editorHTML,
+            bodyFormat: .richTextHTML
         )
-        #expect(persisted == saved)
+        // Even if the unedited check misfired, the builder alone must not drift.
+        #expect(draft.htmlBody == saved)
+        if let preserved = body.htmlBodyForSave(
+            currentBodyText: editorText,
+            currentBodyHTML: editorHTML,
+            editedTopHTML: draft.htmlBody
+        ) {
+            draft.htmlBody = preserved
+        }
+        #expect(draft.htmlBody == saved)
     }
 
     @Test("the serializer is a fixed point of reopen, so repeated saves never drift", arguments: fixtures)
@@ -212,6 +245,19 @@ struct ComposeRichDraftRoundTripTests {
         #expect(body.attributedText.string == reopenedText)
         #expect(body.initialEditorHTML == ComposeRichTextHTMLSerializer.html(from: body.attributedText))
         #expect(ComposeHTMLBodyPolicy.richHTML(fromEditorHTML: body.initialEditorHTML) == saved)
+    }
+
+    @Test("a managed signature with trailing blank lines can still be replaced and removed after reopen")
+    func signatureSurvivesTrailingTrim() async throws {
+        let configured = "Sig\n\n"
+        let withSignature = ComposeSignatureBodyPolicy.body(afterSelecting: configured, in: "Body", replacing: nil)
+        let authored = Authored(withSignature + "\n\n").bold("Body").text
+        let body = try await Self.prepare(Self.savedHTML(for: authored))
+        let reopened = body.attributedText.string
+        #expect(reopened == "Body\n\n-- \nSig")
+        #expect(ComposeSignatureBodyPolicy.body(afterSelecting: "Other", in: reopened, replacing: configured)
+            == "Body\n\n-- \nOther")
+        #expect(ComposeSignatureBodyPolicy.body(removing: configured, from: reopened) == "Body")
     }
 
     @Test("formatted quote lines keep > as text and unformatted ones stay quotes")
