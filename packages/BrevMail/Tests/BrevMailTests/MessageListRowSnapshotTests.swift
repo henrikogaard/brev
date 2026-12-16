@@ -40,6 +40,7 @@ struct MessageListRowSnapshotTests {
                     confirmed.append(message.id)
                 }
             }, onConfirmBulkPermanentDelete: {}, onConfirmBlockSender: { _ in }, onConfirmSnooze: { _ in },
+            onConfirmNewLabel: { _, _ in },
             swipeMoreActions: { _ in EmptyView() }
         ).frame(width: 400, height: 300)
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))

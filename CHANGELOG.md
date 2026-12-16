@@ -4,6 +4,10 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Create a top-level folder from an account's context menu in the sidebar; Gmail accounts call it New Label…, and nested ones are New Nested Label…. A message's Labels menu can create and apply a new label in one step.
+- Fixed: the sidebar did not show a new, renamed or deleted folder or label until a later refresh or relaunch, unless that folder was the one open.
+- Fixed: on Gmail accounts the message Labels menu listed internal IDs such as Label_7 instead of label names, and never showed which labels a message had.
+
 - New installations use Graphite in dark mode and Paper in light mode. Carbon, Obsidian, Ash and Plum bring the collection to 45 themes. Saved choices and transparency settings carry over. The theme browser previews both panes, searches by name and lets you try five accent presets without losing a custom color.
 - Mail, Calendar, Contacts and Tasks share a canvas across panes. Selections and initials use quieter colors, with improved text contrast across the collection. Calendar keeps each event’s color on its edge.
 - Contacts uses a continuous list with a jump menu for longer directories. Tasks groups by due date or list. Select a task separately from completing it, and undo the last change.

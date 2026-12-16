@@ -2902,6 +2902,17 @@
         }
       }
     },
+    "Account: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konto: %@"
+          }
+        }
+      }
+    },
     "Accounts": {
       "extractionState": "manual",
       "localizations": {
@@ -11751,6 +11762,39 @@
         }
       }
     },
+    "New Folder…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny mappe …"
+          }
+        }
+      }
+    },
+    "New Label…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny etikett …"
+          }
+        }
+      }
+    },
+    "New Nested Label…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny underetikett …"
+          }
+        }
+      }
+    },
     "New Local Folder…": {
       "extractionState": "manual",
       "localizations": {
@@ -13321,6 +13365,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Personsøker"
+          }
+        }
+      }
+    },
+    "Parent label: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overordnet etikett: %@"
           }
         }
       }
@@ -20348,6 +20403,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ny lokal mappe"
+          }
+        }
+      }
+    },
+    "newFolder.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Folder"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny mappe"
+          }
+        }
+      }
+    },
+    "newLabel.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Label"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny etikett"
+          }
+        }
+      }
+    },
+    "newNestedLabel.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Nested Label"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny underetikett"
           }
         }
       }

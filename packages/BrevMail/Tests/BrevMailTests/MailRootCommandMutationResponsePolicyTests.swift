@@ -29,6 +29,26 @@ struct MailRootCommandMutationResponsePolicyTests {
         ))
     }
 
+    @Test("sidebar folder mutations apply whatever folder is selected now")
+    func sidebarFolderMutationsIgnoreTheSelectedFolder() {
+        // Rename and delete target a right-clicked folder, and create selects the new folder,
+        // so the selected folder rarely matches. The folder list must still reload.
+        let request = MailRootCommandMutationRequest(id: 1, sourceFolderID: "Label_7")
+
+        #expect(MailRootCommandMutationResponsePolicy.canApplyFolderMutationResponse(
+            request: request,
+            activeRequest: request
+        ))
+        #expect(!MailRootCommandMutationResponsePolicy.canApplyFolderMutationResponse(
+            request: request,
+            activeRequest: MailRootCommandMutationRequest(id: 2, sourceFolderID: "Label_7")
+        ))
+        #expect(!MailRootCommandMutationResponsePolicy.canApplyFolderMutationResponse(
+            request: request,
+            activeRequest: nil
+        ))
+    }
+
     @Test("changed or missing active command request rejects stale response")
     func changedOrMissingActiveCommandRequestRejectsStaleResponse() {
         let request = MailRootCommandMutationRequest(
