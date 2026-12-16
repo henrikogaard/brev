@@ -275,6 +275,11 @@ final class MacComposeToolbarDelegate: NSObject, NSToolbarDelegate {
         }
     }
 
+    /// The compose's own close, run when the window is asked to close so
+    /// unsaved work is saved the same way as the compose's Close button.
+    /// Returns `false` when the compose refuses to close right now.
+    var windowCloseAction: (() -> Bool)?
+
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         MacComposeToolbarItemIdentifier.defaultOrder
     }
@@ -400,6 +405,19 @@ final class MacMailAuxiliaryWindow: NSWindow {
     }
 }
 
+/// Decides whether a window-level close (close button, Command-W,
+/// File > Close) closes an auxiliary window at once or goes to its content.
+enum MacMailAuxiliaryWindowCloseRouting {
+    /// Returns `true` when the window may close now. When the content
+    /// registered a close action, that action runs first and its answer
+    /// decides; a refusal keeps the window open, and AppKit beeps.
+    @MainActor
+    static func shouldCloseWindow(routingTo contentCloseAction: (() -> Bool)?) -> Bool {
+        guard let contentCloseAction else { return true }
+        return contentCloseAction()
+    }
+}
+
 enum MacMailAuxiliaryWindowActivationPolicy {
     static func shouldActivate(
         hasWindow: Bool,
@@ -513,6 +531,7 @@ struct MacMailAuxiliaryWindowPresenter: NSViewRepresentable {
 
         func closeWindow(updateBinding: Bool) {
             composeToolbarDelegate?.sendAction = nil
+            composeToolbarDelegate?.windowCloseAction = nil
             if updateBinding {
                 sheet.wrappedValue = nil
             }
@@ -530,9 +549,19 @@ struct MacMailAuxiliaryWindowPresenter: NSViewRepresentable {
             activeSheet = nil
         }
 
+        /// A compose window asks the compose to close itself, so a dirty draft
+        /// is saved before the window and its editor are torn down.
+        func windowShouldClose(_ sender: NSWindow) -> Bool {
+            guard sender === window else { return true }
+            return MacMailAuxiliaryWindowCloseRouting.shouldCloseWindow(
+                routingTo: composeToolbarDelegate?.windowCloseAction
+            )
+        }
+
         func windowWillClose(_ notification: Notification) {
             guard notification.object as? NSWindow === window else { return }
             composeToolbarDelegate?.sendAction = nil
+            composeToolbarDelegate?.windowCloseAction = nil
             sheet.wrappedValue = nil
             window?.delegate = nil
             window = nil

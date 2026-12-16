@@ -1,5 +1,13 @@
 # Worklog
 
+## 2026-12-16 — Agent — fix/compose-close-keeps-draft
+
+- Goal: closing a macOS compose window (close button, Command-W, File > Close) lost unsaved text when no autosave had run yet.
+- Cause: `MacMailAuxiliaryWindowPresenter.Coordinator` had no `windowShouldClose`; the window closed directly, `windowWillClose` cleared the sheet binding, and `ComposeView.onDisappear` cancelled the autosave and forgot crash recovery without saving. The compose's own `close()` (which saves via `ComposeAutoSavePolicy.shouldAutoSaveOnDismiss`) never ran.
+- Changed: the coordinator now implements `windowShouldClose` and asks `MacMailAuxiliaryWindowCloseRouting`, which runs the content's close action (published by `ComposeNativeToolbarContentView` to `MacComposeToolbarDelegate.windowCloseAction`, next to `sendAction`). `ComposeView.handleWindowCloseRequest` runs the same `close()` as the toolbar Close, or refuses while busy or during the undo-send countdown (`ComposeDismissalPolicy.allowsWindowClose`, matching Cancel's `.ignore`). A refusal keeps the window open and AppKit beeps.
+- Verification: red (compile failure on the missing symbols), then `swift test --package-path packages/BrevMail --filter 'ComposeDismissalPolicyTests|MacMailAuxiliaryWindowCloseRoutingTests'` passed locally; the window-hosted bridge test ran on macmini-devbox. swiftformat and swiftlint clean on changed files.
+- Not verified: closing a real compose window in a built app (save on close, clean compose leaves no draft, refusal during undo-send). iPad `DetachedComposeWindowView` scene close, app quit with an open compose and closing the main window with a compose open still skip the save; not changed here.
+
 ## 2026-12-16 — Agent — PR #470
 
 - On 8bff61e0, the repository self-test failed to mount its temporary Nightly disk image after six attempts. The test now retries once on a fresh copy only for that temporary resource error, using the original checksum and the unmodified release verifier.

@@ -116,4 +116,14 @@ enum ComposeDismissalPolicy {
     static func decision(forAttemptedSwipeWith state: ComposeDismissalState) -> ComposeDismissalDecision {
         decision(for: state)
     }
+
+    /// Whether closing a macOS compose window (close button, Command-W,
+    /// File > Close) may go ahead. macOS has no Delete/Save prompt: an allowed
+    /// close runs the compose's own close, which saves unsaved work as a
+    /// draft. Like Cancel, it is refused while a send or save is in flight or
+    /// the undo-send countdown runs, because tearing the window down then
+    /// would abandon the send.
+    static func allowsWindowClose(isBusy: Bool, isUndoSendPending: Bool) -> Bool {
+        !isBusy && !isUndoSendPending
+    }
 }

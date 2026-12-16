@@ -138,6 +138,19 @@ struct ComposeDismissalPolicyTests {
         #expect(ComposeDismissalPolicy.decision(forAttemptedSwipeWith: dirty) == .askDeleteOrSave)
     }
 
+    // MARK: macOS window close
+
+    @Test("closing an idle compose window goes through the compose close, which saves unsaved work")
+    func idleWindowCloseIsAllowed() {
+        #expect(ComposeDismissalPolicy.allowsWindowClose(isBusy: false, isUndoSendPending: false))
+    }
+
+    @Test("closing a compose window is refused while sending, saving or counting down to send")
+    func windowCloseIsRefusedMidOperation() {
+        #expect(!ComposeDismissalPolicy.allowsWindowClose(isBusy: true, isUndoSendPending: false))
+        #expect(!ComposeDismissalPolicy.allowsWindowClose(isBusy: false, isUndoSendPending: true))
+    }
+
     // MARK: User-authored body
 
     @Test("the quoted original and managed signature do not count as user text")

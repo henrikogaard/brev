@@ -801,7 +801,8 @@ public struct ComposeView: View {
                                 MacComposeToolbarItemIdentifier.more: AnyView(composeSecondaryActionsMenu)
                             ],
                             theme: theme,
-                            sendAction: isSendButtonDisabled ? nil : performSendButtonAction
+                            sendAction: isSendButtonDisabled ? nil : performSendButtonAction,
+                            windowCloseAction: handleWindowCloseRequest
                         )
                     }
                     .frame(width: 0, height: 0)
@@ -1727,6 +1728,22 @@ public struct ComposeView: View {
         case .ignore:
             break
         }
+    }
+    #endif
+
+    #if os(macOS)
+    /// The window's close button, Command-W and File > Close land here before
+    /// the window closes, so they behave like the toolbar's Close and save
+    /// unsaved work as a draft. Returns whether the window may close.
+    private func handleWindowCloseRequest() -> Bool {
+        guard ComposeDismissalPolicy.allowsWindowClose(
+            isBusy: isBusy,
+            isUndoSendPending: pendingUndoSendTask != nil
+        ) else {
+            return false
+        }
+        close()
+        return true
     }
     #endif
 
@@ -5914,15 +5931,19 @@ private struct ComposeNativeToolbarContentBridge: NSViewRepresentable {
     let items: [NSToolbarItem.Identifier: AnyView]
     let theme: BrevTheme
     let sendAction: (() -> Void)?
+    let windowCloseAction: () -> Bool
 
     func makeNSView(context _: Context) -> ComposeNativeToolbarContentView {
-        ComposeNativeToolbarContentView(items: items, theme: theme, sendAction: sendAction)
+        let view = ComposeNativeToolbarContentView(items: items, theme: theme, sendAction: sendAction)
+        view.windowCloseAction = windowCloseAction
+        return view
     }
 
     func updateNSView(_ view: ComposeNativeToolbarContentView, context: Context) {
         view.items = items
         view.theme = theme
         view.sendAction = sendAction
+        view.windowCloseAction = windowCloseAction
         view.updateToolbar()
     }
 }
@@ -5932,6 +5953,9 @@ final class ComposeNativeToolbarContentView: NSView {
     var items: [NSToolbarItem.Identifier: AnyView]
     var theme: BrevTheme
     var sendAction: (() -> Void)?
+    /// Runs the compose's own close when the window is asked to close and
+    /// returns whether the window may close.
+    var windowCloseAction: (() -> Bool)?
 
     init(
         items: [NSToolbarItem.Identifier: AnyView],
@@ -5949,8 +5973,9 @@ final class ComposeNativeToolbarContentView: NSView {
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow !== window {
-            (window?.toolbar?.delegate as? MacComposeToolbarDelegate)?.sendAction = nil
+        if newWindow !== window, let delegate = window?.toolbar?.delegate as? MacComposeToolbarDelegate {
+            delegate.sendAction = nil
+            delegate.windowCloseAction = nil
         }
         super.viewWillMove(toWindow: newWindow)
     }
@@ -5967,6 +5992,7 @@ final class ComposeNativeToolbarContentView: NSView {
         }
         delegate.updateContentViews(items, theme: theme, in: toolbar)
         delegate.sendAction = sendAction
+        delegate.windowCloseAction = windowCloseAction
     }
 }
 

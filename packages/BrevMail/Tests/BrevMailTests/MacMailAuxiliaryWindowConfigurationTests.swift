@@ -109,6 +109,24 @@ struct MacMailAuxiliaryWindowConfigurationTests {
         #expect(invocations == 10)
     }
 
+    @Test("the compose bridge hands the window close action to the toolbar delegate and clears it on removal")
+    @MainActor
+    func composeBridgePublishesWindowCloseAction() {
+        var closeRequests = 0
+        let fixture = ComposeAcceleratorFixture {}
+        defer { fixture.window.close() }
+        fixture.bridge.windowCloseAction = {
+            closeRequests += 1
+            return true
+        }
+        fixture.bridge.updateToolbar()
+        #expect(fixture.delegate.windowCloseAction?() == true)
+        #expect(closeRequests == 1)
+
+        fixture.bridge.removeFromSuperview()
+        #expect(fixture.delegate.windowCloseAction == nil)
+    }
+
     @Test("compose shortcuts cannot target another window or an auxiliary window without compose toolbar")
     @MainActor
     func composeAcceleratorIsWindowScoped() throws {
@@ -376,6 +394,37 @@ struct MacMailAuxiliaryWindowConfigurationTests {
             #expect(sendItem.backgroundTintColor == nil)
         }
         #endif
+    }
+}
+
+@Suite("MacMailAuxiliaryWindowCloseRouting")
+struct MacMailAuxiliaryWindowCloseRoutingTests {
+    @Test("a window without a content close handler closes at once")
+    @MainActor
+    func windowWithoutHandlerCloses() {
+        #expect(MacMailAuxiliaryWindowCloseRouting.shouldCloseWindow(routingTo: nil))
+    }
+
+    @Test("a compose window runs its content close first and closes when the content allows it")
+    @MainActor
+    func composeWindowRoutesCloseToContent() {
+        var requests = 0
+        #expect(MacMailAuxiliaryWindowCloseRouting.shouldCloseWindow(routingTo: {
+            requests += 1
+            return true
+        }))
+        #expect(requests == 1)
+    }
+
+    @Test("a compose window stays open when its content refuses to close")
+    @MainActor
+    func composeWindowStaysOpenWhenContentRefuses() {
+        var requests = 0
+        #expect(!MacMailAuxiliaryWindowCloseRouting.shouldCloseWindow(routingTo: {
+            requests += 1
+            return false
+        }))
+        #expect(requests == 1)
     }
 }
 
