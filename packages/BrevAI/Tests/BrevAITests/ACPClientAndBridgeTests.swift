@@ -788,6 +788,22 @@ struct ACPClientAndBridgeTests {
             try #require(await host.connectedBridgeHello?.bridgePID == pid)
         }
 
+        // The host shuts the old socket down at once but closes it only when its
+        // read loop exits, so the old peer gets EPIPE shortly after the hello is
+        // cleared, not at the same moment. A write here cannot block: the host
+        // either still drains the socket or has already shut it down.
+        func expectBrokenPipe(writing frame: String, to fd: Int32) async throws {
+            for _ in 0 ..< 150 {
+                do {
+                    try writeFrame(frame, to: fd)
+                } catch let error as POSIXError where error.code == .EPIPE {
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(throws: POSIXError(.EPIPE)) { try writeFrame(frame, to: fd) }
+        }
+
         let peer1 = try TestPeerSocket(connectingTo: socketURL)
         defer { peer1.close() }
         let hello1 = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"1.0\",\"bridgePID\":101,\"protocolVersion\":1}}\n"
@@ -799,7 +815,7 @@ struct ACPClientAndBridgeTests {
         let staleHello = "{\"jsonrpc\":\"2.0\",\"method\":\"bridge/hello\",\"params\":{\"bridgeVersion\":\"stale\",\"bridgePID\":999,\"protocolVersion\":1}}\n"
         if afterDisconnect {
             try await waitForHello(nil)
-            #expect(throws: POSIXError(.EPIPE)) { try writeFrame(staleHello, to: peer1.fd) }
+            try await expectBrokenPipe(writing: staleHello, to: peer1.fd)
         } else {
             // The old peer can still accept bytes until the host replaces it.
             do {
@@ -812,7 +828,7 @@ struct ACPClientAndBridgeTests {
         try await waitForHello(202)
 
         // Keep the old descriptor open to test the host's shutdown, not a local close.
-        #expect(throws: POSIXError(.EPIPE)) { try writeFrame(staleHello, to: peer1.fd) }
+        try await expectBrokenPipe(writing: staleHello, to: peer1.fd)
         #expect(await host.isBridgeConnected)
         #expect(await host.connectedBridgeHello?.bridgePID == 202)
         await host.stop()
