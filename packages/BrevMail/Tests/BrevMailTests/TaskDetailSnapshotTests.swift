@@ -57,14 +57,14 @@ struct TaskDetailSnapshotTests {
         )
     }
 
-    private static func collection() -> PIMCollection {
+    private static func collection(isReadOnly: Bool = false) -> PIMCollection {
         PIMCollection(
             id: "c1",
             sourceID: "s1",
             kind: .tasks,
             displayName: "Work",
             colorHex: nil,
-            isReadOnly: false,
+            isReadOnly: isReadOnly,
             isPrimary: true,
             supportsSyncToken: true,
             providerKey: "c1",
@@ -105,7 +105,7 @@ struct TaskDetailSnapshotTests {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
         let view = TaskDetailView(
             task: Self.task(),
-            collection: Self.collection(),
+            collection: Self.collection(isReadOnly: true),
             source: Self.source()
         )
         .frame(width: 420, height: 400)

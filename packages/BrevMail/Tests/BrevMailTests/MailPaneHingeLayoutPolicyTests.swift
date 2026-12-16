@@ -59,7 +59,7 @@ struct MailPaneHingeLayoutPolicyTests {
         #expect(bent.organizerDivision?.frame.width == hinge.width)
     }
 
-    @Test("a flat horizontal fold still stacks the reader, and unusable divisions stay ignored")
+    @Test("flat portrait leaves the entire reader available behind the drawer")
     func flatFoldPreservesOtherLayouts() {
         let portrait = MailPaneHingeLayoutPolicy.workspaceObservation(
             windowSafeArea: CGRect(x: 0, y: 24, width: 669, height: 906),
@@ -67,6 +67,14 @@ struct MailPaneHingeLayoutPolicyTests {
         )
         #expect(portrait.organizerDivision?.orientation == .horizontal)
         #expect(portrait.organizerDivision?.frame.minY == 431.5)
+        #expect(portrait.organizerSetupInsets == EdgeInsets())
+        #expect(portrait.organizerDivision?.drawerWidth == 401)
+        let bent = MailPaneHingeLayoutPolicy.workspaceObservation(
+            windowSafeArea: CGRect(x: 0, y: 24, width: 669, height: 906),
+            windowDivisionRect: CGRect(x: 0, y: 455.5, width: 669, height: 40), isActive: true
+        )
+        #expect(bent.organizerDivision?.drawerWidth == nil)
+        #expect(bent.organizerSetupInsets.bottom == 474.5)
         let narrow = MailPaneHingeLayoutPolicy.workspaceObservation(
             windowSafeArea: CGRect(x: 84, y: 0, width: 550, height: 629),
             windowDivisionRect: CGRect(x: 455.5, y: 0, width: 40, height: 669), isActive: false

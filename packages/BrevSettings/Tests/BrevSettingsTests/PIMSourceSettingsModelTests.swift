@@ -151,7 +151,7 @@ struct PIMSourceSettingsModelTests {
         collectionTransport: StubTransport? = nil,
         coordinator: PIMSourceCoordinator? = nil,
         googleWriteFeatureHandler: ((BrevAccount.ID, PIMSourceKind) async throws -> Void)? = nil,
-        googleFeatureHandler: ((BrevAccount.ID, PIMSourceKind) async throws -> Void)? = nil,
+        googleFeatureHandler: ((BrevAccount.ID, PIMSourceKind, Bool) async throws -> Void)? = nil,
         googleReauthorizeHandler: ((BrevAccount.ID, PIMSourceKind) async throws -> Void)? = nil
     ) -> PIMSourceSettingsModel {
         let client = PIMDAVClient(
@@ -447,11 +447,13 @@ struct PIMSourceSettingsModelTests {
         #expect(calls.contains(.deleteCache("b")))
     }
 
-    @Test("connectDAV stores a ready source on success")
+    @Test("DAV setup offers editing for every service and honors read-only", arguments: PIMDAVConnectForm.SourceKind.allCases)
     @MainActor
-    func connectDAVStoresReadySource() async {
+    func connectDAVStoresReadySource(kind: PIMDAVConnectForm.SourceKind) async {
         let model = makeModel()
         var form = PIMDAVConnectForm()
+        form.kind = kind
+        #expect(form.allowEditing)
         form.endpointMode = .manual
         form.address = "https://dav.example.com/"
         form.credentialMode = .bearerToken
@@ -463,7 +465,16 @@ struct PIMSourceSettingsModelTests {
         #expect(model.sources.count == 1)
         #expect(model.sources.first?.status == .ready)
         #expect(model.sources.first?.syncEnabled == true)
-        #expect(model.sources.first?.enabledCapabilities == [.read])
+        #expect(model.sources.first?.enabledCapabilities == [.read, .write])
+
+        let readOnly = makeModel()
+        form.allowEditing = false
+        #expect(await readOnly.connectDAV(form, linkedAccountID: "mail"))
+        #expect(readOnly.sources.first?.enabledCapabilities == [.read])
+        form.allowEditing = true
+        #expect(await readOnly.connectDAV(form, linkedAccountID: "mail"))
+        #expect(readOnly.sources.count == 1)
+        #expect(readOnly.sources.first?.enabledCapabilities == [.read])
     }
 
     @Test("connectDAV surfaces an actionable error and stores nothing on failure")
@@ -566,11 +577,11 @@ struct PIMSourceSettingsModelTests {
         var attempts = 0
         let model = makeModel(
             coordinator: coordinator,
-            googleFeatureHandler: { accountID, kind in
+            googleFeatureHandler: { accountID, kind, allowEditing in
                 attempts += 1
                 if attempts == 1 { throw CancellationError() }
                 _ = try await coordinator.connectGoogleSource(
-                    kind: kind, accountID: accountID, displayName: "Test", syncEnabled: true
+                    kind: kind, accountID: accountID, displayName: "Test", syncEnabled: true, writeEnabled: allowEditing
                 )
             }
         )
@@ -585,12 +596,14 @@ struct PIMSourceSettingsModelTests {
         #expect(source.kind == .calendar)
         #expect(source.linkedAccountID == "acct-1")
         #expect(source.syncEnabled)
-        #expect(source.enabledCapabilities == [.read])
+        #expect(source.enabledCapabilities == [.read, .write])
 
+        await model.setWriteEnabled(false, for: source.id)
         await model.setSyncEnabled(false, for: source.id)
         await model.enableGoogleFeature(accountID: "acct-1", kind: .calendar)
         #expect(attempts == 2)
         #expect(model.sources.count == 1)
+        #expect(model.sources.first?.enabledCapabilities == [.read])
         #expect(model.sources.first?.syncEnabled == false)
         #expect(model.pendingGoogleAccountID == nil)
     }
@@ -602,7 +615,7 @@ struct PIMSourceSettingsModelTests {
             var errorDescription: String? { "Authorization was declined." }
         }
         let model = makeModel(
-            googleFeatureHandler: { _, _ in throw Declined() }
+            googleFeatureHandler: { _, _, _ in throw Declined() }
         )
 
         let enabled = await model.enableGoogleFeature(accountID: "acct-1", kind: .contacts)
@@ -810,7 +823,7 @@ struct PIMSourceSettingsModelTests {
         let source = try #require(model.sources.first)
         #expect(source.linkedAccountID == "mail")
         #expect(source.syncEnabled)
-        #expect(source.enabledCapabilities == [.read])
+        #expect(source.enabledCapabilities == [.read, .write])
         #expect(source.status == .failed)
         #expect(model.lastError != nil)
         #expect(model.pendingSourceID == nil)

@@ -2301,26 +2301,51 @@ struct AppSessionTests {
         #expect(session.pendingSourceSetupAccountID == nil)
     }
 
-    @Test("Connecting a Google calendar enables sync once and respects subsequent changes")
-    func sourceSetupHonorsSyncChoice() async throws {
-        var requests: [PIMSourceKind] = []
-        let session = Self.organizerSession(provider: BrevAccount.gmailAPIBackendIdentifier) { requests.append($0) }
+    @Test("Google setup asks once for the chosen service and preserves later opt-outs", arguments: PIMSourceKind.allCases)
+    func sourceSetupHonorsSyncChoice(kind: PIMSourceKind) async throws {
+        var requests: [Bool] = []
+        let session = Self.organizerSession(provider: BrevAccount.gmailAPIBackendIdentifier) { requestedKind, write in
+            #expect(requestedKind == kind)
+            requests.append(write)
+        }
         let coordinator = try #require(session.pimSourceCoordinator)
         await session.signIn()
         let account = try #require(session.backend?.account)
-        let source = try await session.enableGooglePIMFeature(accountID: account.id, kind: .calendar)
+        let source = try await session.enableGooglePIMFeature(accountID: account.id, kind: kind, allowEditing: true)
         #expect(source.syncEnabled)
-        #expect(source.enabledCapabilities == [.read])
+        #expect(source.enabledCapabilities == [.read, .write])
         try await coordinator.setSyncEnabled(false, for: source.id)
-        let existing = try await session.enableGooglePIMFeature(accountID: account.id, kind: .calendar)
+        try await coordinator.setWriteEnabled(false, for: source.id)
+        let existing = try await session.enableGooglePIMFeature(accountID: account.id, kind: kind, allowEditing: true)
         #expect(existing.id == source.id)
         #expect(!existing.syncEnabled)
-        #expect(requests == [.calendar])
+        #expect(existing.enabledCapabilities == [.read])
+        #expect(requests == [true])
+    }
+
+    @Test("Editing existing Google items only unlocks the source after a confirmed grant", arguments: PIMSourceKind.allCases)
+    func existingSourceEditingConsent(kind: PIMSourceKind) async throws {
+        var requests: [Bool] = []
+        let session = Self.organizerSession(provider: BrevAccount.gmailAPIBackendIdentifier) { requestedKind, write in
+            #expect(requestedKind == kind)
+            requests.append(write)
+            if requests.count == 2 { throw GoogleOAuthFlowError.userCancelled }
+        }
+        await session.signIn()
+        let account = try #require(session.backend?.account)
+        let source = try await session.enableGooglePIMFeature(accountID: account.id, kind: kind, allowEditing: false)
+        #expect(source.enabledCapabilities == [.read])
+        let access = try #require(session.pimEditingAccess)
+        await #expect(throws: GoogleOAuthFlowError.self) { try await access.enable(source) }
+        #expect(try await session.pimSourceCoordinator?.source(id: source.id)?.enabledCapabilities == [.read])
+        let enabled = try await access.enable(source)
+        #expect(enabled.enabledCapabilities == [.read, .write])
+        #expect(requests == [false, true, true])
     }
 
     static func organizerSession(
         provider: String,
-        authorize: @escaping (PIMSourceKind) -> Void = { _ in Issue.record("Unexpected authorization") }
+        authorize: @escaping (PIMSourceKind, Bool) throws -> Void = { _, _ in Issue.record("Unexpected authorization") }
     ) -> AppSession {
         let account = BrevAccount(
             id: "test", displayName: "Test", emailAddress: "test@example.org",
@@ -2358,8 +2383,7 @@ struct AppSessionTests {
             ),
             googlePIMEnablementCoordinator: { id, kind, write in
                 #expect(id == account.id)
-                #expect(!write)
-                authorize(kind)
+                try authorize(kind, write)
             }
         )
     }

@@ -352,6 +352,15 @@ struct PIMNativeChromeSnapshotTests {
         directorySnapshot(observation: flat, named: "flat", dock: .systemEdge)
     }
 
+    @Test("On a flat portrait Duo the contact directory slides over a continuous reader")
+    func portraitDirectory() {
+        let flat = MailPaneHingeLayoutPolicy.workspaceObservation(
+            windowSafeArea: CGRect(x: 0, y: 0, width: 669, height: 951),
+            windowDivisionRect: CGRect(x: 0, y: 455.5, width: 669, height: 40), isActive: false
+        )
+        directorySnapshot(observation: flat, named: "drawer", dock: .bottom)
+    }
+
     @Test("Connected Contacts shares a canvas across tablet and hinge panes", arguments: [false, true])
     func directory(hinge: Bool) {
         let size = hinge ? CGSize(width: 669, height: 951) : CGSize(width: 1024, height: 768)

@@ -927,6 +927,9 @@ struct PIMEventWriteTests {
             providerKey: "https://dav.example.com/calendars/henrik/shared/",
             isReadOnly: true
         )
+        var disconnected = writable
+        disconnected.status = .disconnected
+        #expect(!service.canWrite(source: disconnected, collection: Self.collection()))
         #expect(
             await service.canWrite(source: writable, collection: collection)
         )

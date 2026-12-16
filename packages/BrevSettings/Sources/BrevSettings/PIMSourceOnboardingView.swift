@@ -18,7 +18,16 @@ import SwiftUI
 
 enum PIMSourceSetupCopy {
     static let syncConsent = String(
-        localized: "Connecting saves a copy on this device and syncs now and in the background. You can pause sync or allow editing separately in Settings.",
+        localized: "Brev saves a copy on this device and syncs now and in the background.",
+        bundle: .module
+    )
+
+    static let editingConsent = String(
+        localized: "Editing lets you create, change and delete items where the server allows it.",
+        bundle: .module
+    )
+    static let googleGuidance = String(
+        localized: "Choose editing or read-only access for each service before signing in with Google.",
         bundle: .module
     )
 
@@ -26,7 +35,35 @@ enum PIMSourceSetupCopy {
     static let connectAndSync = String(localized: "Connect and sync", bundle: .module)
 }
 
-/// Optional read-only connections following successful new mail account setup.
+/// Make the access level explicit before starting a single Google authorization.
+struct PIMGoogleConnectionButton<Content: View>: View {
+    let kind: PIMSourceKind
+    let connect: (Bool) -> Void
+    @ViewBuilder let button: (@escaping () -> Void) -> Content
+    @State private var choosingAccess = false
+
+    var body: some View {
+        button { choosingAccess = true }
+            .alert(title, isPresented: $choosingAccess) {
+                Button(String(localized: "Connect with editing", bundle: .module)) { connect(true) }
+                    .keyboardShortcut(.defaultAction)
+                Button(String(localized: "Connect read-only", bundle: .module)) { connect(false) }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+            } message: {
+                Text(verbatim: PIMSourceSetupCopy.editingConsent)
+            }
+    }
+
+    private var title: String {
+        switch kind {
+        case .calendar: String(localized: "Connect Google Calendar?", bundle: .module)
+        case .contacts: String(localized: "Connect Google Contacts?", bundle: .module)
+        case .tasks: String(localized: "Connect Google Tasks?", bundle: .module)
+        }
+    }
+}
+
+/// Optional connections following successful new mail account setup.
 public struct PIMSourceOnboardingView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -37,6 +74,7 @@ public struct PIMSourceOnboardingView: View {
 
     @State private var davKind: PIMSourceKind?
     @State private var pendingKind: PIMSourceKind?
+    @State private var allowEditing = true
 
     /// Offers only services wired for the new account. No authorization runs until a row is chosen.
     public init(
@@ -78,7 +116,7 @@ public struct PIMSourceOnboardingView: View {
                         serviceRow(kind)
                     }
                 } header: {
-                    Text("Brev saves a read-only copy on this device and syncs now and in the background.", bundle: .module)
+                    Text(verbatim: PIMSourceSetupCopy.syncConsent)
                         .textCase(nil)
                         .fixedSize(horizontal: false, vertical: true)
                 } footer: {
@@ -117,14 +155,14 @@ public struct PIMSourceOnboardingView: View {
             if let source = linkedSources.first(where: { $0.kind == pendingKind }) {
                 await model.initialSync(sourceID: source.id)
             } else {
-                await model.enableGoogleFeature(accountID: account.id, kind: pendingKind)
+                await model.enableGoogleFeature(accountID: account.id, kind: pendingKind, allowEditing: allowEditing)
             }
         }
     }
 
     private var setupGuidance: String {
         if model.canEnableGoogleFeatures {
-            return String(localized: "Google asks for read access to each service you choose.", bundle: .module)
+            return PIMSourceSetupCopy.googleGuidance
         }
         return String(
             localized: "If your provider supports CalDAV or CardDAV, sign in separately for each service.",
@@ -159,14 +197,15 @@ public struct PIMSourceOnboardingView: View {
                     Text(verbatim: status(source))
                         .foregroundStyle(theme.textSecondary.color)
                 }
-            } else {
-                Button(String(localized: "Connect", bundle: .module)) {
-                    if model.canEnableGoogleFeatures {
-                        pendingKind = kind
-                    } else {
-                        davKind = kind
-                    }
+            } else if model.canEnableGoogleFeatures {
+                PIMGoogleConnectionButton(kind: kind, connect: { editing in
+                    allowEditing = editing
+                    pendingKind = kind
+                }) { action in
+                    Button(String(localized: "Connect", bundle: .module), action: action)
                 }
+            } else {
+                Button(String(localized: "Connect", bundle: .module)) { davKind = kind }
             }
         }
         #if os(iOS)

@@ -1,6 +1,142 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Brev saves a copy on this device and syncs now and in the background.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev saves a copy on this device and syncs now and in the background."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev lagrer en kopi på denne enheten og synkroniserer nå og i bakgrunnen."
+          }
+        }
+      }
+    },
+    "Editing lets you create, change and delete items where the server allows it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Editing lets you create, change and delete items where the server allows it."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Med redigering kan du opprette, endre og slette elementer der tjeneren tillater det."
+          }
+        }
+      }
+    },
+    "Choose editing or read-only access for each service before signing in with Google.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose editing or read-only access for each service before signing in with Google."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg redigering eller bare lesetilgang for hver tjeneste før du logger på med Google."
+          }
+        }
+      }
+    },
+    "Connect with editing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect with editing"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til med redigering"
+          }
+        }
+      }
+    },
+    "Connect read-only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect read-only"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til med bare lesetilgang"
+          }
+        }
+      }
+    },
+    "Connect Google Calendar?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect Google Calendar?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til Google Kalender?"
+          }
+        }
+      }
+    },
+    "Connect Google Contacts?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect Google Contacts?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til Google Kontakter?"
+          }
+        }
+      }
+    },
+    "Connect Google Tasks?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect Google Tasks?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til Google Tasks?"
+          }
+        }
+      }
+    },
     " %lld/%lld folders complete, %lld messages indexed": {
       "extractionState": "manual",
       "localizations": {
@@ -2492,17 +2628,6 @@
         }
       }
     },
-    "Brev saves a read-only copy on this device and syncs now and in the background.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev lagrer en skrivebeskyttet kopi på denne enheten og synkroniserer nå og i bakgrunnen."
-          }
-        }
-      }
-    },
     "Brev sends text only when you invoke it, directly to the provider you choose. Brev does not proxy requests, sell credits, or meter usage.": {
       "extractionState": "manual",
       "localizations": {
@@ -3810,17 +3935,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Koble til og synkroniser"
-          }
-        }
-      }
-    },
-    "Connecting saves a copy on this device and syncs now and in the background. You can pause sync or allow editing separately in Settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev lagrer en kopi på denne enheten og synkroniserer nå og i bakgrunnen. Du kan sette synkroniseringen på pause eller tillate redigering i Innstillinger."
           }
         }
       }
@@ -5502,17 +5616,6 @@
         }
       }
     },
-    "Choose Calendar, Contacts or Tasks under Sources. Google asks for read access to each service you choose.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Velg Kalender, Kontakter eller Oppgaver under Kilder. Google ber om lesetilgang til hver tjeneste du velger."
-          }
-        }
-      }
-    },
     "Enable Contacts": {
       "extractionState": "manual",
       "localizations": {
@@ -6550,17 +6653,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Google Chrome"
-          }
-        }
-      }
-    },
-    "Google asks for read access to each service you choose.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Google ber om lesetilgang til hver tjeneste du velger."
           }
         }
       }

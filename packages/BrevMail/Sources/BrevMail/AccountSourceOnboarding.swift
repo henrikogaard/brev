@@ -27,12 +27,12 @@ struct AccountSourceSetup: Identifiable {
     init?(session: AppSession, account: BrevAccount, canAuthorizeGoogle: Bool) {
         guard let coordinator = session.pimSourceCoordinator,
               let collections = session.pimCollectionService else { return nil }
-        let enableGoogle: ((BrevAccount.ID, PIMSourceKind) async throws -> Void)?
+        let enableGoogle: ((BrevAccount.ID, PIMSourceKind, Bool) async throws -> Void)?
         switch account.backendIdentifier {
         case BrevAccount.gmailAPIBackendIdentifier where canAuthorizeGoogle:
-            enableGoogle = { [weak session] accountID, kind in
+            enableGoogle = { [weak session] accountID, kind, allowEditing in
                 guard let session, session.backends[accountID] != nil else { throw CancellationError() }
-                _ = try await session.enableGooglePIMFeature(accountID: accountID, kind: kind)
+                _ = try await session.enableGooglePIMFeature(accountID: accountID, kind: kind, allowEditing: allowEditing)
             }
         case BrevAccount.imapSMTPBackendIdentifier, BrevAccount.jmapBackendIdentifier:
             // DAV support is established by the user's own server and credentials.

@@ -89,6 +89,25 @@ struct PhoneMessageListSnapshotTests {
         )
     }
 
+    @Test("Portrait Duo keeps the full inbox and account heading below its controls")
+    func portraitDrawerHeading() {
+        let theme = BrevTheme.graphite
+        let view = VStack(spacing: 0) {
+            MailDrawerHeading(title: "Inbox", subtitle: "Alex Lund (private) · 3,937 unread")
+            row(isRead: false)
+        }
+        .frame(width: 401, height: 200, alignment: .top)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, .dark)
+        assertSnapshot(
+            of: host(view, width: 401, height: 200, dark: true),
+            as: .image(size: CGSize(width: 401, height: 200), traits: .init(displayScale: 2)),
+            named: "inbox",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
     @Test("compact All Inboxes row drops the repeated account line")
     func compactUnifiedRow() {
         let theme = BrevTheme.brevMonoLight

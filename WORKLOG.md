@@ -11247,3 +11247,11 @@ buttons, and package-aware localization.
   - Red: with a temporary 50 ms sleep before the read loop closes the socket, the old test failed at lines 802 and 815 every time.
   - Green: the new test passed 20 of 20 runs with that delay, and 300 of 300 without it. The full BrevAI suite passed (139 tests).
   - With the host's close temporarily turned off, the new test still fails. Both temporary source changes were reverted.
+
+## 2026-12-16 — Agent — Duo navigation and connected editing
+
+- Replaced the flat portrait split with a leading list drawer over a full-height detail in all four workspaces. Preserved the bent split, moved landscape mode controls below the reader actions, and kept Search from reclaiming Quick Reply on fold.
+- Offered editing during Google and DAV setup and from eligible items with confirmation. Preserved read-only choices and server limits, blocked disconnected writes and scoped Google contact groups to each account.
+- Verified on the Mac mini with Xcode 27.2. Passed 112 Calendar tests, 169 macOS Mail tests, 34 iOS Settings tests and 63 iOS Mail tests including the new failing-then-passing fold regression. Reviewed 14 updated or new snapshot images. Formatting, strict lint, privacy audit, iOS baseline checks and whitespace passed.
+- Built BrevIOS and ran Norwegian mock mail on the iOS 27.2 Duo simulator. Verified rotation, drawer and folder navigation, keyboard dismissal, retained search, folding and reopening with a typed reply, and the tabletop split. The simulator reported a data migration failure on boot but launched and ran the app. Retried interrupted builds on temporary storage after external drive stalls and low free space.
+- No live authorization or provider writes, physical device, Live Activity or full Mac app run. Used fixtures and simulator data to avoid touching live accounts. Check the native action strip with a Live Activity on hardware during review.

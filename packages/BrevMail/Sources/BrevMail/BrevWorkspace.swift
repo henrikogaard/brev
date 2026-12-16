@@ -291,7 +291,8 @@ enum WorkspaceDockPlacement {
 
     static func resolve(size: CGSize, isPad: Bool, division: MailPaneDivisionOrientation?) -> Self {
         if let division {
-            return division == .vertical && size.height >= 560 ? .systemEdge : .bottom
+            // Keep the upper edge free for a Live Activity, status and four message actions.
+            return division == .vertical && size.height >= 620 ? .systemEdge : .bottom
         }
         // Leave room for two readable columns beside a dedicated iPad rail.
         if isPad, size.width >= 900, size.height >= 320, size.width > size.height { return .side }
@@ -335,12 +336,14 @@ private struct WorkspaceDock: ViewModifier {
         }
         .onPreferenceChange(WorkspaceSearchPresented.self) { searching = $0 }
         .overlay {
-            if let selection, placement != .bottom {
+            // Phone search can raise the rail into the system toolbar when the keyboard appears.
+            if let selection, placement != .bottom, !searching {
                 BrevSectionSwitcher(selection: selection, vertical: true)
                     .padding(.trailing, placement == .systemEdge ? BrevSpacing.xl : BrevSpacing.md)
-                    .padding(.bottom, BrevSpacing.xxl)
+                    // The Duo gutter extends past the bottom home indicator inset.
+                    .padding(.bottom, placement == .systemEdge ? BrevSpacing.md : BrevSpacing.xxl)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .ignoresSafeArea(.container, edges: .trailing)
+                    .ignoresSafeArea(.container, edges: placement == .systemEdge ? [.trailing, .bottom] : .trailing)
             }
         }
     }

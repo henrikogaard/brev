@@ -297,18 +297,29 @@ public struct TasksRootView: View {
     @ViewBuilder
     private var detailColumn: some View {
         if let task = model.task(id: model.selectedTaskID) {
-            TaskDetailView(
-                task: task,
-                collection: model.collection(for: task),
-                source: model.source(for: task),
-                onEdit: editAction(for: task),
-                onDelete: deleteAction(for: task),
-                onToggleCompleted: editing?.canEdit(task) == true ? {
-                    _ = Task { await changeCompletion(task, fromDetail: true) }
-                } : nil,
-                isPendingSync: editing?.isPendingSync(task.id) ?? false
-            )
-            .safeAreaInset(edge: .bottom) { completionUndo(fromDetail: true) }
+            let source = model.source(for: task)
+            let collection = model.collection(for: task)
+            PIMDetailEditor(
+                source: source,
+                collection: collection,
+                canAuthor: editing?.canAuthor == true,
+                canEdit: editing?.canEdit(task) == true,
+                openEditor: { await presentEditor(for: task) }
+            ) { onEdit in
+                TaskDetailView(
+                    task: task,
+                    collection: collection,
+                    source: source,
+                    onEdit: onEdit,
+                    onDelete: deleteAction(for: task),
+                    onToggleCompleted: editing?.canEdit(task) == true ? {
+                        _ = Task { await changeCompletion(task, fromDetail: true) }
+                    } : nil,
+                    isPendingSync: editing?.isPendingSync(task.id) ?? false
+                )
+                .safeAreaInset(edge: .bottom) { completionUndo(fromDetail: true) }
+            }
+            .id(task.id)
         } else {
             ContentUnavailableView(
                 String(localized: "No task selected", bundle: .module),
@@ -324,16 +335,7 @@ public struct TasksRootView: View {
         }
     }
 
-    /// The Edit action for the detail pane — present only while the
-    /// task's source is writable.
-    private func editAction(for task: PIMTask) -> (() -> Void)? {
-        guard let editing, editing.canEdit(task) else { return nil }
-        return {
-            Task { await presentEditor(for: task) }
-        }
-    }
-
-    /// The Delete action for the detail pane — same writability gate.
+    /// Delete requires an existing grant, even when Edit can request one.
     private func deleteAction(for task: PIMTask) -> (() -> Void)? {
         guard let editing, editing.canEdit(task) else { return nil }
         return {
@@ -345,7 +347,9 @@ public struct TasksRootView: View {
     /// offers a stale (or misses a newly enabled) task list.
     private func presentEditor(for task: PIMTask) async {
         await editing?.load()
-        editorRequest = .edit(task)
+        guard !Task.isCancelled, let current = model.task(id: model.selectedTaskID),
+              current.id == task.id, editing?.canEdit(current) == true else { return }
+        editorRequest = .edit(current)
     }
 
     private func presentNewTask() async {

@@ -228,22 +228,33 @@ public struct ContactsRootView: View {
     @ViewBuilder
     private var detailColumn: some View {
         if let contact = model.contact(id: model.selectedContactID) {
-            ContactDetailView(
-                contact: contact,
-                collection: model.collection(for: contact),
-                source: model.source(for: contact),
-                groupNames: groupNames(for: contact),
-                onEdit: editAction(for: contact),
-                onDelete: deleteAction(for: contact),
-                duplicates: ContactDuplicateSuggestions.candidates(
-                    for: contact,
-                    in: model.contacts
-                ),
-                onReviewDuplicate: { candidate in
-                    model.selectedContactID = candidate.id
-                },
-                isPendingSync: editing?.isPendingSync(contact.id) ?? false
-            )
+            let source = model.source(for: contact)
+            let collection = model.collection(for: contact)
+            PIMDetailEditor(
+                source: source,
+                collection: collection,
+                canAuthor: editing?.canAuthor == true,
+                canEdit: editing?.canEdit(contact) == true,
+                openEditor: { await presentEditor(for: contact) }
+            ) { onEdit in
+                ContactDetailView(
+                    contact: contact,
+                    collection: collection,
+                    source: source,
+                    groupNames: groupNames(for: contact),
+                    onEdit: onEdit,
+                    onDelete: deleteAction(for: contact),
+                    duplicates: ContactDuplicateSuggestions.candidates(
+                        for: contact,
+                        in: model.contacts
+                    ),
+                    onReviewDuplicate: { candidate in
+                        model.selectedContactID = candidate.id
+                    },
+                    isPendingSync: editing?.isPendingSync(contact.id) ?? false
+                )
+            }
+            .id(contact.id)
         } else {
             ContentUnavailableView(
                 String(localized: "No contact selected", bundle: .module),
@@ -270,16 +281,7 @@ public struct ContactsRootView: View {
         }
     }
 
-    /// The Edit action for the detail pane — present only while the
-    /// contact's source is writable.
-    private func editAction(for contact: PIMContact) -> (() -> Void)? {
-        guard let editing, editing.canEdit(contact) else { return nil }
-        return {
-            Task { await presentEditor(for: contact) }
-        }
-    }
-
-    /// The Delete action for the detail pane — same writability gate.
+    /// Delete requires an existing grant, even when Edit can request one.
     private func deleteAction(for contact: PIMContact) -> (() -> Void)? {
         guard let editing, editing.canEdit(contact) else { return nil }
         return {
@@ -291,7 +293,9 @@ public struct ContactsRootView: View {
     /// offers a stale (or misses a newly enabled) address book.
     private func presentEditor(for contact: PIMContact) async {
         await editing?.load()
-        editorRequest = .edit(contact)
+        guard !Task.isCancelled, let current = model.contact(id: model.selectedContactID),
+              current.id == contact.id, editing?.canEdit(current) == true else { return }
+        editorRequest = .edit(current)
     }
 
     private func presentNewContact() async {
