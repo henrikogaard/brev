@@ -57,7 +57,12 @@ struct SettingsFormSnapshotTests {
         func cleanUp() { defaults.removePersistentDomain(forName: suite) }
     }
 
-    private func snapshot(_ name: String, variant: Variant, _ content: (Fixture) -> some View) throws {
+    private func snapshot(
+        _ name: String,
+        variant: Variant,
+        height: CGFloat? = nil,
+        _ content: (Fixture) -> some View
+    ) throws {
         let fixture = try Fixture(variant: variant)
         defer { fixture.cleanUp() }
         let theme = fixture.theme
@@ -74,7 +79,7 @@ struct SettingsFormSnapshotTests {
         ])
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 375, height: variant.height), traits: traits),
+            as: .image(size: CGSize(width: 375, height: height ?? variant.height), traits: traits),
             named: "\(name)-\(variant.rawValue)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil,
             testName: "forms"
@@ -123,7 +128,9 @@ struct SettingsFormSnapshotTests {
 
     @Test("sign-in code consent shows switches only for assessed accounts", arguments: Variant.allCases)
     func signInCodes(variant: Variant) throws {
-        try snapshot("signin-codes", variant: variant) { fixture in
+        // The after-use picker row (#239) makes the AX3 form taller than the
+        // shared 1800 pt canvas, which would cut off the footer.
+        try snapshot("signin-codes", variant: variant, height: variant == .ax3 ? 2000 : nil) { fixture in
             let other = BrevAccount(id: "imap", displayName: "Work IMAP", emailAddress: "work@ogard.example")
             return NavigationStack {
                 Form {

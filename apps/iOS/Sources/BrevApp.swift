@@ -329,6 +329,8 @@ struct BrevApp: App {
                 Button(confirmation.openButtonTitle) {
                     if let url = confirmation.destinationURL {
                         _ = browserLinkOpener.open(url)
+                        let presenter = session.signInCodeNotificationPresenter
+                        Task { await presenter.noteLinkOpened(confirmation) }
                     }
                     session.signInCodeNotificationPresenter.clearPendingLinkConfirmation()
                 }

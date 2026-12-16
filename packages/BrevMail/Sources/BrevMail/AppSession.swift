@@ -655,6 +655,17 @@ public final class AppSession {
             }
         }
         panelController.themeProvider = { [weak self] in self?.theme ?? .brevMonoLight }
+        let afterUse = SignInCodeAfterUseDispatcher(
+            settings: { SignInCodeSettings.load(from: .standard) },
+            executor: notificationActionExecutor
+        )
+        panelController.stateController.onUsed = { message in
+            Task { await afterUse.apply(to: message) }
+        }
+        // Awaited by the iOS action handler, so the move or flag finishes before completion.
+        notificationPresenter.onUsed = { message in
+            await afterUse.apply(to: message)
+        }
         notificationPresenter.backgroundReextractor = { [weak self] route in
             await self?.reextractSignInCodeForNotificationAction(route: route)
         }
@@ -856,7 +867,8 @@ public final class AppSession {
             folderID: route.folderID,
             sender: sender,
             content: content,
-            timeout: SignInCodeSettings.panelTimeout
+            timeout: SignInCodeSettings.panelTimeout,
+            sourceID: route.sourceID
         )
     }
 
