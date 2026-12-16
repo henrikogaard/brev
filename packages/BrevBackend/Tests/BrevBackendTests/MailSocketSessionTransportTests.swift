@@ -12,6 +12,7 @@
 
 @testable import BrevBackend
 import Foundation
+import Network
 import Testing
 
 // MARK: - MailSocketConnectionFactory selection
@@ -71,6 +72,13 @@ struct NWConnectionSocketTransportTests {
             host: "imap.example.com",
             port: 993
         )
+    }
+
+    @Test("treats only TLS errors as fatal while the connection waits")
+    func classifiesWaitingErrors() {
+        #expect(NWConnectionSocketTransport.isTLSError(.tls(errSSLBadCert)))
+        #expect(!NWConnectionSocketTransport.isTLSError(.posix(.ECONNREFUSED)))
+        #expect(!NWConnectionSocketTransport.isTLSError(.dns(-65554)))
     }
 }
 

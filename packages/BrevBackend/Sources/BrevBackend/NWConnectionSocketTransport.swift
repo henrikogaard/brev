@@ -102,6 +102,13 @@ final class NWConnectionSocketTransport: MailSocketConnection, @unchecked Sendab
                 case .failed(let error):
                     connection.stateUpdateHandler = nil
                     continuation.resume(throwing: MailSocketError.connectionFailed(error.localizedDescription))
+                case .waiting(let error) where Self.isTLSError(error):
+                    // A rejected certificate leaves the connection waiting, not
+                    // failed. Waiting cannot fix it, so fail now instead of
+                    // after the connect timeout.
+                    connection.stateUpdateHandler = nil
+                    connection.cancel()
+                    continuation.resume(throwing: MailSocketError.connectionFailed(error.localizedDescription))
                 case .cancelled:
                     connection.stateUpdateHandler = nil
                     continuation.resume(throwing: MailSocketError.connectionClosed)
@@ -111,6 +118,12 @@ final class NWConnectionSocketTransport: MailSocketConnection, @unchecked Sendab
             }
             connection.start(queue: .global(qos: .userInitiated))
         }
+    }
+
+    /// Whether `error` came from the TLS handshake, such as a rejected certificate.
+    static func isTLSError(_ error: NWError) -> Bool {
+        if case .tls = error { return true }
+        return false
     }
 
     /// Read up to `maxLength` bytes from the stream.
