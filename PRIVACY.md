@@ -152,6 +152,10 @@ and makes no network call. A Gmail watch registered by an earlier build is not
 renewed and expires on Google's side within seven days; Brev does not contact
 Google to stop it.
 
+If you used JMAP push or your own push relay in an earlier build, delete that
+push subscription or registration on your JMAP server or relay. Brev no longer
+renews or uses it, but the server may keep sending notices to it until you do.
+
 ### Home Screen widgets
 
 The optional macOS `--isolated-mock` development profile uses a fresh sandbox
