@@ -8999,7 +8999,9 @@ public struct BrevMailRootView: View {
                 }
                 // A failed send leaves this draft; closing the window then
                 // updates it instead of saving the text a second time.
-                quickReplyDraft.recordSavedDraft(id: saved.id, text: userText, for: reply.draftID)
+                quickReplyDraft.recordSavedDraft(
+                    id: saved.id, remoteID: saved.remoteID, text: userText, for: reply.draftID
+                )
                 return saved
             },
             send: { draft in
@@ -9053,9 +9055,12 @@ public struct BrevMailRootView: View {
                 ?? pending.target.routing.sendingSourceID?.accountID
                 ?? selectedBackend.account.id
             guard let replyBackend = connectedBackend(forAccountID: accountID),
-                  let draft = quickReplyDraftValue(
+                  var draft = quickReplyDraftValue(
                       id: pending.draftID, userText: pending.text, reply: pending.target, backend: replyBackend
                   ) else { continue }
+            // IMAP and Gmail replace a draft through its server copy; without
+            // it the save adds a second draft next to the failed send's one.
+            draft.remoteID = pending.remoteID
             let sourceID = pending.target.routing.sendingSourceID
             ComposeDismissalSaveTracker.shared.track {
                 if let sourceID {

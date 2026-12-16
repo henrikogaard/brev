@@ -39,6 +39,7 @@ struct ReaderReplyDraftTeardownTests {
         #expect(saved.first?.target.header.id == "a")
         #expect(saved.first?.accountID == "acct")
         #expect(saved.first?.draftID == "draft-1")
+        #expect(saved.first?.remoteID == nil)
         #expect(draft.takeRepliesForTeardown { "unused" }.isEmpty)
     }
 
@@ -58,16 +59,18 @@ struct ReaderReplyDraftTeardownTests {
         let reply = try #require(policy.reply(to: Self.header(id: "a")))
         let text = draft.binding(to: reply, isConversation: false, accountID: "acct")
         text.wrappedValue = "First"
-        draft.recordSavedDraft(id: "saved-1", text: "First", for: reply.draftID)
+        draft.recordSavedDraft(id: "saved-1", remoteID: "Drafts:1", text: "First", for: reply.draftID)
         #expect(draft.takeRepliesForTeardown { "new" }.isEmpty)
 
         let other = ReaderReplyDraft()
         let changed = other.binding(to: reply, isConversation: false, accountID: "acct")
         changed.wrappedValue = "First"
-        other.recordSavedDraft(id: "saved-1", text: "First", for: reply.draftID)
+        other.recordSavedDraft(id: "saved-1", remoteID: "Drafts:1", text: "First", for: reply.draftID)
         changed.wrappedValue = "First, then more"
         let saved = other.takeRepliesForTeardown { "new" }
         #expect(saved.map(\.draftID) == ["saved-1"])
+        // The server copy must be replaced, not joined by a second draft.
+        #expect(saved.map(\.remoteID) == ["Drafts:1"])
         #expect(saved.map(\.text) == ["First, then more"])
     }
 

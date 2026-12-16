@@ -90,6 +90,8 @@ final class ReaderReplyDraft {
         let text: String
         /// The draft to write: a draft a failed send already saved, or a new one.
         let draftID: String
+        /// The server copy of that saved draft, which the save must replace.
+        let remoteID: String?
     }
 
     /// The reply whose send is under way, if any.
@@ -106,7 +108,7 @@ final class ReaderReplyDraft {
     private var drafts: [String: String] = [:]
     /// Written while the bar renders, so not observed.
     @ObservationIgnored private var targets: [String: (reply: MailRootReplyTarget, accountID: String?)] = [:]
-    @ObservationIgnored private var savedDrafts: [String: (id: String, text: String)] = [:]
+    @ObservationIgnored private var savedDrafts: [String: (id: String, remoteID: String?, text: String)] = [:]
 
     private struct Conversation: Hashable {
         let owner: MailSourceID?
@@ -163,8 +165,10 @@ final class ReaderReplyDraft {
 
     /// Records the draft a send saved before it failed, so a later teardown
     /// updates that draft instead of adding a second one.
-    func recordSavedDraft(id: String, text: String, for key: String) {
-        savedDrafts[key] = (id, text)
+    /// - Parameter remoteID: The saved draft's server copy, so the update
+    ///   replaces it on IMAP and Gmail instead of leaving it behind.
+    func recordSavedDraft(id: String, remoteID: String?, text: String, for key: String) {
+        savedDrafts[key] = (id, remoteID, text)
     }
 
     /// Forgets the draft recorded for `key`, after its send succeeded.
@@ -183,9 +187,16 @@ final class ReaderReplyDraft {
                   let target = targets[key],
                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   savedDrafts[key]?.text != text else { continue }
-            let draftID = savedDrafts[key]?.id ?? newDraftID()
-            savedDrafts[key] = (draftID, text)
-            replies.append(TeardownReply(target: target.reply, accountID: target.accountID, text: text, draftID: draftID))
+            let saved = savedDrafts[key]
+            let draftID = saved?.id ?? newDraftID()
+            savedDrafts[key] = (draftID, saved?.remoteID, text)
+            replies.append(TeardownReply(
+                target: target.reply,
+                accountID: target.accountID,
+                text: text,
+                draftID: draftID,
+                remoteID: saved?.remoteID
+            ))
         }
         return replies
     }
