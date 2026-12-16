@@ -78,6 +78,9 @@ scripts/test-ios-extension-plists.sh
 echo "── live smoke provider flag ──"
 scripts/test-live-smoke-provider-flag.sh
 
+echo "── Gmail live smoke opt-in ──"
+scripts/test-gmail-live-smoke.sh
+
 echo "── synthetic selection profiling harness ──"
 /bin/bash scripts/test-profile-navigation-selection.sh
 

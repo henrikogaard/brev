@@ -8,6 +8,58 @@
 - Skipped: rendered pane check and snapshots (no Auto-Reply snapshot exists; no app build on this machine), live Gmail check.
 - Next: check the pane on a test Mac with Gmail and Mock accounts.
 
+## 2026-12-15 — Agent — feature/create-folders-and-labels
+
+- Goal: let a server account create a top-level folder (IMAP) or label (Gmail) from the sidebar, and create-and-apply a label from a message's Labels menu.
+- Changed:
+  - `FolderSidebarPresentation.accountCreateFolderAction` picks "New Folder…" / "New Label…" from capabilities (`.folderCreate`, `.labels`); the local account gets none. `FolderSidebar` shows it in the iOS and macOS account header menus and the single-account mailbox menu via the new `onNewFolder` callback. `BrevMailRootView` gains the `.createFolder` name prompt (create with `parentID: nil`, then select the new folder like a subfolder).
+  - Label accounts say "New Nested Label…" / "Parent label:" for the per-folder item and prompt.
+  - `MessageListView` Labels menu gains "New Label…" when the backend offers `ProviderLabelCatalogManaging`; `MessageLabelCreation` creates the label and the existing `setLabel` applies it by name. The menu now also shows when there are no labels yet.
+  - String Catalog entries with `nb` translations.
+- Verification: new `FolderCreationPresentationTests.swift` failed to compile before the change and passes after; focused `swift test --package-path packages/BrevMail --filter` over the new, sidebar-presentation, label-presentation and snapshot suites: 84 tests passed.
+- Skipped: rendered UI (context menus and alerts are not snapshot-testable; to be checked on a test Mac), live Gmail and IMAP creation, tuist builds (not run on this machine).
+- Live run on macmini-devbox (combined QA build with #462 and #464, disposable Gmail account):
+  - "Ny etikett …" on the account row, "Ny underetikett …" on a label and "Ny etikett …" at the end of the Labels menu all appear. The labels are created on the server.
+  - Two bugs found:
+    - The sidebar showed none of create, nested create, rename or delete for 2–3 minutes or until a relaunch. `performFolderMutation` reloaded folders only when the selected folder matched the request's folder. Rename and delete pass the right-clicked folder, and create selects the new folder. New `MailRootCommandMutationResponsePolicy.canApplyFolderMutationResponse` checks only that the request is still active.
+    - The Labels menu listed Gmail API folder IDs (`Label_7`) and never checked applied labels, because `candidateLabels` used folder IDs while `MessageHeader.labels` holds names. Candidates are now built from folder names along the parent chain, and IMAP path IDs are kept.
+  - Both fixes were red-tested first (missing policy member; `Label_N` candidates) and pass. The focused BrevMail suites passed (27 tests), and swiftformat and swiftlint are clean.
+  - Re-run on the fixed build (b6d16973): the sidebar showed create, nested create, rename and delete within 1–2 s without switching folders. The Labels menu listed names, nested labels as `Parent/Child`, and toggling a label on and off updated the row and the reader.
+
+## 2026-12-15 — Agent — fix/gmail-live-qa
+
+- Goal: fix the Gmail failures found in the first live test of #455 and #456 on macmini-devbox, using a disposable Gmail account.
+- Found live: sending, draft autosave and server rules failed. Block Sender did nothing. Sign-in, labels and Auto-Reply with Grant access worked.
+- Changed:
+  - `GmailAPITransport` now implements `createDraft`, `updateDraft`, `listDrafts`, `deleteDraft`, `sendDraft`, `sendMessage` and `listSendAs`, delegating to `GmailAPIClient`. The connector hands the backend this transport, and the backend sends and saves drafts through it. Until now every one of those calls fell through to the protocol default, which throws `invalidRequest`.
+  - `users.settings.filters.list` answers `204 No Content` with an empty body when an account has no filters. A read-only probe against the test account confirmed this. A new `send(_:decoding:ifEmpty:)` treats that reply as an empty list; before, it failed as `malformedResponse`. Server rules, saving a rule and Block Sender all list filters first.
+  - Deleting a Gmail label now deletes its nested labels first, deepest first, and stops at the first failure. Gmail's web client does the same, and Brev's confirmation already said "and all subfolders". Live, the child had survived as a stray label.
+  - Removed every default implementation in `GmailAPITransporting` and `GmailAPIClientProtocol` that only threw `invalidRequest`. A production type that misses a Gmail call now fails to build. The defaults moved to `GmailTestDoubleDefaults.swift` in the test target. `GmailAPIClient` used as a transport lacked `getThread` and now delegates to its transport.
+  - New opt-in `scripts/gmail-live-smoke.sh` (with `--sign-in --token-file` to get a refresh token) and `scripts/test-gmail-live-smoke.sh`, wired into `scripts/test.sh`. Documented in `docs/qa/google-integration-setup.md`.
+- Verification:
+  - New tests failed before the fix with the live errors (`invalidRequest`, `malformedResponse`) and pass after it.
+  - `swift test` BrevGmail: 329 passed.
+  - swiftformat and swiftlint pass on the changed files.
+  - Guard check: deleting `listSendAs` from the `GmailAPITransport` extension fails `swift build` with `type 'GmailAPITransport' does not conform to protocol 'GmailAPITransporting'`.
+  - `swift test` BrevGmail: 329 passed after the default move. `scripts/test-gmail-live-smoke.sh` passes; `scripts/gmail-live-smoke.sh --compile-only` builds the runner. shellcheck clean on both scripts.
+  - Not run: the live smoke itself (no credentials in this session).
+- Not changed, noted for the PR:
+  - The sidebar offers no top-level "New Folder" for Gmail, only "New Subfolder…" or the Move To sheet.
+  - Auto-Reply has no subject field.
+- Second live run (macmini-devbox, combined QA branch with #463 and #464, same disposable account):
+  - `scripts/gmail-live-smoke.sh --sign-in` got a refresh token with both Gmail scopes. The first `--require-live --require-settings` run failed two steps: nested label create ("This mail backend doesn't support that action") and Block Sender (HTTP 400).
+  - A probe showed why. Gmail's `labels.create` reply has no `type` (`labels.get` says `user`), and `settings.filters.create` refuses `addLabelIds: ["SPAM"]` with "Invalid label SPAM in AddLabelIds" but accepts `TRASH`. The probe deleted everything it created.
+  - Fixed: `GmailAPIClient` fills in `type: "user"` for create and patch replies. The Block Sender filter now adds `TRASH` and removes `INBOX`, as Gmail's "Delete it" filter does. The confirmation copy now says future messages won't reach the inbox (en and nb). The CHANGELOG entry is corrected.
+  - New tests failed before the fixes and pass after. `swift test` BrevGmail: 330 passed. swiftformat and swiftlint are clean on the changed files.
+  - Re-run: all 19 smoke steps PASS, exit 0.
+  - Blocked: the app-level UI pass (send, Empty Trash/Spam, sidebar label menus, Auto-Reply pane). A fresh Brev Test build hits a macOS keychain prompt for the `eu.brevmail.brev` item on the mini, and only Henrik can answer it.
+- Third live run (app UI, after Henrik approved deleting the test-only keychain items and the test container):
+  - Passed: sign-in, send (From shows the send-as address), server rules add/list/delete with the settings grant, and the Auto-Reply pane.
+  - Report Junk failed with HTTP 400. A probe showed Gmail answers "Cannot both add and remove the same label": the move into Spam added SPAM and also listed it under remove. `moveLabelChanges` now drops the destination from the remove list. The Gmail test double now rejects overlapping lists the same way; the new move-into-Spam test failed before the fix. BrevGmail: 331 passed.
+  - Confirming Block Sender did nothing. Dismissing the alert cleared the pending header before the `Task` in the confirm handler read it. This race existed in the message list, the unified inbox and the reader. All three alerts now use `alert(_:isPresented:presenting:)` and pass the header to the action, as the delete confirmation does. There is no automated test: BrevMail has no ViewInspector, and the race needs a real alert dismissal. Verified live in the fourth run.
+  - Also seen: two SwiftUI assertion crashes with the same stack (18:33 and 18:37 local, `_assertionFailure` in SwiftUI under `NSTableView makeRowViewForRow`, reached from `NSOutlineView removeFromSuperview` → `viewDidEndLiveResize`, no Brev frames) and two earlier exits without a report. No reproduction steps yet.
+- Fourth live run (build b6d16973, this branch merged with #463 and #464): Report Junk, Not Junk and Empty Spam pass with no error. Block Sender from the message list shows the new confirmation text, asks for the settings grant on first use, then creates the filter and moves the message out of the inbox; the rule was deleted again in Server rules. Block Sender from the reader and the unified inbox was not re-run. The app ran 20 minutes without a crash.
+
 ## 2026-12-14 — Agent — fix/launch-matrix-relative-path
 
 - Goal: `scripts/main-window-launch-matrix.sh` given a relative app path reported every launch as a quit and left each launched app running, because `ps` lists the executable by its absolute path.
@@ -11119,3 +11171,15 @@ buttons, and package-aware localization.
 
 - The macOS 26 reader job on fc524f68 selected its own OS-specific references. Reviewed its eight mismatches from run 49602886960 against the checked-in images and the macOS 27 renders. Updated seven row references for muted initials and neutral selection and the dark reader example for contrasting initials. No thresholds changed.
 - Verified the artifact digest and the copied files. The Mac mini runs macOS 27, so the macOS 26 comparison runs on the hosted runner.
+
+## 2026-12-15 — Agent — Mac reader and inspector sizing
+
+- Reproduced the 1,341 pt window floor on unchanged main (300622f6). Hosted the inspector inside each detail column and let the vertical split share its available width. Preserved the 300 pt reader budget and the 1,100 pt overlay transition. Kept unsent questions in memory per window and mailbox. Grouped the tabs with the toggle and used theme text for its glyph.
+- Verified on macmini-devbox with macOS 27.0 and Xcode 27.2. Passed 132 tests in 15 suites, including real-window resizing, reader-below and Assistant transitions, inspector state, chat routing and four rendered toolbar comparisons. Used the app’s hidden title in the toolbar fixture. Strict lint, formatting and diff checks passed.
+- Mac-only layout using sample mail. No live mailbox, model calls, older OS or physical device checks. Verify custom divider widths and in-progress chat actions when switching the reader layout before release.
+
+## 2026-12-15 — Agent — PR #467 inspector chat continuity
+
+- Kept one chat controller above the Mac reader layouts. Preserve the selected scope and typed confirmation across pane replacement. Clear stale history and confirmations on mailbox or provider changes, including while hidden. Keep one-message attachment consent local to the panel.
+- Verified the combined changes with 178 tests in 16 suites on macmini-devbox (macOS 27.0, Xcode 27.2), including a mounted inspector replacement, route isolation, solid and glass resizing, and toolbar and chat snapshots. Pinned the toolbar comparison to solid and reviewed the two updated dark references against the merged theme. No threshold changes. Strict lint, formatting and diff checks passed.
+- Sample mail and offline provider doubles only. No live model, real mailbox or physical device tests. No changes to storage, network calls, privacy policy, setup or release procedure.

@@ -54,4 +54,14 @@ enum MailRootCommandMutationResponsePolicy {
         activeRequest == request && currentSelectedFolderID == request.sourceFolderID
             && request.sourceID == currentSourceID
     }
+
+    /// Sidebar folder mutations change the folder list, not the selected folder's
+    /// messages, so their result applies whatever folder is selected now. Rename and
+    /// delete target a right-clicked folder, and create selects the new folder.
+    static func canApplyFolderMutationResponse(
+        request: MailRootCommandMutationRequest,
+        activeRequest: MailRootCommandMutationRequest?
+    ) -> Bool {
+        activeRequest == request
+    }
 }
