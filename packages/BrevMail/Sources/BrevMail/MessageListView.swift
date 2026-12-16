@@ -1024,7 +1024,7 @@ public struct MessageListView: View {
                 allSelected: !allVisible.isEmpty && allVisible.isSubset(of: navigation.bulkSelection),
                 canSelectAll: !allVisible.isEmpty,
                 isDisabled: isMutationActionBlocked,
-                showsArchive: archiveFolder != nil,
+                showsArchive: canBulkArchive,
                 isArchiveEnabled: true,
                 canMove: !MessageCommandPresentation.moveFolderCandidates(
                     from: allFolders,
@@ -1128,11 +1128,19 @@ public struct MessageListView: View {
         }
     }
 
+    /// Bulk Archive needs an archive folder and does nothing while that folder
+    /// is open: `bulkMove` drops headers that are already there. Without a
+    /// current folder, the rule is unchanged.
+    private var canBulkArchive: Bool {
+        guard let folder else { return archiveFolder != nil }
+        return MessageRowQuickActions.canArchive(folderID: folder.id, archiveFolderID: archiveFolder?.id)
+    }
+
     /// The bulk handlers shared by the action bar and, on macOS, the reader
     /// pane's "N messages selected" buttons.
     private func makeBulkSelectionActions() -> MailBulkSelectionActions {
         MailBulkSelectionActions(
-            canArchive: archiveFolder != nil,
+            canArchive: canBulkArchive,
             markRead: {
                 performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .toggleRead))
                 Task { await bulkSetRead(true) }
@@ -1715,7 +1723,12 @@ public struct MessageListView: View {
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 ForEach(
                     MessageCommandPresentation.trailingSwipeActions(
-                        hasArchive: archiveFolder != nil,
+                        // A row already in Archive gets no Archive action;
+                        // `archiveRow` would ignore it.
+                        hasArchive: MessageRowQuickActions.canArchive(
+                            folderID: header.folderID,
+                            archiveFolderID: archiveFolder?.id
+                        ),
                         isCompact: usesCompactMessageRows
                     ),
                     id: \.self
@@ -1776,7 +1789,7 @@ public struct MessageListView: View {
             isKeptOffline: isKeptOffline(header),
             hasNote: hasNote(header),
             canOpenInNewWindow: onOpenInNewWindow != nil,
-            canArchive: archiveFolder != nil,
+            canArchive: MessageRowQuickActions.canArchive(folderID: header.folderID, archiveFolderID: archiveFolder?.id),
             canMove: !MessageCommandPresentation.moveFolderCandidates(
                 from: allFolders,
                 currentFolderID: folder?.id
@@ -1900,8 +1913,10 @@ public struct MessageListView: View {
     private func swipeMoreActionButtons(for header: MessageHeader) -> some View {
         let menu = contextMenuPresentation(for: header)
         ForEach(
-            MessageCommandPresentation.swipeMoreActions(hasArchive: archiveFolder != nil)
-                .compactMap { menu.action($0) },
+            MessageCommandPresentation.swipeMoreActions(
+                hasArchive: MessageRowQuickActions.canArchive(folderID: header.folderID, archiveFolderID: archiveFolder?.id)
+            )
+            .compactMap { menu.action($0) },
             id: \.action
         ) { action in
             messageContextMenuButton(action, for: header)
