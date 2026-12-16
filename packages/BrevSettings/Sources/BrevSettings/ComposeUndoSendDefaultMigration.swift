@@ -16,13 +16,20 @@ import Foundation
 public enum ComposeUndoSendDefaultMigration {
     static let completionKey = "compose.undoSendDefaultMigration.v1"
 
-    /// Runs once per install. An install that had already finished onboarding and
-    /// never chose a delay used to send at once, so it gets an explicit Off. A new
-    /// install is left unset and gets the five-second default.
-    public static func run(defaults: UserDefaults = .standard) {
+    /// Runs once per install. An existing install that never chose a delay used
+    /// to send at once, so it gets an explicit Off. A new install is left unset
+    /// and gets the five-second default.
+    ///
+    /// - Parameters:
+    ///   - defaults: Where the compose and onboarding settings live.
+    ///   - hasExistingAccounts: Whether the persisted account store held a real
+    ///     (non-demo) account at launch. Onboarding alone is not an install
+    ///     marker: people who already had accounts when it shipped never see it.
+    public static func run(defaults: UserDefaults = .standard, hasExistingAccounts: Bool) {
         guard !defaults.bool(forKey: completionKey) else { return }
-        if defaults.object(forKey: ComposeSettings.Key.undoSendDelay) == nil,
-           PrivacyOnboardingSettings.load(from: defaults).hasCompletedOnboarding {
+        let isExistingInstall = hasExistingAccounts
+            || PrivacyOnboardingSettings.load(from: defaults).hasCompletedOnboarding
+        if defaults.object(forKey: ComposeSettings.Key.undoSendDelay) == nil, isExistingInstall {
             defaults.set(ComposeUndoSendDelay.off.rawValue, forKey: ComposeSettings.Key.undoSendDelay)
         }
         defaults.set(true, forKey: completionKey)

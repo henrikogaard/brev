@@ -21,7 +21,18 @@ struct ComposeUndoSendDefaultMigrationTests {
         let defaults = try Self.makeDefaults()
         PrivacyOnboardingSettings(hasCompletedOnboarding: true).save(to: defaults)
 
-        ComposeUndoSendDefaultMigration.run(defaults: defaults)
+        ComposeUndoSendDefaultMigration.run(defaults: defaults, hasExistingAccounts: false)
+
+        #expect(ComposeSettings.load(from: defaults).undoSendDelay == .off)
+    }
+
+    // People who already had accounts when onboarding shipped never see it, so
+    // a stored account is the install marker that covers them.
+    @Test("an install with accounts that never saw onboarding keeps Undo Send off")
+    func existingAccountsKeepUndoSendOff() throws {
+        let defaults = try Self.makeDefaults()
+
+        ComposeUndoSendDefaultMigration.run(defaults: defaults, hasExistingAccounts: true)
 
         #expect(ComposeSettings.load(from: defaults).undoSendDelay == .off)
     }
@@ -30,7 +41,7 @@ struct ComposeUndoSendDefaultMigrationTests {
     func newInstallGetsFiveSeconds() throws {
         let defaults = try Self.makeDefaults()
 
-        ComposeUndoSendDefaultMigration.run(defaults: defaults)
+        ComposeUndoSendDefaultMigration.run(defaults: defaults, hasExistingAccounts: false)
 
         #expect(defaults.object(forKey: ComposeSettings.Key.undoSendDelay) == nil)
         #expect(ComposeSettings.load(from: defaults).undoSendDelay == .fiveSeconds)
@@ -42,18 +53,18 @@ struct ComposeUndoSendDefaultMigrationTests {
         PrivacyOnboardingSettings(hasCompletedOnboarding: true).save(to: defaults)
         defaults.set(ComposeUndoSendDelay.tenSeconds.rawValue, forKey: ComposeSettings.Key.undoSendDelay)
 
-        ComposeUndoSendDefaultMigration.run(defaults: defaults)
+        ComposeUndoSendDefaultMigration.run(defaults: defaults, hasExistingAccounts: true)
 
         #expect(ComposeSettings.load(from: defaults).undoSendDelay == .tenSeconds)
     }
 
-    @Test("the migration runs once, so finishing onboarding later keeps the new default")
+    @Test("the migration runs once, so adding an account or finishing onboarding later keeps the new default")
     func runsOnce() throws {
         let defaults = try Self.makeDefaults()
-        ComposeUndoSendDefaultMigration.run(defaults: defaults)
+        ComposeUndoSendDefaultMigration.run(defaults: defaults, hasExistingAccounts: false)
         PrivacyOnboardingSettings(hasCompletedOnboarding: true).save(to: defaults)
 
-        ComposeUndoSendDefaultMigration.run(defaults: defaults)
+        ComposeUndoSendDefaultMigration.run(defaults: defaults, hasExistingAccounts: true)
 
         #expect(ComposeSettings.load(from: defaults).undoSendDelay == .fiveSeconds)
     }
