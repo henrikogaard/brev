@@ -2,6 +2,9 @@
 
 ## 2026-12-16 — Agent — PR #470
 
+- On 8bff61e0, the repository self-test failed to mount its temporary Nightly disk image after six attempts. The test now retries once on a fresh copy only for that temporary resource error, using the original checksum and the unmodified release verifier.
+- On macmini-devbox (macOS 27.0), both real test images passed normally and with six forced Nightly attach failures followed by a real mount. Local fault injection reproduced the original failure and confirmed persistent contention, unrelated attach errors, a bad copy and malformed contents still fail. Bash syntax and ShellCheck passed. The synthetic installers skip signing and notarization. No change to shipped artifacts or release policy.
+
 - Investigated two 45-minute BrevMail timeouts on 62b09633. Reproduced a deadlock between a background recipient history write, a synchronous main-queue defaults observer and Clear History. Neither CI run had a stack sample to confirm the cause.
 - Serialize writes on the main actor. Merge cached addresses off the main actor and recheck history before saving so a concurrent clear or send wins. Bound the compose test wait for the first autosave.
 - The same macOS Command Line Tools reproducer returned with empty history after the fix. Passed 13 isolated store tests and two temporary autosave gate checks, strict concurrency typechecking of the store, changed Swift parsing, lint, formatting and privacy audit. Mac mini SSH signing was unavailable, so full BrevMail and Settings verification remains with CI.
