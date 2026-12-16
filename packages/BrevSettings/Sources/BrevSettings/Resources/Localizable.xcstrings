@@ -545,23 +545,6 @@
         }
       }
     },
-    "A real APNs device token is required before this device can register with a self-hosted push relay. This build does not have APNs push entitlements enabled.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A real APNs device token is required before this device can register with a self-hosted push relay. This build does not have APNs push entitlements enabled."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "En ekte APNs-enhetstoken kreves før denne enheten kan registrere seg hos et egenhostet push-relé. Denne versjonen har ikke APNs-rettigheter aktivert."
-          }
-        }
-      }
-    },
     "After using a code or link": {
       "extractionState": "manual",
       "localizations": {
@@ -9433,23 +9416,6 @@
         }
       }
     },
-    "Off by default and stored only on this device. Wakes carry only an opaque account hint, never mail bodies or passwords.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Off by default and stored only on this device. Wakes carry only an opaque account hint, never mail bodies or passwords."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Av som standard og lagres kun på denne enheten. Vekkesignaler inneholder bare en anonym kontoreferanse, aldri e-postinnhold eller passord."
-          }
-        }
-      }
-    },
     "Off. Brev does not download message bodies or attachments in the background.": {
       "extractionState": "manual",
       "localizations": {
@@ -10701,23 +10667,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tidsformat"
-          }
-        }
-      }
-    },
-    "Push wakes carry only an opaque account hint—never message bodies, subjects, or mail passwords. Relay secrets stay in this device's Keychain and never sync.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Push wakes carry only an opaque account hint—never message bodies, subjects, or mail passwords. Relay secrets stay in this device's Keychain and never sync."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Push-vekkesignaler inneholder bare en anonym kontoreferanse – aldri meldingsinnhold, emner eller e-postpassord. Reléhemmeligheter forblir i Nøkkelring på denne enheten og synkroniseres aldri."
           }
         }
       }
@@ -14102,23 +14051,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lagret lokalt nøkkelmateriale i Nøkkelringen for %@."
-          }
-        }
-      }
-    },
-    "Stored only in this device's Keychain and sent as an Authorization header to your relay.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stored only in this device's Keychain and sent as an Authorization header to your relay."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lagres kun i Nøkkelring på denne enheten og sendes som Authorization-topptekst til reléet ditt."
           }
         }
       }
