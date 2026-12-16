@@ -1,5 +1,39 @@
 # Worklog
 
+## 2026-12-15 — Agent — fix/gmail-live-qa
+
+- Goal: fix the Gmail failures found in the first live test of #455 and #456 on macmini-devbox, using a disposable Gmail account.
+- Found live: sending, draft autosave and server rules failed. Block Sender did nothing. Sign-in, labels and Auto-Reply with Grant access worked.
+- Changed:
+  - `GmailAPITransport` now implements `createDraft`, `updateDraft`, `listDrafts`, `deleteDraft`, `sendDraft`, `sendMessage` and `listSendAs`, delegating to `GmailAPIClient`. The connector hands the backend this transport, and the backend sends and saves drafts through it. Until now every one of those calls fell through to the protocol default, which throws `invalidRequest`.
+  - `users.settings.filters.list` answers `204 No Content` with an empty body when an account has no filters. A read-only probe against the test account confirmed this. A new `send(_:decoding:ifEmpty:)` treats that reply as an empty list; before, it failed as `malformedResponse`. Server rules, saving a rule and Block Sender all list filters first.
+  - Deleting a Gmail label now deletes its nested labels first, deepest first, and stops at the first failure. Gmail's web client does the same, and Brev's confirmation already said "and all subfolders". Live, the child had survived as a stray label.
+  - Removed every default implementation in `GmailAPITransporting` and `GmailAPIClientProtocol` that only threw `invalidRequest`. A production type that misses a Gmail call now fails to build. The defaults moved to `GmailTestDoubleDefaults.swift` in the test target. `GmailAPIClient` used as a transport lacked `getThread` and now delegates to its transport.
+  - New opt-in `scripts/gmail-live-smoke.sh` (with `--sign-in --token-file` to get a refresh token) and `scripts/test-gmail-live-smoke.sh`, wired into `scripts/test.sh`. Documented in `docs/qa/google-integration-setup.md`.
+- Verification:
+  - New tests failed before the fix with the live errors (`invalidRequest`, `malformedResponse`) and pass after it.
+  - `swift test` BrevGmail: 329 passed.
+  - swiftformat and swiftlint pass on the changed files.
+  - Guard check: deleting `listSendAs` from the `GmailAPITransport` extension fails `swift build` with `type 'GmailAPITransport' does not conform to protocol 'GmailAPITransporting'`.
+  - `swift test` BrevGmail: 329 passed after the default move. `scripts/test-gmail-live-smoke.sh` passes; `scripts/gmail-live-smoke.sh --compile-only` builds the runner. shellcheck clean on both scripts.
+  - Not run: the live smoke itself (no credentials in this session).
+- Not changed, noted for the PR:
+  - The sidebar offers no top-level "New Folder" for Gmail, only "New Subfolder…" or the Move To sheet.
+  - Auto-Reply has no subject field.
+- Second live run (macmini-devbox, combined QA branch with #463 and #464, same disposable account):
+  - `scripts/gmail-live-smoke.sh --sign-in` got a refresh token with both Gmail scopes. The first `--require-live --require-settings` run failed two steps: nested label create ("This mail backend doesn't support that action") and Block Sender (HTTP 400).
+  - A probe showed why. Gmail's `labels.create` reply has no `type` (`labels.get` says `user`), and `settings.filters.create` refuses `addLabelIds: ["SPAM"]` with "Invalid label SPAM in AddLabelIds" but accepts `TRASH`. The probe deleted everything it created.
+  - Fixed: `GmailAPIClient` fills in `type: "user"` for create and patch replies. The Block Sender filter now adds `TRASH` and removes `INBOX`, as Gmail's "Delete it" filter does. The confirmation copy now says future messages won't reach the inbox (en and nb). The CHANGELOG entry is corrected.
+  - New tests failed before the fixes and pass after. `swift test` BrevGmail: 330 passed. swiftformat and swiftlint are clean on the changed files.
+  - Re-run: all 19 smoke steps PASS, exit 0.
+  - Blocked: the app-level UI pass (send, Empty Trash/Spam, sidebar label menus, Auto-Reply pane). A fresh Brev Test build hits a macOS keychain prompt for the `eu.brevmail.brev` item on the mini, and only Henrik can answer it.
+- Third live run (app UI, after Henrik approved deleting the test-only keychain items and the test container):
+  - Passed: sign-in, send (From shows the send-as address), server rules add/list/delete with the settings grant, and the Auto-Reply pane.
+  - Report Junk failed with HTTP 400. A probe showed Gmail answers "Cannot both add and remove the same label": the move into Spam added SPAM and also listed it under remove. `moveLabelChanges` now drops the destination from the remove list. The Gmail test double now rejects overlapping lists the same way; the new move-into-Spam test failed before the fix. BrevGmail: 331 passed.
+  - Confirming Block Sender did nothing. Dismissing the alert cleared the pending header before the `Task` in the confirm handler read it. This race existed in the message list, the unified inbox and the reader. All three alerts now use `alert(_:isPresented:presenting:)` and pass the header to the action, as the delete confirmation does. There is no automated test: BrevMail has no ViewInspector, and the race needs a real alert dismissal. Verified live in the fourth run.
+  - Also seen: two SwiftUI assertion crashes with the same stack (18:33 and 18:37 local, `_assertionFailure` in SwiftUI under `NSTableView makeRowViewForRow`, reached from `NSOutlineView removeFromSuperview` → `viewDidEndLiveResize`, no Brev frames) and two earlier exits without a report. No reproduction steps yet.
+- Fourth live run (build b6d16973, this branch merged with #463 and #464): Report Junk, Not Junk and Empty Spam pass with no error. Block Sender from the message list shows the new confirmation text, asks for the settings grant on first use, then creates the filter and moves the message out of the inbox; the rule was deleted again in Server rules. Block Sender from the reader and the unified inbox was not re-run. The app ran 20 minutes without a crash.
+
 ## 2026-12-14 — Agent — fix/launch-matrix-relative-path
 
 - Goal: `scripts/main-window-launch-matrix.sh` given a relative app path reported every launch as a quit and left each launched app running, because `ps` lists the executable by its absolute path.

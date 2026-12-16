@@ -269,6 +269,28 @@ struct GmailAPIMutationTests {
         #expect(hydratedFolders.first { $0.id == "label-work" }?.unreadCount == 3)
     }
 
+    @Test("moving into Spam or Inbox never adds and removes the same label", arguments: ["SPAM", "INBOX"])
+    func moveIntoSystemFolderKeepsLabelListsDisjoint(destinationID: String) async throws {
+        let start = destinationID == "SPAM" ? ["INBOX", "SENT"] : ["SPAM", "SENT"]
+        let client = MutationClient(messages: [Self.message(labels: start)])
+        let store = InMemoryGmailAccountStore()
+        let backend = try await Self.backend(client: client, store: store)
+        let destination = destinationID == "SPAM"
+            ? Folder(id: "SPAM", name: "Spam", role: .spam)
+            : Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let origin = destinationID == "SPAM"
+            ? Folder(id: "INBOX", name: "Inbox", role: .inbox)
+            : Folder(id: "SPAM", name: "Spam", role: .spam)
+
+        _ = try await backend.moveWithUndo(
+            messageIDs: ["m1"], from: origin, to: destination,
+            sourceID: MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+        )
+
+        #expect(try await Set(store.messageLabelIDs(accountID: Self.account.id, messageID: "m1"))
+            == [destinationID, "SENT"])
+    }
+
     @Test("move Undo restores label changes without dropping pre-existing labels")
     func moveUndoRestoresLabels() async throws {
         let original = ["INBOX", "ALL_MAIL", "IMPORTANT", "label-work"]
@@ -541,6 +563,36 @@ struct GmailAPIMutationTests {
         #expect(await client.createdLabelNames().isEmpty)
     }
 
+    /// Gmail's own web client deletes nested labels with their parent, and Brev's
+    /// confirmation promises "and all subfolders". Seen live on 2026-12-15: before
+    /// this, the child survived as a stray "Parent/Child" label.
+    @Test("deleteFolder deletes nested labels first, deepest first, then the label")
+    func deletesFolderWithNestedLabels() async throws {
+        let client = MutationClient(
+            messages: [],
+            extraLabels: [
+                GmailLabel(id: "label-deep", name: "Parent/Work/Deep", type: "user"),
+                GmailLabel(id: "label-sibling", name: "Parenthood", type: "user")
+            ]
+        )
+        let backend = try await Self.backend(client: client, store: InMemoryGmailAccountStore())
+        try await backend.deleteFolder(id: "label-parent")
+        #expect(await client.recordedDeletedLabels() == ["label-deep", "label-work", "label-parent"])
+        let remaining = try await backend.folders().map(\.id)
+        #expect(remaining.contains("label-sibling"))
+        #expect(remaining.contains { ["label-parent", "label-work", "label-deep"].contains($0) } == false)
+    }
+
+    @Test("deleteFolder keeps the label when a nested label cannot be deleted")
+    func deleteFolderStopsAtNestedFailure() async throws {
+        let client = MutationClient(messages: [])
+        await client.failDeletes(ids: ["label-work"])
+        let backend = try await Self.backend(client: client, store: InMemoryGmailAccountStore())
+        await #expect(throws: GmailAPIError.self) { try await backend.deleteFolder(id: "label-parent") }
+        #expect(await client.recordedDeletedLabels().isEmpty)
+        #expect(try await backend.folders().contains { $0.id == "label-parent" })
+    }
+
     @Test("deleteFolder removes only that label and rejects system labels")
     func deletesFolderAndRejectsSystemLabels() async throws {
         let client = MutationClient(messages: [])
@@ -699,6 +751,10 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
 
     func failPatches(ids: Set<String>) { failingPatchIDs = ids }
 
+    private var failingDeleteIDs: Set<String> = []
+
+    func failDeletes(ids: Set<String>) { failingDeleteIDs = ids }
+
     init(messages: [GmailMessage], shouldFailWrites: Bool = false, extraLabels: [GmailLabel] = []) {
         labelCatalog = [
             GmailLabel(id: "INBOX", name: "Inbox", type: "system"),
@@ -840,13 +896,15 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
     }
 
     func deleteLabel(id: String) async throws {
-        if shouldFailWrites { throw GmailAPIError.httpFailure(statusCode: 500) }
+        if shouldFailWrites || failingDeleteIDs.contains(id) { throw GmailAPIError.httpFailure(statusCode: 500) }
         deletedLabelIDs.append(id)
     }
 
     func message(id: String) throws -> GmailMessage { try #require(messages[id]) }
     func mutate(id: String, add: [String], remove: [String]) throws -> GmailMessage {
         if shouldFailWrites { throw GmailAPIError.httpFailure(statusCode: 500) }
+        // Gmail answers 400 "Cannot both add and remove the same label".
+        guard Set(add).isDisjoint(with: remove) else { throw GmailAPIError.httpFailure(statusCode: 400) }
         let current = try message(id: id)
         let labels = (Set(current.labelIDs).subtracting(remove).union(add)).sorted()
         let updated = GmailMessage(

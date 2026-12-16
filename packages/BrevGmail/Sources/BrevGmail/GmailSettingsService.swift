@@ -145,13 +145,15 @@ struct GmailSettingsService: AutoReplyManaging, ServerRuleManaging {
 
     // MARK: Block sender
 
-    /// Creates Gmail's own "Block" filter: matching mail skips the inbox and goes to Spam.
+    /// Creates a block filter: new mail from the sender skips the inbox and goes to Trash.
     func blockSender(email: String) async throws {
         let address = try Self.blockableAddress(email)
         try await requireSettingsScope()
         let filter = GmailFilter(
             criteria: GmailFilterCriteria(from: address),
-            action: GmailFilterAction(addLabelIds: ["SPAM"], removeLabelIds: ["INBOX"])
+            // Gmail rejects SPAM in a filter action ("Invalid label SPAM in AddLabelIds"),
+            // so new mail goes to Trash, as Gmail's own "Delete it" filter does.
+            action: GmailFilterAction(addLabelIds: ["TRASH"], removeLabelIds: ["INBOX"])
         )
         try await mapped {
             if try await client.listFilters().contains(where: { $0.hasSameContent(as: filter) }) { return }

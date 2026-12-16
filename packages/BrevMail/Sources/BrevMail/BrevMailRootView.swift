@@ -1386,21 +1386,21 @@ public struct BrevMailRootView: View {
             }
             .alert(
                 String(localized: "Block Sender?", bundle: .module),
-                isPresented: isReaderBlockSenderAlertPresented
-            ) {
+                isPresented: isReaderBlockSenderAlertPresented,
+                presenting: pendingReaderBlockSenderTarget
+            ) { target in
                 Button(String(localized: "Block", bundle: .module), role: .destructive) {
-                    Task { await confirmReaderBlockSender() }
+                    // Dismissal clears the pending target before an asynchronous action can read it.
+                    Task { await confirmReaderBlockSender(target: target, afterGrant: false) }
                 }
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
                     pendingReaderBlockSenderTarget = nil
                 }
-            } message: {
-                if let target = pendingReaderBlockSenderTarget {
-                    Text(String(
-                        localized: "Block \(target.header.from.email)?",
-                        bundle: .module
-                    ))
-                }
+            } message: { target in
+                Text(String(
+                    localized: "Block \(target.header.from.email)?",
+                    bundle: .module
+                ))
             }
             .accountPermissionPrompt($readerBlockSenderPermission) {
                 guard let target = readerBlockSenderRetryTarget else { return }
@@ -8523,11 +8523,6 @@ public struct BrevMailRootView: View {
             .init(command: .downloadOffline, header: header, sourceID: readerWorkflowSourceID(for: sourceID)),
             backend: backend(for: sourceID)
         )
-    }
-
-    private func confirmReaderBlockSender() async {
-        guard let target = pendingReaderBlockSenderTarget else { return }
-        await confirmReaderBlockSender(target: target, afterGrant: false)
     }
 
     private func confirmReaderBlockSender(target: DetachedReaderActionTarget, afterGrant: Bool) async {
