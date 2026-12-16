@@ -11119,13 +11119,17 @@ buttons, and package-aware localization.
 - On macmini-devbox with Xcode 27.2 and iOS 27.2, the app built and 80 tests passed on iPhone 17 Pro, including launch, fold transitions, pane policies and snapshots. Inspected the new flat Contacts reference. Lint, format, snapshot inventory and diff checks passed.
 - Compared the same demo message with 3aaaa541 on the 951 × 669 pt Duo simulator. The body grew from 292 to 445 pt and Quick Reply moved down 68 pt. Checked the last folder and message, unread count, Search, all four modes, a 110° bend and folding with a draft. No live accounts, physical Duo, spoken VoiceOver or separate Release build. CI covers the Release launch guard.
 
-## 2026-12-15 — Agent — PR #466 macOS 26 review images
-
-- The macOS 26 reader job on fc524f68 selected its own OS-specific references. Reviewed its eight mismatches from run 49602886960 against the checked-in images and the macOS 27 renders. Updated seven row references for muted initials and neutral selection and the dark reader example for contrasting initials. No thresholds changed.
-- Verified the artifact digest and the copied files. The Mac mini runs macOS 27, so the macOS 26 comparison runs on the hosted runner.
-
 ## 2026-12-15 — Agent — PR #468 phone search
 
 - Hide the phone's bottom mode switcher from search presentation through results. On iOS 18 and later, draw phone Mail suggestions on the same themed surface as the reader. Keep the native field, scopes and tokens, and retain native suggestions on iPad and older systems.
 - The phone height test failed before the fix. With Xcode 27.2 on macmini-devbox, BrevIOS Debug built and 5 XCTest and 99 Swift Testing tests passed on the iOS 27.2 iPhone 17 Pro simulator, including the new Graphite and Paper snapshots and three Contacts comparisons. Strict lint, format, snapshot inventory and diff checks passed.
 - Used offline demo mail to check typing, submission and cancellation on iPhone, plus folding, reopening and sender selection with an open message on Duo. The bottom row returned on dismissal. No physical devices, live accounts, spoken VoiceOver, older iOS runtimes or separate Release test locally. CI runs the Release launch guard.
+
+## 2026-12-16 — Agent — PR #468 integration
+
+- Grouped the phone search entry with the other #468 notes to keep the worklog additions from main. Checked the combined tree for conflicts and preserved both sets of entries. No app or test code changed in this step.
+
+## 2026-12-15 — Agent — PR #466 macOS 26 review images
+
+- The macOS 26 reader job on fc524f68 selected its own OS-specific references. Reviewed its eight mismatches from run 49602886960 against the checked-in images and the macOS 27 renders. Updated seven row references for muted initials and neutral selection and the dark reader example for contrasting initials. No thresholds changed.
+- Verified the artifact digest and the copied files. The Mac mini runs macOS 27, so the macOS 26 comparison runs on the hosted runner.
