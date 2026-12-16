@@ -378,6 +378,7 @@ struct BrevApp: App {
                 .brevRootAppearance(session: session)
             }
             .task {
+                ComposeUndoSendDefaultMigration.run()
                 await RetiredSecurityMaterialMigration.run()
                 resetRetiredAlternateAppIcon()
                 await session.ensureAccountsRestored()

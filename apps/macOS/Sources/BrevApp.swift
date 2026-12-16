@@ -288,6 +288,7 @@ struct BrevApp: App {
             }
             .task {
                 reconcileBackgroundMail()
+                ComposeUndoSendDefaultMigration.run()
                 if !IsolatedMockConfiguration.isRequested() {
                     await RetiredSecurityMaterialMigration.run()
                 }
