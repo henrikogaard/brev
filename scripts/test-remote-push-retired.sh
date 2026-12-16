@@ -6,6 +6,26 @@ PLIST_BUDDY="/usr/libexec/PlistBuddy"
 VERIFY_FIXTURE="$(mktemp -d)"
 trap 'rm -rf "$VERIFY_FIXTURE"' EXIT
 
+if ! command -v rg >/dev/null 2>&1; then
+  echo "test-remote-push-retired.sh: ripgrep (rg) is required" >&2
+  exit 1
+fi
+
+# Fails closed: returns 0 on a match, 1 on no match, and exits the script on any
+# other rg status (bad pattern, unreadable path) so a broken scan never passes.
+rg_finds() {
+  local status=0
+  rg "$@" || status=$?
+  case $status in
+    0) return 0 ;;
+    1) return 1 ;;
+    *)
+      echo "test-remote-push-retired.sh: rg failed with status $status" >&2
+      exit 1
+      ;;
+  esac
+}
+
 # Developer ID macOS builds MUST NEVER embed aps-environment (AMFI rejects them).
 for entitlements in \
   "$ROOT/apps/macOS/Resources/BrevMacOS.entitlements" \
@@ -67,7 +87,7 @@ for retired_file in \
   fi
 done
 
-if rg -n \
+if rg_finds -n \
   'registerForRemoteNotifications|didRegisterForRemoteNotificationsWithDeviceToken|didReceiveRemoteNotification' \
   "$ROOT/apps" "$ROOT/packages" \
   --glob '*.swift' --glob '!**/.build/**'; then
@@ -76,7 +96,7 @@ if rg -n \
 fi
 
 # `\b` lets the local upgrade cleanup (`RetiredPushRelayCleanup`) through.
-if rg -n \
+if rg_finds -n \
   '\b(PushRelay|PushWake|PushWatch|PushDeviceToken)|brevPushRelay|JMAPWebPush|PushSubscription/set' \
   "$ROOT/apps" "$ROOT/packages" \
   --glob '*.swift' --glob '!**/.build/**'; then
@@ -84,7 +104,7 @@ if rg -n \
   exit 1
 fi
 
-if rg -n \
+if rg_finds -n \
   'users\.watch|/watch"|/stop"|watchMailbox|stopWatch|GmailWatch|GmailPubSubTopic' \
   "$ROOT/apps" "$ROOT/packages" \
   --glob '*.swift' --glob '!**/.build/**'; then
@@ -92,7 +112,7 @@ if rg -n \
   exit 1
 fi
 
-if rg -n \
+if rg_finds -n \
   'APNSTokenStore|PushNotificationRegistering|PushRegistrationCoordinator|RemotePushCoordinator|RemotePushRegistrationCoordinator|PushNotificationRegistrationPolicy|\.pushNotifications' \
   "$ROOT/apps" "$ROOT/packages" \
   --glob '*.swift' --glob '!**/.build/**'; then
@@ -100,7 +120,7 @@ if rg -n \
   exit 1
 fi
 
-if rg -n 'BrevMacOSPush|BREV_APS_ENVIRONMENT' \
+if rg_finds -n 'BrevMacOSPush|BREV_APS_ENVIRONMENT' \
   "$ROOT/apps" "$ROOT/script" "$ROOT/scripts" \
   --glob '!test-remote-push-retired.sh'; then
   echo "test-remote-push-retired.sh: build tooling still references remote push configuration" >&2
