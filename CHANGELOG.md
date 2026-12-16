@@ -4,6 +4,8 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Auto-Reply has a subject field where the account supports it, and hides options the account can't store, such as weekday repeats on Gmail. Turning the responder off and saving now says it is disabled.
+
 - Create a top-level folder from an account's context menu in the sidebar; Gmail accounts call it New Label…, and nested ones are New Nested Label…. A message's Labels menu can create and apply a new label in one step.
 - Fixed: the sidebar did not show a new, renamed or deleted folder or label until a later refresh or relaunch, unless that folder was the one open.
 - Fixed: on Gmail accounts the message Labels menu listed internal IDs such as Label_7 instead of label names, and never showed which labels a message had.

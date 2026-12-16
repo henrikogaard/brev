@@ -1,5 +1,13 @@
 # Worklog
 
+## 2026-12-15 — Agent — feature/auto-reply-subject
+
+- Goal: Auto-Reply gets a subject, and the pane shows only the options the provider can store.
+- Changed: `AutoReplyFeatures` (`.subject`, `.schedule`, `.weekdayRecurrence`, `.excludedRecipients`) and `AutoReplyManaging.autoReplyFeatures` (default: all but subject), mirroring `ServerRuleFeatures`. `VacationResponderSettings` and `VacationResponderDraft` gain `subject: String?` (last init parameter). Gmail maps it to `responseSubject` (nil draft keeps the server subject, empty clears it) and reports `[.subject, .schedule]`; `MockBackend` reports all four. The pane shows the subject field and each row only for supported features, builds the draft through `VacationResponderDraftState.makeDraft(features:)`, and shows "Vacation responder disabled." when the saved state is off.
+- Verification: `swift test` BrevBackend (MockBackend, VacationResponder), BrevGmail (GmailSettingsTests, 33), BrevSettings (VacationResponderDraftStateTests, ServerRuleEditorDraftTests). swiftformat and swiftlint on changed files.
+- Skipped: rendered pane check and snapshots (no Auto-Reply snapshot exists; no app build on this machine), live Gmail check.
+- Next: check the pane on a test Mac with Gmail and Mock accounts.
+
 ## 2026-12-15 — Agent — feature/create-folders-and-labels
 
 - Goal: let a server account create a top-level folder (IMAP) or label (Gmail) from the sidebar, and create-and-apply a label from a message's Labels menu.

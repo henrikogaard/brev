@@ -14687,6 +14687,17 @@
         }
       }
     },
+    "Subject of the automatic reply": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Emne for det automatiske svaret"
+          }
+        }
+      }
+    },
     "Subject: %@": {
       "extractionState": "manual",
       "localizations": {
