@@ -371,6 +371,12 @@ enum ComposeHTMLBodyPolicy {
         return segments.joined()
     }
 
+    /// Plain editor text to HTML with every `>` kept as text: escapes the
+    /// text and turns line breaks into `<br>`, without quote detection.
+    static func literalHTML(fromEditorText text: String) -> String {
+        escapeHTML(normalizeLineEndings(text)).replacingOccurrences(of: "\n", with: "<br>")
+    }
+
     static func richHTML(fromEditorHTML editorHTML: String) -> String {
         let normalized = normalizeLineEndings(editorHTML)
         let withoutUnsafeBlocks = removingUnsafeHTMLBlocks(from: normalized)
@@ -531,7 +537,19 @@ enum ComposeHTMLBodyPolicy {
 
     private static func appendEscapedRichText(_ text: String, to result: inout String) {
         guard !text.isEmpty else { return }
-        result.append(html(fromEditorText: decodeHTMLEntities(text)))
+        // An escaped `&gt;` is a `>` the serializer kept as text on purpose,
+        // such as a formatted `> ` line (#278). Only a literal `>` at a line
+        // start may still become a plain-text quote here.
+        let placeholder = "\u{E000}"
+        guard text.contains("&gt;"), !text.contains(placeholder) else {
+            result.append(html(fromEditorText: decodeHTMLEntities(text)))
+            return
+        }
+        let protected = text.replacingOccurrences(of: "&gt;", with: placeholder)
+        result.append(
+            html(fromEditorText: decodeHTMLEntities(protected))
+                .replacingOccurrences(of: placeholder, with: "&gt;")
+        )
     }
 
     private static func sanitizedRichHTMLTag(_ rawTag: String) -> String? {
