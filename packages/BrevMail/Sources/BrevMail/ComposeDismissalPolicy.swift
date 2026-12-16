@@ -118,12 +118,12 @@ enum ComposeMacCloseDecision: Equatable {
 /// Receipt or Remind Me. Body text is left to `ComposeDismissalPolicy.isDirty`,
 /// which ignores the managed signature and the quoted original.
 struct ComposeCloseBaseline: Equatable {
-    private var fingerprint: ComposeAutoSaveFingerprint
+    private var opening: ComposeAutoSaveFingerprint
     private var brevRewrittenBodyText: String?
 
-    /// - Parameter fingerprint: The compose's fingerprint when it opened.
-    init(_ fingerprint: ComposeAutoSaveFingerprint) {
-        self.fingerprint = fingerprint
+    /// - Parameter opening: The compose's fingerprint when it opened.
+    init(_ opening: ComposeAutoSaveFingerprint) {
+        self.opening = opening
     }
 
     /// Feeds every fingerprint change. The rich editor publishes its own HTML
@@ -132,12 +132,12 @@ struct ComposeCloseBaseline: Equatable {
     /// Any other HTML change is the user's: a formatting edit counts even when
     /// the text around it changes too.
     mutating func observe(_ current: ComposeAutoSaveFingerprint) {
-        guard let html = current.bodyHTML, html != fingerprint.bodyHTML,
-              current.bodyFormat == fingerprint.bodyFormat else { return }
-        let isFirstEditorHTML = fingerprint.bodyHTML == nil && current.bodyText == fingerprint.bodyText
+        guard let html = current.bodyHTML, html != opening.bodyHTML,
+              current.bodyFormat == opening.bodyFormat else { return }
+        let isFirstEditorHTML = opening.bodyHTML == nil && current.bodyText == opening.bodyText
         let isBrevRewrite = brevRewrittenBodyText == current.bodyText
         guard isFirstEditorHTML || isBrevRewrite else { return }
-        fingerprint = fingerprint.replacingBody(text: current.bodyText, html: html)
+        opening = opening.replacingBody(text: current.bodyText, html: html)
         if isBrevRewrite {
             brevRewrittenBodyText = nil
         }
@@ -154,12 +154,12 @@ struct ComposeCloseBaseline: Equatable {
     /// Counts files a prefill attaches after the compose opened (`mailto:`,
     /// App Intents) as part of the opening state.
     mutating func includeOpeningAttachments(_ ids: [UUID]) {
-        fingerprint = fingerprint.replacingAttachmentIDs(with: fingerprint.attachmentIDs + ids)
+        opening = opening.replacingAttachmentIDs(with: opening.attachmentIDs + ids)
     }
 
     /// Whether `current` differs from the opening state outside the body text.
     func hasChanges(comparedWith current: ComposeAutoSaveFingerprint) -> Bool {
-        current.replacingBodyText(with: "") != fingerprint.replacingBodyText(with: "")
+        current.replacingBodyText(with: "") != opening.replacingBodyText(with: "")
     }
 }
 

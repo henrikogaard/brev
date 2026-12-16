@@ -272,7 +272,7 @@ struct ComposeDismissalPolicyTests {
 
     // MARK: Changes beyond the visible text
 
-    private func fingerprint(
+    private func autoSaveSnapshot(
         identityID: String? = nil,
         bodyText: String = "Hello",
         bodyHTML: String? = nil,
@@ -300,98 +300,98 @@ struct ComposeDismissalPolicyTests {
 
     @Test("an unchanged compose has no changes, even after the editor first publishes its HTML")
     func unchangedComposeHasNoChanges() {
-        var baseline = ComposeCloseBaseline(fingerprint())
-        #expect(!baseline.hasChanges(comparedWith: fingerprint()))
-        baseline.observe(fingerprint(bodyHTML: "<p>Hello</p>"))
-        #expect(!baseline.hasChanges(comparedWith: fingerprint(bodyHTML: "<p>Hello</p>")))
+        var baseline = ComposeCloseBaseline(autoSaveSnapshot())
+        #expect(!baseline.hasChanges(comparedWith: autoSaveSnapshot()))
+        baseline.observe(autoSaveSnapshot(bodyHTML: "<p>Hello</p>"))
+        #expect(!baseline.hasChanges(comparedWith: autoSaveSnapshot(bodyHTML: "<p>Hello</p>")))
     }
 
     @Test("changing the From alias counts as a change")
     func aliasChangeIsAChange() {
-        let baseline = ComposeCloseBaseline(fingerprint())
-        #expect(baseline.hasChanges(comparedWith: fingerprint(identityID: "alias")))
+        let baseline = ComposeCloseBaseline(autoSaveSnapshot())
+        #expect(baseline.hasChanges(comparedWith: autoSaveSnapshot(identityID: "alias")))
     }
 
     @Test("formatting a word without changing the text counts as a change")
     func formattingOnlyChangeIsAChange() {
-        var baseline = ComposeCloseBaseline(fingerprint())
-        baseline.observe(fingerprint(bodyHTML: "<p>Hello</p>"))
-        let bold = fingerprint(bodyHTML: "<p><b>Hello</b></p>")
+        var baseline = ComposeCloseBaseline(autoSaveSnapshot())
+        baseline.observe(autoSaveSnapshot(bodyHTML: "<p>Hello</p>"))
+        let bold = autoSaveSnapshot(bodyHTML: "<p><b>Hello</b></p>")
         baseline.observe(bold)
         #expect(baseline.hasChanges(comparedWith: bold))
     }
 
     @Test("swapping one attachment for another counts as a change")
     func attachmentSwapIsAChange() {
-        let baseline = ComposeCloseBaseline(fingerprint(attachmentIDs: [UUID()]))
-        #expect(baseline.hasChanges(comparedWith: fingerprint(attachmentIDs: [UUID()])))
+        let baseline = ComposeCloseBaseline(autoSaveSnapshot(attachmentIDs: [UUID()]))
+        #expect(baseline.hasChanges(comparedWith: autoSaveSnapshot(attachmentIDs: [UUID()])))
     }
 
     @Test("files a prefill attaches after opening are part of the opening state")
     func prefillAttachmentsJoinTheBaseline() {
         let file = UUID()
-        var baseline = ComposeCloseBaseline(fingerprint())
+        var baseline = ComposeCloseBaseline(autoSaveSnapshot())
         baseline.includeOpeningAttachments([file])
-        #expect(!baseline.hasChanges(comparedWith: fingerprint(attachmentIDs: [file])))
-        #expect(baseline.hasChanges(comparedWith: fingerprint()))
+        #expect(!baseline.hasChanges(comparedWith: autoSaveSnapshot(attachmentIDs: [file])))
+        #expect(baseline.hasChanges(comparedWith: autoSaveSnapshot()))
     }
 
     @Test("toggling Read Receipt counts as a change")
     func readReceiptToggleIsAChange() {
-        let baseline = ComposeCloseBaseline(fingerprint())
-        #expect(baseline.hasChanges(comparedWith: fingerprint(requestReadReceipt: true)))
+        let baseline = ComposeCloseBaseline(autoSaveSnapshot())
+        #expect(baseline.hasChanges(comparedWith: autoSaveSnapshot(requestReadReceipt: true)))
     }
 
     @Test("toggling Remind Me counts as a change")
     func remindMeToggleIsAChange() {
-        let baseline = ComposeCloseBaseline(fingerprint())
-        #expect(baseline.hasChanges(comparedWith: fingerprint(remindIfNoReply: true)))
+        let baseline = ComposeCloseBaseline(autoSaveSnapshot())
+        #expect(baseline.hasChanges(comparedWith: autoSaveSnapshot(remindIfNoReply: true)))
     }
 
     @Test("adding an inline image counts as a change")
     func inlineImageIsAChange() {
-        let baseline = ComposeCloseBaseline(fingerprint())
-        #expect(baseline.hasChanges(comparedWith: fingerprint(inlineImageCIDs: ["image1@brev"])))
+        let baseline = ComposeCloseBaseline(autoSaveSnapshot())
+        #expect(baseline.hasChanges(comparedWith: autoSaveSnapshot(inlineImageCIDs: ["image1@brev"])))
     }
 
     @Test("the editor's HTML for a body Brev rewrote itself, such as a quote arriving, is not a change")
     func bodyRewriteByBrevIsAdopted() {
-        var baseline = ComposeCloseBaseline(fingerprint(bodyText: "\n\n> provisional"))
-        baseline.observe(fingerprint(bodyText: "\n\n> provisional", bodyHTML: "<p>provisional</p>"))
+        var baseline = ComposeCloseBaseline(autoSaveSnapshot(bodyText: "\n\n> provisional"))
+        baseline.observe(autoSaveSnapshot(bodyText: "\n\n> provisional", bodyHTML: "<p>provisional</p>"))
         baseline.expectBodyRewrite(to: "\n\n> full quote")
         // The text changes first; the editor's HTML for it follows.
-        baseline.observe(fingerprint(bodyText: "\n\n> full quote", bodyHTML: "<p>provisional</p>"))
-        let upgraded = fingerprint(bodyText: "\n\n> full quote", bodyHTML: "<p>full quote</p>")
+        baseline.observe(autoSaveSnapshot(bodyText: "\n\n> full quote", bodyHTML: "<p>provisional</p>"))
+        let upgraded = autoSaveSnapshot(bodyText: "\n\n> full quote", bodyHTML: "<p>full quote</p>")
         baseline.observe(upgraded)
         #expect(!baseline.hasChanges(comparedWith: upgraded))
         // Only that one rewrite is adopted: formatting it afterwards is a change.
-        let bold = fingerprint(bodyText: "\n\n> full quote", bodyHTML: "<p><b>full quote</b></p>")
+        let bold = autoSaveSnapshot(bodyText: "\n\n> full quote", bodyHTML: "<p><b>full quote</b></p>")
         baseline.observe(bold)
         #expect(baseline.hasChanges(comparedWith: bold))
     }
 
     @Test("a formatting edit followed by a whitespace-only text change still counts")
     func formattingThenWhitespaceIsAChange() {
-        var baseline = ComposeCloseBaseline(fingerprint(bodyHTML: "<p>Hello</p>"))
-        baseline.observe(fingerprint(bodyHTML: "<p><b>Hello</b></p>"))
-        let withNewline = fingerprint(bodyText: "Hello\n", bodyHTML: "<p><b>Hello</b></p><p></p>")
+        var baseline = ComposeCloseBaseline(autoSaveSnapshot(bodyHTML: "<p>Hello</p>"))
+        baseline.observe(autoSaveSnapshot(bodyHTML: "<p><b>Hello</b></p>"))
+        let withNewline = autoSaveSnapshot(bodyText: "Hello\n", bodyHTML: "<p><b>Hello</b></p><p></p>")
         baseline.observe(withNewline)
         #expect(baseline.hasChanges(comparedWith: withNewline))
     }
 
     @Test("HTML for edited text is not adopted, and a later formatting change still counts")
     func editedTextHTMLIsNotAdopted() {
-        var baseline = ComposeCloseBaseline(fingerprint())
-        baseline.observe(fingerprint(bodyHTML: "<p>Hello</p>"))
-        let typed = fingerprint(bodyText: "Hello there", bodyHTML: "<p>Hello there</p>")
+        var baseline = ComposeCloseBaseline(autoSaveSnapshot())
+        baseline.observe(autoSaveSnapshot(bodyHTML: "<p>Hello</p>"))
+        let typed = autoSaveSnapshot(bodyText: "Hello there", bodyHTML: "<p>Hello there</p>")
         baseline.observe(typed)
         #expect(baseline.hasChanges(comparedWith: typed))
     }
 
     @Test("body text is left to the signature- and quote-aware content check")
     func bodyTextAloneIsNotCompared() {
-        let baseline = ComposeCloseBaseline(fingerprint())
-        #expect(!baseline.hasChanges(comparedWith: fingerprint(bodyText: "Hello\n\n-- \nSignature")))
+        let baseline = ComposeCloseBaseline(autoSaveSnapshot())
+        #expect(!baseline.hasChanges(comparedWith: autoSaveSnapshot(bodyText: "Hello\n\n-- \nSignature")))
     }
 
     // MARK: User-authored body
