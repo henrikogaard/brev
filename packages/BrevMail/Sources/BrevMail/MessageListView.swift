@@ -4796,17 +4796,29 @@ public struct MessageListView: View {
               let catalog = backend.extensionService(ProviderLabelCatalogManaging.self),
               let service = backend.extensionService(MessageLabelManaging.self)
         else { return }
+        // One request covers creating and applying, so no other mutation can
+        // start while the label is created and make the apply step bail out.
+        let request = startMutationRequest()
         mutationErrorStatus = nil
+        let name: String?
         do {
-            guard let name = try await MessageLabelCreation.createTopLevelLabel(
+            name = try await MessageLabelCreation.createTopLevelLabel(
                 named: rawName,
                 sourceID: workflowSourceID,
                 catalog: catalog
-            ) else { return }
-            await setLabel(name, isEnabled: true, for: header, service: service)
+            )
         } catch {
             mutationErrorStatus = MessageListPresentation.mutationErrorStatus(for: error)
+            finishMutation(request)
+            return
         }
+        guard let name else {
+            finishMutation(request)
+            return
+        }
+        // The label exists now, so apply it even if the list reloaded meanwhile;
+        // `applyLabel` ignores the response if the request went stale.
+        await applyLabel(name, isEnabled: true, for: header, service: service, request: request)
     }
 
     /// Adds or removes one provider label on a message, optimistically
@@ -4818,7 +4830,17 @@ public struct MessageListView: View {
         service: any MessageLabelManaging
     ) async {
         guard canStartMutation() else { return }
-        let request = startMutationRequest()
+        await applyLabel(label, isEnabled: isEnabled, for: header, service: service, request: startMutationRequest())
+    }
+
+    /// Applies a label change under a mutation request the caller already started.
+    private func applyLabel(
+        _ label: String,
+        isEnabled: Bool,
+        for header: MessageHeader,
+        service: any MessageLabelManaging,
+        request: MessageListMutationRequest
+    ) async {
         let undoLease = undoQueue?.beginMutation(navigation: navigation)
         defer { if let undoLease { undoQueue?.endMutation(undoLease) } }
         let rollback = makeMutationRollback()
