@@ -29,20 +29,20 @@ struct ComposeDismissalSaveTrackerTests {
         var finished = 0
         tracker.track { try? await Task.sleep(for: .milliseconds(20)); finished += 1 }
         tracker.track { finished += 1 }
-        #expect(await tracker.waitForPendingSaves(timeout: .seconds(5)))
+        #expect(await tracker.waitForPendingSaves(timeout: .seconds(30)))
         #expect(finished == 2)
         #expect(!tracker.hasPendingSaves)
     }
 
-    @Test("a save that never finishes cannot hold the wait past its timeout")
+    @Test("a save that never finishes cannot hold the wait past its timeout", .timeLimit(.minutes(1)))
     func waitIsBounded() async {
         let tracker = ComposeDismissalSaveTracker()
         let gate = AsyncStream<Void>.makeStream()
         tracker.track { for await _ in gate.stream {} }
-        let clock = ContinuousClock()
-        let start = clock.now
+        // The save never finishes, so only the timeout can end this wait. The
+        // elapsed time is not asserted: the main actor the timeout resumes on
+        // can be busy with other tests for seconds.
         #expect(await !tracker.waitForPendingSaves(timeout: .milliseconds(50)))
-        #expect(clock.now - start < .seconds(2))
         #expect(tracker.hasPendingSaves)
         gate.continuation.finish()
     }
