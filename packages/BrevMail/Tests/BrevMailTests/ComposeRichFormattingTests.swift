@@ -392,6 +392,23 @@ struct ComposeRichFormattingTests {
         #expect(editor.string == "One\nTwo")
     }
 
+    @Test("a line break (Ctrl+Return) in a numbered item gets its own number, as the HTML saves it")
+    func lineBreakInNumberedItem() throws {
+        let harness = Harness(text: "A")
+        let editor = try harness.mount()
+        editor.setSelectedRange(NSRange(location: 0, length: 1))
+        try harness.perform(.numberedList, in: editor)
+        editor.setSelectedRange(NSRange(location: 1, length: 0))
+        editor.insertLineBreak(nil)
+        editor.insertText("B", replacementRange: editor.selectedRange())
+        editor.insertNewline(nil)
+        editor.insertText("C", replacementRange: editor.selectedRange())
+        harness.flush.performFlush()
+        #expect(editor.string.unicodeScalars.map(\.value).starts(with: [0x41, 0x2028, 0x42, 0x0A, 0x43]))
+        #expect(harness.html == "<ol><li>A\u{2028}</li><li>B</li><li>C</li></ol>")
+        #expect(editor.listMarkerPlacements(in: editor.bounds).map(\.marker.string) == ["1.", "2.", "3."])
+    }
+
     @Test("a reopened Draft shows its list markers", arguments: ["ul", "ol"])
     func listMarkersAfterReopening(tag: String) async throws {
         let html = "Intro<\(tag)><li>One</li><li>Two</li></\(tag)>"

@@ -50,6 +50,44 @@ struct ComposeListMarkersTests {
         #expect(ComposeListMarkers.items(in: numbered).map(\.marker) == ["1.", "2."])
     }
 
+    @Test("a line break (U+2028, Ctrl+Return) starts a new item, as the HTML saves it")
+    func lineBreakStartsAnItem() {
+        // "A<line break>B" is one paragraph, but the serializer splits list
+        // items with lineRange, so A and B are two list items in the HTML.
+        let text = Self.body([("A\u{2028}B", .decimal), ("C", .decimal)])
+        #expect(ComposeRichTextHTMLSerializer.html(from: text) == "<ol><li>A\u{2028}</li><li>B</li><li>C</li></ol>")
+        #expect(ComposeListMarkers.items(in: text) == [
+            .init(characterIndex: 0, marker: "1."),
+            .init(characterIndex: 2, marker: "2."),
+            .init(characterIndex: 4, marker: "3.")
+        ])
+        #expect(ComposeListMarkers.items(in: text, intersecting: NSRange(location: 4, length: 1)) == [
+            .init(characterIndex: 4, marker: "3.")
+        ])
+        // An edit on the line after the break touches the list.
+        let mixed = NSMutableAttributedString(string: "Plain\u{2028}A")
+        mixed.addAttribute(.paragraphStyle, value: Self.style(.decimal), range: NSRange(location: 6, length: 1))
+        #expect(ComposeRichTextHTMLSerializer.html(from: mixed) == "Plain\u{2028}<ol><li>A</li></ol>")
+        #expect(ComposeListMarkers.editTouchesList(in: mixed, editedRange: NSRange(location: 0, length: 1)))
+        #expect(ComposeListMarkers.trailingMarker(
+            in: Self.body([("A\u{2028}B", .decimal), ("", nil)]),
+            list: NSTextList(markerFormat: .decimal, options: 0)
+        ) == "3.")
+    }
+
+    @Test("numbers start at 1 whatever the list's starting number, as the saved <ol> has no start")
+    func numbersStartAtOne() {
+        let text = NSMutableAttributedString(attributedString: Self.body([("A", .decimal), ("B", .decimal)]))
+        let list = NSTextList(markerFormat: .decimal, options: 0)
+        list.startingItemNumber = 5
+        let style = NSMutableParagraphStyle()
+        style.textLists = [list]
+        text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
+        #expect(ComposeRichTextHTMLSerializer.html(from: text) == "<ol><li>A</li><li>B</li></ol>")
+        #expect(ComposeListMarkers.items(in: text).map(\.marker) == ["1.", "2."])
+        #expect(ComposeListMarkers.trailingMarker(in: NSAttributedString(), list: list) == "1.")
+    }
+
     @Test("an edit in or right above a list can renumber the markers below it")
     func editTouchesList() {
         // "Plain\nA\nB\nEnd\nTail": A and B are numbered.

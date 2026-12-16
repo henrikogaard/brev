@@ -65,23 +65,25 @@ enum ComposeListMarkers {
         )
     }
 
-    /// One marker to draw: the first character of a list paragraph and its marker text.
+    /// One marker to draw: the first character of a list item (a line) and its marker text.
     struct Item: Equatable {
-        /// Index of the paragraph's first character in the text storage.
+        /// Index of the item's first character in the text storage.
         let characterIndex: Int
         /// Marker text, such as "•" or "2.".
         let marker: String
     }
 
-    /// Returns a marker for every list paragraph in `text`, numbering ordered
-    /// items the way the HTML serializer groups them into one list: a run of
-    /// adjacent paragraphs with the same marker format.
+    /// Returns a marker for every list item in `text`, numbering ordered items
+    /// the way the HTML serializer saves them: every line is an item, so a
+    /// line break (U+2028) inside a paragraph starts a new one, a run of
+    /// adjacent items with the same marker format is one list, and numbering
+    /// starts at 1 because the saved `<ol>` has no `start`.
     static func items(in text: NSAttributedString) -> [Item] {
         items(in: text, intersecting: NSRange(location: 0, length: text.length))
     }
 
     /// Returns the markers of the list paragraphs that intersect `range`.
-    /// Numbering walks back to the start of the first paragraph's list, so the
+    /// Numbering walks back to the start of the first line's list, so the
     /// cost is bounded by the lists in `range`, not by the message: text
     /// outside those lists is never walked, but a draw near the end of a list
     /// thousands of items long walks that whole list.
@@ -105,7 +107,7 @@ enum ComposeListMarkers {
            last.format == list.markerFormat {
             return marker(for: list, itemNumber: last.number + 1)
         }
-        return marker(for: list, itemNumber: list.startingItemNumber)
+        return marker(for: list, itemNumber: 1)
     }
 
     /// The marker text for item `itemNumber`, drawn the way the HTML
@@ -116,23 +118,23 @@ enum ComposeListMarkers {
     }
 
     /// Whether the edit at `editedRange` can change the markers of later
-    /// paragraphs: a list paragraph is among the edited ones or right after them.
+    /// lines: a list item is among the edited lines or right after them.
     ///
     /// - Parameter editedRange: The edited characters, after the edit.
     static func editTouchesList(in text: NSAttributedString, editedRange: NSRange) -> Bool {
         let string = text.string as NSString
         guard string.length > 0 else { return false }
         let start = min(editedRange.location, string.length - 1)
-        var location = string.paragraphRange(for: NSRange(location: start, length: 0)).location
+        var location = string.lineRange(for: NSRange(location: start, length: 0)).location
         let end = NSMaxRange(editedRange)
-        // The edited paragraphs, then the one after them, which renumbers when
-        // the edit joins or splits its list.
+        // The edited lines, then the one after them, which renumbers when the
+        // edit joins or splits its list.
         var isFollowing = false
         while location < string.length, !isFollowing {
             isFollowing = location >= end && location > start
-            let paragraph = string.paragraphRange(for: NSRange(location: location, length: 0))
-            if list(at: paragraph.location, in: text) != nil { return true }
-            location = NSMaxRange(paragraph)
+            let line = string.lineRange(for: NSRange(location: location, length: 0))
+            if list(at: line.location, in: text) != nil { return true }
+            location = NSMaxRange(line)
         }
         return false
     }
@@ -143,12 +145,13 @@ enum ComposeListMarkers {
     ) -> [(item: Item, format: NSTextList.MarkerFormat, number: Int)] {
         let string = text.string as NSString
         guard string.length > 0 else { return [] }
-        let first = string.paragraphRange(for: NSRange(location: min(range.location, string.length - 1), length: 0))
-        // Start numbering where the first paragraph's run of list items starts.
+        // Items are lines, as in the serializer's `lineRange(for:)` split.
+        let first = string.lineRange(for: NSRange(location: min(range.location, string.length - 1), length: 0))
+        // Start numbering where the first line's run of list items starts.
         var location = first.location
         if let format = list(at: location, in: text)?.markerFormat {
             while location > 0 {
-                let previous = string.paragraphRange(for: NSRange(location: location - 1, length: 0))
+                let previous = string.lineRange(for: NSRange(location: location - 1, length: 0))
                 guard list(at: previous.location, in: text)?.markerFormat == format else { break }
                 location = previous.location
             }
@@ -157,25 +160,24 @@ enum ComposeListMarkers {
         var result: [(item: Item, format: NSTextList.MarkerFormat, number: Int)] = []
         var previous: (format: NSTextList.MarkerFormat, number: Int)?
         while location < end {
-            let paragraph = string.paragraphRange(for: NSRange(location: location, length: 0))
-            if let list = list(at: paragraph.location, in: text) {
-                let number = previous.flatMap { $0.format == list.markerFormat ? $0.number + 1 : nil }
-                    ?? list.startingItemNumber
-                if paragraph.location >= first.location {
-                    let item = Item(characterIndex: paragraph.location, marker: marker(for: list, itemNumber: number))
+            let line = string.lineRange(for: NSRange(location: location, length: 0))
+            if let list = list(at: line.location, in: text) {
+                let number = previous.flatMap { $0.format == list.markerFormat ? $0.number + 1 : nil } ?? 1
+                if line.location >= first.location {
+                    let item = Item(characterIndex: line.location, marker: marker(for: list, itemNumber: number))
                     result.append((item, list.markerFormat, number))
                 }
                 previous = (list.markerFormat, number)
             } else {
                 previous = nil
             }
-            location = NSMaxRange(paragraph)
+            location = NSMaxRange(line)
         }
         return result
     }
 
-    /// The list of the paragraph starting at `location`, or `nil` when the
-    /// HTML serializer writes that paragraph as something other than a list item.
+    /// The list of the line starting at `location`, or `nil` when the HTML
+    /// serializer writes that line as something other than a list item.
     private static func list(at location: Int, in text: NSAttributedString) -> NSTextList? {
         guard location < text.length else { return nil }
         let attributes = text.attributes(at: location, effectiveRange: nil)
@@ -247,7 +249,7 @@ struct ComposePendingList: Equatable {
 #if os(macOS)
 /// A list marker placed in the editor: the text to draw and where.
 struct ComposeListMarkerPlacement {
-    /// The list paragraph's first character, or `nil` for the empty last line.
+    /// The list item's first character, or `nil` for the empty last line.
     let characterIndex: Int?
     /// The marker with its font and color.
     let marker: NSAttributedString
