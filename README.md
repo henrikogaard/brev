@@ -295,8 +295,7 @@ using the same shortcut model as iPhone with compact, keyboard-navigable rows.
   servers, with HTTPS session discovery (`/.well-known/jmap` or explicit
   session URL), Keychain-backed Bearer/API token or OAuth 2.0 auth, batched
   queries and server search, delta sync (`Mailbox/changes` + `Email/changes`),
-  `EventSource` SSE updates, drafts/attachments/sending, and opt-in WebPush
-  delivery bridge support.
+  `EventSource` SSE updates, and drafts/attachments/sending.
 - `MockBackend`: two preview mailboxes with distinct folder/message
   stores, mailbox-change events, draft persistence with attachment
   bytes, demo calendar invite, useful Trash/Sent semantics. App demo and
