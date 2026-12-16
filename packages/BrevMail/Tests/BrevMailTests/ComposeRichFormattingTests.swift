@@ -194,7 +194,103 @@ struct ComposeRichFormattingTests {
         #expect(fixture.0.paintsOwnBackground(themeMode: fixture.1) == fixture.2)
     }
 
+    @Test(
+        "Bulleted and Numbered List on an empty line make the next typed text a list item",
+        arguments: [ComposeRichTextCommand.bulletedList, .numberedList]
+    )
+    func listOnEmptyLine(command: ComposeRichTextCommand) throws {
+        let tag = command == .bulletedList ? "ul" : "ol"
+        for (start, prefix) in [("", ""), ("Intro\n", "Intro")] {
+            let harness = Harness(text: start)
+            let editor = try harness.mount()
+            editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+            try harness.perform(command, in: editor)
+            #expect(try Self.hasMarkerInk(in: editor, paragraphAt: editor.string.utf16.count))
+            editor.insertText("Item", replacementRange: editor.selectedRange())
+            harness.flush.performFlush()
+            #expect(harness.html == "\(prefix)<\(tag)><li>Item</li></\(tag)>", "start: \(start.debugDescription)")
+            #expect(harness.text == start + "Item")
+        }
+    }
+
+    @Test("a list shows its markers while writing without putting them in the text or HTML")
+    func listMarkersWhileWriting() throws {
+        let harness = Harness(text: "One\nTwo")
+        let editor = try harness.mount()
+        editor.setSelectedRange(NSRange(location: 0, length: editor.string.utf16.count))
+        try harness.perform(.numberedList, in: editor)
+        // A selection highlight would paint the indent too.
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        #expect(try Self.hasMarkerInk(in: editor, paragraphAt: 0))
+        #expect(try Self.hasMarkerInk(in: editor, paragraphAt: 4))
+        #expect(harness.html == "<ol><li>One</li><li>Two</li></ol>")
+        #expect(harness.text == "One\nTwo")
+        #expect(editor.string == "One\nTwo")
+    }
+
+    @Test("a reopened Draft shows its list markers", arguments: ["ul", "ol"])
+    func listMarkersAfterReopening(tag: String) async throws {
+        let html = "Intro<\(tag)><li>One</li><li>Two</li></\(tag)>"
+        let draft = Draft(id: UUID().uuidString, subject: "Restored", htmlBody: html)
+        let restored = try await ComposeDraftBodyRestoration.prepare(draft: draft, format: .richTextHTML)
+        let harness = Harness(text: restored.attributedText.string)
+        harness.restored = restored.attributedText
+        let editor = try harness.mount()
+        let text = editor.string as NSString
+        #expect(try !Self.hasMarkerInk(in: editor, paragraphAt: 0))
+        #expect(try Self.hasMarkerInk(in: editor, paragraphAt: text.range(of: "One").location))
+        #expect(try Self.hasMarkerInk(in: editor, paragraphAt: text.range(of: "Two").location))
+        #expect(harness.html == restored.initialEditorHTML)
+        #expect(!editor.string.contains("•"))
+    }
+
     // MARK: - Helpers
+
+    /// Renders the editor and reports whether anything is painted in the
+    /// leading indent of the paragraph's first line (or of the empty last line
+    /// when `index` is the text length), left of its first glyph,
+    /// where a list marker belongs.
+    private static func hasMarkerInk(in editor: NSTextView, paragraphAt index: Int) throws -> Bool {
+        let layoutManager = try #require(editor.layoutManager)
+        let container = try #require(editor.textContainer)
+        layoutManager.ensureLayout(for: container)
+        let fragment: NSRect
+        let textStart: CGFloat
+        if index < editor.string.utf16.count {
+            let glyph = layoutManager.glyphIndexForCharacter(at: index)
+            fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            textStart = editor.textContainerOrigin.x + fragment.minX + layoutManager.location(forGlyphAt: glyph).x
+        } else {
+            // The empty last line, where the caret sits before anything is typed.
+            fragment = layoutManager.extraLineFragmentRect
+            textStart = editor.textContainerOrigin.x + layoutManager.extraLineFragmentUsedRect.minX
+        }
+        let gutter = NSRect(
+            x: editor.textContainerOrigin.x,
+            y: editor.textContainerOrigin.y + fragment.minY,
+            width: textStart - editor.textContainerOrigin.x - 1,
+            height: fragment.height
+        )
+        guard gutter.width > 0 else { return false }
+        let rep = try #require(editor.bitmapImageRepForCachingDisplay(in: editor.bounds))
+        editor.cacheDisplay(in: editor.bounds, to: rep)
+        let scale = CGFloat(rep.pixelsWide) / editor.bounds.width
+        let rows = Int(gutter.minY * scale) ..< Int(gutter.maxY * scale)
+        let columns = Int(gutter.minX * scale) ..< Int(gutter.maxX * scale)
+        for row in rows {
+            // The far right of the same row is background in these short lines.
+            guard let background = rep.colorAt(x: rep.pixelsWide - 1, y: row) else { continue }
+            for column in columns {
+                guard let pixel = rep.colorAt(x: column, y: row) else { continue }
+                // The editor may not paint its background, so compare coverage too.
+                if abs(pixel.alphaComponent - background.alphaComponent) > 0.3
+                    || abs(pixel.brightnessComponent - background.brightnessComponent) > 0.3 {
+                    return true
+                }
+            }
+        }
+        return false
+    }
 
     private static func traits(in editor: NSTextView, at location: Int) -> NSFontDescriptor.SymbolicTraits {
         let font = editor.textStorage?.attribute(.font, at: location, effectiveRange: nil) as? NSFont
