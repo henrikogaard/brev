@@ -4,6 +4,10 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- New Calendar, Contacts and Tasks connections offer editing by default. You can opt for read-only access or enable editing later from an item’s Edit button. Existing choices and server restrictions are preserved.
+- Google contact filters now distinguish groups across accounts. Disconnecting a service also disables edits to its cached items.
+- On an unfolded iPhone Duo, portrait mode opens lists over a full-height reader. Landscape gives the mode switcher more space below message actions.
+
 - Fixed: on Mac, with the reading pane at the bottom and the AI Sidebar on, Brev could crash when you chose another folder while a message was selected. The AI Sidebar now opens and closes without sliding.
 
 - The security documentation now says plainly that Brev detects incoming S/MIME encrypted and signed mail but does not yet decrypt it or verify signatures.

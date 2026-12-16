@@ -98,6 +98,51 @@ final class BrevMailRootLaunchTests: XCTestCase {
     }
 
     @MainActor
+    func testFoldingWithAReplyDoesNotReopenSearchFromThePortraitDrawer() {
+        let navigation = MailNavigationState()
+        let config = MailListSearchConfiguration(showsMailboxScope: true, offersFieldTokens: true,
+                                                 offersSuggestions: true, availableExecutions: [])
+        let portrait = MailPaneDivisionGeometry(
+            frame: CGRect(x: 0, y: 450, width: 669, height: 40), orientation: .horizontal, drawerWidth: 401
+        )
+        var editor: MailPaneEditor?
+        func panes(_ division: MailPaneDivisionGeometry?, drawer: Bool) -> some View {
+            MailHingePanes(division: division, editor: Binding(get: { editor }, set: { editor = $0 }),
+                           showsDrawer: .constant(drawer)) {
+                NavigationStack {
+                    Color.clear.mailListSearch(navigation: navigation, configuration: config)
+                }
+            } reader: {
+                Color.clear
+            }
+            .brevTheme(.graphite)
+        }
+        let host = UIHostingController(rootView: panes(portrait, drawer: true))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 669, height: 951))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        func settle() {
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        }
+        settle()
+        navigation.requestSearchFocus()
+        settle()
+        navigation.searchFreeText = "Power"
+        settle()
+        XCTAssertEqual(editor, .search)
+        host.rootView = panes(portrait, drawer: false)
+        settle()
+        XCTAssertNil(editor)
+        editor = .reply
+        host.rootView = panes(nil, drawer: false)
+        settle()
+        XCTAssertEqual(editor, .reply)
+        XCTAssertEqual(navigation.searchFreeText, "Power")
+    }
+
+    @MainActor
     func testSwitcherReplacesTheVisiblePaneAndReturnsToMail() {
         let route = BrevWorkspaceRoute()
         var visible: BrevSection?
@@ -175,7 +220,11 @@ final class BrevMailRootLaunchTests: XCTestCase {
         // Supply the fold at the window lookup so every layout pass publishes
         // the same geometry, even when the simulator has no physical hinge.
         let observer = try XCTUnwrap(hingeObserver(in: host.view, reader: false))
-        for (width, height, active) in [(951.0, 669.0, true), (951.0, 669.0, false), (669.0, 951.0, true)] {
+        let transitions = [
+            (951.0, 669.0, true), (951.0, 669.0, false),
+            (669.0, 951.0, true), (669.0, 951.0, false)
+        ]
+        for (width, height, active) in transitions {
             let size = CGSize(width: width, height: height)
             let hinge = width > height
                 ? CGRect(x: 455.5, y: 0, width: 40, height: height)
@@ -198,7 +247,9 @@ final class BrevMailRootLaunchTests: XCTestCase {
                 if let reader = hingeObserver(in: host.view, reader: true) {
                     frame = reader.convert(reader.bounds, to: window)
                     let aligned = width > height ? frame.minX >= hinge.midX - 1 : frame.minY >= hinge.midY - 1
-                    let crossesCrease = frame.minX < hinge.minX && frame.maxX > hinge.maxX
+                    let crossesCrease = width > height
+                        ? frame.minX < hinge.minX && frame.maxX > hinge.maxX
+                        : frame.minY < hinge.minY && frame.maxY > hinge.maxY
                     readerIsAcrossHinge = window.bounds.intersects(frame) && !frame.isEmpty
                         && (active ? aligned : crossesCrease)
                 }

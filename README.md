@@ -149,31 +149,34 @@ Anything not listed is roadmap, not release-blocker.
 - On Mac, switch between Mail, Calendar, Contacts and Tasks at the
   bottom left of the window, even with the sidebar hidden. Hover over
   an icon to see its name. The Window menu also opens each service in a
-  separate window. On iPhone and iPad, the same four buttons appear below
-  Mailboxes, the inbox and each of the three services. Find Search and
-  Compose at the top of the inbox.
+  separate window. On iPhone and iPad, the same four buttons sit below the
+  current view or along the side in wide landscape layouts. On a flat
+  iPhone Duo in portrait, tap the sidebar button to reveal the list over
+  the reader. Choose a row or tap outside the list to return to the reader.
+  A bent Duo keeps each pane on its own side of the hinge.
 - After adding a mail account, choose Mail only or connect individual
   services with Google or a compatible DAV server. Each new connection
   syncs immediately and follows the mail fetch schedule. Existing choices
   stay in place. Open Calendar, Contacts & Tasks in Settings (under Accounts on Mac) and turn on
-  Background sync for an older paused source. Editing is a separate choice
-  and requires a writable source.
+  Background sync for an older paused source. New connections offer editing
+  by default. You can choose read-only access instead. To enable editing
+  later, choose **Edit** on an event, contact or task and confirm access
+  for that service. Google may ask you to authorize the change. Server
+  restrictions still apply.
 - Search Settings for **24h** and open **Time format** to choose a
   24-hour or 12-hour calendar clock. **System** follows your device.
   This changes how Brev displays times on this device. Event times and
   time zones stay the same.
 - Events: agenda/day/week/month browsing, event detail with attendee state,
-  and create/edit/delete including recurring-edit scopes for the whole
-  series or this-and-future occurrences. Single-occurrence edits are
-  not supported yet.
+  and create/edit/delete for a single occurrence, this and future
+  occurrences, or the whole series.
 - Contacts: people browsing with names, addresses, organizations, and
   groups; create/edit/delete with group memberships on CardDAV books
   and Google groups. New contact groups cannot be created from Brev,
   and duplicate contacts are not merged.
 - Tasks: task lists grouped by collection with completion state, plus
-  create, complete, edit, and delete. Writes go straight to the
-  provider with no offline queue, so a failed write surfaces as an
-  error instead of being retried later.
+  create, complete, edit, and delete. Brev queues offline changes to
+  events, contacts and tasks and retries when the connection returns.
 
 ### Avatars
 
@@ -378,10 +381,7 @@ Future/deferred:
 - On-premises Exchange via EWS and enterprise/admin policy controls.
 - Calendar/contact result groups inside mail search, Meet creation,
   Drive picking, and Notes.
-- Single-occurrence edits of recurring events. The editor currently
-  scopes changes to the whole series or this-and-future occurrences.
 - Contact-group creation and duplicate merging across sources.
-- Offline queues for calendar, contact, and task writes.
 
 ### v3+ — recorded, not architected
 

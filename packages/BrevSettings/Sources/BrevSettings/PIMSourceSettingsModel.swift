@@ -64,7 +64,7 @@ public final class PIMSourceSettingsModel {
     /// swap + source registration). Nil in sessions without Google wiring —
     /// the section then shows the feature as not available yet.
     private let googleFeatureHandler:
-        ((BrevAccount.ID, PIMSourceKind) async throws -> Void)?
+        ((BrevAccount.ID, PIMSourceKind, Bool) async throws -> Void)?
     /// Session-provided Google write enablement: re-authorizes the
     /// account with the write scope added, then flips the source
     /// capability. Nil in sessions without Google wiring.
@@ -95,7 +95,7 @@ public final class PIMSourceSettingsModel {
         eventSyncService: PIMEventSyncService? = nil,
         contactSyncService: PIMContactSyncService? = nil,
         taskSyncService: PIMTaskSyncService? = nil,
-        googleFeatureHandler: ((BrevAccount.ID, PIMSourceKind) async throws -> Void)? = nil,
+        googleFeatureHandler: ((BrevAccount.ID, PIMSourceKind, Bool) async throws -> Void)? = nil,
         googleWriteFeatureHandler: ((BrevAccount.ID, PIMSourceKind) async throws -> Void)? = nil,
         googleReauthorizeHandler: ((BrevAccount.ID, PIMSourceKind) async throws -> Void)? = nil
     ) {
@@ -362,7 +362,8 @@ public final class PIMSourceSettingsModel {
                 displayName: request.displayName,
                 credential: request.credential,
                 linkedAccountID: linkedAccountID,
-                syncEnabled: true
+                syncEnabled: true,
+                writeEnabled: form.allowEditing
             )
             await initialSync(sourceID: source.id)
             return true
@@ -444,7 +445,8 @@ public final class PIMSourceSettingsModel {
     @discardableResult
     public func enableGoogleFeature(
         accountID: BrevAccount.ID,
-        kind: PIMSourceKind
+        kind: PIMSourceKind,
+        allowEditing: Bool = true
     ) async -> Bool {
         guard pendingGoogleAccountID == nil, let googleFeatureHandler else { return false }
         pendingGoogleAccountID = accountID
@@ -456,7 +458,7 @@ public final class PIMSourceSettingsModel {
                 return true
             }
             try Task.checkCancellation()
-            try await googleFeatureHandler(accountID, kind)
+            try await googleFeatureHandler(accountID, kind, allowEditing)
             guard let source = try await coordinator.googleSource(accountID: accountID, kind: kind) else {
                 return false
             }
@@ -529,24 +531,7 @@ public final class PIMSourceSettingsModel {
     /// or DAV sources only (CalDAV calendars, CardDAV address books);
     /// disconnected or auth-failed rows stay inert.
     public func canToggleWrite(sourceID: PIMSource.ID) -> Bool {
-        guard let source = sources.first(where: { $0.id == sourceID })
-        else { return false }
-        let connected: Set<PIMSourceStatus> = [
-            .ready, .syncing, .permissionLimited,
-        ]
-        guard connected.contains(source.status)
-        else { return false }
-        switch source.kind {
-        case .calendar:
-            return source.provider == .google
-                || source.provider == .calDAV
-        case .contacts:
-            return source.provider == .google
-                || source.provider == .cardDAV
-        case .tasks:
-            return source.provider == .google
-                || source.provider == .calDAV
-        }
+        sources.first { $0.id == sourceID }?.canToggleEditing == true
     }
 
     /// Whether editing is currently enabled on a source.

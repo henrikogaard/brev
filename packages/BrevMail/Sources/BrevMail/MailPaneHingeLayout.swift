@@ -11,6 +11,7 @@
  */
 
 import BrevDesign
+import BrevThemes
 import CoreGraphics
 import SwiftUI
 #if os(iOS)
@@ -27,26 +28,33 @@ enum MailPaneDivisionOrientation: Equatable, Sendable {
 struct MailPaneDivisionGeometry: Equatable, Sendable {
     let frame: CGRect
     let orientation: MailPaneDivisionOrientation
+    /// Only an inactive horizontal division can show a continuous portrait canvas.
+    var drawerWidth: CGFloat?
 }
 
 /// Rounded geometry snapshot published by `HingeDivisionRegionObserver`.
 struct HingeDivisionObservation: Equatable, Sendable {
     let containerSize: CGSize
     let divisionRect: CGRect?
+    var isFlatPortrait = false
 
     static let empty = HingeDivisionObservation(containerSize: .zero, divisionRect: nil)
 
     /// Connected organizers and setup must use the same window coordinates.
     var organizerDivision: MailPaneDivisionGeometry? {
-        MailPaneHingeLayoutPolicy.normalizedContainerDivision(
+        var division = MailPaneHingeLayoutPolicy.normalizedContainerDivision(
             in: containerSize, divisionRect: divisionRect
         )
+        if isFlatPortrait {
+            division?.drawerWidth = min(420, max(320, (containerSize.width * 0.6).rounded()))
+        }
+        return division
     }
 
     /// Keep setup copy and its button in the first pane without assuming a device width.
     var organizerSetupInsets: EdgeInsets {
         var insets = EdgeInsets()
-        guard let division = organizerDivision else { return insets }
+        guard !isFlatPortrait, let division = organizerDivision else { return insets }
         switch division.orientation {
         case .vertical: insets.trailing = containerSize.width - division.frame.minX
         case .horizontal: insets.bottom = containerSize.height - division.frame.minY
@@ -91,12 +99,15 @@ enum MailPaneHingeLayoutPolicy {
     static func workspaceObservation(
         windowSafeArea: CGRect, windowDivisionRect: CGRect, isActive: Bool = true
     ) -> HingeDivisionObservation {
-        let observation = roundedObservation(
+        var observation = roundedObservation(
             containerSize: windowSafeArea.size,
             divisionRect: windowDivisionRect.offsetBy(dx: -windowSafeArea.minX, dy: -windowSafeArea.minY)
         )
-        guard !isActive, let division = observation.organizerDivision,
-              division.orientation == .vertical else { return observation }
+        guard !isActive, let division = observation.organizerDivision else { return observation }
+        if division.orientation == .horizontal {
+            observation.isFlatPortrait = true
+            return observation
+        }
 
         // On a flat display the crease identifies the two-pane workspace, but
         // doesn't obstruct the reader. Share one divider across all four modes.
@@ -413,6 +424,33 @@ extension EnvironmentValues {
 }
 
 #if os(iOS)
+/// The portrait list gets the full drawer width for its account and unread count.
+struct MailDrawerHeading: View {
+    @Environment(\.brevTheme) private var theme
+    let title: String
+    let subtitle: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+            Text(verbatim: title)
+                .font(.largeTitle.bold())
+                .foregroundStyle(theme.textPrimary.color)
+                .lineLimit(2)
+            if let subtitle {
+                Text(verbatim: subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .lineLimit(2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, BrevSpacing.lg)
+        .padding(.vertical, BrevSpacing.sm)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
 enum MailPaneEditor {
     case search
     case reply
@@ -420,6 +458,7 @@ enum MailPaneEditor {
 
 extension EnvironmentValues {
     @Entry var unfoldedMailEditor: Binding<MailPaneEditor?>?
+    @Entry var isBehindWorkspaceDrawer = false
     @Entry var isStackedMailReader = false
     @Entry var isSideBySideMailReader = false
 }
@@ -429,11 +468,16 @@ extension EnvironmentValues {
 struct MailHingePanes<Mailbox: View, Reader: View>: View {
     let division: MailPaneDivisionGeometry?
     @Binding var editor: MailPaneEditor?
+    @Binding var showsDrawer: Bool
+    @Environment(\.brevTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var direction
     @ViewBuilder let mailbox: () -> Mailbox
     @ViewBuilder let reader: () -> Reader
 
     private var layout: AnyLayout {
-        switch division?.orientation {
+        if division?.drawerWidth != nil { return AnyLayout(ZStackLayout(alignment: .leading)) }
+        return switch division?.orientation {
         case .vertical: AnyLayout(HStackLayout(spacing: 0))
         case .horizontal: AnyLayout(VStackLayout(spacing: 0))
         case nil: AnyLayout(ZStackLayout())
@@ -441,38 +485,75 @@ struct MailHingePanes<Mailbox: View, Reader: View>: View {
     }
 
     var body: some View {
-        let stacked = division?.orientation == .horizontal
+        let drawer = division?.drawerWidth
+        let presented = drawer != nil && showsDrawer
+        let stacked = division?.orientation == .horizontal && drawer == nil
         // Either keyboard can leave only 105 pt below a portrait hinge.
         // Reserve that space for the message and draft, including while searching.
         let compactReaderChrome = stacked && editor != nil
-        let hidesList = division == nil && editor == .reply
+        let hidesList = drawer != nil ? !showsDrawer : division == nil && editor == .reply
         let hidesReader = division == nil && editor == .search
         layout {
             mailbox()
+                .environment(\.isBehindWorkspaceDrawer, hidesList)
+                .transformPreference(WorkspaceSearchPresented.self) { if hidesList { $0 = false } }
                 .frame(
-                    width: division.flatMap { stacked ? nil : floor($0.frame.midX) },
+                    width: drawer ?? division.flatMap { stacked ? nil : floor($0.frame.midX) },
                     height: division.flatMap { stacked ? floor($0.frame.minY) : nil }
                 )
+                .background {
+                    if drawer != nil { BrevWindowSurfaceBackground(role: .content).ignoresSafeArea() }
+                }
+                .overlay(alignment: .trailing) {
+                    if drawer != nil { Divider().ignoresSafeArea() }
+                }
+                .offset(x: hidesList ? (drawer ?? 0) * (direction == .rightToLeft ? 1 : -1) : 0)
+                .zIndex(drawer == nil ? 0 : 1)
                 .opacity(hidesList ? 0 : 1)
                 .allowsHitTesting(!hidesList)
                 .accessibilityHidden(hidesList)
             Divider()
                 .padding(.bottom, stacked ? division?.frame.height ?? 0 : 0)
-                .opacity(division == nil ? 0 : 1)
+                .opacity(division == nil || drawer != nil ? 0 : 1)
             NavigationStack {
                 reader()
+                    .environment(\.isBehindWorkspaceDrawer, presented)
                     .environment(\.isStackedMailReader, stacked)
                     .environment(\.isSideBySideMailReader, division?.orientation == .vertical)
                     .safeAreaPadding(.top, stacked && !compactReaderChrome ? BrevSpacing.sm : 0)
+                    .toolbar {
+                        if drawer != nil {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button {
+                                    showsDrawer = true
+                                } label: {
+                                    Label(String(localized: "Show Sidebar", bundle: .module), systemImage: "sidebar.left")
+                                }
+                            }
+                        }
+                    }
                     .toolbar(compactReaderChrome ? .hidden : .automatic, for: .navigationBar)
                     .toolbarBackground(stacked ? .visible : .automatic, for: .navigationBar)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea(.keyboard, edges: editor == .search ? .bottom : [])
             .opacity(hidesReader ? 0 : 1)
-            .allowsHitTesting(!hidesReader)
-            .accessibilityHidden(hidesReader)
+            .allowsHitTesting(!hidesReader && !presented)
+            .accessibilityHidden(hidesReader || presented)
+            .overlay {
+                if presented {
+                    Button {
+                        showsDrawer = false
+                    } label: {
+                        theme.bgPrimary.color.opacity(0.55).ignoresSafeArea()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Hide Sidebar", bundle: .module))
+                    .keyboardShortcut(.cancelAction)
+                }
+            }
         }
+        .animation(reduceMotion || drawer == nil ? nil : .snappy(duration: 0.24), value: showsDrawer)
         .ignoresSafeArea(.keyboard, edges: stacked && editor == .search ? .bottom : [])
         .environment(\.unfoldedMailEditor, $editor)
     }

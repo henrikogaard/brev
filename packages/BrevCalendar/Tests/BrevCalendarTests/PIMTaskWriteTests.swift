@@ -659,6 +659,9 @@ struct PIMTaskWriteTests {
             davTransport: ScriptedTransport(steps: [])
         )
 
+        var disconnected = source
+        disconnected.status = .disconnected
+        #expect(!service.canWrite(source: disconnected, collection: Self.collection()))
         #expect(
             !service.canWrite(source: source, collection: readOnly)
         )

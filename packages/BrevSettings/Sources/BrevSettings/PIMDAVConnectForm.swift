@@ -112,6 +112,8 @@ public struct PIMDAVConnectForm: Sendable, Equatable {
     }
 
     public var kind: SourceKind = .calendar
+    /// The disclosed access choice for a new source. Reconnect only replaces credentials.
+    public var allowEditing = true
     public var endpointMode: EndpointMode = .discover
     /// Email address for discovery, or the server URL for a manual endpoint.
     public var address = ""

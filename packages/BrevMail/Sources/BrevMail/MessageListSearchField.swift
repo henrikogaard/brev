@@ -82,6 +82,7 @@ private struct MailListSearchModifier: ViewModifier {
     let configuration: MailListSearchConfiguration
 
     @Environment(\.unfoldedMailEditor) private var unfoldedEditor
+    @Environment(\.isBehindWorkspaceDrawer) private var hiddenByDrawer
     @FocusState private var fieldFocused: Bool
     @State private var isPresented = false
     @State private var recents = MailRecentSearches.load()
@@ -152,12 +153,21 @@ private struct MailListSearchModifier: ViewModifier {
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
             .onSubmit(of: .search) { submit() }
+            .onChange(of: hiddenByDrawer) { _, hidden in
+                // Resign focus without cancelling the query or resetting its scope.
+                if hidden {
+                    fieldFocused = false
+                    if unfoldedEditor?.wrappedValue == .search { unfoldedEditor?.wrappedValue = nil }
+                } else if isPresented, unfoldedEditor?.wrappedValue != .reply {
+                    unfoldedEditor?.wrappedValue = .search
+                }
+            }
             // Focus Search (the keyboard shortcut) presents the field the way tapping it does.
             .onChange(of: navigation.searchFocusRequestID) { isPresented = true }
             .onAppear {
                 // The Duo replaces the navigation stack on first unfold. Restore
                 // the active field so a subsequent fold keeps this editor alive.
-                if navigation.hasActiveSearch {
+                if navigation.hasActiveSearch, !hiddenByDrawer, unfoldedEditor?.wrappedValue != .reply {
                     isPresented = true
                     unfoldedEditor?.wrappedValue = .search
                 }
@@ -165,6 +175,7 @@ private struct MailListSearchModifier: ViewModifier {
             // Cancel dismisses search and takes the query, its tokens and the scope with it.
             .onChange(of: isPresented) { _, presented in
                 if presented {
+                    guard !hiddenByDrawer, unfoldedEditor?.wrappedValue != .reply else { return }
                     unfoldedEditor?.wrappedValue = .search
                 } else {
                     if unfoldedEditor?.wrappedValue == .search { unfoldedEditor?.wrappedValue = nil }
@@ -319,7 +330,7 @@ private struct MailSearchSuggestionRows: View {
     }
 }
 
-private extension View {
+extension View {
     @ViewBuilder
     func mailSearchFocus(_ focus: FocusState<Bool>.Binding) -> some View {
         if #available(iOS 18, *) {

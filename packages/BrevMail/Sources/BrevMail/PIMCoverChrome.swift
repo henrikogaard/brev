@@ -122,6 +122,7 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
 
     @Environment(\.organizerHinge) private var hinge
     @State private var searchPresented = false
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         if !hasSources {
@@ -132,7 +133,10 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
             }
         } else if let division = hinge.organizerDivision {
             // An automatic split can collapse to an empty detail or span the fold.
-            MailHingePanes(division: division, editor: .constant(nil)) {
+            MailHingePanes(division: division, editor: .constant(nil), showsDrawer: Binding(
+                get: { preferredCompactColumn != .detail },
+                set: { preferredCompactColumn = $0 ? .sidebar : .detail }
+            )) {
                 NavigationStack {
                     searchableList
                 }
@@ -168,6 +172,10 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
                 text: $searchText, isPresented: $searchPresented, placement: toolbar.placement,
                 prompt: Text(searchPrompt).foregroundStyle(theme.textSecondary.color)
             )
+            .mailSearchFocus($searchFocused)
+            .onChange(of: hinge.isFlatPortrait && preferredCompactColumn == .detail) { _, hidden in
+                if hidden { searchFocused = false }
+            }
             .modifier(toolbar)
             .preference(key: WorkspaceSearchPresented.self, value: toolbar.isPhone && searchPresented)
             .toolbarColorScheme(theme.mode.colorScheme, for: .navigationBar)

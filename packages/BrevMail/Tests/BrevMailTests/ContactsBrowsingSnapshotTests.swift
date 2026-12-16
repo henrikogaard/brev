@@ -182,7 +182,7 @@ struct ContactsBrowsingSnapshotTests {
                 kind: .contacts,
                 displayName: "Address book",
                 colorHex: nil,
-                isReadOnly: false,
+                isReadOnly: true,
                 isPrimary: true,
                 supportsSyncToken: true,
                 providerKey: "c1",

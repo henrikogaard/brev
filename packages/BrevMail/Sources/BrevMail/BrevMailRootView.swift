@@ -371,6 +371,7 @@ public struct BrevMailRootView: View {
     /// Active foldable-display hinge division observed on the root workspace (#384).
     @State private var rootHingeObservation: HingeDivisionObservation = .empty
     @State private var showsUnfoldedList = true
+    @State private var showsPortraitDrawer = true
     @State private var unfoldedEditor: MailPaneEditor?
     /// Active foldable-display hinge division observed in the regular reader pane (#384).
     @State private var readerHingeObservation: HingeDivisionObservation = .empty
@@ -936,11 +937,16 @@ public struct BrevMailRootView: View {
             // Keep reading continuity across live fold/unfold transitions
             // (e.g. iPhone Duo outer cover <-> inner display, iPad Slide Over).
             .onChange(of: workspaceLayout) { previous, current in
+                if current.usesDrawer, !previous.usesDrawer {
+                    showsPortraitDrawer = unfoldedEditor == .search || navigation.isInSelectionMode
+                        || (navigation.selectedMessageID == nil && compactReaderHeader == nil && unfoldedEditor != .reply)
+                }
+                let browsing = previous.usesDrawer && showsPortraitDrawer
                 guard let outcome = MailRootSizeClassTransitionPolicy.transition(
                     from: previous.sizeClass,
                     to: current.sizeClass,
                     compactReaderHeader: compactReaderHeader,
-                    selectedHeader: unfoldedEditor == .search ? nil : navigation.selectedHeader,
+                    selectedHeader: browsing || unfoldedEditor == .search ? nil : navigation.selectedHeader,
                     selectedMessageID: navigation.selectedMessageID,
                     hasSelectedMessageDestination: hasSelectedMessageDestination,
                     readingPanePresentation: readingPanePresentation,
@@ -1623,7 +1629,7 @@ public struct BrevMailRootView: View {
             if let triageSession {
                 triageWorkspace(triageSession)
             } else if unfoldedDivision != nil || unfoldedEditor != nil {
-                MailHingePanes(division: unfoldedDivision, editor: $unfoldedEditor) {
+                MailHingePanes(division: unfoldedDivision, editor: $unfoldedEditor, showsDrawer: $showsPortraitDrawer) {
                     unfoldedMailboxPane
                 } reader: {
                     readingPaneDetailPane
@@ -2341,6 +2347,9 @@ public struct BrevMailRootView: View {
                 navigation.selectFolder(header.folderID, in: sourceID)
                 navigation.selectedMessageID = header.id
                 navigation.endSelection()
+                #if os(iOS)
+                if workspaceLayout.usesDrawer { showsPortraitDrawer = false }
+                #endif
             }
         )
         .task(id: Self.proactiveBriefingRefreshKey(
@@ -3606,7 +3615,7 @@ public struct BrevMailRootView: View {
         case .compactOverlay:
             openCompactReader(header)
         case .splitInPlace:
-            break
+            if workspaceLayout.usesDrawer { showsPortraitDrawer = false }
         }
         #endif
     }
@@ -3713,6 +3722,9 @@ public struct BrevMailRootView: View {
                 navigation.selectFolder(header.folderID, in: sourceID)
                 navigation.selectedMessageID = header.id
                 navigation.endSelection()
+                #if os(iOS)
+                if workspaceLayout.usesDrawer { showsPortraitDrawer = false }
+                #endif
             }
         )
     }
@@ -3736,6 +3748,10 @@ public struct BrevMailRootView: View {
             #if os(macOS)
             if showsMailboxSearchControl, isSearchBarVisible {
                 macListSearchBar
+            }
+            #else
+            if showsPortraitListHeading {
+                MailDrawerHeading(title: selectedMessageDestinationTitle, subtitle: selectedMessageDestinationSubtitle)
             }
             #endif
             Group {
@@ -3847,9 +3863,9 @@ public struct BrevMailRootView: View {
         // controls, and results together without crowding the reader toolbar.
         #if os(iOS)
             .mailListSearch(navigation: navigation, configuration: listSearchConfiguration)
-            .navigationTitle(Text(verbatim: selectedMessageDestinationTitle))
+            .navigationTitle(Text(verbatim: showsPortraitListHeading ? "" : selectedMessageDestinationTitle))
             .navigationBarTitleDisplayMode(.inline)
-            .mailListNavigationSubtitle(usesCompactListHeading || navigation
+            .mailListNavigationSubtitle(showsPortraitListHeading || usesCompactListHeading || navigation
                 .isInSelectionMode ? nil : selectedMessageDestinationSubtitle)
             .navigationBarBackButtonHidden(navigation.isInSelectionMode)
             // The rail lives inside the pane so it lays out below this
@@ -4281,6 +4297,9 @@ public struct BrevMailRootView: View {
                                     .subtitle(unreadCount: selectedMessageDestinationUnreadCount) {
                                     Text(verbatim: unread)
                                 }
+                                if let count = selectedMessageDestinationUnreadCount, count > 0 {
+                                    Text(count, format: .number)
+                                }
                             }
                             .truncationMode(.middle)
                             .font(.caption)
@@ -4406,6 +4425,11 @@ public struct BrevMailRootView: View {
     #endif
 
     #if os(iOS)
+    // The navigation stack keeps its collapsed title when rotating from landscape.
+    private var showsPortraitListHeading: Bool {
+        workspaceLayout.usesDrawer && !navigation.isInSelectionMode && unfoldedEditor != .search
+    }
+
     // A phone or narrow Duo list needs the adaptive subtitle so the unread
     // count survives a long account name. Preserve the full label for VoiceOver.
     private var usesCompactListHeading: Bool {
@@ -5761,21 +5785,21 @@ public struct BrevMailRootView: View {
     private struct WorkspaceLayout: Equatable {
         let sizeClass: UserInterfaceSizeClass?
         let usesHingePanes: Bool
+        let usesDrawer: Bool
     }
 
     private var workspaceLayout: WorkspaceLayout {
         WorkspaceLayout(
             sizeClass: horizontalSizeClass,
-            usesHingePanes: triageSession == nil && unfoldedDivision != nil
+            usesHingePanes: triageSession == nil && unfoldedDivision != nil,
+            usesDrawer: triageSession == nil && unfoldedDivision?.drawerWidth != nil
         )
     }
 
     private var unfoldedDivision: MailPaneDivisionGeometry? {
         guard horizontalSizeClass == .regular, !navigation.isAssistantSelected,
               readingPanePresentation == .splitDetailColumn else { return nil }
-        return MailPaneHingeLayoutPolicy.normalizedContainerDivision(
-            in: rootHingeObservation.containerSize, divisionRect: rootHingeObservation.divisionRect
-        )
+        return rootHingeObservation.organizerDivision
     }
 
     private var unfoldedMailboxPane: some View {

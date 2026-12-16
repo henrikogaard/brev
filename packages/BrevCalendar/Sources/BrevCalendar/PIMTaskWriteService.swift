@@ -149,7 +149,7 @@ public actor PIMTaskWriteService {
         source: PIMSource,
         collection: PIMCollection
     ) -> Bool {
-        source.enabledCapabilities.contains(.write)
+        source.status != .disconnected && source.enabledCapabilities.contains(.write)
             && !collection.isReadOnly
             && [PIMSourceProvider.google, .calDAV].contains(source.provider)
     }

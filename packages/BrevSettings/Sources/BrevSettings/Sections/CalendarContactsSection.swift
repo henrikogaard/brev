@@ -106,10 +106,7 @@ enum CalendarContactsScopePresentation {
             CalendarContactsCapabilityPresentation(
                 kind: .googleSourceEnablement,
                 title: String(localized: "Google Calendar, Contacts & Tasks", bundle: .module),
-                detail: String(
-                    localized: "Choose Calendar, Contacts or Tasks under Sources. Google asks for read access to each service you choose.",
-                    bundle: .module
-                ),
+                detail: PIMSourceSetupCopy.googleGuidance,
                 status: .available,
                 symbolName: "g.circle"
             ),

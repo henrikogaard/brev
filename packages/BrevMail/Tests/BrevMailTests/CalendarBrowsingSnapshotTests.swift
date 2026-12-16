@@ -265,7 +265,7 @@ struct CalendarBrowsingSnapshotTests {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
         let view = CalendarEventDetailView(
             event: event,
-            collection: Self.collection(),
+            collection: Self.collection(isReadOnly: true),
             source: Self.source()
         )
         .frame(width: 420, height: 560)

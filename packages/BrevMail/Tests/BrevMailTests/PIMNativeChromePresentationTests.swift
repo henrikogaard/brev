@@ -38,6 +38,7 @@ struct PIMNativeChromePresentationTests {
         #expect(placement(834, 1194, pad: true) == .bottom)
         #expect(placement(660, 550, pad: true) == .bottom)
         #expect(placement(867, 350) == .bottom)
+        #expect(placement(867, 600, division: .vertical) == .bottom)
         #expect(placement(867, 350, division: .vertical) == .bottom)
         #expect(placement(1100, 250, pad: true) == .bottom)
     }

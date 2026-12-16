@@ -1,6 +1,125 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Allow editing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow editing"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat redigering"
+          }
+        }
+      }
+    },
+    "Allow event editing?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow event editing?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat redigering av hendelser?"
+          }
+        }
+      }
+    },
+    "Allow contact editing?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow contact editing?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat redigering av kontakter?"
+          }
+        }
+      }
+    },
+    "Allow task editing?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow task editing?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat redigering av oppgaver?"
+          }
+        }
+      }
+    },
+    "You’ll be able to create, change and delete items in “%@”. You can turn editing off in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You’ll be able to create, change and delete items in “%@”. You can turn editing off in Settings."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du kan opprette, endre og slette elementer i «%@». Du kan slå av redigering i Innstillinger."
+          }
+        }
+      }
+    },
+    "Couldn’t allow editing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t allow editing"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke slå på redigering"
+          }
+        }
+      }
+    },
+    "Editing is unavailable for this source.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Editing is unavailable for this source."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redigering er ikke tilgjengelig for denne kilden."
+          }
+        }
+      }
+    },
     "Jump to letter": {
       "extractionState": "manual",
       "localizations": {
@@ -7848,17 +7967,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rediger planlagt sending"
-          }
-        }
-      }
-    },
-    "Editing is turned off for this source. Turn on “Allow editing” in Settings to change or delete it.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Redigering er slått av for denne kilden. Slå på «Tillat redigering» i Innstillinger for å endre eller slette den."
           }
         }
       }

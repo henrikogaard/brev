@@ -100,29 +100,25 @@ public final class ContactsBrowsingModel {
     /// while visible. Google contacts are account-wide; their
     /// membership is carried by `groupKeys`.
     public var visibleContacts: [PIMContact] {
-        let hiddenCollectionIDs = Set(
-            collectionsBySource.values.flatMap { $0 }
-                .filter { !$0.isVisible }
-                .map(\.id)
-        )
+        let collections = collectionsBySource.values.joined()
+        let hidden = collections.filter { !$0.isVisible }
+        let hiddenIDs = Set(hidden.map(\.id))
+        let hiddenKeys = Dictionary(grouping: hidden, by: \.sourceID).mapValues { Set($0.map(\.providerKey)) }
+        let selected = selectedCollectionID.flatMap { id in collections.first { $0.id == id } }
         return contacts.filter { contact in
             // CardDAV records bind to one collection; Google records
             // carry group memberships. A record is hidden only when
             // every group/collection it belongs to is hidden.
-            if let collectionID = contact.collectionID,
-               hiddenCollectionIDs.contains(collectionID) {
-                return false
-            }
-            if !contact.groupKeys.isEmpty,
-               contact.groupKeys.allSatisfy({
-                   hiddenCollectionIDs.contains($0)
-               }) {
-                return false
-            }
-            if let selectedCollectionID,
-               contact.collectionID != selectedCollectionID,
-               !contact.groupKeys.contains(selectedCollectionID) {
-                return false
+            if let collectionID = contact.collectionID {
+                if let selectedCollectionID, collectionID != selectedCollectionID { return false }
+                if hiddenIDs.contains(collectionID) { return false }
+            } else {
+                if let hidden = hiddenKeys[contact.sourceID], !contact.groupKeys.isEmpty,
+                   contact.groupKeys.allSatisfy(hidden.contains) { return false }
+                if selectedCollectionID != nil {
+                    guard let selected, selected.sourceID == contact.sourceID,
+                          contact.groupKeys.contains(selected.providerKey) else { return false }
+                }
             }
             return ContactPresentation.matches(
                 contact,
@@ -208,7 +204,7 @@ public final class ContactsBrowsingModel {
             return collections.first { $0.id == collectionID }
         }
         return contact.groupKeys
-            .compactMap { key in collections.first { $0.id == key } }
+            .compactMap { key in collections.first { $0.providerKey == key } }
             .first
     }
 
