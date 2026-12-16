@@ -316,6 +316,10 @@ final class ComposeRichTextView: NSTextView, ComposeBodyEditorRichActions {
             }
             self.pendingList = nil
         }
+        let typingStyle = typingAttributes[.paragraphStyle] as? NSParagraphStyle
+        if ComposeListMarkers.hasListIndentWithoutList(typingStyle) {
+            typingAttributes[.paragraphStyle] = ComposeListMarkers.paragraphStyle(from: typingStyle, markerFormat: nil)
+        }
         // NSTextView redraws only the changed lines, but the numbers below a
         // list change move too, also when Undo or Redo makes the change.
         if let listEditRange, let textStorage,
@@ -1257,6 +1261,12 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
             textView.typingAttributes[ComposeRichTextAttribute.codeBlockID] = nil
             textView.typingAttributes[ComposeRichTextAttribute.headingLevel] = nil
             textView.typingAttributes[ComposeRichTextAttribute.tableCell] = nil
+            // After typing in a list the typing attributes carry it, so Return
+            // would bring the list back on the next line.
+            textView.typingAttributes[.paragraphStyle] = ComposeListMarkers.paragraphStyle(
+                from: textView.typingAttributes[.paragraphStyle] as? NSParagraphStyle,
+                markerFormat: nil
+            )
             guard range.length > 0, textView.shouldChangeText(in: range, replacementString: nil) else { return }
             storage.beginEditing()
             storage.addAttribute(.font, value: base, range: range)

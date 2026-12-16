@@ -335,6 +335,86 @@ struct ComposeRichFormattingTests {
         #expect(html.hasPrefix("Intro<br>"))
     }
 
+    @Test(
+        "Clear Formatting in a list typed a key at a time leaves no list for the next line",
+        arguments: [ComposeRichTextCommand.bulletedList, .numberedList]
+    )
+    func clearFormattingEndsTypedList(command: ComposeRichTextCommand) throws {
+        let harness = Harness(text: "")
+        let editor = try harness.mount(inWindow: true)
+        try harness.perform(command, in: editor)
+        for character in "One" {
+            editor.insertText(String(character), replacementRange: editor.selectedRange())
+        }
+        try harness.perform(.clearFormatting, in: editor)
+        editor.insertNewline(nil)
+        for character in "Two" {
+            editor.insertText(String(character), replacementRange: editor.selectedRange())
+        }
+        harness.flush.performFlush()
+        try Self.expectNoListParagraphs(in: editor)
+        let html = try #require(harness.html)
+        #expect(!html.contains("<li>"), "\(html)")
+        #expect(harness.text == "One\nTwo")
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        #expect(editor.listMarkerPlacements(in: editor.bounds).isEmpty)
+    }
+
+    @Test(
+        "deleting a whole list leaves no list indent on the text typed or pasted next",
+        arguments: [ComposeRichTextCommand.bulletedList, .numberedList], [false, true]
+    )
+    func deletedListLeavesNoIndent(command: ComposeRichTextCommand, paste: Bool) throws {
+        let harness = Harness(text: "One\nTwo\nThree")
+        let editor = try harness.mount(inWindow: true)
+        editor.setSelectedRange(NSRange(location: 0, length: editor.string.utf16.count))
+        try harness.perform(command, in: editor)
+        editor.selectAll(nil)
+        editor.deleteBackward(nil)
+        if paste {
+            let pasteboard = NSPasteboard(name: NSPasteboard.Name("brev-list-test-\(UUID().uuidString)"))
+            defer { pasteboard.releaseGlobally() }
+            pasteboard.clearContents()
+            pasteboard.setString("Line 1\nLine 2", forType: .string)
+            try #require(editor.readSelection(from: pasteboard, type: .string))
+        } else {
+            for character in "Hi" {
+                editor.insertText(String(character), replacementRange: editor.selectedRange())
+            }
+            editor.insertNewline(nil)
+            editor.insertText("Yo", replacementRange: editor.selectedRange())
+        }
+        harness.flush.performFlush()
+        try Self.expectNoListParagraphs(in: editor)
+        let html = try #require(harness.html)
+        #expect(!html.contains("<li>"), "\(html)")
+        #expect(harness.text == (paste ? "Line 1\nLine 2" : "Hi\nYo"))
+    }
+
+    @Test("drawing the list markers lays out no text the editor has not laid out yet")
+    func drawingMarkersForcesNoLayout() throws {
+        let harness = Harness(text: (1 ... 300).map { "Item \($0)" }.joined(separator: "\n"))
+        let editor = try harness.mount()
+        editor.setSelectedRange(NSRange(location: 0, length: editor.string.utf16.count))
+        try harness.perform(.numberedList, in: editor)
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        let layoutManager = try #require(editor.layoutManager)
+        let length = editor.string.utf16.count
+        layoutManager.invalidateLayout(
+            forCharacterRange: NSRange(location: 0, length: length),
+            actualCharacterRange: nil
+        )
+        let unlaid = layoutManager.firstUnlaidCharacterIndex()
+        try #require(unlaid < length)
+        let image = NSImage(size: editor.bounds.size)
+        image.lockFocus()
+        editor.drawListMarkers(in: editor.bounds)
+        image.unlockFocus()
+        // NSTextView draws only laid-out glyphs; layout forced inside the draw
+        // could paint markers beside text that is not drawn until later.
+        #expect(layoutManager.firstUnlaidCharacterIndex() == unlaid)
+    }
+
     @Test("a wide number never overlaps its item's text at the Large text size", arguments: [false, true])
     func wideNumbersFit(rightToLeft: Bool) throws {
         let word = rightToLeft ? "عنصر" : "Item"
@@ -497,6 +577,21 @@ struct ComposeRichFormattingTests {
             ))
             isInstalled = true
         }
+    }
+
+    /// Expects no paragraph, and no typing style, to carry a list or its indent.
+    private static func expectNoListParagraphs(in editor: NSTextView) throws {
+        let storage = try #require(editor.textStorage)
+        storage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: storage.length)) { value, run, _ in
+            let style = value as? NSParagraphStyle
+            #expect(style?.textLists.isEmpty ?? true, "run \(run)")
+            #expect(style?.headIndent ?? 0 == 0, "run \(run)")
+            #expect(style?.firstLineHeadIndent ?? 0 == 0, "run \(run)")
+        }
+        let typingStyle = editor.typingAttributes[.paragraphStyle] as? NSParagraphStyle
+        #expect(typingStyle?.textLists.isEmpty ?? true, "typing")
+        #expect(typingStyle?.headIndent ?? 0 == 0, "typing")
+        #expect(typingStyle?.firstLineHeadIndent ?? 0 == 0, "typing")
     }
 
     /// Renders the editor and reports whether anything is painted in the

@@ -26,6 +26,9 @@ import UIKit
 /// them in the paragraph's leading indent instead. The iOS editor runs on
 /// TextKit 2, which draws the markers.
 enum ComposeListMarkers {
+    /// The leading indent of a list paragraph, where its marker sits.
+    static let indent: CGFloat = 24
+
     /// Returns `style` with a `markerFormat` list and its indent, or without
     /// any list or indent when `markerFormat` is `nil`.
     static func paragraphStyle(
@@ -34,9 +37,18 @@ enum ComposeListMarkers {
     ) -> NSParagraphStyle {
         let result = style.flatMap { $0.mutableCopy() as? NSMutableParagraphStyle } ?? NSMutableParagraphStyle()
         result.textLists = markerFormat.map { [NSTextList(markerFormat: $0, options: 0)] } ?? []
-        result.headIndent = markerFormat == nil ? 0 : 24
+        result.headIndent = markerFormat == nil ? 0 : indent
         result.firstLineHeadIndent = result.headIndent
         return result
+    }
+
+    /// Whether `style` keeps a list's indent without the list. AppKit leaves
+    /// typing attributes like that when an edit removes the last list
+    /// paragraph (Select All, Delete): text typed next would be indented on
+    /// screen but saved as a plain paragraph.
+    static func hasListIndentWithoutList(_ style: NSParagraphStyle?) -> Bool {
+        guard let style else { return false }
+        return style.textLists.isEmpty && style.headIndent == indent
     }
 
     /// Toggles a list on the empty last line, which has no paragraph to style
@@ -259,8 +271,11 @@ struct ComposeListMarkerPlacement {
 
 extension ComposeRichTextView {
     /// Paints the list markers in `rect`; see `listMarkerPlacements(in:)`.
+    /// Only text already laid out gets its marker: `NSTextView` draws only
+    /// laid-out glyphs, and layout forced here, mid-draw, could paint markers
+    /// beside text that is not drawn until a later pass.
     func drawListMarkers(in rect: NSRect) {
-        for placement in listMarkerPlacements(in: rect) {
+        for placement in listMarkerPlacements(in: rect, layingOutText: false) {
             placement.marker.draw(at: placement.frame.origin)
         }
     }
@@ -268,19 +283,28 @@ extension ComposeRichTextView {
     /// The markers of the list paragraphs in `rect`, and of the empty last
     /// line when the caret is there with a list waiting, placed in the
     /// paragraph's leading indent (the right-hand one for right-to-left text).
-    func listMarkerPlacements(in rect: NSRect) -> [ComposeListMarkerPlacement] {
+    ///
+    /// - Parameter layingOutText: Whether to lay out the text in `rect` first;
+    ///   when `false`, text not laid out yet gets no marker.
+    func listMarkerPlacements(in rect: NSRect, layingOutText: Bool = true) -> [ComposeListMarkerPlacement] {
         guard let textStorage, let layoutManager, let container = textContainer else { return [] }
         let padding = container.lineFragmentPadding
         var placements: [ComposeListMarkerPlacement] = []
-        if textStorage.length > 0 {
-            let visible = rect.offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y)
-            let glyphs = layoutManager.glyphRange(forBoundingRect: visible, in: container)
+        let visible = rect.offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y)
+        let glyphs = textStorage.length == 0 ? NSRange()
+            : layingOutText ? layoutManager.glyphRange(forBoundingRect: visible, in: container)
+            : layoutManager.glyphRange(forBoundingRectWithoutAdditionalLayout: visible, in: container)
+        if glyphs.length > 0 {
             let characters = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
             for item in ComposeListMarkers.items(in: textStorage, intersecting: characters) {
                 let glyph = layoutManager.glyphIndexForCharacter(at: item.characterIndex)
                 guard glyph < layoutManager.numberOfGlyphs else { continue }
                 var lineGlyphs = NSRange()
-                let fragment = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &lineGlyphs)
+                let fragment = layoutManager.lineFragmentRect(
+                    forGlyphAt: glyph,
+                    effectiveRange: &lineGlyphs,
+                    withoutAdditionalLayout: !layingOutText
+                )
                 let glyphLocation = layoutManager.location(forGlyphAt: glyph)
                 let attributes = textStorage.attributes(at: item.characterIndex, effectiveRange: nil)
                 let style = attributes[.paragraphStyle] as? NSParagraphStyle
