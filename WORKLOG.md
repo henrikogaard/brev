@@ -1,5 +1,12 @@
 # Worklog
 
+## 2026-12-15 — Agent — fix/docs-match-code
+
+- Goal: fix doc claims that a read-only product assessment found to disagree with the code on `origin/main` (300622f6).
+- Changed: `AGENTS.md` lists Microsoft Graph and JMAP as shipped backends (EWS stays future), names SQLite as the storage layer instead of RealmSwift (no `import RealmSwift` exists), and words Rule 4 as "Views don't see persistence types" to match `docs/design/architecture.md` invariant 3. `docs/design/privacy-and-security.md` and `architecture.md` no longer claim inbound S/MIME verification and decryption; `BrevCryptoProcessor` only detects encrypted and signed parts. This covers the "S/MIME claim is fixed" checklist line of #401.
+- Verification: `git grep 'import RealmSwift'` returns nothing; `BrevCryptoProcessor.process` returns `.encrypted` or `.signed(.unverified("Signature present"))` for real mail; `apps/macOS/Project.swift` and `apps/iOS/Project.swift` link `BrevMicrosoftGraph` and `BrevJMAP`.
+- Skipped: README claims (AI scope, single-occurrence edits, PIM offline queue) are already rewritten in open PR #461, so they are left to it.
+
 ## 2026-12-15 — Agent — feature/auto-reply-subject
 
 - Goal: Auto-Reply gets a subject, and the pane shows only the options the provider can store.

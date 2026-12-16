@@ -4,6 +4,8 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- The security documentation now says plainly that Brev detects incoming S/MIME encrypted and signed mail but does not yet decrypt it or verify signatures.
+
 - Auto-Reply has a subject field where the account supports it, and hides options the account can't store, such as weekday repeats on Gmail. Turning the responder off and saving now says it is disabled.
 
 - Create a top-level folder from an account's context menu in the sidebar; Gmail accounts call it New Label…, and nested ones are New Nested Label…. A message's Labels menu can create and apply a new label in one step.

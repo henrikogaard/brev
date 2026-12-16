@@ -30,15 +30,16 @@ and any answer that would be clearer as a compact evidence-backed table.
 
 Brev is a modern, open-source mail client for macOS and iOS. The
 codebase is Brev-owned UI, sync, and provider integration layers. Current
-mail backends are standards-first IMAP/SMTP and the native Gmail API adapter;
-Microsoft Graph/Exchange remains future provider scope.
+mail backends are standards-first IMAP/SMTP, the native Gmail API adapter,
+native Microsoft Graph for Microsoft 365 and Exchange Online, and JMAP;
+on-premises Exchange (EWS) remains future provider scope.
 
 - **Language:** Swift 5.10+
 - **UI:** SwiftUI on both macOS and iOS, with platform-conditional
   modifiers for native feel
 - **Build system:** Tuist + SPM
-- **Storage:** RealmSwift for local persistence inside the backend
-  layer
+- **Storage:** SQLite stores (`SQLiteSyncStore` and per-provider
+  account stores) for local persistence inside the backend layer
 - **Networking:** URLSession + async/await in new code; provider-specific
   API adapters live in their own packages
 - **Tests:** Swift Testing, ViewInspector, swift-snapshot-testing,
@@ -56,7 +57,7 @@ Before substantial work, read:
 2. **`docs/design/README.md`** — index of Brev's 10 living subsystem design
    documents.
 3. **`docs/design/architecture.md`** — module boundaries, `MailBackend`
-   domain contract, capability-driven UI, and Realm isolation.
+   domain contract, capability-driven UI, and persistence isolation.
 4. **`docs/design/privacy-and-security.md`** — zero telemetry, external
    network-calls ledger, encryption, S/MIME, sign-in codes, and local MCP
    security boundaries.
@@ -141,11 +142,11 @@ if backend.capabilities.contains(.serverSideCalendarReply) {
 
 See `docs/design/architecture.md` for capability flags and boundary rules.
 
-### Rule 4: Views don't see Realm types
+### Rule 4: Views don't see persistence types
 
 `BrevBackend` exposes plain Swift domain models (`Message`,
-`Folder`, `Draft`). View code never imports `RealmSwift` and never sees
-`Object`, `Results<>`, `@ObservedResults`.
+`Folder`, `Draft`). View code never imports `RealmSwift`, SQLite drivers or
+provider SDKs, and never sees store rows or cursors.
 
 ### Rule 5: No new network calls without privacy documentation and opt-in
 
