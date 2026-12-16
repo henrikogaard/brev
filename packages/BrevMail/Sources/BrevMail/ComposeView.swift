@@ -6052,8 +6052,8 @@ private struct ComposeNativeToolbarContentBridge: NSViewRepresentable {
 }
 
 /// Places `MacDockedComposeTeardownView` behind a reply docked in the main
-/// window.
-private struct MacDockedComposeTeardownBridge: NSViewRepresentable {
+/// window, or behind the main window's quick-reply bar.
+struct MacDockedComposeTeardownBridge: NSViewRepresentable {
     let teardownAction: () -> Bool
 
     func makeNSView(context _: Context) -> MacDockedComposeTeardownView {

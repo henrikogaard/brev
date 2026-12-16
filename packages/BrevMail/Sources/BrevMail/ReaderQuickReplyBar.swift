@@ -81,8 +81,33 @@ struct ReaderQuickReplyBottomFade: View {
 @MainActor
 @Observable
 final class ReaderReplyDraft {
-    var isDelivering = false
+    /// Typed quick-reply text to save as a draft because the main window is
+    /// closing or Brev is quitting.
+    struct TeardownReply {
+        let target: MailRootReplyTarget
+        /// The account the bar would have sent from, when the bar knew it.
+        let accountID: String?
+        let text: String
+        /// The draft to write: a draft a failed send already saved, or a new one.
+        let draftID: String
+    }
+
+    /// The reply whose send is under way, if any.
+    private(set) var deliveringDraftID: String?
+    /// Set once the window's replies were handed out for saving; no reply may
+    /// send after that, so an undo-send countdown ends in Drafts, not Sent.
+    @ObservationIgnored private(set) var isTornDown = false
+
+    /// Whether a quick reply is being sent.
+    var isDelivering: Bool {
+        deliveringDraftID != nil
+    }
+
     private var drafts: [String: String] = [:]
+    /// Written while the bar renders, so not observed.
+    @ObservationIgnored private var targets: [String: (reply: MailRootReplyTarget, accountID: String?)] = [:]
+    @ObservationIgnored private var savedDrafts: [String: (id: String, text: String)] = [:]
+
     private struct Conversation: Hashable {
         let owner: MailSourceID?
         let threadID: String
@@ -95,8 +120,20 @@ final class ReaderReplyDraft {
         threadDrafts[Conversation(owner: owner, threadID: anchor.threadID)]?.header
     }
 
-    func binding(to reply: MailRootReplyTarget, isConversation: Bool) -> Binding<String> {
+    /// The text typed for `reply`.
+    /// - Parameter accountID: The account the bar sends from, kept so the text
+    ///   can be saved there if the window closes before it is sent.
+    func binding(
+        to reply: MailRootReplyTarget,
+        isConversation: Bool,
+        accountID: String? = nil
+    ) -> Binding<String> {
         let key = reply.draftID
+        if let accountID {
+            targets[key] = (reply, accountID)
+        } else if targets[key] == nil {
+            targets[key] = (reply, nil)
+        }
         let conversation = Conversation(owner: reply.routing.quotedMessageSourceID, threadID: reply.header.threadID)
         return Binding(
             get: { self.drafts[key] ?? "" },
@@ -109,6 +146,48 @@ final class ReaderReplyDraft {
                 }
             }
         )
+    }
+
+    /// Marks `key`'s send as under way. Returns `false` when another send is
+    /// running or the window was torn down, so the caller must not send.
+    func beginDelivery(of key: String) -> Bool {
+        guard !isTornDown, deliveringDraftID == nil else { return false }
+        deliveringDraftID = key
+        return true
+    }
+
+    /// Ends the send `beginDelivery(of:)` started.
+    func endDelivery() {
+        deliveringDraftID = nil
+    }
+
+    /// Records the draft a send saved before it failed, so a later teardown
+    /// updates that draft instead of adding a second one.
+    func recordSavedDraft(id: String, text: String, for key: String) {
+        savedDrafts[key] = (id, text)
+    }
+
+    /// Forgets the draft recorded for `key`, after its send succeeded.
+    func forgetSavedDraft(for key: String) {
+        savedDrafts[key] = nil
+    }
+
+    /// Hands out every typed reply not yet in Drafts, once, and stops any
+    /// later send. A reply whose send is under way is left to that send.
+    /// - Parameter newDraftID: Makes the ID for a reply not saved before.
+    func takeRepliesForTeardown(newDraftID: () -> String = { UUID().uuidString }) -> [TeardownReply] {
+        isTornDown = true
+        var replies: [TeardownReply] = []
+        for (key, text) in drafts.sorted(by: { $0.key < $1.key }) {
+            guard key != deliveringDraftID,
+                  let target = targets[key],
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  savedDrafts[key]?.text != text else { continue }
+            let draftID = savedDrafts[key]?.id ?? newDraftID()
+            savedDrafts[key] = (draftID, text)
+            replies.append(TeardownReply(target: target.reply, accountID: target.accountID, text: text, draftID: draftID))
+        }
+        return replies
     }
 }
 
