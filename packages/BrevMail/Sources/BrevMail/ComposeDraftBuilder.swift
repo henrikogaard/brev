@@ -356,7 +356,7 @@ enum ComposeHTMLBodyPolicy {
         func flushQuoteLines() {
             guard !quoteLines.isEmpty else { return }
             let inner = quoteLines
-                .map { escapeHTML(quoteMarkerStripped($0)) }
+                .map { escapeHTML(quoteMarkerStripped($0)).replacingOccurrences(of: "\n", with: "<br>") }
                 .joined(separator: "<br>")
             segments.append("<blockquote>\(inner)</blockquote>")
             quoteLines.removeAll(keepingCapacity: true)
@@ -385,7 +385,10 @@ enum ComposeHTMLBodyPolicy {
     static func richHTML(fromEditorHTML editorHTML: String) -> String {
         let normalized = normalizeLineEndings(editorHTML)
         let withoutUnsafeBlocks = removingUnsafeHTMLBlocks(from: normalized)
-        let tagPattern = #"<[^>]*>"#
+        // A tag starts with `<` directly followed by a name, `/`, `!` or `?`.
+        // Anything else, such as `<ada@example.org>` in a reply header or
+        // `a < b`, is text and is escaped rather than dropped (#278).
+        let tagPattern = #"<(?:/?[A-Za-z][A-Za-z0-9]*(?:[\s/][^>]*)?|[!?][^>]*)>"#
         guard let regex = try? NSRegularExpression(pattern: tagPattern) else {
             return Self.html(fromEditorText: withoutUnsafeBlocks)
         }
@@ -395,6 +398,10 @@ enum ComposeHTMLBodyPolicy {
         var lastIndex = withoutUnsafeBlocks.startIndex
         var preDepth = 0
         var codeDepth = 0
+        // A plain `>` line becomes a quote only in top-level text at a line
+        // start: the body start, after `<br>` or after a closing block tag.
+        var openDepth = 0
+        var followsLineBreak = true
         for match in regex.matches(in: withoutUnsafeBlocks, range: nsRange) {
             guard let range = Range(match.range, in: withoutUnsafeBlocks) else { continue }
             let textSlice = String(withoutUnsafeBlocks[lastIndex ..< range.lowerBound])
@@ -403,10 +410,24 @@ enum ComposeHTMLBodyPolicy {
                     result.append(escapeHTML(decodeHTMLEntities(textSlice)))
                 }
             } else {
-                appendEscapedRichText(textSlice, to: &result)
+                appendEscapedRichText(
+                    textSlice,
+                    quotesAllowed: openDepth == 0,
+                    startsLine: followsLineBreak,
+                    to: &result
+                )
+            }
+            if !textSlice.isEmpty {
+                followsLineBreak = false
             }
             let rawTag = String(withoutUnsafeBlocks[range])
-            if let sanitizedTag = sanitizedRichHTMLTag(rawTag) {
+            let sanitizedTag = sanitizedRichHTMLTag(rawTag)
+            if let sanitizedTag, sanitizedTag != "<br>", !sanitizedTag.hasPrefix("<img") {
+                openDepth = sanitizedTag.hasPrefix("</") ? max(0, openDepth - 1) : openDepth + 1
+            }
+            followsLineBreak = sanitizedTag == "<br>"
+                || sanitizedTag.map { Self.closingBlockTags.contains($0) } == true
+            if let sanitizedTag {
                 if sanitizedTag == "<pre>" {
                     preDepth += 1
                 } else if sanitizedTag == "</pre>" {
@@ -426,10 +447,14 @@ enum ComposeHTMLBodyPolicy {
                 result.append(escapeHTML(decodeHTMLEntities(tail)))
             }
         } else {
-            appendEscapedRichText(tail, to: &result)
+            appendEscapedRichText(tail, quotesAllowed: openDepth == 0, startsLine: followsLineBreak, to: &result)
         }
         return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    private static let closingBlockTags: Set<String> = [
+        "</blockquote>", "</div>", "</h1>", "</h2>", "</h3>", "</ol>", "</p>", "</pre>", "</table>", "</ul>"
+    ]
 
     static func signatureHTML(from signatureBody: String) -> String {
         if containsHTMLMarkup(signatureBody) {
@@ -540,15 +565,29 @@ enum ComposeHTMLBodyPolicy {
         )
     }
 
-    private static func appendEscapedRichText(_ text: String, to result: inout String) {
+    /// Escapes a text slice of editor HTML.
+    ///
+    /// Only a literal `>` at a line start marks a plain-text quote line. An
+    /// escaped `&gt;` is a `>` the serializer kept as text on purpose, such as
+    /// a formatted `> ` line (#278), so quotes are found before decoding.
+    /// - Parameters:
+    ///   - quotesAllowed: Whether the slice is top-level text, outside any element.
+    ///   - startsLine: Whether the slice's first line starts a line in the body.
+    private static func appendEscapedRichText(
+        _ text: String,
+        quotesAllowed: Bool,
+        startsLine: Bool,
+        to result: inout String
+    ) {
         guard !text.isEmpty else { return }
-        // Only a literal `>` at a line start marks a plain-text quote line. An
-        // escaped `&gt;` is a `>` the serializer kept as text on purpose, such
-        // as a formatted `> ` line (#278), so quotes are found before decoding.
         let lines = normalizeLineEndings(text)
             .split(separator: "\n", omittingEmptySubsequences: false)
-            .map { line in
-                (isQuote: line.hasPrefix(">"), text: Substring(decodeHTMLEntities(String(line))))
+            .enumerated()
+            .map { index, line in
+                (
+                    isQuote: quotesAllowed && (index > 0 || startsLine) && line.hasPrefix(">"),
+                    text: Substring(normalizeLineEndings(decodeHTMLEntities(String(line))))
+                )
             }
         result.append(html(fromLines: lines))
     }

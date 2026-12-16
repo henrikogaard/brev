@@ -11302,3 +11302,8 @@ buttons, and package-aware localization.
   - Dropped "A reopened draft must stay in its original account and mailbox." from `ComposeCopyLocalizationTests`: open PR #470 renames that key, and the entry would fail after both merge.
   - CHANGELOG now says trailing blank lines and spaces are removed on save.
   - Verified: 153 tests in 17 window-free suites passed; swiftformat, swiftlint and `git diff --check` clean.
+- Review round 2 (`ComposeHTMLBodyPolicy.richHTML`), red first with a 15-row table test that calls `richHTML` directly (8 rows failed before the change):
+  - An entity newline inside a quote line is now `<br>` (it was a raw newline), and `&#13;` is a line break again.
+  - A `>` line becomes a quote only in top-level text at a line start (body start, after `<br>` or a closing block tag). `<em>a</em>> b` and `<ul><li>> x</li></ul>` now keep `&gt;` instead of producing a block inside an inline element or list item.
+  - Confirmed and fixed text loss: the tag pattern `<[^>]*>` dropped `<ada@example.org>` from the attribution line of a rich reply saved before the editor publishes HTML (the `bodyHTML ?? bodyText` fallback), and turned `a < b > c` into `a <strong> c`. Only `<` followed by a tag name, `/`, `!` or `?` is now a tag; other `<…>` text is escaped.
+  - Verified: 172 tests in 19 window-free suites passed; swiftformat, swiftlint and `git diff --check` clean.

@@ -260,6 +260,30 @@ struct ComposeRichDraftRoundTripTests {
         #expect(ComposeSignatureBodyPolicy.body(removing: configured, from: reopened) == "Body")
     }
 
+    @Test("richHTML finds quotes only from a literal > at a top-level line start", arguments: [
+        ("> x", "<blockquote>x</blockquote>"),
+        ("Top<br>> x", "Top<br><blockquote>x</blockquote>"),
+        ("<div>a</div>> x", "<div>a</div><blockquote>x</blockquote>"),
+        ("&gt; x", "&gt; x"),
+        ("&#62; x", "&gt; x"),
+        ("&GT; x", "&gt; x"),
+        ("&amp;gt; x", "&amp;gt; x"),
+        ("a&#10;b", "a<br>b"),
+        ("> a&#10;b", "<blockquote>a<br>b</blockquote>"),
+        ("a&#13;b", "a<br>b"),
+        ("<em>a</em>> b", "<em>a</em>&gt; b"),
+        ("<strong>a<br>> b</strong>", "<strong>a<br>&gt; b</strong>"),
+        ("<ul><li>> x</li></ul>", "<ul><li>&gt; x</li></ul>"),
+        (
+            "On Jan 1, Ada <ada@example.org> wrote:\n> first",
+            "On Jan 1, Ada &lt;ada@example.org&gt; wrote:<blockquote>first</blockquote>"
+        ),
+        ("a < b > c", "a &lt; b &gt; c")
+    ])
+    func richHTMLQuoteDetection(input: String, expected: String) {
+        #expect(ComposeHTMLBodyPolicy.richHTML(fromEditorHTML: input) == expected)
+    }
+
     @Test("formatted quote lines keep > as text and unformatted ones stay quotes")
     func quoteLineSerialization() {
         let formatted = Authored("Top\n> first and more").bold("and").text
