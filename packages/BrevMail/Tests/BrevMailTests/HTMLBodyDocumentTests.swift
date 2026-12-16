@@ -203,6 +203,9 @@ struct HTMLBodyDocumentTests {
         })()
         """
         for _ in 0 ..< 200 {
+            // Querying WebKit does not drive the host's layout. Process pending
+            // layout on each check, as the replacement-document test below does.
+            window.layoutIfNeeded()
             if let checks = try? await store.webView.evaluateJavaScript(check) as? [Bool] {
                 #expect(checks == Array(repeating: true, count: 10))
                 return
