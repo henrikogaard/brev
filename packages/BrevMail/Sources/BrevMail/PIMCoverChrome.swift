@@ -121,6 +121,7 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
     @Environment(\.brevTheme) private var theme
 
     @Environment(\.organizerHinge) private var hinge
+    @State private var searchPresented = false
 
     var body: some View {
         if !hasSources {
@@ -132,7 +133,9 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
         } else if let division = hinge.organizerDivision {
             // An automatic split can collapse to an empty detail or span the fold.
             MailHingePanes(division: division, editor: .constant(nil)) {
-                NavigationStack { searchableList }
+                NavigationStack {
+                    searchableList
+                }
             } reader: {
                 detail().toolbar { done }
             }
@@ -154,13 +157,19 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
     }
 
     private var searchableList: some View {
-        list()
+        let toolbar = WorkspaceSearchToolbar(
+            isPhone: hinge.organizerDivision != nil ||
+                (horizontalSizeClass == .compact && UIDevice.current.userInterfaceIdiom == .phone)
+        )
+        return list()
             .scrollContentBackground(.hidden)
             .brevMailPaneSurface(.content)
             .searchable(
-                text: $searchText, placement: .navigationBarDrawer(displayMode: .always),
+                text: $searchText, isPresented: $searchPresented, placement: toolbar.placement,
                 prompt: Text(searchPrompt).foregroundStyle(theme.textSecondary.color)
             )
+            .modifier(toolbar)
+            .preference(key: WorkspaceSearchPresented.self, value: toolbar.isPhone && searchPresented)
             .toolbarColorScheme(theme.mode.colorScheme, for: .navigationBar)
             .environment(\.colorScheme, theme.mode.colorScheme)
     }

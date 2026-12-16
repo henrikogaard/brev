@@ -27,6 +27,7 @@ required=(
   "$snapshot_root/PIMNativeChromeSnapshotTests/workspacePositions.dock-calendar.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/workspacePositions.dock-person-2.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/workspacePositions.dock-checklist.png"
+  "$snapshot_root/PIMNativeChromeSnapshotTests/flatDirectory.flat.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/organizerPicker.services.png"
   "$snapshot_root/PhoneMessageListSnapshotTests/expandedSelection-dark.nested-selection-dark.png"
   "$snapshot_root/PhoneMessageListSnapshotTests/expandedSelection-dark.nested-selection-light.png"

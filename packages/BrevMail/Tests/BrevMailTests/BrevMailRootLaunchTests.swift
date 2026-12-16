@@ -45,6 +45,59 @@ final class BrevMailRootLaunchTests: XCTestCase {
     }
 
     @MainActor
+    func testSearchReclaimsTheBottomOfThePhoneUntilCancellation() throws {
+        struct SearchProbe: View {
+            @Environment(\.dismissSearch) private var dismissSearch
+            @Environment(\.isSearching) private var searching
+            let capture: (DismissSearchAction) -> Void
+
+            var body: some View {
+                Color.clear.onChange(of: searching) { if searching { capture(dismissSearch) } }
+            }
+        }
+        let navigation = MailNavigationState()
+        let config = MailListSearchConfiguration(showsMailboxScope: true, offersFieldTokens: true,
+                                                 offersSuggestions: true, availableExecutions: [])
+        var dismiss: DismissSearchAction?
+        var contentHeight: CGFloat = 0
+        let root = NavigationStack {
+            SearchProbe { dismiss = $0 }
+                .mailListSearch(navigation: navigation, configuration: config)
+        }
+        .background {
+            GeometryReader { geometry in
+                Color.clear.onChange(of: geometry.size.height, initial: true) { _, height in contentHeight = height }
+            }
+        }
+        .workspaceDock(selection: .constant(.mail), placement: .bottom)
+        .ignoresSafeArea(.keyboard)
+        .brevTheme(.graphite)
+        let host = UIHostingController(rootView: root)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        func settle() {
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        }
+        settle()
+        let restingHeight = contentHeight
+        XCTAssertGreaterThan(restingHeight, 0)
+        navigation.requestSearchFocus()
+        settle()
+        XCTAssertGreaterThanOrEqual(contentHeight, restingHeight + 44)
+        navigation.searchFreeText = "Power"
+        settle()
+        XCTAssertGreaterThanOrEqual(contentHeight, restingHeight + 44)
+        let cancel = try XCTUnwrap(dismiss)
+        cancel()
+        settle()
+        XCTAssertEqual(navigation.searchFreeText, "")
+        XCTAssertEqual(contentHeight, restingHeight)
+    }
+
+    @MainActor
     func testSwitcherReplacesTheVisiblePaneAndReturnsToMail() {
         let route = BrevWorkspaceRoute()
         var visible: BrevSection?
@@ -122,12 +175,12 @@ final class BrevMailRootLaunchTests: XCTestCase {
         // Supply the fold at the window lookup so every layout pass publishes
         // the same geometry, even when the simulator has no physical hinge.
         let observer = try XCTUnwrap(hingeObserver(in: host.view, reader: false))
-        for (width, height) in [(951.0, 669.0), (669.0, 951.0)] {
+        for (width, height, active) in [(951.0, 669.0, true), (951.0, 669.0, false), (669.0, 951.0, true)] {
             let size = CGSize(width: width, height: height)
             let hinge = width > height
                 ? CGRect(x: 455.5, y: 0, width: 40, height: height)
                 : CGRect(x: 0, y: 455.5, width: width, height: 40)
-            observer.windowDivisionProvider = { _ in hinge }
+            observer.windowDivisionProvider = { _ in (hinge, active) }
             host.traitOverrides.horizontalSizeClass = .regular
             window.frame.size = size
             window.layoutIfNeeded()
@@ -144,9 +197,10 @@ final class BrevMailRootLaunchTests: XCTestCase {
                 turns += 1
                 if let reader = hingeObserver(in: host.view, reader: true) {
                     frame = reader.convert(reader.bounds, to: window)
-                    readerIsAcrossHinge = window.bounds.intersects(frame) && !frame.isEmpty && (width > height
-                        ? frame.minX >= hinge.midX - 1
-                        : frame.minY >= hinge.midY - 1)
+                    let aligned = width > height ? frame.minX >= hinge.midX - 1 : frame.minY >= hinge.midY - 1
+                    let crossesCrease = frame.minX < hinge.minX && frame.maxX > hinge.maxX
+                    readerIsAcrossHinge = window.bounds.intersects(frame) && !frame.isEmpty
+                        && (active ? aligned : crossesCrease)
                 }
             } while !readerIsAcrossHinge && (turns < 3 || Date() < deadline)
             XCTAssertTrue(readerIsAcrossHinge, "Reader \(frame) missing across \(hinge) at \(size)")

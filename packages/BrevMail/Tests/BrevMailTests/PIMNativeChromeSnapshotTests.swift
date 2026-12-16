@@ -262,7 +262,7 @@ struct PIMNativeChromeSnapshotTests {
                 case .tasks: TasksRootView(model: TasksBrowsingModel(), onOpenSettings: { _ in })
                 }
             }
-            .workspaceDock(selection: .constant(section), trailingInset: 0)
+            .workspaceDock(selection: .constant(section), placement: .bottom)
             .brevTheme(.brevMonoLight)
             // Render each selection from the same phone viewport, including
             // the Mailboxes toolbar and the shared switcher.
@@ -342,16 +342,36 @@ struct PIMNativeChromeSnapshotTests {
         ), variant: variant, named: "task-detail")
     }
 
+    @Test("Flat Duo keeps the switcher outside the full-height directory and reader")
+    func flatDirectory() {
+        let size = CGSize(width: 867, height: 629)
+        let flat = MailPaneHingeLayoutPolicy.workspaceObservation(
+            windowSafeArea: CGRect(origin: .zero, size: size),
+            windowDivisionRect: CGRect(x: 455.5, y: 0, width: 40, height: 669), isActive: false
+        )
+        directorySnapshot(observation: flat, named: "flat", dock: .systemEdge)
+    }
+
     @Test("Connected Contacts shares a canvas across tablet and hinge panes", arguments: [false, true])
     func directory(hinge: Bool) {
         let size = hinge ? CGSize(width: 669, height: 951) : CGSize(width: 1024, height: 768)
         let division = hinge ? CGRect(x: 332, y: 0, width: 5, height: size.height) : nil
+        directorySnapshot(
+            observation: HingeDivisionObservation(containerSize: size, divisionRect: division),
+            named: hinge ? "duo" : "ipad", dock: hinge ? nil : .side
+        )
+    }
+
+    private func directorySnapshot(
+        observation: HingeDivisionObservation, named: String, dock: WorkspaceDockPlacement?, testName: String = #function
+    ) {
+        let size = observation.containerSize
         let contacts = ["Anders Vik", "Anna Lind", "Elias Hall", "Ingrid Dahl", "Jonas Ryland"].map { name in
             PIMContact(id: name, sourceID: "s1", collectionID: "people", providerItemKey: name,
                        displayName: name, organization: "Studio North", syncedAt: Self.today)
         }
         let selected = contacts[3]
-        let theme = hinge ? BrevTheme.graphite : .carbon
+        let theme = observation.organizerDivision == nil ? BrevTheme.carbon : .graphite
         let view = PIMNavigation(
             columnVisibility: .constant(.doubleColumn), preferredCompactColumn: .constant(.sidebar),
             layout: .contacts, hasSources: true, searchText: .constant(""), searchPrompt: "Search contacts", onDismiss: nil
@@ -362,7 +382,8 @@ struct PIMNativeChromeSnapshotTests {
         } detail: {
             ContactDetailView(contact: selected, onEdit: {}, onDelete: {})
         }
-        .environment(\.organizerHinge, HingeDivisionObservation(containerSize: size, divisionRect: division))
+        .environment(\.organizerHinge, observation)
+        .workspaceDock(selection: dock == nil ? nil : .constant(.contacts), placement: dock ?? .bottom)
         .brevTheme(theme)
         .tint(theme.accent.color)
         let host = UIHostingController(rootView: view)
@@ -371,10 +392,15 @@ struct PIMNativeChromeSnapshotTests {
             .init(displayScale: 2), .init(horizontalSizeClass: .regular),
             .init(userInterfaceStyle: .dark)
         ])
-        let config = ViewImageConfig(size: size, traits: traits)
+        let gutter: CGFloat = dock == .systemEdge ? 84 : 0
+        let config = ViewImageConfig(
+            safeArea: UIEdgeInsets(top: 0, left: 0, bottom: 0, right: gutter),
+            size: CGSize(width: size.width + gutter, height: size.height), traits: traits
+        )
         assertSnapshot(
-            of: host, as: .image(on: config, traits: traits), named: hinge ? "duo" : "ipad",
-            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+            of: host, as: .image(on: config, traits: traits), named: named,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil,
+            testName: testName
         )
     }
 

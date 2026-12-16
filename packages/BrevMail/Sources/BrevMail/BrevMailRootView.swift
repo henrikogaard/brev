@@ -1464,12 +1464,15 @@ public struct BrevMailRootView: View {
         #else
         workspacePanes.workspaceDock(
             selection: switcherWorkspace?.selection,
-            trailingInset: rootHingeObservation.organizerSetupInsets.trailing
+            placement: workspace == nil ? .bottom : .resolve(
+                size: rootHingeObservation.containerSize, isPad: UIDevice.current.userInterfaceIdiom == .pad,
+                division: rootHingeObservation.organizerDivision?.orientation
+            )
         )
         #endif
     }
 
-    // The dock belongs to the window, outside navigation and column toolbars.
+    // All four sections use one window-level switcher.
     private var switcherWorkspace: BrevWorkspace? {
         guard let workspace else { return nil }
         guard workspace.route.section == .mail else { return workspace }
@@ -1477,9 +1480,6 @@ public struct BrevMailRootView: View {
         #if os(macOS)
         return navigation.isReadingFocused ? nil : mailWorkspace
         #else
-        // The list, Mailboxes and every organizer use the same window-level
-        // row. Only the pushed reader and actions that need the bottom edge
-        // (selection and an active hinge editor) displace it.
         guard !navigation.isInSelectionMode, !isCompactReaderPresented,
               unfoldedEditor == nil else { return nil }
         return workspace
@@ -3840,7 +3840,7 @@ public struct BrevMailRootView: View {
         #endif
         .brevFontSection(.messageList)
         .brevMailPaneSurface(.messageList)
-        // Compact iOS keeps Search in the toolbar, regular width above the
+        // iPhone keeps Search in the toolbar, iPad above the
         // mailbox actions. macOS places a collapsible magnifying-glass button in this
         // column's toolbar section (see `toolbarList`) that reveals an in-pane
         // `NSSearchField` directly above the list, keeping search input, scope
@@ -3848,6 +3848,7 @@ public struct BrevMailRootView: View {
         #if os(iOS)
             .mailListSearch(navigation: navigation, configuration: listSearchConfiguration)
             .navigationTitle(Text(verbatim: selectedMessageDestinationTitle))
+            .navigationBarTitleDisplayMode(.inline)
             .mailListNavigationSubtitle(usesCompactListHeading || navigation
                 .isInSelectionMode ? nil : selectedMessageDestinationSubtitle)
             .navigationBarBackButtonHidden(navigation.isInSelectionMode)
@@ -4272,7 +4273,7 @@ public struct BrevMailRootView: View {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 0) {
                         Text(verbatim: selectedMessageDestinationTitle)
-                            .font(.title3.bold())
+                            .font(horizontalSizeClass == .compact ? .title3.bold() : .headline)
                         if let subtitle = selectedMessageDestinationSubtitle {
                             ViewThatFits(in: .horizontal) {
                                 Text(verbatim: subtitle)
@@ -4288,6 +4289,9 @@ public struct BrevMailRootView: View {
                         }
                     }
                     .lineLimit(1)
+                    // The system drops a principal item that competes with Search
+                    // and the three trailing actions in the narrow Duo toolbar.
+                    .frame(maxWidth: unfoldedDivision?.orientation == .vertical ? 72 : nil)
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
                 }
@@ -4402,10 +4406,11 @@ public struct BrevMailRootView: View {
     #endif
 
     #if os(iOS)
-    // A compact split view ignores the large-title request. Its principal
-    // item supplies both lines, so omit the system subtitle in that case.
+    // A phone or narrow Duo list needs the adaptive subtitle so the unread
+    // count survives a long account name. Preserve the full label for VoiceOver.
     private var usesCompactListHeading: Bool {
-        horizontalSizeClass == .compact && !navigation.hasActiveSearch && !navigation.isInSelectionMode
+        (horizontalSizeClass == .compact || unfoldedDivision?.orientation == .vertical)
+            && !navigation.hasActiveSearch && !navigation.isInSelectionMode
     }
     #endif
 

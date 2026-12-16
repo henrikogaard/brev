@@ -11174,6 +11174,28 @@ buttons, and package-aware localization.
 - Fixed compact Calendar navigation after Back. Agenda, Day, Week and Month request detail on every activation, even when the event ID stays the same. Shared this behavior with Contacts and Tasks and kept clearing selection from pushing a detail view.
 - The new regression test failed to build before the binding existed. It passed in 89 iPhone simulator tests and 178 macOS tests with Xcode 27.2. Lint and diff checks passed. Physical device checks were outside this review fix.
 
+## 2026-12-15 — Agent — PR #468 iOS mode switcher and Search
+
+- Move the four modes to the trailing edge in side-by-side Duo and wide landscape iPad windows. Keep the full list height, title and unread count. Share the native Search button across phone lists on iOS 26 and later. iPad keeps its search field.
+- Built BrevIOS Debug on macmini-devbox with Xcode 27.2 using isolated DerivedData after the default package resolver stalled. The isolated package resolution, 4 launch tests and 119 Swift tests passed on iPhone 17 Pro, including the three updated Contacts snapshots. Strict lint, formatting, snapshot inventory and diff checks passed.
+- With iOS 27.2 demo data, checked all four 44 pt buttons at fixed coordinates and returned to the selected message on Duo and 11-inch iPad. Checked iPhone search results and cancellation, a 110° bend, the search cursor after folding and reopening, and portrait iPad. The live organizer screens used setup states. The connected Contacts snapshots used fixtures. No physical device, live services, spoken VoiceOver or separate Release run. CI covers the Release launch guard.
+
+## 2026-12-15 — Agent — Duo reader space
+
+- Give a flat landscape Duo a narrower list and phone reader margins. Put the mode switcher inside the leading navigation destination so the final row can scroll above it and the detail has the full height. Keep a bent screen aligned to its hinge.
+- On macmini-devbox with Xcode 27.2 and iOS 27.2, the app built and 80 tests passed on iPhone 17 Pro, including launch, fold transitions, pane policies and snapshots. Inspected the new flat Contacts reference. Lint, format, snapshot inventory and diff checks passed.
+- Compared the same demo message with 3aaaa541 on the 951 × 669 pt Duo simulator. The body grew from 292 to 445 pt and Quick Reply moved down 68 pt. Checked the last folder and message, unread count, Search, all four modes, a 110° bend and folding with a draft. No live accounts, physical Duo, spoken VoiceOver or separate Release build. CI covers the Release launch guard.
+
+## 2026-12-15 — Agent — PR #468 phone search
+
+- Hide the phone's bottom mode switcher from search presentation through results. On iOS 18 and later, draw phone Mail suggestions on the same themed surface as the reader. Keep the native field, scopes and tokens, and retain native suggestions on iPad and older systems.
+- The phone height test failed before the fix. With Xcode 27.2 on macmini-devbox, BrevIOS Debug built and 5 XCTest and 99 Swift Testing tests passed on the iOS 27.2 iPhone 17 Pro simulator, including the new Graphite and Paper snapshots and three Contacts comparisons. Strict lint, format, snapshot inventory and diff checks passed.
+- Used offline demo mail to check typing, submission and cancellation on iPhone, plus folding, reopening and sender selection with an open message on Duo. The bottom row returned on dismissal. No physical devices, live accounts, spoken VoiceOver, older iOS runtimes or separate Release test locally. CI runs the Release launch guard.
+
+## 2026-12-16 — Agent — PR #468 integration
+
+- Grouped the phone search entry with the other #468 notes to keep the worklog additions from main. Checked the combined tree for conflicts and preserved both sets of entries. No app or test code changed in this step.
+
 ## 2026-12-15 — Agent — PR #466 macOS 26 review images
 
 - The macOS 26 reader job on fc524f68 selected its own OS-specific references. Reviewed its eight mismatches from run 49602886960 against the checked-in images and the macOS 27 renders. Updated seven row references for muted initials and neutral selection and the dark reader example for contrasting initials. No thresholds changed.
