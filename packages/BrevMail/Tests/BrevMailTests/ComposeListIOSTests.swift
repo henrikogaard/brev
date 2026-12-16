@@ -41,6 +41,34 @@ struct ComposeListIOSTests {
         }
     }
 
+    @Test(
+        "a list started on an empty line continues after Return when typed a key at a time",
+        arguments: [false, true]
+    )
+    func listOnEmptyLineContinuesAfterReturn(numbered: Bool) throws {
+        let tag = numbered ? "ol" : "ul"
+        let harness = Harness(text: "Intro\n")
+        let mounted = try harness.mount()
+        defer { mounted.teardown() }
+        let editor = mounted.editor
+        let target = try #require(harness.targetBox.target)
+        editor.selectedRange = NSRange(location: 6, length: 0)
+        if numbered { target.toggleNumberedList() } else { target.toggleBulletedList() }
+        for (index, word) in ["One", "Two", "Three"].enumerated() {
+            if index > 0 { editor.insertText("\n") }
+            for character in word {
+                editor.insertText(String(character))
+            }
+        }
+        harness.flush.performFlush()
+        // UIKit puts a space on the new empty list line when Return is pressed
+        // at the end of the text, and typing goes in front of it; that space
+        // is UIKit's, not the list's, so leave it out of the comparison.
+        let html = try #require(harness.html)
+            .replacingOccurrences(of: " +</li>", with: "</li>", options: .regularExpression)
+        #expect(html == "Intro<\(tag)><li>One</li><li>Two</li><li>Three</li></\(tag)>")
+    }
+
     @Test("a list started on an empty line is dropped when toggled off or the caret leaves")
     func pendingListIsDropped() throws {
         // Toggled off again before typing.

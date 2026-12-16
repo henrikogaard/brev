@@ -213,6 +213,41 @@ struct ComposeRichFormattingTests {
         }
     }
 
+    @Test(
+        "a list started on an empty line continues after Return when typed a key at a time",
+        arguments: [ComposeRichTextCommand.bulletedList, .numberedList]
+    )
+    func listOnEmptyLineContinuesAfterReturn(command: ComposeRichTextCommand) throws {
+        let tag = command == .bulletedList ? "ul" : "ol"
+        let markers = command == .bulletedList ? ["•", "•", "•"] : ["1.", "2.", "3."]
+        for (start, prefix) in [("", ""), ("Intro\n", "Intro")] {
+            let harness = Harness(text: start)
+            let editor = try harness.mount(inWindow: true)
+            editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+            try harness.perform(command, in: editor)
+            // Typed keys arrive one character at a time, as from the keyboard.
+            for (index, word) in ["One", "Two", "Three"].enumerated() {
+                if index > 0 {
+                    editor.insertNewline(nil)
+                    #expect(
+                        editor.listMarkerPlacements(in: editor.bounds).last?.marker.string == markers[index],
+                        "empty line after Return, start: \(start.debugDescription)"
+                    )
+                }
+                for character in word {
+                    editor.insertText(String(character), replacementRange: editor.selectedRange())
+                }
+            }
+            harness.flush.performFlush()
+            #expect(
+                harness.html == "\(prefix)<\(tag)><li>One</li><li>Two</li><li>Three</li></\(tag)>",
+                "start: \(start.debugDescription)"
+            )
+            editor.setSelectedRange(NSRange(location: 0, length: 0))
+            #expect(editor.listMarkerPlacements(in: editor.bounds).map(\.marker.string) == markers)
+        }
+    }
+
     @Test("choosing the same list again on an empty line turns it off before typing")
     func listOffOnEmptyLine() throws {
         let harness = Harness(text: "Intro\n")

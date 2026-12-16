@@ -305,7 +305,15 @@ final class ComposeRichTextView: NSTextView, ComposeBodyEditorRichActions {
     override func didChangeText() {
         // Before the delegate publishes the edit, so the HTML carries the list.
         if let pendingList, let textStorage {
-            pendingList.apply(to: textStorage)
+            if pendingList.apply(to: textStorage) {
+                // The typing attributes still lack the list (`NSTextView`
+                // drops it), so later keys and Return would leave the list.
+                typingAttributes[.paragraphStyle] = textStorage.attribute(
+                    .paragraphStyle,
+                    at: pendingList.location,
+                    effectiveRange: nil
+                )
+            }
             self.pendingList = nil
         }
         // NSTextView redraws only the changed lines, but the numbers below a
