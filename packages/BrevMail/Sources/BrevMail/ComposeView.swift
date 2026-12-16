@@ -403,6 +403,8 @@ public struct ComposeView: View {
     @State private var pendingUndoSendProgress = 0.0
     @State private var pendingUndoSendStartedAt: TimeInterval?
     @State private var pendingUndoSendDuration: TimeInterval = 0
+    /// An Undo Send delay of 0 is starting the send without a countdown.
+    @State private var isStartingImmediateSend = false
 
     /// Reference-backed inline-attachment and autosave session state so `close()`
     /// dismissal saves can serialize behind an in-flight autosave, reuse its
@@ -802,7 +804,7 @@ public struct ComposeView: View {
                             ],
                             theme: theme,
                             sendAction: isSendButtonDisabled ? nil : performSendButtonAction,
-                            windowCloseAction: handleWindowCloseRequest
+                            windowCloseAction: handleMacCloseRequest
                         )
                     }
                     .frame(width: 0, height: 0)
@@ -1691,8 +1693,8 @@ public struct ComposeView: View {
         toolbarButton(
             label: ComposeToolbarAction.close.accessibilityLabel,
             systemImage: "xmark",
-            isDisabled: isBusy,
-            action: close
+            isDisabled: isBusy || pendingUndoSendTask != nil,
+            action: { handleMacCloseRequest() }
         )
         // Docked in the main window, Esc belongs to the list and search; the
         // reply closes only from its own button (#302).
@@ -1700,12 +1702,11 @@ public struct ComposeView: View {
         #endif
     }
 
-    #if os(iOS)
     private var dismissalState: ComposeDismissalState {
         ComposeDismissalState(
             isDirty: isDirtyForDismissal,
             isBusy: isBusy,
-            isUndoSendPending: pendingUndoSendTask != nil,
+            isUndoSendPending: pendingUndoSendTask != nil || isStartingImmediateSend,
             hasCompletedExplicitOperation: hasCompletedExplicitOperation
         )
     }
@@ -1716,6 +1717,7 @@ public struct ComposeView: View {
         return ComposeDismissalPolicy.isDirty(current: currentDismissalContent, baseline: dismissalBaseline)
     }
 
+    #if os(iOS)
     private func handleCancelRequest(_ decision: ComposeDismissalDecision) {
         switch decision {
         case .closeNow:
@@ -1732,17 +1734,28 @@ public struct ComposeView: View {
     #endif
 
     #if os(macOS)
-    /// The window's close button, Command-W and File > Close land here before
-    /// the window closes, so they behave like the toolbar's Close and save
-    /// unsaved work as a draft. Returns whether the window may close.
-    private func handleWindowCloseRequest() -> Bool {
-        guard ComposeDismissalPolicy.allowsWindowClose(
-            isBusy: isBusy,
-            isUndoSendPending: pendingUndoSendTask != nil
-        ) else {
+    /// The toolbar's Close and the window's close button, Command-W and
+    /// File > Close (before the window closes) land here. Edits are saved as a
+    /// draft; an untouched compose closes without leaving one.
+    /// - Returns: Whether the compose closed.
+    @discardableResult
+    private func handleMacCloseRequest() -> Bool {
+        let hasWrittenDraftInSession = hasSavedDraftInSession
+            || inlineAttachmentSession.activeAutoSaveTask != nil
+            || inlineAttachmentSession.latestSavedRemoteID != nil
+        switch ComposeDismissalPolicy.macCloseDecision(
+            for: dismissalState,
+            hasWrittenDraftInSession: hasWrittenDraftInSession
+        ) {
+        case .ignore:
             return false
+        case .closeWithoutSaving:
+            // Skip the close-time autosave, as iOS Cancel does on a clean draft.
+            hasCompletedExplicitOperation = true
+            close()
+        case .saveAndClose:
+            close()
         }
-        close()
         return true
     }
     #endif
@@ -3845,7 +3858,11 @@ public struct ComposeView: View {
     private func beginUndoSend(action: @escaping @MainActor () async -> Void) {
         let delaySeconds = ComposeUndoSendPolicy.delaySeconds()
         guard delaySeconds > 0 else {
+            // Until `send()` sets `isSending`, this keeps a close from
+            // slipping in and abandoning the send.
+            isStartingImmediateSend = true
             Task { @MainActor in
+                defer { isStartingImmediateSend = false }
                 try? await ComposeUndoSendCountdown.run(
                     delaySeconds: delaySeconds,
                     onProgress: { _, _ in },
@@ -5024,7 +5041,8 @@ public struct ComposeView: View {
             )
             let inFlightAutoSave = inlineAttachmentSession.activeAutoSaveTask
             inlineAttachmentSession.isDismissalSaveInFlight = true
-            Task { @MainActor in
+            // Tracked so quitting Brev waits for this save (bounded).
+            ComposeDismissalSaveTracker.shared.track { @MainActor in
                 defer {
                     inlineAttachmentSession.isDismissalSaveInFlight = false
                     invalidateComposeOperation()

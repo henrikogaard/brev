@@ -418,6 +418,21 @@ enum MacMailAuxiliaryWindowCloseRouting {
     }
 }
 
+/// Lets quitting Brev save open compose windows first.
+public enum MacComposeWindowTermination {
+    /// Runs each open compose window's own close, which saves unsaved text as
+    /// a draft, then waits up to `timeout` for those saves. A compose that is
+    /// sending or counting down to send refuses and is left as it is.
+    @MainActor
+    public static func closeComposeWindowsAndWaitForSaves(timeout: Duration) async {
+        for window in NSApp.windows {
+            let delegate = window.toolbar?.delegate as? MacComposeToolbarDelegate
+            _ = MacMailAuxiliaryWindowCloseRouting.shouldCloseWindow(routingTo: delegate?.windowCloseAction)
+        }
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: timeout)
+    }
+}
+
 enum MacMailAuxiliaryWindowActivationPolicy {
     static func shouldActivate(
         hasWindow: Bool,
@@ -491,7 +506,7 @@ struct MacMailAuxiliaryWindowPresenter: NSViewRepresentable {
     }
 
     static func dismantleNSView(_: NSView, coordinator: Coordinator) {
-        coordinator.closeWindow(updateBinding: false)
+        coordinator.dismantle()
     }
 
     @MainActor
@@ -503,6 +518,9 @@ struct MacMailAuxiliaryWindowPresenter: NSViewRepresentable {
         private var hostingController: NSHostingController<AnyView>?
         private var activeSheet: MailNavigationState.Sheet?
         private var composeToolbarDelegate: MacComposeToolbarDelegate?
+        /// Set once the owning view is gone, so a compose closing itself then
+        /// does not write the owner's sheet binding.
+        private var isDismantled = false
 
         init(
             sheet: Binding<MailNavigationState.Sheet?>,
@@ -549,10 +567,26 @@ struct MacMailAuxiliaryWindowPresenter: NSViewRepresentable {
             activeSheet = nil
         }
 
+        /// The owning view (the main window's content) is going away. A
+        /// compose window first runs its own close, so unsaved text is saved
+        /// as a draft; the window closes either way.
+        func dismantle() {
+            isDismantled = true
+            _ = MacMailAuxiliaryWindowCloseRouting.shouldCloseWindow(
+                routingTo: composeToolbarDelegate?.windowCloseAction
+            )
+            closeWindow(updateBinding: false)
+        }
+
         /// A compose window asks the compose to close itself, so a dirty draft
         /// is saved before the window and its editor are torn down.
         func windowShouldClose(_ sender: NSWindow) -> Bool {
             guard sender === window else { return true }
+            // When the compose agrees, it has already closed this window through
+            // `onClose` → `closeWindow`, which clears the delegate. Returning
+            // `true` then lets `performClose:` call `close()` a second time on
+            // the closed window; that is a harmless no-op. Returning `false`
+            // instead would make AppKit beep on every close.
             return MacMailAuxiliaryWindowCloseRouting.shouldCloseWindow(
                 routingTo: composeToolbarDelegate?.windowCloseAction
             )
@@ -571,8 +605,11 @@ struct MacMailAuxiliaryWindowPresenter: NSViewRepresentable {
 
         private func present(_ presentedSheet: MailNavigationState.Sheet) {
             let close: () -> Void = { [weak self] in
-                self?.sheet.wrappedValue = nil
-                self?.closeWindow(updateBinding: false)
+                guard let self else { return }
+                if !isDismantled {
+                    sheet.wrappedValue = nil
+                }
+                closeWindow(updateBinding: false)
             }
             let rootView = makeContent(presentedSheet, close)
             let shouldActivate = MacMailAuxiliaryWindowActivationPolicy.shouldActivate(

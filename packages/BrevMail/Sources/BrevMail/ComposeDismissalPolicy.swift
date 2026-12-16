@@ -91,6 +91,17 @@ enum ComposeDismissalDecision: Equatable {
     case ignore
 }
 
+/// What closing a compose on Mac does. Mac has no Delete/Save prompt, so
+/// unsaved work is saved instead of asked about.
+enum ComposeMacCloseDecision: Equatable {
+    /// Nothing new to keep: close without writing a draft.
+    case closeWithoutSaving
+    /// Close and save the compose as a draft.
+    case saveAndClose
+    /// A send or save is in flight; closing now would abandon it.
+    case ignore
+}
+
 /// The Cancel / swipe-down policy for the compose sheet, modelled on iOS Mail:
 /// a clean draft closes, a dirty one asks, and nothing closes mid-operation.
 enum ComposeDismissalPolicy {
@@ -117,13 +128,21 @@ enum ComposeDismissalPolicy {
         decision(for: state)
     }
 
-    /// Whether closing a macOS compose window (close button, Command-W,
-    /// File > Close) may go ahead. macOS has no Delete/Save prompt: an allowed
-    /// close runs the compose's own close, which saves unsaved work as a
-    /// draft. Like Cancel, it is refused while a send or save is in flight or
-    /// the undo-send countdown runs, because tearing the window down then
-    /// would abandon the send.
-    static func allowsWindowClose(isBusy: Bool, isUndoSendPending: Bool) -> Bool {
-        !isBusy && !isUndoSendPending
+    /// The outcome of closing a compose on Mac: its window (close button,
+    /// Command-W, File > Close) or its toolbar Close. Like Cancel, it is
+    /// refused mid-operation, and an untouched compose (an unedited reply
+    /// included) leaves no draft behind. Edits are saved rather than asked
+    /// about, and so is a compose an autosave already wrote, so the saved
+    /// draft ends up matching what was on screen.
+    /// - Parameter hasWrittenDraftInSession: An autosave or save wrote, or is
+    ///   writing, this compose's draft.
+    static func macCloseDecision(
+        for state: ComposeDismissalState,
+        hasWrittenDraftInSession: Bool
+    ) -> ComposeMacCloseDecision {
+        if state.isBusy || state.isUndoSendPending { return .ignore }
+        if state.hasCompletedExplicitOperation { return .closeWithoutSaving }
+        if !state.isDirty, !hasWrittenDraftInSession { return .closeWithoutSaving }
+        return .saveAndClose
     }
 }

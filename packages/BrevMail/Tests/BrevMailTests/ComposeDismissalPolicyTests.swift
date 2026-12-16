@@ -138,17 +138,40 @@ struct ComposeDismissalPolicyTests {
         #expect(ComposeDismissalPolicy.decision(forAttemptedSwipeWith: dirty) == .askDeleteOrSave)
     }
 
-    // MARK: macOS window close
+    // MARK: macOS close (window close button, Command-W, File > Close, toolbar Close)
 
-    @Test("closing an idle compose window goes through the compose close, which saves unsaved work")
-    func idleWindowCloseIsAllowed() {
-        #expect(ComposeDismissalPolicy.allowsWindowClose(isBusy: false, isUndoSendPending: false))
+    @Test("closing an untouched compose on Mac, including a prefilled reply, closes without saving a draft")
+    func macCloseOfCleanComposeSkipsSave() {
+        #expect(ComposeDismissalPolicy.macCloseDecision(for: state(), hasWrittenDraftInSession: false)
+            == .closeWithoutSaving)
     }
 
-    @Test("closing a compose window is refused while sending, saving or counting down to send")
-    func windowCloseIsRefusedMidOperation() {
-        #expect(!ComposeDismissalPolicy.allowsWindowClose(isBusy: true, isUndoSendPending: false))
-        #expect(!ComposeDismissalPolicy.allowsWindowClose(isBusy: false, isUndoSendPending: true))
+    @Test("closing an edited compose on Mac saves it as a draft")
+    func macCloseOfDirtyComposeSaves() {
+        #expect(ComposeDismissalPolicy.macCloseDecision(for: state(isDirty: true), hasWrittenDraftInSession: false)
+            == .saveAndClose)
+    }
+
+    @Test("a compose an autosave already wrote is saved again on close, even when it matches the opening state")
+    func macCloseAfterAutosaveSaves() {
+        #expect(ComposeDismissalPolicy.macCloseDecision(for: state(), hasWrittenDraftInSession: true)
+            == .saveAndClose)
+    }
+
+    @Test("a finished send, save or discard closes without saving again")
+    func macCloseAfterExplicitOperationSkipsSave() {
+        #expect(ComposeDismissalPolicy.macCloseDecision(
+            for: state(isDirty: true, hasCompletedExplicitOperation: true),
+            hasWrittenDraftInSession: true
+        ) == .closeWithoutSaving)
+    }
+
+    @Test("closing on Mac is refused while sending, saving or counting down to send")
+    func macCloseIsRefusedMidOperation() {
+        #expect(ComposeDismissalPolicy.macCloseDecision(for: state(isDirty: true, isBusy: true),
+                                                        hasWrittenDraftInSession: false) == .ignore)
+        #expect(ComposeDismissalPolicy.macCloseDecision(for: state(isDirty: true, isUndoSendPending: true),
+                                                        hasWrittenDraftInSession: false) == .ignore)
     }
 
     // MARK: User-authored body
