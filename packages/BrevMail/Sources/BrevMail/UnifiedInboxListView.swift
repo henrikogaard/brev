@@ -679,6 +679,9 @@ struct UnifiedInboxListView: View {
                         selectAdjacentItem(forward: true)
                         return .handled
                     }
+                    .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+                        handleThreadDisclosureKey(press)
+                    }
                     .onKeyPress(.return) {
                         listKeyboardFocus = true
                         activateSelectedItemFromKeyboard()
@@ -1891,7 +1894,8 @@ struct UnifiedInboxListView: View {
                     },
                     fontFamily: mailboxFontFamily,
                     textSize: mailboxTextSize,
-                    density: mailboxListDensity
+                    density: mailboxListDensity,
+                    quickActions: rowQuickActions(for: child)
                 )
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
@@ -2014,6 +2018,7 @@ struct UnifiedInboxListView: View {
                 )
             }
         }
+        .withQuickActions(rowQuickActions(for: item))
         .accessibilityHint(showsRowSourceContext ? item.sourceSubtitle : "")
         .messageListRowContent()
         .draggable(item.dragRepresentation)
@@ -2504,6 +2509,44 @@ struct UnifiedInboxListView: View {
             .tint(theme.textSecondary.color)
         default:
             EmptyView()
+        }
+    }
+
+    /// Hover quick-triage actions for a macOS row. iOS rows keep their swipe actions.
+    private func rowQuickActions(for item: UnifiedInboxItem) -> MessageRowQuickActions? {
+        #if os(macOS)
+        MessageRowQuickActions(
+            actions: MessageRowQuickActions.available(canArchive: item.archiveFolder != nil),
+            isEnabled: !isMutationActionBlocked
+        ) { action in
+            performRowQuickAction(action, for: item)
+        }
+        #else
+        nil
+        #endif
+    }
+
+    /// Runs a quick-triage action through the row's swipe and keyboard paths:
+    /// undo, rollback and the permanent-delete confirmation all apply.
+    private func performRowQuickAction(_ action: MessageRowQuickAction, for item: UnifiedInboxItem) {
+        guard !isMutationActionBlocked else { return }
+        switch action {
+        case .archive:
+            performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .archive))
+            Task { await archive(item) }
+        case .delete:
+            performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
+            if isPermanentDelete(for: item) {
+                pendingDeleteItemID = item.id
+            } else {
+                Task { await delete(item) }
+            }
+        case .toggleFlag:
+            performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .toggleFlag))
+            Task { await setFlagged(!item.header.isFlagged, for: [item]) }
+        case .toggleRead:
+            performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .toggleRead))
+            Task { await setRead(!item.header.isRead, for: [item]) }
         }
     }
 
@@ -3707,6 +3750,35 @@ struct UnifiedInboxListView: View {
         if let item = selection.order.adjacent(to: selection.row, forward: forward) {
             selectMessage(item, claimsKeyboardFocus: claimsKeyboardFocus, clearsBulkSelection: false)
         }
+    }
+
+    /// → expands the selected thread; ← collapses it, or moves from a reply
+    /// to its parent. A collapsed thread keeps an older selected reply
+    /// selected; its parent row shows it.
+    private func handleThreadDisclosureKey(_ press: KeyPress) -> KeyPress.Result {
+        guard let direction = MessageListKeyboardNavigation.threadDirection(for: press.key, modifiers: press.modifiers)
+        else { return .ignored }
+        let selection = keyboardSelection
+        let action = direction == .expand
+            ? selection.order.model.rightArrowAction(from: selection.row)
+            : selection.order.model.leftArrowAction(from: selection.row)
+        guard let action else { return .ignored }
+        listKeyboardFocus = true
+        switch action {
+        case .select(let id):
+            if let item = selection.order.item(for: id) {
+                selectMessage(item, claimsKeyboardFocus: true, clearsBulkSelection: false)
+            }
+        case .expand(let threadKey):
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                _ = expandedThreadKeys.insert(threadKey)
+            }
+        case .collapse(let threadKey):
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                _ = expandedThreadKeys.remove(threadKey)
+            }
+        }
+        return .handled
     }
 
     /// Single-key mail actions with the list focused (#300).

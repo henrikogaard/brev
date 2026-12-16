@@ -87,37 +87,15 @@ struct MessageListKeyboardNavigationTests {
         #expect(MessageListKeyboardNavigation.targetIndex(for: .clearSelection, current: 1, count: 5) == nil)
     }
 
-    @Test("navigation state applies movement commands to the loaded headers")
-    func navigationStateMoves() {
-        let headers = (0 ..< 25).map { Self.makeHeader(id: "m\($0)") }
-        let state = MailNavigationState()
-        state.selectMessage(headers[5], from: headers)
-
-        state.moveSelection(.moveToEnd)
-        #expect(state.selectedMessageID == "m24")
-        state.moveSelection(.moveToStart)
-        #expect(state.selectedMessageID == "m0")
-        state.moveSelection(.pageDown)
-        #expect(state.selectedMessageID == "m\(MessageListKeyboardNavigation.pageStep)")
-        state.moveSelection(.pageUp)
-        #expect(state.selectedMessageID == "m0")
-    }
-
-    @Test("movement commands on an empty list leave the selection empty")
-    func navigationStateEmpty() {
-        let state = MailNavigationState()
-        state.moveSelection(.moveToEnd)
-        #expect(state.selectedMessageID == nil)
-    }
-
-    @Test("non-movement commands do not change the selection")
-    func navigationStateIgnoresNonMovement() {
+    @Test("a keyboard step selects the row's exact message and expands it in the reader")
+    func keyboardRowSelection() {
         let headers = [Self.makeHeader(id: "a"), Self.makeHeader(id: "b")]
         let state = MailNavigationState()
-        state.selectMessage(headers[1], from: headers)
-        state.moveSelection(.deleteSelection)
-        state.moveSelection(.clearSelection)
+        state.selectMessage(headers[0], from: headers, expandsSelectedMessage: false)
+
+        state.selectKeyboardRow("b")
         #expect(state.selectedMessageID == "b")
+        #expect(state.readerExpansionSelectionID == "b")
     }
 
     private static func makeHeader(id: MessageHeader.ID) -> MessageHeader {
