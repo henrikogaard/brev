@@ -43,7 +43,7 @@ release, a public TestFlight invitation or a stable download.
 
 | Device | View | Size (px) | Light | Dark |
 | --- | --- | --- | --- | --- |
-| Mac | Mail | 1460 × 846 | [Paper](macos-mail-light.png) | [Graphite](macos-mail-dark.png) |
+| Mac | Mail | 1460 × 826 | [Paper](macos-mail-light.png) | [Graphite](macos-mail-dark.png) |
 | Mac | Calendar | 1390 × 766 | [Paper](macos-calendar-light.png) | [Graphite](macos-calendar-dark.png) |
 | Mac | Contacts | 1090 × 710 | [Paper](macos-contacts-light.png) | [Graphite](macos-contacts-dark.png) |
 | Mac | Tasks | 1090 × 710 | [Paper](macos-tasks-light.png) | [Graphite](macos-tasks-dark.png) |

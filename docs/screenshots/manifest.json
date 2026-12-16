@@ -9,8 +9,8 @@
     {
       "path": "docs/screenshots/macos-mail-light.png",
       "width": 1460,
-      "height": 846,
-      "bytes": 271920,
+      "height": 826,
+      "bytes": 287262,
       "device": "Mac",
       "surface": "Mail",
       "role": "hero",
@@ -21,8 +21,8 @@
     {
       "path": "docs/screenshots/macos-mail-dark.png",
       "width": 1460,
-      "height": 846,
-      "bytes": 270644,
+      "height": 826,
+      "bytes": 286194,
       "device": "Mac",
       "surface": "Mail",
       "role": "hero",
