@@ -213,6 +213,67 @@ struct ComposeRichFormattingTests {
         }
     }
 
+    @Test("choosing the same list again on an empty line turns it off before typing")
+    func listOffOnEmptyLine() throws {
+        let harness = Harness(text: "Intro\n")
+        let editor = try harness.mount()
+        editor.setSelectedRange(NSRange(location: 6, length: 0))
+        try harness.perform(.bulletedList, in: editor)
+        try harness.perform(.bulletedList, in: editor)
+        #expect(try !Self.hasMarkerInk(in: editor, paragraphAt: 6))
+        editor.insertText("Item", replacementRange: editor.selectedRange())
+        harness.flush.performFlush()
+        #expect(harness.html == "Intro<br>Item")
+    }
+
+    @Test("a list started on an empty line is dropped when the caret leaves, text changes elsewhere, or formatting is cleared")
+    func pendingListIsDropped() throws {
+        // The caret moves away before typing.
+        var harness = Harness(text: "Intro\n")
+        var editor = try harness.mount()
+        editor.setSelectedRange(NSRange(location: 6, length: 0))
+        try harness.perform(.numberedList, in: editor)
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        editor.insertText("A ", replacementRange: editor.selectedRange())
+        editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+        editor.insertText("Item", replacementRange: editor.selectedRange())
+        harness.flush.performFlush()
+        #expect(harness.html == "A Intro<br>Item")
+
+        // Text reaches the empty line without typing (undo, a signature), then
+        // the caret goes to another paragraph.
+        harness = Harness(text: "Intro\n")
+        editor = try harness.mount()
+        editor.setSelectedRange(NSRange(location: 6, length: 0))
+        try harness.perform(.bulletedList, in: editor)
+        editor.textStorage?.append(NSAttributedString(string: "foo"))
+        editor.setSelectedRange(NSRange(location: 5, length: 0))
+        editor.insertText("!", replacementRange: editor.selectedRange())
+        harness.flush.performFlush()
+        #expect(harness.html == "Intro!<br>foo")
+
+        // Clear Formatting drops the waiting list too.
+        harness = Harness(text: "Intro\n")
+        editor = try harness.mount()
+        editor.setSelectedRange(NSRange(location: 6, length: 0))
+        try harness.perform(.bulletedList, in: editor)
+        try harness.perform(.clearFormatting, in: editor)
+        editor.setSelectedRange(NSRange(location: 6, length: 0))
+        editor.insertText("Item", replacementRange: editor.selectedRange())
+        harness.flush.performFlush()
+        #expect(harness.html == "Intro<br>Item")
+    }
+
+    @Test("a right-to-left list item shows its marker in the right-hand indent")
+    func rightToLeftMarker() throws {
+        let harness = Harness(text: "مرحبا بالعالم")
+        let editor = try harness.mount()
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        try harness.perform(.bulletedList, in: editor)
+        #expect(try Self.hasMarkerInk(in: editor, paragraphAt: 0, rightToLeft: true))
+        #expect(harness.html == "<ul><li>مرحبا بالعالم</li></ul>")
+    }
+
     @Test("a list shows its markers while writing without putting them in the text or HTML")
     func listMarkersWhileWriting() throws {
         let harness = Harness(text: "One\nTwo")
@@ -250,7 +311,12 @@ struct ComposeRichFormattingTests {
     /// leading indent of the paragraph's first line (or of the empty last line
     /// when `index` is the text length), left of its first glyph,
     /// where a list marker belongs.
-    private static func hasMarkerInk(in editor: NSTextView, paragraphAt index: Int) throws -> Bool {
+    /// With `rightToLeft`, looks in the right-hand indent instead.
+    private static func hasMarkerInk(
+        in editor: NSTextView,
+        paragraphAt index: Int,
+        rightToLeft: Bool = false
+    ) throws -> Bool {
         let layoutManager = try #require(editor.layoutManager)
         let container = try #require(editor.textContainer)
         layoutManager.ensureLayout(for: container)
@@ -263,14 +329,23 @@ struct ComposeRichFormattingTests {
         } else {
             // The empty last line, where the caret sits before anything is typed.
             fragment = layoutManager.extraLineFragmentRect
+            // Its used rect leaves out the padding a typed glyph gets.
             textStart = editor.textContainerOrigin.x + layoutManager.extraLineFragmentUsedRect.minX
+                + container.lineFragmentPadding
         }
-        let gutter = NSRect(
+        var gutter = NSRect(
             x: editor.textContainerOrigin.x,
             y: editor.textContainerOrigin.y + fragment.minY,
             width: textStart - editor.textContainerOrigin.x - 1,
             height: fragment.height
         )
+        if rightToLeft {
+            let style = editor.textStorage?.attribute(.paragraphStyle, at: index, effectiveRange: nil) as? NSParagraphStyle
+            let textEnd = editor.textContainerOrigin.x + fragment.maxX - container.lineFragmentPadding
+                - (style?.firstLineHeadIndent ?? 0)
+            gutter.origin.x = textEnd + 1
+            gutter.size.width = editor.textContainerOrigin.x + fragment.maxX - gutter.minX
+        }
         guard gutter.width > 0 else { return false }
         let rep = try #require(editor.bitmapImageRepForCachingDisplay(in: editor.bounds))
         editor.cacheDisplay(in: editor.bounds, to: rep)
@@ -278,8 +353,8 @@ struct ComposeRichFormattingTests {
         let rows = Int(gutter.minY * scale) ..< Int(gutter.maxY * scale)
         let columns = Int(gutter.minX * scale) ..< Int(gutter.maxX * scale)
         for row in rows {
-            // The far right of the same row is background in these short lines.
-            guard let background = rep.colorAt(x: rep.pixelsWide - 1, y: row) else { continue }
+            // The far end of the same row, away from the marker, is background in these short lines.
+            guard let background = rep.colorAt(x: rightToLeft ? 0 : rep.pixelsWide - 1, y: row) else { continue }
             for column in columns {
                 guard let pixel = rep.colorAt(x: column, y: row) else { continue }
                 // The editor may not paint its background, so compare coverage too.

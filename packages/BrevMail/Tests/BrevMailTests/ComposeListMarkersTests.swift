@@ -12,11 +12,16 @@
 
 #if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 @testable import BrevMail
 import Testing
 
 /// The macOS compose editor draws list markers itself because TextKit 1 does
 /// not (2026-12-16: Bulleted List indented the line but showed no bullet).
+/// The pending-list rule for an empty line is shared with the iOS editor, so
+/// this suite runs on both.
 @Suite("Compose list markers")
 struct ComposeListMarkersTests {
     @Test("bulleted paragraphs get a bullet and plain ones none")
@@ -76,17 +81,34 @@ struct ComposeListMarkersTests {
         #expect(afterReturn.typingStyle.textLists.isEmpty)
     }
 
-    @Test("a pending list goes on the first text typed on its line and lapses when the caret leaves")
-    func pendingList() {
+    @Test("markers for part of the text are numbered from the start of their list")
+    func visibleRange() {
+        let text = Self.body([("Plain", nil), ("A", .decimal), ("B", .decimal), ("C", .decimal), ("End", nil)])
+        let cLocation = (text.string as NSString).range(of: "C").location
+        #expect(ComposeListMarkers.items(in: text, intersecting: NSRange(location: cLocation, length: 1)) == [
+            .init(characterIndex: cLocation, marker: "3.")
+        ])
+        #expect(ComposeListMarkers.items(in: text, intersecting: NSRange(location: 0, length: 3)).isEmpty)
+    }
+
+    @Test("a pending list goes on text typed on its line and on nothing else")
+    func pendingList() throws {
         let pending = ComposePendingList(markerFormat: .decimal, location: 6)
-        let storage = NSTextStorage(string: "Intro\n")
-        #expect(!pending.apply(to: storage))
-        #expect(pending.isPending(textLength: 6, selection: NSRange(location: 6, length: 0)))
-        #expect(!pending.isPending(textLength: 6, selection: NSRange(location: 2, length: 0)))
-        #expect(!pending.isPending(textLength: 5, selection: NSRange(location: 5, length: 0)))
-        storage.append(NSAttributedString(string: "Item"))
-        #expect(pending.isPending(textLength: 10, selection: NSRange(location: 10, length: 0)))
-        #expect(pending.apply(to: storage))
+        let caret = NSRange(location: 6, length: 0)
+        #expect(pending.afterSelectionChange(textLength: 6, selection: caret) == pending)
+        #expect(pending.afterSelectionChange(textLength: 6, selection: NSRange(location: 2, length: 0)) == nil)
+        // Text that reached the line without typing (undo, a signature) ends it.
+        #expect(pending.afterSelectionChange(textLength: 9, selection: NSRange(location: 9, length: 0)) == nil)
+        #expect(pending.beforeEdit(replacing: NSRange(location: 2, length: 0), with: "x", textLength: 6) == nil)
+        #expect(pending.beforeEdit(replacing: caret, with: "x", textLength: 9) == nil)
+        #expect(pending.beforeEdit(replacing: caret, with: "\n", textLength: 6) == nil)
+        #expect(pending.beforeEdit(replacing: caret, with: nil, textLength: 6) == nil)
+
+        let storage = NSTextStorage(string: "Intro\nItem")
+        #expect(!pending.apply(to: storage), "only an armed edit takes the list")
+        let armed = try #require(pending.beforeEdit(replacing: caret, with: "Item", textLength: 6) as ComposePendingList?)
+        #expect(armed.afterSelectionChange(textLength: 10, selection: NSRange(location: 10, length: 0)) == armed)
+        #expect(armed.apply(to: storage))
         #expect(ComposeListMarkers.items(in: storage) == [.init(characterIndex: 6, marker: "1.")])
         #expect(ComposeRichTextHTMLSerializer.html(from: storage) == "Intro<ol><li>Item</li></ol>")
     }
@@ -117,4 +139,3 @@ struct ComposeListMarkersTests {
         return result
     }
 }
-#endif
