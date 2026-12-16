@@ -74,11 +74,19 @@ struct NWConnectionSocketTransportTests {
         )
     }
 
-    @Test("treats only TLS errors as fatal while the connection waits")
-    func classifiesWaitingErrors() {
-        #expect(NWConnectionSocketTransport.isTLSError(.tls(errSSLBadCert)))
-        #expect(!NWConnectionSocketTransport.isTLSError(.posix(.ECONNREFUSED)))
-        #expect(!NWConnectionSocketTransport.isTLSError(.dns(-65554)))
+    @Test("connect timeout reports the TLS error the connection waited on")
+    func timeoutReasonNamesTLSError() {
+        let tls = NWConnectionSocketTransport.timeoutReason(lastWaitingError: .tls(errSSLBadCert))
+        #expect(tls.hasPrefix("TLS handshake failed: "))
+        #expect(tls.contains("-9808"))
+    }
+
+    @Test("connect timeout stays a timeout for non-TLS waiting errors")
+    func timeoutReasonForOtherErrors() {
+        let timedOut = "Connection timed out before the handshake completed."
+        #expect(NWConnectionSocketTransport.timeoutReason(lastWaitingError: nil) == timedOut)
+        #expect(NWConnectionSocketTransport.timeoutReason(lastWaitingError: .posix(.ECONNREFUSED)) == timedOut)
+        #expect(NWConnectionSocketTransport.timeoutReason(lastWaitingError: .dns(-65554)) == timedOut)
     }
 }
 
