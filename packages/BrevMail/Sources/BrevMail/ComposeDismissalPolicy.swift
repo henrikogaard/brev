@@ -265,4 +265,24 @@ enum ComposeDismissalPolicy {
     static func comparesAgainstBlank(isRecoveredDraft: Bool, isPrefilledNewMessage: Bool, isMac: Bool) -> Bool {
         isRecoveredDraft || (isPrefilledNewMessage && !isMac)
     }
+
+    /// The state close and Cancel compare a compose against. Text carried
+    /// over from the quick reply field is the user's own writing, so a reply
+    /// that carries it counts as edited until that text is removed.
+    /// - Parameters:
+    ///   - opening: The compose as it opened.
+    ///   - comparesAgainstBlank: See `comparesAgainstBlank(isRecoveredDraft:isPrefilledNewMessage:isMac:)`.
+    ///   - carriesQuickReplyText: The reply opened with text from the quick
+    ///     reply field.
+    static func openingBaseline(
+        for opening: ComposeDismissalContent,
+        comparesAgainstBlank: Bool,
+        carriesQuickReplyText: Bool
+    ) -> ComposeDismissalContent {
+        if comparesAgainstBlank { return .blank }
+        guard carriesQuickReplyText else { return opening }
+        var baseline = opening
+        baseline.userBody = ""
+        return baseline
+    }
 }

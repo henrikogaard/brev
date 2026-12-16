@@ -1752,6 +1752,11 @@ public struct ComposeView: View {
     /// - Returns: Whether the compose closed.
     @discardableResult
     private func handleMacCloseRequest(_ reason: ComposeMacCloseReason = .window) -> Bool {
+        // The editor publishes HTML 50 ms after an edit. Publish it now, so a
+        // formatting change made just before Command-W counts, and let the
+        // baseline adopt the editor's first HTML for the opening text.
+        htmlPublicationFlushBox.performFlush()
+        closeBaseline?.observe(autoSaveFingerprint)
         var state = dismissalState
         state.isDirty = isDirtyForMacClose
         switch ComposeDismissalPolicy.macCloseDecision(
@@ -1811,7 +1816,8 @@ public struct ComposeView: View {
     /// Records the opening state once. Sessions that exist nowhere on the
     /// server yet (recovered drafts; `mailto:` prefills on iOS) are compared
     /// against a blank compose so Cancel always offers to save them. On Mac an
-    /// untouched prefill closes without a draft.
+    /// untouched prefill closes without a draft. A reply's prefill is text the
+    /// user typed in the quick reply field, so it counts as an edit.
     private func captureDismissalBaselineIfNeeded() {
         guard dismissalBaseline == nil else { return }
         #if os(macOS)
@@ -1824,7 +1830,11 @@ public struct ComposeView: View {
             isPrefilledNewMessage: prefill != nil && restoredDraft == nil && replyingTo == nil && forwardingFrom == nil,
             isMac: isMac
         )
-        dismissalBaseline = isUnsavedSession ? .blank : currentDismissalContent
+        dismissalBaseline = ComposeDismissalPolicy.openingBaseline(
+            for: currentDismissalContent,
+            comparesAgainstBlank: isUnsavedSession,
+            carriesQuickReplyText: replyingTo != nil && restoredDraft == nil && prefill?.bodyText.isEmpty == false
+        )
         closeBaseline = ComposeCloseBaseline(autoSaveFingerprint)
     }
 

@@ -242,6 +242,34 @@ struct ComposeDismissalPolicyTests {
         #expect(!ComposeDismissalPolicy.comparesAgainstBlank(isRecoveredDraft: false, isPrefilledNewMessage: false, isMac: true))
     }
 
+    @Test("a reply that carries quick-reply text counts as edited until that text is removed")
+    func replyCarryingQuickReplyTextIsEdited() {
+        let opening = ComposeDismissalContent(
+            to: ["ada@example.com"], cc: [], bcc: [], subject: "Re: Lunch", userBody: "Sounds good!", attachmentCount: 0
+        )
+        let baseline = ComposeDismissalPolicy.openingBaseline(
+            for: opening, comparesAgainstBlank: false, carriesQuickReplyText: true
+        )
+        #expect(ComposeDismissalPolicy.isDirty(current: opening, baseline: baseline))
+
+        var cleared = opening
+        cleared.userBody = "\n"
+        #expect(!ComposeDismissalPolicy.isDirty(current: cleared, baseline: baseline))
+    }
+
+    @Test("other composes keep their opening state, or a blank one, as baseline")
+    func openingBaselineWithoutQuickReplyText() {
+        let opening = ComposeDismissalContent(
+            to: ["ada@example.com"], cc: [], bcc: [], subject: "Re: Lunch", userBody: "", attachmentCount: 0
+        )
+        #expect(ComposeDismissalPolicy.openingBaseline(
+            for: opening, comparesAgainstBlank: false, carriesQuickReplyText: false
+        ) == opening)
+        #expect(ComposeDismissalPolicy.openingBaseline(
+            for: opening, comparesAgainstBlank: true, carriesQuickReplyText: true
+        ) == blank)
+    }
+
     // MARK: Changes beyond the visible text
 
     private func fingerprint(
