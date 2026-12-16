@@ -27,6 +27,33 @@ struct MessageRowQuickActionsTests {
         #expect(MessageRowQuickActions.available(canArchive: false) == [.delete, .toggleFlag, .toggleRead])
     }
 
+    @Test("Archive needs an archive folder and is hidden for a row already in it")
+    func archiveHiddenInArchiveFolder() {
+        #expect(MessageRowQuickActions.canArchive(folderID: "inbox", archiveFolderID: "archive"))
+        #expect(!MessageRowQuickActions.canArchive(folderID: "archive", archiveFolderID: "archive"))
+        #expect(!MessageRowQuickActions.canArchive(folderID: "inbox", archiveFolderID: nil))
+    }
+
+    #if os(macOS)
+    @Test("a double-click on a quick-action button never opens the row's window")
+    @MainActor
+    func doubleClickOnBarIsSwallowed() {
+        let pointer = MessageRowQuickActionPointer()
+        #expect(pointer.allowsRowDoubleClick)
+        pointer.pointerEntered(bar: "a")
+        #expect(!pointer.allowsRowDoubleClick)
+        // Another bar leaving or disappearing does not clear the bar under the pointer.
+        pointer.pointerLeft(bar: "b")
+        #expect(!pointer.allowsRowDoubleClick)
+        pointer.pointerLeft(bar: "a")
+        #expect(pointer.allowsRowDoubleClick)
+        // A bar that disappears under the pointer (row archived) never leaves double-click blocked.
+        pointer.pointerEntered(bar: "c")
+        pointer.pointerLeft(bar: "c")
+        #expect(pointer.allowsRowDoubleClick)
+    }
+    #endif
+
     @Test("titles reuse the context-menu wording and follow the message state")
     func titlesFollowState() {
         let unread = Self.header(isRead: false, isFlagged: false)

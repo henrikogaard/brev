@@ -59,6 +59,12 @@ struct MessageRowQuickActions {
         canArchive ? [.archive, .delete, .toggleFlag, .toggleRead] : [.delete, .toggleFlag, .toggleRead]
     }
 
+    /// Archive needs the archive folder, and a row already in it has nowhere to go.
+    static func canArchive(folderID: Folder.ID, archiveFolderID: Folder.ID?) -> Bool {
+        guard let archiveFolderID else { return false }
+        return folderID != archiveFolderID
+    }
+
     /// The bar belongs to a hovered row; selection mode has its own checkboxes.
     static func showsBar(isHovered: Bool, isInSelectionMode: Bool, hasActions: Bool) -> Bool {
         isHovered && !isInSelectionMode && hasActions
@@ -71,6 +77,32 @@ struct MessageRowQuickActions {
 }
 
 #if os(macOS)
+/// Which quick-action bar the pointer rests on. A row's double-click opens a
+/// window through a `simultaneousGesture` on the whole row, which also sees
+/// clicks on the bar's buttons; the row handlers ask this before opening.
+/// Not observable, so pointer motion never re-renders a row.
+@MainActor
+final class MessageRowQuickActionPointer {
+    static let shared = MessageRowQuickActionPointer()
+
+    private var barUnderPointer: AnyHashable?
+
+    /// False while the pointer is on a quick-action bar.
+    var allowsRowDoubleClick: Bool {
+        barUnderPointer == nil
+    }
+
+    func pointerEntered(bar: AnyHashable) {
+        barUnderPointer = bar
+    }
+
+    /// Also called when a bar disappears, so a removed row cannot leave
+    /// double-click blocked. Only the bar under the pointer clears it.
+    func pointerLeft(bar: AnyHashable) {
+        if barUnderPointer == bar { barUnderPointer = nil }
+    }
+}
+
 /// Compact action buttons laid over the row's trailing date and metadata, so
 /// row text never moves. Only this leaf reads the hover flag; pointer motion
 /// does not re-evaluate the row body.
@@ -106,6 +138,14 @@ struct MessageRowQuickActionsBar: View {
                     }
             }
             .disabled(!quickActions.isEnabled)
+            .onHover { inside in
+                if inside {
+                    MessageRowQuickActionPointer.shared.pointerEntered(bar: header.id)
+                } else {
+                    MessageRowQuickActionPointer.shared.pointerLeft(bar: header.id)
+                }
+            }
+            .onDisappear { MessageRowQuickActionPointer.shared.pointerLeft(bar: header.id) }
             // The row exposes the same actions as named accessibility actions,
             // which do not depend on hover; hiding the bar avoids duplicates.
             .accessibilityHidden(true)
@@ -137,17 +177,16 @@ struct MessageRowQuickActionsBar: View {
 
 extension View {
     /// Exposes a row's quick-triage actions to VoiceOver and other assistive
-    /// tools as named actions, independent of pointer hover.
-    @ViewBuilder
+    /// tools as named actions, independent of pointer hover. Always attached:
+    /// branching on `isEnabled`, which flips around every mutation, would
+    /// change every row's identity and reset its state and VoiceOver focus.
     func messageRowQuickActionAccessibility(_ quickActions: MessageRowQuickActions?, header: MessageHeader) -> some View {
-        if let quickActions, quickActions.isEnabled {
-            accessibilityActions {
+        accessibilityActions {
+            if let quickActions, quickActions.isEnabled {
                 ForEach(quickActions.actions, id: \.self) { action in
                     Button(action.title(for: header)) { quickActions.perform(action) }
                 }
             }
-        } else {
-            self
         }
     }
 }

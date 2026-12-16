@@ -1708,7 +1708,7 @@ public struct MessageListView: View {
             // disambiguate reliably on macOS List rows.
             .simultaneousGesture(
                 TapGesture(count: 2).onEnded {
-                    guard folder?.role != .drafts else { return }
+                    guard folder?.role != .drafts, Self.allowsRowDoubleClick else { return }
                     onOpenInNewWindow?(header)
                 }
             )
@@ -1987,11 +1987,22 @@ public struct MessageListView: View {
         }
     }
 
+    /// A double-click on a hover quick-action button must not also open the window.
+    private static var allowsRowDoubleClick: Bool {
+        #if os(macOS)
+        MessageRowQuickActionPointer.shared.allowsRowDoubleClick
+        #else
+        true
+        #endif
+    }
+
     /// Hover quick-triage actions for a macOS row. iOS rows keep their swipe actions.
     private func rowQuickActions(for header: MessageHeader) -> MessageRowQuickActions? {
         #if os(macOS)
         MessageRowQuickActions(
-            actions: MessageRowQuickActions.available(canArchive: archiveFolder != nil),
+            actions: MessageRowQuickActions.available(
+                canArchive: MessageRowQuickActions.canArchive(folderID: header.folderID, archiveFolderID: archiveFolder?.id)
+            ),
             isEnabled: !isMutationActionBlocked
         ) { action in
             performRowQuickAction(action, for: header)
@@ -2417,7 +2428,8 @@ public struct MessageListView: View {
                         FolderMessageRowContextMenu(header: child, buildMenu: { messageContextMenu(for: $0) })
                     }
                     .simultaneousGesture(TapGesture(count: 2).onEnded {
-                        guard !navigation.isInSelectionMode, folder?.role != .drafts else { return }
+                        guard !navigation.isInSelectionMode, folder?.role != .drafts,
+                              MessageRowQuickActionPointer.shared.allowsRowDoubleClick else { return }
                         onOpenInNewWindow?(child)
                     })
                 #endif

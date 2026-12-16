@@ -1903,7 +1903,8 @@ struct UnifiedInboxListView: View {
                 #if os(macOS)
                     .contextMenu { messageContextMenu(for: child) }
                     .simultaneousGesture(TapGesture(count: 2).onEnded {
-                        guard !isInSelectionMode, child.folder.role != .drafts else { return }
+                        guard !isInSelectionMode, child.folder.role != .drafts,
+                              MessageRowQuickActionPointer.shared.allowsRowDoubleClick else { return }
                         openInNewWindow(child)
                     })
                 #endif
@@ -2516,7 +2517,9 @@ struct UnifiedInboxListView: View {
     private func rowQuickActions(for item: UnifiedInboxItem) -> MessageRowQuickActions? {
         #if os(macOS)
         MessageRowQuickActions(
-            actions: MessageRowQuickActions.available(canArchive: item.archiveFolder != nil),
+            actions: MessageRowQuickActions.available(
+                canArchive: MessageRowQuickActions.canArchive(folderID: item.folder.id, archiveFolderID: item.archiveFolder?.id)
+            ),
             isEnabled: !isMutationActionBlocked
         ) { action in
             performRowQuickAction(action, for: item)
