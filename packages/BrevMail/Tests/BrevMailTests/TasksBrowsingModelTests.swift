@@ -514,6 +514,20 @@ struct TasksBrowsingModelTests {
 
     // MARK: - Sections
 
+    @Test("Only date headers replace matching row labels, and cancellation stays explicit")
+    func taskSectionLabels() {
+        var task = Self.task(id: "undated", sourceID: "s", collectionID: "list")
+        #expect(!TaskRowPresentation.showsDateColumn(for: task, sectionID: "undated"))
+        #expect(TaskRowPresentation.showsDateColumn(for: task, sectionID: task.collectionID))
+        task.due = Self.fixedNow
+        #expect(TaskRowPresentation.showsDateColumn(for: task, sectionID: "today"))
+        task.status = .completed
+        #expect(!TaskRowPresentation.showsDateColumn(for: task, sectionID: "completed"))
+        #expect(TaskRowPresentation.showsDateColumn(for: task, sectionID: task.collectionID))
+        task.status = .cancelled
+        #expect(TaskRowPresentation.showsDateColumn(for: task, sectionID: "completed"))
+    }
+
     @Test("date grouping keeps the filters and separates undated and completed tasks")
     func dateGrouping() async throws {
         var today = Self.task(id: "today", sourceID: "s", collectionID: "list")

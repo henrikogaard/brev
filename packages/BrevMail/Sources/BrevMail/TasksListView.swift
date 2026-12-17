@@ -53,7 +53,8 @@ public struct TasksListView: View {
                                 task: task,
                                 onToggleCompleted: canEdit(task) ? onToggleCompleted : nil,
                                 now: now, listTitle: listTitle(task), isSelected: selected,
-                                onSelect: { selectedTaskID = task.id }
+                                onSelect: { selectedTaskID = task.id },
+                                section: section
                             )
                             .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 16))
                             .listRowSeparator(.hidden)
@@ -62,22 +63,35 @@ public struct TasksListView: View {
                     } header: {
                         HStack {
                             Text(section.title).fontWeight(.semibold)
+                            #if os(macOS)
                             Spacer()
+                            #endif
                             Text(section.tasks.count.formatted()).monospacedDigit()
+                                .foregroundStyle(theme.textSecondary.color)
                         }
+                        #if os(iOS)
+                        .brevFont(.subheadline)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        #else
                         .brevFont(.caption, desktopSize: 12)
                         .foregroundStyle(theme.textSecondary.color)
+                        #endif
                         .textCase(nil)
                         .accessibilityElement(children: .combine)
                     }
                 }
             }
             .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .accessibilityLabel(String(localized: "Tasks", bundle: .module))
-            .modifier(DirectorySelection(selection: $selectedTaskID, proxy: proxy) {
-                sections.flatMap { $0.tasks.map(\.id) }
-            })
+            #if os(iOS)
+                .contentMargins(.top, 0, for: .scrollContent)
+                .listSectionSpacing(.compact)
+            #endif
+                .scrollContentBackground(.hidden)
+                .accessibilityLabel(String(localized: "Tasks", bundle: .module))
+                .modifier(DirectorySelection(selection: $selectedTaskID, proxy: proxy) {
+                    sections.flatMap { $0.tasks.map(\.id) }
+                })
         }
     }
 }
@@ -95,6 +109,8 @@ public struct TaskRowView: View {
     let listTitle: String?
     let isSelected: Bool
     let onSelect: (() -> Void)?
+    private let visibleListTitle: String?
+    private let showsDateColumn: Bool
 
     public init(
         task: PIMTask,
@@ -102,7 +118,8 @@ public struct TaskRowView: View {
         now: Date = Date(),
         listTitle: String? = nil,
         isSelected: Bool = false,
-        onSelect: (() -> Void)? = nil
+        onSelect: (() -> Void)? = nil,
+        section: TasksBrowsingModel.ListSection? = nil
     ) {
         self.task = task
         self.onToggleCompleted = onToggleCompleted
@@ -110,6 +127,13 @@ public struct TaskRowView: View {
         self.listTitle = listTitle
         self.isSelected = isSelected
         self.onSelect = onSelect
+        #if os(iOS)
+        visibleListTitle = listTitle == section?.title ? nil : listTitle
+        showsDateColumn = section.map { TaskRowPresentation.showsDateColumn(for: task, sectionID: $0.id) } ?? true
+        #else
+        visibleListTitle = listTitle
+        showsDateColumn = true
+        #endif
     }
 
     public var body: some View {
@@ -135,8 +159,11 @@ public struct TaskRowView: View {
             }
         }
         .buttonStyle(.plain)
-        .frame(minHeight: 46)
-        .accessibilityElement(children: .contain)
+        #if os(iOS)
+            .padding(.vertical, BrevSpacing.xs)
+        #endif
+            .frame(minHeight: 46)
+            .accessibilityElement(children: .contain)
     }
 
     private func symbol(_ name: String) -> some View {
@@ -167,15 +194,15 @@ public struct TaskRowView: View {
                     .foregroundStyle(task.isCompleted ? theme.textSecondary.color : theme.textPrimary.color)
                     .strikethrough(task.isCompleted)
                     .lineLimit(stacksDetails ? nil : 2)
-                if let listTitle {
-                    Text(listTitle)
+                if let visibleListTitle {
+                    Text(visibleListTitle)
                         .brevFont(.caption, desktopSize: 12)
                         .foregroundStyle(theme.textSecondary.color)
                         .lineLimit(stacksDetails ? nil : 1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            dueLabel
+            if showsDateColumn { dueLabel }
         }
         .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

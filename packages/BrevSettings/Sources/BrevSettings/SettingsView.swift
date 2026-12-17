@@ -287,6 +287,7 @@ public struct SettingsView: View {
         } detail: {
             selectedDetail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(theme.bgSecondary.color.ignoresSafeArea())
                 .navigationTitle(selectedPluginContribution?.displayName ?? navigation.selected.category.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { settingsDismissToolbar }
@@ -323,21 +324,16 @@ public struct SettingsView: View {
                             compactPane(for: result.section)
                                 .environment(\.settingsSearchTarget, result.target)
                         } label: {
-                            VStack(alignment: .leading) {
-                                Text(result.title)
-                                if !result.path.isEmpty {
-                                    Text(result.path).brevFont(.footnote)
-                                        .foregroundStyle(theme.textSecondary.color)
-                                }
-                            }
+                            searchResultLabel(result, selected: false)
                         }
-                        .listRowBackground(theme.bgPrimary.color)
+                        .settingsNavigationRow(theme: theme)
                     }
                 } else {
                     compactRootSections
                 }
                 if !normalizedSearchText.isEmpty, searchResults.isEmpty {
                     settingsSearchEmptyState
+                        .settingsNavigationRow(theme: theme)
                 }
                 if normalizedSearchText.isEmpty {
                     pluginSettingsGroup
@@ -348,9 +344,12 @@ public struct SettingsView: View {
                 compactPane(for: section)
             }
             #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom, spacing: 0) { phoneSearch }
             .toolbar { settingsDismissToolbar }
             .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
+            .environment(\.defaultMinListRowHeight, BrevHitTarget.minimum)
             .settingsScrollEdgeChrome()
             #else
             .listStyle(.plain)
@@ -365,8 +364,12 @@ public struct SettingsView: View {
     private var phoneSearch: some View {
         HStack(spacing: BrevSpacing.sm) {
             HStack(spacing: BrevSpacing.sm) {
-                Image(systemName: "magnifyingglass")
-                    .accessibilityHidden(true)
+                if !searchFocused || !dynamicTypeSize.isAccessibilitySize {
+                    Image(systemName: "magnifyingglass")
+                        .brevFont(.body)
+                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                        .accessibilityHidden(true)
+                }
                 TextField(
                     String(localized: "Search Settings", bundle: .module),
                     text: $searchText,
@@ -375,24 +378,28 @@ public struct SettingsView: View {
                 .textFieldStyle(.plain)
                 .foregroundStyle(theme.textPrimary.color)
                 .focused($searchFocused)
+                .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .onSubmit { searchFocused = false }
+                .padding(.vertical, BrevSpacing.xs)
                 if !searchText.isEmpty {
                     BrevIconButton(systemName: "xmark.circle.fill", accessibilityLabel: "Clear search", bundle: .module) {
                         searchText = ""
                         searchFocused = true
                     }
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 }
             }
             .foregroundStyle(theme.textSecondary.color)
-            .padding(.horizontal, BrevSpacing.md)
-            .frame(minHeight: 44)
-            .background(theme.bgPrimary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md))
+            .padding(.leading, BrevSpacing.lg)
+            .padding(.trailing, searchText.isEmpty ? BrevSpacing.lg : BrevSpacing.xs)
+            .frame(minHeight: BrevHitTarget.minimum)
+            .background(theme.bgPrimary.color, in: Capsule())
             .contentShape(Rectangle())
             .onTapGesture { searchFocused = true }
             .overlay {
-                RoundedRectangle(cornerRadius: BrevRadius.md)
+                Capsule()
                     .strokeBorder(searchFocused ? theme.semanticAccent.color : theme.border.color)
                     .allowsHitTesting(false)
             }
@@ -401,7 +408,7 @@ public struct SettingsView: View {
                     searchFocused = false
                     searchText = ""
                 }
-                .frame(minHeight: 44)
+                .frame(minHeight: BrevHitTarget.minimum)
             }
         }
         .padding(.horizontal, BrevSpacing.lg)
@@ -410,10 +417,8 @@ public struct SettingsView: View {
     }
     #endif
 
-    /// One root list in the iOS Settings style: the task groups the sidebar
-    /// already uses (App, Reading & Composing, ...), every one with a header,
-    /// each row pushing straight to its pane. Rows keep the system list
-    /// metrics; the list's own minimum row height keeps them at least 44 pt.
+    /// Compact-width links go straight to the pane. Keep the group headings
+    /// for scanning and VoiceOver navigation, even when icons are hidden.
     @ViewBuilder
     private var compactRootSections: some View {
         ForEach(navigation.availability.groupedVisibleSections(matching: ""), id: \.group) { entry in
@@ -424,13 +429,15 @@ public struct SettingsView: View {
                     } label: {
                         sectionRow(section)
                     }
-                    .listRowBackground(theme.bgPrimary.color)
+                    .settingsNavigationRow(theme: theme)
                 }
             } header: {
                 if let label = entry.group.headerLabel {
                     Text(label)
                         .textCase(nil)
+                        .brevFont(.subheadline)
                         .foregroundStyle(theme.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -441,7 +448,7 @@ public struct SettingsView: View {
             .navigationTitle(section.compactTitle)
             .onAppear { navigation.select(section) }
         #if os(iOS)
-            .navigationBarTitleDisplayMode(section == .calendarContacts ? .inline : .automatic)
+            .navigationBarTitleDisplayMode(section == .calendarContacts ? .inline : .large)
             .onAppear { searchFocused = false }
             .toolbar { settingsDismissToolbar }
         #endif
@@ -539,7 +546,6 @@ public struct SettingsView: View {
 
     @ViewBuilder
     private func searchResultRow(_ result: SettingsSearchResult) -> some View {
-        #if os(macOS)
         let selected = isShowing(result)
         Button { open(result) } label: {
             sidebarRowChrome(searchResultLabel(result, selected: selected), selected: selected)
@@ -547,15 +553,6 @@ public struct SettingsView: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .listRowInsets(sidebarRowInsets)
-        #else
-        Button { open(result) } label: {
-            searchResultLabel(result, selected: false)
-                .padding(.vertical, BrevSpacing.xs)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        #endif
     }
 
     private func searchResultLabel(_ result: SettingsSearchResult, selected: Bool) -> some View {
@@ -615,6 +612,7 @@ public struct SettingsView: View {
                     .brevFont(.body, desktopSize: 16)
                 #if os(iOS)
                     .dynamicTypeSize(...DynamicTypeSize.large)
+                    .accessibilityHidden(true)
                 #endif
                     .foregroundStyle(categoryIconColor(category))
                     .frame(width: SettingsLayout.symbolWidth)
@@ -627,20 +625,18 @@ public struct SettingsView: View {
                 .foregroundStyle(theme.textPrimary.color)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .settingsTouchTarget()
     }
 
     private func categoryIconColor(_ category: SettingsCategory) -> Color {
         category.identityColor.map { theme.categoryColor($0).color } ?? theme.textSecondary.color
     }
 
-    /// The mail sidebar's selected weight: the selection fill alone is nearly
-    /// the sidebar's own colour in some themes.
+    /// The selection fill alone is nearly the sidebar's own colour in some themes.
     private func sidebarRowWeight(selected: Bool) -> Font.Weight? {
         #if os(macOS)
         selected ? .semibold : .regular
         #else
-        nil
+        selected ? .semibold : nil
         #endif
     }
 
@@ -663,7 +659,11 @@ public struct SettingsView: View {
         row
             .padding(.horizontal, BrevSpacing.sm)
             .padding(.vertical, interfaceDensity.desktopSpacing(BrevSpacing.xs))
+        #if os(iOS)
+            .frame(maxWidth: .infinity, minHeight: BrevHitTarget.minimum, alignment: .leading)
+        #else
             .frame(maxWidth: .infinity, minHeight: 26 + interfaceDensity.desktopSpacing(BrevSpacing.sm), alignment: .leading)
+        #endif
             .background(selected ? theme.semanticAccent.color.opacity(theme.mode == .dark ? 0.28 : 0.16) : Color.clear)
             .clipShape(RoundedRectangle(cornerRadius: sidebarRowCornerRadius, style: .continuous))
             .contentShape(Rectangle())
@@ -706,7 +706,7 @@ public struct SettingsView: View {
                     } label: {
                         pluginSettingsRow(contribution)
                     }
-                    .listRowBackground(theme.bgPrimary.color)
+                    .settingsNavigationRow(theme: theme)
                     #else
                     Button {
                         selectedPluginContribution = contribution
@@ -741,6 +741,7 @@ public struct SettingsView: View {
                     .brevFont(.body)
                 #if os(iOS)
                     .dynamicTypeSize(...DynamicTypeSize.large)
+                    .accessibilityHidden(true)
                 #endif
                     .foregroundStyle(theme.textSecondary.color)
                     .frame(width: SettingsLayout.symbolWidth)
@@ -749,9 +750,6 @@ public struct SettingsView: View {
                 .brevFont(.body, desktopSize: 14)
                 .foregroundStyle(theme.textPrimary.color)
         }
-        #if os(macOS)
-        .settingsTouchTarget()
-        #endif
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
@@ -1164,7 +1162,7 @@ public struct SettingsView: View {
     }
 
     private func sectionRow(_ section: SettingsSection) -> some View {
-        HStack(spacing: BrevSpacing.md) {
+        HStack(spacing: SettingsLayout.symbolSpacing) {
             if showSidebarIcons {
                 // Fixed icon column so wide SF Symbols (paintpalette, calendar.badge…)
                 // don't push labels out of vertical alignment with narrower glyphs.
@@ -1172,6 +1170,7 @@ public struct SettingsView: View {
                     symbolName: section.symbolName,
                     color: section.category.identityColor.map { theme.categoryColor($0) }
                 )
+                .brevFont(.body)
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             }
             Text(section.title)
@@ -1211,14 +1210,12 @@ public struct SettingsView: View {
 }
 
 private extension View {
-    @ViewBuilder
-    func settingsTouchTarget() -> some View {
-        #if os(iOS)
-        frame(minHeight: 44)
-            .contentShape(Rectangle())
-        #else
-        self
-        #endif
+    func settingsNavigationRow(theme: BrevTheme) -> some View {
+        listRowInsets(EdgeInsets(
+            top: BrevSpacing.sm, leading: BrevSpacing.lg, bottom: BrevSpacing.sm, trailing: BrevSpacing.lg
+        ))
+        .listRowBackground(theme.bgPrimary.color)
+        .listRowSeparatorTint(theme.separator.color)
     }
 }
 

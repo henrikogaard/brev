@@ -188,12 +188,13 @@ enum MailRootMessageListTitlePolicy {
     }
 
     /// Account scope and unread count for a compact navigation bar or spoken title.
-    static func subtitle(context: String? = nil, unreadCount: Int?) -> String? {
+    static func subtitle(context: String? = nil, unreadCount: Int?, unreadFirst: Bool = false) -> String? {
         var parts: [String] = []
         if let context, !context.isEmpty { parts.append(context) }
         if let unreadCount, unreadCount > 0 {
             parts.append(String(localized: "\(unreadCount) unread", bundle: .module))
         }
+        if unreadFirst { parts.reverse() }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 

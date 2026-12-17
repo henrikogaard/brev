@@ -62,7 +62,9 @@ private extension View {
 }
 #endif
 
-private struct ComposeAutoSaveFingerprint: Equatable {
+/// Everything an autosave writes. A change to any of it schedules an autosave,
+/// and the Mac close compares it with the opening state (`ComposeCloseBaseline`).
+struct ComposeAutoSaveFingerprint: Equatable {
     let senderID: String
     let identityID: String?
     let to: [String]
@@ -375,6 +377,9 @@ public struct ComposeView: View {
     /// What the session opened with, so Cancel can tell an edited draft from
     /// an untouched one. Captured on first appearance.
     @State private var dismissalBaseline: ComposeDismissalContent?
+    /// What the session opened with beyond the visible content (sender,
+    /// formatting, attachments, options), for the Mac close.
+    @State private var closeBaseline: ComposeCloseBaseline?
     #if os(iOS)
     @State private var showsCancelOptions = false
     @State private var showsDiscardConfirmation = false
@@ -403,6 +408,8 @@ public struct ComposeView: View {
     @State private var pendingUndoSendProgress = 0.0
     @State private var pendingUndoSendStartedAt: TimeInterval?
     @State private var pendingUndoSendDuration: TimeInterval = 0
+    /// An Undo Send delay of 0 is starting the send without a countdown.
+    @State private var isStartingImmediateSend = false
 
     /// Reference-backed inline-attachment and autosave session state so `close()`
     /// dismissal saves can serialize behind an in-flight autosave, reuse its
@@ -801,10 +808,16 @@ public struct ComposeView: View {
                                 MacComposeToolbarItemIdentifier.more: AnyView(composeSecondaryActionsMenu)
                             ],
                             theme: theme,
-                            sendAction: isSendButtonDisabled ? nil : performSendButtonAction
+                            sendAction: isSendButtonDisabled ? nil : performSendButtonAction,
+                            windowCloseAction: { handleMacCloseRequest($0) }
                         )
                     }
                     .frame(width: 0, height: 0)
+                } else {
+                    // The docked reply has no window of its own: closing the
+                    // main window or quitting saves it the same way.
+                    MacDockedComposeTeardownBridge { handleMacCloseRequest(.teardown) }
+                        .frame(width: 0, height: 0)
                 }
             }
         #endif
@@ -883,6 +896,7 @@ public struct ComposeView: View {
                 pendingUndoSendTask?.cancel()
             }
             .onChange(of: autoSaveFingerprint) {
+                closeBaseline?.observe(autoSaveFingerprint)
                 scheduleAutoSaveAfterInactivity()
             }
             .modifier(ComposeFileImporter(
@@ -1690,8 +1704,8 @@ public struct ComposeView: View {
         toolbarButton(
             label: ComposeToolbarAction.close.accessibilityLabel,
             systemImage: "xmark",
-            isDisabled: isBusy,
-            action: close
+            isDisabled: isBusy || pendingUndoSendTask != nil,
+            action: { handleMacCloseRequest() }
         )
         // Docked in the main window, Esc belongs to the list and search; the
         // reply closes only from its own button (#302).
@@ -1699,12 +1713,11 @@ public struct ComposeView: View {
         #endif
     }
 
-    #if os(iOS)
     private var dismissalState: ComposeDismissalState {
         ComposeDismissalState(
             isDirty: isDirtyForDismissal,
             isBusy: isBusy,
-            isUndoSendPending: pendingUndoSendTask != nil,
+            isUndoSendPending: pendingUndoSendTask != nil || isStartingImmediateSend,
             hasCompletedExplicitOperation: hasCompletedExplicitOperation
         )
     }
@@ -1715,6 +1728,7 @@ public struct ComposeView: View {
         return ComposeDismissalPolicy.isDirty(current: currentDismissalContent, baseline: dismissalBaseline)
     }
 
+    #if os(iOS)
     private func handleCancelRequest(_ decision: ComposeDismissalDecision) {
         switch decision {
         case .closeNow:
@@ -1727,6 +1741,60 @@ public struct ComposeView: View {
         case .ignore:
             break
         }
+    }
+    #endif
+
+    #if os(macOS)
+    /// The toolbar's Close and the window's close button, Command-W and
+    /// File > Close (before the window closes) land here. Edits are saved as a
+    /// draft; an untouched compose closes without leaving one.
+    /// Quitting Brev and closing the main window land here with `.teardown`.
+    /// - Returns: Whether the compose closed.
+    @discardableResult
+    private func handleMacCloseRequest(_ reason: ComposeMacCloseReason = .window) -> Bool {
+        // The editor publishes HTML 50 ms after an edit. Publish it now, so a
+        // formatting change made just before Command-W counts, and let the
+        // baseline adopt the editor's first HTML for the opening text.
+        htmlPublicationFlushBox.performFlush()
+        closeBaseline?.observe(autoSaveFingerprint)
+        var state = dismissalState
+        state.isDirty = isDirtyForMacClose
+        switch ComposeDismissalPolicy.macCloseDecision(
+            for: state,
+            isSendingOrSaving: isSending || isSavingDraft || isStartingImmediateSend,
+            hasWrittenDraftInSession: hasWrittenDraftForMacClose,
+            reason: reason
+        ) {
+        case .ignore:
+            return false
+        case .closeWithoutSaving:
+            // Skip the close-time autosave, as iOS Cancel does on a clean draft.
+            hasCompletedExplicitOperation = true
+            close()
+        case .saveAndClose:
+            close(savingWhileBusy: reason == .teardown)
+        case .cancelCountdownThenSaveAndClose:
+            cancelUndoSend()
+            close(savingWhileBusy: true)
+        }
+        return true
+    }
+
+    /// An autosave or save wrote, or is writing, this compose's draft. A
+    /// recovered message counts too: it is saved on close even when untouched,
+    /// so it keeps a draft after its crash-recovery record is forgotten.
+    private var hasWrittenDraftForMacClose: Bool {
+        hasSavedDraftInSession
+            || inlineAttachmentSession.activeAutoSaveTask != nil
+            || inlineAttachmentSession.latestSavedRemoteID != nil
+            || isRecoverySession
+    }
+
+    /// Visible edits, or a change only the autosave fingerprint sees.
+    private var isDirtyForMacClose: Bool {
+        guard !restorationBlocksWork else { return false }
+        if isDirtyForDismissal { return true }
+        return closeBaseline?.hasChanges(comparedWith: autoSaveFingerprint) ?? false
     }
     #endif
 
@@ -1746,13 +1814,28 @@ public struct ComposeView: View {
     }
 
     /// Records the opening state once. Sessions that exist nowhere on the
-    /// server yet (recovered drafts, `mailto:` prefills) are compared against a
-    /// blank compose so Cancel always offers to save them.
+    /// server yet (recovered drafts; `mailto:` prefills on iOS) are compared
+    /// against a blank compose so Cancel always offers to save them. On Mac an
+    /// untouched prefill closes without a draft. A reply's prefill is text the
+    /// user typed in the quick reply field, so it counts as an edit.
     private func captureDismissalBaselineIfNeeded() {
         guard dismissalBaseline == nil else { return }
-        let isUnsavedSession = recoveredDraft != nil
-            || (prefill != nil && restoredDraft == nil && replyingTo == nil && forwardingFrom == nil)
-        dismissalBaseline = isUnsavedSession ? .blank : currentDismissalContent
+        #if os(macOS)
+        let isMac = true
+        #else
+        let isMac = false
+        #endif
+        let isUnsavedSession = ComposeDismissalPolicy.comparesAgainstBlank(
+            isRecoveredDraft: recoveredDraft != nil,
+            isPrefilledNewMessage: prefill != nil && restoredDraft == nil && replyingTo == nil && forwardingFrom == nil,
+            isMac: isMac
+        )
+        dismissalBaseline = ComposeDismissalPolicy.openingBaseline(
+            for: currentDismissalContent,
+            comparesAgainstBlank: isUnsavedSession,
+            carriesQuickReplyText: replyingTo != nil && restoredDraft == nil && prefill?.bodyText.isEmpty == false
+        )
+        closeBaseline = ComposeCloseBaseline(autoSaveFingerprint)
     }
 
     #if os(iOS)
@@ -2334,7 +2417,14 @@ public struct ComposeView: View {
             preferences: ComposeSendGuardPreferences.load(),
             warn: { pendingSendGuardWarning = $0 },
             beginCountdown: { beginUndoSend(action: $0) },
-            send: { await send(bypassingSendGuard: $0) }
+            send: { skipsSendGuard in
+                // Tracked so quitting Brev mid-send waits for it (bounded). Run
+                // in place so `isSending` is set in the same main-actor turn the
+                // countdown ends; a close in between would save a draft of it.
+                await ComposeDismissalSaveTracker.shared.perform {
+                    await send(bypassingSendGuard: skipsSendGuard)
+                }
+            }
         )
     }
 
@@ -3041,7 +3131,7 @@ public struct ComposeView: View {
                     Text(draftRestorationError ?? ComposeDraftBodyRestoration.unsupportedMessage)
                         .foregroundStyle(theme.textSecondary.color)
                 }
-                Button(String(localized: "Close", bundle: .module), action: close)
+                Button(String(localized: "Close", bundle: .module)) { close() }
             }
             .padding(BrevSpacing.lg)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3828,7 +3918,11 @@ public struct ComposeView: View {
     private func beginUndoSend(action: @escaping @MainActor () async -> Void) {
         let delaySeconds = ComposeUndoSendPolicy.delaySeconds()
         guard delaySeconds > 0 else {
+            // Until `send()` sets `isSending`, this keeps a close from
+            // slipping in and abandoning the send.
+            isStartingImmediateSend = true
             Task { @MainActor in
+                defer { isStartingImmediateSend = false }
                 try? await ComposeUndoSendCountdown.run(
                     delaySeconds: delaySeconds,
                     onProgress: { _, _ in },
@@ -4910,6 +5004,7 @@ public struct ComposeView: View {
                 let preservedQuoteCIDs = body.preservedQuotedHTML.map(ComposeInlineImageRegistry.contentIDs(inHTML:)) ?? []
                 inlineImageRegistry.setProtectedContentIDs(preservedQuoteCIDs)
                 dismissalBaseline = currentDismissalContent
+                closeBaseline = ComposeCloseBaseline(autoSaveFingerprint)
                 draftRecoveryNotice = recoveredDraft != nil ? .recovered : nil
                 isDraftRestorationPending = false
             } catch is CancellationError {
@@ -4977,6 +5072,7 @@ public struct ComposeView: View {
         errorMessage = nil
         draftRestorationError = nil
         dismissalBaseline = currentDismissalContent
+        closeBaseline = ComposeCloseBaseline(autoSaveFingerprint)
     }
 
     private func cancelDraftRestoration() {
@@ -4985,7 +5081,10 @@ public struct ComposeView: View {
         draftRestorationTask?.cancel()
     }
 
-    func close() {
+    /// Closes the compose, saving unsaved work as a draft.
+    /// - Parameter savingWhileBusy: Save even while AI Writer runs; quitting
+    ///   cannot wait for it.
+    func close(savingWhileBusy: Bool = false) {
         cancelDraftRestoration()
         cancelAutoSaveDraftTask()
         // Flush any debounced rich HTML edits synchronously while the editor is
@@ -4997,7 +5096,7 @@ public struct ComposeView: View {
         if ComposeAutoSavePolicy.shouldAutoSaveOnDismiss(
             canSave: canSave,
             hasPersistedDraft: hasPersistedDraft,
-            isBusy: isBusy,
+            isBusy: isBusy && !savingWhileBusy,
             hasCompletedExplicitOperation: hasCompletedExplicitOperation
         ) {
             let dismissalSnapshot = DismissalSaveSnapshot(
@@ -5007,7 +5106,8 @@ public struct ComposeView: View {
             )
             let inFlightAutoSave = inlineAttachmentSession.activeAutoSaveTask
             inlineAttachmentSession.isDismissalSaveInFlight = true
-            Task { @MainActor in
+            // Tracked so quitting Brev waits for this save (bounded).
+            ComposeDismissalSaveTracker.shared.track { @MainActor in
                 defer {
                     inlineAttachmentSession.isDismissalSaveInFlight = false
                     invalidateComposeOperation()
@@ -5365,6 +5465,17 @@ public struct ComposeView: View {
         ) else {
             return
         }
+        #if os(macOS)
+        // An untouched reply or prefill must not gain a draft just by staying
+        // open: the editor's first HTML and the quote upgrade change the
+        // fingerprint without any edit.
+        guard ComposeDismissalPolicy.allowsMacInactivityAutoSave(
+            isDirty: isDirtyForMacClose,
+            hasWrittenDraftInSession: hasWrittenDraftForMacClose
+        ) else {
+            return
+        }
+        #endif
         autoSaveDraftTask = Task { @MainActor in
             do {
                 try await Task.sleep(nanoseconds: ComposeAutoSavePolicy.inactivityDelayNanoseconds)
@@ -5541,7 +5652,15 @@ public struct ComposeView: View {
         guard !didImportPrefillAttachments else { return }
         didImportPrefillAttachments = true
         guard let prefill, !prefill.attachmentFileURLs.isEmpty else { return }
+        let existingIDs = Set(pendingAttachments.map(\.id))
         await importAttachments(from: prefill.attachmentFileURLs)
+        #if os(macOS)
+        // The prefill's files are part of what the window opened with, so an
+        // untouched prefilled window still closes without a draft.
+        let importedIDs = pendingAttachments.map(\.id).filter { !existingIDs.contains($0) }
+        dismissalBaseline?.attachmentCount += importedIDs.count
+        closeBaseline?.includeOpeningAttachments(importedIDs)
+        #endif
     }
 
     /// Attaches files and loose images dropped anywhere on the compose window.
@@ -5729,6 +5848,9 @@ public struct ComposeView: View {
         )
 
         guard bodyText == provisionalSignedBody else { return }
+        if upgraded != bodyText {
+            closeBaseline?.expectBodyRewrite(to: upgraded)
+        }
         bodyText = upgraded
         self.provisionalSignedBody = upgraded
         insertedSignatureBody = ComposeSignatureBodyPolicy.managedSignatureBody(
@@ -5854,6 +5976,14 @@ public struct ComposeView: View {
         )
         currentSignatureContext = context
         if recoveredDraft == nil, restoredDraft == nil, let selected = context?.selectedSignature {
+            let signedBody = ComposeSignatureBodyPolicy.body(
+                afterSelecting: selected.body,
+                in: bodyText,
+                replacing: insertedSignatureBody
+            )
+            if signedBody != bodyText {
+                closeBaseline?.expectBodyRewrite(to: signedBody)
+            }
             applySignatureSelection(selected)
         }
     }
@@ -5914,16 +6044,94 @@ private struct ComposeNativeToolbarContentBridge: NSViewRepresentable {
     let items: [NSToolbarItem.Identifier: AnyView]
     let theme: BrevTheme
     let sendAction: (() -> Void)?
+    let windowCloseAction: (ComposeMacCloseReason) -> Bool
 
     func makeNSView(context _: Context) -> ComposeNativeToolbarContentView {
-        ComposeNativeToolbarContentView(items: items, theme: theme, sendAction: sendAction)
+        let view = ComposeNativeToolbarContentView(items: items, theme: theme, sendAction: sendAction)
+        view.windowCloseAction = windowCloseAction
+        return view
     }
 
     func updateNSView(_ view: ComposeNativeToolbarContentView, context: Context) {
         view.items = items
         view.theme = theme
         view.sendAction = sendAction
+        view.windowCloseAction = windowCloseAction
         view.updateToolbar()
+    }
+}
+
+/// Places `MacDockedComposeTeardownView` behind a reply docked in the main
+/// window, or behind the main window's quick-reply bar.
+struct MacDockedComposeTeardownBridge: NSViewRepresentable {
+    let teardownAction: () -> Bool
+
+    func makeNSView(context _: Context) -> MacDockedComposeTeardownView {
+        let view = MacDockedComposeTeardownView()
+        view.teardownAction = teardownAction
+        return view
+    }
+
+    func updateNSView(_ view: MacDockedComposeTeardownView, context _: Context) {
+        view.teardownAction = teardownAction
+    }
+}
+
+/// Runs a reply docked in the main window through its own close when that
+/// window closes or Brev quits, so unsaved text is saved as a draft like a
+/// compose window's. A compose window gets the same from its window delegate.
+@MainActor
+final class MacDockedComposeTeardownView: NSView {
+    private static let liveViews = NSHashTable<MacDockedComposeTeardownView>.weakObjects()
+
+    /// The compose's close for teardown. Returns `false` when the compose
+    /// stays open (a send under way), so a later teardown asks again.
+    var teardownAction: (() -> Bool)?
+    private var hasTornDown = false
+    private var willCloseObserver: NSObjectProtocol?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        Self.liveViews.add(self)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Runs the teardown close of every docked reply. Used when Brev quits.
+    static func runAllTeardowns() {
+        for view in liveViews.allObjects {
+            view.runTeardown()
+        }
+    }
+
+    /// Runs the teardown close once; a refusal keeps it for the next teardown.
+    /// SwiftUI may hand the action back before it removes the closed reply,
+    /// so a finished teardown never runs again.
+    func runTeardown() {
+        guard !hasTornDown, let teardownAction, teardownAction() else { return }
+        hasTornDown = true
+        self.teardownAction = nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let willCloseObserver {
+            NotificationCenter.default.removeObserver(willCloseObserver)
+            self.willCloseObserver = nil
+        }
+        guard let window else { return }
+        willCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.runTeardown()
+            }
+        }
     }
 }
 
@@ -5932,6 +6140,9 @@ final class ComposeNativeToolbarContentView: NSView {
     var items: [NSToolbarItem.Identifier: AnyView]
     var theme: BrevTheme
     var sendAction: (() -> Void)?
+    /// Runs the compose's own close when the window is asked to close and
+    /// returns whether the window may close.
+    var windowCloseAction: ((ComposeMacCloseReason) -> Bool)?
 
     init(
         items: [NSToolbarItem.Identifier: AnyView],
@@ -5949,8 +6160,9 @@ final class ComposeNativeToolbarContentView: NSView {
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow !== window {
-            (window?.toolbar?.delegate as? MacComposeToolbarDelegate)?.sendAction = nil
+        if newWindow !== window, let delegate = window?.toolbar?.delegate as? MacComposeToolbarDelegate {
+            delegate.sendAction = nil
+            delegate.windowCloseAction = nil
         }
         super.viewWillMove(toWindow: newWindow)
     }
@@ -5967,6 +6179,7 @@ final class ComposeNativeToolbarContentView: NSView {
         }
         delegate.updateContentViews(items, theme: theme, in: toolbar)
         delegate.sendAction = sendAction
+        delegate.windowCloseAction = windowCloseAction
     }
 }
 

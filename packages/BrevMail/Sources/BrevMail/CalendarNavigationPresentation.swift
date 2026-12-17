@@ -19,6 +19,21 @@ enum CalendarNavigationPresentation {
     /// Smallest touch target for a chevron or toolbar glyph, in points.
     static let minimumControlSize: CGFloat = 44
 
+    /// Keep whole, readable columns around the anchor, including at either end of the week.
+    static func weekWindow(count: Int, focus: Int, width: CGFloat, largeText: Bool) -> Range<Int> {
+        let capacity = largeText ? (width >= 620 ? 3 : 1) : (width >= 760 ? 7 : 3)
+        let visible = min(capacity, count)
+        let first = max(0, min(focus - visible / 2, count - visible))
+        return first ..< (first + visible)
+    }
+
+    /// Leave vertical scrolling and small movements while tapping to the grid.
+    static func dayStep(translation: CGSize, rightToLeft: Bool) -> Int? {
+        guard abs(translation.width) >= minimumControlSize,
+              abs(translation.width) > 1.5 * abs(translation.height) else { return nil }
+        return (translation.width < 0) != rightToLeft ? 1 : -1
+    }
+
     /// "Previous Week" for the week layout; "Previous" where no step applies.
     static func previousLabel(for mode: CalendarBrowsingModel.ViewMode) -> String {
         switch mode {

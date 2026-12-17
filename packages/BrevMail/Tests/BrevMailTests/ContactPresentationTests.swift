@@ -121,6 +121,15 @@ struct ContactPresentationTests {
         #expect(ContactPresentation.subtitle(for: contact) == "Engineer")
     }
 
+    @Test("Contact detail leaves contact methods in their own sections")
+    func detailSubtitle() {
+        var contact = Self.contact(emails: [.init(value: "ada@example.com")], phones: [.init(value: "+47 999")])
+        #expect(ContactPresentation.subtitle(for: contact, includesContactMethods: false) == nil)
+        #expect(ContactPresentation.subtitle(for: contact) == "ada@example.com")
+        contact.organization = "Studio North"
+        #expect(ContactPresentation.subtitle(for: contact, includesContactMethods: false) == "Studio North")
+    }
+
     // MARK: - Field labels
 
     @Test("standard vCard-style labels use localized field types")

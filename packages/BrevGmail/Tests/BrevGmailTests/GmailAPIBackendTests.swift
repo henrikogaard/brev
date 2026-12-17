@@ -1158,6 +1158,10 @@ struct GmailAPIBackendTests {
         let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
         let local = try await backend.search(SearchQuery(folderID: "ALL_MAIL", execution: .cacheOnly))
         #expect(local.map(\.id) == ["kept"])
+        let allFolders = try await backend.search(SearchQuery(execution: .cacheOnly))
+        #expect(allFolders.map(\.id) == ["kept"])
+        let explicit = try await backend.search(SearchQuery(folderID: "TRASH", execution: .cacheOnly))
+        #expect(explicit.map(\.id) == ["trash"])
         try await backend.connect()
         defer { Task { await backend.disconnect() } }
         let online = try await backend.search(SearchQuery(folderID: "ALL_MAIL", execution: .serverOnly))

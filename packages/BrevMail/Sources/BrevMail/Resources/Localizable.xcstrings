@@ -8163,6 +8163,17 @@
         }
       }
     },
+    "Enter a profile name.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriv inn et profilnavn."
+          }
+        }
+      }
+    },
     "Enter a prompt before using this action.": {
       "extractionState": "manual",
       "localizations": {
@@ -8836,6 +8847,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Flaggede meldinger vises her."
+          }
+        }
+      }
+    },
+    "Focus on selected days": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fokuser på valgte dager"
           }
         }
       }
@@ -15809,6 +15831,17 @@
         }
       }
     },
+    "Select at least one mailbox.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg minst én postkasse."
+          }
+        }
+      }
+    },
     "Select messages": {
       "extractionState": "manual",
       "localizations": {
@@ -16188,6 +16221,28 @@
         }
       }
     },
+    "Show full month": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis hele måneden"
+          }
+        }
+      }
+    },
+    "Show full week": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis hele uken"
+          }
+        }
+      }
+    },
     "Show Headers": {
       "extractionState": "manual",
       "localizations": {
@@ -16195,6 +16250,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vis meldingshoder"
+          }
+        }
+      }
+    },
+    "Show selected week": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis valgt uke"
           }
         }
       }
@@ -17970,6 +18036,17 @@
         }
       }
     },
+    "These mailboxes appear in the sidebar and Unified Inbox. You can always switch back to All Mailboxes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disse postkassene vises i sidepanelet og i samlet innboks. Du kan alltid bytte tilbake til Alle postkasser."
+          }
+        }
+      }
+    },
     "This Event Only": {
       "extractionState": "manual",
       "localizations": {
@@ -19285,6 +19362,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vis én enkelt konto for å søke i alle mappene dens."
+          }
+        }
+      }
+    },
+    "profiles.visibleMailboxes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visible mailboxes"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Synlige postkasser"
           }
         }
       }

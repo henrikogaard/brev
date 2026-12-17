@@ -243,6 +243,14 @@ public final class MailNavigationState {
     /// responder.
     public var searchFocusRequestID = 0
 
+    // A refresh can move selection to a different row. Only opening a result
+    // explicitly should end editing and add the query to recent searches.
+    private(set) var openedSearchResultID = 0
+
+    func didOpenSearchResult() {
+        if hasActiveSearch { openedSearchResultID += 1 }
+    }
+
     /// Quick-filter selection for the visible message list.
     ///
     /// Owned here rather than by the list views themselves so the macOS window

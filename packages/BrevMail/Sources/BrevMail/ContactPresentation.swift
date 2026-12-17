@@ -38,8 +38,8 @@ public enum ContactPresentation {
         return String(localized: "contact.unknown", bundle: .module)
     }
 
-    /// Prefer role and organization, then a distinct, populated email or phone.
-    public static func subtitle(for contact: PIMContact) -> String? {
+    /// Prefer role and organization. Omit the fallback when the detail already shows email and phone.
+    public static func subtitle(for contact: PIMContact, includesContactMethods: Bool = true) -> String? {
         let name = contact.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         func distinct(_ field: String?) -> String? {
             guard let value = field?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -51,6 +51,7 @@ public enum ContactPresentation {
             return parts.count == 2 && first.localizedCaseInsensitiveCompare(parts[1]) != .orderedSame
                 ? parts.joined(separator: " · ") : first
         }
+        guard includesContactMethods else { return nil }
         return (contact.emails + contact.phones).lazy.compactMap { distinct($0.value) }.first
     }
 

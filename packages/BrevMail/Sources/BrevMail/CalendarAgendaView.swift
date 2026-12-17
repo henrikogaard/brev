@@ -67,9 +67,13 @@ public struct CalendarAgendaView: View {
                 }
             }
             .listStyle(.plain)
-            .modifier(DirectorySelection(selection: $selectedOccurrenceID, proxy: proxy) {
-                days.flatMap { $0.events.map(\.id) }
-            })
+            #if os(iOS)
+                .contentMargins(.top, 0, for: .scrollContent)
+                .listSectionSpacing(.compact)
+            #endif
+                .modifier(DirectorySelection(selection: $selectedOccurrenceID, proxy: proxy) {
+                    days.flatMap { $0.events.map(\.id) }
+                })
         }
         .accessibilityLabel(
             String(localized: "Calendar events", bundle: .module)

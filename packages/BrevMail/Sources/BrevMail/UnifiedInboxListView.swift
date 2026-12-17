@@ -3690,6 +3690,9 @@ struct UnifiedInboxListView: View {
             listKeyboardFocus = true
         }
         #endif
+        #if os(iOS)
+        if claimsKeyboardFocus { navigation.didOpenSearchResult() }
+        #endif
         navigation.selectMessage(
             item.header,
             in: item.sourceID,

@@ -244,6 +244,7 @@ public struct BrevMailRootView: View {
     @Environment(\.networkMonitor) private var monitor
     #if os(iOS)
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
@@ -274,6 +275,8 @@ public struct BrevMailRootView: View {
     // Compact presentation belongs to this window. Never write an automatic
     // collapse back to the user's shared wide-window preference.
     @State private var usesInspectorOverlay = false
+    // Keep the window's last mailbox width when an organizer replaces the split view.
+    @State private var switcherWidth = MailPaneColumnWidthPolicy.macSidebar.ideal
     @State private var inspectorOverlayPresented = false
     // The pane can move between the detail column and an overlay. Keep
     // unsent text in this window, scoped to the mailbox that owns it.
@@ -914,6 +917,14 @@ public struct BrevMailRootView: View {
         // On iPhone the reader is pushed onto the message list's navigation
         // stack as the split view's detail column, not layered over the workspace.
         mailRootContent
+        #if os(macOS)
+        // The quick-reply bar keeps its text in memory: closing the main
+        // window or quitting saves it as a draft, like a docked reply.
+        .background {
+            MacDockedComposeTeardownBridge { saveQuickRepliesForTeardown() }
+                .frame(width: 0, height: 0)
+        }
+        #endif
     }
 
     private var mailRootContent: some View {
@@ -1462,11 +1473,7 @@ public struct BrevMailRootView: View {
     // visible Mail panes should publish mail-specific keyboard commands.
     private var mailRootStatusLayout: some View {
         #if os(macOS)
-        workspacePanes.overlay(alignment: .bottomLeading) {
-            if let workspace = switcherWorkspace {
-                BrevSectionSwitcher(selection: workspace.selection)
-            }
-        }
+        workspacePanes.workspaceDock(selection: switcherWorkspace?.selection, width: switcherWidth)
         #else
         workspacePanes.workspaceDock(
             selection: switcherWorkspace?.selection,
@@ -2598,7 +2605,13 @@ public struct BrevMailRootView: View {
                 .padding(.horizontal, BrevSpacing.md)
                 .padding(.vertical, BrevSpacing.sm)
             }
+            .padding(.bottom, switcherInset(in: .sidebar))
             .brevMacSidebarPaneSurface()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                let bounds = MailPaneColumnWidthPolicy.macSidebar
+                guard !isMailSidebarHidden, (bounds.minimum ... bounds.maximum).contains(width) else { return }
+                switcherWidth = width
+            }
         #else
             .brevMailPaneSurface(.sidebar)
         #endif
@@ -2618,7 +2631,6 @@ public struct BrevMailRootView: View {
         .brevDesktopSizing()
         .brevMailFallbackToolbar { toolbarSidebar }
         #if os(macOS)
-            .padding(.bottom, switcherInset(in: .sidebar))
             .modifier(MacSystemSidebarToggleRemoval())
             .brevMacSidebarScrollEdgeChrome()
         #else
@@ -2711,21 +2723,26 @@ public struct BrevMailRootView: View {
                 guard let quickReplyBackend = connectedBackend(forAccountID: accountID),
                       quickReplyBackend.capabilities.contains(.smtpOAuth) else { return nil }
                 let draft = quickReplyDraft.binding(
-                    to: reply, isConversation: navigation.readerExpansionSelectionID != anchor?.id
+                    to: reply,
+                    isConversation: navigation.readerExpansionSelectionID != anchor?.id,
+                    accountID: accountID
                 )
                 return ReaderQuickReplyFooter(
                     targetID: reply.draftID,
                     bar: ReaderQuickReplyBar(
                         recipientName: quickReplyRecipientName(for: reply),
                         onSend: { text in
-                            guard !quickReplyDraft.isDelivering else { return false }
-                            quickReplyDraft.isDelivering = true
-                            defer { quickReplyDraft.isDelivering = false }
-                            let result = await sendQuickReply(
-                                text,
-                                reply: reply,
-                                backend: quickReplyBackend
-                            )
+                            guard quickReplyDraft.beginDelivery(of: reply.draftID) else { return false }
+                            defer { quickReplyDraft.endDelivery() }
+                            var result = (sent: false, draftWasSaved: false)
+                            // Tracked so quitting Brev waits for a send under way.
+                            await ComposeDismissalSaveTracker.shared.perform {
+                                result = await sendQuickReply(
+                                    text,
+                                    reply: reply,
+                                    backend: quickReplyBackend
+                                )
+                            }
                             quickReplyDraftWasSaved = result.draftWasSaved
                             return result.sent
                         },
@@ -3853,6 +3870,9 @@ public struct BrevMailRootView: View {
         }
         #if os(iOS)
         .padding(.trailing, messageListHingeTrailingClearance)
+        #else
+        .padding(.bottom, mailSplitColumnCount == 3 || showsStandaloneBrowser ? switcherInset(in: .list) : 0)
+        .workspaceDockBoundary(visible: sidebarToggleHost == .list)
         #endif
         .brevFontSection(.messageList)
         .brevMailPaneSurface(.messageList)
@@ -3865,8 +3885,7 @@ public struct BrevMailRootView: View {
             .mailListSearch(navigation: navigation, configuration: listSearchConfiguration)
             .navigationTitle(Text(verbatim: showsPortraitListHeading ? "" : selectedMessageDestinationTitle))
             .navigationBarTitleDisplayMode(.inline)
-            .mailListNavigationSubtitle(showsPortraitListHeading || usesCompactListHeading || navigation
-                .isInSelectionMode ? nil : selectedMessageDestinationSubtitle)
+            .mailListNavigationSubtitle(nativeListSubtitle)
             .navigationBarBackButtonHidden(navigation.isInSelectionMode)
             // The rail lives inside the pane so it lays out below this
             // column's navigation bar; the list column is present in every
@@ -3880,7 +3899,6 @@ public struct BrevMailRootView: View {
         // Each list owns its header inset and blur, keeping the footer outside
         // the scroll viewport and the controls above the passing rows.
         #if os(macOS)
-            .padding(.bottom, mailSplitColumnCount == 3 || showsStandaloneBrowser ? switcherInset(in: .list) : 0)
             .onPreferenceChange(SmartViewRowsAvailable.self) { hasSelectableSmartViewRows = $0 }
             // Edit > Search Mail has to open the collapsed bar, not just
             // ask an unrendered field for focus.
@@ -4290,6 +4308,8 @@ public struct BrevMailRootView: View {
                     VStack(spacing: 0) {
                         Text(verbatim: selectedMessageDestinationTitle)
                             .font(horizontalSizeClass == .compact ? .title3.bold() : .headline)
+                            .minimumScaleFactor(0.85)
+                            .layoutPriority(1)
                         if let subtitle = selectedMessageDestinationSubtitle {
                             ViewThatFits(in: .horizontal) {
                                 Text(verbatim: subtitle)
@@ -4308,12 +4328,16 @@ public struct BrevMailRootView: View {
                         }
                     }
                     .lineLimit(1)
-                    // The system drops a principal item that competes with Search
-                    // and the three trailing actions in the narrow Duo toolbar.
-                    .frame(maxWidth: unfoldedDivision?.orientation == .vertical ? 72 : nil)
+                    // A principal item taller or wider than the space between
+                    // toolbar controls disappears entirely at accessibility sizes.
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                    .frame(maxWidth: compactHeadingWidth)
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
                 }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                composeToolbarButton
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 if showsMailboxFilterControl {
@@ -4340,11 +4364,6 @@ public struct BrevMailRootView: View {
                 ) {
                     settingsToolbarButton
                 }
-            }
-        }
-        if !navigation.isInSelectionMode {
-            ToolbarItem(placement: .primaryAction) {
-                composeToolbarButton
             }
         }
         #endif
@@ -4435,6 +4454,19 @@ public struct BrevMailRootView: View {
     private var usesCompactListHeading: Bool {
         (horizontalSizeClass == .compact || unfoldedDivision?.orientation == .vertical)
             && !navigation.hasActiveSearch && !navigation.isInSelectionMode
+    }
+
+    private var compactHeadingWidth: CGFloat? {
+        if dynamicTypeSize.isAccessibilitySize { return 64 }
+        return unfoldedDivision?.orientation == .vertical ? 72 : nil
+    }
+
+    private var nativeListSubtitle: String? {
+        guard !showsPortraitListHeading, !usesCompactListHeading, !navigation.isInSelectionMode else { return nil }
+        // The native iPad subtitle truncates its trailing edge in a narrow column.
+        return MailRootMessageListTitlePolicy.subtitle(
+            context: selectedMessageDestinationContext, unreadCount: selectedMessageDestinationUnreadCount, unreadFirst: true
+        )
     }
     #endif
 
@@ -8970,32 +9002,29 @@ public struct BrevMailRootView: View {
             return (false, false)
         }
 
-        let securityDefaults = (composeSecurityDefaultsProvider?(replyBackend.account) ?? .disabled)
-            .gated(by: replyBackend.extendedCapabilities)
-        let securityMode = OutboundMessageSecurityMode(
-            signing: securityDefaults.shouldSignByDefault,
-            encrypting: securityDefaults.shouldEncryptByDefault
-        )
-        let signatureBody = signatureContextProvider?(replyBackend.account).selectedSignature?.body
-
-        guard let draft = NotificationInlineReplyComposer.draft(
-            id: UUID().uuidString,
-            userText: userText,
-            header: reply.header,
-            accountEmail: reply.senderEmail,
-            signatureBody: signatureBody,
-            securityMode: securityMode
+        let identity = quickReplyDraft.draftIdentityForSend(of: reply.draftID)
+        guard var draft = quickReplyDraftValue(
+            id: identity.id, userText: userText, reply: reply, backend: replyBackend
         ) else {
             return (false, false)
         }
+        // A resend replaces the draft a failed send left, through its server copy.
+        draft.remoteID = identity.remoteID
 
         let outcome = await NotificationInlineReplyPipeline.deliver(
             draft: draft, accountID: replyBackend.account.id,
             save: { draft in
-                if let sourceID {
-                    return try await replyBackend.save(draft: draft, sourceID: sourceID)
+                let saved = if let sourceID {
+                    try await replyBackend.save(draft: draft, sourceID: sourceID)
+                } else {
+                    try await replyBackend.save(draft: draft)
                 }
-                return try await replyBackend.save(draft: draft)
+                // A failed send leaves this draft; closing the window then
+                // updates it instead of saving the text a second time.
+                quickReplyDraft.recordSavedDraft(
+                    id: saved.id, remoteID: saved.remoteID, text: userText, for: reply.draftID
+                )
+                return saved
             },
             send: { draft in
                 if let sourceID {
@@ -9007,11 +9036,65 @@ public struct BrevMailRootView: View {
         )
         switch outcome {
         case .sent:
+            quickReplyDraft.forgetSavedDraft(for: reply.draftID)
             return (true, false)
         case .failed(let draftWasSaved):
             return (false, draftWasSaved)
         }
     }
+
+    /// The plain-text reply draft the quick-reply bar sends or saves.
+    private func quickReplyDraftValue(
+        id: String,
+        userText: String,
+        reply: MailRootReplyTarget,
+        backend replyBackend: any MailBackend
+    ) -> Draft? {
+        let securityDefaults = (composeSecurityDefaultsProvider?(replyBackend.account) ?? .disabled)
+            .gated(by: replyBackend.extendedCapabilities)
+        let securityMode = OutboundMessageSecurityMode(
+            signing: securityDefaults.shouldSignByDefault,
+            encrypting: securityDefaults.shouldEncryptByDefault
+        )
+        let signatureBody = signatureContextProvider?(replyBackend.account).selectedSignature?.body
+        return NotificationInlineReplyComposer.draft(
+            id: id,
+            userText: userText,
+            header: reply.header,
+            accountEmail: reply.senderEmail,
+            signatureBody: signatureBody,
+            securityMode: securityMode
+        )
+    }
+
+    #if os(macOS)
+    /// Saves text typed in the quick-reply bar as drafts when the main window
+    /// closes or Brev quits; the bar keeps it only in memory. A pending undo-send
+    /// countdown is stopped and its text saved instead of sent.
+    private func saveQuickRepliesForTeardown() -> Bool {
+        for pending in quickReplyDraft.takeRepliesForTeardown() {
+            let accountID = pending.accountID
+                ?? pending.target.routing.sendingSourceID?.accountID
+                ?? selectedBackend.account.id
+            guard let replyBackend = connectedBackend(forAccountID: accountID),
+                  var draft = quickReplyDraftValue(
+                      id: pending.draftID, userText: pending.text, reply: pending.target, backend: replyBackend
+                  ) else { continue }
+            // IMAP and Gmail replace a draft through its server copy; without
+            // it the save adds a second draft next to the failed send's one.
+            draft.remoteID = pending.remoteID
+            let sourceID = pending.target.routing.sendingSourceID
+            ComposeDismissalSaveTracker.shared.track {
+                if let sourceID {
+                    _ = try? await replyBackend.save(draft: draft, sourceID: sourceID)
+                } else {
+                    _ = try? await replyBackend.save(draft: draft)
+                }
+            }
+        }
+        return true
+    }
+    #endif
 
     /// Persist and send the text entered directly in a new-mail notification.
     ///

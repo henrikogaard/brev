@@ -92,6 +92,8 @@ struct MailPaneColumnWidth: Equatable, Sendable {
 }
 
 enum MailPaneColumnWidthPolicy {
+    static let macSidebar = MailPaneColumnWidth(minimum: 180, ideal: 220, maximum: 420)
+
     static func messageList(platform: MailPanePlatform) -> MailPaneColumnWidth? {
         switch platform {
         case .iPad:
@@ -116,7 +118,7 @@ enum MailPaneColumnWidthPolicy {
     static func folderSidebar(platform: MailPanePlatform) -> MailPaneColumnWidth? {
         switch platform {
         case .macOS:
-            MailPaneColumnWidth(minimum: 180, ideal: 220, maximum: 420)
+            macSidebar
         case .iPad:
             MailPaneColumnWidth(minimum: 220, ideal: 250, maximum: 360)
         case .iPhone:

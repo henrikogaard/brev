@@ -193,6 +193,56 @@ struct CalendarEventDraftTests {
         #expect(draft.repeatUntil == until)
     }
 
+    @Test("All-day editor displays the last included date and saves the exclusive end")
+    func allDayEditor() throws {
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let time = try #require(local.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 23)))
+        var draft = CalendarEventDraft(start: time)
+        draft.setAllDay(true, timeZone: local.timeZone)
+        var utc = local
+        utc.timeZone = .gmt
+        #expect(utc.component(.day, from: draft.start) == 8)
+        #expect(utc.component(.hour, from: draft.start) == 0)
+        #expect(draft.lastDay == draft.start)
+        #expect(utc.component(.day, from: draft.end) == 9)
+        draft.lastDay = draft.start.addingTimeInterval(86400)
+        #expect(utc.component(.day, from: draft.end) == 10)
+        draft.setAllDay(false, timeZone: local.timeZone)
+        #expect(local.component(.day, from: draft.start) == 8)
+        #expect(local.component(.day, from: draft.end) == 10)
+    }
+
+    @Test("All-day dates without an end occupy one day, including later occurrences")
+    func implicitAllDayEnd() {
+        var event = Self.event()
+        let date = Date(timeIntervalSince1970: 20000 * 86400)
+        event.start = date
+        event.end = nil
+        event.isAllDay = true
+        let draft = CalendarEventDraft(event: event)
+        #expect(draft.makeEvent(sourceID: "s1", collectionID: "c1").end == date.addingTimeInterval(86400))
+
+        let nextWeek = date.addingTimeInterval(7 * 86400)
+        let occurrence = PIMEventOccurrence(
+            id: "next", event: event, originalStart: nextWeek,
+            start: nextWeek, end: nil, occurrenceIndex: 1
+        )
+        let later = CalendarEventDraft(occurrence: occurrence)
+        #expect(later.end == nextWeek.addingTimeInterval(86400))
+    }
+
+    @Test("Toggling All Day twice without changing dates preserves the event and recurrence times")
+    func roundTripAllDay() throws {
+        let zone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        var draft = CalendarEventDraft(start: Self.fixedNow)
+        draft.repeatUntil = Self.fixedNow.addingTimeInterval(604_800)
+        let original = draft
+        draft.setAllDay(true, timeZone: zone)
+        draft.setAllDay(false, timeZone: zone)
+        #expect(draft == original)
+    }
+
     @Test("isValid requires a title and a sane range")
     func validation() {
         var draft = CalendarEventDraft(start: Self.fixedNow)

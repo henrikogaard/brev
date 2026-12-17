@@ -186,21 +186,19 @@ struct BrevSectionSwitcher: View {
     var vertical = false
     #if os(macOS)
     @State private var hovered: BrevSection?
-    // The minimum Mail sidebar is 180 pt. Keep the same four hit targets even
-    // when the leading pane is an entire calendar or a full-width setup page.
-    static let desktopHeight: CGFloat = 32 + 2 * (BrevSpacing.xs + BrevSpacing.sm)
-    private let buttonHeight: CGFloat = 32
-    private let symbolSize: CGFloat = 16
+    private static let buttonHeight: CGFloat = 36
+    static let desktopHeight = buttonHeight + 2 * (BrevSpacing.xs + BrevSpacing.sm)
+    private let symbolSize: CGFloat = 18
     #else
     static let railWidth: CGFloat = 44 + 2 * BrevSpacing.xxs
-    private let buttonHeight: CGFloat = 44
+    private static let buttonHeight: CGFloat = 44
     private let symbolSize: CGFloat = 19
     #endif
 
     var body: some View {
         #if os(macOS)
         track
-            .frame(width: 180, height: Self.desktopHeight)
+            .frame(height: Self.desktopHeight)
         #else
         track
             .frame(maxWidth: vertical ? Self.railWidth : 420)
@@ -249,7 +247,9 @@ struct BrevSectionSwitcher: View {
                         .symbolVariant(selected ? .fill : .none)
                         .font(.system(size: symbolSize, weight: selected ? .medium : .regular))
                         .frame(height: 21)
+                    #if os(iOS)
                         .foregroundStyle(selected ? theme.semanticAccent.color : theme.textSecondary.color)
+                    #endif
                     if labelled {
                         Text(verbatim: section.title)
                             .font(.caption.weight(.medium))
@@ -258,13 +258,20 @@ struct BrevSectionSwitcher: View {
                     }
                 }
                 .foregroundStyle(selected ? theme.textPrimary.color : theme.textSecondary.color)
-                .frame(minWidth: buttonHeight, maxWidth: .infinity, minHeight: buttonHeight)
+                .frame(minWidth: Self.buttonHeight, maxWidth: .infinity, minHeight: Self.buttonHeight)
                 .background {
                     if selected {
+                        #if os(macOS)
+                        Capsule().fill(theme.semanticAccent.color.opacity(theme.mode == .dark ? 0.36 : 0.19))
+                        if contrast == .increased {
+                            Capsule().strokeBorder(theme.textPrimary.color, lineWidth: 2)
+                        }
+                        #else
                         Capsule().fill(vertical ? theme.textPrimary.color.opacity(0.17) : theme.selection.color)
                         if contrast == .increased {
                             Capsule().strokeBorder(theme.textPrimary.color, lineWidth: 1)
                         }
+                        #endif
                     }
                     #if os(macOS)
                     if !selected, hovered == section {
@@ -285,7 +292,35 @@ struct BrevSectionSwitcher: View {
     }
 }
 
-#if os(iOS)
+#if os(macOS)
+private struct WorkspacePaneWidth: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        value = nextValue() ?? value
+    }
+}
+
+extension View {
+    /// A resized list can be narrower than the last visible Mail sidebar.
+    func workspaceDockBoundary(visible: Bool) -> some View {
+        background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: WorkspacePaneWidth.self, value: visible ? proxy.size.width : nil)
+            }
+        }
+    }
+
+    func workspaceDock(selection: Binding<BrevSection>?, width: CGFloat) -> some View {
+        overlayPreferenceValue(WorkspacePaneWidth.self) { available in
+            if let selection {
+                BrevSectionSwitcher(selection: selection)
+                    .frame(width: min(width, available ?? width))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            }
+        }
+    }
+}
+#else
 enum WorkspaceDockPlacement {
     case bottom, systemEdge, side
 

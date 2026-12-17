@@ -97,10 +97,7 @@ public final class CalendarBrowsingModel {
 
     /// The active layout for the leading column.
     public var viewMode: ViewMode = .agenda {
-        didSet {
-            deepLinkNotice = nil
-            recomputeProjection()
-        }
+        didSet { projectAfterNavigation() }
     }
 
     /// The anchor date the day/week/month grids navigate around.
@@ -126,8 +123,7 @@ public final class CalendarBrowsingModel {
         occurrences: [],
         incompleteSeries: []
     )
-    /// The last resolved occurrence for the selection; survives
-    /// navigating the interval away from it.
+    /// The last resolved occurrence for the selection during cache refreshes.
     private var retainedOccurrence: PIMEventOccurrence?
 
     /// - Parameters:
@@ -192,7 +188,8 @@ public final class CalendarBrowsingModel {
             DaySection(
                 id: String(day.timeIntervalSince1970),
                 day: day,
-                events: byDay[day] ?? []
+                // A local timed event can start before the stored UTC midnight.
+                events: (byDay[day] ?? []).sorted { $0.event.isAllDay && !$1.event.isAllDay }
             )
         }
         if !undated.isEmpty {
@@ -300,21 +297,18 @@ public final class CalendarBrowsingModel {
 
     /// Returns the anchor to today in the display zone.
     public func goToToday() {
-        deepLinkNotice = nil
         selectedDay = calendar.startOfDay(for: now())
-        recomputeProjection()
+        projectAfterNavigation()
     }
 
     /// Moves the anchor to a specific day — a month-cell tap lands here
     /// before the view switches to the day layout.
     public func selectDay(_ day: Date) {
-        deepLinkNotice = nil
         selectedDay = calendar.startOfDay(for: day)
-        recomputeProjection()
+        projectAfterNavigation(requireSelectedDay: true)
     }
 
     private func move(by direction: Int) {
-        deepLinkNotice = nil
         switch viewMode {
         case .agenda:
             // The agenda steps its whole displayed window.
@@ -339,7 +333,21 @@ public final class CalendarBrowsingModel {
                 selectedDay = calendar.startOfDay(for: next)
             }
         }
+        projectAfterNavigation()
+    }
+
+    private func projectAfterNavigation(requireSelectedDay: Bool = false) {
+        deepLinkNotice = nil
         recomputeProjection()
+        guard let selectedOccurrenceID else { return }
+        // A day tap drills into that date even while the wider grid is still active.
+        guard let selected = visibleOccurrences.first(where: { $0.id == selectedOccurrenceID }),
+              viewMode == .agenda || selected.start != nil,
+              !requireSelectedDay || CalendarGridLayout.coversDay(selected, day: selectedDay, calendar: calendar)
+        else {
+            self.selectedOccurrenceID = nil
+            return
+        }
     }
 
     /// The most recent cache write across loaded events — the "Updated"
@@ -590,9 +598,7 @@ public final class CalendarBrowsingModel {
         deepLinkNotice = nil
     }
 
-    /// The selected occurrence: live from the projection when the row
-    /// is inside the active interval, else the retained snapshot so
-    /// navigating away never loses the selection (ADR-0089 §4).
+    /// Prefer the live occurrence over the snapshot kept during cache refreshes.
     public var selectedOccurrence: PIMEventOccurrence? {
         guard let selectedOccurrenceID else { return nil }
         if let live = projection.occurrences.first(where: {
@@ -658,9 +664,15 @@ public final class CalendarBrowsingModel {
     }
 
     private func recomputeProjection() {
+        let interval = activeInterval
+        let allDayInterval = DateInterval(
+            start: CalendarEventPresentation.floatingDay(interval.start, from: calendar.timeZone, to: .gmt),
+            end: CalendarEventPresentation.floatingDay(interval.end, from: calendar.timeZone, to: .gmt)
+        )
         projection = PIMOccurrenceProjector.project(
             events,
-            in: activeInterval
+            in: interval,
+            allDayInterval: allDayInterval
         )
     }
 
@@ -673,20 +685,15 @@ public final class CalendarBrowsingModel {
             ?? occurrenceID
     }
 
-    /// Keeps the retained snapshot in step with selection changes:
-    /// refreshed when the row resolves in the current projection,
-    /// cleared with the selection, untouched while the row is simply
-    /// outside the displayed interval.
+    /// Never reuse a different selection's snapshot for a missing row.
     private func syncRetainedSelection() {
         guard let selectedOccurrenceID else {
             retainedOccurrence = nil
             return
         }
-        if let live = projection.occurrences.first(where: {
+        retainedOccurrence = projection.occurrences.first(where: {
             $0.id == selectedOccurrenceID
-        }) {
-            retainedOccurrence = live
-        }
+        })
     }
 
     /// Drops a stale selection after reloads; never auto-selects — the

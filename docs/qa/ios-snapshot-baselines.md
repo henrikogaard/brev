@@ -15,16 +15,30 @@ with `TEST_RUNNER_` so they reach the test process; compare again without them.
 
 ## Required iOS 27 lane
 
+The December 17 inbox pass uses Xcode 27.2 (27B52), iPhone 17 Pro with iOS 27.2, English (US). Check the result rows under the sender refinements, the 320 pt Small and Compact list, both profile forms, account headings, unboxed counts and the selected Settings category. The dark split fixture keeps the title and picker on the detail background.
+
+The December 17 pass uses Xcode 27.2 (27B52) and iOS 27.2 on iPhone 17 Pro in English (US). Reviewed the adaptive calendar grids, contact directory and task changes in light, dark and accessibility 3 where applicable. The directory fixtures cover both Duo postures and iPad. The second pass checks the single row of Week headings, the hour ruler, the collapsed Month at accessibility sizes, the selected iPad contact and task deadlines in the fixture’s UTC time zone.
+
 The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro simulator in English (US). The day grid starts near the first event, with the provider stripe and themed text. The dark month marker uses contrasting text. Task detail checks a long title with wrapping actions in light, dark and accessibility 3.
 
 | Test | Reference | Verification |
 | --- | --- | --- |
+| `PhoneMailboxSnapshotTests/liveSearchResults(dark:)` | `PhoneMailboxSnapshotTests/liveSearchResults-dark.*.png` | Graphite and Paper show two messages below one row of filters. |
+| `PhoneMailboxSnapshotTests/profiles(editing:)` | `PhoneMailboxSnapshotTests/profiles-editing.*.png` | First profile in dark mode and editing a saved profile in light mode. |
+| `PhoneMessageListSnapshotTests/smallestRows(dark:)` | `PhoneMessageListSnapshotTests/smallestRows-dark.*.png` | Read and unread messages in Compact with Small text and a one-line preview. |
+| `SettingsFormSnapshotTests/splitRoot()` | `SettingsFormSnapshotTests/forms.split-root-dark.png` | Regular width with Accounts selected alongside its pane. |
 | `PhoneMailboxSnapshotTests/searchPanel(dark:)` | `PhoneMailboxSnapshotTests/searchPanel-dark.*.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US. Field filters, sender suggestions and the space below them share the Graphite or Paper canvas. |
 | `PhoneMailboxSnapshotTests/folderAppearance(accessibility:)` | `PhoneMailboxSnapshotTests/folderAppearance-accessibility.*.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US. Four-column folder picker with an explicit airplane icon and inherited teal, in dark mode and at accessibility 3 in light mode. |
 | `PIMNativeChromeSnapshotTests/directory(hinge:)` | `PIMNativeChromeSnapshotTests/directory-hinge.*.png` | Same simulator. Duo uses the search button. Landscape iPad keeps the field visible and reserves room beside the detail for the switcher. |
 | `PIMNativeChromeSnapshotTests/flatDirectory()` | `PIMNativeChromeSnapshotTests/flatDirectory.flat.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US. Simulated flat Duo safe area, 390 pt directory, trailing switcher and full-height contact detail. |
 | `PIMNativeChromeSnapshotTests/portraitDirectory()` | `PIMNativeChromeSnapshotTests/portraitDirectory.drawer.png` | Same environment. Flat portrait Duo with a leading directory drawer, dimmed contact detail and bottom switcher. |
 | `PIMNativeChromeSnapshotTests/agenda(variant:)` | `PIMNativeChromeSnapshotTests/agenda-variant.agenda-*.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US. System clock in light, explicit 24-hour clock in dark, stacked times and location at accessibility 3. |
+| `PIMNativeChromeSnapshotTests/dayGrid(variant:)` | `PIMNativeChromeSnapshotTests/dayGrid-variant.day-*.png` | Event titles, hours and provider colors from the first appointment. |
+| `PIMNativeChromeSnapshotTests/weekGrid(variant:)` | `PIMNativeChromeSnapshotTests/weekGrid-variant.week-*.png` | Seven-day navigation above three columns, narrowing to one at accessibility sizes. |
+| `PIMNativeChromeSnapshotTests/monthGrid(variant:)` | `PIMNativeChromeSnapshotTests/monthGrid-variant.month-*.png` | Selected date and daily agenda below the grid. |
+| `PIMNativeChromeSnapshotTests/contactRow(variant:)` | `PIMNativeChromeSnapshotTests/contactRow-variant.contact-row-*.png` | Name and subtitle hierarchy with the new row spacing. |
+| `PIMNativeChromeSnapshotTests/taskRows(variant:)` | `PIMNativeChromeSnapshotTests/taskRows-variant.task-rows-*.png` | Due dates and separate checkboxes without repeated group names. |
+| `PIMNativeChromeSnapshotTests/taskDetail(variant:)` | `PIMNativeChromeSnapshotTests/taskDetail-variant.task-detail-*.png` | Long title with wrapping actions and no duplicate completion control. |
 | `PhoneMessageListSnapshotTests/portraitDrawerHeading()` | `PhoneMessageListSnapshotTests/portraitDrawerHeading.inbox.png` | Same environment. A 401 pt inbox drawer with the account name and a four-digit unread count below the toolbar. |
 | `SettingsFormSnapshotTests/sourceSetup(variant:)` | `SettingsFormSnapshotTests/forms.source-setup-*.png` | Same environment. DAV service choices and sync disclosure in light, dark and accessibility 3. |
 | `BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError()` | `BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError.submission-error.png` | Same environment. Editing enabled for a new connection, permission disclosure and server error. |

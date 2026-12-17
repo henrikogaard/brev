@@ -6,12 +6,27 @@ All notable changes to Brev are documented here.
 
 - Large folders and All Inboxes refresh faster, especially when marking messages as read. Expanded conversations show message text while inline images and calendar invitations load.
 
+- On iPhone and iPad, matching messages stay visible as you type. Tap a result to open it or use the filters above the list to narrow the search.
+- Gmail attachments in Inbox and Sent open again. Brev retries empty cached downloads and handles larger files.
+- In Mailbox View, choose Small text and Compact rows for a denser iPhone or iPad inbox. Mailboxes has aligned unread counts, Settings uses less space and you can choose which mailboxes to include while naming your first profile.
+
+- On iPhone, tap the date to change Calendar views. Swipe through Week or tap the calendar icon to see all seven days. Collapse Month to give the day’s schedule more room. On iPad, Calendar, Contacts and Tasks wait until you select an item to open the detail pane.
+- All-day events now stay on the same dates across time zones, from Agenda through editing. Changing dates clears unrelated event actions. Switching All Day on and back off keeps the original times.
+- Narrow Mail toolbars give the mailbox name and unread count more room. On folded iPhone Duo, Search and New stay in place across modes. Contacts puts Copy beside each value. Tasks shows today’s deadlines in your chosen time format and offers one Complete or Reopen action.
+- Fixed: on Mac, a reopened draft showed an empty body until you moved the pointer over it; it now shows its text, and its list bullets and numbers, right away. Pressing Return on an empty item in a bulleted or numbered list now ends the list, as in Mail, instead of adding another empty item that was saved with the draft.
+
+- The Mac mode switcher now fits the mailbox sidebar, with larger icons, equal spacing and a clearer selection. Switching between Mail, Calendar, Contacts and Tasks keeps the controls in place.
 - New Calendar, Contacts and Tasks connections offer editing by default. You can opt for read-only access or enable editing later from an item’s Edit button. Existing choices and server restrictions are preserved.
 - Google contact filters now distinguish groups across accounts. Disconnecting a service also disables edits to its cached items.
 - On an unfolded iPhone Duo, portrait mode opens lists over a full-height reader. Landscape gives the mode switcher more space below message actions.
 - Sign-in codes and links: Settings → Notifications has a new per-account choice for what happens to the email after you copy the code or open the link. Leave unchanged (the default), Mark as read, or Archive (only for accounts that have an Archive folder). Dismissing the panel or letting it time out never changes the message.
 - On Mac, pointing at a message in the list shows Archive, Delete, Flag and Mark as Read or Unread buttons over its date. They stay hidden while you scroll, Archive only appears when the account has an archive folder, and VoiceOver offers the same actions on every row.
 - On Mac, → expands a conversation in the message list and ← collapses it, or moves from a reply back to its conversation. ↑ and ↓ now step through expanded replies in folders and All Inboxes, and Home, End, Page Up and Page Down follow the rows as shown.
+
+- The security documentation has a new "Post-quantum status" section. Apple's networking offers post-quantum key exchange (`X25519MLKEM768`) by default on macOS 26 and iOS 26 and later. On macOS 27, Brev's IMAP and SMTP connections offer it over both SSL/TLS and STARTTLS and use it when the server supports it; iOS is not yet checked. The section lists what is not yet post-quantum, such as S/MIME.
+- Fixed: a STARTTLS connection to a server whose certificate Brev doesn't trust waited forever instead of failing. It now fails after 30 seconds. An SSL/TLS connection with an untrusted certificate still waits up to 30 seconds, but now reports the certificate error instead of a timeout.
+
+- Fixed: on Mac, closing a message window with its close button, Command-W or File > Close, closing the main window, or quitting Brev lost unsaved changes, including a new From address, formatting, attachments and Read Receipt. A reply written under the message, in the reply field or the expanded reply, was lost when you closed the main window or quit. Your changes are now saved as a draft. Closing a reply, a new message or a prefilled message you have not changed no longer leaves a draft behind. Text you typed in the reply field and then expanded into a full reply counts as a change, on Mac and iPhone, so closing that reply keeps it. While a message is sending or counting down to send, its window stays open; quitting Brev or closing the main window during the countdown cancels the send and keeps the message in Drafts.
 
 - Removed the optional closed-app push relay (self-hosted APNs wakes, JMAP WebPush and Gmail push watches), along with its settings and the iOS push entitlement. Brev now talks only to your own mail server to check for new mail. On first launch Brev deletes any relay settings and keys an earlier version saved on the device; a Gmail push watch set up earlier expires on its own within a week. If you used JMAP push or your own relay, delete that push subscription or registration on your server; Brev no longer renews or uses it.
 

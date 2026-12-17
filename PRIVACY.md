@@ -1104,9 +1104,11 @@ provider's own synchronization settings apply.
   device with the account, mailbox and folder identifiers. A folder identifier
   can include its IMAP path. These preferences stay out of iCloud preference
   sync and are removed when you remove the account.
-- **Recent searches (iOS):** the text of your last few searches is kept in
-  UserDefaults on the device to offer as suggestions. It is never sent
-  anywhere, and "Clear" in the search suggestions removes it.
+- **Recent searches (iOS)** keep up to eight queries in UserDefaults on the
+  device. Brev remembers the text when you submit a search or tap a result
+  while typing. Clear in the search suggestions removes this history. The
+  history stays on the device. A server search sends the active query to
+  your mail provider.
 - **Mail and drafts:** local SQLite databases and files in Application
   Support hold synchronized message and folder identifiers, headers,
   bodies, raw source, attachments, search indexes and sync cursors.

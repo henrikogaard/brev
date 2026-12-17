@@ -109,6 +109,6 @@ struct MessageAttachmentActionPresentation: Equatable, Sendable, Identifiable {
     static func overflowActions(
         in actions: [MessageAttachmentActionPresentation]
     ) -> [MessageAttachmentActionPresentation] {
-        actions.filter { $0.kind != .preview }
+        actions.filter { $0.kind != .preview && $0.kind != .share }
     }
 }

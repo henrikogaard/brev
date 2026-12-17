@@ -93,16 +93,21 @@ public enum CalendarGridLayout {
     ) -> Bool {
         guard let start = occurrence.start else { return false }
         var zone = calendar
+        let dayStart: Date
         if occurrence.event.isAllDay {
-            zone.timeZone = TimeZone(identifier: "UTC") ?? zone.timeZone
+            dayStart = CalendarEventPresentation.floatingDay(day, from: calendar.timeZone, to: .gmt)
+            zone.timeZone = .gmt
+        } else {
+            dayStart = calendar.startOfDay(for: day)
         }
-        let dayStart = zone.startOfDay(for: day)
         guard let dayEnd = zone.date(
             byAdding: .day,
             value: 1,
             to: dayStart
         ) else { return false }
         let eventEnd = occurrence.end ?? start
+        // A missing DTEND still occupies its start date, including midnight.
+        if eventEnd == start { return start >= dayStart && start < dayEnd }
         // Half-open interval intersection: [start, end) ∩ [day, day+1).
         return start < dayEnd && eventEnd > dayStart
     }
@@ -183,7 +188,7 @@ public enum CalendarGridLayout {
             cells.append(
                 MonthDay(
                     day: cursor,
-                    inMonth: monthInterval.contains(cursor)
+                    inMonth: cursor >= monthInterval.start && cursor < monthInterval.end
                 )
             )
             guard let next = calendar.date(
@@ -228,11 +233,17 @@ public enum CalendarGridLayout {
         let timed = occurrences.filter {
             !$0.event.isAllDay && coversDay($0, day: day, calendar: calendar)
         }
-        // Clip each event to the visible day.
+        // Match the fixed 24-hour ruler. Two occurrences of a repeated hour
+        // share a vertical position and must occupy separate horizontal lanes.
+        func minute(_ date: Date) -> Double {
+            if date == dayEnd { return 1440 }
+            let time = calendar.dateComponents([.hour, .minute, .second], from: date)
+            return Double((time.hour ?? 0) * 60 + (time.minute ?? 0)) + Double(time.second ?? 0) / 60
+        }
         struct Clip {
             let occurrence: PIMEventOccurrence
-            let start: Date
-            let end: Date
+            let start: Double
+            let end: Double
         }
         var clips: [Clip] = timed.compactMap { occurrence in
             guard let start = occurrence.start else { return nil }
@@ -240,11 +251,13 @@ public enum CalendarGridLayout {
             let clipEnd = min(occurrence.end ?? start, dayEnd)
             // Zero-length and inverted events still get a minimum
             // visible block rather than vanishing.
-            let visibleEnd = max(clipEnd, clipStart)
+            let first = minute(clipStart)
+            let last = minute(clipEnd)
+            let duration = last > first ? last - first : max(1, clipEnd.timeIntervalSince(clipStart) / 60)
             return Clip(
                 occurrence: occurrence,
-                start: clipStart,
-                end: visibleEnd
+                start: first,
+                end: min(1440, first + duration)
             )
         }
         clips.sort { $0.start < $1.start }
@@ -252,7 +265,7 @@ public enum CalendarGridLayout {
         // Sweep-line: events overlapping the open lanes' latest end join
         // the group; a gap closes the group and assigns lane counts.
         var placements: [LanePlacement] = []
-        var laneEnds: [Date] = []
+        var laneEnds: [Double] = []
         var group: [Int] = [] // indices into placements
 
         func closeGroup() {
@@ -280,11 +293,8 @@ public enum CalendarGridLayout {
             placements.append(
                 LanePlacement(
                     occurrence: clip.occurrence,
-                    startMinute: clip.start.timeIntervalSince(dayStart) / 60,
-                    durationMinutes: max(
-                        clip.end.timeIntervalSince(clip.start) / 60,
-                        1
-                    ),
+                    startMinute: clip.start,
+                    durationMinutes: clip.end - clip.start,
                     lane: lane,
                     laneCount: 0 // assigned when the group closes
                 )

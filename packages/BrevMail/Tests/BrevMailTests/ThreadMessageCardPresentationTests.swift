@@ -32,7 +32,10 @@ struct ThreadMessageBodyPresentationTests {
         }
     }
 
-    @Test("An expanded card shows the message while a calendar attachment is still downloading")
+    @Test(
+        "An expanded card shows the message while a calendar attachment is still downloading",
+        .timeLimit(.minutes(1))
+    )
     @MainActor
     func textBeforeInvite() async throws {
         let header = try #require(MockBackend.previewMessages["inbox"]?.first)
@@ -67,17 +70,18 @@ struct ThreadMessageBodyPresentationTests {
         window.setFrameOrigin(CGPoint(x: -4000, y: 0))
         window.orderBack(nil)
         defer { window.close() }
-        let deadline = ContinuousClock.now + .seconds(15)
-        while await !downloadStarted.started, ContinuousClock.now < deadline {
+        while await !downloadStarted.started {
             window.layoutIfNeeded()
             window.displayIfNeeded()
             try await Task.sleep(for: .milliseconds(25))
         }
-        try #require(await downloadStarted.started)
         _ = try await MailHostedControl.element(in: window, containing: "Meet in the library")
     }
 
-    @Test("Retry in an expanded message reloads the same mailbox and message after timeout")
+    @Test(
+        "Retry in an expanded message reloads the same mailbox and message after timeout",
+        .timeLimit(.minutes(1))
+    )
     @MainActor
     func retryAfterTimeout() async throws {
         let header = try #require(MockBackend.previewMessages["inbox"]?.first)
@@ -100,10 +104,10 @@ struct ThreadMessageBodyPresentationTests {
 
         // Mounting and pressing Retry both schedule a SwiftUI task. Give each
         // load its own time to run before starting the accessibility lookup.
+        // The test's time limit bounds the wait, not a wall-clock deadline:
+        // on a busy CI host the main actor can stall past any short deadline.
         func waitForLoad(until ready: @MainActor () async -> Bool) async throws {
-            let deadline = ContinuousClock.now + .seconds(20)
-            while ContinuousClock.now < deadline {
-                if await ready() { return }
+            while await !ready() {
                 window.layoutIfNeeded()
                 window.displayIfNeeded()
                 try await Task.sleep(for: .milliseconds(25))
