@@ -903,10 +903,13 @@ final class BrevMacOSAppDelegate: NSObject, NSApplicationDelegate {
     /// `disconnect()` is only called on account switch/removal, so quit is the
     /// last chance to flush debounced header-cache writes. Best-effort: the
     /// flush races a 2-second budget so a stalled write can never block quit.
+    /// Open compose windows are closed first so unsaved text is saved as a
+    /// draft; that save gets its own bounded budget.
     private func flushLocalCachesThenTerminate(_ session: AppSession) {
         guard !isFlushingBeforeTerminate else { return }
         isFlushingBeforeTerminate = true
         Task { @MainActor in
+            await MacComposeWindowTermination.closeComposeWindowsAndWaitForSaves(timeout: .seconds(5))
             await withTaskGroup(of: Void.self) { group in
                 group.addTask { await session.flushLocalCaches() }
                 group.addTask { try? await Task.sleep(for: .seconds(2)) }
