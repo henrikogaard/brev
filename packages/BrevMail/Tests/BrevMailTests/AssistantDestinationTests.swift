@@ -215,6 +215,21 @@ struct AssistantDestinationTests {
         #expect(cards.sections.first?.cards.first?.sourceID == Self.source)
     }
 
+    @Test("Switching profile clears the previous assistant mailbox and anchor")
+    func assistantProfileChange() {
+        let navigation = MailNavigationState()
+        navigation.selectFolder("inbox", in: Self.source)
+        let header = MessageHeader(id: "private", threadID: "1", folderID: "inbox",
+                                   from: Correspondent(name: "A", email: "a@example.org"),
+                                   subject: "Private", snippet: "", date: Self.now, isRead: false)
+        navigation.selectMessage(header, from: [header])
+        navigation.selectAssistantDestination()
+        #expect(navigation.assistantAnchorHeader == header)
+        navigation.reconcileReaderSources([])
+        #expect(navigation.assistantSourceID == nil)
+        #expect(navigation.assistantAnchorHeader == nil)
+    }
+
     @Test("Navigation preserves concrete mailbox source when opening Assistant and clears cleanly")
     func navigationAssistantDestination() {
         let navigation = MailNavigationState()

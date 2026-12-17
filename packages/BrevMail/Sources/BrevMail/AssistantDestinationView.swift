@@ -141,6 +141,8 @@ struct AssistantDestinationView: View {
 
     @StateObject private var controller: MailboxChatController
     @State private var draftPrompt = ""
+    @State private var chosenStarter: AssistantStarterPrompt?
+    @FocusState private var promptFocused: Bool
     @State private var includeAttachmentsForNextMessage = false
     @State private var isAttachmentIndexingEnabled = false
     @State private var confirmationPhrases: [UUID: String] = [:]
@@ -227,6 +229,25 @@ struct AssistantDestinationView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerBar
+            #if os(iOS)
+            if controller.turns.isEmpty {
+                ScrollView {
+                    mobileWelcome
+                        .padding(.horizontal, BrevSpacing.lg)
+                        .padding(.vertical, BrevSpacing.md)
+                        .frame(maxWidth: 560, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                if disabledReason != .missingBackend {
+                    promptBar
+                        .padding(.horizontal, BrevSpacing.md)
+                        .padding(.vertical, BrevSpacing.sm)
+                }
+            } else {
+                conversation
+            }
+            #else
             if controller.turns.isEmpty {
                 GeometryReader { proxy in
                     ScrollView {
@@ -242,41 +263,11 @@ struct AssistantDestinationView: View {
                     .scrollContentBackground(.hidden)
                 }
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                        let labels = Self.providerChanges(in: controller.turns, current: aiBackend?.transparencyLabel)
-                        ForEach(Array(controller.turns.enumerated()), id: \.offset) { index, turn in
-                            if let label = labels[index] {
-                                Text(verbatim: label)
-                                    .brevFont(.caption)
-                                    .foregroundStyle(theme.textSecondary.color)
-                            }
-                            turnView(turn)
-                        }
-                        if controller.isSending {
-                            HStack(spacing: BrevSpacing.sm) {
-                                ProgressView()
-                                    .controlSize(.small)
-                                Text("Searching local mail…", bundle: .module)
-                                    .brevFont(.callout)
-                                    .foregroundStyle(theme.textSecondary.color)
-                            }
-                            .padding(.vertical, BrevSpacing.xs)
-                        }
-                    }
-                    .frame(maxWidth: 680, alignment: .leading)
-                    .padding(.horizontal, BrevSpacing.xl)
-                    .padding(.vertical, BrevSpacing.xl)
-                    .frame(maxWidth: .infinity)
-                }
-                .scrollContentBackground(.hidden)
-                promptBar
-                    .frame(maxWidth: 680)
-                    .padding(.horizontal, BrevSpacing.xl)
-                    .padding(.vertical, BrevSpacing.md)
-                    .frame(maxWidth: .infinity)
+                conversation
             }
+            #endif
         }
+        .onDisappear { controller.cancel() }
         .background(theme.bgPrimary.color)
         .onChange(of: sourceID) { _, _ in
             includeAttachmentsForNextMessage = false
@@ -302,6 +293,119 @@ struct AssistantDestinationView: View {
             aiEnabled: $aiEnabled,
             aiConsentGiven: $aiConsentGiven
         ))
+    }
+
+    @ViewBuilder
+    private var conversation: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
+                let labels = Self.providerChanges(in: controller.turns, current: aiBackend?.transparencyLabel)
+                ForEach(Array(controller.turns.enumerated()), id: \.offset) { index, turn in
+                    if let label = labels[index] {
+                        Text(verbatim: label)
+                            .brevFont(.caption)
+                            .foregroundStyle(theme.textSecondary.color)
+                    }
+                    turnView(turn)
+                }
+                if controller.isSending {
+                    HStack(spacing: BrevSpacing.sm) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Searching local mail…", bundle: .module)
+                            .brevFont(.callout)
+                            .foregroundStyle(theme.textSecondary.color)
+                    }
+                    .padding(.vertical, BrevSpacing.xs)
+                }
+            }
+            .frame(maxWidth: 680, alignment: .leading)
+            .padding(.horizontal, BrevSpacing.xl)
+            .padding(.vertical, BrevSpacing.xl)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollContentBackground(.hidden)
+        promptBar
+            .frame(maxWidth: 680)
+            .padding(.horizontal, BrevSpacing.xl)
+            .padding(.vertical, BrevSpacing.md)
+            .frame(maxWidth: .infinity)
+    }
+
+    #if os(iOS)
+    private var mobileWelcome: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            if disabledReason == .missingBackend {
+                Text("Ask about your mail", bundle: .module)
+                    .font(.system(.title, design: .serif, weight: .medium))
+                    .foregroundStyle(theme.textPrimary.color)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(AssistantStarterPrompt.defaults(locale: locale)) { starter in
+                    Label {
+                        Text(verbatim: starter.title)
+                            .foregroundStyle(theme.textPrimary.color)
+                    } icon: {
+                        Image(systemName: starter.icon)
+                            .foregroundStyle(theme.accent.color)
+                    }
+                    .padding(.vertical, BrevSpacing.xs)
+                }
+                Divider()
+            }
+            if let disabledReason {
+                Text(verbatim: disabledReason.title)
+                    .brevFont(.callout)
+                    .foregroundStyle(theme.textSecondary.color)
+                if let onOpenSettings {
+                    Button(action: onOpenSettings) {
+                        Label(String(localized: "AI settings", bundle: .module), systemImage: "gearshape")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                }
+            }
+            if disabledReason != .missingBackend {
+                Text("Answers link to real conversations in your cached mail and only run when you press Send.", bundle: .module)
+                    .brevFont(.callout)
+                    .foregroundStyle(theme.textSecondary.color)
+                VStack(spacing: BrevSpacing.xs) {
+                    ForEach(AssistantStarterPrompt.defaults(locale: locale)) { starter in
+                        Button {
+                            prepare(starter.title, starter: starter)
+                        } label: {
+                            HStack(spacing: BrevSpacing.md) {
+                                Image(systemName: starter.icon)
+                                    .foregroundStyle(theme.accent.color)
+                                    .frame(width: 24)
+                                Text(verbatim: starter.title)
+                                    .foregroundStyle(theme.textPrimary.color)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: BrevSpacing.xs)
+                                Image(systemName: "arrow.up.left")
+                                    .brevFont(.caption)
+                                    .foregroundStyle(theme.textSecondary.color)
+                            }
+                            .padding(.horizontal, BrevSpacing.md)
+                            .frame(minHeight: 48)
+                            .background(theme.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(Text(verbatim: starter.subtitle))
+                    }
+                }
+                if let briefing = radarBriefing {
+                    proactiveRadarStrip(briefing)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    #endif
+
+    private func prepare(_ question: String, starter: AssistantStarterPrompt? = nil) {
+        chosenStarter = starter
+        draftPrompt = question
+        promptFocused = true
     }
 
     private var aiRouteIdentity: String {
@@ -337,10 +441,18 @@ struct AssistantDestinationView: View {
             Image(systemName: "sparkles")
                 .foregroundStyle(theme.accent.color)
                 .accessibilityHidden(true)
-            Text("Assistant", bundle: .module)
-                .brevFont(.headline)
-                .foregroundStyle(theme.textPrimary.color)
-                .accessibilityAddTraits(.isHeader)
+            if let mailbox = actionSourceScope.mailboxAddress ?? actionSourceScope.mailboxName {
+                Text(verbatim: mailbox)
+                    .brevFont(.callout)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            } else {
+                Text("Assistant", bundle: .module)
+                    .brevFont(.headline)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .accessibilityAddTraits(.isHeader)
+            }
             Spacer()
             if let label = aiBackend?.transparencyLabel {
                 if availableAIProviders.count > 1, let onSelectAIProvider {
@@ -415,14 +527,14 @@ struct AssistantDestinationView: View {
                 .frame(maxWidth: 460)
             }
 
-            if let briefing = proactiveBriefing, !briefing.isEmpty {
+            if let briefing = radarBriefing {
                 proactiveRadarStrip(briefing)
             }
 
             LazyVGrid(columns: columns, spacing: BrevSpacing.sm) {
                 ForEach(starters) { starter in
                     Button {
-                        submit(starter.title, starterIntent: starter.intent)
+                        prepare(starter.title, starter: starter)
                     } label: {
                         HStack(alignment: .top, spacing: BrevSpacing.sm) {
                             Image(systemName: starter.icon)
@@ -794,12 +906,23 @@ struct AssistantDestinationView: View {
         BrevInlineStatus(message: text, tone: tone)
     }
 
+    private var promptAxis: Axis {
+        #if os(iOS)
+        .vertical
+        #else
+        .horizontal
+        #endif
+    }
+
     private var promptBar: some View {
         HStack(spacing: BrevSpacing.sm) {
             TextField(
                 String(localized: "Ask anything about your mail…", bundle: .module),
-                text: $draftPrompt
+                text: $draftPrompt,
+                axis: promptAxis
             )
+            .lineLimit(1 ... 4)
+            .focused($promptFocused)
             .textFieldStyle(.plain)
             .brevFont(.body)
             .onSubmit {
@@ -841,7 +964,7 @@ struct AssistantDestinationView: View {
     }
 
     private var canIncludeAttachmentsForNextMessage: Bool {
-        isAttachmentIndexingEnabled
+        toolRuntime != nil && isAttachmentIndexingEnabled
             && MailboxAgentRunner.supportsPerMessageAttachmentReading(for: aiBackend)
     }
 
@@ -857,7 +980,9 @@ struct AssistantDestinationView: View {
 
     private func submitComposerPrompt() {
         let allowAttachments = canIncludeAttachmentsForNextMessage && includeAttachmentsForNextMessage
-        submit(draftPrompt, allowAttachmentReading: allowAttachments)
+        // Indexed attachment text is only available via the consent-aware tool runner.
+        let intent = !allowAttachments && chosenStarter?.title == draftPrompt ? chosenStarter?.intent : nil
+        submit(draftPrompt, starterIntent: intent, allowAttachmentReading: allowAttachments)
     }
 
     private func submit(
@@ -879,6 +1004,8 @@ struct AssistantDestinationView: View {
         case .send(let trimmed):
             includeAttachmentsForNextMessage = false
             draftPrompt = ""
+            chosenStarter = nil
+            promptFocused = false
             Task {
                 await controller.send(
                     userText: trimmed,
@@ -887,6 +1014,20 @@ struct AssistantDestinationView: View {
                 )
             }
         }
+    }
+
+    private var nextMeeting: ProactiveScheduleItem? {
+        guard let briefing = proactiveBriefing, toolRuntime != nil,
+              aiBackend?.capabilities.contains(.toolCalling) == true,
+              aiBackend?.capabilities.contains(.externalAgentSession) == false else { return nil }
+        return briefing.schedule.todayEvents.first { !$0.isAllDay && $0.start >= briefing.generatedAt }
+    }
+
+    private var radarBriefing: TodayProactiveBriefing? {
+        guard let briefing = proactiveBriefing,
+              nextMeeting != nil || !briefing.schedule.conflicts.isEmpty || !briefing.schedule.inviteCollisions.isEmpty
+              || !briefing.alerts.isEmpty || briefing.quickSweep.compactSummaryLine() != nil else { return nil }
+        return briefing
     }
 
     private func proactiveRadarStrip(_ briefing: TodayProactiveBriefing) -> some View {
@@ -898,10 +1039,23 @@ struct AssistantDestinationView: View {
                 .accessibilityAddTraits(.isHeader)
 
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                if let nextMeeting {
+                    Button {
+                        prepare(String(localized: "Prepare me for my next meeting. Find related emails and open tasks.",
+                                       bundle: .module, locale: locale))
+                    } label: {
+                        proactiveRadarRow(
+                            icon: "calendar", tint: theme.accent.color,
+                            title: String(localized: "Prepare for my next meeting", bundle: .module, locale: locale),
+                            subtitle: nextMeeting.title
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
                 if !briefing.schedule.conflicts.isEmpty {
                     let count = briefing.schedule.conflicts.count
                     Button {
-                        submit(String(
+                        prepare(String(
                             localized: "Review my scheduling conflicts and duplicate bookings today and suggest how to resolve them.",
                             bundle: .module,
                             locale: locale
@@ -924,7 +1078,7 @@ struct AssistantDestinationView: View {
                         if let onOpenBriefingMessage {
                             onOpenBriefingMessage(item.sourceID, item.header)
                         } else {
-                            submit(String(
+                            prepare(String(
                                 localized: "Check if the invite \"\(item.inviteTitle)\" conflicts with my schedule.",
                                 bundle: .module,
                                 locale: locale
@@ -949,7 +1103,7 @@ struct AssistantDestinationView: View {
                         if let onOpenBriefingMessage {
                             onOpenBriefingMessage(alert.sourceID, alert.header)
                         } else {
-                            submit(alert.header.subject)
+                            prepare(alert.header.subject)
                         }
                     } label: {
                         proactiveRadarRow(
@@ -964,7 +1118,7 @@ struct AssistantDestinationView: View {
 
                 if let sweepSummary = briefing.quickSweep.compactSummaryLine() {
                     Button {
-                        submit(String(
+                        prepare(String(
                             localized: "Help me review and clean up \(sweepSummary) in my inbox.",
                             bundle: .module,
                             locale: locale
@@ -1033,7 +1187,7 @@ struct AssistantDestinationView: View {
         case .reply(_, let card):
             onReplyCard(card)
         case .followUpPrompt(let prompt):
-            submit(prompt)
+            prepare(prompt)
         case .archiveUpdates(_, let cards):
             guard !cards.isEmpty else { return }
             controller.stageArchiveCards(cards)

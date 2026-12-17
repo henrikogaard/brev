@@ -65,6 +65,7 @@ struct TodayPageSnapshotTests {
             load: { _ in digest },
             onOpen: { _ in },
             onAsk: {},
+            onOpenInbox: {},
             now: now,
             preloaded: digest
         )
@@ -75,8 +76,12 @@ struct TodayPageSnapshotTests {
         .environment(\.locale, Locale(identifier: "en_US"))
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 720, height: 640)), named: "today-" + mode,
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+        assertSnapshot(
+            of: organizerImage(of: host, size: CGSize(width: 720, height: 640)),
+            as: .image,
+            named: "today-" + mode,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
     }
 
     @Test("Show all opens the chosen conversation after its sheet dismisses")
@@ -227,8 +232,10 @@ struct TodayPageSnapshotTests {
             load: { _ in digest },
             onOpen: { _ in },
             onAsk: {},
+            onOpenInbox: {},
             onStartTriage: {},
             onOpenCalendar: {},
+            onOpenTasks: {},
             onSweep: { _ in },
             dailyBriefLine: "Product Sync and Design Review overlap at 2:30 PM, and Suno's card charge failed.",
             dailyBriefAttribution: "On this Mac",
@@ -244,8 +251,8 @@ struct TodayPageSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 720, height: 860)),
+            of: organizerImage(of: host, size: CGSize(width: 720, height: 860)),
+            as: .image,
             named: "today-proactive-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -254,11 +261,11 @@ struct TodayPageSnapshotTests {
     @Test("summary sentence reads naturally for empty and busy days")
     func summary() {
         var digest = TodayDigest()
-        #expect(TodayPageView.summary(digest) == "Nothing from people needs you.")
+        #expect(TodayPageView.summary(digest) == "No replies waiting.")
         digest.waitingOnYouCount = 1
         digest.unreadUpdatesCount = 43
         #expect(TodayPageView.summary(digest)
-            == "1 conversation from people needs you. 43 updates are unread.")
+            == "1 conversation needs a reply. 43 updates are unread.")
     }
 }
 #endif

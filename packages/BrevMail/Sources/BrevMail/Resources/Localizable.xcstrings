@@ -1,6 +1,142 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Prepare for my next meeting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prepare for my next meeting"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forbered neste møte"
+          }
+        }
+      }
+    },
+    "Prepare me for my next meeting. Find related emails and open tasks.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prepare me for my next meeting. Find related emails and open tasks."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forbered meg til neste møte. Finn relevante e-poster og åpne oppgaver."
+          }
+        }
+      }
+    },
+    "Open Home at launch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Home at launch"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne Hjem ved oppstart"
+          }
+        }
+      }
+    },
+    "Home options": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Home options"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Valg for Hjem"
+          }
+        }
+      }
+    },
+    "Ask Brev": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask Brev"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spør Brev"
+          }
+        }
+      }
+    },
+    "AI settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI settings"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KI-innstillinger"
+          }
+        }
+      }
+    },
+    "You’re all caught up. New mail and upcoming plans will appear here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You’re all caught up. New mail and upcoming plans will appear here."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du er à jour. Ny e-post og kommende planer vises her."
+          }
+        }
+      }
+    },
+    "Inbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inbox"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innboks"
+          }
+        }
+      }
+    },
     "Allow editing": {
       "extractionState": "manual",
       "localizations": {
@@ -1271,7 +1407,7 @@
         }
       }
     },
-    "%lld conversations from people need you.": {
+    "%lld conversations need a reply.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -1280,13 +1416,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld conversation from people needs you."
+                  "value": "%lld conversation needs a reply."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld conversations from people need you."
+                  "value": "%lld conversations need a reply."
                 }
               }
             }
@@ -1298,13 +1434,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld samtale fra folk trenger deg."
+                  "value": "%lld samtale venter på svar."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld samtaler fra folk trenger deg."
+                  "value": "%lld samtaler venter på svar."
                 }
               }
             }
@@ -12720,13 +12856,13 @@
         }
       }
     },
-    "Nothing from people needs you.": {
+    "No replies waiting.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ingenting fra folk trenger deg."
+            "value": "Ingen venter på svar."
           }
         }
       }

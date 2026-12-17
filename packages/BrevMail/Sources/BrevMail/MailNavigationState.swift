@@ -38,6 +38,8 @@ public final class MailNavigationState {
     public nonisolated static let waitingSmartViewFolderID = "__brev_smart_waiting"
     public nonisolated static let allAttachmentsSmartViewFolderID = "__brev_smart_all_attachments"
     public nonisolated static let assistantDestinationFolderID = "__brev_assistant"
+    private static let homeFolderID = "__brev_home"
+    static let launchHomeKey = "mail.home.openAtLaunch"
     private static let savedSearchFolderIDPrefix = "__brev_saved_search_"
 
     public enum Sheet: Hashable, Sendable {
@@ -539,6 +541,14 @@ public final class MailNavigationState {
         browsingFolderID == Self.flaggedSmartViewFolderID
     }
 
+    /// A profile overview, distinct from the smart view that filters mail by date.
+    var isHomeSelected: Bool { browsingFolderID == Self.homeFolderID }
+
+    func selectHome() {
+        searchText = ""
+        selectSmartView(folderID: Self.homeFolderID)
+    }
+
     public var isTodaySmartViewSelected: Bool {
         browsingFolderID == Self.todaySmartViewFolderID
     }
@@ -721,7 +731,7 @@ public final class MailNavigationState {
         selectedMessageID = nil
         readerExpansionSelectionID = nil
         currentFolderHeaders = []
-        isAwaitingFolderHeaders = folderID != Self.todaySmartViewFolderID
+        isAwaitingFolderHeaders = folderID != Self.todaySmartViewFolderID && folderID != Self.homeFolderID
         endSelection()
         mailboxFilter = .none
     }
@@ -747,6 +757,10 @@ public final class MailNavigationState {
     public func reconcileReaderSources(_ sourceIDs: Set<MailSourceID>) {
         if let origin = searchOriginSourceFolderID, !sourceIDs.contains(origin.sourceID) {
             searchOriginSourceFolderID = nil
+        }
+        if let assistantSourceID, !sourceIDs.contains(assistantSourceID) {
+            self.assistantSourceID = nil
+            assistantAnchorHeader = nil
         }
         guard let source = selectedSourceID, !sourceIDs.contains(source) else { return }
         if let origin = searchOriginSourceFolderID, sourceIDs.contains(origin.sourceID) {

@@ -62,8 +62,8 @@ struct AssistantDestinationSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 720, height: 680)),
+            of: organizerImage(of: host, size: CGSize(width: 720, height: 680)),
+            as: .image,
             named: "assistant-empty-hero-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -145,8 +145,8 @@ struct AssistantDestinationSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 720, height: 680)),
+            of: organizerImage(of: host, size: CGSize(width: 720, height: 680)),
+            as: .image,
             named: "assistant-cards-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -239,8 +239,8 @@ struct AssistantDestinationSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 720, height: 340)),
+            of: organizerImage(of: host, size: CGSize(width: 720, height: 340)),
+            as: .image,
             named: "assistant-archive-review-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -321,8 +321,8 @@ struct AssistantDestinationSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 720, height: 760)),
+            of: organizerImage(of: host, size: CGSize(width: 720, height: 760)),
+            as: .image,
             named: "assistant-proactive-radar-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -419,8 +419,8 @@ struct AssistantDestinationSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 720, height: 860)),
+            of: organizerImage(of: host, size: CGSize(width: 720, height: 860)),
+            as: .image,
             named: "assistant-agent-approval-cards-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

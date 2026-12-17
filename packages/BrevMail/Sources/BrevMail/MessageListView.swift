@@ -5162,6 +5162,7 @@ struct MailboxFilterMenu: View {
     @Binding var activeFilter: MailboxFilterQuery
     @Binding var sortOrder: MailboxSortOrder
     var lockedFilters: Set<MailboxQuickFilter> = []
+    var openHome: (() -> Void)?
     private let visibleFilters = MailboxQuickFilterPresentation.primaryFilters
 
     var body: some View {
@@ -5170,6 +5171,11 @@ struct MailboxFilterMenu: View {
 
     private var filterMenu: some View {
         Menu {
+            if let openHome {
+                Button(action: openHome) {
+                    Label(String(localized: "Home", bundle: .module), systemImage: "house")
+                }
+            }
             Section(String(localized: "Sort By", bundle: .module)) {
                 ForEach(MailboxSortOrder.allCases) { order in
                     Button {

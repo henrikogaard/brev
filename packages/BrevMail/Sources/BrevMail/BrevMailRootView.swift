@@ -551,6 +551,7 @@ public struct BrevMailRootView: View {
     private let onSignOut: (() async -> Void)?
     private let onChangeTheme: (BrevTheme) -> Void
     private let onOpenSettings: (() -> Void)?
+    private let onOpenAISettings: (() -> Void)?
     /// Opens Settings directly to the Accounts pane from sidebar Account Settings
     /// context menus; nil falls back to generic `onOpenSettings`.
     private let onOpenAccountSettings: (() -> Void)?
@@ -623,6 +624,21 @@ public struct BrevMailRootView: View {
     private let notificationActionExecutor: NotificationActionExecutor?
     private let newMailPanelController: NewMailDropDownPanelController?
     private let signInCodeArrivalController: SignInCodeArrivalController?
+    private struct BriefingScope: Hashable {
+        let profileID: String
+        let sources: [MailSourceID]
+        let restricted: Bool
+    }
+
+    private var briefingScope: BriefingScope {
+        let ids = visibleSourceSections.map(\.id)
+        return BriefingScope(profileID: normalizedActiveProfileID, sources: ids,
+                             restricted: ids.isEmpty || normalizedActiveProfileID != MailProfile.allMailboxesID
+                                 || ids.count != sourceSections.count)
+    }
+
+    @State private var loadedBriefingScope: BriefingScope?
+    @State private var codeScope: BriefingScope?
     @State private var todayActiveSignInCode: SignInCodeSurfaceMatch?
     @State private var latestProactiveBriefing: TodayProactiveBriefing = .empty
     @State private var todayDailyBriefLine: String?
@@ -632,6 +648,7 @@ public struct BrevMailRootView: View {
     @State private var briefingDayBucket = BrevMailRootView.briefingDayBucket(for: Date())
     @State private var todayWaitingOnYouCount = 0
     @State private var todayYoureWaitingOnCount = 0
+    @State private var todayDigestRevision: UInt64 = 0
     @State private var hasLoadedTodayBriefing = false
     @State private var todayDailyBriefRevision: UInt64 = 0
     /// Session-owned periodic sync for PIM sources the user enabled sync on.
@@ -694,6 +711,7 @@ public struct BrevMailRootView: View {
         onSignOut: (() async -> Void)? = nil,
         onChangeTheme: @escaping (BrevTheme) -> Void = { _ in },
         onOpenSettings: (() -> Void)? = nil,
+        onOpenAISettings: (() -> Void)? = nil,
         onOpenAccountSettings: (() -> Void)? = nil,
         onRequestReauthentication: ((BrevAccount) -> Void)? = nil,
         onOpenCalendar: (() -> Void)? = nil,
@@ -737,6 +755,7 @@ public struct BrevMailRootView: View {
             onSignOut: onSignOut,
             onChangeTheme: onChangeTheme,
             onOpenSettings: onOpenSettings,
+            onOpenAISettings: onOpenAISettings,
             onOpenAccountSettings: onOpenAccountSettings,
             onRequestReauthentication: onRequestReauthentication,
             onOpenCalendar: onOpenCalendar,
@@ -791,6 +810,7 @@ public struct BrevMailRootView: View {
         onSignOut: (() async -> Void)? = nil,
         onChangeTheme: @escaping (BrevTheme) -> Void = { _ in },
         onOpenSettings: (() -> Void)? = nil,
+        onOpenAISettings: (() -> Void)? = nil,
         onOpenAccountSettings: (() -> Void)? = nil,
         onRequestReauthentication: ((BrevAccount) -> Void)? = nil,
         onOpenCalendar: (() -> Void)? = nil,
@@ -849,6 +869,7 @@ public struct BrevMailRootView: View {
         self.onSignOut = onSignOut
         self.onChangeTheme = onChangeTheme
         self.onOpenSettings = onOpenSettings
+        self.onOpenAISettings = onOpenAISettings
         self.onOpenAccountSettings = onOpenAccountSettings
         self.onRequestReauthentication = onRequestReauthentication
         externalCalendar = onOpenCalendar
@@ -871,6 +892,17 @@ public struct BrevMailRootView: View {
             initialNavigation.selectedMessageID = request.header.id
             _navigation = State(initialValue: initialNavigation)
         }
+        #if os(iOS)
+        // Seed once. Refreshing accounts or returning to Mail must never steal an open reader.
+        if readerCommandHandoff == nil, initialMailboxSelectionAccountID == nil,
+           pendingNotificationRoute?.wrappedValue == nil, pendingComposePrefill?.wrappedValue == nil,
+           UserDefaults.standard.bool(forKey: MailNavigationState.launchHomeKey) {
+            let home = MailNavigationState()
+            home.selectHome()
+            _navigation = State(initialValue: home)
+            _preferredCompactColumn = State(initialValue: .content)
+        }
+        #endif
         self.isExternalModalPresented = isExternalModalPresented
         self.initialMailboxSelectionAccountID = initialMailboxSelectionAccountID
         self.onFinishInitialMailboxSelection = onFinishInitialMailboxSelection
@@ -1270,6 +1302,7 @@ public struct BrevMailRootView: View {
                     searchOriginSourceFolderID: navigation.searchOriginSourceFolderID
                 ) else { return }
                 if selectedFolderID != nil {
+                    if navigation.isHomeSelected, compactReaderHeader != nil { return }
                     openSelectedMessagesOnCompact()
                 } else {
                     preferredCompactColumn = .sidebar
@@ -1303,6 +1336,17 @@ public struct BrevMailRootView: View {
             }
             .task {
                 await observeLocalDayBoundaryForBriefing()
+            }
+            .onChange(of: briefingScope) { _, scope in
+                if loadedBriefingScope != scope {
+                    latestProactiveBriefing = .empty
+                    hasLoadedTodayBriefing = false
+                    invalidateTodayDailyBriefImmediately()
+                }
+                if codeScope != scope { todayActiveSignInCode = nil }
+                #if os(iOS)
+                showsHomeAssistant = false
+                #endif
             }
             .onChange(of: dailyBriefSettingsKey) { _, newKey in
                 if !newKey.isPermitted {
@@ -1648,6 +1692,19 @@ public struct BrevMailRootView: View {
         .background {
             nativeToolbarBridge
         }
+        .sheet(isPresented: $showsHomeAssistant) {
+            NavigationStack {
+                assistantDestinationPane
+                    .navigationTitle(Text("Ask Brev", bundle: .module))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(String(localized: "Done", bundle: .module)) { showsHomeAssistant = false }
+                        }
+                    }
+            }
+            .brevSheetAppearance(theme)
+        }
         .sheet(isPresented: $isMailContextSheetPresented) {
             // iOS has no trailing column to host the Mail Context; the
             // mailbox chat half of the shared column presents as a sheet
@@ -1718,6 +1775,8 @@ public struct BrevMailRootView: View {
     #if os(iOS)
     /// iOS presents the Mail Context column as a sheet (no trailing column).
     @State private var isMailContextSheetPresented = false
+    @AppStorage(MailNavigationState.launchHomeKey) private var opensHomeAtLaunch = false
+    @State private var showsHomeAssistant = false
     #endif
 
     private var mailContextCommandAction: MailContextColumnAction {
@@ -2271,23 +2330,60 @@ public struct BrevMailRootView: View {
     }
 
     private var resolvedAssistantSourceID: MailSourceID? {
-        navigation.assistantSourceID
-            ?? navigation.selectedSourceID
-            ?? preferredDefaultSection(in: visibleSourceSections)?.id
+        let candidate = navigation.isAssistantSelected ? navigation.assistantSourceID : navigation.selectedSourceID
+        let sections = visibleSourceSections
+        return sections.first { $0.id == candidate }?.id ?? preferredDefaultSection(in: sections)?.id
+    }
+
+    private func assistantSettings() {
+        #if os(iOS)
+        showsHomeAssistant = false
+        #endif
+        (onOpenAISettings ?? onOpenSettings)?()
+    }
+
+    private func handleHomeCard(_ card: AssistantConversationCard, reply: Bool) {
+        guard let source = card.sourceID ?? resolvedAssistantSourceID,
+              source == resolvedAssistantSourceID,
+              let owner = currentBackendsProvider().first(where: { $0.account.id == source.accountID }) else { return }
+        #if os(iOS)
+        showsHomeAssistant = false
+        #endif
+        let revision = navigation.readerSelectionRevision
+        Task { @MainActor in
+            let cached = await owner.extensionService(CachedMessageHeaderProviding.self)?
+                .cachedMessageHeader(messageID: card.messageID, folderID: card.folderID)
+            guard revision == navigation.readerSelectionRevision, source == resolvedAssistantSourceID else { return }
+            // A citation's From field cannot stand in for Reply-To or the original thread.
+            guard let header = cached else {
+                presentEphemeralToast(MailRootEphemeralToast(
+                    message: String(localized: "Message unavailable.", bundle: .module), tone: .warning
+                ))
+                return
+            }
+            if reply {
+                presentReply(to: header, sourceID: source)
+            } else {
+                openHomeMessage(header, source: source)
+            }
+        }
     }
 
     private var assistantDestinationPane: some View {
+        let scope = briefingScope
         let resolvedSource = resolvedAssistantSourceID
         let resolvedOwner = backend(for: resolvedSource)
-        let resolvedAIBackend = aiBackend(for: resolvedOwner.account)
+        let provider = aiBackend(for: resolvedOwner.account)
+        // The full agent can consult global memory and unlinked calendars. Restrict a
+        // profile to the source-aware mailbox search path, never downgrade ACP to plain chat.
+        let restrictedAgent = scope.restricted && provider?.capabilities.contains(.externalAgentSession) == true
+        let resolvedAIBackend = resolvedSource == nil || restrictedAgent ? nil : provider
         let currentBackends = currentBackendsProvider
-        let fallbackBackend = selectedBackend
         let assistantSearch = MailboxChatSearchBridge.makeSearch { sourceID in
-            if let sourceID,
-               let match = currentBackends().first(where: { $0.account.id == sourceID.accountID }) {
-                return match
-            }
-            return fallbackBackend
+            guard let sourceID, sourceID == resolvedSource,
+                  let owner = currentBackends().first(where: { $0.account.id == sourceID.accountID })
+            else { throw MailboxToolError.accountUnavailable }
+            return owner
         }
         let anchorHeader = navigation.selectedHeader ?? navigation.assistantAnchorHeader
         return AssistantDestinationView(
@@ -2301,8 +2397,8 @@ public struct BrevMailRootView: View {
             executeAction: { plan in
                 try await executeMailboxAction(plan: plan)
             },
-            toolRuntime: mailboxToolRuntime,
-            memoryStore: agentMemoryStore,
+            toolRuntime: scope.restricted ? nil : mailboxToolRuntime,
+            memoryStore: scope.restricted ? nil : agentMemoryStore,
             activeContext: MailboxAgentActiveContext(
                 accountID: resolvedSource?.accountID,
                 sourceID: resolvedSource,
@@ -2316,32 +2412,14 @@ public struct BrevMailRootView: View {
             undoQueue: undoQueue,
             search: assistantSearch,
             onOpenCard: { card in
+                #if os(iOS)
+                handleHomeCard(card, reply: false)
+                #else
                 openMailContextMessage(card.citation.recentItem)
+                #endif
             },
-            onReplyCard: { card in
-                Task { @MainActor in
-                    let owner = card.sourceID.map { backend(for: $0) } ?? selectedBackend
-                    let cachedHeader = await owner
-                        .extensionService(CachedMessageHeaderProviding.self)?
-                        .cachedMessageHeader(messageID: card.messageID, folderID: card.folderID)
-                    let header = cachedHeader
-                        ?? navigation.currentFolderHeaders.first(where: { $0.id == card.messageID })
-                        ?? MessageHeader(
-                            id: card.messageID,
-                            threadID: card.messageID,
-                            folderID: card.folderID,
-                            from: Correspondent(name: card.senderName, email: card.senderEmail),
-                            subject: card.subject,
-                            snippet: card.snippet,
-                            date: card.date,
-                            isRead: card.citation.isRead,
-                            isFlagged: card.citation.isFlagged,
-                            isAnswered: card.citation.isAnswered
-                        )
-                    presentReply(to: header, sourceID: card.sourceID)
-                }
-            },
-            onOpenSettings: onOpenSettings,
+            onReplyCard: { card in handleHomeCard(card, reply: true) },
+            onOpenSettings: assistantSettings,
             onScheduleFollowUpReminder: scheduleCommittedFollowUpReminder,
             availableAIProviders: availableAIProviders,
             onSelectAIProvider: onSelectAIProvider.map { handler in
@@ -2349,16 +2427,16 @@ public struct BrevMailRootView: View {
                     handler(providerID, resolvedSource?.accountID)
                 }
             },
-            proactiveBriefing: latestProactiveBriefing.isEmpty ? nil : latestProactiveBriefing,
+            proactiveBriefing: scope == loadedBriefingScope && !latestProactiveBriefing.isEmpty
+                ? latestProactiveBriefing : nil,
             onOpenBriefingMessage: { sourceID, header in
-                navigation.selectFolder(header.folderID, in: sourceID)
-                navigation.selectedMessageID = header.id
-                navigation.endSelection()
                 #if os(iOS)
-                if workspaceLayout.usesDrawer { showsPortraitDrawer = false }
+                showsHomeAssistant = false
                 #endif
+                openHomeMessage(header, source: sourceID)
             }
         )
+        .id(scope)
         .task(id: Self.proactiveBriefingRefreshKey(
             sidebarSourceSections,
             quickSweepRevision: todayQuickSweepRevision,
@@ -2979,9 +3057,41 @@ public struct BrevMailRootView: View {
         }
     }
 
-    /// The Today smart view shows the digest until a message is selected.
+    #endif
+
+    private func openHomeMessage(_ header: MessageHeader, source: MailSourceID) {
+        guard visibleSourceSections.contains(where: { $0.id == source }) else { return }
+        #if os(macOS)
+        navigation.selectFolder(header.folderID, in: source)
+        #endif
+        navigation.selectMessage(header, in: source, headers: [header])
+        openSelectedMessageOnCompact(header: header)
+    }
+
+    private func openHomeInbox() {
+        let inboxes = sidebarSourceSections.filter { $0.folders.contains { $0.role == .inbox } }
+        if inboxes.count == 1, let section = inboxes.first,
+           let inbox = section.folders.first(where: { $0.role == .inbox }) {
+            navigation.selectFolder(inbox.id, in: section.id)
+        } else {
+            navigation.selectUnifiedInbox()
+        }
+        openSelectedMessagesOnCompact()
+    }
+
+    private func askFromHome() {
+        #if os(iOS)
+        showsHomeAssistant = true
+        #else
+        navigation.selectAssistantDestination(preserving: resolvedAssistantSourceID)
+        #endif
+    }
+
+    /// Shared with the Mac Today reading pane. Home keeps its list when opening a message.
     private var todayPage: some View {
         let sections = sidebarSourceSections
+        let scope = briefingScope
+        let current = scope == loadedBriefingScope
         let refreshKey = Self.todayRefreshKey(
             sections,
             quickSweepRevision: todayQuickSweepRevision,
@@ -2989,36 +3099,36 @@ public struct BrevMailRootView: View {
             dayBucket: briefingDayBucket
         )
         return TodayPageView(
-            displayName: backends.first.map { account in
-                account.account.displayName
-            },
+            displayName: sections.first?.account.displayName,
             refreshKey: refreshKey,
             load: { publish in await loadTodayDigest(sections, publish: publish) },
-            onOpen: { row in
-                navigation.selectFolder(row.header.folderID, in: row.sourceID)
-                navigation.selectMessage(row.header, from: [row.header])
+            onOpen: { row in openHomeMessage(row.header, source: row.sourceID) },
+            onAsk: navigation.inlineReply == nil && resolvedAssistantSourceID != nil ? askFromHome : nil,
+            onOpenInbox: navigation.inlineReply == nil ? openHomeInbox : nil,
+            profileName: scope.restricted ? profiles.first { $0.id == scope.profileID }?.name : nil,
+            selection: navigation.selectedSourceID.flatMap { source in
+                navigation.selectedMessageID.map { SourceMessageID(sourceID: source, messageID: $0) }
             },
-            onAsk: selectedAIBackend == nil || navigation.inlineReply != nil ? nil : {
-                navigation.selectAssistantDestination(
-                    preserving: navigation.selectedSourceID ?? preferredDefaultSection(in: visibleSourceSections)?.id
-                )
-            },
-            onStartTriage: navigation.inlineReply != nil ? nil : {
+            onStartTriage: navigation.inlineReply == nil && !navigation.isHomeSelected ? {
                 Task { await startTriage() }
-            },
+            } : nil,
             onOpenCalendar: onOpenCalendar,
+            onOpenTasks: onOpenTasks,
             onSweep: { action in
                 Task { await executeQuickSweep(action) }
             },
-            dailyBriefLine: todayDailyBriefLine,
-            dailyBriefAttribution: todayDailyBriefAttribution,
-            activeSignInCode: todayActiveSignInCode
+            dailyBriefLine: current ? todayDailyBriefLine : nil,
+            dailyBriefAttribution: current ? todayDailyBriefAttribution : nil,
+            activeSignInCode: codeScope == scope ? todayActiveSignInCode : nil
         )
-        .id(sections.map(\.id))
+        .id(scope)
         .task(id: refreshKey) {
-            todayActiveSignInCode = await loadTodayActiveSignInCode(sections)
+            let code = await loadTodayActiveSignInCode(sections)
+            guard !Task.isCancelled, scope == briefingScope else { return }
+            codeScope = scope
+            todayActiveSignInCode = code
         }
-        .task(id: dailyBriefSettingsKey) {
+        .task(id: DailyBriefRequest(settings: dailyBriefSettingsKey, digestRevision: todayDigestRevision)) {
             await refreshTodayDailyBrief()
         }
     }
@@ -3095,9 +3205,10 @@ public struct BrevMailRootView: View {
         let inputs = Dictionary(sections.map { ($0.id, ($0, backend(for: $0.id))) }, uniquingKeysWith: { first, _ in first })
         let limit = Self.todayDigestHeaderLimit
         let vipSenders = Set(cachedVIPSenderEmails.map { $0.lowercased() })
-        let memoryEntries = await (try? agentMemoryStore?.entries(includeExpired: false, now: now)) ?? []
-        let calendarSnapshot = await calendarSnapshotProvider?() ?? .empty
-        let incomingInvites = await loadCachedIncomingInvites(for: sections, now: now)
+        let scope = briefingScope
+        let memoryEntries = scope.restricted ? [] : await (try? agentMemoryStore?.entries(includeExpired: false, now: now)) ?? []
+        let calendarSnapshot = scope.restricted ? .empty : await calendarSnapshotProvider?() ?? .empty
+        let incomingInvites = calendarSnapshot.events.isEmpty ? [] : await loadCachedIncomingInvites(for: sections, now: now)
 
         let loaded = await TodayDigestLoader.load(
             sources: sections.map(\.id),
@@ -3122,12 +3233,15 @@ public struct BrevMailRootView: View {
             publish: publish
         )
 
+        guard !Task.isCancelled, scope == briefingScope else { return nil }
         if let loaded {
+            loadedBriefingScope = scope
             latestProactiveBriefing = loaded.briefing
             todayWaitingOnYouCount = loaded.waitingOnYouCount
             todayYoureWaitingOnCount = loaded.youreWaitingOnCount
+            // Publish the cached rows immediately. Inference runs in the view's cancellable task.
             hasLoadedTodayBriefing = true
-            await refreshTodayDailyBrief()
+            todayDigestRevision &+= 1
         }
         return loaded
     }
@@ -3154,10 +3268,14 @@ public struct BrevMailRootView: View {
         }
 
         for (sourceID, items) in groupedBySource {
-            let owner = backend(for: sourceID)
+            guard visibleSourceSections.contains(where: { $0.id == sourceID }),
+                  let owner = currentBackendsProvider().first(where: { $0.account.id == sourceID.accountID }) else {
+                missingDestinationCount += items.count
+                continue
+            }
             let folders: [Folder]
             do {
-                folders = try await owner.folders()
+                folders = try await owner.folders(in: sourceID)
             } catch {
                 providerFailureCount += items.count
                 if firstProviderError == nil {
@@ -3216,7 +3334,11 @@ public struct BrevMailRootView: View {
             presentEphemeralToast(toast)
         }
     }
-    #endif
+
+    private struct DailyBriefRequest: Equatable {
+        let settings: DailyBriefSettingsKey
+        let digestRevision: UInt64
+    }
 
     private struct DailyBriefSettingsKey: Equatable {
         let aiWriterEnabled: Bool
@@ -3261,7 +3383,7 @@ public struct BrevMailRootView: View {
             await proactiveDailyBriefGenerator?.clear()
             return
         }
-        guard hasLoadedTodayBriefing else { return }
+        guard hasLoadedTodayBriefing, loadedBriefingScope == briefingScope else { return }
         let aiSettings = AIWriterSettings(
             isEnabled: aiWriterEnabled,
             consentGiven: aiWriterConsentGiven,
@@ -3365,8 +3487,9 @@ public struct BrevMailRootView: View {
         let cutoff = now.addingTimeInterval(-ProactiveAssistantEngine.alertScanWindow)
         let addresses = Set(backends.map(\.account.emailAddress) + sections.map(\.mailbox.email))
         let vipSenders = Set(cachedVIPSenderEmails.map { $0.lowercased() })
-        let memoryEntries = await (try? agentMemoryStore?.entries(includeExpired: false, now: now)) ?? []
-        let calendarSnapshot = await calendarSnapshotProvider?() ?? .empty
+        let scope = briefingScope
+        let memoryEntries = scope.restricted ? [] : await (try? agentMemoryStore?.entries(includeExpired: false, now: now)) ?? []
+        let calendarSnapshot = scope.restricted ? .empty : await calendarSnapshotProvider?() ?? .empty
 
         var inboxBySource: [(MailSourceID, [MessageHeader])] = []
         for section in sections where section.loadError == nil {
@@ -3390,10 +3513,13 @@ public struct BrevMailRootView: View {
         }
         guard !Task.isCancelled else { return }
 
-        let incomingInvites = await loadCachedIncomingInvites(for: sections, inbox: inboxBySource, now: now)
+        let incomingInvites = calendarSnapshot.events.isEmpty
+            ? [] : await loadCachedIncomingInvites(for: sections, inbox: inboxBySource, now: now)
         guard !Task.isCancelled else { return }
 
         let overrides = InboxCategoryOverrideStore()
+        guard scope == briefingScope else { return }
+        loadedBriefingScope = scope
         latestProactiveBriefing = ProactiveAssistantEngine.buildBriefing(
             inbox: inboxBySource,
             calendarSnapshot: calendarSnapshot,
@@ -3761,6 +3887,36 @@ public struct BrevMailRootView: View {
 
     @ViewBuilder
     private var messageListPane: some View {
+        #if os(iOS)
+        if navigation.isHomeSelected {
+            todayPage
+                .padding(.trailing, messageListHingeTrailingClearance)
+                .brevMailPaneSurface(.messageList)
+                .navigationTitle(Text("Home", bundle: .module))
+                .navigationBarTitleDisplayMode(.inline)
+                .safeAreaInset(edge: .top, spacing: 0) { animatedTopChromeStatusRail }
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) { composeToolbarButton }
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            Toggle(isOn: $opensHomeAtLaunch) {
+                                Text("Open Home at launch", bundle: .module)
+                            }
+                        } label: {
+                            Label(String(localized: "Home options", bundle: .module), systemImage: "ellipsis")
+                        }
+                    }
+                }
+                .brevMailPaneColumnWidth(messageListColumnWidth)
+        } else {
+            mailboxListPane
+        }
+        #else
+        mailboxListPane
+        #endif
+    }
+
+    private var mailboxListPane: some View {
         VStack(spacing: 0) {
             #if os(macOS)
             if showsMailboxSearchControl, isSearchBarVisible {
@@ -4070,6 +4226,7 @@ public struct BrevMailRootView: View {
             // the selected mailbox so both a new selection and reselecting the
             // active row always escape the sidebar.
             await Task.yield()
+            if navigation.isHomeSelected, compactReaderHeader != nil { return }
             preferredCompactColumn =
                 MailRootReadingPanePresentationPolicy.compactColumnAfterSelectingFolder(
                     presentation: readingPanePresentation
@@ -4615,7 +4772,8 @@ public struct BrevMailRootView: View {
                 }
             ),
             sortOrder: mailboxSortOrderBinding,
-            lockedFilters: selectedSmartView?.query.activeFilters ?? []
+            lockedFilters: selectedSmartView?.query.activeFilters ?? [],
+            openHome: toolbarPlatform == .iOS && !navigation.hasActiveSearch ? { navigation.selectHome() } : nil
         )
     }
 
@@ -7827,7 +7985,7 @@ public struct BrevMailRootView: View {
             return
         }
 
-        if navigation.isSmartViewSelected {
+        if navigation.isSmartViewSelected || navigation.isHomeSelected {
             folders = []
             folderLoadError = nil
             mailboxes = visibleSections.map(\.mailbox)
@@ -8774,7 +8932,7 @@ public struct BrevMailRootView: View {
             applySelectedSourceSection(selected)
             return
         }
-        if navigation.isSmartViewSelected {
+        if navigation.isSmartViewSelected || navigation.isHomeSelected {
             folders = []
             folderLoadError = nil
             mailboxes = visibleSections.map(\.mailbox)

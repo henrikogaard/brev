@@ -11,6 +11,7 @@
  */
 
 #if os(iOS)
+import BrevAI
 import BrevBackend
 @testable import BrevMail
 import BrevSettings
@@ -27,6 +28,69 @@ struct PhoneMailboxSnapshotTests {
         func token(for accountID: String) async -> Token? { nil }
         func setToken(_ token: Token, for accountID: String) async throws {}
         func clearToken(for accountID: String) async {}
+    }
+
+    @Test("Ask Brev shows the mailbox, provider and editable questions on a folded phone")
+    func askBrev() {
+        let theme = BrevTheme.graphite
+        let source = MailSourceID(accountID: "studio", mailboxID: "office")
+        let view = AssistantDestinationView(
+            sourceID: source,
+            aiBackend: AppleIntelligenceAIBackend(transparencyLabel: "On this iPhone"),
+            actionSourceScope: .init(sourceID: source, accountName: "Studio", mailboxName: nil,
+                                     mailboxAddress: "alex@example.org"),
+            search: { _, _ in [] }, onOpenCard: { _ in }, onReplyCard: { _ in },
+            availabilityOverride: .init(settings: AIWriterSettings(isEnabled: true, consentGiven: true),
+                                        hasProviderBackend: true)
+        )
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        .environment(\.locale, Locale(identifier: "en_US"))
+        let host = UIHostingController(rootView: view)
+        host.overrideUserInterfaceStyle = .dark
+        assertSnapshot(of: host, as: .image(size: CGSize(width: 340, height: 540), traits: .init(displayScale: 2)),
+                       named: "graphite",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
+    @Test("Home keeps Ask, the next plan and replies in view", arguments: [false, true])
+    func home(dark: Bool) {
+        let theme: BrevTheme = dark ? .graphite : .paper
+        let now = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 9))!
+        let source = MailSourceID(accountID: "studio", mailboxID: "office")
+        let person = Correspondent(name: "Ingrid Dahl", email: "ingrid@example.org")
+        let header = MessageHeader(id: "1", threadID: "1", folderID: "inbox", from: person,
+                                   subject: "Choose photos for the winter edition", snippet: "",
+                                   date: now.addingTimeInterval(-900), isRead: false)
+        let schedule = ProactiveScheduleBriefing(
+            todayEvents: [
+                ProactiveScheduleItem(id: "1", eventID: "1", calendarName: "Studio", title: "Design review",
+                                      start: now.addingTimeInterval(1800), end: now.addingTimeInterval(3600),
+                                      isAllDay: false, location: "Meeting room 2", hasConflict: false)
+            ],
+            conflicts: [],
+            dueTasks: [ProactiveTaskItem(id: "1", title: "Send the proofs", listName: "Work", due: now, isOverdue: false)]
+        )
+        let digest = TodayDigest(
+            waitingOnYou: [.init(sourceID: source, header: header, person: person)],
+            waitingOnYouCount: 1,
+            briefing: TodayProactiveBriefing(schedule: schedule, alerts: [], quickSweep: .empty,
+                                             memoryContext: [], generatedAt: now)
+        )
+        let view = TodayPageView(
+            displayName: "Alex", refreshKey: 1, load: { _ in digest }, onOpen: { _ in }, onAsk: {},
+            onOpenInbox: {}, profileName: "Studio", onOpenCalendar: {}, onOpenTasks: {}, now: now, preloaded: digest
+        )
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        .environment(\.locale, Locale(identifier: "en_US"))
+        let host = UIHostingController(rootView: view)
+        host.overrideUserInterfaceStyle = dark ? .dark : .light
+        assertSnapshot(of: host, as: .image(size: CGSize(width: 340, height: 580), traits: .init(displayScale: 2)),
+                       named: dark ? "graphite" : "paper",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
     @Test("the email-only picker explains the next step in both appearances", arguments: [false, true])
