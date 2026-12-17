@@ -11426,3 +11426,9 @@ buttons, and package-aware localization.
 - Integrated main through 4e5cfdcb and kept both sets of worklog entries. Recaptured seven Mail views in Paper and Graphite with an illustrated sender and four fictional logos. Temporary test builds based on 6746ec14 supplied the artwork locally. No changes to the app, avatar services or privacy defaults.
 - Built Mac and iOS test apps on macmini-devbox and checked all 14 new PNGs across Mac, iPhone, Duo and iPad. Replaced an iPad timeout frame. Duo rendered both orientations after a simulator startup warning. Removed the three test devices and scratch build.
 - Verified transfer hashes, 41 indexed assets, 113 local links, the website ZIP, strict lint, formatting and whitespace. Skipped live lookups, physical devices and the app test suite for this documentation-only refresh. The matching site exports are in brev-site PR #4.
+
+## 2026-12-17 — Agent — PR #461
+
+- Integrated main through 24ca46fb, retaining both worklogs. Matched the Mac switcher to the mailbox sidebar, kept its width across modes and limited it to the available list space. Kept the footer inside the themed pane and enlarged the icons and selected target.
+- Reproduced the fixed-width failure, then passed 58 tests in five suites on macOS 27 with Xcode 27.2. Checked 180, 220 and 420 pt widths, narrower lists and both switcher snapshots. The original Favorites editor also differed on this host only in native separator shades. Kept its reference PNGs and used the adjacent test’s perceptual tolerance.
+- Checked the Mac app with fictional data. No iOS layout change, live account, physical device or full regression run. The gallery and site need the updated Mac captures in both appearances.
