@@ -57,10 +57,29 @@ struct MessageListPresentationTests {
             #expect(MessageListRowPresentationPolicy.avatarSize(density: density, platform: .macOS) == density.avatarSize)
             #expect(MessageListRowPresentationPolicy.avatarSize(density: density, platform: .iPhone) <= 30)
             #expect(MessageListRowPresentationPolicy.avatarSize(density: density, platform: .iPad) <= 30)
-            #expect(MessageListRowPresentationPolicy.compactVerticalPadding(density: density) >= 10)
+            #expect(PhoneMailRowMetrics(density: density, size: .medium, accessible: false).padding >= 10)
         }
         #expect(MessageListPresentation.iOSRowSeparatorOpacity < 0.6)
         #expect(MessageListPresentation.iOSRowSeparatorOpacity > 0.2)
+    }
+
+    @Test("Only Compact with Small text tightens the phone message list")
+    func smallestPhoneRows() {
+        let compact = PhoneMailRowMetrics(density: .compact, size: .small, accessible: false)
+        #expect(compact.sender == 13)
+        #expect(compact.detail == 12)
+        #expect(compact.padding == 4)
+        #expect(compact.childSender <= compact.sender)
+        #expect(compact.childDetail <= compact.detail)
+        for regular in [
+            PhoneMailRowMetrics(density: .compact, size: .small, accessible: true),
+            PhoneMailRowMetrics(density: .comfortable, size: .small, accessible: false),
+            PhoneMailRowMetrics(density: .compact, size: .medium, accessible: false),
+        ] {
+            #expect(regular.sender >= 16)
+            #expect(regular.detail >= 14)
+            #expect(regular.padding == 10)
+        }
     }
 
     @Test("an unverified empty cache never claims the remote mailbox is empty")

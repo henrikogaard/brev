@@ -52,8 +52,11 @@ struct MailSearchProgressTests {
         let first = Task {
             await worker.run {
                 await started.signal()
-                do { try await Task.sleep(nanoseconds: 30_000_000_000) }
-                catch { canceled = true }
+                do {
+                    try await Task.sleep(nanoseconds: 30_000_000_000)
+                } catch {
+                    canceled = true
+                }
             }
         }
         await started.wait()
@@ -352,6 +355,54 @@ struct MailSearchProgressTests {
     }
 
     @MainActor
+    @Test("whole-word server search keeps cached prefix matches in scope", arguments: [false, true])
+    func cachedSenderPrefixSurvivesServerSearch(allMailboxes: Bool) async throws {
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let sent = Folder(id: "SENT", name: "Sent", role: .sent)
+        let trash = Folder(id: "TRASH", name: "Trash", role: .trash)
+        func message(_ id: String, in folder: Folder, name: String, email: String) -> MessageHeader {
+            MessageHeader(id: id, threadID: id, folderID: folder.id, from: Correspondent(name: name, email: email),
+                          subject: "Your new track", snippet: "", date: .distantPast)
+        }
+        let byName = message("name", in: inbox, name: "Suno", email: "music@example.org")
+        let byEmail = message("email", in: inbox, name: "Studio", email: "suno@example.org")
+        let bySubject = header("Sunday", 3)
+        let sentHit = message("sent", in: sent, name: "Suno", email: "music@example.org")
+        let trashed = message("trash", in: trash, name: "Suno", email: "music@example.org")
+        let preview = [byName, byEmail, bySubject] + (allMailboxes ? [sentHit, trashed] : [])
+        let server = allMailboxes ? [byEmail, header("server", 4)] : []
+        let backend = ProgressiveSearchTestBackend(
+            account: BrevAccount(id: "a", displayName: "Mailbox", emailAddress: "me@example.org"),
+            folders: [inbox, sent, trash], cachedHeaders: [byName, byEmail, bySubject, sentHit, trashed],
+            scriptedUpdates: [
+                MailSearchUpdate(headers: preview, coverage: .cached, replacesResults: true),
+                MailSearchUpdate(headers: server, coverage: .server),
+                MailSearchUpdate(headers: [], coverage: .server, isComplete: true),
+            ],
+            scriptedReturn: server
+        )
+        let query = SearchQuery(text: "Sun", folderID: allMailboxes ? nil : inbox.id, execution: .cacheThenServer)
+        var state = MailSearchProgressState()
+        let request = state.begin(sources: [source])
+        let target = source
+        let results = try await MailSearchExecution.run(
+            backend: backend, query: query, sourceID: nil,
+            semanticIndex: LocalSemanticSearchIndex(enableNativeEmbeddings: false)
+        ) { update in
+            await MainActor.run {
+                _ = state.apply(update, source: target, request: request)
+                #expect(state.headers(for: target).contains { $0.id == "name" })
+            }
+        }
+        let expected = ["name", "email", "Sunday"] + (allMailboxes ? ["sent", "server"] : [])
+        #expect(results.map(\.id).sorted() == expected.sorted())
+        #expect(state.headers(for: target).map(\.id).sorted() == expected.sorted())
+        #expect(state.cachedSourceCount == (allMailboxes ? 0 : 1))
+        #expect(state.unverifiedSourceCount == (allMailboxes ? 1 : 0))
+        #expect(!state.isSearching)
+    }
+
+    @MainActor
     @Test("serverOnly progressive search never mixes in cached semantic hits and keeps pure server coverage")
     func serverOnlyPreservesPureServerResults() async throws {
         let account = BrevAccount(id: "acc-srv", displayName: "Henrik", emailAddress: "henrik@ogard.no")
@@ -602,6 +653,23 @@ struct MailSearchProgressTests {
         #expect(Set(progResults.map(\.id)) == ["m-p1", "m-p2", "m-boarding"])
         // Exactly 2 backend.search calls total: 1 for TRASH exclusion + 1 for INBOX candidates (NOT 2x per page!).
         #expect(progBackend.recordedFolderSearchCount == 2)
+    }
+
+    @MainActor
+    @Test("Automatic search selection cannot finish editing, even when it changes the reader")
+    func automaticSelectionKeepsSearchFocus() {
+        let navigation = MailNavigationState(searchText: "sun")
+        let old = header("old", 1)
+        let hit = header("hit", 2)
+        navigation.selectMessage(old, from: [old])
+        navigation.replaceCurrentFolderHeaders([hit])
+        #expect(navigation.selectedMessageID == hit.id)
+        #expect(navigation.openedSearchResultID == 0)
+        navigation.didOpenSearchResult()
+        #expect(navigation.openedSearchResultID == 1)
+        navigation.clearSearch()
+        navigation.didOpenSearchResult()
+        #expect(navigation.openedSearchResultID == 1)
     }
 
     private func header(_ id: String, _ date: TimeInterval, threadID: String? = nil) -> MessageHeader {

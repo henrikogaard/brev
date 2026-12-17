@@ -715,7 +715,7 @@ public struct FolderSidebar: View {
             .listStyle(.sidebar)
             .environment(\.defaultMinListRowHeight, sidebarMetrics.folderRowMinimumHeight)
             .contentMargins(.horizontal, BrevSpacing.xs, for: .scrollContent)
-            .contentMargins(.top, BrevSpacing.xs, for: .scrollContent)
+            .contentMargins(.top, 0, for: .scrollContent)
             .scrollContentBackground(.hidden)
             .listSectionSpacing(FolderSidebarIOSPresentation.sectionSpacing)
             .brevIOSSoftScrollEdge()
@@ -3526,17 +3526,7 @@ private struct MailboxListRow<Accessory: View>: View {
             }
             Spacer(minLength: BrevSpacing.xs)
             if !dynamicTypeSize.isAccessibilitySize, unreadCount > 0 {
-                Text(verbatim: "\(unreadCount)")
-                    .brevFont(.footnote)
-                    .fontWeight(isSelected ? .semibold : .medium)
-                    .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarUnreadCountColor(
-                        isSelected: isSelected,
-                        in: theme
-                    ))
-                    .monospacedDigit()
-                    .padding(.horizontal, BrevSpacing.sm)
-                    .frame(minWidth: 26, minHeight: 22)
-                    .background(Capsule().fill(theme.textPrimary.color.opacity(isSelected ? 0.09 : 0.055)))
+                MailboxUnreadCount(count: unreadCount, isSelected: isSelected)
             }
             if showsChevron, horizontalSizeClass == .compact {
                 Image(systemName: "chevron.right")
@@ -3630,6 +3620,21 @@ private struct FolderSidebarUtilityDock: View {
     }
 }
 
+private struct MailboxUnreadCount: View {
+    @Environment(\.brevTheme) private var theme
+    let count: Int
+    let isSelected: Bool
+
+    var body: some View {
+        Text(count, format: .number)
+            .brevFont(.subheadline)
+            .fontWeight(isSelected ? .semibold : .regular)
+            .monospacedDigit()
+            .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarUnreadCountColor(isSelected: isSelected, in: theme))
+            .fixedSize()
+    }
+}
+
 /// A collapsible section header row (Smart Views or an Account) aligned flush
 /// on the outer sidebar rail, with collapsed inbox unread count and disclosure
 /// chevron on the trailing edge (#398).
@@ -3683,7 +3688,8 @@ private struct MailboxDisclosureRow<Accessory: View>: View {
                         // Use the account qualifier when two mailboxes share the same owner's name.
                         let label = SidebarAccountCardPresentation.shortLabel(title: title, email: title)
                         Text(verbatim: String(label.prefix(1)).uppercased())
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .brevFont(.footnote).fontWeight(.semibold)
+                            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                             .foregroundStyle(theme.readableCategoryColor(category).color)
@@ -3693,7 +3699,7 @@ private struct MailboxDisclosureRow<Accessory: View>: View {
                     }
                     VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                         Text(verbatim: title)
-                            .brevFont(.subheadline).fontWeight(.semibold)
+                            .brevFont(category == nil ? .subheadline : .callout).fontWeight(.semibold)
                             .foregroundStyle(category == nil ? theme.textSecondary.color : theme.textPrimary.color)
                             // Two lines so a long account name wraps instead of truncating.
                             .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
@@ -3712,13 +3718,7 @@ private struct MailboxDisclosureRow<Accessory: View>: View {
                         Image(systemName: "exclamationmark.triangle")
                             .foregroundStyle(theme.warning.color)
                     } else if !isExpanded, collapsedCount > 0, !dynamicTypeSize.isAccessibilitySize {
-                        Text(verbatim: "\(collapsedCount)")
-                            .brevFont(.footnote).fontWeight(.regular)
-                            .foregroundStyle(MailAccentHierarchyPolicy.iOSSidebarUnreadCountColor(
-                                isSelected: false,
-                                in: theme
-                            ))
-                            .monospacedDigit()
+                        MailboxUnreadCount(count: collapsedCount, isSelected: false)
                     }
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .brevFont(.caption).fontWeight(.semibold)

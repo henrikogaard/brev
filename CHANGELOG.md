@@ -4,6 +4,10 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- On iPhone and iPad, matching messages stay visible as you type. Tap a result to open it or use the filters above the list to narrow the search.
+- Gmail attachments in Inbox and Sent open again. Brev retries empty cached downloads and handles larger files.
+- In Mailbox View, choose Small text and Compact rows for a denser iPhone or iPad inbox. Mailboxes has aligned unread counts, Settings uses less space and you can choose which mailboxes to include while naming your first profile.
+
 - On iPhone, tap the date to change Calendar views. Swipe through Week or tap the calendar icon to see all seven days. Collapse Month to give the day’s schedule more room. On iPad, Calendar, Contacts and Tasks wait until you select an item to open the detail pane.
 - All-day events now stay on the same dates across time zones, from Agenda through editing. Changing dates clears unrelated event actions. Switching All Day on and back off keeps the original times.
 - Narrow Mail toolbars give the mailbox name and unread count more room. On folded iPhone Duo, Search and New stay in place across modes. Contacts puts Copy beside each value. Tasks shows today’s deadlines in your chosen time format and offers one Complete or Reopen action.

@@ -115,22 +115,32 @@ private struct MailListSearchModifier: ViewModifier {
         return false
     }
 
-    private var visibleSuggestions: MailSearchSuggestionSet? {
-        guard usesPane, isPresented, fieldFocused else { return nil }
-        let set = suggestions
-        return set.isEmpty && executions.isEmpty ? nil : set
+    private var isEditing: Bool {
+        if #available(iOS 18, *) { return isPresented && fieldFocused }
+        return isPresented
     }
 
     func body(content: Content) -> some View {
-        let panel = visibleSuggestions
+        let placement = MailSearchSuggestionPlacement(
+            hasQuery: !navigation.searchText.isEmpty, usesPane: usesPane, isEditing: isEditing
+        )
+        let set = placement == .hidden ? MailSearchSuggestionSet() : suggestions
+        let offersSuggestions = !set.isEmpty || !executions.isEmpty
+        let showsPanel = placement == .panel && offersSuggestions
         content
-            .opacity(panel == nil ? 1 : 0)
-            .accessibilityHidden(panel != nil)
-            .allowsHitTesting(panel == nil)
+            .opacity(showsPanel ? 0 : 1)
+            .accessibilityHidden(showsPanel)
+            .allowsHitTesting(!showsPanel)
             .overlay {
-                if let panel {
-                    MailSearchSuggestionPanel(navigation: navigation, recents: $recents, set: panel,
+                if showsPanel {
+                    MailSearchSuggestionPanel(navigation: navigation, recents: $recents, set: set,
                                               executions: executions, finish: { fieldFocused = false })
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if placement == .inline, offersSuggestions {
+                    MailSearchSuggestionStrip(navigation: navigation, set: set, executions: executions,
+                                              finish: { fieldFocused = false })
                 }
             }
             .searchable(
@@ -151,8 +161,8 @@ private struct MailListSearchModifier: ViewModifier {
                 }
             }
             .searchSuggestions {
-                if !usesPane, !suggestions.isEmpty || !executions.isEmpty {
-                    MailSearchSuggestionRows(navigation: navigation, recents: $recents, set: suggestions,
+                if placement == .native, offersSuggestions {
+                    MailSearchSuggestionRows(navigation: navigation, recents: $recents, set: set,
                                              executions: executions, finish: nil)
                 }
             }
@@ -160,6 +170,11 @@ private struct MailListSearchModifier: ViewModifier {
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
             .onSubmit(of: .search) { submit() }
+            .onChange(of: navigation.openedSearchResultID) {
+                guard isPresented, navigation.hasActiveSearch else { return }
+                fieldFocused = false
+                rememberSearch()
+            }
             .onChange(of: hiddenByDrawer) { _, hidden in
                 // Resign focus without cancelling the query or resetting its scope.
                 if hidden {
@@ -195,8 +210,12 @@ private struct MailListSearchModifier: ViewModifier {
     }
 
     private func submit() {
-        if usesPane { fieldFocused = false }
+        fieldFocused = false
         navigation.commitSearch()
+        rememberSearch()
+    }
+
+    private func rememberSearch() {
         if configuration.offersSuggestions {
             recents = MailRecentSearches.adding(navigation.searchFreeText, to: recents)
             MailRecentSearches.save(recents)
@@ -217,6 +236,66 @@ private struct MailListSearchModifier: ViewModifier {
     private var executions: [SearchExecution] {
         guard navigation.searchFreeText.isEmpty, configuration.availableExecutions.count > 1 else { return [] }
         return configuration.availableExecutions
+    }
+}
+
+/// Refine a live search without replacing the source-aware list, its actions, or its status.
+struct MailSearchSuggestionStrip: View {
+    let navigation: MailNavigationState
+    let set: MailSearchSuggestionSet
+    let executions: [SearchExecution]
+    let finish: () -> Void
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: BrevSpacing.sm) {
+                ForEach(set.fieldTokens) { token in
+                    completion(token, title: token.title, symbol: token.symbolName)
+                }
+                ForEach(set.senders) { sender in
+                    completion(sender.token, title: sender.displayName, symbol: "person.crop.circle")
+                }
+                ForEach(set.quickFilters) { token in
+                    completion(token, title: token.title, symbol: token.symbolName)
+                }
+                ForEach(set.recents, id: \.self) { recent in
+                    Button {
+                        navigation.searchFreeText = recent
+                        finish()
+                    } label: {
+                        Label(recent, systemImage: "clock").brevChip(selected: false)
+                    }
+                }
+                ForEach(executions, id: \.self) { execution in
+                    Button {
+                        navigation.hasUserSelectedSearchExecution = true
+                        navigation.searchExecution = execution
+                    } label: {
+                        Label(execution.messageListTitle, systemImage: execution.messageListSymbolName)
+                            .brevChip(selected: execution == navigation.searchExecution)
+                    }
+                    .accessibilityAddTraits(execution == navigation.searchExecution ? .isSelected : [])
+                }
+            }
+            .buttonStyle(.plain)
+            .brevFont(.subheadline)
+            .lineLimit(1)
+            .padding(.horizontal, BrevSpacing.md)
+        }
+        .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.never)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(BrevWindowSurfaceBackground(role: .content))
+    }
+
+    private func completion(_ token: MailSearchToken, title: String, symbol: String) -> some View {
+        Button {
+            navigation.acceptSearchSuggestion(token)
+            finish()
+        } label: {
+            Label(title, systemImage: symbol).brevChip(selected: false)
+        }
+        .accessibilityLabel(token.suggestionTitle)
     }
 }
 
@@ -264,10 +343,10 @@ private struct MailSearchSuggestionRows: View {
             Section {
                 ForEach(set.fieldTokens) { token in
                     Button {
-                        MailSearchTokens.add(token, to: &navigation.searchTokens)
+                        navigation.acceptSearchSuggestion(token)
                         finish?()
                     } label: {
-                        Label(fieldTokenTitle(token), systemImage: token.symbolName)
+                        Label(token.suggestionTitle, systemImage: token.symbolName)
                     }
                 }
             }
@@ -318,21 +397,22 @@ private struct MailSearchSuggestionRows: View {
         let label = Label(title, systemImage: symbol)
         if let finish {
             Button {
-                MailSearchTokens.add(token, to: &navigation.searchTokens)
-                navigation.searchFreeText = ""
+                navigation.acceptSearchSuggestion(token)
                 finish()
             } label: { label }
         } else {
             label.searchCompletion(token)
         }
     }
+}
 
+private extension MailSearchToken {
     /// "Search in From" / "Search in Subject": the typed text becomes that field's value.
-    private func fieldTokenTitle(_ token: MailSearchToken) -> String {
-        switch token {
+    var suggestionTitle: String {
+        switch self {
         case .field(.from): String(localized: "Search in From", bundle: .module)
         case .field(.subject): String(localized: "Search in Subject", bundle: .module)
-        default: token.title
+        default: title
         }
     }
 }

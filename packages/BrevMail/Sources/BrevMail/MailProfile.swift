@@ -38,6 +38,10 @@ public struct MailProfile: Identifiable, Equatable, Hashable, Codable, Sendable 
         self.isSystem = isSystem
     }
 
+    var isValidForSaving: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sourceIDs.isEmpty
+    }
+
     public static func allMailboxes(sourceIDs: [MailSourceID]) -> MailProfile {
         MailProfile(
             id: allMailboxesID,
@@ -100,10 +104,9 @@ enum MailProfileSelectionPolicy {
         return customProfiles
             .filter { !$0.isSystem }
             .compactMap { profile in
+                guard profile.isValidForSaving else { return nil }
                 let name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !name.isEmpty else { return nil }
                 let sourceIDs = orderedUnique(profile.sourceIDs)
-                guard !sourceIDs.isEmpty else { return nil }
                 return MailProfile(
                     id: profile.id,
                     name: name,

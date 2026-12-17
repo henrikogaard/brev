@@ -15,12 +15,13 @@ import Testing
 
 @Suite("MessageAttachmentActionPresentation")
 struct MessageAttachmentActionPresentationTests {
-    @Test("attachment rows expose Preview Save and Open actions")
+    @Test("rows without a share sheet expose Preview Save and Open actions")
     func attachmentRowsExposePreviewSaveAndOpenActions() {
         let actions = MessageAttachmentActionPresentation.actions(
             resourceAvailable: true,
             isDownloading: false,
-            isWorkBlocked: false
+            isWorkBlocked: false,
+            shareAvailable: false
         )
 
         #expect(actions.map(\.kind) == [.preview, .save, .open])
@@ -80,6 +81,7 @@ struct MessageAttachmentActionPresentationTests {
             shareAvailable: true
         )
         #expect(iosActions.map(\.kind) == [.preview, .share, .save, .open])
+        #expect(MessageAttachmentActionPresentation.overflowActions(in: iosActions).map(\.kind) == [.save, .open])
         let share = MessageAttachmentActionPresentation.shareAction(in: iosActions)
         #expect(share?.title == "Share")
         #expect(share?.systemImage == "square.and.arrow.up")

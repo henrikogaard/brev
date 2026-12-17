@@ -196,6 +196,14 @@ struct MailProfileTests {
         #expect(regularFrame.minimumHeight == 420)
     }
 
+    @Test("The editor rejects incomplete profiles before normalization can remove them")
+    func profileFormValidation() {
+        let source = Self.sourceID(account: "work", mailbox: "inbox")
+        #expect(MailProfile(name: "  Work ", sourceIDs: [source]).isValidForSaving)
+        #expect(!MailProfile(name: " \n  ", sourceIDs: [source]).isValidForSaving)
+        #expect(!MailProfile(name: "Work", sourceIDs: []).isValidForSaving)
+    }
+
     @Test("profile editor stacks before phone width can clip columns")
     func profileEditorStacksBeforePhoneWidthCanClipColumns() {
         #expect(MailProfileManagementLayoutPolicy.editorLayout(for: 393) == .stacked)

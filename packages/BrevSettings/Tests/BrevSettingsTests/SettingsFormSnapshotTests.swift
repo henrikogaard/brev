@@ -20,9 +20,8 @@ import SwiftUI
 import Testing
 import UIKit
 
-/// iPhone Settings panes render as inset-grouped forms: root list, Accounts,
-/// Notifications and Appearance in light, dark and accessibility-3 text.
-@Suite("Settings forms on iPhone", .serialized)
+/// Compact Settings uses grouped forms. Regular width keeps the category list beside the pane.
+@Suite("Settings forms on iOS", .serialized)
 @MainActor
 struct SettingsFormSnapshotTests {
     enum Variant: String, CaseIterable {
@@ -60,6 +59,7 @@ struct SettingsFormSnapshotTests {
     private func snapshot(
         _ name: String,
         variant: Variant,
+        sizeClass: UIUserInterfaceSizeClass = .compact,
         height: CGFloat? = nil,
         _ content: (Fixture) -> some View
     ) throws {
@@ -72,14 +72,15 @@ struct SettingsFormSnapshotTests {
             .environment(\.colorScheme, variant.isDark ? .dark : .light)
             .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large)
         let host = UIHostingController(rootView: view)
+        let width: CGFloat = sizeClass == .regular ? 1024 : 375
         let traits = UITraitCollection(traitsFrom: [
             UITraitCollection(displayScale: 2),
-            UITraitCollection(horizontalSizeClass: .compact),
+            UITraitCollection(horizontalSizeClass: sizeClass),
             UITraitCollection(userInterfaceStyle: variant.isDark ? .dark : .light)
         ])
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 375, height: height ?? variant.height), traits: traits),
+            as: .image(size: CGSize(width: width, height: height ?? variant.height), traits: traits),
             named: "\(name)-\(variant.rawValue)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil,
             testName: "forms"
@@ -90,6 +91,19 @@ struct SettingsFormSnapshotTests {
     func root(variant: Variant) throws {
         try snapshot("root", variant: variant) { fixture in
             SettingsRootHost(accountStore: fixture.accountStore, settingsStore: fixture.store)
+        }
+    }
+
+    @Test("regular width shows the selected category alongside its pane")
+    func splitRoot() throws {
+        try snapshot("split-root", variant: .dark, sizeClass: .regular, height: 640) { fixture in
+            SettingsView(
+                accountStore: fixture.accountStore,
+                activeTheme: .constant(fixture.theme),
+                initialAccounts: [fixture.account],
+                initialCurrentAccountID: fixture.account.id,
+                settingsStore: fixture.store
+            )
         }
     }
 
