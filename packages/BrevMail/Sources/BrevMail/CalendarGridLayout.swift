@@ -93,16 +93,21 @@ public enum CalendarGridLayout {
     ) -> Bool {
         guard let start = occurrence.start else { return false }
         var zone = calendar
+        let dayStart: Date
         if occurrence.event.isAllDay {
-            zone.timeZone = TimeZone(identifier: "UTC") ?? zone.timeZone
+            dayStart = CalendarEventPresentation.floatingDay(day, from: calendar.timeZone, to: .gmt)
+            zone.timeZone = .gmt
+        } else {
+            dayStart = calendar.startOfDay(for: day)
         }
-        let dayStart = zone.startOfDay(for: day)
         guard let dayEnd = zone.date(
             byAdding: .day,
             value: 1,
             to: dayStart
         ) else { return false }
         let eventEnd = occurrence.end ?? start
+        // A missing DTEND still occupies its start date, including midnight.
+        if eventEnd == start { return start >= dayStart && start < dayEnd }
         // Half-open interval intersection: [start, end) ∩ [day, day+1).
         return start < dayEnd && eventEnd > dayStart
     }

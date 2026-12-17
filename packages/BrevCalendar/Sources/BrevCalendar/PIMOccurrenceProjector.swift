@@ -110,13 +110,17 @@ public enum PIMOccurrenceProjector {
     /// reported incomplete.
     public static let maxCandidatesPerSeries = 10000
 
-    /// Projects `events` onto `interval`, a half-open date range.
+    /// Projects events onto a half-open range. For a local calendar grid,
+    /// pass the same dates at UTC midnight in `allDayInterval` for VALUE=DATE
+    /// rows. Keep masters and exceptions together even if one changed type.
     public static func project(
         _ events: [PIMEvent],
-        in interval: DateInterval
+        in displayInterval: DateInterval,
+        allDayInterval: DateInterval? = nil
     ) -> PIMOccurrenceProjection {
-        let exceedsIntervalLimit =
-            interval.duration > TimeInterval(maxIntervalDays * 86400)
+        func bounds(for event: PIMEvent) -> DateInterval {
+            event.isAllDay ? allDayInterval ?? displayInterval : displayInterval
+        }
 
         let isException: (PIMEvent) -> Bool = {
             $0.recurrenceID != nil || $0.seriesMasterItemKey != nil
@@ -134,6 +138,7 @@ public enum PIMOccurrenceProjector {
         var incomplete: [PIMIncompleteSeries] = []
 
         for master in masters {
+            let interval = bounds(for: master)
             let linked = exceptions.filter { exception in
                 exception.sourceID == master.sourceID
                     && exception.collectionID == master.collectionID
@@ -155,7 +160,7 @@ public enum PIMOccurrenceProjector {
                 continue
             }
             let overriddenStarts = Set(linked.compactMap(\.recurrenceID))
-            if exceedsIntervalLimit {
+            if interval.duration > TimeInterval(maxIntervalDays * 86400) {
                 incomplete.append(
                     PIMIncompleteSeries(
                         event: master,
@@ -210,6 +215,7 @@ public enum PIMOccurrenceProjector {
         // never output rows — a cancelled instance is invisible rather
         // than strikethrough.
         for event in events where !isCancelledMarker(event) {
+            let interval = bounds(for: event)
             if isException(event) {
                 // Exception rows render raw — the projector never
                 // substitutes them for generated occurrences.
@@ -227,7 +233,7 @@ public enum PIMOccurrenceProjector {
             return left != right ? left < right : lhs.id < rhs.id
         }
         return PIMOccurrenceProjection(
-            interval: interval,
+            interval: displayInterval,
             occurrences: rows,
             incompleteSeries: incomplete
         )

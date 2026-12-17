@@ -95,8 +95,8 @@ struct CalendarEventPresentationTests {
 
     // MARK: - Day bucketing
 
-    @Test("all-day events bucket by their literal UTC date, not local")
-    func allDayBucketsInUTC() {
+    @Test("all-day events use local midnight on their literal UTC date")
+    func allDayBucketsAtLocalMidnight() {
         // VALUE=DATE:20260615 pins to midnight UTC. A viewer at UTC-7
         // would otherwise bucket it under June 14.
         var utc = Calendar(identifier: .gregorian)
@@ -113,11 +113,9 @@ struct CalendarEventPresentationTests {
             for: event,
             calendar: pacific
         )
-        #expect(
-            bucket == utc.date(
-                from: DateComponents(year: 2026, month: 6, day: 15)
-            )
-        )
+        let localDay = pacific.date(from: DateComponents(year: 2026, month: 6, day: 15))
+        #expect(bucket == localDay)
+        #expect(CalendarEventPresentation.dayStart(for: Self.occurrence(event), calendar: pacific) == localDay)
     }
 
     @Test("timed events bucket by the viewer's local day")
