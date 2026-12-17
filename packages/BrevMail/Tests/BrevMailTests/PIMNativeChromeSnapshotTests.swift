@@ -284,9 +284,25 @@ struct PIMNativeChromeSnapshotTests {
             eventsFor: { Self.eventsOn($0) },
             collectionFor: { _ in Self.collection },
             selectedOccurrenceID: .constant(nil),
+            selectedDay: Self.date(day: 14, hour: 0),
             now: Self.today
         )
         Self.snapshot(view, variant: variant, named: "month")
+    }
+
+    @Test("Week shows readable columns around the selected day", arguments: Variant.allCases)
+    func weekGrid(variant: Variant) {
+        let day = Self.date(day: 14, hour: 0)
+        let view = CalendarWeekView(
+            days: CalendarGridLayout.weekDays(containing: day, calendar: Self.calendar),
+            allDayFor: { _ in [] },
+            lanesFor: { CalendarGridLayout.timedLanes(Self.eventsOn($0), onDay: $0, calendar: Self.calendar) },
+            collectionFor: { _ in Self.collection },
+            selectedOccurrenceID: .constant(nil),
+            selectedDay: day,
+            now: Self.today
+        )
+        Self.snapshot(view, variant: variant, named: "week")
     }
 
     @Test("the day grid labels blocks and scales its hours", arguments: Variant.allCases)
@@ -382,8 +398,10 @@ struct PIMNativeChromeSnapshotTests {
         let selected = contacts[3]
         let theme = observation.organizerDivision == nil ? BrevTheme.carbon : .graphite
         let view = PIMNavigation(
-            columnVisibility: .constant(.doubleColumn), preferredCompactColumn: .constant(.sidebar),
-            layout: .contacts, hasSources: true, searchText: .constant(""), searchPrompt: "Search contacts", onDismiss: nil
+            columnVisibility: .constant(.doubleColumn),
+            preferredCompactColumn: .constant(observation.isFlatPortrait ? .sidebar : .detail),
+            layout: .contacts, hasSources: true, searchText: .constant(""), searchPrompt: "Search contacts", onDismiss: nil,
+            selection: .constant(selected.id)
         ) {
             ContactsListView(sections: [.init(id: "people", letter: "A", contacts: contacts)],
                              selectedContactID: .constant(selected.id))

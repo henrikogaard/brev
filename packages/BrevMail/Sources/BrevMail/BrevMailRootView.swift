@@ -244,6 +244,7 @@ public struct BrevMailRootView: View {
     @Environment(\.networkMonitor) private var monitor
     #if os(iOS)
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
@@ -3884,8 +3885,7 @@ public struct BrevMailRootView: View {
             .mailListSearch(navigation: navigation, configuration: listSearchConfiguration)
             .navigationTitle(Text(verbatim: showsPortraitListHeading ? "" : selectedMessageDestinationTitle))
             .navigationBarTitleDisplayMode(.inline)
-            .mailListNavigationSubtitle(showsPortraitListHeading || usesCompactListHeading || navigation
-                .isInSelectionMode ? nil : selectedMessageDestinationSubtitle)
+            .mailListNavigationSubtitle(nativeListSubtitle)
             .navigationBarBackButtonHidden(navigation.isInSelectionMode)
             // The rail lives inside the pane so it lays out below this
             // column's navigation bar; the list column is present in every
@@ -4308,6 +4308,8 @@ public struct BrevMailRootView: View {
                     VStack(spacing: 0) {
                         Text(verbatim: selectedMessageDestinationTitle)
                             .font(horizontalSizeClass == .compact ? .title3.bold() : .headline)
+                            .minimumScaleFactor(0.85)
+                            .layoutPriority(1)
                         if let subtitle = selectedMessageDestinationSubtitle {
                             ViewThatFits(in: .horizontal) {
                                 Text(verbatim: subtitle)
@@ -4326,12 +4328,16 @@ public struct BrevMailRootView: View {
                         }
                     }
                     .lineLimit(1)
-                    // The system drops a principal item that competes with Search
-                    // and the three trailing actions in the narrow Duo toolbar.
-                    .frame(maxWidth: unfoldedDivision?.orientation == .vertical ? 72 : nil)
+                    // A principal item taller or wider than the space between
+                    // toolbar controls disappears entirely at accessibility sizes.
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                    .frame(maxWidth: compactHeadingWidth)
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
                 }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                composeToolbarButton
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 if showsMailboxFilterControl {
@@ -4358,11 +4364,6 @@ public struct BrevMailRootView: View {
                 ) {
                     settingsToolbarButton
                 }
-            }
-        }
-        if !navigation.isInSelectionMode {
-            ToolbarItem(placement: .primaryAction) {
-                composeToolbarButton
             }
         }
         #endif
@@ -4453,6 +4454,19 @@ public struct BrevMailRootView: View {
     private var usesCompactListHeading: Bool {
         (horizontalSizeClass == .compact || unfoldedDivision?.orientation == .vertical)
             && !navigation.hasActiveSearch && !navigation.isInSelectionMode
+    }
+
+    private var compactHeadingWidth: CGFloat? {
+        if dynamicTypeSize.isAccessibilitySize { return 64 }
+        return unfoldedDivision?.orientation == .vertical ? 72 : nil
+    }
+
+    private var nativeListSubtitle: String? {
+        guard !showsPortraitListHeading, !usesCompactListHeading, !navigation.isInSelectionMode else { return nil }
+        // The native iPad subtitle truncates its trailing edge in a narrow column.
+        return MailRootMessageListTitlePolicy.subtitle(
+            context: selectedMessageDestinationContext, unreadCount: selectedMessageDestinationUnreadCount, unreadFirst: true
+        )
     }
     #endif
 

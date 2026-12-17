@@ -65,6 +65,11 @@ public struct CalendarEventDraft: Sendable, Hashable {
         }
     }
 
+    private struct TimedValues: Hashable, Sendable {
+        let start, end, repeatUntil: Date
+    }
+
+    private var timedValues: TimedValues?
     public var summary = ""
     public var isAllDay = false
     public var start: Date
@@ -137,7 +142,7 @@ public struct CalendarEventDraft: Sendable, Hashable {
         isAllDay = event.isAllDay
         let fallbackStart = event.start ?? Date()
         start = fallbackStart
-        end = event.end ?? fallbackStart.addingTimeInterval(3600)
+        end = event.end ?? fallbackStart.addingTimeInterval(event.isAllDay ? 86400 : 3600)
         timeZoneIdentifier = event.timeZoneIdentifier ?? ""
         location = event.location ?? ""
         notes = event.eventDescription ?? ""
@@ -185,21 +190,54 @@ public struct CalendarEventDraft: Sendable, Hashable {
     /// exact occurrence boundary.
     public init(occurrence: PIMEventOccurrence) {
         self.init(event: occurrence.event)
-        if let occurrenceStart = occurrence.start {
-            start = occurrenceStart
-        }
-        if let occurrenceEnd = occurrence.end {
-            end = occurrenceEnd
-        } else if let occurrenceStart = occurrence.start,
-                  let masterStart = occurrence.event.start,
-                  let masterEnd = occurrence.event.end {
-            end = occurrenceStart.addingTimeInterval(
-                masterEnd.timeIntervalSince(masterStart)
-            )
-        }
+        let duration = end.timeIntervalSince(start)
+        start = occurrence.start ?? start
+        end = occurrence.end ?? start.addingTimeInterval(duration)
         occurrenceOriginalStart = occurrence.originalStart
             ?? occurrence.event.recurrenceID
             ?? occurrence.start
+    }
+
+    // All-day values are calendar dates at midnight UTC. The editor shows
+    // the last included date, whereas the stored end is exclusive.
+    var lastDay: Date {
+        get { max(start, end.addingTimeInterval(-86400)) }
+        set { end = max(start, newValue).addingTimeInterval(86400) }
+    }
+
+    mutating func setAllDay(_ enabled: Bool, timeZone: TimeZone) {
+        guard enabled != isAllDay else { return }
+        func day(_ date: Date) -> Date {
+            CalendarEventPresentation.floatingDay(date, from: timeZone, to: .gmt)
+        }
+        func local(_ date: Date) -> Date {
+            CalendarEventPresentation.floatingDay(date, from: .gmt, to: timeZone)
+        }
+        if enabled {
+            timedValues = TimedValues(start: start, end: end, repeatUntil: repeatUntil)
+            let last = day(max(start, end.addingTimeInterval(-1)))
+            start = day(start)
+            lastDay = last
+            repeatUntil = day(repeatUntil)
+        } else {
+            // A temporary toggle must not erase the original hours. A changed
+            // date range still uses the newly selected local day boundaries.
+            if let timedValues, day(timedValues.start) == start,
+               day(max(timedValues.start, timedValues.end.addingTimeInterval(-1))) == lastDay {
+                start = timedValues.start
+                end = timedValues.end
+            } else {
+                start = local(start)
+                end = local(end)
+            }
+            if let timedValues, day(timedValues.repeatUntil) == repeatUntil {
+                repeatUntil = timedValues.repeatUntil
+            } else {
+                repeatUntil = local(repeatUntil)
+            }
+            timedValues = nil
+        }
+        isAllDay = enabled
     }
 
     /// Whether the required fields hold: a title and a sane range.

@@ -36,17 +36,21 @@ enum CalendarEventRangeFormatter {
         separator: String,
         calendar: Calendar = .current
     ) -> String {
-        var style: Date.FormatStyle = isAllDay
-            ? .dateTime.weekday(.wide).month().day().year()
-            : .dateTime.weekday(.wide).month().day().hour().minute()
-        style = CalendarGridLayout.displayStyle(style, calendar: calendar)
         if isAllDay {
-            style.timeZone = TimeZone(identifier: "UTC") ?? style.timeZone
+            var utc = calendar
+            utc.timeZone = .gmt
+            let style = CalendarGridLayout.displayStyle(.dateTime.weekday(.wide).month().day().year(), calendar: utc)
+            let first = start.formatted(style)
+            // VALUE=DATE DTEND is the first day outside the event.
+            guard let end, let last = utc.date(byAdding: .day, value: -1, to: end),
+                  last > start else { return first }
+            return "\(first) \(separator) \(last.formatted(style))"
         }
+        let style = CalendarGridLayout.displayStyle(.dateTime.weekday(.wide).month().day().hour().minute(), calendar: calendar)
         let startText = start.formatted(style)
         guard let end else { return startText }
         let endText: String
-        if !isAllDay, calendar.isDate(start, inSameDayAs: end) {
+        if calendar.isDate(start, inSameDayAs: end) {
             endText = end.formatted(CalendarGridLayout.displayStyle(.dateTime.hour().minute(), calendar: calendar))
         } else {
             endText = end.formatted(style)

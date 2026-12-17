@@ -94,7 +94,8 @@ public struct TasksRootView: View {
             hasSources: model.hasSources,
             searchText: Bindable(model).searchText,
             searchPrompt: String(localized: "Search tasks", bundle: .module),
-            onDismiss: onDismiss
+            onDismiss: onDismiss,
+            selection: Bindable(model).selectedTaskID
         ) {
             listColumn
                 .navigationTitle(
@@ -109,6 +110,7 @@ public struct TasksRootView: View {
         // the screen pushes the nav bar offscreen-left.
         .frame(minWidth: 760, minHeight: 480)
         #endif
+        .modifier(CalendarClockModifier())
         .task { await model.load() }
         .task { await editing?.load() }
         .task { await model.observeSourceChanges() }
@@ -468,7 +470,7 @@ public struct TasksRootView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         if !model.allCollections.isEmpty || !model.tasks.isEmpty {
-            ToolbarItem(placement: .pimFilter) {
+            ToolbarItem(placement: .secondaryAction) {
                 Menu {
                     Picker(String(localized: "Group by", bundle: .module), selection: Bindable(model).groupsByList) {
                         Text("Due date", bundle: .module).tag(false)
@@ -547,7 +549,7 @@ public struct TasksRootView: View {
                 )
             }
         }
-        ToolbarItem(placement: .primaryAction) {
+        PIMSyncItem {
             PIMSyncButton(
                 label: String(localized: "Sync tasks now", bundle: .module),
                 canSync: model.canSyncAny, syncing: !model.syncingSourceIDs.isEmpty
