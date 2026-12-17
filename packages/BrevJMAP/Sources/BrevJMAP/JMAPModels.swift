@@ -1400,7 +1400,7 @@ public struct JMAPBlobUploadResponse: Codable, Equatable, Sendable {
     }
 }
 
-/// RFC 8620 §7.1 `StateChange` object received via EventSource SSE or WebPush.
+/// RFC 8620 §7.1 `StateChange` object received via EventSource SSE.
 public struct JMAPStateChange: Codable, Equatable, Sendable {
     /// Map of `accountId -> (typeName -> newState)`.
     public let changed: [String: [String: String]]

@@ -868,10 +868,7 @@ public struct SettingsView: View {
                     else { return nil }
                     return folders.contains { $0.role == .archive || $0.role == .allMail }
                 },
-                onSignInCodeConsentChanged: onSignInCodeConsentChanged,
-                pushWatchProvider: { accountID in
-                    backendProvider(accountID)?.extensionService(PushWatchManaging.self)
-                }
+                onSignInCodeConsentChanged: onSignInCodeConsentChanged
             )
         case .updates:
             UpdatesSection(

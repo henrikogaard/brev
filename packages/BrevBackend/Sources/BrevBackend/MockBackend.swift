@@ -32,9 +32,6 @@ public final class MockBackend: MailBackend, AutoReplyManaging, ServerRuleManagi
     /// Test/preview hook for suspending or failing cache-only header reads.
     public var cachedMessageHeadersHandler:
         (@Sendable (Folder, MailSourceID) async throws -> [MessageHeader])?
-    /// Test/preview hook for live paged message fetches (`messages(in:pageToken:)`).
-    public var messagesHandler:
-        (@Sendable (Folder, String?) async throws -> (headers: [MessageHeader], nextPageToken: String?))?
     /// Test/preview hook for provider fresh-delivery message IDs since a timestamp.
     public var freshDeliveryMessageIDsHandler: (@Sendable (Date) async -> Set<MessageHeader.ID>)?
     /// Test/preview hook for consented remote related-header loading.
@@ -272,9 +269,6 @@ public final class MockBackend: MailBackend, AutoReplyManaging, ServerRuleManagi
 
     public func messages(in folder: Folder, pageToken: String?) async throws
         -> (headers: [MessageHeader], nextPageToken: String?) {
-        if let messagesHandler {
-            return try await messagesHandler(folder, pageToken)
-        }
         let all = try await store.messages(in: folder.id)
         return (all, nil)
     }

@@ -118,8 +118,7 @@ struct SettingsFormSnapshotTests {
                 NotificationSection(
                     settingsStore: fixture.store,
                     accounts: [fixture.account],
-                    authorizationStatus: { .denied },
-                    showPushRelaySection: false
+                    authorizationStatus: { .denied }
                 )
                 .navigationTitle("Notifications")
             }

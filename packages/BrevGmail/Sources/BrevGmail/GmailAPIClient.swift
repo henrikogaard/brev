@@ -139,10 +139,6 @@ public protocol GmailAPIClientProtocol: Sendable {
     func createFilter(_ filter: GmailFilter) async throws -> GmailFilter
     /// Deletes a Gmail filter.
     func deleteFilter(id: String) async throws
-    /// Registers or renews a Gmail push watch (`POST /users/me/watch`) against a user-owned Pub/Sub topic.
-    func watchMailbox(topicName: String, labelIDs: [String]) async throws -> GmailWatchResponse
-    /// Cancels an active Gmail push watch (`POST /users/me/stop`).
-    func stopWatch() async throws
 }
 
 public extension GmailAPIClientProtocol {
@@ -598,37 +594,6 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
             method: .delete,
             path: "/users/\(Self.pathComponent(userID))/settings/filters/\(Self.pathComponent(id))"
         ))
-    }
-
-    /// Registers or renews a Gmail push watch (`POST /users/me/watch`) for opt-in zero-content wake relays.
-    public func watchMailbox(topicName: String, labelIDs: [String] = ["INBOX"]) async throws -> GmailWatchResponse {
-        let sanitizedTopic = topicName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !sanitizedTopic.isEmpty else { throw GmailAPIError.invalidRequest }
-        let normalizedLabels = labelIDs
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        let request = GmailWatchRequest(
-            topicName: sanitizedTopic,
-            labelIDs: normalizedLabels.isEmpty ? ["INBOX"] : normalizedLabels
-        )
-        return try await transport.send(
-            GmailAPIRequest(
-                method: .post,
-                path: "/users/\(Self.pathComponent(userID))/watch",
-                body: Self.encode(request)
-            ),
-            decoding: GmailWatchResponse.self
-        )
-    }
-
-    /// Cancels any active Gmail mailbox push watch (`POST /users/me/stop`).
-    public func stopWatch() async throws {
-        try await transport.send(
-            GmailAPIRequest(
-                method: .post,
-                path: "/users/\(Self.pathComponent(userID))/stop"
-            )
-        )
     }
 
     private func messageAction(id: String, action: String) async throws -> GmailMessage {
