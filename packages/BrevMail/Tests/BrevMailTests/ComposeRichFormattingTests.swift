@@ -619,6 +619,29 @@ struct ComposeRichFormattingTests {
         #expect(editor.string == restored.attributedText.string)
     }
 
+    /// 2026-12-17 native check: once a reopened Draft painted on its first draw,
+    /// its list had no markers until something redrew it. `NSTextView` draws its
+    /// background before it lays out the text it is about to draw.
+    @Test("list markers appear in the same draw that first lays out their text", arguments: ["ul", "ol"])
+    func listMarkersOnFirstDraw(tag: String) async throws {
+        let html = "Intro<\(tag)><li>One</li><li>Two</li></\(tag)>"
+        let draft = Draft(id: UUID().uuidString, subject: "Restored", htmlBody: html)
+        let restored = try await ComposeDraftBodyRestoration.prepare(draft: draft, format: .richTextHTML)
+        let harness = Harness(text: restored.attributedText.string)
+        harness.restored = restored.attributedText
+        let editor = try harness.mount(inWindow: true)
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        let layoutManager = try #require(editor.layoutManager)
+        let length = editor.string.utf16.count
+        layoutManager.invalidateLayout(forCharacterRange: NSRange(location: 0, length: length), actualCharacterRange: nil)
+        try #require(layoutManager.firstUnlaidCharacterIndex() == 0)
+        let firstDraw = try Self.render(editor)
+        let text = editor.string as NSString
+        #expect(try Self.hasMarkerInk(in: editor, paragraphAt: text.range(of: "One").location, rendered: firstDraw))
+        #expect(try Self.hasMarkerInk(in: editor, paragraphAt: text.range(of: "Two").location, rendered: firstDraw))
+        #expect(try !Self.hasMarkerInk(in: editor, paragraphAt: 0, rendered: firstDraw))
+    }
+
     // MARK: - Helpers
 
     /// Records the rects a `ComposeRichTextView` marks for redraw, by adding a
@@ -678,10 +701,12 @@ struct ComposeRichFormattingTests {
     /// when `index` is the text length), left of its first glyph,
     /// where a list marker belongs.
     /// With `rightToLeft`, looks in the right-hand indent instead.
+    /// With `rendered`, inspects that earlier rendering instead of drawing now.
     private static func hasMarkerInk(
         in editor: NSTextView,
         paragraphAt index: Int,
-        rightToLeft: Bool = false
+        rightToLeft: Bool = false,
+        rendered: NSBitmapImageRep? = nil
     ) throws -> Bool {
         let layoutManager = try #require(editor.layoutManager)
         let container = try #require(editor.textContainer)
@@ -713,8 +738,7 @@ struct ComposeRichFormattingTests {
             gutter.size.width = editor.textContainerOrigin.x + fragment.maxX - gutter.minX
         }
         guard gutter.width > 0 else { return false }
-        let rep = try #require(editor.bitmapImageRepForCachingDisplay(in: editor.bounds))
-        editor.cacheDisplay(in: editor.bounds, to: rep)
+        let rep = try rendered ?? render(editor)
         let scale = CGFloat(rep.pixelsWide) / editor.bounds.width
         let rows = Int(gutter.minY * scale) ..< Int(gutter.maxY * scale)
         let columns = Int(gutter.minX * scale) ..< Int(gutter.maxX * scale)
@@ -731,6 +755,13 @@ struct ComposeRichFormattingTests {
             }
         }
         return false
+    }
+
+    /// Draws the editor once, the way a window draws it.
+    private static func render(_ editor: NSTextView) throws -> NSBitmapImageRep {
+        let rep = try #require(editor.bitmapImageRepForCachingDisplay(in: editor.bounds))
+        editor.cacheDisplay(in: editor.bounds, to: rep)
+        return rep
     }
 
     private static func listFormat(in editor: NSTextView, at location: Int) -> NSTextList.MarkerFormat? {
