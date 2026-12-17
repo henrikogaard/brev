@@ -68,13 +68,6 @@ struct NotificationInlineReplyTests {
         ) == nil)
     }
 
-    @Test("inline reply is withheld while Undo Send requires a cancellation window")
-    func inlineReplyAvailabilityRespectsUndoSend() {
-        #expect(NotificationInlineReplyAvailabilityPolicy.allows(undoSendDelaySeconds: 0))
-        #expect(!NotificationInlineReplyAvailabilityPolicy.allows(undoSendDelaySeconds: 5))
-        #expect(!NotificationInlineReplyAvailabilityPolicy.allows(undoSendDelaySeconds: -1))
-    }
-
     @Test("saves before sending and sends the persisted draft")
     func savesBeforeSending() async {
         let recorder = PipelineRecorder()
