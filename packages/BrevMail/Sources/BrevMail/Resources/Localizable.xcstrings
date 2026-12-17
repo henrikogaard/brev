@@ -20951,6 +20951,39 @@
           }
         }
       }
+    },
+    "Expand Thread": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utvid tråd"
+          }
+        }
+      }
+    },
+    "Collapse Thread / Go to Parent": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skjul tråd / gå til hovedmeldingen"
+          }
+        }
+      }
+    },
+    "Collapse Thread": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skjul tråd"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

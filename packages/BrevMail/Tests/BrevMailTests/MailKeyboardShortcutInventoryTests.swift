@@ -105,6 +105,8 @@ struct MailKeyboardShortcutInventoryTests {
             ("Extend Selection Up", "⇧↑"),
             ("Extend Selection Down", "⇧↓"),
             ("Clear Selection", "Escape"),
+            ("Expand Thread", "→"),
+            ("Collapse Thread / Go to Parent", "←"),
             ("First Message", "Home"),
             ("Last Message", "End"),
             ("Up One Page", "Page Up"),
