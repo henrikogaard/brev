@@ -339,9 +339,7 @@ struct CalendarBrowsingModelTests {
         let workspace = BrevWorkspace(route: route, selection: .constant(.calendar)) { _ in AnyView(EmptyView()) }
         let view = CalendarRootView(model: model)
             .environment(\.brevWorkspace, workspace)
-            .overlay(alignment: .bottomLeading) {
-                BrevSectionSwitcher(selection: workspace.selection)
-            }
+            .workspaceDock(selection: workspace.selection, width: MailPaneColumnWidthPolicy.macSidebar.ideal)
             .brevTheme(.brevMonoDark)
             .environment(\.colorScheme, .dark)
         let host = NSHostingController(rootView: view)

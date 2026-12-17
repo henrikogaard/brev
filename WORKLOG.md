@@ -11195,6 +11195,12 @@ buttons, and package-aware localization.
 - Fixed the reproducibility failure on 02f5b3e1. Both tracked Xcode projects now include the three shared new-mail tones declared by the app manifests.
 - Regenerated with Tuist 4.119.4 on macmini-devbox. The iOS and Mac project hashes match the CI-generated files (29633df and a972136). Checked project syntax, both resource phases and the diff. No runtime changes. The app builds and packaging checks remain with CI.
 
+## 2026-12-15 — Agent — Product screenshots and description
+
+- Updated the repository description, README overview, provider support and availability. Replaced all six public screenshots at their existing paths and added 16 more. The gallery and JSON index pair each screen with dimensions, alt text, theme and website placement. The index points to the original artwork and alert sounds.
+- Captured 11 light and dark pairs from e64d4854 on macmini-devbox with Xcode 27.2. Used the isolated Mac test app on macOS 27 and dedicated iPhone 17 Pro and iPad Pro 11-inch (M5) simulators on 27.2. The temporary fixtures used fictional data. The Mac captured its own window. Kept QA records and test baselines separate.
+- Reviewed the 22 native PNGs, verified all 29 indexed assets and 97 local links, checked the exported archive, ran strict lint, formatting and diff checks. No app code changed. Skipped live providers, physical devices and distribution tests for this documentation change. The website can use the gallery and manifest directly.
+
 ## 2026-12-15 — Agent — Graphite and Paper workspaces
 
 - Added six palettes to the existing 39. Graphite and Paper are the new installation defaults. Kept saved themes, custom accent colors, transparency controls and separate appearance slots. Unified pane fills, selection and monograms across Mail and the organizers. Updated Calendar, the Contacts directory, Tasks and the Appearance browser.
@@ -11271,6 +11277,7 @@ buttons, and package-aware localization.
 - Verified on the Mac mini with Xcode 27.2. Passed 112 Calendar tests, 169 macOS Mail tests, 34 iOS Settings tests and 63 iOS Mail tests including the new failing-then-passing fold regression. Reviewed 14 updated or new snapshot images. Formatting, strict lint, privacy audit, iOS baseline checks and whitespace passed.
 - Built BrevIOS and ran Norwegian mock mail on the iOS 27.2 Duo simulator. Verified rotation, drawer and folder navigation, keyboard dismissal, retained search, folding and reopening with a typed reply, and the tabletop split. The simulator reported a data migration failure on boot but launched and ran the app. Retried interrupted builds on temporary storage after external drive stalls and low free space.
 - No live authorization or provider writes, physical device, Live Activity or full Mac app run. Used fixtures and simulator data to avoid touching live accounts. Check the native action strip with a Live Activity on hardware during review.
+
 ## 2026-12-16 — Agent — feature/sign-in-code-after-use (#239)
 
 - Goal: per-account "after using a code or link" setting (Leave unchanged, Mark as read, Archive), wired to the macOS panel and the iOS notification actions.
@@ -11375,6 +11382,7 @@ buttons, and package-aware localization.
 - Verified locally: BrevSettings focused suites (RetiredPushRelayCleanup, Backup, SettingsSearch*, NotificationSettings, SettingsNavigationState, SecurityKeyMaterialMigration) 90 tests passed; BrevGmail 332 passed; BrevJMAP 48 passed; BrevBackend 1295 passed; BrevMail `NewMailNotificationCoordinatorTests` 6 passed and the BrevMail test target builds; swiftformat and swiftlint clean on changed files (14 pre-existing `statement_position` warnings in Gmail files untouched); privacy-audit, test-remote-push-retired and test-privacy-audit-coverage OK.
 - Not run locally: `tuist`/`xcodebuild` iOS and macOS app builds (CI `build (BrevIOS)` and `build (BrevMacOS)` cover them; no project file changes were needed because no files under `apps/` were added or removed), snapshot suites, full BrevMail/BrevSettings suites, device check that an upgraded iPhone no longer registers for APNs.
 - Review round 1: `test-remote-push-retired.sh` now requires `rg` and fails closed on any rg status other than 0/1 (proved: no rg → fails, rg exiting 2 → fails, real rg → OK). PRIVACY.md, CHANGELOG and the privacy design doc tell users of JMAP push or their own relay to delete that subscription/registration on their server. Removed 4 more orphaned relay strings from the BrevSettings catalog (unreferenced since before this branch).
+
 ## 2026-12-16 — Agent — feature/post-quantum-tls (#401)
 
 - Goal: check whether Brev's mail transports offer post-quantum TLS key exchange (`X25519MLKEM768`), and make the security doc say what is and isn't post-quantum.
@@ -11405,3 +11413,23 @@ buttons, and package-aware localization.
 - The next run (9ddb230b) failed a different BrevMail test this branch does not touch: "WebKit keeps prose readable, code scrollable and receipt columns aligned" never saw the receipt finish layout (57.7 s on a loaded runner). Its neighbour "replacing or remounting a reader" flaked the same way until 11ba55eb processed window layout on every check; the receipt test now does the same. On macmini-devbox (macOS 27) all 31 HTMLBodyDocument tests passed three times with the change. The exact CI timing cause is not confirmed.
 - After the rebase onto f44f25cd (6cc311b0), "Retry in an expanded message reloads the same mailbox and message after timeout" (BrevMail, not touched by this branch) failed: every test in that batch finished at about 26 s, so the first body load did not run within the test's 20 s wall-clock wait, and `calls.count == 1` saw 0. The wait now loops until the load runs and the test has a one-minute `.timeLimit`, like the other hosted tests. On macmini-devbox (macOS 27) the ThreadMessageBodyPresentation suite passed five times in a row with the change. The load-dependent failure was not reproduced.
 - #472 retired JMAP WebPush, so WebPush payload keys are dropped from the doc's "Not post-quantum" list. Rebased onto #478's head so CI checks the tree that lands after both merge.
+
+## 2026-12-16 — Agent — PR #461
+
+- Refreshed all 22 existing gallery images on main revision 6746ec14. Added 12 images for recipient suggestions, Appearance, the theme picker, landscape iPad and both unfolded Duo orientations. Updated the README, gallery and machine-readable index to reflect current navigation, editing and the 45 built-in themes.
+- Built the Mac and iOS test apps with Xcode 27.2 on macmini-devbox using fictional data. Inspected all 17 Paper and Graphite pairs, including replacements for loading states. Duo reported a simulator migration error on startup but ran the app and rendered both orientations. Mac originals reflect the host’s 1× display. Verified 34 transfer checksums, 41 unique indexed assets, 113 local links and the exported archive. Strict lint, formatting and whitespace checks passed. Removed the three test simulators and scratch build.
+- Documentation and images only. No shipping code, privacy, setup or release changes. Skipped live providers, physical devices and the app test suite. The site can consume the new originals independently.
+- Replaced the Mac Mail pair after review. The original 260 pt list stacked timestamps under senders. Captured a 360 pt list in a 1460 × 826 window with a 24-hour clock. Checked both themes at native size, verified transfer hashes, rebuilt the site kit and rechecked the manifest and local links. The change is confined to documentation and screenshots.
+
+## 2026-12-17 — Agent — PR #461
+
+- Integrated main through 4e5cfdcb and kept both sets of worklog entries. Recaptured seven Mail views in Paper and Graphite with an illustrated sender and four fictional logos. Temporary test builds based on 6746ec14 supplied the artwork locally. No changes to the app, avatar services or privacy defaults.
+- Built Mac and iOS test apps on macmini-devbox and checked all 14 new PNGs across Mac, iPhone, Duo and iPad. Replaced an iPad timeout frame. Duo rendered both orientations after a simulator startup warning. Removed the three test devices and scratch build.
+- Verified transfer hashes, 41 indexed assets, 113 local links, the website ZIP, strict lint, formatting and whitespace. Skipped live lookups, physical devices and the app test suite for this documentation-only refresh. The matching site exports are in brev-site PR #4.
+
+## 2026-12-17 — Agent — PR #461
+
+- Integrated main through 24ca46fb, retaining both worklogs. Matched the Mac switcher to the mailbox sidebar, kept its width across modes and limited it to the available list space. Kept the footer inside the themed pane and enlarged the icons and selected target.
+- Reproduced the fixed-width failure, then passed 58 tests in five suites on macOS 27 with Xcode 27.2. Checked 180, 220 and 420 pt widths, narrower lists and both switcher snapshots. The original Favorites editor also differed on this host only in native separator shades. Kept its reference PNGs and used the adjacent test’s perceptual tolerance.
+- Checked the Mac app with fictional data. No iOS layout change, live account, physical device or full regression run. The gallery and site need the updated Mac captures in both appearances.
+- Recaptured all eight Mac images from 90ad63ad in 1460 × 826 windows with a 360 pt inbox, 24-hour times and offline sender artwork. Inspected the switcher in both themes and all four modes. Verified the eight transfer hashes, 41 indexed assets, 113 local links and the exported 50-file website kit. Strict lint, formatting and whitespace checks passed. The existing mobile images keep their original revision.

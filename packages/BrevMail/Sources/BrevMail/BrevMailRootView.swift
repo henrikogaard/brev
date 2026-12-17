@@ -274,6 +274,8 @@ public struct BrevMailRootView: View {
     // Compact presentation belongs to this window. Never write an automatic
     // collapse back to the user's shared wide-window preference.
     @State private var usesInspectorOverlay = false
+    // Keep the window's last mailbox width when an organizer replaces the split view.
+    @State private var switcherWidth = MailPaneColumnWidthPolicy.macSidebar.ideal
     @State private var inspectorOverlayPresented = false
     // The pane can move between the detail column and an overlay. Keep
     // unsent text in this window, scoped to the mailbox that owns it.
@@ -1470,11 +1472,7 @@ public struct BrevMailRootView: View {
     // visible Mail panes should publish mail-specific keyboard commands.
     private var mailRootStatusLayout: some View {
         #if os(macOS)
-        workspacePanes.overlay(alignment: .bottomLeading) {
-            if let workspace = switcherWorkspace {
-                BrevSectionSwitcher(selection: workspace.selection)
-            }
-        }
+        workspacePanes.workspaceDock(selection: switcherWorkspace?.selection, width: switcherWidth)
         #else
         workspacePanes.workspaceDock(
             selection: switcherWorkspace?.selection,
@@ -2606,7 +2604,13 @@ public struct BrevMailRootView: View {
                 .padding(.horizontal, BrevSpacing.md)
                 .padding(.vertical, BrevSpacing.sm)
             }
+            .padding(.bottom, switcherInset(in: .sidebar))
             .brevMacSidebarPaneSurface()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                let bounds = MailPaneColumnWidthPolicy.macSidebar
+                guard !isMailSidebarHidden, (bounds.minimum ... bounds.maximum).contains(width) else { return }
+                switcherWidth = width
+            }
         #else
             .brevMailPaneSurface(.sidebar)
         #endif
@@ -2626,7 +2630,6 @@ public struct BrevMailRootView: View {
         .brevDesktopSizing()
         .brevMailFallbackToolbar { toolbarSidebar }
         #if os(macOS)
-            .padding(.bottom, switcherInset(in: .sidebar))
             .modifier(MacSystemSidebarToggleRemoval())
             .brevMacSidebarScrollEdgeChrome()
         #else
@@ -3866,6 +3869,9 @@ public struct BrevMailRootView: View {
         }
         #if os(iOS)
         .padding(.trailing, messageListHingeTrailingClearance)
+        #else
+        .padding(.bottom, mailSplitColumnCount == 3 || showsStandaloneBrowser ? switcherInset(in: .list) : 0)
+        .workspaceDockBoundary(visible: sidebarToggleHost == .list)
         #endif
         .brevFontSection(.messageList)
         .brevMailPaneSurface(.messageList)
@@ -3893,7 +3899,6 @@ public struct BrevMailRootView: View {
         // Each list owns its header inset and blur, keeping the footer outside
         // the scroll viewport and the controls above the passing rows.
         #if os(macOS)
-            .padding(.bottom, mailSplitColumnCount == 3 || showsStandaloneBrowser ? switcherInset(in: .list) : 0)
             .onPreferenceChange(SmartViewRowsAvailable.self) { hasSelectableSmartViewRows = $0 }
             // Edit > Search Mail has to open the collapsed bar, not just
             // ask an unrendered field for focus.

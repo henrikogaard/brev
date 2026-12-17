@@ -202,6 +202,7 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
                         .scrollContentBackground(.hidden)
                         .padding(.bottom, inset)
                         .brevMailPaneSurface(.content)
+                        .workspaceDockBoundary(visible: columnVisibility != .detailOnly)
                         .brevMailPaneColumnWidth(layout.widths(in: proxy.size.width))
                 } detail: {
                     detail()
