@@ -44,6 +44,7 @@ struct PhoneMessageListSnapshotTests {
         isChecked: Bool = false,
         isInSelectionMode: Bool = false,
         expanded: Bool = false,
+        smallest: Bool = false,
         sourceContext: String? = nil
     ) -> some View {
         MessageListRow(
@@ -58,12 +59,13 @@ struct PhoneMessageListSnapshotTests {
             previewLineCount: 1,
             isCompactWidth: true,
             fontFamily: .system,
-            textSize: .medium,
-            density: .comfortable,
+            textSize: smallest ? .small : .medium,
+            density: smallest ? .compact : .comfortable,
             showsAbsoluteArrivalTime: true,
             sourceContext: sourceContext,
             isBlockedSender: false,
             hasFollowUp: false,
+            referenceDate: Date(timeIntervalSince1970: 1_780_128_000),
             onActivate: {},
             onToggleCheck: {},
             onToggleThread: {}
@@ -85,6 +87,27 @@ struct PhoneMessageListSnapshotTests {
             of: host(view, width: 390, height: 220, dark: dark),
             as: .image(size: CGSize(width: 390, height: 220), traits: .init(displayScale: 2)),
             named: dark ? "unread-read-dark" : "unread-read-light",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    @Test("Small compact rows keep subject and preview at cover width", arguments: [false, true])
+    func smallestRows(dark: Bool) {
+        let theme = dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight
+        let view = VStack(spacing: 0) {
+            row(isRead: false, smallest: true)
+            row(isRead: true, smallest: true)
+        }
+        .frame(width: 320, height: 160)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, dark ? .dark : .light)
+        .environment(\.locale, Locale(identifier: "en_US"))
+        .environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
+        assertSnapshot(
+            of: host(view, width: 320, height: 160, dark: dark),
+            as: .image(size: CGSize(width: 320, height: 160), traits: .init(displayScale: 2)),
+            named: dark ? "small-compact-dark" : "small-compact-light",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }

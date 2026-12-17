@@ -326,9 +326,15 @@ struct ThreadInlineChildRow: View {
         position.isLast ? ThreadInlineChildRowPresentation.threadClosingSpacing : 0
     }
 
+    #if os(iOS)
+    private var phoneMetrics: PhoneMailRowMetrics {
+        PhoneMailRowMetrics(density: density, size: textSize, accessible: usesAccessibilityLayout)
+    }
+    #endif
+
     private var senderPointSize: CGFloat {
         #if os(iOS)
-        (textSize.listTitlePointSize + 2) * textScale
+        phoneMetrics.childSender * textScale
         #else
         MailListTypography(density: density).childSender(textSize)
         #endif
@@ -336,7 +342,7 @@ struct ThreadInlineChildRow: View {
 
     private var previewPointSize: CGFloat {
         #if os(iOS)
-        (textSize.listDetailPointSize + 1.5) * textScale
+        phoneMetrics.childDetail * textScale
         #else
         MailListTypography(density: density).childDetail(textSize)
         #endif

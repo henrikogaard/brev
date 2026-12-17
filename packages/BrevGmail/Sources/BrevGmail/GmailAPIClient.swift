@@ -270,13 +270,11 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
         try validateID(messageID)
         try validateID(attachmentID)
         // messages.attachments.get returns a MessagePartBody. Both IDs belong to the request path.
-        let body = try await transport.send(
+        let body = try await transport.attachmentBody(for:
             GmailAPIRequest(
                 method: .get,
                 path: "/users/\(Self.pathComponent(userID))/messages/\(Self.pathComponent(messageID))/attachments/\(Self.pathComponent(attachmentID))"
-            ),
-            decoding: GmailMessageBody.self
-        )
+            ))
         guard let data = body.data, !data.isEmpty || body.size == 0 else { throw GmailAPIError.malformedResponse }
         return GmailAttachment(id: attachmentID, messageID: messageID, size: body.size, data: data)
     }

@@ -287,6 +287,7 @@ public struct SettingsView: View {
         } detail: {
             selectedDetail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(theme.bgSecondary.color.ignoresSafeArea())
                 .navigationTitle(selectedPluginContribution?.displayName ?? navigation.selected.category.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { settingsDismissToolbar }

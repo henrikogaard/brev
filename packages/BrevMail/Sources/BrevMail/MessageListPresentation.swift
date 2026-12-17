@@ -110,12 +110,20 @@ enum MessageListRowPresentationPolicy {
             min(density.avatarSize, 30)
         }
     }
+}
 
-    /// Compact-width vertical padding on iOS/iPadOS: breathable yet crisp so
-    /// 1-line rows scan at a calm rhythm.
-    static func compactVerticalPadding(density: MailboxListDensity) -> CGFloat {
-        max(10, density.verticalPadding)
-    }
+/// Unscaled iOS row measurements. Larger Dynamic Type keeps the standard reading layout.
+struct PhoneMailRowMetrics {
+    let density: MailboxListDensity
+    let size: MailboxTextSize
+    let accessible: Bool
+
+    private var smallest: Bool { density == .compact && size == .small && !accessible }
+    var sender: CGFloat { size.listTitlePointSize + (smallest ? 0 : 3) }
+    var detail: CGFloat { size.listDetailPointSize + (smallest ? 0 : 2) }
+    var childSender: CGFloat { size.listTitlePointSize + (smallest ? 0 : 2) }
+    var childDetail: CGFloat { size.listDetailPointSize + (smallest ? 0 : 1.5) }
+    var padding: CGFloat { smallest ? density.verticalPadding : max(10, density.verticalPadding) }
 }
 
 enum MessageListPresentation {

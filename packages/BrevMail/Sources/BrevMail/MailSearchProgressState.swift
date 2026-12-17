@@ -155,7 +155,12 @@ enum MailSearchExecution {
         let decorated: MailSearchProgressHandler = { update in
             switch update.coverage {
             case .server:
-                await progressiveTracker.recordServerPage(update)
+                let preview = await progressiveTracker.recordServerPage(update)
+                if let preview {
+                    // Until the final scope check, keep direct prefix hits alongside server pages.
+                    await onUpdate(preview)
+                    return
+                }
                 // An empty page can precede completion. Keep the cache visible until we know the final hits.
                 if shouldApplyOfflineHybrid, update.headers.isEmpty, !update.replacesResults { return }
                 if !shouldApplyOfflineHybrid || !update.isComplete {
@@ -286,6 +291,7 @@ enum MailSearchExecution {
             let serverIDs = Set(rawFinal.map(\.id))
             let addedCachedHits = fused.contains { !serverIDs.contains($0.id) }
             if !addedCachedHits {
+                // Switching back from mixed coverage resets the list, so include the full server set.
                 let missingFromProgress = await progressiveTracker.serverHeadersMissingFromProgress(in: rawFinal)
                 await onUpdate(MailSearchUpdate(
                     headers: missingFromProgress,
@@ -516,7 +522,8 @@ private actor ProgressiveHybridSearchTracker {
         sawUnverifiedUpdate = true
     }
 
-    func recordServerPage(_ update: MailSearchUpdate) {
+    func recordServerPage(_ update: MailSearchUpdate) -> MailSearchUpdate? {
+        let first = !sawServerUpdate || update.replacesResults
         sawServerUpdate = true
         if update.replacesResults {
             seenServerIDs = []
@@ -524,10 +531,19 @@ private actor ProgressiveHybridSearchTracker {
         for header in update.headers {
             seenServerIDs.insert(header.id)
         }
+        guard !cachedMatches.isEmpty else { return nil }
+        return MailSearchUpdate(
+            headers: first ? update.headers + cachedMatches.filter { !seenServerIDs.contains($0.id) } : update.headers,
+            coverage: .unverified,
+            replacesResults: first,
+            isComplete: false,
+            attachmentMatchNames: update.attachmentMatchNames
+        )
     }
 
     func serverHeadersMissingFromProgress(in finalHeaders: [MessageHeader]) -> [MessageHeader] {
-        finalHeaders.filter { !seenServerIDs.contains($0.id) }
+        if !cachedMatches.isEmpty { return finalHeaders }
+        return finalHeaders.filter { !seenServerIDs.contains($0.id) }
     }
 }
 

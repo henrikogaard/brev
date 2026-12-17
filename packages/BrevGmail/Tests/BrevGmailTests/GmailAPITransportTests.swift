@@ -410,6 +410,22 @@ struct GmailAPITransportTests {
         #expect(threadRequest.url?.query?.contains("metadataHeaders=References") == true)
     }
 
+    @Test("The attachment envelope can exceed the ordinary JSON limit without raising it for mail")
+    func attachmentResponseSize() async throws {
+        let size = 3 * 1024 * 1024
+        let encoded = String(repeating: "A", count: size / 3 * 4)
+        let executor = RecordingHTTPExecutor(response: .json(#"{"size":\#(size),"data":"\#(encoded)"}"#))
+        let transport = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: executor
+        )
+        let attachment = try await transport.getAttachment(messageID: "m", attachmentID: "a")
+        #expect(attachment.data?.count == encoded.count)
+        await #expect(throws: GmailAPIError.responseTooLarge(limit: 4 * 1024 * 1024)) {
+            _ = try await transport.getMessage(messageID: "m", format: .full)
+        }
+    }
+
     @Test("Inbox and Sent attachments download by provider ID and reopen from cache", arguments: ["INBOX", "SENT"])
     func downloadsGmailAttachment(label: String) async throws {
         let sent = label == "SENT"
@@ -417,10 +433,10 @@ struct GmailAPITransportTests {
             partID: "1",
             mimeType: sent ? "image/png" : "application/pdf",
             filename: sent ? "PastedGraphic-1.png" : "report.pdf",
-            body: .init(size: 2, data: sent ? "" : nil, attachmentID: "provider-id")
+            body: .init(size: sent ? nil : 2, data: sent ? "" : nil, attachmentID: "provider-id")
         )
         let message = GmailMessage(id: "m1", labelIDs: [label], payload: GmailMessagePart(parts: [part]))
-        let invalid = sent ? #"{"size":2,"data":"*"}"# : #"{"size":2,"data":"YQ=="}"#
+        let invalid = sent ? #"{"size":2,"data":"*"}"# : #"{"data":"YQ=="}"#
         let executor = try SequenceHTTPExecutor(responses: [
             .response(statusCode: 200, body: Data(#"{"emailAddress":"sample@example.com"}"#.utf8)),
             .response(statusCode: 200, body: Data(#"{"labels":[]}"#.utf8)),

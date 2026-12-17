@@ -170,8 +170,8 @@ private struct MailListSearchModifier: ViewModifier {
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
             .onSubmit(of: .search) { submit() }
-            .onChange(of: navigation.selectedMessageID) { _, selection in
-                guard selection != nil, isEditing, navigation.hasActiveSearch else { return }
+            .onChange(of: navigation.openedSearchResultID) {
+                guard isPresented, navigation.hasActiveSearch else { return }
                 fieldFocused = false
                 rememberSearch()
             }

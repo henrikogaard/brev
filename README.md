@@ -143,6 +143,8 @@ All screenshots use fictional data.
 - Mailbox search on a 250 ms debounce, with progressive IMAP and Gmail results in folder
   and unified lists. Shared status shows cached coverage, server completion,
   partial failures and retry; the open reader stays stable while pages arrive.
+  On iPhone and iPad, open a matching message while typing or tap a sender,
+  From or Subject above the results to refine the search.
 - Reading pane: lazy body load, automatic mark-as-read, attachment
   preview via Quick Look, RSVP banner for calendar invites,
   Previous / Next message keyboard navigation (`⌘↑` / `⌘↓`).
@@ -311,7 +313,8 @@ All screenshots use fictional data.
   operations, source-aware paged loading, partial source-load
   warnings, safe source-scoped drag/drop, and ordered local
   Profiles that filter visible mailboxes without disconnecting
-  accounts.
+  accounts. On iOS, tap the Mailboxes title, choose Manage Profiles, enter
+  a name and select the mailboxes to include. Tap Done to save.
 - Mailbox switching is single-flight across sidebar, in-window
   Settings, and root paths; pending sign-out and pending mailbox
   states are surfaced inline.

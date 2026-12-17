@@ -391,6 +391,7 @@ struct MailSearchProgressTests {
         ) { update in
             await MainActor.run {
                 _ = state.apply(update, source: target, request: request)
+                #expect(state.headers(for: target).contains { $0.id == "name" })
             }
         }
         let expected = ["name", "email", "Sunday"] + (allMailboxes ? ["sent", "server"] : [])
@@ -652,6 +653,23 @@ struct MailSearchProgressTests {
         #expect(Set(progResults.map(\.id)) == ["m-p1", "m-p2", "m-boarding"])
         // Exactly 2 backend.search calls total: 1 for TRASH exclusion + 1 for INBOX candidates (NOT 2x per page!).
         #expect(progBackend.recordedFolderSearchCount == 2)
+    }
+
+    @MainActor
+    @Test("Automatic search selection cannot finish editing, even when it changes the reader")
+    func automaticSelectionKeepsSearchFocus() {
+        let navigation = MailNavigationState(searchText: "sun")
+        let old = header("old", 1)
+        let hit = header("hit", 2)
+        navigation.selectMessage(old, from: [old])
+        navigation.replaceCurrentFolderHeaders([hit])
+        #expect(navigation.selectedMessageID == hit.id)
+        #expect(navigation.openedSearchResultID == 0)
+        navigation.didOpenSearchResult()
+        #expect(navigation.openedSearchResultID == 1)
+        navigation.clearSearch()
+        navigation.didOpenSearchResult()
+        #expect(navigation.openedSearchResultID == 1)
     }
 
     private func header(_ id: String, _ date: TimeInterval, threadID: String? = nil) -> MessageHeader {

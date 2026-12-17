@@ -2068,6 +2068,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         onUpdate: MailSearchProgressHandler?
     ) async throws -> [MessageHeader] {
         try checkSearch(generation)
+        let scope = Self.searchScope(for: query)
         let newest = try await acceleratedStore.newestCachedMessages(accountID: account.id, limit: 500)
         try checkSearch(generation)
         var results: [MessageHeader] = []
@@ -2078,13 +2079,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 labels: labels,
                 labelNameByID: labelNameByID
             )
-            if let folderID = query.folderID {
-                if folderID == "ALL_MAIL" {
-                    guard !entry.labelIDs.contains("SPAM"), !entry.labelIDs.contains("TRASH") else { continue }
-                } else if !entry.labelIDs.contains(folderID) {
-                    continue
-                }
-            }
+            guard scope.includes(entry.labelIDs, folderID: query.folderID) else { continue }
             let effectiveFolderID = query.folderID ?? entry.header.folderID
             if entry.matches(prepared, effectiveFolderID: effectiveFolderID) {
                 let header = effectiveFolderID == entry.header.folderID
@@ -2110,6 +2105,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     ) async throws -> [MessageHeader] {
         let trimmedText = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let prepared = query.prepared()
+        let scope = Self.searchScope(for: query)
         let attachmentHitIDs: Set<MessageHeader.ID>
         if !previewOnly, shouldQueryLocalAttachmentIndex(trimmedText: trimmedText), let localSearchIndex {
             attachmentHitIDs = await localSearchIndex.matchingAttachmentMessageIDs(
@@ -2176,13 +2172,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             for idx in candidateIndices {
                 try Task.checkCancellation()
                 let entry = index.entries[idx]
-                if let folderID = query.folderID {
-                    if folderID == "ALL_MAIL" {
-                        guard !entry.labelIDs.contains("SPAM"), !entry.labelIDs.contains("TRASH") else { continue }
-                    } else if !entry.labelIDs.contains(folderID) {
-                        continue
-                    }
-                }
+                guard scope.includes(entry.labelIDs, folderID: query.folderID) else { continue }
                 let effectiveFolderID = query.folderID ?? entry.header.folderID
                 if entry.matches(prepared, effectiveFolderID: effectiveFolderID) {
                     let header = effectiveFolderID == entry.header.folderID
@@ -2245,11 +2235,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                     for message in page {
                         try Task.checkCancellation()
                         if index.indexByMessageID[message.id] != nil { continue }
-                        if let folderID = query.folderID {
-                            if folderID == "ALL_MAIL" {
-                                guard !message.labelIDs.contains("SPAM"), !message.labelIDs.contains("TRASH") else { continue }
-                            } else if !message.labelIDs.contains(folderID) { continue }
-                        }
+                        guard scope.includes(message.labelIDs, folderID: query.folderID) else { continue }
                         let header = Self.header(
                             from: message,
                             folderID: query.folderID ?? Self.primaryFolderID(for: message, labels: labels),
@@ -2312,11 +2298,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             var batch: [MessageHeader] = []
             for message in page {
                 try Task.checkCancellation()
-                if let folderID = query.folderID {
-                    if folderID == "ALL_MAIL" {
-                        guard !message.labelIDs.contains("SPAM"), !message.labelIDs.contains("TRASH") else { continue }
-                    } else if !message.labelIDs.contains(folderID) { continue }
-                }
+                guard scope.includes(message.labelIDs, folderID: query.folderID) else { continue }
                 let header = Self.header(
                     from: message,
                     folderID: query.folderID ?? Self.primaryFolderID(for: message, labels: labels),
@@ -4258,7 +4240,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private func cachedAttachmentBytes(_ attachment: Attachment) async throws -> Data? {
         // Older builds could cache an empty placeholder for a nonempty remote file.
         guard let cached = try await readCache?.cachedAttachment(accountID: account.id, attachmentID: attachment.id),
-              !cached.isEmpty || attachment.sizeBytes == 0 else { return nil }
+              !cached.isEmpty, attachment.sizeBytes == 0 || attachment.sizeBytes == cached.count else { return nil }
         return cached
     }
 
@@ -4280,7 +4262,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         let response = try await transport.getAttachment(messageID: messageID, attachmentID: attachmentID)
         guard let encoded = response.data, let data = Self.decodeBase64URL(encoded),
               response.size == nil || response.size == data.count,
-              !data.isEmpty || attachment.sizeBytes == 0 else {
+              attachment.sizeBytes == 0 || attachment.sizeBytes == data.count else {
             throw GmailAPIError.malformedResponse
         }
         try await readCache?.storeAttachment(data, accountID: account.id, attachmentID: attachment.id)
@@ -4849,6 +4831,14 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         let labelID: String?
         let query: String
         let includeSpamTrash: Bool
+
+        func includes(_ labels: some Collection<String>, folderID: String?) -> Bool {
+            if !includeSpamTrash || folderID == "ALL_MAIL" {
+                guard !labels.contains("SPAM"), !labels.contains("TRASH") else { return false }
+            }
+            guard let folderID, folderID != "ALL_MAIL" else { return true }
+            return labels.contains(folderID)
+        }
     }
 
     private static func searchScope(for query: SearchQuery) -> SearchScope {

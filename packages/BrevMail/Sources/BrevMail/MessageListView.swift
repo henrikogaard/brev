@@ -2943,6 +2943,9 @@ public struct MessageListView: View {
         // the one arrow keys drive, matching Apple Mail's selection tint.
         listKeyboardFocus = true
         #endif
+        #if os(iOS)
+        navigation.didOpenSearchResult()
+        #endif
         navigation.selectMessage(
             header,
             from: navigationHeaders(for: headers),
@@ -5600,9 +5603,15 @@ struct MessageListRow: View {
         #endif
     }
 
+    #if os(iOS)
+    private var phoneMetrics: PhoneMailRowMetrics {
+        PhoneMailRowMetrics(density: density, size: textSize, accessible: usesAccessibilityLayout)
+    }
+    #endif
+
     private var senderPointSize: CGFloat {
         #if os(iOS)
-        (textSize.listTitlePointSize + 3) * phoneTextScale
+        phoneMetrics.sender * phoneTextScale
         #else
         MailListTypography(density: density).sender(textSize)
         #endif
@@ -5618,7 +5627,7 @@ struct MessageListRow: View {
 
     private var detailPointSize: CGFloat {
         #if os(iOS)
-        (textSize.listDetailPointSize + 2) * phoneTextScale
+        phoneMetrics.detail * phoneTextScale
         #else
         MailListTypography(density: density).preview(textSize)
         #endif
@@ -5846,6 +5855,7 @@ struct MessageListRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, rowVerticalPadding)
+        .frame(minHeight: minimumRowHeight)
         .background {
             ZStack {
                 MessageListRowBackgroundView(
@@ -6285,9 +6295,17 @@ struct MessageListRow: View {
         #endif
     }
 
+    private var minimumRowHeight: CGFloat? {
+        #if os(iOS)
+        BrevHitTarget.minimum
+        #else
+        nil
+        #endif
+    }
+
     private var rowVerticalPadding: CGFloat {
         #if os(iOS)
-        MessageListRowPresentationPolicy.compactVerticalPadding(density: density)
+        phoneMetrics.padding
         #else
         isCompactWidth ? max(12, density.verticalPadding) : density.verticalPadding + BrevSpacing.xxs
         #endif

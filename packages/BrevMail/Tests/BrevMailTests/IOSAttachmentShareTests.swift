@@ -15,6 +15,10 @@ import BrevBackend
 import CoreGraphics
 import Foundation
 import Testing
+#if os(iOS)
+import QuickLook
+import UIKit
+#endif
 
 @Suite("IOSAttachmentShare")
 struct IOSAttachmentShareTests {
@@ -139,6 +143,42 @@ struct IOSAttachmentShareTests {
         #expect(IOSPopoverAnchorPolicy.sourceRect(for: .null) == CGRect(x: 0, y: 0, width: 1, height: 1))
         #expect(IOSPopoverAnchorPolicy.sourceRect(for: .infinite) == CGRect(x: 0, y: 0, width: 1, height: 1))
     }
+
+    #if os(iOS)
+    @Test("The selected image reaches Quick Look and Share intact")
+    @MainActor
+    func previewAndShareImage() async throws {
+        let controller = MessageAttachmentController()
+        let source = MailSourceID(accountID: "a", mailboxID: "private")
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 8)).pngData { renderer in
+            renderer.fill(CGRect(x: 2, y: 2, width: 8, height: 4))
+        }
+        let attachment = Attachment(id: "att-2", name: "PastedGraphic-2.png", mimeType: "image/png",
+                                    sizeBytes: image.count, resource: "msg-1|provider-2")
+        let context = MessageAttachmentController.Context(
+            messageID: "msg-1", sourceID: source, isWorkBlocked: false,
+            download: { file in
+                #expect(file.resource == "msg-1|provider-2")
+                return image
+            },
+            currentSelection: { (source, "msg-1") }
+        )
+
+        await controller.run(.preview, attachment: attachment, context: context)
+        let url = try #require(controller.quickLookURL)
+        defer { try? FileManager.default.removeItem(at: url) }
+        #expect(try Data(contentsOf: url) == image)
+        #expect(QLPreviewController.canPreview(url as NSURL))
+        controller.quickLookURL = nil
+        await controller.run(.open, attachment: attachment, context: context)
+        #expect(controller.quickLookURL == url)
+        await controller.run(.share, attachment: attachment, context: context)
+        let pending = try #require(controller.pendingShare)
+        defer { controller.finishShare(pending) }
+        #expect(try Data(contentsOf: pending.fileURL) == image)
+        #expect(controller.error == nil)
+    }
+    #endif
 
     @Test("MessageAttachmentController stages attachment for Share and cleans up on finishShare")
     @MainActor

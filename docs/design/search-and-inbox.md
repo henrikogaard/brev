@@ -28,6 +28,8 @@
 - **Cross-account by default:** Searching from a multi-account workspace searches across all visible accounts by default, with an explicit scope switcher (All accounts / Current account / This folder) and field filter (All / From / Subject) preserved across scope changes.
 - **Bilingual query chips (`en` and `nb`):** Natural-language phrases (sender names, unread/flagged, date ranges, folder phrases like `in Sent` / `i Sendt`, and file filters like `pdf`) parse into removable visual chips.
 - **Progressive execution:** Local cache results appear immediately (250 ms debounce) followed by server pages from IMAP/Gmail without disturbing the open reader; status chrome surfaces cached vs. server coverage and partial errors clearly.
+- For plain cache-then-server searches, direct cached matches such as a sender prefix stay visible as server pages arrive. The final merge checks mailbox scope and Trash and Spam membership. A mix of local-only and server hits is marked unverified. Server-only searches stay separate.
+- On iOS, an empty search shows suggestions. Once a query is present, the suggestions share one horizontal row above the interactive message list. Only an explicit result tap or search submission records the query. A selection change during refresh leaves the keyboard alone.
 - **Saved searches (Smart Views):** User-defined all/any rule combinations over sender, recipients, subject, date, status, attachment type, mailbox, and folder, runnable from the sidebar.
 
 ## Attachment Search & Background Indexing (Relaxed from Former ADRs `0041`/`0060`)

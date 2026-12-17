@@ -196,8 +196,10 @@ public struct GmailAPIRequest: Sendable, Equatable {
 public struct GmailAPITransportConfiguration: Sendable, Equatable {
     /// Gmail's REST API root for user-scoped requests.
     public var baseURL: URL
-    /// Maximum response body accepted by the transport.
+    /// Maximum size of ordinary responses and error bodies.
     public var maxResponseBytes: Int
+    /// Allows a 25 MiB attachment plus base64 expansion and the surrounding JSON.
+    public var maxAttachmentResponseBytes: Int
     /// Maximum number of attempts for idempotent transient failures.
     public var maxRetryAttempts: Int
     /// Initial exponential backoff delay in seconds.
@@ -208,13 +210,16 @@ public struct GmailAPITransportConfiguration: Sendable, Equatable {
     /// Creates transport configuration.
     public init(
         baseURL: URL = URL(string: "https://gmail.googleapis.com/gmail/v1")!,
-        maxResponseBytes: Int = 4 * 1024 * 1024,
+        maxResponseBytes: Int? = nil,
+        maxAttachmentResponseBytes: Int? = nil,
         maxRetryAttempts: Int = 3,
         retryBaseDelay: TimeInterval = 0.5,
         retryMaxDelay: TimeInterval = 30
     ) {
         self.baseURL = baseURL
-        self.maxResponseBytes = max(1, maxResponseBytes)
+        self.maxResponseBytes = max(1, maxResponseBytes ?? 4 * 1024 * 1024)
+        // An explicit global limit continues to constrain attachments unless overridden.
+        self.maxAttachmentResponseBytes = max(1, maxAttachmentResponseBytes ?? maxResponseBytes ?? 36 * 1024 * 1024)
         self.maxRetryAttempts = max(1, maxRetryAttempts)
         self.retryBaseDelay = max(0, retryBaseDelay)
         self.retryMaxDelay = max(0, retryMaxDelay)
@@ -563,7 +568,12 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
         return components.percentEncodedPath + (components.percentEncodedQuery.map { "?" + $0 } ?? "")
     }
 
-    private func perform(_ request: GmailAPIRequest) async throws -> Data {
+    func attachmentBody(for request: GmailAPIRequest) async throws -> GmailMessageBody {
+        let data = try await perform(request, isAttachment: true)
+        return try Self.decode(GmailMessageBody.self, from: data)
+    }
+
+    private func perform(_ request: GmailAPIRequest, isAttachment: Bool = false) async throws -> Data {
         if let pause = activePause { throw pause.error }
         let token: String
         do {
@@ -605,11 +615,10 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
             guard let response = result.1 as? HTTPURLResponse else {
                 throw GmailAPIError.invalidResponse
             }
-            guard result.0.count <= configuration.maxResponseBytes else {
-                throw GmailAPIError.responseTooLarge(limit: configuration.maxResponseBytes)
-            }
-
-            guard !(200 ..< 300).contains(response.statusCode) else { return result.0 }
+            let success = (200 ..< 300).contains(response.statusCode)
+            let limit = isAttachment && success ? configuration.maxAttachmentResponseBytes : configuration.maxResponseBytes
+            guard result.0.count <= limit else { throw GmailAPIError.responseTooLarge(limit: limit) }
+            if success { return result.0 }
             let error = classify(response: response, body: result.0)
             let providerDelay = error.retryAfter ?? 0
             if case .quotaExceeded(.dailyLimitExceeded, _) = error {

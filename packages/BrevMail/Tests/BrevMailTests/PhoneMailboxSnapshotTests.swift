@@ -85,6 +85,40 @@ struct PhoneMailboxSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
+    @Test("Profiles show mailbox choices before creation and while editing", arguments: [false, true])
+    func profiles(editing: Bool) {
+        let account = BrevAccount.preview
+        let sections = MockBackend.previewMailboxes(for: account).map { mailbox in
+            MailSourceSection(id: MailSourceID(accountID: account.id, mailboxID: mailbox.id),
+                              account: account, mailbox: mailbox, folders: [])
+        }
+        let work = MailProfile(name: "Work", sourceIDs: sections.suffix(1).map(\.id))
+        let view = MailProfileManagementSheet(
+            availableSources: sections, customProfiles: editing ? [work] : [], onSave: { _ in }
+        )
+        .brevTheme(editing ? .brevMonoLight : .brevMonoDark)
+        .environment(\.colorScheme, editing ? .light : .dark)
+        .environment(\.horizontalSizeClass, .compact)
+        let host = UIHostingController(rootView: view)
+        host.overrideUserInterfaceStyle = editing ? .light : .dark
+        // Attach the sheet before measuring the scroll view's navigation inset.
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 610))
+        window.overrideUserInterfaceStyle = host.overrideUserInterfaceStyle
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.view.frame = window.bounds
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        let traits = UITraitCollection(traitsFrom: [
+            .init(displayScale: 2), .init(horizontalSizeClass: .compact),
+            .init(userInterfaceStyle: host.overrideUserInterfaceStyle),
+        ])
+        assertSnapshot(of: host, as: .image(size: window.bounds.size, traits: traits),
+                       named: editing ? "work" : "create",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
     @Test("Mailboxes pairs leading Settings with inline Favorites Edit")
     func mailboxesToolbar() {
         let account = BrevAccount(id: "account", displayName: "Henrik", emailAddress: "me@example.org")
@@ -241,7 +275,8 @@ struct PhoneMailboxSnapshotTests {
         let headers = ["Your weekly playlist", "Your new track is ready"].map { subject in
             MessageHeader(id: subject, threadID: subject, folderID: "inbox",
                           from: Correspondent(name: "Suno", email: "studio@example.org"),
-                          subject: subject, snippet: "Listen to your latest tracks.", date: .distantPast, isRead: false)
+                          subject: subject, snippet: "Listen to your latest tracks.",
+                          date: Date(timeIntervalSince1970: 1_779_960_600), isRead: false)
         }
         let navigation = MailNavigationState(searchText: "Sun", currentFolderHeaders: headers)
         let set = MailSearchSuggestions.make(typedText: navigation.searchFreeText, tokens: [], headers: headers,
@@ -256,6 +291,7 @@ struct PhoneMailboxSnapshotTests {
                         fontFamily: .system, textSize: .medium, density: .comfortable,
                         showsAbsoluteArrivalTime: true, sourceContext: nil,
                         isBlockedSender: false, hasFollowUp: false,
+                        referenceDate: Date(timeIntervalSince1970: 1_780_128_000),
                         onActivate: { navigation.selectMessage(header, from: headers) }, onToggleCheck: {}, onToggleThread: {}
                     )
                 }
