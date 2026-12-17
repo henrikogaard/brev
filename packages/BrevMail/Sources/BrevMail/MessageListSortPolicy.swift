@@ -21,6 +21,10 @@ enum MessageListSortPolicy {
         pinnedIDs: Set<MessageHeader.ID>,
         dateOverrides: [MessageHeader.ID: Date] = [:]
     ) -> [MessageHeader] {
+        guard !pinnedIDs.isEmpty else {
+            if order == .newestFirst, dateOverrides.isEmpty, isNewestFirst(headers, header: { $0 }) { return headers }
+            return sortHeaders(headers, by: order, dateOverrides: dateOverrides)
+        }
         let unpinned = headers.filter { !pinnedIDs.contains($0.id) }
         let pinned = headers.filter { pinnedIDs.contains($0.id) }
 
@@ -35,12 +39,35 @@ enum MessageListSortPolicy {
         pinnedIDs: Set<MessageHeader.ID>,
         dateOverrides: [SourceMessageID: Date] = [:]
     ) -> [UnifiedInboxItem] {
-        let unpinned = items.filter { !pinnedIDs.contains($0.pinID) }
-        let pinned = items.filter { pinnedIDs.contains($0.pinID) }
+        func precedes(_ lhs: UnifiedInboxItem, _ rhs: UnifiedInboxItem) -> Bool {
+            areItemsInSortOrder(lhs, rhs, order: order, dateOverrides: dateOverrides)
+        }
+        guard !pinnedIDs.isEmpty else {
+            if order == .newestFirst, dateOverrides.isEmpty, isNewestFirst(items, header: \.header) { return items }
+            return items.sorted(by: precedes)
+        }
+        // Each pin key encodes the account, mailbox and message. Compute it once per item.
+        var pinned: [UnifiedInboxItem] = []
+        var unpinned: [UnifiedInboxItem] = []
+        unpinned.reserveCapacity(items.count)
+        for item in items {
+            if pinnedIDs.contains(item.pinID) {
+                pinned.append(item)
+            } else {
+                unpinned.append(item)
+            }
+        }
+        pinned.sort(by: precedes)
+        unpinned.sort(by: precedes)
+        return pinned + unpinned
+    }
 
-        let sortedPinned = pinned.sorted { areItemsInSortOrder($0, $1, order: order, dateOverrides: dateOverrides) }
-        let sorted = unpinned.sorted { areItemsInSortOrder($0, $1, order: order, dateOverrides: dateOverrides) }
-        return sortedPinned + sorted
+    /// Incoming pages usually have the requested order. Verify ties with the same comparator as the sort.
+    private static func isNewestFirst<Row>(_ rows: [Row], header: (Row) -> MessageHeader) -> Bool {
+        for index in rows.indices.dropFirst() where newestThenID(header(rows[index]), header(rows[index - 1])) {
+            return false
+        }
+        return true
     }
 
     static func filtered(
@@ -49,7 +76,8 @@ enum MessageListSortPolicy {
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> [MessageHeader] {
-        headers.filter { filter.matches($0, now: now, calendar: calendar) }
+        guard filter.isActive else { return headers }
+        return headers.filter { filter.matches($0, now: now, calendar: calendar) }
     }
 
     private static func sortHeaders(

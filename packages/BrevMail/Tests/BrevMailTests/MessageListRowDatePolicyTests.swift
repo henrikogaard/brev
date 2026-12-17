@@ -26,16 +26,21 @@ struct MessageListRowDatePolicyTests {
     func emptyOverridesLeaveVisibleGroupsUntouched() {
         let parent = Row(id: "parent", group: "thread", date: Date(timeIntervalSince1970: 1))
         let newerMember = Row(id: "newer-member", group: "thread", date: Date(timeIntervalSince1970: 2))
+        var lookups = 0
         let overrides = MessageListRowDatePolicy.overrides(
             for: [parent],
             from: [parent, newerMember],
-            groupKey: \.group,
+            groupKey: { row in
+                lookups += 1
+                return row.group
+            },
             itemID: \.id,
             date: \.date,
             effectiveDateOverrides: [:]
         )
 
         #expect(overrides.isEmpty)
+        #expect(lookups == 0)
     }
 
     @Test("an untouched group keeps its row date when another group wakes")

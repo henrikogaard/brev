@@ -140,7 +140,7 @@ struct UnifiedInboxPresentationSnapshot {
         unreadItemCount = sourceItems.reduce(into: 0) { count, item in
             count += item.header.isRead ? 0 : 1
         }
-        pinnedItemCount = sourceItems.reduce(into: 0) { count, item in
+        pinnedItemCount = pinnedMessageIDs.isEmpty ? 0 : sourceItems.reduce(into: 0) { count, item in
             count += pinnedMessageIDs.contains(item.pinID) ? 1 : 0
         }
         let eligibleItems = eligibleItems ?? sourceItems
@@ -257,15 +257,16 @@ struct UnifiedInboxPresentationSnapshot {
         effectiveDateOverrides: [SourceMessageID: Date]
     ) -> [UnifiedInboxDateSection] {
         var groupedItems: [(title: String, items: [UnifiedInboxItem])] = []
-        let pinnedItems = items.filter { pinnedMessageIDs.contains($0.pinID) }
-        if !pinnedItems.isEmpty {
-            groupedItems.append((title: "Pinned", items: pinnedItems))
-        }
+        var pinnedItems: [UnifiedInboxItem] = []
 
         let grouping = MessageListDateGrouping.ReferenceContext(referenceDate: referenceDate, calendar: calendar)
         var currentTitle: String?
         var currentItems: [UnifiedInboxItem] = []
-        for item in items where !pinnedMessageIDs.contains(item.pinID) {
+        for item in items {
+            if !pinnedMessageIDs.isEmpty, pinnedMessageIDs.contains(item.pinID) {
+                pinnedItems.append(item)
+                continue
+            }
             let title = grouping.sectionTitle(
                 for: effectiveDateOverrides[
                     SourceMessageID(sourceID: item.sourceID, messageID: item.header.id)
@@ -280,6 +281,9 @@ struct UnifiedInboxPresentationSnapshot {
             }
         }
         appendGroup(title: currentTitle, items: currentItems, to: &groupedItems)
+        if !pinnedItems.isEmpty {
+            groupedItems.insert((title: "Pinned", items: pinnedItems), at: 0)
+        }
 
         return groupedItems.map { group in
             let isCollapsed = collapsedDateSectionIDs.contains(group.title)

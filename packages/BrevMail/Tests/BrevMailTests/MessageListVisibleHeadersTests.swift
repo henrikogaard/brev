@@ -82,6 +82,18 @@ struct MessageListVisibleHeadersTests {
         ).map(\.id) == [parent.id, child.id, separate.id])
     }
 
+    @Test("unfiltered navigation reuses the original headers and still promotes pins")
+    func unfilteredNavigation() {
+        let loaded = [Self.makeHeader(id: "a", threadID: "t"), Self.makeHeader(id: "b", threadID: "t")]
+        let visible = MessageListSortPolicy.filtered(loaded, by: .none)
+        #expect(visible.sharesRetainedBuffer(with: loaded))
+        let reader = MessageListNavigationHeaders.headers(from: visible, threadContext: loaded)
+        #expect(reader.sharesRetainedBuffer(with: loaded))
+        #expect(MessageListNavigationHeaders.headers(
+            from: visible, threadContext: loaded, pinnedIDs: ["b"]
+        ).map(\.id) == ["b", "a"])
+    }
+
     @Test("filtered conversations keep inline replies readable across refresh")
     @MainActor
     func filteredThreadReplySelection() {

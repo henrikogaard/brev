@@ -4,6 +4,8 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Large folders and All Inboxes refresh faster, especially when marking messages as read. Expanded conversations show message text while inline images and calendar invitations load.
+
 - On iPhone and iPad, matching messages stay visible as you type. Tap a result to open it or use the filters above the list to narrow the search.
 - Gmail attachments in Inbox and Sent open again. Brev retries empty cached downloads and handles larger files.
 - In Mailbox View, choose Small text and Compact rows for a denser iPhone or iPad inbox. Mailboxes has aligned unread counts, Settings uses less space and you can choose which mailboxes to include while naming your first profile.

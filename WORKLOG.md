@@ -1,5 +1,13 @@
 # Worklog
 
+## 2026-12-17 — Agent — fix/mailbox-responsiveness
+
+- Profiled large folders and All Inboxes. Reuse ordered pages and shared snapshots, skip unused pin and snooze work, avoid duplicate read updates and mutate Gmail's current header index in place. An expanded conversation now shows its body during attachment loading.
+- On the Mac mini with Xcode 27.2, compared optimized builds against `6746ec14` using generated, newest-first headers grouped in threes. At 10,000 headers, median folder sorting and navigation took 5.06 → 0.49 ms and the unified list snapshot took 26.53 → 10.60 ms. Checksums matched at 500 and 10,000. A cached Gmail read update with a fake provider took 3.37 → 2.39 ms at 10,000.
+- Seven targeted probes reproduced the delays and unnecessary work before the change and passed afterward. Passed 297 macOS Mail tests including a hosted reader with a stalled invite, 46 Gmail tests, iOS syntax parsing, strict lint, formatting, privacy audit and diff checks.
+- These timings cover local processing. No live account or full app run on Mac or iOS. Check end-to-end latency with a large mailbox on device during review.
+- Merged `origin/main` at `4e5cfdcb` into #480 without conflicts. Compared the patch against the new base and confirmed all code and test changes are identical. Strict lint, formatting, privacy audit and whitespace checks passed. Left the integrated test run to PR CI. The measurements above predate this merge.
+
 ## 2026-12-17 — Agent — fix/compose-draft-paint-and-list-return
 
 - Goal: two Mac compose bugs found in the live Gmail app checks for #284 on main `24ca46fb` (macmini-devbox, macOS 27). (1) A draft reopened from Drafts showed a blank body until the pointer moved over it, although the accessibility tree had the text (4 of 4 rounds, formatted and plain). (2) In a list, Return on the empty item after the last one kept the list going: the empty item stayed, the next text became a list item, and the draft saved an empty `<li>`.
@@ -11484,3 +11492,9 @@ buttons, and package-aware localization.
 - Decoded Gmail attachment bodies against the original message and part, checked known lengths and retried empty cache entries. Allowed larger successful attachment responses while keeping ordinary and error response limits.
 - Built BrevIOS on macmini-devbox with Xcode 27.2. Passed 275 BrevMail tests, two parameterized or split Settings tests and 78 Gmail tests. Inspected and compared 20 updated or new iOS references. Verified a sender prefix and result tap with the keyboard open on iPhone 17 Pro and iPad, and checked search scope, unfolding, selection and profile persistence on iPhone Duo. Lint, formatting, privacy audit, snapshot inventory and whitespace checks passed.
 - Used offline fixtures, including Inbox and Sent attachment responses and iOS preview and sharing. Live Gmail, physical devices, spoken VoiceOver and a separate macOS app build were outside this pass. Review against main before release.
+
+## 2026-12-17 — Agent — PR #480
+
+- Merged `origin/main` at `c3fca09b` into the performance branch. Kept both sets of release notes and worklog entries. Retained the retry regression and the test for visible text during an invitation download. Both tests use Swift Testing’s one-minute limit so a busy runner can service the main actor.
+- Compared the 19 Swift patches with `e2118b27`. Only the reader test file needed different edits. Production changes match the original patch. Swift parsing for macOS and iOS, strict lint, formatting, the privacy audit and whitespace checks passed.
+- The two reader tests need AppKit. The updated branch will run them in macOS CI alongside the Gmail and search suites before merging. No new app behavior, measurements or live provider checks in this resolution.
