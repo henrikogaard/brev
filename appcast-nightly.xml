@@ -1,5 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261215</title><pubDate>Tue, 15 Dec 2026 23:58:50 GMT</pubDate><sparkle:version>2026121523</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261215</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at cd2f992b89764e01c92be8f145607619885fb1f2.
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261216</title><pubDate>Thu, 17 Dec 2026 00:38:26 GMT</pubDate><sparkle:version>2026121623</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261216</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at 6746ec14072dffee83c3bcec2852ef480a4c66eb.
+
+- Merge pull request #477 from henrikogaard/fix/duo-navigation-editing (6746ec14)
+- fix: keep Duo navigation clear and offer editing on connected services (8af7b4cb)
+- Merge pull request #470 from henrikogaard/fix/compose-recipients (5ebcdf59)
+- test(ci): retry temporary installer mount failures on a fresh copy (22cc7334)
+- fix(compose): avoid deadlock during recipient history updates (8bff61e0)
+- fix(compose): restore recipient suggestions and discard drafts safely (62b09633)
+- Merge pull request #469 from henrikogaard/fix/live-resize-list-crash (196759cf)
+- test(ai): wait for the host to close the replaced ACP bridge socket (0aba53fe)
+- fix(mail): stop the AI Sidebar animation from crashing the message list on Mac (647c7335)
+- Merge pull request #468 from henrikogaard/fix/duo-reader-space (934c79ff)
+- docs: group phone search verification with the other iOS workspace entries (0292ff6d)
+- Merge pull request #465 from henrikogaard/fix/docs-match-code (f36a7138)
+- Merge remote-tracking branch 'origin/main' into fix/docs-match-code (3cdc7c06)
+- Merge pull request #464 from henrikogaard/feature/auto-reply-subject (b13a58c0)
+- Merge remote-tracking branch 'origin/main' into feature/auto-reply-subject (8697185e)
+- Merge pull request #463 from henrikogaard/feature/create-folders-and-labels (10918405)
+- fix(mail): keep New Label's create and apply under one mutation (cddc5ea3)
+- Merge remote-tracking branch 'origin/main' into feature/create-folders-and-labels (af4e6808)
+- Merge pull request #462 from henrikogaard/fix/gmail-live-qa (5260b33f)
+- Merge remote-tracking branch 'origin/main' into fix/gmail-live-qa (e1e797c6)
+- fix(ios): match phone search to the reader and reclaim the mode bar space (0d15249c)
+- feat(ios): place modes beside wide readers and collapse phone search (e7f439d4)
+- Merge remote-tracking branch 'origin/main' into fix/docs-match-code (e21bc1ec)
+- Merge remote-tracking branch 'origin/main' into feature/auto-reply-subject (aaef5ed7)
+- fix(ios): give the unfolded Duo reader more width and height (a20f2b27)
+- test(mail): gate the English prompt titles on compiled catalogs (ae062454)
+- Merge remote-tracking branch 'origin/main' into feature/create-folders-and-labels (d918bbd3)
+- docs(worklog): record the fourth live Gmail run (b3f17db9)
+- docs(worklog): record the live re-run of folder and label creation (6b5439fd)
+- docs: record the junk and Block Sender fixes from the third live run (a3a5f6ba)
+- fix(mail): show Gmail label names in the Labels menu (58e0e535)
+- fix(mail): reload the sidebar after every folder change (a225cc20)
+- fix(mail): block the sender the confirmation showed (a5f91678)
+- fix(gmail): report junk without adding and removing Spam in one call (71f299a4)
+- Merge remote-tracking branch 'origin/main' into feature/auto-reply-subject (86d87512)
+- Merge remote-tracking branch 'origin/main' into feature/create-folders-and-labels (6bbbb247)
+- Merge remote-tracking branch 'origin/main' into fix/gmail-live-qa (c0125c31)
+- docs(gmail): describe the Trash block filter in providers.md and the service (cbfb4698)
+- docs(worklog): record the second live Gmail run (025800e2)
+- fix(gmail): block senders with a filter Gmail accepts (016f8f63)
+- fix(gmail): treat labels created or renamed in Brev as user labels (ed0617b0)
+- docs: align AGENTS.md and the S/MIME claim with the code (8850e600)
+- chore(gmail): add an opt-in live Gmail smoke script (9405dc3b)
+- feat(mail): create top-level folders and labels (ccab3613)
+- feat(settings): Auto-Reply subject and provider-supported options (cd17e073)
+- refactor(gmail): make a missing Gmail API call a build error (b546c8f2)
+- fix(gmail): delete nested labels with their parent label (bb3d4bed)
+- fix(gmail): send mail and list filters on real Gmail accounts (31f2ceba)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261216.dmg" length="47174414" type="application/octet-stream" sparkle:edSignature="5fRmuUqMU59whO3gsdai6Dkom//lA7QyLvrBivfHR9lo+EMj+/k7cuqWApv2cmYwaLP6oDPWLrQlHwUwZ/APBg==" /></item><item><title>0.3.0-nightly.20261215</title><pubDate>Tue, 15 Dec 2026 23:58:50 GMT</pubDate><sparkle:version>2026121523</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261215</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at cd2f992b89764e01c92be8f145607619885fb1f2.
 
 - Merge pull request #467 from henrikogaard/fix/reader-inspector-sizing (cd2f992b)
 - fix(mail): preserve sidebar chat across reader layout changes (108e8713)
@@ -8,7 +57,7 @@
 - fix(macos): keep the mail window sized when the inspector opens (9491ba16)
 - test(mail): refresh the macOS 26 reader and message row references (6a6c9c1b)
 - fix(calendar): reopen selected events after navigating back (fc524f68)
-- feat(appearance): add Graphite and Paper and unify workspace themes (8a27973b)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261215.dmg" length="47017523" type="application/octet-stream" sparkle:edSignature="xPSVsFZ96DKtjCgs24CLXMMT3cgzb5wl4shknpvo4vKd2ToFAshFHpmQK4VqE2jiGjPDR1Lk3aXhjRjPcv4oDw==" /></item><item><title>0.3.0-nightly.20261215</title><pubDate>Tue, 15 Dec 2026 16:17:22 GMT</pubDate><sparkle:version>2026121515</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261215</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 300622f69e30c14eb5cc159179dc989b9aa2e040.
+- feat(appearance): add Graphite and Paper and unify workspace themes (8a27973b)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261215.dmg" length="47017523" type="application/octet-stream" sparkle:edSignature="xPSVsFZ96DKtjCgs24CLXMMT3cgzb5wl4shknpvo4vKd2ToFAshFHpmQK4VqE2jiGjPDR1Lk3aXhjRjPcv4oDw==" /></item><item><title>0.3.0-nightly.20261215</title><pubDate>Tue, 15 Dec 2026 16:17:22 GMT</pubDate><sparkle:version>2026121515</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261215</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 300622f69e30c14eb5cc159179dc989b9aa2e040.
 
 - Merge pull request #460 from henrikogaard/feature/mail-appearance (300622f6)
 - Merge pull request #459 from henrikogaard/fix/launch-matrix-relative-path (838d1162)
@@ -322,7 +371,4 @@
 - fix: keep the selected account and its unread count; VoiceOver on Favorites (#281) (#413) (cdffadb0)
 - test(mail): give the MCP approval test room under a loaded parallel run (#415) (767fe47f)
 - perf(mail): redraw only the rows whose selection changed (#269) (#414) (69d49027)
-- docs(agents): fix found bugs immediately instead of filing issues (#412) (e27c417d)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261206.dmg" length="40702729" type="application/octet-stream" sparkle:edSignature="v3m2QO6gTHBY8P1/p4KiGb904BNzrGUXM6ZWwPnFoC5aFe4zu469HZ2lRea0tRDYN+Gjxxh4Q8KydLe+OovLBQ==" /></item><item><title>0.3.0-nightly.20261205</title><pubDate>Sun, 06 Dec 2026 00:14:39 GMT</pubDate><sparkle:version>2026120523</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261205</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 940b0bb82d0a478fda7ebb1e753611e71a573578.
-
-- test(mail): give the tracer handshake test room under a loaded parallel run (#411) (940b0bb8)
-- feat(app): adaptive paper-plane app icon, picker removed (#408) (#410) (81fbaa68)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261205.dmg" length="40671327" type="application/octet-stream" sparkle:edSignature="ZRGorbYW8AVh7wEq1e66CN7Wr15fWlkydeBdoQswpdrhUW6VznhVo73q0oP99zuuTbCfGzqLzuIp5FO7mOFfDg==" /></item></channel></rss>
+- docs(agents): fix found bugs immediately instead of filing issues (#412) (e27c417d)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261206.dmg" length="40702729" type="application/octet-stream" sparkle:edSignature="v3m2QO6gTHBY8P1/p4KiGb904BNzrGUXM6ZWwPnFoC5aFe4zu469HZ2lRea0tRDYN+Gjxxh4Q8KydLe+OovLBQ==" /></item></channel></rss>
