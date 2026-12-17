@@ -545,19 +545,13 @@
         }
       }
     },
-    "A real APNs device token is required before this device can register with a self-hosted push relay. This build does not have APNs push entitlements enabled.": {
+    "After using a code or link": {
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A real APNs device token is required before this device can register with a self-hosted push relay. This build does not have APNs push entitlements enabled."
-          }
-        },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "En ekte APNs-enhetstoken kreves før denne enheten kan registrere seg hos et egenhostet push-relé. Denne versjonen har ikke APNs-rettigheter aktivert."
+            "value": "Etter bruk av kode eller lenke"
           }
         }
       }
@@ -792,23 +786,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Accounts eligible for push wakes": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Accounts eligible for push wakes"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kontoer som kan vekkes av push"
-          }
-        }
-      }
     },
     "Accounts left off are invisible to MCP clients.": {
       "extractionState": "manual",
@@ -2308,23 +2285,6 @@
         }
       }
     },
-    "Bearer token (optional)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bearer token (optional)"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bearer-token (valgfritt)"
-          }
-        }
-      }
-    },
     "Below reply": {
       "extractionState": "manual",
       "localizations": {
@@ -2563,23 +2523,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Brev fortsetter å kjøre og sjekke e-post uten åpent vindu, og viser status i menylinjen."
-          }
-        }
-      }
-    },
-    "Brev never runs a mail proxy or holds your credentials. Connect your own HTTPS push relay or JMAP WebPush server to wake Brev when the app is closed.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev never runs a mail proxy or holds your credentials. Connect your own HTTPS push relay or JMAP WebPush server to wake Brev when the app is closed."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev driver aldri en e-postproxy og lagrer aldri påloggingsinformasjonen din. Koble til ditt eget HTTPS-push-relé eller en JMAP WebPush-server for å vekke Brev når appen er lukket."
           }
         }
       }
@@ -3542,23 +3485,6 @@
         }
       }
     },
-    "Clear token": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear token"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fjern token"
-          }
-        }
-      }
-    },
     "Client format": {
       "localizations": {
         "nb": {
@@ -3576,40 +3502,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lukk Innstillinger"
-          }
-        }
-      }
-    },
-    "Closed-App Push (Self-Hosted)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Closed-App Push (Self-Hosted)"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Push når appen er lukket (egenhostet)"
-          }
-        }
-      }
-    },
-    "Closed-app push wakes are off.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Closed-app push wakes are off."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Push-vekking når appen er lukket er av."
           }
         }
       }
@@ -3874,23 +3766,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Koble til en CalDAV- eller CardDAV-kilde"
-          }
-        }
-      }
-    },
-    "Connect an account to choose which mailboxes can wake Brev.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect an account to choose which mailboxes can wake Brev."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Koble til en konto for å velge hvilke postkasser som kan vekke Brev."
           }
         }
       }
@@ -4223,23 +4098,6 @@
         }
       }
     },
-    "Couldn't access the push relay secret in Keychain.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't access the push relay secret in Keychain."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke få tilgang til hemmeligheten for push-reléet i Nøkkelring."
-          }
-        }
-      }
-    },
     "Couldn't delete rule: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -4251,23 +4109,6 @@
         }
       }
     },
-    "Couldn't determine a valid HTTPS relay origin for the saved bearer token.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't determine a valid HTTPS relay origin for the saved bearer token."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke finne en gyldig HTTPS-opprinnelse for det lagrede Bearer-tokenet."
-          }
-        }
-      }
-    },
     "Couldn't disable vacation responder: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -4275,23 +4116,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kunne ikke slå av fraværssvar: %@"
-          }
-        }
-      }
-    },
-    "Couldn't encode the push relay secret.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't encode the push relay secret."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunne ikke kode hemmeligheten for push-reléet."
           }
         }
       }
@@ -5715,23 +5539,6 @@
         }
       }
     },
-    "Enable self-hosted closed-app push": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enable self-hosted closed-app push"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aktiver egenhostet push når appen er lukket"
-          }
-        }
-      }
-    },
     "Enabled": {
       "extractionState": "manual",
       "localizations": {
@@ -5838,23 +5645,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Skriv inn en e-postadresse slik at Brev kan finne serveren."
-          }
-        }
-      }
-    },
-    "Enter the RFC 8620 §7.2.2 verification code delivered to your WebPush URL to activate this subscription.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enter the RFC 8620 §7.2.2 verification code delivered to your WebPush URL to activate this subscription."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skriv inn RFC 8620 §7.2.2-bekreftelseskoden som ble levert til WebPush-adressen din for å aktivere abonnementet."
           }
         }
       }
@@ -6690,23 +6480,6 @@
         }
       }
     },
-    "HTTPS endpoint owned by you (credentials in URLs and plain HTTP are rejected and never saved).": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "HTTPS endpoint owned by you (credentials in URLs and plain HTTP are rejected and never saved)."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "HTTPS-endepunkt du selv kontrollerer (påloggingsinformasjon i URL og ukryptert HTTP avvises og lagres aldri)."
-          }
-        }
-      }
-    },
     "HTTPS endpoint owned by you (credentials in URLs and plain HTTP are rejected).": {
       "extractionState": "manual",
       "localizations": {
@@ -7511,74 +7284,6 @@
         }
       }
     },
-    "JMAP API endpoint URL": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP API endpoint URL"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "URL for JMAP API-endepunkt"
-          }
-        }
-      }
-    },
-    "JMAP WebPush": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP WebPush"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP WebPush"
-          }
-        }
-      }
-    },
-    "JMAP WebPush (RFC 8620)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP WebPush (RFC 8620)"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP WebPush (RFC 8620)"
-          }
-        }
-      }
-    },
-    "JMAP verification code": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP verification code"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JMAP-bekreftelseskode"
-          }
-        }
-      }
-    },
     "Keep all synced messages available locally.": {
       "extractionState": "manual",
       "localizations": {
@@ -7813,6 +7518,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Siste versjon"
+          }
+        }
+      }
+    },
+    "Leave unchanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La stå uendret"
           }
         }
       }
@@ -8292,6 +8008,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lavere dekning viser mer av den uskarpe bakgrunnen. Tekst og ikoner forblir tydelige."
+          }
+        }
+      }
+    },
+    "Mark as read": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merk som lest"
           }
         }
       }
@@ -9579,23 +9306,6 @@
         }
       }
     },
-    "Not registered with a relay yet.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not registered with a relay yet."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ikke registrert hos et relé ennå."
-          }
-        }
-      }
-    },
     "Not requested": {
       "extractionState": "manual",
       "localizations": {
@@ -9702,40 +9412,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Av som standard og lagres bare på denne Mac-en. Synkroniseres aldri via iCloud og inkluderes ikke i sikkerhetskopier."
-          }
-        }
-      }
-    },
-    "Off by default and stored only on this device. Wakes carry only an opaque account hint, never mail bodies or passwords.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Off by default and stored only on this device. Wakes carry only an opaque account hint, never mail bodies or passwords."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Av som standard og lagres kun på denne enheten. Vekkesignaler inneholder bare en anonym kontoreferanse, aldri e-postinnhold eller passord."
-          }
-        }
-      }
-    },
-    "Off by default and stored only on this device. Wakes carry only an opaque account token, never email addresses, mail bodies, or passwords.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Off by default and stored only on this device. Wakes carry only an opaque account token, never email addresses, mail bodies, or passwords."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Av som standard og lagres kun på denne enheten. Vekkesignaler inneholder bare en anonym konto-token, aldri e-postadresser, meldingsinnhold eller passord."
           }
         }
       }
@@ -9919,23 +9595,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kun anonyme konto-ID-er for valgte kontoer registreres; deaktiverte kontoer ignorerer vekkesignaler."
-          }
-        }
-      }
-    },
-    "Only randomly generated opaque tokens for checked accounts are registered; disabled accounts ignore wakes.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Only randomly generated opaque tokens for checked accounts are registered; disabled accounts ignore wakes."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kun tilfeldig genererte anonyme tokens for valgte kontoer registreres; deaktiverte kontoer ignorerer vekkesignaler."
           }
         }
       }
@@ -10188,23 +9847,6 @@
         }
       }
     },
-    "Optional bearer token": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Optional bearer token"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Valgfritt Bearer-token"
-          }
-        }
-      }
-    },
     "Optional built-in plugins for local extension development.": {
       "extractionState": "manual",
       "localizations": {
@@ -10430,23 +10072,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Satt på pause. Fortsett for å gjenoppta bakgrunnsindeksering."
-          }
-        }
-      }
-    },
-    "Pending JMAP verification • %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pending JMAP verification • %@"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Venter på JMAP-bekreftelse • %@"
           }
         }
       }
@@ -10996,74 +10621,6 @@
         }
       }
     },
-    "Push relay URL": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Push relay URL"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "URL for push-relé"
-          }
-        }
-      }
-    },
-    "Gmail Pub/Sub topic (optional)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gmail Pub/Sub topic (optional)"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gmail Pub/Sub-emne (valgfritt)"
-          }
-        }
-      }
-    },
-    "Calls Gmail users.watch on opted-in Gmail accounts and renews automatically before the 7-day expiry so your wake relay receives instant Gmail history notices.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Calls Gmail users.watch on opted-in Gmail accounts and renews automatically before the 7-day expiry so your wake relay receives instant Gmail history notices."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kaller Gmail users.watch på valgte Gmail-kontoer og fornyer automatisk før 7-dagers utløp slik at vekkereléet mottar umiddelbare Gmail-varsler."
-          }
-        }
-      }
-    },
-    "Direct-download macOS builds do not embed Apple Push entitlements. Use JMAP WebPush or iOS for closed-app push wakes.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Direct-download macOS builds do not embed Apple Push entitlements. Use JMAP WebPush or iOS for closed-app push wakes."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Direkte nedlastede macOS-bygg inneholder ikke Apple Push-rettigheter. Bruk JMAP WebPush eller iOS for vekking når appen er lukket."
-          }
-        }
-      }
-    },
     "Sync paused": {
       "extractionState": "manual",
       "localizations": {
@@ -11110,91 +10667,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tidsformat"
-          }
-        }
-      }
-    },
-    "Waiting for Apple Push (APNs) to issue a device token for this iPhone or iPad. Physical devices receive one automatically once online.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting for Apple Push (APNs) to issue a device token for this iPhone or iPad. Physical devices receive one automatically once online."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Venter på at Apple Push (APNs) skal utstede en enhetskode for denne iPhonen eller iPaden. Fysiske enheter mottar en automatisk når de er tilkoblet."
-          }
-        }
-      }
-    },
-    "Waiting for an Apple Push (APNs) device token: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting for an Apple Push (APNs) device token: %@"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Venter på en Apple Push (APNs)-enhetskode: %@"
-          }
-        }
-      }
-    },
-    "Push transport": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Push transport"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Push-transport"
-          }
-        }
-      }
-    },
-    "Push wakes carry only an opaque account hint—never message bodies, subjects, or mail passwords. Relay secrets stay in this device's Keychain and never sync.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Push wakes carry only an opaque account hint—never message bodies, subjects, or mail passwords. Relay secrets stay in this device's Keychain and never sync."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Push-vekkesignaler inneholder bare en anonym kontoreferanse – aldri meldingsinnhold, emner eller e-postpassord. Reléhemmeligheter forblir i Nøkkelring på denne enheten og synkroniseres aldri."
-          }
-        }
-      }
-    },
-    "Push wakes carry only an opaque device-local account token—never email addresses, message bodies, or mail passwords. Relay secrets stay in this device's Keychain, scoped per relay origin, and never sync.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Push wakes carry only an opaque device-local account token—never email addresses, message bodies, or mail passwords. Relay secrets stay in this device's Keychain, scoped per relay origin, and never sync."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Push-vekkesignaler inneholder bare en anonym enhetslokal konto-token – aldri e-postadresser, meldingsinnhold eller passord. Reléhemmeligheter forblir i Nøkkelring på denne enheten, adskilt per opprinnelse, og synkroniseres aldri."
           }
         }
       }
@@ -11525,57 +10997,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Oppdaterer …"
-          }
-        }
-      }
-    },
-    "Register an RFC 8620 PushSubscription with RFC 8291 P-256 encryption keys on your JMAP server.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Register an RFC 8620 PushSubscription with RFC 8291 P-256 encryption keys on your JMAP server."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Registrer en RFC 8620 PushSubscription med RFC 8291 P-256-krypteringsnøkler på JMAP-serveren din."
-          }
-        }
-      }
-    },
-    "Register this device with your own HTTPS push relay to receive opaque wake signals.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Register this device with your own HTTPS push relay to receive opaque wake signals."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Registrer denne enheten hos ditt eget HTTPS-push-relé for å motta anonyme vekkesignaler."
-          }
-        }
-      }
-    },
-    "Registered with relay • %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Registered with relay • %@"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Registrert hos relé • %@"
           }
         }
       }
@@ -12882,23 +12303,6 @@
         }
       }
     },
-    "Saved in Keychain for this origin (enter new value to replace)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saved in Keychain for this origin (enter new value to replace)"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lagret i Nøkkelring for denne opprinnelsen (skriv inn ny verdi for å erstatte)"
-          }
-        }
-      }
-    },
     "Saved in Keychain.": {
       "extractionState": "manual",
       "localizations": {
@@ -13430,23 +12834,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sendt til: %@ (%@)"
-          }
-        }
-      }
-    },
-    "Separate HTTPS receiver URL where your JMAP server posts encrypted RFC 8291 pushes and verification challenges.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Separate HTTPS receiver URL where your JMAP server posts encrypted RFC 8291 pushes and verification challenges."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Separat HTTPS-mottakeradresse der JMAP-serveren sender krypterte RFC 8291-pushvarsler og bekreftelsesutfordringer."
           }
         }
       }
@@ -14657,23 +14044,6 @@
         }
       }
     },
-    "Stored in this device's Keychain scoped to the relay origin and never reused for another server.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stored in this device's Keychain scoped to the relay origin and never reused for another server."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lagres i Nøkkelring på denne enheten per reléopprinnelse og gjenbrukes aldri for en annen server."
-          }
-        }
-      }
-    },
     "Stored local key material in Keychain for %@.": {
       "extractionState": "manual",
       "localizations": {
@@ -14681,23 +14051,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lagret lokalt nøkkelmateriale i Nøkkelringen for %@."
-          }
-        }
-      }
-    },
-    "Stored only in this device's Keychain and sent as an Authorization header to your relay.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stored only in this device's Keychain and sent as an Authorization header to your relay."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lagres kun i Nøkkelring på denne enheten og sendes som Authorization-topptekst til reléet ditt."
           }
         }
       }
@@ -15127,23 +14480,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Maler lagres på denne enheten, og i iCloud hvis du synkroniserer innstillinger."
-          }
-        }
-      }
-    },
-    "Test & Register": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Test & Register"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Test og registrer"
           }
         }
       }
@@ -15720,23 +15056,6 @@
         }
       }
     },
-    "Unregister": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unregister"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Avregistrer"
-          }
-        }
-      }
-    },
     "Untrusted": {
       "extractionState": "manual",
       "localizations": {
@@ -16012,23 +15331,6 @@
         }
       }
     },
-    "User-hosted HTTPS relay": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "User-hosted HTTPS relay"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Egenhostet HTTPS-relé"
-          }
-        }
-      }
-    },
     "Username": {
       "extractionState": "manual",
       "localizations": {
@@ -16183,40 +15485,6 @@
         }
       }
     },
-    "Verification code": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Verification code"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bekreftelseskode"
-          }
-        }
-      }
-    },
-    "Verify Subscription": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Verify Subscription"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bekreft abonnement"
-          }
-        }
-      }
-    },
     "Verifying SHA-256…": {
       "extractionState": "manual",
       "localizations": {
@@ -16322,23 +15590,6 @@
         }
       }
     },
-    "WebPush delivery URL": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WebPush delivery URL"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Leverings-URL for WebPush"
-          }
-        }
-      }
-    },
     "Wed": {
       "extractionState": "manual",
       "localizations": {
@@ -16379,6 +15630,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vekter lastes bare ned når du trykker på Last ned, verifiseres med SHA-256, lagres lokalt utenfor sikkerhetskopier og kjører uten nett på denne enheten."
+          }
+        }
+      }
+    },
+    "What happens to the message after you copy the code or open the link. Dismissing the panel never changes it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hva som skjer med meldingen etter at du kopierer koden eller åpner lenken. Å lukke panelet endrer aldri meldingen."
           }
         }
       }
@@ -16496,23 +15758,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vindusgjennomsiktighet"
-          }
-        }
-      }
-    },
-    "Working…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Working…"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Arbeider…"
           }
         }
       }
@@ -16812,57 +16057,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "innvilget"
-          }
-        }
-      }
-    },
-    "https://jmap.example.com/jmap/api/": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "https://jmap.example.com/jmap/api/"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "https://jmap.example.com/jmap/api/"
-          }
-        }
-      }
-    },
-    "https://push.example.com/register": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "https://push.example.com/register"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "https://push.example.com/register"
-          }
-        }
-      }
-    },
-    "https://webpush.example.com/push/device": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "https://webpush.example.com/push/device"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "https://webpush.example.com/push/device"
           }
         }
       }

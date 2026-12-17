@@ -198,7 +198,18 @@ struct UnifiedInboxPresentationSnapshot {
     @MainActor
     func keyboardOrder(expandedThreadKeys: Set<String>) -> UnifiedInboxKeyboardOrder {
         if let order = keyboard.order, keyboard.keys == expandedThreadKeys { return order }
-        let order = UnifiedInboxKeyboardOrder(items: displayedRows(expandedThreadKeys: expandedThreadKeys))
+        let parents = dateSections.isEmpty ? visibleItems : dateSections.flatMap(\.visibleItems)
+        let model = MessageListThreadKeyboardModel<UnifiedInboxItem.ID>.flattened(
+            parents: parents,
+            expandedThreadKeys: expandedThreadKeys,
+            id: \.id,
+            threadKey: { item in
+                let key = UnifiedInboxThreadGrouping.key(for: item)
+                return (threadCounts[key] ?? 1) > 1 ? key : nil
+            },
+            members: { itemsByThreadKey[$0] ?? [] }
+        )
+        let order = UnifiedInboxKeyboardOrder(model: model, items: displayedRows(expandedThreadKeys: expandedThreadKeys))
         keyboard.keys = expandedThreadKeys
         keyboard.order = order
         return order
@@ -298,23 +309,21 @@ struct UnifiedInboxPresentationSnapshot {
 #if os(macOS)
 /// Row IDs include the account and mailbox, just like ScrollViewReader.
 final class UnifiedInboxKeyboardOrder {
-    private let items: [UnifiedInboxItem]
-    private let positions: [UnifiedInboxItem.ID: Int]
+    /// Stepping and ←/→ disclosure over the displayed rows.
+    let model: MessageListThreadKeyboardModel<UnifiedInboxItem.ID>
+    private let itemsByID: [UnifiedInboxItem.ID: UnifiedInboxItem]
 
-    init(items: [UnifiedInboxItem]) {
-        self.items = items
-        positions = Dictionary(items.enumerated().map { ($0.element.id, $0.offset) }) { first, _ in first }
+    init(model: MessageListThreadKeyboardModel<UnifiedInboxItem.ID>, items: [UnifiedInboxItem]) {
+        self.model = model
+        itemsByID = Dictionary(items.map { ($0.id, $0) }) { first, _ in first }
     }
 
     func item(for id: UnifiedInboxItem.ID?) -> UnifiedInboxItem? {
-        guard let id, let index = positions[id] else { return nil }
-        return items[index]
+        id.flatMap { itemsByID[$0] }
     }
 
     func adjacent(to id: UnifiedInboxItem.ID?, forward: Bool) -> UnifiedInboxItem? {
-        guard let id, let index = positions[id] else { return forward ? items.first : items.last }
-        let next = index + (forward ? 1 : -1)
-        return items.indices.contains(next) ? items[next] : nil
+        item(for: model.adjacent(to: id, forward: forward))
     }
 }
 #endif

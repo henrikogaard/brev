@@ -860,10 +860,15 @@ public struct SettingsView: View {
                     backendProvider(accountID)?.extendedCapabilities
                         .contains(.trustedSignInAssessment) ?? false
                 },
-                onSignInCodeConsentChanged: onSignInCodeConsentChanged,
-                pushWatchProvider: { accountID in
-                    backendProvider(accountID)?.extensionService(PushWatchManaging.self)
-                }
+                signInArchiveAvailable: { accountID in
+                    // Mirrors the Archive destination the notification executor uses.
+                    // nil while the account is not connected, so Settings shows the stored choice.
+                    guard let backend = backendProvider(accountID),
+                          let folders = try? await backend.folders()
+                    else { return nil }
+                    return folders.contains { $0.role == .archive || $0.role == .allMail }
+                },
+                onSignInCodeConsentChanged: onSignInCodeConsentChanged
             )
         case .updates:
             UpdatesSection(

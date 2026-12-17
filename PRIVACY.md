@@ -104,15 +104,15 @@ than assigning them to an arbitrary account. No message bodies are included.
 
 ### Local mail notifications
 
-By default, Brev does not register an APNS device token for mail delivery and does not
-share a push token with a provider or Brev-operated server. New-mail alerts are
+Brev does not register an APNS device token for mail delivery and does not
+share a push token with a provider, relay, or Brev-operated server. New-mail alerts are
 created on the device after IMAP IDLE, polling, Gmail history synchronization,
-or an operating-system-granted background refresh observes new mail.
+or an operating-system-granted background refresh observes new mail. Brev checks
+for new mail only by talking directly to your own mail server.
 
-When Brev is closed, delivery is best effort unless you opt into a self-hosted
-closed-app push relay on iOS (see below). The operating system may delay or
-skip background refresh, so Brev does not promise closed-app mail alerts without
-a relay. Notification badges, sounds, previews, account overrides, and quiet hours are
+When Brev is closed, delivery is best effort. The operating system may delay or
+skip background refresh, so Brev does not promise closed-app mail alerts.
+Notification badges, sounds, previews, account overrides, and quiet hours are
 local presentation settings.
 
 **How to disable:** Settings → Notifications → "Enable notifications".
@@ -138,54 +138,23 @@ This toggle is device-local and excluded from iCloud preference sync and
 **How to disable:** Settings → Accounts → **Instant Gmail push (IMAP IDLE)**.
 Defaults to off.
 
-### Closed-app push relay (self-hosted / JMAP WebPush)
+### Closed-app push relay (retired)
 
-Brev never operates a Brev-hosted mail proxy or push relay and never sends your
-mail passwords, OAuth tokens, or message bodies to a relay.
+Earlier builds offered an optional, self-hosted closed-app push relay (iOS APNs
+wakes, JMAP WebPush subscriptions, and Gmail `users.watch` with a Pub/Sub topic).
+It has been removed: Brev has no push relay code, settings, or APNs entitlement,
+and no information about arriving mail leaves your device except in direct
+connections to your own mail server.
 
-If you explicitly opt in under Settings → Notifications → **Closed-App Push (Self-Hosted)**,
-on iOS Brev calls Apple's `registerForRemoteNotifications()` only while the
-toggle is enabled in **User-hosted HTTPS relay** mode (keeping the APNs device
-token strictly in memory via `PushDeviceTokenStore`, never writing it to disk,
-and calling `unregisterForRemoteNotifications()` immediately when turned off).
-Direct-download macOS builds never embed APNs entitlements or call APNs.
+On first launch after updating, Brev deletes any relay settings and relay
+Keychain secrets an earlier build stored on this device. This cleanup is local
+and makes no network call. A Gmail watch registered by an earlier build is not
+renewed and expires on Google's side within seven days; Brev does not contact
+Google to stop it.
 
-Brev registers only an opaque per-device client identifier, a real platform-supplied
-device push token (for user-hosted relays) or a distinct HTTPS WebPush delivery
-receiver URL (for JMAP RFC 8620 §7.2), randomly generated device-local opaque
-account tokens (`acct-<uuid>`, never your email address or internal `imap-smtp:`
-account ID), and locally generated RFC 8291 P-256 public encryption keys (`p256dh`
-and `auth`) with the HTTPS endpoint you configure.
-
-- If you also enter a validated Google Cloud Pub/Sub topic (`projects/<id>/topics/<name>`)
-  for opted-in Gmail API accounts, Brev calls Gmail's `POST /users/me/watch`
-  (limited to `INBOX`) using your existing Google OAuth token, renews that watch
-  automatically before Gmail's 7-day expiry while closed-app push stays active,
-  and calls `POST /users/me/stop` when you unregister or disable closed-app push.
-- Plaintext `http://` URLs and URLs containing embedded credentials are
-  rejected and never written to preferences; HTTP redirects are blocked so
-  registration payloads and bearer tokens can never be forwarded to another origin.
-- Optional relay bearer tokens (scoped per normalized relay origin so switching
-  servers never reuses an earlier server's token) and RFC 8291 P-256 private keys
-  are stored exclusively in this device's Keychain (`ThisDeviceOnly`) and never
-  written to `UserDefaults`, logs, `.brevbackup` exports, or iCloud preference sync.
-- Relay configuration, opaque account token mappings, and per-account opt-ins
-  stay strictly device-local and are excluded from backups and iCloud preference sync.
-- JMAP WebPush subscriptions stay in `pendingVerification` until you complete
-  the RFC 8620 §7.2.2 verification step, which sends only the subscription ID
-  and the one-time `verificationCode` challenge (plus your optional origin-scoped
-  Bearer header) to your configured JMAP API endpoint in a `PushSubscription/set`
-  `update` request.
-- Incoming wakes are opaque triggers (device-local opaque account tokens and
-  optional state tokens, including RFC 8620 §7.1 `StateChange` maps forwarded by
-  your WebPush delivery bridge); Brev reverse-maps the token locally and verifies
-  that closed-app push and the targeted account are opted in on this device
-  before running its normal local sync and arrival-diffed notification pipeline
-  directly against your mail server.
-
-**How to disable:** Leave Settings → Notifications → **Closed-App Push (Self-Hosted)**
-turned off, or toggle it off / click **Unregister** to remove the subscription
-from your relay. Defaults to off.
+If you used JMAP push or your own push relay in an earlier build, delete that
+push subscription or registration on your JMAP server or relay. Brev no longer
+renews or uses it, but the server may keep sending notices to it until you do.
 
 ### Home Screen widgets
 
@@ -503,15 +472,17 @@ never OAuth access or refresh tokens.
 
 Brev also keeps a new-message recovery snapshot in local app preferences,
 scoped by account and mailbox source: draft identifiers, recipients, subject
-and editor text. A successful send completion or discard removes only a
-matching snapshot, not another draft's recovery. Failed or cancelled sends do
-not clear it. This uses the existing local store and adds no network request.
+and editor text. It exists for crashes and force quits only: a successful send,
+discard, Save or normal Close removes only the matching snapshot, not another
+draft's recovery. Failed or cancelled sends do not clear it. This uses the
+existing local store and adds no network request.
 
 Recovery treats that text-only snapshot as a hint: Brev requires a matching
 locally stored draft and its complete owned attachment bytes before editing.
 It does not fetch a provider message body to reconstruct missing recovery data.
-Unsafe or unproven content cannot be saved, autosaved or sent; closing a blocked
-recovery leaves both the original draft and the snapshot unchanged.
+Unsafe or unproven content cannot be saved, autosaved or sent. When recovery is
+refused, Brev opens a blank new message with a note and forgets the snapshot;
+the saved draft itself is never changed.
 
 Gmail compose drafts and staged attachment bytes are also stored locally in
 that database until send/discard cleanup or account removal. They are separate
@@ -543,9 +514,9 @@ fallback remains available as an explicit alternative.
 
 Brev's installed macOS/iOS Gmail implementation uses local foreground,
 background-refresh, and periodic Gmail history synchronization. It does not
-register a Gmail Pub/Sub watch or send Gmail notifications through a
-Brev-operated relay. A future hosted push path would require a separate privacy
-and architecture decision before it is enabled.
+register a Gmail Pub/Sub watch (`users.watch`) or send Gmail notifications
+through any relay. A push path through an intermediary would require a separate
+privacy and architecture decision before it is enabled.
 
 For a native Microsoft 365 (Graph) account, Brev contacts `graph.microsoft.com`
 over strict HTTPS using your Microsoft OAuth bearer token (stored exclusively in

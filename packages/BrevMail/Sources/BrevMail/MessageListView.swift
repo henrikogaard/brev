@@ -1024,7 +1024,7 @@ public struct MessageListView: View {
                 allSelected: !allVisible.isEmpty && allVisible.isSubset(of: navigation.bulkSelection),
                 canSelectAll: !allVisible.isEmpty,
                 isDisabled: isMutationActionBlocked,
-                showsArchive: archiveFolder != nil,
+                showsArchive: canBulkArchive,
                 isArchiveEnabled: true,
                 canMove: !MessageCommandPresentation.moveFolderCandidates(
                     from: allFolders,
@@ -1110,6 +1110,14 @@ public struct MessageListView: View {
     }
     #endif
 
+    /// Bulk Archive needs an archive folder and does nothing while that folder
+    /// is open: `bulkMove` drops headers that are already there. Without a
+    /// current folder, the rule is unchanged.
+    private var canBulkArchive: Bool {
+        guard let folder else { return archiveFolder != nil }
+        return MessageRowQuickActions.canArchive(folderID: folder.id, archiveFolderID: archiveFolder?.id)
+    }
+
     #if os(macOS)
     @ViewBuilder
     private func bulkActionBar(visibleHeaders: [MessageHeader]) -> some View {
@@ -1132,7 +1140,7 @@ public struct MessageListView: View {
     /// pane's "N messages selected" buttons.
     private func makeBulkSelectionActions() -> MailBulkSelectionActions {
         MailBulkSelectionActions(
-            canArchive: archiveFolder != nil,
+            canArchive: canBulkArchive,
             markRead: {
                 performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .toggleRead))
                 Task { await bulkSetRead(true) }
@@ -1390,13 +1398,14 @@ public struct MessageListView: View {
                     collapseBulkSelectionToCursor()
                     if !allowsInlineThreadDisclosure {
                         moveUpdatesKeyboardSelection(delta: delta)
-                    } else if delta < 0 {
-                        navigation.selectPreviousHeader()
                     } else {
-                        navigation.selectNextHeader()
+                        moveThreadKeyboardSelection(forward: delta > 0)
                     }
                 }
                 return .handled
+            }
+            .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+                handleThreadDisclosureKey(press)
             }
             .focusedValue(\.mailListSelectAll, MailListSelectAllAction { selectAllVisibleMessages() })
             .onChange(of: navigation.bulkSelection.isEmpty) { _, isEmpty in
@@ -1682,6 +1691,7 @@ public struct MessageListView: View {
         .withModifiedClick { modifier in
             handleModifiedClick(modifier, for: header)
         }
+        .withQuickActions(rowQuickActions(for: header))
         #endif
         .messageListRowContent(
             isArrival: MessageListRefreshArrivalPolicy.shouldAnimate(
@@ -1706,14 +1716,19 @@ public struct MessageListView: View {
             // disambiguate reliably on macOS List rows.
             .simultaneousGesture(
                 TapGesture(count: 2).onEnded {
-                    guard folder?.role != .drafts else { return }
+                    guard folder?.role != .drafts, Self.allowsRowDoubleClick else { return }
                     onOpenInNewWindow?(header)
                 }
             )
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 ForEach(
                     MessageCommandPresentation.trailingSwipeActions(
-                        hasArchive: archiveFolder != nil,
+                        // A row already in Archive gets no Archive action;
+                        // `archiveRow` would ignore it.
+                        hasArchive: MessageRowQuickActions.canArchive(
+                            folderID: header.folderID,
+                            archiveFolderID: archiveFolder?.id
+                        ),
                         isCompact: usesCompactMessageRows
                     ),
                     id: \.self
@@ -1774,7 +1789,7 @@ public struct MessageListView: View {
             isKeptOffline: isKeptOffline(header),
             hasNote: hasNote(header),
             canOpenInNewWindow: onOpenInNewWindow != nil,
-            canArchive: archiveFolder != nil,
+            canArchive: MessageRowQuickActions.canArchive(folderID: header.folderID, archiveFolderID: archiveFolder?.id),
             canMove: !MessageCommandPresentation.moveFolderCandidates(
                 from: allFolders,
                 currentFolderID: folder?.id
@@ -1898,8 +1913,10 @@ public struct MessageListView: View {
     private func swipeMoreActionButtons(for header: MessageHeader) -> some View {
         let menu = contextMenuPresentation(for: header)
         ForEach(
-            MessageCommandPresentation.swipeMoreActions(hasArchive: archiveFolder != nil)
-                .compactMap { menu.action($0) },
+            MessageCommandPresentation.swipeMoreActions(
+                hasArchive: MessageRowQuickActions.canArchive(folderID: header.folderID, archiveFolderID: archiveFolder?.id)
+            )
+            .compactMap { menu.action($0) },
             id: \.action
         ) { action in
             messageContextMenuButton(action, for: header)
@@ -1982,6 +1999,53 @@ public struct MessageListView: View {
             }
         } label: {
             Label(String(localized: "Category", bundle: .module), systemImage: "tray.2")
+        }
+    }
+
+    /// A double-click on a hover quick-action button must not also open the window.
+    private static var allowsRowDoubleClick: Bool {
+        #if os(macOS)
+        MessageRowQuickActionPointer.shared.allowsRowDoubleClick
+        #else
+        true
+        #endif
+    }
+
+    /// Hover quick-triage actions for a macOS row. iOS rows keep their swipe actions.
+    private func rowQuickActions(for header: MessageHeader) -> MessageRowQuickActions? {
+        #if os(macOS)
+        MessageRowQuickActions(
+            actions: MessageRowQuickActions.available(
+                canArchive: MessageRowQuickActions.canArchive(folderID: header.folderID, archiveFolderID: archiveFolder?.id)
+            ),
+            isEnabled: !isMutationActionBlocked
+        ) { action in
+            performRowQuickAction(action, for: header)
+        }
+        #else
+        nil
+        #endif
+    }
+
+    /// Runs a quick-triage action through the row's swipe and keyboard paths:
+    /// undo, rollback and the permanent-delete confirmation all apply.
+    private func performRowQuickAction(_ action: MessageRowQuickAction, for header: MessageHeader) {
+        guard !isMutationActionBlocked else { return }
+        switch action {
+        case .archive:
+            performRowMailAction(.archive, for: header)
+        case .delete:
+            performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
+            if isPermanentDelete(for: header) {
+                pendingDeleteHeaderID = header.id
+            } else {
+                Task { await deleteRow(header: header) }
+            }
+        case .toggleFlag:
+            performRowMailAction(.toggleFlag, for: header)
+        case .toggleRead:
+            performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .toggleRead))
+            Task { await toggleRead(for: header) }
         }
     }
 
@@ -2368,7 +2432,8 @@ public struct MessageListView: View {
                     },
                     fontFamily: mailboxFontFamily,
                     textSize: mailboxTextSize,
-                    density: mailboxListDensity
+                    density: mailboxListDensity,
+                    quickActions: rowQuickActions(for: child)
                 )
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
@@ -2378,7 +2443,8 @@ public struct MessageListView: View {
                         FolderMessageRowContextMenu(header: child, buildMenu: { messageContextMenu(for: $0) })
                     }
                     .simultaneousGesture(TapGesture(count: 2).onEnded {
-                        guard !navigation.isInSelectionMode, folder?.role != .drafts else { return }
+                        guard !navigation.isInSelectionMode, folder?.role != .drafts,
+                              MessageRowQuickActionPointer.shared.allowsRowDoubleClick else { return }
                         onOpenInNewWindow?(child)
                     })
                 #endif
@@ -2958,10 +3024,8 @@ public struct MessageListView: View {
             collapseBulkSelectionToCursor()
             if !allowsInlineThreadDisclosure {
                 moveUpdatesKeyboardSelection(delta: shortcut == .previous ? -1 : 1)
-            } else if shortcut == .previous {
-                navigation.selectPreviousHeader()
             } else {
-                navigation.selectNextHeader()
+                moveThreadKeyboardSelection(forward: shortcut == .next)
             }
             return true
         }
@@ -3017,11 +3081,68 @@ public struct MessageListView: View {
             listKeyboardFocus = true
             if !allowsInlineThreadDisclosure {
                 moveUpdatesKeyboardSelection(command: command)
-            } else {
-                navigation.moveSelection(command)
+            } else if let target = threadKeyboardModel().target(for: command, from: keyboardSelectedRowID) {
+                navigation.selectKeyboardRow(target)
             }
             return .handled
         }
+    }
+
+    /// The rows the arrow keys walk: visible parents in list order, with each
+    /// expanded thread's replies right after their parent, as rendered.
+    private func threadKeyboardModel() -> MessageListThreadKeyboardModel<MessageHeader.ID> {
+        let presentation = presentationSnapshot
+        let threaded = groupByThread && backend.groupsMessagesIntoThreads
+        return .flattened(
+            parents: renderedSelectableHeaders(in: presentation),
+            expandedThreadKeys: threaded ? expandedThreadIDs : [],
+            id: \.id,
+            threadKey: { threaded && threadCount(for: $0, in: presentation) > 1 ? $0.threadID : nil },
+            members: { presentation.headersByThreadID[$0] ?? [] }
+        )
+    }
+
+    /// The row that shows the selection: the message itself, or its parent
+    /// while its thread is collapsed.
+    private var keyboardSelectedRowID: MessageHeader.ID? {
+        presentationSnapshot.selectedRowID(
+            selectedMessageID: navigation.selectedMessageID,
+            selectedSourceID: navigation.selectedSourceID,
+            expandedThreadIDs: expandedThreadIDs
+        )
+    }
+
+    /// ↑ / ↓ and K / J: the previous or next displayed row, replies included.
+    private func moveThreadKeyboardSelection(forward: Bool) {
+        guard let target = threadKeyboardModel().adjacent(to: keyboardSelectedRowID, forward: forward) else { return }
+        navigation.selectKeyboardRow(target)
+    }
+
+    /// → expands the selected thread; ← collapses it, or moves from a reply
+    /// to its parent. A collapsed thread keeps an older selected reply
+    /// selected; its parent row shows it.
+    private func handleThreadDisclosureKey(_ press: KeyPress) -> KeyPress.Result {
+        guard allowsInlineThreadDisclosure,
+              let direction = MessageListKeyboardNavigation.threadDirection(for: press.key, modifiers: press.modifiers)
+        else { return .ignored }
+        let model = threadKeyboardModel()
+        let row = keyboardSelectedRowID
+        let action = direction == .expand ? model.rightArrowAction(from: row) : model.leftArrowAction(from: row)
+        guard let action else { return .ignored }
+        listKeyboardFocus = true
+        switch action {
+        case .select(let id):
+            navigation.selectKeyboardRow(id)
+        case .expand(let threadKey):
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                _ = expandedThreadIDs.insert(threadKey)
+            }
+        case .collapse(let threadKey):
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                _ = expandedThreadIDs.remove(threadKey)
+            }
+        }
+        return .handled
     }
 
     private func moveUpdatesKeyboardSelection(delta: Int) {
@@ -5322,7 +5443,7 @@ private extension View {
     ) -> some View {
         if isThread {
             accessibilityAction(
-                named: Text(isThreadExpanded ? "Collapse thread" : "Expand thread"),
+                named: Text(isThreadExpanded ? "Collapse Thread" : "Expand Thread", bundle: .module),
                 action
             )
         } else {
@@ -5449,6 +5570,17 @@ struct MessageListRow: View {
     func withModifiedClick(_ handler: @escaping (MessageListClickModifier) -> Void) -> MessageListRow {
         var row = self
         row.onModifiedClick = handler
+        return row
+    }
+
+    /// macOS hover quick-triage actions; nil (the default) shows none.
+    private(set) var quickActions: MessageRowQuickActions?
+
+    /// Returns the row with hover quick-triage actions and matching
+    /// accessibility actions.
+    func withQuickActions(_ quickActions: MessageRowQuickActions?) -> MessageListRow {
+        var row = self
+        row.quickActions = quickActions
         return row
     }
 
@@ -5792,6 +5924,11 @@ struct MessageListRow: View {
                     }
                 }
         )
+        #if os(macOS)
+        // After the row's tap gesture, so the buttons receive their own clicks;
+        // before `onHover`, so the pointer on the bar keeps the row hovered.
+        .overlay(alignment: .topTrailing) { quickActionsBar }
+        #endif
         .onHover { hovering in
             #if os(macOS)
             if hovering, MailLiveScrollMonitor.shared.isLiveScrolling {
@@ -5819,7 +5956,35 @@ struct MessageListRow: View {
             isThread: showsThreadDisclosure,
             action: onToggleThread
         )
+        .messageRowQuickActionAccessibility(quickActions, header: header)
     }
+
+    #if os(macOS)
+    /// Hover quick-triage bar over the sender line's trailing date. It stops
+    /// short of the thread chevron so the disclosure stays clickable.
+    @ViewBuilder
+    private var quickActionsBar: some View {
+        if let quickActions {
+            let barHeight = Self.quickActionControlSide + 2 * BrevSpacing.xxs
+            let senderLineHeight = min(senderPointSize, textSize.listTitlePointSize) * 1.2
+            MessageRowQuickActionsBar(
+                hoverState: hoverState,
+                quickActions: quickActions,
+                header: header,
+                isInSelectionMode: isInSelectionMode,
+                backing: isSelected ? rowSelectionFill : theme.bgSecondary.color,
+                foreground: isSelected ? selectionPalette.text.color : theme.textSecondary.color,
+                controlSide: Self.quickActionControlSide
+            )
+            .padding(.top, max(0, rowVerticalPadding + (senderLineHeight - barHeight) / 2))
+            .padding(.trailing, BrevSpacing.md + (threadCount > 1 ? Self.threadControlSide + BrevSpacing.xs : 0))
+        }
+    }
+
+    private static let quickActionControlSide: CGFloat = 20
+    /// Width of `MessageListRowThreadControlView` outside accessibility layouts.
+    private static let threadControlSide: CGFloat = 18
+    #endif
 
     private var compactAccessibilityStatusValue: String {
         var values: [String] = []

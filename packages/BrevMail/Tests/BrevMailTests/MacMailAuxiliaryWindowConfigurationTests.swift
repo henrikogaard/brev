@@ -148,9 +148,11 @@ struct MacMailAuxiliaryWindowConfigurationTests {
         if pendingUndoSendTask != nil {
                     cancelUndoSend()
                 } else {
-                    beginUndoSend {
-                        await send()
+                    startSend(bypassingSendGuard: false)
         """))
+        // Send warnings run before the countdown; the countdown still owns the send.
+        #expect(compose.contains("beginCountdown: { beginUndoSend(action: $0) }"))
+        #expect(compose.contains("send: { await send(bypassingSendGuard: $0) }"))
     }
 
     @Test(

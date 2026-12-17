@@ -40,7 +40,6 @@ public enum GmailAccountIdentity {
 /// drafts, MIME send, aliases, and signatures.
 public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, MessageLabelManaging, ProviderLabelCatalogManaging,
     ServerSearchSyntaxProviding, MailboxBackgroundRefreshing, MailboxAvailabilityProviding, SyncHealthReporting,
-    PushWatchManaging,
     MutationApplying, OutboxManaging, SyncConflictManaging, ScheduledSendEditing, ProgressiveMailSearching,
     CachedMessageHeaderProviding, BoundedCachedHeaderProviding, CachedConversationProviding, RelatedConversationLoading,
     @unchecked Sendable {
@@ -3537,8 +3536,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         case ObjectIdentifier(ScheduledSendManaging.self), ObjectIdentifier(ScheduledSendEditing.self):
             guard scheduledStore != nil else { return nil }
             return self as? Service
-        case ObjectIdentifier(MessageLabelManaging.self),
-             ObjectIdentifier(PushWatchManaging.self):
+        case ObjectIdentifier(MessageLabelManaging.self):
             guard client != nil else { return nil }
             return self as? Service
         case ObjectIdentifier(AutoReplyManaging.self), ObjectIdentifier(ServerRuleManaging.self):
@@ -3606,25 +3604,6 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         try validateSource(sourceID)
         guard let syncReconciler else { throw unsupported() }
         try await reconcileExclusive(syncReconciler)
-    }
-
-    /// Registers or renews Gmail's server-side Pub/Sub push watch (`POST /users/me/watch`).
-    public func watchMailbox(topicName: String, labelIDs: [String] = ["INBOX"]) async throws -> PushWatchRegistration {
-        let validatedTopic = try GmailPubSubTopicValidator.validate(topicName)
-        guard let client else { throw unsupported() }
-        let response = try await client.watchMailbox(topicName: validatedTopic, labelIDs: labelIDs)
-        guard let expiresAt = response.expirationDate else {
-            throw MailBackendError.backendSpecific(
-                message: String(localized: "Gmail returned an invalid push watch expiration.", bundle: .module)
-            )
-        }
-        return PushWatchRegistration(historyID: response.historyID, expiresAt: expiresAt)
-    }
-
-    /// Cancels any active Gmail Pub/Sub push watch (`POST /users/me/stop`).
-    public func stopWatch() async throws {
-        guard let client else { throw unsupported() }
-        try await client.stopWatch()
     }
 
     public func syncHealth(for sourceID: MailSourceID) async -> AccountSyncHealth {

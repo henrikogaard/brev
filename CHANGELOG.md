@@ -9,7 +9,18 @@ All notable changes to Brev are documented here.
 - New Calendar, Contacts and Tasks connections offer editing by default. You can opt for read-only access or enable editing later from an item’s Edit button. Existing choices and server restrictions are preserved.
 - Google contact filters now distinguish groups across accounts. Disconnecting a service also disables edits to its cached items.
 - On an unfolded iPhone Duo, portrait mode opens lists over a full-height reader. Landscape gives the mode switcher more space below message actions.
+- Sign-in codes and links: Settings → Notifications has a new per-account choice for what happens to the email after you copy the code or open the link. Leave unchanged (the default), Mark as read, or Archive (only for accounts that have an Archive folder). Dismissing the panel or letting it time out never changes the message.
+- On Mac, pointing at a message in the list shows Archive, Delete, Flag and Mark as Read or Unread buttons over its date. They stay hidden while you scroll, Archive only appears when the account has an archive folder, and VoiceOver offers the same actions on every row.
+- On Mac, → expands a conversation in the message list and ← collapses it, or moves from a reply back to its conversation. ↑ and ↓ now step through expanded replies in folders and All Inboxes, and Home, End, Page Up and Page Down follow the rows as shown.
 
+- Removed the optional closed-app push relay (self-hosted APNs wakes, JMAP WebPush and Gmail push watches), along with its settings and the iOS push entitlement. Brev now talks only to your own mail server to check for new mail. On first launch Brev deletes any relay settings and keys an earlier version saved on the device; a Gmail push watch set up earlier expires on its own within a week. If you used JMAP push or your own relay, delete that push subscription or registration on your server; Brev no longer renews or uses it.
+
+- Fixed: a formatted draft could reopen with its text changed or not reopen at all. This happened when a line started with `>` and had bold, italic or a link in it, when a blank line followed a list, or when the message ended in blank lines. Such drafts now reopen with the same text and formatting; blank lines and spaces at the very end are removed when the draft is saved. A rich reply saved before you type anything also keeps the sender address in its "wrote:" line instead of dropping it.
+
+- Changed: on a new install, Undo Send now waits 5 seconds, so you can take back a message right after sending it. If you already use Brev, your setting stays as it was, including Off. New-mail notifications now always offer Reply; a reply sent from a notification goes out at once, because a notification can't show an Undo button.
+- Fixed: the attachment reminder, the external-recipient warning and S/MIME errors now appear as soon as you press Send, before the Undo Send countdown. Before, they appeared after the countdown, and Send Anyway then sent at once with no chance to undo.
+
+- Fixed: on Mac, Bulleted List and Numbered List in a rich message indented the line but showed no bullet or number, also in reopened drafts. Choosing either list on an empty line, on Mac or iPhone, did nothing; the next text you type now starts the list. Clear Formatting, or deleting a whole list, no longer leaves the next lines indented or brings the list back after Return.
 - Fixed: on Mac, with the reading pane at the bottom and the AI Sidebar on, Brev could crash when you chose another folder while a message was selected. The AI Sidebar now opens and closes without sliding.
 
 - The security documentation now says plainly that Brev detects incoming S/MIME encrypted and signed mail but does not yet decrypt it or verify signatures.

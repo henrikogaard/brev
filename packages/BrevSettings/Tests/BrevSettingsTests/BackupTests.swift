@@ -500,8 +500,7 @@ struct BackupTests {
             "aiWriterSettings": "may reference AI provider API keys",
             "aiProviderConfigurations": "contains provider API keys",
             "aiProviderAssignments": "references provider API keys",
-            "securityKeyMaterialSettings": "key material never leaves the device",
-            "pushRelaySettings": "device-local push relay config and device client ID never leave the device"
+            "securityKeyMaterialSettings": "key material never leaves the device"
         ]
         // The static accessor inventory of SettingsPersistenceStore.
         let allAccessors: Set<String> = included.union(excluded.keys)
@@ -512,8 +511,8 @@ struct BackupTests {
             .subtracting(["relatedMailAutoLoadAccountIDs"])
         #expect(payloadFields.count == 25)
         #expect(included.count == 25)
-        #expect(allAccessors.count == 31)
-        #expect(excluded.count == 6)
+        #expect(allAccessors.count == 30)
+        #expect(excluded.count == 5)
     }
 
     @Test("Related-mail consent exports only enabled accounts")
