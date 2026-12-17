@@ -44,9 +44,9 @@ release, a public TestFlight invitation or a stable download.
 | Device | View | Size (px) | Light | Dark |
 | --- | --- | --- | --- | --- |
 | Mac | Mail | 1460 × 826 | [Paper](macos-mail-light.png) | [Graphite](macos-mail-dark.png) |
-| Mac | Calendar | 1390 × 766 | [Paper](macos-calendar-light.png) | [Graphite](macos-calendar-dark.png) |
-| Mac | Contacts | 1090 × 710 | [Paper](macos-contacts-light.png) | [Graphite](macos-contacts-dark.png) |
-| Mac | Tasks | 1090 × 710 | [Paper](macos-tasks-light.png) | [Graphite](macos-tasks-dark.png) |
+| Mac | Calendar | 1460 × 826 | [Paper](macos-calendar-light.png) | [Graphite](macos-calendar-dark.png) |
+| Mac | Contacts | 1460 × 826 | [Paper](macos-contacts-light.png) | [Graphite](macos-contacts-dark.png) |
+| Mac | Tasks | 1460 × 826 | [Paper](macos-tasks-light.png) | [Graphite](macos-tasks-dark.png) |
 | iPhone | Inbox | 1206 × 2622 | [Paper](ios-inbox-light.png) | [Graphite](ios-inbox-dark.png) |
 | iPhone | Conversation | 1206 × 2622 | [Paper](ios-reader-light.png) | [Graphite](ios-reader-dark.png) |
 | iPhone | Calendar | 1206 × 2622 | [Paper](ios-calendar-light.png) | [Graphite](ios-calendar-dark.png) |
@@ -130,11 +130,13 @@ with 11 light and 34 dark choices. Accent colors can be set independently.
 
 ## Scope and provenance
 
-Captured on 16 and 17 December 2026 in English from [6746ec14](https://github.com/henrikogaard/brev/commit/6746ec14072dffee83c3bcec2852ef480a4c66eb).
+All four Mac views use the same 1460 × 826 window. The mode switcher stays
+in the same place when the gallery changes views. The Mac images were
+captured on 17 December 2026 from [90ad63ad](https://github.com/henrikogaard/brev/commit/90ad63adfed81a657fcb903c7f26e9b66fe0dec8).
+The mobile images were captured on 16 and 17 December from [6746ec14](https://github.com/henrikogaard/brev/commit/6746ec14072dffee83c3bcec2852ef480a4c66eb).
 The Mac app captured its own test window on macOS 27 at 1×. The iPhone 17 Pro,
 iPhone Duo and iPad Pro 11-inch (M5) ran in Simulator on 27.2. The iPad status
-bar uses the simulator’s Norwegian date format. These screens show the source
-revision above. Individual downloads may be newer or older.
+bar uses the simulator’s Norwegian date format. The available builds may differ from these English previews.
 Temporary fixtures supplied fictional messages, people, events and tasks and
 opened the relevant screens in the test builds. The organizer lists show
 read-only data. No real mailbox or service account was connected.
@@ -142,7 +144,8 @@ read-only data. No real mailbox or service account was connected.
 The 14 Mail images dated 17 December in the manifest use local illustrations
 to show how Gravatar portraits and BIMI logos look alongside initials. The
 sender marks are fictional. The test builds made no live avatar lookups.
-The other images use the capture date at the top of the manifest.
+Each image uses the capture date and source commit at the top of the
+manifest unless its entry specifies otherwise.
 
 Brev is open source under the [MIT license](../../LICENSE). See the
 [README](../../README.md) for platform and provider support and the
