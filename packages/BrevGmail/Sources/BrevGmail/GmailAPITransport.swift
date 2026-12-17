@@ -743,17 +743,7 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
     }
 
     public func getAttachment(messageID: String, attachmentID: String) async throws -> GmailAttachment {
-        guard !messageID.isEmpty, !attachmentID.isEmpty,
-              messageID != ".", messageID != "..",
-              attachmentID != ".", attachmentID != ".."
-        else { throw GmailAPIError.invalidRequest }
-        return try await send(
-            GmailAPIRequest(
-                method: .get,
-                path: "/users/me/messages/\(Self.pathComponent(messageID))/attachments/\(Self.pathComponent(attachmentID))"
-            ),
-            decoding: GmailAttachment.self
-        )
+        try await GmailAPIClient(transport: self).getAttachment(messageID: messageID, attachmentID: attachmentID)
     }
 
     /// Builds an authenticated request. The access token is intentionally kept

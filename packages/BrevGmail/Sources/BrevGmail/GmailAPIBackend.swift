@@ -1205,8 +1205,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                        let separator = resource.firstIndex(of: "|") {
                         let partKey = String(resource[resource.index(after: separator)...])
                         if let part = Self.part(in: payload, id: partKey),
-                           let encoded = part.body?.data,
-                           let data = Self.decodeBase64URL(encoded) {
+                           let data = Self.inlineAttachmentData(part) {
                             try await readCache.storeAttachment(data, accountID: account.id, attachmentID: attachment.id)
                         }
                     }
@@ -1275,7 +1274,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         return try await downloadAttachment(
             messageID: String(resource[..<separator]),
             attachmentID: String(resource[resource.index(after: separator)...]),
-            cacheID: attachment.id
+            attachment: attachment
         )
     }
 
@@ -4256,22 +4255,35 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         }
     }
 
-    private func downloadAttachment(messageID: String, attachmentID: String, cacheID: String) async throws -> Data {
-        if let cached = try await readCache?.cachedAttachment(accountID: account.id, attachmentID: cacheID) {
-            return cached
-        }
+    private func cachedAttachmentBytes(_ attachment: Attachment) async throws -> Data? {
+        // Older builds could cache an empty placeholder for a nonempty remote file.
+        guard let cached = try await readCache?.cachedAttachment(accountID: account.id, attachmentID: attachment.id),
+              !cached.isEmpty || attachment.sizeBytes == 0 else { return nil }
+        return cached
+    }
+
+    private static func inlineAttachmentData(_ part: GmailMessagePart) -> Data? {
+        guard let body = part.body, let encoded = body.data else { return nil }
+        // Gmail can send an empty data field alongside an external attachmentId.
+        if encoded.isEmpty, body.attachmentID?.isEmpty == false { return nil }
+        return decodeBase64URL(encoded)
+    }
+
+    private func downloadAttachment(messageID: String, attachmentID: String, attachment: Attachment) async throws -> Data {
+        if let cached = try await cachedAttachmentBytes(attachment) { return cached }
         if let message = try await store.message(accountID: account.id, messageID: messageID),
            let part = Self.part(in: message.payload, id: attachmentID),
-           let encoded = part.body?.data,
-           let data = Self.decodeBase64URL(encoded) {
-            try await readCache?.storeAttachment(data, accountID: account.id, attachmentID: cacheID)
+           let data = Self.inlineAttachmentData(part) {
+            try await readCache?.storeAttachment(data, accountID: account.id, attachmentID: attachment.id)
             return data
         }
-        let attachment = try await transport.getAttachment(messageID: messageID, attachmentID: attachmentID)
-        guard let encoded = attachment.data, let data = Self.decodeBase64URL(encoded) else {
+        let response = try await transport.getAttachment(messageID: messageID, attachmentID: attachmentID)
+        guard let encoded = response.data, let data = Self.decodeBase64URL(encoded),
+              response.size == nil || response.size == data.count,
+              !data.isEmpty || attachment.sizeBytes == 0 else {
             throw GmailAPIError.malformedResponse
         }
-        try await readCache?.storeAttachment(data, accountID: account.id, attachmentID: cacheID)
+        try await readCache?.storeAttachment(data, accountID: account.id, attachmentID: attachment.id)
         return data
     }
 
@@ -5047,9 +5059,7 @@ extension GmailAPIBackend: CachedMessageBodyProviding {
 
     /// Returns locally cached Gmail attachment bytes or inline cached payload bytes without network fetches.
     public func cachedAttachmentData(_ attachment: Attachment, sourceID _: MailSourceID?) async -> Data? {
-        if let cached = try? await readCache?.cachedAttachment(accountID: account.id, attachmentID: attachment.id) {
-            return cached
-        }
+        if let cached = try? await cachedAttachmentBytes(attachment) { return cached }
         guard let resource = attachment.resource,
               let separator = resource.firstIndex(of: "|")
         else {
@@ -5058,12 +5068,11 @@ extension GmailAPIBackend: CachedMessageBodyProviding {
         let messageID = String(resource[..<separator])
         let attachmentID = String(resource[resource.index(after: separator)...])
         guard let message = try? await store.message(accountID: account.id, messageID: messageID),
-              let part = Self.part(in: message.payload, id: attachmentID),
-              let encoded = part.body?.data
+              let part = Self.part(in: message.payload, id: attachmentID)
         else {
             return nil
         }
-        return Self.decodeBase64URL(encoded)
+        return Self.inlineAttachmentData(part)
     }
 }
 

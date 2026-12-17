@@ -269,13 +269,16 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
     public func getAttachment(messageID: String, attachmentID: String) async throws -> GmailAttachment {
         try validateID(messageID)
         try validateID(attachmentID)
-        return try await transport.send(
+        // messages.attachments.get returns a MessagePartBody. Both IDs belong to the request path.
+        let body = try await transport.send(
             GmailAPIRequest(
                 method: .get,
                 path: "/users/\(Self.pathComponent(userID))/messages/\(Self.pathComponent(messageID))/attachments/\(Self.pathComponent(attachmentID))"
             ),
-            decoding: GmailAttachment.self
+            decoding: GmailMessageBody.self
         )
+        guard let data = body.data, !data.isEmpty || body.size == 0 else { throw GmailAPIError.malformedResponse }
+        return GmailAttachment(id: attachmentID, messageID: messageID, size: body.size, data: data)
     }
 
     /// Lists chronological mailbox history after a cursor.
