@@ -7,6 +7,7 @@ All notable changes to Brev are documented here.
 - On iPhone, tap the date to change Calendar views. Swipe through Week or tap the calendar icon to see all seven days. Collapse Month to give the day’s schedule more room. On iPad, Calendar, Contacts and Tasks wait until you select an item to open the detail pane.
 - All-day events now stay on the same dates across time zones, from Agenda through editing. Changing dates clears unrelated event actions. Switching All Day on and back off keeps the original times.
 - Narrow Mail toolbars give the mailbox name and unread count more room. On folded iPhone Duo, Search and New stay in place across modes. Contacts puts Copy beside each value. Tasks shows today’s deadlines in your chosen time format and offers one Complete or Reopen action.
+- Fixed: on Mac, a reopened draft showed an empty body until you moved the pointer over it; it now shows its text, and its list bullets and numbers, right away. Pressing Return on an empty item in a bulleted or numbered list now ends the list, as in Mail, instead of adding another empty item that was saved with the draft.
 
 - The Mac mode switcher now fits the mailbox sidebar, with larger icons, equal spacing and a clearer selection. Switching between Mail, Calendar, Contacts and Tasks keeps the controls in place.
 - New Calendar, Contacts and Tasks connections offer editing by default. You can opt for read-only access or enable editing later from an item’s Edit button. Existing choices and server restrictions are preserved.

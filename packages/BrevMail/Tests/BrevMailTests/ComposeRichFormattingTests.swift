@@ -360,6 +360,68 @@ struct ComposeRichFormattingTests {
         #expect(editor.listMarkerPlacements(in: editor.bounds).isEmpty)
     }
 
+    /// 2026-12-17 live QA (#284): a second Return on the empty item after a
+    /// list saved an empty `<li>` and kept the list going.
+    @Test(
+        "Return on an empty list item ends the list instead of saving an empty item",
+        arguments: [ComposeRichTextCommand.bulletedList, .numberedList]
+    )
+    func returnOnEmptyItemEndsList(command: ComposeRichTextCommand) throws {
+        let tag = command == .bulletedList ? "ul" : "ol"
+        let harness = Harness(text: "")
+        let editor = try harness.mount(inWindow: true)
+        try harness.perform(command, in: editor)
+        for (index, word) in ["One", "Two"].enumerated() {
+            if index > 0 { editor.insertNewline(nil) }
+            for character in word {
+                editor.insertText(String(character), replacementRange: editor.selectedRange())
+            }
+        }
+        editor.insertNewline(nil)
+        // Return again on the empty item, as in Mail and TextEdit.
+        editor.insertNewline(nil)
+        for character in "After" {
+            editor.insertText(String(character), replacementRange: editor.selectedRange())
+        }
+        harness.flush.performFlush()
+        #expect(harness.text == "One\nTwo\nAfter")
+        let html = try #require(harness.html)
+        #expect(html.hasPrefix("<\(tag)><li>One</li><li>Two</li></\(tag)>"), "\(html)")
+        #expect(!html.contains("<li></li>") && !html.contains("<li>After</li>"), "\(html)")
+        #expect(Self.listFormat(in: editor, at: (editor.string as NSString).range(of: "After").location) == nil)
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        #expect(editor.listMarkerPlacements(in: editor.bounds).count == 2)
+    }
+
+    @Test(
+        "Return on an empty item inside a list splits the list there, and Undo puts the item back",
+        arguments: [ComposeRichTextCommand.bulletedList, .numberedList]
+    )
+    func returnOnEmptyMiddleItemSplitsList(command: ComposeRichTextCommand) throws {
+        let harness = Harness(text: "One\n\nTwo")
+        let editor = try harness.mount(inWindow: true)
+        let undoManager = try #require(editor.undoManager)
+        editor.setSelectedRange(NSRange(location: 0, length: editor.string.utf16.count))
+        try harness.perform(command, in: editor)
+        try #require(Self.listFormat(in: editor, at: 4) != nil)
+        undoManager.groupsByEvent = false
+        undoManager.beginUndoGrouping()
+        editor.setSelectedRange(NSRange(location: 4, length: 0))
+        editor.insertNewline(nil)
+        undoManager.endUndoGrouping()
+        harness.flush.performFlush()
+        #expect(harness.text == "One\n\nTwo")
+        #expect(Self.listFormat(in: editor, at: 4) == nil)
+        let style = editor.textStorage?.attribute(.paragraphStyle, at: 4, effectiveRange: nil) as? NSParagraphStyle
+        #expect(style?.headIndent ?? 0 == 0)
+        #expect(Self.listFormat(in: editor, at: 0) != nil)
+        #expect(Self.listFormat(in: editor, at: 5) != nil)
+        let html = try #require(harness.html)
+        #expect(!html.contains("<li></li>"), "\(html)")
+        undoManager.undo()
+        #expect(Self.listFormat(in: editor, at: 4) != nil)
+    }
+
     @Test(
         "deleting a whole list leaves no list indent on the text typed or pasted next",
         arguments: [ComposeRichTextCommand.bulletedList, .numberedList], [false, true]
@@ -540,6 +602,46 @@ struct ComposeRichFormattingTests {
         #expect(!editor.string.contains("•"))
     }
 
+    /// 2026-12-17 live QA (#284): a reopened Draft's body stayed blank until the
+    /// pointer moved over it. `NSTextView` starts on TextKit 2 and switches to
+    /// TextKit 1 when `layoutManager` is first read, which `drawBackground` did
+    /// inside the first draw.
+    @Test("a reopened Draft is on TextKit 1 once it is in a window, before its first draw")
+    func reopenedDraftSwitchesTextKitBeforeDrawing() async throws {
+        let html = "Line one<br><strong>Bold</strong> word<ul><li>One</li><li>Two</li></ul>"
+        let draft = Draft(id: UUID().uuidString, subject: "Restored", htmlBody: html)
+        let restored = try await ComposeDraftBodyRestoration.prepare(draft: draft, format: .richTextHTML)
+        let harness = Harness(text: restored.attributedText.string)
+        harness.restored = restored.attributedText
+        let editor = try harness.mount(inWindow: true)
+        #expect(editor.textLayoutManager == nil, "the first draw would still switch layout systems")
+        #expect(harness.html == restored.initialEditorHTML)
+        #expect(editor.string == restored.attributedText.string)
+    }
+
+    /// 2026-12-17 native check: once a reopened Draft painted on its first draw,
+    /// its list had no markers until something redrew it. `NSTextView` draws its
+    /// background before it lays out the text it is about to draw.
+    @Test("list markers appear in the same draw that first lays out their text", arguments: ["ul", "ol"])
+    func listMarkersOnFirstDraw(tag: String) async throws {
+        let html = "Intro<\(tag)><li>One</li><li>Two</li></\(tag)>"
+        let draft = Draft(id: UUID().uuidString, subject: "Restored", htmlBody: html)
+        let restored = try await ComposeDraftBodyRestoration.prepare(draft: draft, format: .richTextHTML)
+        let harness = Harness(text: restored.attributedText.string)
+        harness.restored = restored.attributedText
+        let editor = try harness.mount(inWindow: true)
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        let layoutManager = try #require(editor.layoutManager)
+        let length = editor.string.utf16.count
+        layoutManager.invalidateLayout(forCharacterRange: NSRange(location: 0, length: length), actualCharacterRange: nil)
+        try #require(layoutManager.firstUnlaidCharacterIndex() == 0)
+        let firstDraw = try Self.render(editor)
+        let text = editor.string as NSString
+        #expect(try Self.hasMarkerInk(in: editor, paragraphAt: text.range(of: "One").location, rendered: firstDraw))
+        #expect(try Self.hasMarkerInk(in: editor, paragraphAt: text.range(of: "Two").location, rendered: firstDraw))
+        #expect(try !Self.hasMarkerInk(in: editor, paragraphAt: 0, rendered: firstDraw))
+    }
+
     // MARK: - Helpers
 
     /// Records the rects a `ComposeRichTextView` marks for redraw, by adding a
@@ -599,10 +701,12 @@ struct ComposeRichFormattingTests {
     /// when `index` is the text length), left of its first glyph,
     /// where a list marker belongs.
     /// With `rightToLeft`, looks in the right-hand indent instead.
+    /// With `rendered`, inspects that earlier rendering instead of drawing now.
     private static func hasMarkerInk(
         in editor: NSTextView,
         paragraphAt index: Int,
-        rightToLeft: Bool = false
+        rightToLeft: Bool = false,
+        rendered: NSBitmapImageRep? = nil
     ) throws -> Bool {
         let layoutManager = try #require(editor.layoutManager)
         let container = try #require(editor.textContainer)
@@ -634,8 +738,7 @@ struct ComposeRichFormattingTests {
             gutter.size.width = editor.textContainerOrigin.x + fragment.maxX - gutter.minX
         }
         guard gutter.width > 0 else { return false }
-        let rep = try #require(editor.bitmapImageRepForCachingDisplay(in: editor.bounds))
-        editor.cacheDisplay(in: editor.bounds, to: rep)
+        let rep = try rendered ?? render(editor)
         let scale = CGFloat(rep.pixelsWide) / editor.bounds.width
         let rows = Int(gutter.minY * scale) ..< Int(gutter.maxY * scale)
         let columns = Int(gutter.minX * scale) ..< Int(gutter.maxX * scale)
@@ -652,6 +755,18 @@ struct ComposeRichFormattingTests {
             }
         }
         return false
+    }
+
+    /// Draws the editor once, the way a window draws it.
+    private static func render(_ editor: NSTextView) throws -> NSBitmapImageRep {
+        let rep = try #require(editor.bitmapImageRepForCachingDisplay(in: editor.bounds))
+        editor.cacheDisplay(in: editor.bounds, to: rep)
+        return rep
+    }
+
+    private static func listFormat(in editor: NSTextView, at location: Int) -> NSTextList.MarkerFormat? {
+        let style = editor.textStorage?.attribute(.paragraphStyle, at: location, effectiveRange: nil) as? NSParagraphStyle
+        return style?.textLists.first?.markerFormat
     }
 
     private static func traits(in editor: NSTextView, at location: Int) -> NSFontDescriptor.SymbolicTraits {

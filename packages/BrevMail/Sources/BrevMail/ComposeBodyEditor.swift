@@ -257,6 +257,21 @@ final class ComposeRichTextView: NSTextView, ComposeBodyEditorRichActions {
         }
     }
 
+    override func viewWillDraw() {
+        // `NSTextView` draws its background, and the list markers with it,
+        // before it lays out the text it draws, so text drawn for the first
+        // time (a reopened Draft) got no markers until a redraw. Not done by
+        // overriding `draw(_:)`: that starts `NSTextView` on TextKit 1 even
+        // outside a window, where TextKit 1 font fixing drops bold on emoji.
+        if textLayoutManager == nil, let layoutManager, let textContainer {
+            layoutManager.ensureLayout(
+                forBoundingRect: visibleRect.offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y),
+                in: textContainer
+            )
+        }
+        super.viewWillDraw()
+    }
+
     override func setSelectedRanges(
         _ ranges: [NSValue],
         affinity: NSSelectionAffinity,
@@ -328,6 +343,57 @@ final class ComposeRichTextView: NSTextView, ComposeBodyEditorRichActions {
         }
         listEditRange = nil
         super.didChangeText()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // The editor runs on TextKit 1 (see `ComposeListMarkers`), and
+        // `NSTextView` leaves TextKit 2 when `layoutManager` is first read.
+        // Left to `drawBackground`, that happened inside the first draw, and a
+        // reopened Draft's body stayed blank until the pointer moved over it.
+        if window != nil, textLayoutManager != nil {
+            _ = layoutManager
+        }
+    }
+
+    override func insertNewline(_ sender: Any?) {
+        if endListOnEmptyItem() { return }
+        super.insertNewline(sender)
+    }
+
+    /// Ends the list when Return is pressed on an empty list item, as Mail and
+    /// TextEdit do, instead of adding another empty item. AppKit's own check
+    /// looks for an item holding only its marker text, and this editor keeps
+    /// markers out of the text (see `ComposeListMarkers`), so it never matches.
+    /// A list just started on the empty last line keeps its own Return
+    /// handling (`ComposePendingList`).
+    ///
+    /// - Returns: `true` when Return ended the list.
+    private func endListOnEmptyItem() -> Bool {
+        guard isRichText, pendingList == nil, let textStorage else { return false }
+        let selection = selectedRange()
+        guard selection.length == 0 else { return false }
+        let string = textStorage.string as NSString
+        if selection.location == string.length,
+           string.length == 0 || string.character(at: string.length - 1) == 0x0A {
+            // The empty last line has no paragraph yet; its list is in the typing attributes.
+            guard let typingStyle = typingAttributes[.paragraphStyle] as? NSParagraphStyle,
+                  !typingStyle.textLists.isEmpty else { return false }
+            typingAttributes[.paragraphStyle] = ComposeListMarkers.paragraphStyle(from: typingStyle, markerFormat: nil)
+            setNeedsDisplay(visibleRect)
+            return true
+        }
+        let paragraph = string.paragraphRange(for: selection)
+        guard paragraph.length == 1, string.character(at: paragraph.location) == 0x0A,
+              let style = textStorage.attribute(.paragraphStyle, at: paragraph.location, effectiveRange: nil)
+              as? NSParagraphStyle,
+              !style.textLists.isEmpty,
+              shouldChangeText(in: paragraph, replacementString: nil) else { return false }
+        let plain = ComposeListMarkers.paragraphStyle(from: style, markerFormat: nil)
+        textStorage.addAttribute(.paragraphStyle, value: plain, range: paragraph)
+        typingAttributes[.paragraphStyle] = plain
+        didChangeText()
+        return true
     }
 
     private func drawCodeBlockBackgrounds(
