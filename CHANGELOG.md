@@ -15,9 +15,8 @@ All notable changes to Brev are documented here.
 
 - Changed: on a new install, Undo Send now waits 5 seconds, so you can take back a message right after sending it. If you already use Brev, your setting stays as it was, including Off. New-mail notifications now always offer Reply; a reply sent from a notification goes out at once, because a notification can't show an Undo button.
 - Fixed: the attachment reminder, the external-recipient warning and S/MIME errors now appear as soon as you press Send, before the Undo Send countdown. Before, they appeared after the countdown, and Send Anyway then sent at once with no chance to undo.
-- Fixed: on Mac, Bulleted List and Numbered List in a rich message indented the line but showed no bullet or number, also in reopened drafts. Choosing either list on an empty line, on Mac or iPhone, did nothing; the next text you type now starts the list.
-- Fixed: on Mac, Bulleted List and Numbered List in a rich message indented the line but showed no bullet or number, also in reopened drafts. Choosing either list on an empty line, on Mac or iPhone, did nothing; the next text you type now starts the list. Clear Formatting, or deleting a whole list, no longer leaves the next lines indented or brings the list back after Return.
 
+- Fixed: on Mac, Bulleted List and Numbered List in a rich message indented the line but showed no bullet or number, also in reopened drafts. Choosing either list on an empty line, on Mac or iPhone, did nothing; the next text you type now starts the list. Clear Formatting, or deleting a whole list, no longer leaves the next lines indented or brings the list back after Return.
 - Fixed: on Mac, with the reading pane at the bottom and the AI Sidebar on, Brev could crash when you chose another folder while a message was selected. The AI Sidebar now opens and closes without sliding.
 
 - The security documentation now says plainly that Brev detects incoming S/MIME encrypted and signed mail but does not yet decrypt it or verify signatures.
