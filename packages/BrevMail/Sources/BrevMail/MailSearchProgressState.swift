@@ -147,6 +147,7 @@ enum MailSearchExecution {
         let trimmedText = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let shouldApplyOfflineHybrid = LocalSemanticSearchIndex.supportsSemanticQuery(trimmedText)
             && query.execution != .serverOnly
+        let previewQuery = shouldApplyOfflineHybrid && query.execution == .cacheThenServer ? query.prepared() : nil
         let semanticStartGeneration = await semanticIndex.accountGeneration(for: backend.account.id)
         let progressiveTracker = ProgressiveHybridSearchTracker()
         // Decorate cached updates with offline hybrid semantic recall (M14) and
@@ -155,6 +156,8 @@ enum MailSearchExecution {
             switch update.coverage {
             case .server:
                 await progressiveTracker.recordServerPage(update)
+                // An empty page can precede completion. Keep the cache visible until we know the final hits.
+                if shouldApplyOfflineHybrid, update.headers.isEmpty, !update.replacesResults { return }
                 if !shouldApplyOfflineHybrid || !update.isComplete {
                     await onUpdate(update)
                     return
@@ -190,6 +193,9 @@ enum MailSearchExecution {
                 return
 
             case .cached:
+                if let previewQuery {
+                    await progressiveTracker.recordCachedMatches(update, matching: previewQuery)
+                }
                 if !shouldApplyOfflineHybrid {
                     guard !update.headers.isEmpty else {
                         await onUpdate(update)
@@ -246,10 +252,12 @@ enum MailSearchExecution {
             }
             let sawServer = await progressiveTracker.sawServerUpdate
             let sawUnverified = await progressiveTracker.sawUnverifiedUpdate
+            let cachedMatches = await progressiveTracker.cachedMatches
             let fused = await augmentCachedResultsWithSemanticSearch(
                 query: query,
                 trimmedText: trimmedText,
                 lexicalHeaders: rawFinal,
+                cachedMatches: sawServer ? cachedMatches : [],
                 backend: backend,
                 sourceID: sourceID,
                 semanticIndex: semanticIndex,
@@ -276,8 +284,8 @@ enum MailSearchExecution {
                 return fused
             }
             let serverIDs = Set(rawFinal.map(\.id))
-            let addedCachedSemanticHits = fused.contains { !serverIDs.contains($0.id) }
-            if !addedCachedSemanticHits {
+            let addedCachedHits = fused.contains { !serverIDs.contains($0.id) }
+            if !addedCachedHits {
                 let missingFromProgress = await progressiveTracker.serverHeadersMissingFromProgress(in: rawFinal)
                 await onUpdate(MailSearchUpdate(
                     headers: missingFromProgress,
@@ -287,7 +295,7 @@ enum MailSearchExecution {
                 ))
                 return fused
             }
-            // Cached semantic recall added local-only hits not returned by the server:
+            // Cached matches added local-only hits not returned by the server:
             // never mislabel the combined set as pure `.server` coverage.
             let finalCoverage: MailSearchCoverage = rawFinal.isEmpty ? .cached : .unverified
             let names: [MessageHeader.ID: String] = if !fused.isEmpty {
@@ -356,6 +364,7 @@ enum MailSearchExecution {
         query: SearchQuery,
         trimmedText: String,
         lexicalHeaders: [MessageHeader],
+        cachedMatches: [MessageHeader] = [],
         backend: any MailBackend,
         sourceID: MailSourceID?,
         semanticIndex: LocalSemanticSearchIndex,
@@ -432,6 +441,14 @@ enum MailSearchExecution {
         for header in lexicalHeaders {
             headersByID[header.id] = header
         }
+        // Whole-word server searches can miss a sender while typing ("Sun" in "Suno").
+        // Keep direct matches from this request, respecting the same exclusions as local recall.
+        var matches = lexicalHeaders
+        for header in cachedMatches where headersByID[header.id] == nil
+            && !excludedFolderIDs.contains(header.folderID) && !excludedMessageIDs.contains(header.id) {
+            headersByID[header.id] = header
+            matches.append(header)
+        }
         var addedCandidates = 0
         for header in candidatePool {
             guard !excludedFolderIDs.contains(header.folderID),
@@ -473,12 +490,12 @@ enum MailSearchExecution {
             limit: max(lexicalHeaders.count + 20, 25),
             minimumScore: semanticMinimumScore
         )
-        guard !semanticHits.isEmpty else { return lexicalHeaders }
+        guard !semanticHits.isEmpty else { return matches }
 
         let fusedIDs = LocalHybridSearchRanker.reciprocalRankFusion(
-            lexicalIDs: lexicalHeaders.map(\.id),
+            lexicalIDs: matches.map(\.id),
             semanticHits: semanticHits,
-            limit: max(lexicalHeaders.count + semanticHits.count, 25)
+            limit: max(matches.count + semanticHits.count, 25)
         )
         return fusedIDs.compactMap { headersByID[$0] }
     }
@@ -487,7 +504,13 @@ enum MailSearchExecution {
 private actor ProgressiveHybridSearchTracker {
     private(set) var sawServerUpdate = false
     private(set) var sawUnverifiedUpdate = false
+    private(set) var cachedMatches: [MessageHeader] = []
     private var seenServerIDs = Set<MessageHeader.ID>()
+
+    func recordCachedMatches(_ update: MailSearchUpdate, matching query: PreparedSearchQuery) {
+        if update.replacesResults { cachedMatches.removeAll() }
+        cachedMatches.append(contentsOf: update.headers.filter { query.matches($0) })
+    }
 
     func markSawUnverifiedUpdate() {
         sawUnverifiedUpdate = true

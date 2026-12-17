@@ -123,6 +123,34 @@ struct MailSearchSuggestionsTests {
         #expect(unavailable.fieldTokens.isEmpty)
     }
 
+    @MainActor
+    @Test("only an empty search may cover the live list with suggestions", arguments: [false, true])
+    func liveResultsStayVisible(usesPane: Bool) {
+        let navigation = MailNavigationState(currentFolderHeaders: headers)
+        func placement(focused: Bool = true) -> MailSearchSuggestionPlacement {
+            MailSearchSuggestionPlacement(
+                hasQuery: !navigation.searchText.isEmpty, usesPane: usesPane, isEditing: focused
+            )
+        }
+        #expect(placement() == (usesPane ? .panel : .native))
+        navigation.searchFreeText = "Mar"
+        #expect(placement() == .inline)
+        navigation.acceptSearchSuggestion(.field(.from))
+        #expect(navigation.searchFreeText == "Mar")
+        #expect(navigation.searchScope == .from)
+        #expect(placement() == .inline)
+        navigation.acceptSearchSuggestion(.sender(email: "marte@example.com", name: "Marte"))
+        #expect(navigation.searchFreeText.isEmpty)
+        #expect(navigation.searchText == "from marte@example.com")
+        #expect(placement() == .inline)
+        navigation.clearSearch()
+        navigation.acceptSearchSuggestion(.unread)
+        #expect(placement() == .inline)
+        #expect(placement(focused: false) == .hidden)
+        navigation.clearSearch()
+        #expect(placement() == (usesPane ? .panel : .native))
+    }
+
     @Test("recents matching the typed text are offered, newest first")
     func typedTextFiltersRecents() {
         let set = MailSearchSuggestions.make(

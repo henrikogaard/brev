@@ -235,6 +235,47 @@ struct PhoneMailboxSnapshotTests {
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
+    @Test("a sender prefix leaves room for message results above the keyboard", arguments: [true, false])
+    func liveSearchResults(dark: Bool) {
+        let theme: BrevTheme = dark ? .graphite : .paper
+        let headers = ["Your weekly playlist", "Your new track is ready"].map { subject in
+            MessageHeader(id: subject, threadID: subject, folderID: "inbox",
+                          from: Correspondent(name: "Suno", email: "studio@example.org"),
+                          subject: subject, snippet: "Listen to your latest tracks.", date: .distantPast, isRead: false)
+        }
+        let navigation = MailNavigationState(searchText: "Sun", currentFolderHeaders: headers)
+        let set = MailSearchSuggestions.make(typedText: navigation.searchFreeText, tokens: [], headers: headers,
+                                             recents: ["Sunday"], offersFieldTokens: true)
+        let view = ScrollView {
+            VStack(spacing: 0) {
+                ForEach(headers) { header in
+                    MessageListRow(
+                        header: header, threadCount: 1, isSelected: false, isChecked: false,
+                        isInSelectionMode: false, isPinned: false, isThreadExpanded: false,
+                        showAvatar: true, previewLineCount: 1, isCompactWidth: true,
+                        fontFamily: .system, textSize: .medium, density: .comfortable,
+                        showsAbsoluteArrivalTime: true, sourceContext: nil,
+                        isBlockedSender: false, hasFollowUp: false,
+                        onActivate: { navigation.selectMessage(header, from: headers) }, onToggleCheck: {}, onToggleThread: {}
+                    )
+                }
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            MailSearchSuggestionStrip(navigation: navigation, set: set, executions: [], finish: {})
+        }
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        .environment(\.locale, Locale(identifier: "en_US"))
+        .environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
+        let host = UIHostingController(rootView: view)
+        host.overrideUserInterfaceStyle = dark ? .dark : .light
+        assertSnapshot(of: host, as: .image(size: CGSize(width: 390, height: 292), traits: .init(displayScale: 2)),
+                       named: dark ? "graphite" : "paper",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
     @Test("search scope and filters fit a compact phone")
     func compactSearchOptions() {
         let view = MailSearchOptionsBar(execution: .constant(.cacheThenServer),
