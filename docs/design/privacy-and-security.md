@@ -82,6 +82,18 @@ Draft previews use the pending attachment bytes, never the original path or a re
 - **Native Gmail:** Gmail API accounts use the same injected engine and advertise `.outboundSMIME` only when it is present. The protected message is prepared on the device and sent with `users.messages.send`, never `drafts.send`. Until it is sent, a protected draft is saved to Gmail Drafts as plaintext, as IMAP drafts are saved to the server's Drafts folder; that remote draft is deleted after the protected send. Scheduled protected sends keep plaintext MIME in the encrypted local store and are prepared at delivery. Encrypted sends with Bcc recipients are refused, because one Gmail message cannot keep Bcc recipients out of the encrypted recipient list. Live delivery of `multipart/signed` through Gmail is not yet verified against a real account.
 - OpenPGP is retired (`scripts/test-openpgp-retired.sh`).
 
+## Post-quantum status
+
+Hybrid TLS key exchange (`X25519MLKEM768`, group `0x11EC`) protects mail in transit against "harvest now, decrypt later". Brev sets no TLS groups itself; it relies on the OS defaults.
+
+- **Post-quantum when the OS and the server support it:** Apple documents that `URLSession` and Network.framework offer the hybrid group by default on macOS 26 / iOS 26 and later. Verified on macOS 27 only; iOS is not yet checked.
+  - IMAP, SMTP and ManageSieve over implicit TLS (`NWConnectionSocketTransport`, default `NWProtocolTLS.Options()`) and STARTTLS (`URLSessionStreamSocketTransport`, `URLSessionStreamTask.startSecureConnection()`). A loopback check on macOS 27.3 (#401) showed both paths offer `X25519MLKEM768` in `supported_groups` and `key_share`, ahead of `x25519` and after a GREASE value. An OpenSSL server that supports it selected it. A server limited to `X25519:P-256` selected `x25519`, and one limited to `P-256` negotiated P-256 after a HelloRetryRequest. The Gmail IMAP `IDLE` doorbell uses the same Network.framework defaults.
+  - HTTPS providers (Gmail API, Microsoft Graph, JMAP, CalDAV/CardDAV, Google PIM) through `URLSession`, on the same terms.
+- **Already quantum-resistant:** local store Layer B (AES-256-GCM with a 256-bit key in the device-only Keychain) and SHA-256 hashing.
+- **Not post-quantum:** outbound S/MIME encryption and signing (RSA or EC certificates; iOS uses RSA PKCS#1 v1.5 key transport with AES-256-CBC), Sparkle update signatures (EdDSA), TLS on macOS 15 / iOS 18 and earlier, and TLS 1.2-only servers.
+- **Visibility:** the SDK (macOS 27.2) has no public API that returns the negotiated key-exchange group, neither in `sec_protocol_metadata` nor for `URLSessionStreamTask`. Confirm the group from the server's log or a packet capture. `PostQuantumTLSProbeTests` in BrevBackend (opt-in, `BREV_PQ_TLS_PROBE=1`) drives both transports against a local OpenSSL server and documents the steps.
+- **Risk:** the hybrid ClientHello is about 1.5 KB instead of a few hundred bytes. Apple warns that some old, buggy servers or middleboxes fail on it. Brev keeps its normal connection error handling for those failures.
+
 ## Sign-In Code & Link Detection
 
 - Device-local, per-account opt-in (`SignInCodeSettings`, off by default, excluded from backups and iCloud sync).

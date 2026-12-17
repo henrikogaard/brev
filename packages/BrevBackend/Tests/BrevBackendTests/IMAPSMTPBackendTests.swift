@@ -11560,6 +11560,11 @@ private actor MessageSourceByUIDRecorder {
 }
 
 private actor IMAPIdleEventRecorder {
+    /// A deadline, not a delay: the same budget `nextIMAPEvent` gives an
+    /// event. One second was too short on a loaded CI runner, where the
+    /// backend's resubscribe after a dropped stream can take longer.
+    private static let subscriptionTimeoutNanoseconds: UInt64 = 5_000_000_000
+
     private var continuation: AsyncThrowingStream<IMAPIdleEvent, any Error>.Continuation?
     private var subscriptionWaiter: CheckedContinuation<Void, Never>?
     private var subscriptions = 0
@@ -11579,7 +11584,7 @@ private actor IMAPIdleEventRecorder {
                 }
             }
             group.addTask {
-                try await Task.sleep(nanoseconds: 1_000_000_000)
+                try await Task.sleep(nanoseconds: Self.subscriptionTimeoutNanoseconds)
                 throw IMAPEventTimeout.timedOut
             }
             try await group.next()
@@ -11589,8 +11594,9 @@ private actor IMAPIdleEventRecorder {
 
     func waitUntilSubscriptionCount(_ count: Int) async throws {
         let startedAt = Date()
+        let timeout = Double(Self.subscriptionTimeoutNanoseconds) / 1_000_000_000
         while subscriptions < count {
-            guard Date().timeIntervalSince(startedAt) < 1 else {
+            guard Date().timeIntervalSince(startedAt) < timeout else {
                 throw IMAPEventTimeout.timedOut
             }
             try await Task.sleep(nanoseconds: 10_000_000)
