@@ -88,7 +88,8 @@ public struct ContactsRootView: View {
             hasSources: model.hasSources,
             searchText: Bindable(model).searchText,
             searchPrompt: String(localized: "Search contacts", bundle: .module),
-            onDismiss: onDismiss
+            onDismiss: onDismiss,
+            selection: Bindable(model).selectedContactID
         ) {
             listColumn
                 .navigationTitle(
@@ -477,7 +478,7 @@ public struct ContactsRootView: View {
                 )
             }
         }
-        ToolbarItem(placement: syncPlacement) {
+        PIMSyncItem {
             PIMSyncButton(
                 label: String(localized: "Sync contacts now", bundle: .module),
                 canSync: model.canSyncAny, syncing: !model.syncingSourceIDs.isEmpty
@@ -486,13 +487,5 @@ public struct ContactsRootView: View {
                 await model.syncAll()
             }
         }
-    }
-
-    private var syncPlacement: ToolbarItemPlacement {
-        #if os(iOS)
-        .secondaryAction
-        #else
-        .primaryAction
-        #endif
     }
 }

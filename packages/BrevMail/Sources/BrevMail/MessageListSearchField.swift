@@ -46,6 +46,8 @@ extension View {
 
 /// Keep one searchable view alive across folding, including its field tokens and focus.
 struct WorkspaceSearchToolbar: ViewModifier {
+    @Environment(\.hasVerticalToolbar) private var vertical
+    var organizer = false
     let isPhone: Bool
     var selecting = false
 
@@ -65,7 +67,12 @@ struct WorkspaceSearchToolbar: ViewModifier {
                 .toolbar(removing: selecting ? .search : nil)
                 .toolbar {
                     if isPhone, !selecting {
-                        DefaultToolbarItem(kind: .search, placement: .topBarLeading)
+                        if organizer, vertical {
+                            DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
+                            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                        } else {
+                            DefaultToolbarItem(kind: .search, placement: .topBarLeading)
+                        }
                     }
                 }
         } else {

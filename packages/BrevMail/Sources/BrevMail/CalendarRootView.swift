@@ -118,7 +118,7 @@ public struct CalendarRootView: View {
             searchText: Bindable(model).searchText,
             searchPrompt: String(localized: "Search events", bundle: .module),
             onDismiss: onDismiss,
-            hasGridSelection: model.selectedOccurrence != nil
+            selection: Binding(get: { model.selectedOccurrence?.id }, set: { model.selectedOccurrenceID = $0 })
         ) {
             leadingColumn
             #if os(macOS)
@@ -264,6 +264,7 @@ public struct CalendarRootView: View {
         }
         #if os(iOS)
         .navigationTitle(iOSNavigationTitle)
+        .centerCalendarTitle()
         #endif
         .toolbar { toolbarContent }
     }
@@ -747,23 +748,7 @@ public struct CalendarRootView: View {
     @ToolbarContentBuilder
     private var iOSToolbarContent: some ToolbarContent {
         if model.hasSources {
-            ToolbarItem(placement: .topBarLeading) {
-                layoutMenu
-            }
-            if model.showsDateNavigation {
-                ToolbarItem(placement: .principal) {
-                    Text(compactRangeTitle)
-                        .accessibilityLabel(model.rangeTitle)
-                        .brevFont(model.viewMode == .agenda ? .subheadline : .headline)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.65)
-                        .multilineTextAlignment(.center)
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                        .accessibilityAddTraits(.isHeader)
-                }
-            }
+            ToolbarItem(placement: .principal) { layoutMenu }
         }
         if model.hasSources, showsAddEvent {
             ToolbarItem(placement: .topBarTrailing) {
@@ -783,7 +768,7 @@ public struct CalendarRootView: View {
             }
         }
         if model.hasSources {
-            ToolbarItem(placement: .primaryAction) { syncButton }
+            PIMSyncItem(prominent: true) { syncButton }
         }
     }
 
@@ -828,14 +813,31 @@ public struct CalendarRootView: View {
                 }
             }
         } label: {
-            Text(model.viewMode.title)
-                .frame(minHeight: CalendarNavigationPresentation.minimumControlSize)
+            VStack(spacing: 0) {
+                Text(compactRangeTitle)
+                    .brevFont(.headline)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .minimumScaleFactor(0.72)
+                HStack(spacing: BrevSpacing.xs) {
+                    Text(model.viewMode.title)
+                    Image(systemName: "chevron.down").imageScale(.small)
+                }
+                .brevFont(.caption)
+                .foregroundStyle(theme.textSecondary.color)
+            }
+            .fontWeight(.semibold)
+            .lineLimit(1)
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .frame(minHeight: CalendarNavigationPresentation.minimumControlSize)
+            .fixedSize(horizontal: false, vertical: true)
+            .contentShape(Rectangle())
         }
-        .menuIndicator(.visible)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .accessibilityLabel(
             String(localized: "Calendar layout", bundle: .module)
         )
-        .accessibilityValue(model.viewMode.title)
+        .accessibilityValue("\(model.viewMode.title), \(model.rangeTitle)")
     }
 
     private func stepButton(
@@ -963,3 +965,21 @@ public struct CalendarRootView: View {
     }
     #endif
 }
+
+#if os(iOS)
+private extension View {
+    /// Keep the range in the same place when a longer month or Dynamic Type would move it beside Search.
+    @ViewBuilder
+    func centerCalendarTitle() -> some View {
+        #if compiler(>=6.4.2)
+        if #available(iOS 27.2, *) {
+            toolbarTitleAlignment(.center)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}
+#endif

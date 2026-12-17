@@ -27,6 +27,13 @@ enum CalendarNavigationPresentation {
         return first ..< (first + visible)
     }
 
+    /// Leave vertical scrolling and small movements while tapping to the grid.
+    static func dayStep(translation: CGSize, rightToLeft: Bool) -> Int? {
+        guard abs(translation.width) >= minimumControlSize,
+              abs(translation.width) > 1.5 * abs(translation.height) else { return nil }
+        return (translation.width < 0) != rightToLeft ? 1 : -1
+    }
+
     /// "Previous Week" for the week layout; "Previous" where no step applies.
     static func previousLabel(for mode: CalendarBrowsingModel.ViewMode) -> String {
         switch mode {

@@ -49,6 +49,9 @@ public struct CalendarMonthView: View {
     /// Clock for the today highlight.
     let now: Date
 
+    #if os(iOS)
+    @State private var collapseOverride: Bool?
+    #endif
     private static let minimumWeekHeight: CGFloat = 96
 
     public init(
@@ -77,17 +80,19 @@ public struct CalendarMonthView: View {
             weekdayHeader
             GeometryReader { viewport in
                 let height = floor(viewport.size.height / CGFloat(max(weeks.count, 1)))
-                ScrollView { grid(height: max(Self.minimumWeekHeight, height)) }
+                ScrollView { grid(weeks, height: max(Self.minimumWeekHeight, height)) }
             }
             #else
             GeometryReader { viewport in
                 let wide = viewport.size.width >= 760 && !typeSize.isAccessibilitySize
                 let height = max(Self.minimumWeekHeight, (viewport.size.height - 40) / CGFloat(max(1, weeks.count)))
+                let collapsed = !wide && (collapseOverride ?? (typeSize.isAccessibilitySize || viewport.size.height < 480))
+                let focusedWeek = weeks.first { week in week.contains { isSelected($0.day) } }
                 ScrollView {
                     weekdayHeader
-                    grid(height: wide ? height : 0)
+                    grid(collapsed ? focusedWeek.map { [$0] } ?? weeks : weeks, height: wide ? height : 0)
                     if !wide, let selectedDay {
-                        dayAgenda(selectedDay)
+                        dayAgenda(selectedDay, collapsed: collapsed)
                     }
                 }
             }
@@ -99,10 +104,10 @@ public struct CalendarMonthView: View {
         )
     }
 
-    private func grid(height: CGFloat) -> some View {
+    private func grid(_ rows: [[CalendarGridLayout.MonthDay]], height: CGFloat) -> some View {
         VStack(spacing: 0) {
             ForEach(
-                Array(weeks.enumerated()),
+                Array(rows.enumerated()),
                 id: \.offset
             ) { _, week in
                 HStack(alignment: .top, spacing: 0) {
@@ -115,26 +120,40 @@ public struct CalendarMonthView: View {
     }
 
     #if os(iOS)
-    private func dayAgenda(_ date: Date) -> some View {
+    private func dayAgenda(_ date: Date, collapsed: Bool) -> some View {
         let events = eventsFor(date)
         return VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             Divider()
-            Button(action: onShowDay) {
-                HStack {
-                    Text(CalendarGridLayout.dayTitle(for: date, calendar: calendar))
-                        .brevFont(.headline)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .multilineTextAlignment(.leading)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .foregroundStyle(theme.semanticAccent.color)
+            HStack(spacing: BrevSpacing.sm) {
+                Button(action: onShowDay) {
+                    HStack {
+                        Text(CalendarGridLayout.dayTitle(for: date, calendar: calendar))
+                            .brevFont(.headline)
+                            .foregroundStyle(theme.textPrimary.color)
+                            .multilineTextAlignment(.leading)
+                        Image(systemName: "chevron.forward")
+                            .brevFont(.caption)
+                            .foregroundStyle(theme.textSecondary.color)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityHint(String(localized: "Show this day", bundle: .module))
+                Button { collapseOverride = !collapsed } label: {
+                    Image(systemName: collapsed ? "chevron.down" : "chevron.up")
+                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                        .foregroundStyle(theme.semanticAccent.color)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(collapsed
+                    ? String(localized: "Show full month", bundle: .module)
+                    : String(localized: "Show selected week", bundle: .module))
             }
-            .buttonStyle(.plain)
             .padding(.horizontal, BrevSpacing.md)
-            .accessibilityHint(String(localized: "Show this day", bundle: .module))
             if events.isEmpty {
                 Text("No events", bundle: .module)
                     .foregroundStyle(theme.textSecondary.color)

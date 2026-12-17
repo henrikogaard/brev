@@ -15,7 +15,7 @@ with `TEST_RUNNER_` so they reach the test process; compare again without them.
 
 ## Required iOS 27 lane
 
-The December 17 pass uses Xcode 27.2 (27B52) and iOS 27.2 on iPhone 17 Pro in English (US). Reviewed the adaptive calendar grids, contact directory and task changes in light, dark and accessibility 3 where applicable. The directory fixtures cover both Duo postures and iPad.
+The December 17 pass uses Xcode 27.2 (27B52) and iOS 27.2 on iPhone 17 Pro in English (US). Reviewed the adaptive calendar grids, contact directory and task changes in light, dark and accessibility 3 where applicable. The directory fixtures cover both Duo postures and iPad. The second pass checks the single row of Week headings, the hour ruler, the collapsed Month at accessibility sizes, the selected iPad contact and task deadlines in the fixture’s UTC time zone.
 
 The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro simulator in English (US). The day grid starts near the first event, with the provider stripe and themed text. The dark month marker uses contrasting text. Task detail checks a long title with wrapping actions in light, dark and accessibility 3.
 

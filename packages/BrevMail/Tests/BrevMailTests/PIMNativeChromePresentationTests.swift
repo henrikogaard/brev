@@ -191,6 +191,18 @@ struct PIMNativeChromePresentationTests {
         #expect(CalendarNavigationPresentation.nextLabel(for: .agenda) == "Next")
     }
 
+    @Test("Only intentional horizontal swipes step the focused days, mirrored in right-to-left layouts")
+    func focusSwipe() {
+        func step(_ x: CGFloat, _ y: CGFloat, rtl: Bool = false) -> Int? {
+            CalendarNavigationPresentation.dayStep(translation: CGSize(width: x, height: y), rightToLeft: rtl)
+        }
+        #expect(step(10, 3) == nil)
+        #expect(step(-90, 72) == nil)
+        #expect(step(-50, 5) == 1)
+        #expect(step(44, -4) == -1)
+        #expect(step(44, 0, rtl: true) == 1)
+    }
+
     @Test("Week keeps the chosen day visible without squeezing seven columns into a phone")
     func weekWindow() {
         func window(_ focus: Int, _ width: CGFloat, large: Bool = false) -> Range<Int> {
@@ -351,6 +363,7 @@ struct PIMNativeChromePresentationTests {
             readOnly: true
         )
         #expect(label.hasPrefix("Buy milk, Groceries, Due "))
+        #expect(label.contains("9:00"))
         #expect(!label.contains("2 litres"))
         #expect(label.hasSuffix(", Overdue, Read-only"))
     }
@@ -364,9 +377,20 @@ struct PIMNativeChromePresentationTests {
                 == "Untitled task, No date"
         )
         #expect(TaskRowPresentation.dateColumn(for: Self.task(), now: now, calendar: Self.calendar) == "No date")
-        #expect(TaskRowPresentation.dateColumn(for: Self.task(due: now), now: now, calendar: Self.calendar) == "Today")
         #expect(TaskRowPresentation
             .dateColumn(for: Self.task(status: .completed), now: now, calendar: Self.calendar) == "Completed")
+    }
+
+    @Test("Today's timed deadlines use the display calendar’s clock on screen and in speech")
+    func timedTaskClock() {
+        let now = Self.day
+        let task = Self.task(due: now)
+        for (locale, time) in [("en_US", "9:00"), ("en_GB", "09:00")] {
+            var calendar = Self.calendar
+            calendar.locale = Locale(identifier: locale)
+            #expect(TaskRowPresentation.dateColumn(for: task, now: now, calendar: calendar).hasPrefix(time))
+            #expect(TaskRowPresentation.rowLabel(for: task, now: now, calendar: calendar).contains(time))
+        }
     }
 
     @Test("floating date-only tasks avoid false overdue in Oslo and previous-day display west of UTC")
@@ -385,6 +409,7 @@ struct PIMNativeChromePresentationTests {
             dueIsDateOnly: true,
             status: .needsAction
         )
+        #expect(TaskRowPresentation.dateColumn(for: floatingTask, now: dec12MidnightUTC, calendar: utc) == "Today")
         let legacyFloatingTask = PIMTask(
             id: "g-legacy",
             sourceID: "s1",
@@ -439,6 +464,8 @@ struct PIMNativeChromePresentationTests {
         #expect(TaskRowPresentation.isOverdue(timedTask, now: laDec12_1700, calendar: la))
         let timedDueText = try #require(TaskRowPresentation.dueText(for: timedTask, calendar: la))
         #expect(timedDueText.contains("12"))
+        la.locale = Locale(identifier: "en_GB")
+        #expect(TaskRowPresentation.dateColumn(for: timedTask, now: laDec12_1700, calendar: la) == "16:00")
     }
 
     // MARK: Catalog
@@ -456,6 +483,7 @@ struct PIMNativeChromePresentationTests {
             "No Task Lists",
             "Connect an account with task lists to see your tasks here.",
             "Connect Task Lists…",
+            "Show full month", "Show selected week",
             "Previous Day", "Previous Week", "Previous Month",
             "Next Day", "Next Week", "Next Month",
             "No", "Overdue", "Due %@",

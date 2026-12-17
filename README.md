@@ -200,6 +200,10 @@ All screenshots use fictional data.
   24-hour or 12-hour calendar clock. **System** follows your device.
   This changes how Brev displays times on this device. Event times and
   time zones stay the same.
+- On iPhone, tap the date at the top of Calendar to switch views. Swipe
+  across Week to move by a day or tap the calendar icon beside the dates
+  to see the whole week. In Month, tap the chevron beside the selected
+  date to expand the schedule. Timed tasks also use the calendar clock.
 - Events: agenda/day/week/month browsing, event detail with attendee state,
   and create/edit/delete for a single occurrence, this and future
   occurrences, or the whole series.

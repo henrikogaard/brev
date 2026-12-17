@@ -398,8 +398,10 @@ struct PIMNativeChromeSnapshotTests {
         let selected = contacts[3]
         let theme = observation.organizerDivision == nil ? BrevTheme.carbon : .graphite
         let view = PIMNavigation(
-            columnVisibility: .constant(.doubleColumn), preferredCompactColumn: .constant(.sidebar),
-            layout: .contacts, hasSources: true, searchText: .constant(""), searchPrompt: "Search contacts", onDismiss: nil
+            columnVisibility: .constant(.doubleColumn),
+            preferredCompactColumn: .constant(observation.isFlatPortrait ? .sidebar : .detail),
+            layout: .contacts, hasSources: true, searchText: .constant(""), searchPrompt: "Search contacts", onDismiss: nil,
+            selection: .constant(selected.id)
         ) {
             ContactsListView(sections: [.init(id: "people", letter: "A", contacts: contacts)],
                              selectedContactID: .constant(selected.id))

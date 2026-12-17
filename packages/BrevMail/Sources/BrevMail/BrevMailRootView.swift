@@ -4336,6 +4336,9 @@ public struct BrevMailRootView: View {
                     .accessibilityAddTraits(.isHeader)
                 }
             }
+            ToolbarItem(placement: .primaryAction) {
+                composeToolbarButton
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 if showsMailboxFilterControl {
                     mailboxFilterToolbarControl
@@ -4361,11 +4364,6 @@ public struct BrevMailRootView: View {
                 ) {
                     settingsToolbarButton
                 }
-            }
-        }
-        if !navigation.isInSelectionMode {
-            ToolbarItem(placement: .primaryAction) {
-                composeToolbarButton
             }
         }
         #endif

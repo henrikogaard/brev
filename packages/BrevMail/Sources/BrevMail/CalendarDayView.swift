@@ -86,15 +86,20 @@ public struct CalendarDayView: View {
 struct CalendarTimeGrid<Content: View>: View {
     let minimumHourHeight: CGFloat
     var initialHour = 0
+    #if os(iOS)
+    @ScaledMetric(relativeTo: .caption) private var inset: CGFloat = 12
+    #else
+    private let inset: CGFloat = 0
+    #endif
     @ViewBuilder let content: (CGFloat) -> Content
 
     var body: some View {
         GeometryReader { viewport in
             let height = max(minimumHourHeight, viewport.size.height / 24)
-            let overflow = max(0, height * 24 - viewport.size.height)
+            let overflow = max(0, height * 24 + inset - viewport.size.height)
             // Use an initial anchor so scrolling remains under the user's control after sync.
             let offset = min(1, CGFloat(initialHour) * height / max(1, overflow))
-            ScrollView { content(height) }
+            ScrollView { content(height).padding(.top, inset) }
                 .defaultScrollAnchor(UnitPoint(x: 0.5, y: offset))
         }
     }
@@ -238,6 +243,7 @@ struct CalendarDayColumn: View {
                     .foregroundStyle(theme.textSecondary.color)
                     .lineLimit(1).minimumScaleFactor(0.7)
                     .monospacedDigit()
+                    .alignmentGuide(.top) { $0[VerticalAlignment.center] }
                 #else
                     .foregroundStyle(theme.textTertiary.color)
                 #endif
@@ -256,35 +262,52 @@ struct CalendarDayColumn: View {
                     ForEach(hours, id: \.self) { _ in
                         VStack(spacing: 0) {
                             Rectangle()
+                            #if os(iOS)
+                                .fill(BrevSeparator.color(for: theme))
+                                .frame(height: 0.5)
+                            #else
                                 .fill(theme.bgSecondary.color)
                                 .frame(height: 1)
+                            #endif
                             Spacer(minLength: 0)
                         }
                         .frame(height: hourHeight, alignment: .top)
                     }
+                }
+                // Event blocks.
+                ForEach(placements) { placement in
+                    eventBlock(placement, width: geo.size.width)
                 }
                 #if os(iOS)
                 if let day, calendar.isDateInToday(day) {
                     TimelineView(.everyMinute) { clock in
                         let time = calendar.dateComponents([.hour, .minute], from: clock.date)
                         let position = CGFloat(time.hour ?? 0) + CGFloat(time.minute ?? 0) / 60
-                        Rectangle().fill(theme.semanticAccent.color).frame(height: 1)
+                        // A line through a meeting title looks like a cancelled event.
+                        let y = position * hourHeight
+                        let occupied = placements.contains { placement in
+                            let start = CGFloat(placement.startMinute / 60) * hourHeight
+                            return y >= start && y < start + blockHeight(placement)
+                        }
+                        Rectangle().fill(theme.semanticAccent.color)
+                            .frame(maxWidth: occupied ? 6 : .infinity)
+                            .frame(height: 1)
                             .overlay(alignment: .leading) {
                                 Circle().fill(theme.semanticAccent.color).frame(width: 6, height: 6)
                             }
-                            .offset(y: position * hourHeight)
+                            .offset(y: y)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
                 }
                 #endif
-                // Event blocks.
-                ForEach(placements) { placement in
-                    eventBlock(placement, width: geo.size.width)
-                }
             }
         }
         .frame(height: hourHeight * 24)
+    }
+
+    private func blockHeight(_ placement: CalendarGridLayout.LanePlacement) -> CGFloat {
+        max(CGFloat(placement.durationMinutes / 60) * hourHeight, 18)
     }
 
     private func eventBlock(
@@ -294,10 +317,7 @@ struct CalendarDayColumn: View {
         let laneWidth = width / CGFloat(max(placement.laneCount, 1))
         let x = laneWidth * CGFloat(placement.lane)
         let y = CGFloat(placement.startMinute / 60) * hourHeight
-        let height = max(
-            CGFloat(placement.durationMinutes / 60) * hourHeight,
-            18
-        )
+        let height = blockHeight(placement)
         let occurrence = placement.occurrence
         let event = occurrence.event
         let tint = blockColor(for: event)
@@ -317,10 +337,23 @@ struct CalendarDayColumn: View {
                 if overview {
                     Color.clear
                 } else {
-                    Text(
-                        event.summary
-                            ?? CalendarEventPresentation.untitledTitle()
-                    )
+                    let title = event.summary ?? CalendarEventPresentation.untitledTitle()
+                    Group {
+                        #if os(iOS)
+                        if titleLines >= 2, laneWidth < 82 * lineHeight / 16 {
+                            let words = title.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(words.indices, id: \.self) { index in
+                                    Text(verbatim: String(words[index])).lineLimit(1)
+                                }
+                            }
+                        } else {
+                            Text(title)
+                        }
+                        #else
+                        Text(title)
+                        #endif
+                    }
                     .brevFont(.caption)
                     .foregroundStyle(theme.textPrimary.color)
                     .strikethrough(event.status == .cancelled)

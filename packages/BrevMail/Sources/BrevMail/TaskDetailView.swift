@@ -142,6 +142,10 @@ public struct TaskDetailView: View {
         }
     }
 
+    private var timestamp: Date.FormatStyle {
+        CalendarGridLayout.displayStyle(Date.FormatStyle(date: .abbreviated, time: .shortened), calendar: calendar)
+    }
+
     @ViewBuilder
     private var taskDates: some View {
         field(String(localized: "Status", bundle: .module)) {
@@ -154,7 +158,7 @@ public struct TaskDetailView: View {
                 Text(
                     verbatim: task.isDueDateOnly
                         ? TaskRowPresentation.dueText(due, isDateOnly: true, calendar: calendar)
-                        : due.formatted(date: .abbreviated, time: .shortened)
+                        : due.formatted(timestamp)
                 )
                 .brevFont(.body)
                 .foregroundStyle(theme.textPrimary.color)
@@ -162,14 +166,9 @@ public struct TaskDetailView: View {
         }
         if let completedAt = task.completedAt {
             field(String(localized: "Completed", bundle: .module)) {
-                Text(
-                    completedAt.formatted(
-                        date: .abbreviated,
-                        time: .shortened
-                    )
-                )
-                .brevFont(.body)
-                .foregroundStyle(theme.textPrimary.color)
+                Text(verbatim: completedAt.formatted(timestamp))
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textPrimary.color)
             }
         }
     }

@@ -407,6 +407,7 @@ public struct ContactEditorView: View {
             )
             .textFieldStyle(.plain)
             .brevFont(.title)
+            .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(theme.textPrimary.color)
             TextField(
                 String(localized: "Last name", bundle: .module),
@@ -414,6 +415,7 @@ public struct ContactEditorView: View {
             )
             .textFieldStyle(.plain)
             .brevFont(.title)
+            .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(theme.textPrimary.color)
             LabeledContent(
                 String(localized: "Nickname", bundle: .module)

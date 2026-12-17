@@ -16199,6 +16199,17 @@
         }
       }
     },
+    "Show full month": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis hele måneden"
+          }
+        }
+      }
+    },
     "Show full week": {
       "extractionState": "manual",
       "localizations": {
@@ -16217,6 +16228,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vis meldingshoder"
+          }
+        }
+      }
+    },
+    "Show selected week": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis valgt uke"
           }
         }
       }

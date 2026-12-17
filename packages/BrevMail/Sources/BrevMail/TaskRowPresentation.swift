@@ -82,6 +82,7 @@ enum TaskRowPresentation {
         if let listTitle { parts.append(listTitle) }
         if let dueText = dueText(for: task, calendar: calendar) {
             parts.append(String(localized: "Due \(dueText)", bundle: .module))
+            if let time = dueTime(for: task, calendar: calendar) { parts.append(time) }
         } else if !task.isCompleted {
             parts.append(DueGroup.undated.title)
         }
@@ -111,7 +112,13 @@ enum TaskRowPresentation {
         if task.isCompleted { return completedText(for: task) }
         guard let due = dueText(for: task, calendar: calendar) else { return DueGroup.undated.title }
         let localDue = TaskDraft.initialPickerDueDate(for: task, calendar: calendar)
-        return calendar.isDate(localDue, inSameDayAs: now) ? String(localized: "Today", bundle: .module) : due
+        guard calendar.isDate(localDue, inSameDayAs: now) else { return due }
+        return dueTime(for: task, calendar: calendar) ?? String(localized: "Today", bundle: .module)
+    }
+
+    private static func dueTime(for task: PIMTask, calendar: Calendar) -> String? {
+        guard !task.isDueDateOnly, let due = task.due else { return nil }
+        return due.formatted(CalendarGridLayout.displayStyle(.dateTime.hour().minute(), calendar: calendar))
     }
 
     /// The abbreviated due date shown for a task, honoring floating date-only semantics.

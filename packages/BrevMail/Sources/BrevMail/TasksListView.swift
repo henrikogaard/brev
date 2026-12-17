@@ -83,11 +83,15 @@ public struct TasksListView: View {
                 }
             }
             .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .accessibilityLabel(String(localized: "Tasks", bundle: .module))
-            .modifier(DirectorySelection(selection: $selectedTaskID, proxy: proxy) {
-                sections.flatMap { $0.tasks.map(\.id) }
-            })
+            #if os(iOS)
+                .contentMargins(.top, 0, for: .scrollContent)
+                .listSectionSpacing(.compact)
+            #endif
+                .scrollContentBackground(.hidden)
+                .accessibilityLabel(String(localized: "Tasks", bundle: .module))
+                .modifier(DirectorySelection(selection: $selectedTaskID, proxy: proxy) {
+                    sections.flatMap { $0.tasks.map(\.id) }
+                })
         }
     }
 }

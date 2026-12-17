@@ -17,12 +17,13 @@ import SwiftUI
 
 /// The seven-day grid inside the Calendar surface (ADR-0072 #6).
 ///
-/// A narrow pane shows a window of days under the full week. Selecting
-/// a date moves the window. Column headings open the full day.
+/// Narrow panes focus on a few days. Switch to the overview to jump
+/// to any day, or open a focused column in Day.
 public struct CalendarWeekView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.calendar) private var calendar
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.layoutDirection) private var layoutDirection
     @State private var showEntireWeek = false
     /// Hour height, ruler width and today circle scale with Dynamic Type.
     @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 28
@@ -73,18 +74,20 @@ public struct CalendarWeekView: View {
     public var body: some View {
         #if os(iOS)
         GeometryReader { viewport in
-            let focus = days.firstIndex { calendar.isDate($0, inSameDayAs: selectedDay ?? now) } ?? 0
+            let focus = days.firstIndex { calendar.isDate($0, inSameDayAs: focusDay) } ?? 0
             let window = CalendarNavigationPresentation.weekWindow(
                 count: days.count, focus: focus, width: viewport.size.width, largeText: typeSize.isAccessibilitySize
             )
             let canZoom = window.count < days.count
             let visible = showEntireWeek ? days : Array(days[window])
-            VStack(spacing: 0) {
-                if visible.count < days.count {
-                    weekStrip(window: window, focus: focus)
-                }
-                columns(visible, compactHeader: visible.count < days.count, canZoom: canZoom)
-            }
+            columns(visible, compactHeader: visible.count < days.count, canZoom: canZoom)
+                .contentShape(Rectangle())
+                .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
+                    guard canZoom, !showEntireWeek, let step = CalendarNavigationPresentation.dayStep(
+                        translation: value.translation, rightToLeft: layoutDirection == .rightToLeft
+                    ) else { return }
+                    moveFocus(by: step)
+                })
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "Week view", bundle: .module))
@@ -94,52 +97,17 @@ public struct CalendarWeekView: View {
         #endif
     }
 
-    #if os(iOS)
-    private func weekStrip(window: Range<Int>, focus: Int) -> some View {
-        HStack(spacing: 0) {
-            ForEach(days.indices, id: \.self) { index in
-                let day = days[index]
-                Button { onFocusDay(day) } label: {
-                    VStack(spacing: 0) {
-                        Text(day.formatted(CalendarGridLayout.displayStyle(.dateTime.weekday(.abbreviated), calendar: calendar)))
-                            .brevFont(.caption)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                        Text(day.formatted(CalendarGridLayout.displayStyle(.dateTime.day(), calendar: calendar)))
-                            .brevFont(.subheadline).fontWeight(.semibold)
-                            .foregroundStyle(isToday(day) ? theme.onAccent.color : theme.textPrimary.color)
-                            .frame(minWidth: 25, minHeight: 25)
-                            .background(Circle().fill(isToday(day) ? theme.accent.color : Color.clear))
-                    }
-                    .padding(.bottom, BrevSpacing.xs)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background {
-                        let leading: CGFloat = index == window.lowerBound ? BrevRadius.md : 0
-                        let trailing: CGFloat = index == window.upperBound - 1 ? BrevRadius.md : 0
-                        if window.contains(index) {
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: leading, bottomLeadingRadius: leading,
-                                bottomTrailingRadius: trailing, topTrailingRadius: trailing
-                            ).fill(theme.selection.color)
-                        }
-                    }
-                    .overlay(alignment: .bottom) {
-                        if index == focus {
-                            Capsule().fill(theme.semanticAccent.color).frame(width: 20, height: 2)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(CalendarGridLayout.dayTitle(for: day, calendar: calendar))
-                .accessibilityAddTraits(index == focus ? .isSelected : [])
-            }
-        }
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .padding(.horizontal, BrevSpacing.sm)
+    private var focusDay: Date {
+        if let selectedDay { return selectedDay }
+        return days.first(where: isToday) ?? days.first ?? now
     }
-    #endif
+
+    private func moveFocus(by step: Int) {
+        if let day = calendar.date(byAdding: .day, value: step, to: focusDay) {
+            onFocusDay(day)
+            showEntireWeek = false
+        }
+    }
 
     private func selection(on day: Date) -> Binding<PIMEventOccurrence.ID?> {
         #if os(iOS)
@@ -199,7 +167,7 @@ public struct CalendarWeekView: View {
         HStack(spacing: 0) {
             if canZoom {
                 Button { showEntireWeek.toggle() } label: {
-                    Image(systemName: showEntireWeek ? "plus.magnifyingglass" : "minus.magnifyingglass")
+                    Image(systemName: showEntireWeek ? "arrow.down.forward.and.arrow.up.backward" : "calendar")
                         .foregroundStyle(theme.semanticAccent.color)
                         .frame(width: rulerWidth, height: 44)
                         .contentShape(Rectangle())
@@ -208,12 +176,25 @@ public struct CalendarWeekView: View {
                 .accessibilityLabel(showEntireWeek
                     ? String(localized: "Focus on selected days", bundle: .module)
                     : String(localized: "Show full week", bundle: .module))
+                .accessibilityValue(CalendarGridLayout.dayTitle(for: focusDay, calendar: calendar))
+                .accessibilityAction(named: Text(CalendarNavigationPresentation.previousLabel(for: .day))) {
+                    moveFocus(by: -1)
+                }
+                .accessibilityAction(named: Text(CalendarNavigationPresentation.nextLabel(for: .day))) {
+                    moveFocus(by: 1)
+                }
             } else {
                 Color.clear.frame(width: rulerWidth, height: 1).accessibilityHidden(true)
             }
             ForEach(days, id: \.self) { day in
+                let focused = canZoom && calendar.isDate(day, inSameDayAs: focusDay)
                 Button {
-                    onSelectDay(day)
+                    if canZoom, showEntireWeek {
+                        onFocusDay(day)
+                        showEntireWeek = false
+                    } else {
+                        onSelectDay(day)
+                    }
                 } label: {
                     let layout = compact ? AnyLayout(HStackLayout(spacing: BrevSpacing.xs))
                         : AnyLayout(VStackLayout(spacing: BrevSpacing.xxs))
@@ -228,7 +209,7 @@ public struct CalendarWeekView: View {
                         Text(day.formatted(CalendarGridLayout.displayStyle(.dateTime.day(), calendar: calendar)))
                             .brevFont(.subheadline)
                             .foregroundStyle(
-                                !compact && isToday(day)
+                                isToday(day)
                                     ? theme.onAccent.color
                                     : theme.textPrimary.color
                             )
@@ -237,13 +218,16 @@ public struct CalendarWeekView: View {
                             .frame(minWidth: min(32, dayCircleSize), minHeight: min(32, dayCircleSize))
                             .background(
                                 Circle().fill(
-                                    !compact && isToday(day)
+                                    isToday(day)
                                         ? theme.accent.color
                                         : Color.clear
                                 )
                             )
                     }
                     .frame(maxWidth: .infinity, minHeight: 44)
+                    .overlay(alignment: .bottom) {
+                        if focused { Capsule().fill(theme.semanticAccent.color).frame(width: 20, height: 2) }
+                    }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -252,12 +236,10 @@ public struct CalendarWeekView: View {
                         CalendarGridLayout.displayStyle(.dateTime.weekday(.wide).month().day(), calendar: calendar)
                     )
                 )
-                .accessibilityHint(
-                    String(
-                        localized: "Show this day",
-                        bundle: .module
-                    )
-                )
+                .accessibilityAddTraits(focused ? .isSelected : [])
+                .accessibilityHint(canZoom && showEntireWeek
+                    ? String(localized: "Focus on selected days", bundle: .module)
+                    : String(localized: "Show this day", bundle: .module))
             }
         }
         .dynamicTypeSize(...(canZoom && !compact ? DynamicTypeSize.large : .xxxLarge))
@@ -307,6 +289,9 @@ public struct CalendarWeekView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                     .monospacedDigit()
+                #if os(iOS)
+                    .alignmentGuide(.top) { $0[VerticalAlignment.center] }
+                #endif
                     .frame(height: hourHeight, alignment: .top)
             }
         }

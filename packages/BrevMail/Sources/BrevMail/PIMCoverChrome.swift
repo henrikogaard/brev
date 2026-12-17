@@ -43,16 +43,36 @@ struct PIMDoneButton: View {
     }
 }
 
-extension ToolbarItemPlacement {
-    /// Keep filtering opposite Sync, in the same position as the calendar layout menu.
-    static var pimFilter: ToolbarItemPlacement {
+/// On a phone's vertical toolbar, Sync occupies the slot Mail uses for Back.
+struct PIMSyncItem<Content: View>: ToolbarContent {
+    var prominent = false
+    @ViewBuilder let content: () -> Content
+
+    #if os(iOS)
+    @Environment(\.hasVerticalToolbar) private var vertical
+    #endif
+
+    var body: some ToolbarContent {
         #if os(iOS)
-        .topBarLeading
+        ToolbarItem(placement: vertical ? .topBarLeading : (prominent ? .primaryAction : .secondaryAction)) {
+            content()
+        }
         #else
-        .secondaryAction
+        ToolbarItem(placement: .primaryAction) { content() }
         #endif
     }
 }
+
+#if os(iOS)
+extension EnvironmentValues {
+    var hasVerticalToolbar: Bool {
+        #if compiler(>=6.4.1)
+        if #available(iOS 27.1, *) { return toolbarVerticalEdge != nil }
+        #endif
+        return false
+    }
+}
+#endif
 
 /// Give Sync the same toolbar slot and footprint in every organizer.
 struct PIMSyncButton: View {
@@ -113,7 +133,7 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
     @Binding var searchText: String
     let searchPrompt: String
     let onDismiss: (() -> Void)?
-    var hasGridSelection = false
+    var selection: Binding<String?> = .constant(nil)
     @ViewBuilder let list: () -> ListColumn
     @ViewBuilder let detail: () -> Detail
 
@@ -132,8 +152,8 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { done }
             }
-        } else if layout == .calendarGrid, canExpandGrid {
-            calendarGrid
+        } else if usesAdaptiveColumns {
+            adaptiveColumns
         } else if let division = hinge.organizerDivision {
             // An automatic split can collapse to an empty detail or span the fold.
             MailHingePanes(division: division, editor: .constant(nil), showsDrawer: Binding(
@@ -165,40 +185,57 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
 
     /// A flat Duo has a zero-width divider or a portrait drawer. A raised hinge
     /// must keep both columns in their own physical panes.
-    private var canExpandGrid: Bool {
+    private var usesAdaptiveColumns: Bool {
         guard let split = hinge.organizerDivision else { return horizontalSizeClass == .regular }
-        return hinge.isFlatPortrait || (split.orientation == .vertical && split.frame.width == 0)
+        return layout == .calendarGrid && (hinge.isFlatPortrait || (split.orientation == .vertical && split.frame.width == 0))
     }
 
-    private var calendarGrid: some View {
+    private var adaptiveColumns: some View {
         GeometryReader { proxy in
-            let showEvent = hasGridSelection && preferredCompactColumn == .detail
-            let sideBySide = proxy.size.width >= 760
+            let showDetail = selection.wrappedValue != nil && preferredCompactColumn == .detail
+            let directory = layout != .calendarGrid
+            let wide = proxy.size.width >= 760
+            let showList = !showDetail || (wide && (!directory || columnVisibility != .detailOnly))
+            let detailWidth = directory
+                ? min(560, proxy.size.width * 0.48)
+                : min(390, max(320, proxy.size.width / 3))
             HStack(spacing: 0) {
-                if !showEvent || sideBySide {
+                if showList {
                     NavigationStack {
                         searchableList
                             .navigationBarTitleDisplayMode(.inline)
                             .toolbar { done }
                     }
                 }
-                if showEvent {
-                    if sideBySide { Divider() }
+                if showDetail {
+                    if showList { Divider() }
                     NavigationStack {
                         detail()
                             .navigationBarTitleDisplayMode(.inline)
                             .toolbar {
                                 ToolbarItem(placement: .topBarLeading) {
                                     Button {
+                                        // Close also clears the ID so the same deep link can reopen it.
+                                        selection.wrappedValue = nil
                                         preferredCompactColumn = .sidebar
+                                        columnVisibility = .all
                                     } label: {
                                         Label(String(localized: "Close", bundle: .module), systemImage: "xmark")
                                     }
                                 }
-                                if !sideBySide { done }
+                                if directory, wide {
+                                    ToolbarItem(placement: .topBarLeading) {
+                                        Button { columnVisibility = showList ? .detailOnly : .all } label: {
+                                            Label(showList ? String(localized: "Hide Sidebar", bundle: .module)
+                                                : String(localized: "Show Sidebar", bundle: .module),
+                                                systemImage: "sidebar.left")
+                                        }
+                                    }
+                                }
+                                if !showList { done }
                             }
                     }
-                    .frame(width: sideBySide ? min(390, max(320, proxy.size.width / 3)) : nil)
+                    .frame(width: showList ? detailWidth : nil)
                 }
             }
         }
@@ -206,11 +243,14 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
 
     private var searchableList: some View {
         let toolbar = WorkspaceSearchToolbar(
+            organizer: true,
             isPhone: layout == .calendarGrid || hinge.organizerDivision != nil ||
                 (horizontalSizeClass == .compact && UIDevice.current.userInterfaceIdiom == .phone)
         )
         return list()
             .scrollContentBackground(.hidden)
+            .frame(maxWidth: usesAdaptiveColumns && layout != .calendarGrid ? 760 : .infinity)
+            .frame(maxWidth: .infinity)
             .brevMailPaneSurface(.content)
             .searchable(
                 text: $searchText, isPresented: $searchPresented, placement: toolbar.placement,
