@@ -1,5 +1,34 @@
 # Worklog
 
+## 2026-12-17 — Agent — fix/compose-draft-paint-and-list-return
+
+- Goal: two Mac compose bugs found in the live Gmail app checks for #284 on main `24ca46fb` (macmini-devbox, macOS 27). (1) A draft reopened from Drafts showed a blank body until the pointer moved over it, although the accessibility tree had the text (4 of 4 rounds, formatted and plain). (2) In a list, Return on the empty item after the last one kept the list going: the empty item stayed, the next text became a list item, and the draft saved an empty `<li>`.
+- Cause: (1) the editor's `NSTextView` starts on TextKit 2, and `drawBackground` reads `layoutManager`, which switches it to TextKit 1 inside the first draw. (2) On TextKit 1 the list markers are not text (#479), so AppKit's own check for an item holding only its marker never matches.
+- Fix: `ComposeRichTextView.viewDidMoveToWindow` reads `layoutManager` when the view joins a window, before anything is drawn. Views outside a window (tests, offscreen hosting) keep the old timing. `insertNewline` ends the list when Return lands on an empty item. At the end of the text that means removing the list from the typing attributes. Inside a list it turns the item into a plain paragraph, through `shouldChangeText`/`didChangeText` so the HTML is republished and Undo works. A list just started on the empty last line keeps its `ComposePendingList` handling.
+- Verification (macmini-devbox, `swift test --package-path packages/BrevMail`):
+  - Red on the test commit (main sources): the TextKit test and the end-of-list test fail.
+  - With only the TextKit change, both list tests fail with the app's behaviour (empty `<li>`, "After" in the list). That shows they test TextKit 1, as the app runs it.
+  - Green: `ComposeRichFormattingTests` 27/27.
+  - `--filter Compose`: 634 tests, with the same 10 macOS snapshot tests failing as on unchanged main `584db3ec` (631 tests). The 14 `ComposeViewMacOSSnapshotTests` failure images are byte-identical between main and this branch. `ComposeDraftPreservationTests` (including the emoji-emphasis signature test) passes.
+  - swiftformat and swiftlint are clean on the changed files.
+- Native check 1 (isolated mock Debug build of `feaa7de0` on macmini-devbox):
+  - Reopened formatted drafts (3 rounds) and a plain draft painted at once with the pointer still.
+  - A reply's quote showed at once.
+  - Return on an empty bulleted or numbered item ended the list, and the reopened draft kept that structure.
+  - Return on an empty middle item made a plain line, and Cmd-Z restored it.
+  - New finding: the reopened draft's lists had no bullets or numbers. Cause: `NSTextView` draws its background before it lays out the text it is about to draw, and the markers were drawn from `drawBackground`, skipping text not laid out yet. On main this was hidden: the first frame was blank, and the redraw after the hover found laid-out text.
+  - First fix (`cc711a3f`): draw the markers in a `draw(_:)` override, after `super.draw`. The new test (render once over text whose layout was invalidated, expect markers) went red to green. But `--filter Compose` then failed one more test than main: `ComposeDraftPreservationTests` "signature changes preserve restored mixed emphasis and Unicode text" saved `<strong>Bold </strong>🌱` (4/4 runs; it passes on `feaa7de0`). Overriding `draw(_:)` starts `NSTextView` on TextKit 1 even outside a window (a probe in that test read `textLayoutManager == nil` right after mounting), and TextKit 1 font fixing drops bold on the emoji.
+  - Final fix (`05c3a5a8`): no `draw(_:)` override. The markers are drawn from `drawBackground` again, and `viewWillDraw` lays out the visible text first when the editor is already on TextKit 1. The windowless editor stays on TextKit 2 (the probe reads `textLayoutManager != nil`).
+  - Verification on `05c3a5a8`: `ComposeRichFormattingTests` 28/28; `ComposeDraftPreservationTests` 27/27; `--filter Compose` 635 tests, 20 issues, the same 10 snapshot tests failing as main (631 tests, 20 issues), and the 14 failure images byte-identical to main's. swiftformat and swiftlint clean.
+- Native check 2 (isolated mock Debug build of `05c3a5a8`):
+  - Reopened draft with a bulleted and a numbered list (3 rounds, pointer still): text, bullets and numbers were all visible in the first screenshot (about 1–2 s).
+  - A 40-item list reopened and paged down with the body focused: i19–i40 showed their bullets right after the page change, and so did i1–i22 after paging back up.
+  - A plain draft painted at once.
+  - Return on an empty bulleted item ended the list, and the structure was unchanged after reopening.
+  - No keychain or system prompt appeared. The shared `eu.brevmail.brev` item was absent before and after.
+  - Scroll-wheel scrolling could not be driven remotely, and screenshots lag about 1 s, so first-frame timing is approximate.
+- Not changed: the iOS editor (TextKit 2; Return on an empty item not checked there). A draft saved earlier with an empty last item keeps it when Return is pressed on the line after it. In the running app the editor is on TextKit 1 once shown, as on main, so the emoji-bold font fixing seen in the test may also apply there; not reproduced in the app and not changed here.
+
 ## 2026-12-16 — Agent — fix/compose-close-keeps-draft
 
 - Goal: closing a macOS compose window (close button, Command-W, File > Close) lost unsaved text when no autosave had run yet.
