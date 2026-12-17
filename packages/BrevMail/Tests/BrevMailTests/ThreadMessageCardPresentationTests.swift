@@ -32,7 +32,10 @@ struct ThreadMessageBodyPresentationTests {
         }
     }
 
-    @Test("Retry in an expanded message reloads the same mailbox and message after timeout")
+    @Test(
+        "Retry in an expanded message reloads the same mailbox and message after timeout",
+        .timeLimit(.minutes(1))
+    )
     @MainActor
     func retryAfterTimeout() async throws {
         let header = try #require(MockBackend.previewMessages["inbox"]?.first)
@@ -55,10 +58,10 @@ struct ThreadMessageBodyPresentationTests {
 
         // Mounting and pressing Retry both schedule a SwiftUI task. Give each
         // load its own time to run before starting the accessibility lookup.
+        // The test's time limit bounds the wait, not a wall-clock deadline:
+        // on a busy CI host the main actor can stall past any short deadline.
         func waitForLoad(until ready: @MainActor () async -> Bool) async throws {
-            let deadline = ContinuousClock.now + .seconds(20)
-            while ContinuousClock.now < deadline {
-                if await ready() { return }
+            while await !ready() {
                 window.layoutIfNeeded()
                 window.displayIfNeeded()
                 try await Task.sleep(for: .milliseconds(25))
