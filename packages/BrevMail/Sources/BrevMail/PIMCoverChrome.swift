@@ -113,6 +113,7 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
     @Binding var searchText: String
     let searchPrompt: String
     let onDismiss: (() -> Void)?
+    var hasGridSelection = false
     @ViewBuilder let list: () -> ListColumn
     @ViewBuilder let detail: () -> Detail
 
@@ -131,6 +132,8 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { done }
             }
+        } else if layout == .calendarGrid, canExpandGrid {
+            calendarGrid
         } else if let division = hinge.organizerDivision {
             // An automatic split can collapse to an empty detail or span the fold.
             MailHingePanes(division: division, editor: .constant(nil), showsDrawer: Binding(
@@ -160,9 +163,50 @@ struct PIMNavigation<ListColumn: View, Detail: View>: View {
         }
     }
 
+    /// A flat Duo has a zero-width divider or a portrait drawer. A raised hinge
+    /// must keep both columns in their own physical panes.
+    private var canExpandGrid: Bool {
+        guard let split = hinge.organizerDivision else { return horizontalSizeClass == .regular }
+        return hinge.isFlatPortrait || (split.orientation == .vertical && split.frame.width == 0)
+    }
+
+    private var calendarGrid: some View {
+        GeometryReader { proxy in
+            let showEvent = hasGridSelection && preferredCompactColumn == .detail
+            let sideBySide = proxy.size.width >= 760
+            HStack(spacing: 0) {
+                if !showEvent || sideBySide {
+                    NavigationStack {
+                        searchableList
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar { done }
+                    }
+                }
+                if showEvent {
+                    if sideBySide { Divider() }
+                    NavigationStack {
+                        detail()
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .topBarLeading) {
+                                    Button {
+                                        preferredCompactColumn = .sidebar
+                                    } label: {
+                                        Label(String(localized: "Close", bundle: .module), systemImage: "xmark")
+                                    }
+                                }
+                                if !sideBySide { done }
+                            }
+                    }
+                    .frame(width: sideBySide ? min(390, max(320, proxy.size.width / 3)) : nil)
+                }
+            }
+        }
+    }
+
     private var searchableList: some View {
         let toolbar = WorkspaceSearchToolbar(
-            isPhone: hinge.organizerDivision != nil ||
+            isPhone: layout == .calendarGrid || hinge.organizerDivision != nil ||
                 (horizontalSizeClass == .compact && UIDevice.current.userInterfaceIdiom == .phone)
         )
         return list()

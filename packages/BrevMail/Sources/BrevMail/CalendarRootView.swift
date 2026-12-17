@@ -31,6 +31,7 @@ import SwiftUI
 /// through CalendarEditingModel.
 public struct CalendarRootView: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.calendar) private var calendar
 
     @State private var model: CalendarBrowsingModel
     /// Event authoring; nil keeps the surface read-only.
@@ -116,7 +117,8 @@ public struct CalendarRootView: View {
             hasSources: model.hasSources,
             searchText: Bindable(model).searchText,
             searchPrompt: String(localized: "Search events", bundle: .module),
-            onDismiss: onDismiss
+            onDismiss: onDismiss,
+            hasGridSelection: model.selectedOccurrence != nil
         ) {
             leadingColumn
             #if os(macOS)
@@ -146,9 +148,7 @@ public struct CalendarRootView: View {
             await resolveDriveSaveTargets()
         }
         .onChange(of: model.selectedOccurrenceID, initial: true) { _, newValue in
-            if newValue != nil {
-                preferredCompactColumn = .detail
-            }
+            preferredCompactColumn = newValue == nil ? .sidebar : .detail
             if let eventSaveRequest,
                model.selectedOccurrence?.event.id
                != eventSaveRequest.eventID {
@@ -316,7 +316,9 @@ public struct CalendarRootView: View {
                     onSelectDay: { day in
                         model.selectDay(day)
                         model.viewMode = .day
-                    }
+                    },
+                    selectedDay: model.selectedDay,
+                    onFocusDay: model.selectDay
                 )
             case .month:
                 CalendarMonthView(
@@ -326,8 +328,12 @@ public struct CalendarRootView: View {
                     selectedOccurrenceID: occurrenceSelection,
                     onSelectDay: { day in
                         model.selectDay(day)
+                        #if os(macOS)
                         model.viewMode = .day
-                    }
+                        #endif
+                    },
+                    selectedDay: model.selectedDay,
+                    onShowDay: { model.viewMode = .day }
                 )
             }
         }
@@ -709,6 +715,29 @@ public struct CalendarRootView: View {
             : String(localized: "Calendar", bundle: .module)
     }
 
+    private var compactRangeTitle: String {
+        switch model.viewMode {
+        case .week:
+            let days = model.selectedWeekDays
+            guard let start = days.first, let end = days.last else { return model.rangeTitle }
+            var style = Date.IntervalFormatStyle().month(.abbreviated).day()
+            style.timeZone = calendar.timeZone
+            style.calendar = calendar
+            style.locale = calendar.locale ?? .current
+            return (start ..< end).formatted(style)
+        case .day:
+            return model.selectedDay.formatted(CalendarGridLayout.displayStyle(
+                .dateTime.weekday(.abbreviated).day().month(.abbreviated), calendar: calendar
+            ))
+        case .month:
+            return model.selectedDay.formatted(CalendarGridLayout.displayStyle(
+                .dateTime.month(.abbreviated).year(), calendar: calendar
+            ))
+        case .agenda:
+            return model.rangeTitle.replacingOccurrences(of: " – ", with: "–")
+        }
+    }
+
     private var showsAddEvent: Bool {
         guard let editing else { return false }
         return editing.canAuthor && editing.defaultTarget != nil
@@ -723,11 +752,13 @@ public struct CalendarRootView: View {
             }
             if model.showsDateNavigation {
                 ToolbarItem(placement: .principal) {
-                    Text(model.rangeTitle)
-                        .brevFont(.headline)
+                    Text(compactRangeTitle)
+                        .accessibilityLabel(model.rangeTitle)
+                        .brevFont(model.viewMode == .agenda ? .subheadline : .headline)
+                        .fontWeight(.semibold)
                         .foregroundStyle(theme.textPrimary.color)
                         .lineLimit(2)
-                        .minimumScaleFactor(0.7)
+                        .minimumScaleFactor(0.65)
                         .multilineTextAlignment(.center)
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .accessibilityAddTraits(.isHeader)
@@ -779,6 +810,7 @@ public struct CalendarRootView: View {
                 action: model.goToNext
             )
         }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .padding(.horizontal, BrevSpacing.md)
         .background(BrevWindowSurfaceBackground(role: .content))
     }

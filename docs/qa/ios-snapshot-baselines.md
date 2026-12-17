@@ -15,6 +15,8 @@ with `TEST_RUNNER_` so they reach the test process; compare again without them.
 
 ## Required iOS 27 lane
 
+The December 17 pass uses Xcode 27.2 (27B52) and iOS 27.2 on iPhone 17 Pro in English (US). Reviewed the adaptive calendar grids, contact directory and task changes in light, dark and accessibility 3 where applicable. The directory fixtures cover both Duo postures and iPad.
+
 The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro simulator in English (US). The day grid starts near the first event, with the provider stripe and themed text. The dark month marker uses contrasting text. Task detail checks a long title with wrapping actions in light, dark and accessibility 3.
 
 | Test | Reference | Verification |
@@ -25,6 +27,12 @@ The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro
 | `PIMNativeChromeSnapshotTests/flatDirectory()` | `PIMNativeChromeSnapshotTests/flatDirectory.flat.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US. Simulated flat Duo safe area, 390 pt directory, trailing switcher and full-height contact detail. |
 | `PIMNativeChromeSnapshotTests/portraitDirectory()` | `PIMNativeChromeSnapshotTests/portraitDirectory.drawer.png` | Same environment. Flat portrait Duo with a leading directory drawer, dimmed contact detail and bottom switcher. |
 | `PIMNativeChromeSnapshotTests/agenda(variant:)` | `PIMNativeChromeSnapshotTests/agenda-variant.agenda-*.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US. System clock in light, explicit 24-hour clock in dark, stacked times and location at accessibility 3. |
+| `PIMNativeChromeSnapshotTests/dayGrid(variant:)` | `PIMNativeChromeSnapshotTests/dayGrid-variant.day-*.png` | Event titles, hours and provider colors from the first appointment. |
+| `PIMNativeChromeSnapshotTests/weekGrid(variant:)` | `PIMNativeChromeSnapshotTests/weekGrid-variant.week-*.png` | Seven-day navigation above three columns, narrowing to one at accessibility sizes. |
+| `PIMNativeChromeSnapshotTests/monthGrid(variant:)` | `PIMNativeChromeSnapshotTests/monthGrid-variant.month-*.png` | Selected date and daily agenda below the grid. |
+| `PIMNativeChromeSnapshotTests/contactRow(variant:)` | `PIMNativeChromeSnapshotTests/contactRow-variant.contact-row-*.png` | Name and subtitle hierarchy with the new row spacing. |
+| `PIMNativeChromeSnapshotTests/taskRows(variant:)` | `PIMNativeChromeSnapshotTests/taskRows-variant.task-rows-*.png` | Due dates and separate checkboxes without repeated group names. |
+| `PIMNativeChromeSnapshotTests/taskDetail(variant:)` | `PIMNativeChromeSnapshotTests/taskDetail-variant.task-detail-*.png` | Long title with wrapping actions and no duplicate completion control. |
 | `PhoneMessageListSnapshotTests/portraitDrawerHeading()` | `PhoneMessageListSnapshotTests/portraitDrawerHeading.inbox.png` | Same environment. A 401 pt inbox drawer with the account name and a four-digit unread count below the toolbar. |
 | `SettingsFormSnapshotTests/sourceSetup(variant:)` | `SettingsFormSnapshotTests/forms.source-setup-*.png` | Same environment. DAV service choices and sync disclosure in light, dark and accessibility 3. |
 | `BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError()` | `BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError.submission-error.png` | Same environment. Editing enabled for a new connection, permission disclosure and server error. |

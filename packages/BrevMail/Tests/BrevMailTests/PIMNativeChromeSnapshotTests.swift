@@ -284,9 +284,25 @@ struct PIMNativeChromeSnapshotTests {
             eventsFor: { Self.eventsOn($0) },
             collectionFor: { _ in Self.collection },
             selectedOccurrenceID: .constant(nil),
+            selectedDay: Self.date(day: 14, hour: 0),
             now: Self.today
         )
         Self.snapshot(view, variant: variant, named: "month")
+    }
+
+    @Test("Week shows readable columns around the selected day", arguments: Variant.allCases)
+    func weekGrid(variant: Variant) {
+        let day = Self.date(day: 14, hour: 0)
+        let view = CalendarWeekView(
+            days: CalendarGridLayout.weekDays(containing: day, calendar: Self.calendar),
+            allDayFor: { _ in [] },
+            lanesFor: { CalendarGridLayout.timedLanes(Self.eventsOn($0), onDay: $0, calendar: Self.calendar) },
+            collectionFor: { _ in Self.collection },
+            selectedOccurrenceID: .constant(nil),
+            selectedDay: day,
+            now: Self.today
+        )
+        Self.snapshot(view, variant: variant, named: "week")
     }
 
     @Test("the day grid labels blocks and scales its hours", arguments: Variant.allCases)

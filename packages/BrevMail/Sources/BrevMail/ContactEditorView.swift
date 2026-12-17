@@ -321,6 +321,8 @@ public struct ContactEditorView: View {
                         selection: dateBinding(at: index),
                         displayedComponents: .date
                     )
+                    // PIMContactDate.date and withDate both use the current calendar.
+                    .environment(\.timeZone, Calendar.current.timeZone)
                     .labelsHidden()
                     Toggle(
                         String(localized: "Year", bundle: .module),

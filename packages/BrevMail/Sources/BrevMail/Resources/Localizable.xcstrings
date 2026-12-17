@@ -8840,6 +8840,17 @@
         }
       }
     },
+    "Focus on selected days": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fokuser på valgte dager"
+          }
+        }
+      }
+    },
     "Focus Reading": {
       "extractionState": "manual",
       "localizations": {
@@ -16184,6 +16195,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vis alle"
+          }
+        }
+      }
+    },
+    "Show full week": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis hele uken"
           }
         }
       }

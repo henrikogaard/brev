@@ -27,12 +27,12 @@ public struct CalendarMonthView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.calendar) private var calendar
     #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     #endif
     /// The today circle and day-number box scale with Dynamic Type.
     @ScaledMetric(relativeTo: .caption) private var dayNumberSize: CGFloat = 22
     /// Compact cells keep a 44 pt-or-taller touch target at every text size.
-    @ScaledMetric(relativeTo: .caption) private var compactCellHeight: CGFloat = 56
+    @ScaledMetric(relativeTo: .caption) private var compactCellHeight: CGFloat = 49
 
     /// Weeks of seven cells covering the displayed month.
     let weeks: [[CalendarGridLayout.MonthDay]]
@@ -44,6 +44,8 @@ public struct CalendarMonthView: View {
     @Binding var selectedOccurrenceID: PIMEventOccurrence.ID?
     /// Tapping a cell lands here — the root view switches to day layout.
     let onSelectDay: (Date) -> Void
+    let selectedDay: Date?
+    let onShowDay: () -> Void
     /// Clock for the today highlight.
     let now: Date
 
@@ -55,6 +57,8 @@ public struct CalendarMonthView: View {
         collectionFor: @escaping (PIMEvent) -> PIMCollection? = { _ in nil },
         selectedOccurrenceID: Binding<PIMEventOccurrence.ID?>,
         onSelectDay: @escaping (Date) -> Void = { _ in },
+        selectedDay: Date? = nil,
+        onShowDay: @escaping () -> Void = {},
         now: Date = Date()
     ) {
         self.weeks = weeks
@@ -62,19 +66,31 @@ public struct CalendarMonthView: View {
         self.collectionFor = collectionFor
         _selectedOccurrenceID = selectedOccurrenceID
         self.onSelectDay = onSelectDay
+        self.selectedDay = selectedDay
+        self.onShowDay = onShowDay
         self.now = now
     }
 
     public var body: some View {
         VStack(spacing: 0) {
-            weekdayHeader
             #if os(macOS)
+            weekdayHeader
             GeometryReader { viewport in
                 let height = floor(viewport.size.height / CGFloat(max(weeks.count, 1)))
-                grid(height: max(Self.minimumWeekHeight, height))
+                ScrollView { grid(height: max(Self.minimumWeekHeight, height)) }
             }
             #else
-            grid(height: Self.minimumWeekHeight)
+            GeometryReader { viewport in
+                let wide = viewport.size.width >= 760 && !typeSize.isAccessibilitySize
+                let height = max(Self.minimumWeekHeight, (viewport.size.height - 40) / CGFloat(max(1, weeks.count)))
+                ScrollView {
+                    weekdayHeader
+                    grid(height: wide ? height : 0)
+                    if !wide, let selectedDay {
+                        dayAgenda(selectedDay)
+                    }
+                }
+            }
             #endif
         }
         .accessibilityElement(children: .contain)
@@ -84,21 +100,63 @@ public struct CalendarMonthView: View {
     }
 
     private func grid(height: CGFloat) -> some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ForEach(
-                    Array(weeks.enumerated()),
-                    id: \.offset
-                ) { _, week in
-                    HStack(alignment: .top, spacing: 0) {
-                        ForEach(week) { cell in
-                            dayCell(cell, height: height)
-                        }
+        VStack(spacing: 0) {
+            ForEach(
+                Array(weeks.enumerated()),
+                id: \.offset
+            ) { _, week in
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(week) { cell in
+                        dayCell(cell, height: height)
                     }
                 }
             }
         }
     }
+
+    #if os(iOS)
+    private func dayAgenda(_ date: Date) -> some View {
+        let events = eventsFor(date)
+        return VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+            Divider()
+            Button(action: onShowDay) {
+                HStack {
+                    Text(CalendarGridLayout.dayTitle(for: date, calendar: calendar))
+                        .brevFont(.headline)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .multilineTextAlignment(.leading)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .foregroundStyle(theme.semanticAccent.color)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, BrevSpacing.md)
+            .accessibilityHint(String(localized: "Show this day", bundle: .module))
+            if events.isEmpty {
+                Text("No events", bundle: .module)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .padding(.horizontal, BrevSpacing.md)
+            }
+            ForEach(events) { occurrence in
+                let selected = selectedOccurrenceID == occurrence.id
+                Button { selectedOccurrenceID = occurrence.id } label: {
+                    CalendarEventRowView(occurrence: occurrence, collection: collectionFor(occurrence.event))
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.horizontal, BrevSpacing.md)
+                        .padding(.vertical, BrevSpacing.xs)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .background(PIMSelectionRowBackground(isSelected: selected))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(.bottom, BrevSpacing.md)
+    }
+    #endif
 
     // MARK: - Weekday header
 
@@ -136,20 +194,9 @@ public struct CalendarMonthView: View {
 
     // MARK: - Day cells
 
-    /// Compact iPhone cells are about 56 pt wide: chips cannot show a title
-    /// there, so each cell becomes one button with the day number and up to
-    /// three event dots, and its label lists the events (audit P2, P3).
-    private var usesCompactCells: Bool {
-        #if os(iOS)
-        horizontalSizeClass == .compact
-        #else
-        false
-        #endif
-    }
-
     @ViewBuilder
     private func dayCell(_ cell: CalendarGridLayout.MonthDay, height: CGFloat) -> some View {
-        if usesCompactCells {
+        if height == 0 {
             compactDayCell(cell)
         } else {
             chipDayCell(cell, height: height)
@@ -178,8 +225,9 @@ public struct CalendarMonthView: View {
             .frame(width: 22, height: 22)
             .background(Circle().fill(isToday(cell.day) ? theme.accent.color : Color.clear))
         #else
-        Text(cell.day.formatted(.dateTime.day()))
-            .brevFont(.caption)
+        Text(cell.day.formatted(CalendarGridLayout.displayStyle(.dateTime.day(), calendar: calendar)))
+            .brevFont(.subheadline)
+            .monospacedDigit()
             .foregroundStyle(dayNumberColor(cell))
             .lineLimit(1)
             .minimumScaleFactor(0.6)
@@ -196,7 +244,11 @@ public struct CalendarMonthView: View {
     private func compactDayCell(_ cell: CalendarGridLayout.MonthDay) -> some View {
         let dayEvents = eventsFor(cell.day)
         return Button {
-            onSelectDay(cell.day)
+            if isSelected(cell.day) {
+                openDay(cell.day)
+            } else {
+                onSelectDay(cell.day)
+            }
         } label: {
             VStack(spacing: BrevSpacing.xxs) {
                 dayNumber(cell)
@@ -222,20 +274,36 @@ public struct CalendarMonthView: View {
                 Spacer(minLength: 0)
             }
             .padding(.vertical, BrevSpacing.xs)
-            .frame(maxWidth: .infinity, minHeight: compactCellHeight, alignment: .top)
+            .frame(maxWidth: .infinity, minHeight: max(44, min(64, compactCellHeight)), alignment: .top)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .background {
+            if isSelected(cell.day) {
+                RoundedRectangle(cornerRadius: BrevRadius.md).fill(theme.selection.color)
+            }
+        }
+        .accessibilityAddTraits(isSelected(cell.day) ? .isSelected : [])
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(BrevSeparator.color(for: theme))
                 .frame(height: 1)
         }
         .accessibilityLabel(cellLabel(cell, events: dayEvents))
-        .accessibilityHint(
-            String(localized: "Show this day", bundle: .module)
-        )
+        .accessibilityHint(String(localized: "Show this day", bundle: .module))
+        .accessibilityAction(named: Text("Show this day", bundle: .module)) { openDay(cell.day) }
+    }
+
+    private func isSelected(_ day: Date) -> Bool {
+        selectedDay.map { calendar.isDate($0, inSameDayAs: day) } ?? false
+    }
+
+    private func openDay(_ date: Date) {
+        onSelectDay(date)
+        #if os(iOS)
+        onShowDay()
+        #endif
     }
 
     private func chipDayCell(_ cell: CalendarGridLayout.MonthDay, height: CGFloat) -> some View {
@@ -251,7 +319,7 @@ public struct CalendarMonthView: View {
         let overflow = dayEvents.count - visible.count
         return VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
             Button {
-                onSelectDay(cell.day)
+                openDay(cell.day)
             } label: {
                 dayNumber(cell)
             }
@@ -266,12 +334,15 @@ public struct CalendarMonthView: View {
                     collection: collectionFor(occurrence.event),
                     isSelected: selectedOccurrenceID == occurrence.id
                 ) {
+                    #if os(iOS)
+                    onSelectDay(cell.day)
+                    #endif
                     selectedOccurrenceID = occurrence.id
                 }
             }
             if overflow > 0 {
                 Button {
-                    onSelectDay(cell.day)
+                    openDay(cell.day)
                 } label: {
                     Text(String(
                         localized: "+\(overflow) more",
@@ -293,10 +364,8 @@ public struct CalendarMonthView: View {
             Rectangle()
                 .fill(Color.clear)
                 .contentShape(Rectangle())
+                .onTapGesture { openDay(cell.day) }
         )
-        .onTapGesture {
-            onSelectDay(cell.day)
-        }
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(BrevSeparator.color(for: theme))

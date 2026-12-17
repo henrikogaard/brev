@@ -191,6 +191,23 @@ struct PIMNativeChromePresentationTests {
         #expect(CalendarNavigationPresentation.nextLabel(for: .agenda) == "Next")
     }
 
+    @Test("Week keeps the chosen day visible without squeezing seven columns into a phone")
+    func weekWindow() {
+        func window(_ focus: Int, _ width: CGFloat, large: Bool = false) -> Range<Int> {
+            CalendarNavigationPresentation.weekWindow(count: 7, focus: focus, width: width, largeText: large)
+        }
+        #expect(window(0, 382) == 0 ..< 3)
+        #expect(window(3, 402) == 2 ..< 5)
+        #expect(window(6, 402) == 4 ..< 7)
+        #expect(window(6, 382, large: true) == 6 ..< 7)
+        #expect(window(3, 867) == 0 ..< 7)
+        for width in [CGFloat(320), 382, 669, 834, 1194] {
+            for index in 0 ..< 7 {
+                #expect(window(index, width).contains(index))
+            }
+        }
+    }
+
     @Test("the minimum control size meets the 44 pt touch target")
     func minimumControlSize() {
         #expect(CalendarNavigationPresentation.minimumControlSize >= 44)

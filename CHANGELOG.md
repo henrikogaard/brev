@@ -4,6 +4,10 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Calendar on iPhone now shows a few days at a time in Week, with a button to see all seven. Month shows the selected day’s schedule below the dates. On iPad and unfolded iPhone Duo, the grid fills the available space until you open an event.
+- All-day events now stay on the same dates across time zones, from Agenda through editing. Changing dates clears unrelated event actions. Switching All Day on and back off keeps the original times.
+- Narrow Mail toolbars give the mailbox name and unread count more room. Contacts puts Copy beside each value and keeps Filter and Sync in More. Tasks shows one Complete or Reopen action and trims repeated labels.
+
 - The Mac mode switcher now fits the mailbox sidebar, with larger icons, equal spacing and a clearer selection. Switching between Mail, Calendar, Contacts and Tasks keeps the controls in place.
 - New Calendar, Contacts and Tasks connections offer editing by default. You can opt for read-only access or enable editing later from an item’s Edit button. Existing choices and server restrictions are preserved.
 - Google contact filters now distinguish groups across accounts. Disconnecting a service also disables edits to its cached items.
