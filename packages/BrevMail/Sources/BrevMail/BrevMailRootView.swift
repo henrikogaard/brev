@@ -914,6 +914,14 @@ public struct BrevMailRootView: View {
         // On iPhone the reader is pushed onto the message list's navigation
         // stack as the split view's detail column, not layered over the workspace.
         mailRootContent
+        #if os(macOS)
+        // The quick-reply bar keeps its text in memory: closing the main
+        // window or quitting saves it as a draft, like a docked reply.
+        .background {
+            MacDockedComposeTeardownBridge { saveQuickRepliesForTeardown() }
+                .frame(width: 0, height: 0)
+        }
+        #endif
     }
 
     private var mailRootContent: some View {
@@ -2711,21 +2719,26 @@ public struct BrevMailRootView: View {
                 guard let quickReplyBackend = connectedBackend(forAccountID: accountID),
                       quickReplyBackend.capabilities.contains(.smtpOAuth) else { return nil }
                 let draft = quickReplyDraft.binding(
-                    to: reply, isConversation: navigation.readerExpansionSelectionID != anchor?.id
+                    to: reply,
+                    isConversation: navigation.readerExpansionSelectionID != anchor?.id,
+                    accountID: accountID
                 )
                 return ReaderQuickReplyFooter(
                     targetID: reply.draftID,
                     bar: ReaderQuickReplyBar(
                         recipientName: quickReplyRecipientName(for: reply),
                         onSend: { text in
-                            guard !quickReplyDraft.isDelivering else { return false }
-                            quickReplyDraft.isDelivering = true
-                            defer { quickReplyDraft.isDelivering = false }
-                            let result = await sendQuickReply(
-                                text,
-                                reply: reply,
-                                backend: quickReplyBackend
-                            )
+                            guard quickReplyDraft.beginDelivery(of: reply.draftID) else { return false }
+                            defer { quickReplyDraft.endDelivery() }
+                            var result = (sent: false, draftWasSaved: false)
+                            // Tracked so quitting Brev waits for a send under way.
+                            await ComposeDismissalSaveTracker.shared.perform {
+                                result = await sendQuickReply(
+                                    text,
+                                    reply: reply,
+                                    backend: quickReplyBackend
+                                )
+                            }
                             quickReplyDraftWasSaved = result.draftWasSaved
                             return result.sent
                         },
@@ -8970,32 +8983,29 @@ public struct BrevMailRootView: View {
             return (false, false)
         }
 
-        let securityDefaults = (composeSecurityDefaultsProvider?(replyBackend.account) ?? .disabled)
-            .gated(by: replyBackend.extendedCapabilities)
-        let securityMode = OutboundMessageSecurityMode(
-            signing: securityDefaults.shouldSignByDefault,
-            encrypting: securityDefaults.shouldEncryptByDefault
-        )
-        let signatureBody = signatureContextProvider?(replyBackend.account).selectedSignature?.body
-
-        guard let draft = NotificationInlineReplyComposer.draft(
-            id: UUID().uuidString,
-            userText: userText,
-            header: reply.header,
-            accountEmail: reply.senderEmail,
-            signatureBody: signatureBody,
-            securityMode: securityMode
+        let identity = quickReplyDraft.draftIdentityForSend(of: reply.draftID)
+        guard var draft = quickReplyDraftValue(
+            id: identity.id, userText: userText, reply: reply, backend: replyBackend
         ) else {
             return (false, false)
         }
+        // A resend replaces the draft a failed send left, through its server copy.
+        draft.remoteID = identity.remoteID
 
         let outcome = await NotificationInlineReplyPipeline.deliver(
             draft: draft, accountID: replyBackend.account.id,
             save: { draft in
-                if let sourceID {
-                    return try await replyBackend.save(draft: draft, sourceID: sourceID)
+                let saved = if let sourceID {
+                    try await replyBackend.save(draft: draft, sourceID: sourceID)
+                } else {
+                    try await replyBackend.save(draft: draft)
                 }
-                return try await replyBackend.save(draft: draft)
+                // A failed send leaves this draft; closing the window then
+                // updates it instead of saving the text a second time.
+                quickReplyDraft.recordSavedDraft(
+                    id: saved.id, remoteID: saved.remoteID, text: userText, for: reply.draftID
+                )
+                return saved
             },
             send: { draft in
                 if let sourceID {
@@ -9007,11 +9017,65 @@ public struct BrevMailRootView: View {
         )
         switch outcome {
         case .sent:
+            quickReplyDraft.forgetSavedDraft(for: reply.draftID)
             return (true, false)
         case .failed(let draftWasSaved):
             return (false, draftWasSaved)
         }
     }
+
+    /// The plain-text reply draft the quick-reply bar sends or saves.
+    private func quickReplyDraftValue(
+        id: String,
+        userText: String,
+        reply: MailRootReplyTarget,
+        backend replyBackend: any MailBackend
+    ) -> Draft? {
+        let securityDefaults = (composeSecurityDefaultsProvider?(replyBackend.account) ?? .disabled)
+            .gated(by: replyBackend.extendedCapabilities)
+        let securityMode = OutboundMessageSecurityMode(
+            signing: securityDefaults.shouldSignByDefault,
+            encrypting: securityDefaults.shouldEncryptByDefault
+        )
+        let signatureBody = signatureContextProvider?(replyBackend.account).selectedSignature?.body
+        return NotificationInlineReplyComposer.draft(
+            id: id,
+            userText: userText,
+            header: reply.header,
+            accountEmail: reply.senderEmail,
+            signatureBody: signatureBody,
+            securityMode: securityMode
+        )
+    }
+
+    #if os(macOS)
+    /// Saves text typed in the quick-reply bar as drafts when the main window
+    /// closes or Brev quits; the bar keeps it only in memory. A pending undo-send
+    /// countdown is stopped and its text saved instead of sent.
+    private func saveQuickRepliesForTeardown() -> Bool {
+        for pending in quickReplyDraft.takeRepliesForTeardown() {
+            let accountID = pending.accountID
+                ?? pending.target.routing.sendingSourceID?.accountID
+                ?? selectedBackend.account.id
+            guard let replyBackend = connectedBackend(forAccountID: accountID),
+                  var draft = quickReplyDraftValue(
+                      id: pending.draftID, userText: pending.text, reply: pending.target, backend: replyBackend
+                  ) else { continue }
+            // IMAP and Gmail replace a draft through its server copy; without
+            // it the save adds a second draft next to the failed send's one.
+            draft.remoteID = pending.remoteID
+            let sourceID = pending.target.routing.sendingSourceID
+            ComposeDismissalSaveTracker.shared.track {
+                if let sourceID {
+                    _ = try? await replyBackend.save(draft: draft, sourceID: sourceID)
+                } else {
+                    _ = try? await replyBackend.save(draft: draft)
+                }
+            }
+        }
+        return true
+    }
+    #endif
 
     /// Persist and send the text entered directly in a new-mail notification.
     ///

@@ -12,6 +12,7 @@
 
 @testable import BrevBackend
 import Foundation
+import Network
 import Testing
 
 // MARK: - MailSocketConnectionFactory selection
@@ -71,6 +72,23 @@ struct NWConnectionSocketTransportTests {
             host: "imap.example.com",
             port: 993
         )
+    }
+
+    @Test("connect timeout reports the TLS error the connection waited on")
+    func timeoutReasonNamesTLSError() {
+        let tls = NWConnectionSocketTransport.timeoutReason(lastWaitingError: .tls(errSSLBadCert))
+        // Compared without English text: the reasons are localized and the
+        // test host may prefer Norwegian.
+        #expect(tls.contains("-9808"))
+        #expect(tls != NWConnectionSocketTransport.timeoutReason(lastWaitingError: nil))
+    }
+
+    @Test("connect timeout stays a timeout for non-TLS waiting errors")
+    func timeoutReasonForOtherErrors() {
+        let timedOut = NWConnectionSocketTransport.timeoutReason(lastWaitingError: nil)
+        #expect(!timedOut.isEmpty)
+        #expect(NWConnectionSocketTransport.timeoutReason(lastWaitingError: .posix(.ECONNREFUSED)) == timedOut)
+        #expect(NWConnectionSocketTransport.timeoutReason(lastWaitingError: .dns(-65554)) == timedOut)
     }
 }
 

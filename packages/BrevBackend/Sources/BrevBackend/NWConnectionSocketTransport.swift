@@ -37,6 +37,10 @@ final class NWConnectionSocketTransport: MailSocketConnection, @unchecked Sendab
     // Serializes concurrent reads so callers don't interleave partial frames.
     private let readLock = NSLock()
 
+    // Last error reported while the connection was in `.waiting`.
+    private let waitingErrorLock = NSLock()
+    private var waitingError: NWError?
+
     /// Creates a transport that will connect to `host`:`port` using implicit TLS.
     ///
     /// - Parameters:
@@ -79,9 +83,9 @@ final class NWConnectionSocketTransport: MailSocketConnection, @unchecked Sendab
                     connection.cancel()
                 }
             }
-            group.addTask {
+            group.addTask { [self] in
                 try await Task.sleep(nanoseconds: Self.connectTimeoutNanoseconds)
-                throw MailSocketError.connectionFailed("Connection timed out before the handshake completed.")
+                throw MailSocketError.connectionFailed(Self.timeoutReason(lastWaitingError: lastWaitingError))
             }
             // First task to finish decides the outcome; cancel the other. On
             // success the handshake task is already complete, so its onCancel
@@ -102,6 +106,12 @@ final class NWConnectionSocketTransport: MailSocketConnection, @unchecked Sendab
                 case .failed(let error):
                     connection.stateUpdateHandler = nil
                     continuation.resume(throwing: MailSocketError.connectionFailed(error.localizedDescription))
+                case .waiting(let error):
+                    // A rejected certificate leaves the connection waiting, not
+                    // failed. Keep waiting, since the path may still recover
+                    // (for example after a captive-portal login), but remember
+                    // the error so a timeout can report it.
+                    recordWaitingError(error)
                 case .cancelled:
                     connection.stateUpdateHandler = nil
                     continuation.resume(throwing: MailSocketError.connectionClosed)
@@ -111,6 +121,30 @@ final class NWConnectionSocketTransport: MailSocketConnection, @unchecked Sendab
             }
             connection.start(queue: .global(qos: .userInitiated))
         }
+    }
+
+    private func recordWaitingError(_ error: NWError) {
+        waitingErrorLock.lock()
+        defer { waitingErrorLock.unlock() }
+        waitingError = error
+    }
+
+    private var lastWaitingError: NWError? {
+        waitingErrorLock.lock()
+        defer { waitingErrorLock.unlock() }
+        return waitingError
+    }
+
+    /// Reason for a connect timeout: the TLS error the connection was waiting
+    /// on, such as a rejected certificate, or a plain timeout otherwise.
+    static func timeoutReason(lastWaitingError: NWError?) -> String {
+        if let lastWaitingError, case .tls = lastWaitingError {
+            return String(
+                localized: "TLS handshake failed: \(lastWaitingError.localizedDescription)",
+                bundle: .module
+            )
+        }
+        return String(localized: "Connection timed out before the handshake completed.", bundle: .module)
     }
 
     /// Read up to `maxLength` bytes from the stream.
