@@ -4,31 +4,33 @@
   "sourceCommit": "6746ec14072dffee83c3bcec2852ef480a4c66eb",
   "language": "en",
   "pathBase": "repository root",
-  "data": "Fictional content and initial selection in temporary native test builds",
+  "data": "Fictional content, local sender illustrations and initial selection in temporary native test builds",
   "screenshots": [
     {
       "path": "docs/screenshots/macos-mail-light.png",
       "width": 1460,
       "height": 826,
-      "bytes": 287262,
+      "bytes": 299757,
       "device": "Mac",
       "surface": "Mail",
       "role": "hero",
       "appearance": "light",
       "theme": "Paper",
-      "alt": "Brev on Mac with two mail profiles, a threaded inbox and a conversation about a weekend in Hemsedal."
+      "alt": "Brev on Mac with two mail profiles, a threaded inbox and a conversation about a weekend in Hemsedal.",
+      "captured": "2026-12-17"
     },
     {
       "path": "docs/screenshots/macos-mail-dark.png",
       "width": 1460,
       "height": 826,
-      "bytes": 286194,
+      "bytes": 298602,
       "device": "Mac",
       "surface": "Mail",
       "role": "hero",
       "appearance": "dark",
       "theme": "Graphite",
-      "alt": "Brev on Mac with two mail profiles, a threaded inbox and a conversation about a weekend in Hemsedal."
+      "alt": "Brev on Mac with two mail profiles, a threaded inbox and a conversation about a weekend in Hemsedal.",
+      "captured": "2026-12-17"
     },
     {
       "path": "docs/screenshots/macos-calendar-light.png",
@@ -106,49 +108,53 @@
       "path": "docs/screenshots/ios-inbox-light.png",
       "width": 1206,
       "height": 2622,
-      "bytes": 397814,
+      "bytes": 420038,
       "device": "iPhone",
       "surface": "Inbox",
       "role": "mobile hero",
       "appearance": "light",
       "theme": "Paper",
-      "alt": "The iPhone inbox groups four messages about Hemsedal into one conversation."
+      "alt": "The iPhone inbox groups four messages about Hemsedal into one conversation.",
+      "captured": "2026-12-17"
     },
     {
       "path": "docs/screenshots/ios-inbox-dark.png",
       "width": 1206,
       "height": 2622,
-      "bytes": 386068,
+      "bytes": 408714,
       "device": "iPhone",
       "surface": "Inbox",
       "role": "mobile hero",
       "appearance": "dark",
       "theme": "Graphite",
-      "alt": "The iPhone inbox groups four messages about Hemsedal into one conversation."
+      "alt": "The iPhone inbox groups four messages about Hemsedal into one conversation.",
+      "captured": "2026-12-17"
     },
     {
       "path": "docs/screenshots/ios-reader-light.png",
       "width": 1206,
       "height": 2622,
-      "bytes": 387222,
+      "bytes": 400527,
       "device": "iPhone",
       "surface": "Conversation",
       "role": "reply",
       "appearance": "light",
       "theme": "Paper",
-      "alt": "Jonas offers to drive to Hemsedal in a conversation with a Quick Reply field."
+      "alt": "Jonas offers to drive to Hemsedal in a conversation with a Quick Reply field.",
+      "captured": "2026-12-17"
     },
     {
       "path": "docs/screenshots/ios-reader-dark.png",
       "width": 1206,
       "height": 2622,
-      "bytes": 335993,
+      "bytes": 349660,
       "device": "iPhone",
       "surface": "Conversation",
       "role": "reply",
       "appearance": "dark",
       "theme": "Graphite",
-      "alt": "Jonas offers to drive to Hemsedal in a conversation with a Quick Reply field."
+      "alt": "Jonas offers to drive to Hemsedal in a conversation with a Quick Reply field.",
+      "captured": "2026-12-17"
     },
     {
       "path": "docs/screenshots/ios-calendar-light.png",
@@ -250,25 +256,27 @@
       "path": "docs/screenshots/ipad-mail-light.png",
       "width": 1668,
       "height": 2420,
-      "bytes": 616044,
+      "bytes": 631701,
       "device": "iPad",
       "surface": "Mail",
       "role": "split view",
       "appearance": "light",
       "theme": "Paper",
-      "alt": "The inbox beside a conversation about Hemsedal on iPad."
+      "alt": "The inbox beside a conversation about Hemsedal on iPad.",
+      "captured": "2026-12-17"
     },
     {
       "path": "docs/screenshots/ipad-mail-dark.png",
       "width": 1668,
       "height": 2420,
-      "bytes": 586128,
+      "bytes": 603023,
       "device": "iPad",
       "surface": "Mail",
       "role": "split view",
       "appearance": "dark",
       "theme": "Graphite",
-      "alt": "The inbox beside a conversation about Hemsedal on iPad."
+      "alt": "The inbox beside a conversation about Hemsedal on iPad.",
+      "captured": "2026-12-17"
     },
     {
       "path": "docs/screenshots/ios-compose-light.png",
@@ -346,73 +354,79 @@
       "path": "docs/screenshots/ipad-landscape-mail-light.png",
       "width": 2420,
       "height": 1668,
-      "bytes": 619934,
+      "bytes": 638948,
       "device": "iPad",
       "surface": "Mail in landscape",
       "role": "three columns",
       "appearance": "light",
       "theme": "Paper",
-      "alt": "Mailboxes, inbox and a conversation side by side with the workspace switcher at the right."
+      "alt": "Mailboxes, inbox and a conversation side by side with the workspace switcher at the right.",
+      "captured": "2026-12-17"
     },
     {
       "path": "docs/screenshots/ipad-landscape-mail-dark.png",
       "width": 2420,
       "height": 1668,
-      "bytes": 580053,
+      "bytes": 599548,
       "device": "iPad",
       "surface": "Mail in landscape",
       "role": "three columns",
       "appearance": "dark",
       "theme": "Graphite",
-      "alt": "Mailboxes, inbox and a conversation side by side with the workspace switcher at the right."
+      "alt": "Mailboxes, inbox and a conversation side by side with the workspace switcher at the right.",
+      "captured": "2026-12-17"
     },
     {
       "path": "docs/screenshots/duo-mail-light.png",
       "width": 2853,
       "height": 2007,
-      "bytes": 812267,
+      "bytes": 845022,
       "device": "iPhone Duo",
       "surface": "Mail in landscape",
       "role": "unfolded reader",
       "appearance": "light",
       "theme": "Paper",
-      "alt": "An unfolded iPhone Duo with the inbox beside a conversation, Quick Reply and a vertical workspace switcher."
+      "alt": "An unfolded iPhone Duo with the inbox beside a conversation, Quick Reply and a vertical workspace switcher.",
+      "captured": "2026-12-17"
     },
     {
       "path": "docs/screenshots/duo-mail-dark.png",
       "width": 2853,
       "height": 2007,
-      "bytes": 737522,
+      "bytes": 770083,
       "device": "iPhone Duo",
       "surface": "Mail in landscape",
       "role": "unfolded reader",
       "appearance": "dark",
       "theme": "Graphite",
-      "alt": "An unfolded iPhone Duo with the inbox beside a conversation, Quick Reply and a vertical workspace switcher."
+      "alt": "An unfolded iPhone Duo with the inbox beside a conversation, Quick Reply and a vertical workspace switcher.",
+      "captured": "2026-12-17"
     },
     {
       "path": "docs/screenshots/duo-drawer-light.png",
       "width": 2007,
       "height": 2853,
-      "bytes": 655555,
+      "bytes": 680836,
       "device": "iPhone Duo",
       "surface": "Inbox in portrait",
       "role": "portrait drawer",
       "appearance": "light",
       "theme": "Paper",
-      "alt": "The inbox slides over the open conversation on an unfolded iPhone Duo in portrait."
+      "alt": "The inbox slides over the open conversation on an unfolded iPhone Duo in portrait.",
+      "captured": "2026-12-17"
     },
     {
       "path": "docs/screenshots/duo-drawer-dark.png",
       "width": 2007,
       "height": 2853,
-      "bytes": 604145,
+      "bytes": 630723,
       "device": "iPhone Duo",
       "surface": "Inbox in portrait",
       "role": "portrait drawer",
       "appearance": "dark",
       "theme": "Graphite",
-      "alt": "The inbox slides over the open conversation on an unfolded iPhone Duo in portrait."
+      "alt": "The inbox slides over the open conversation on an unfolded iPhone Duo in portrait.",
+      "captured": "2026-12-17"
     }
   ],
   "artwork": [

@@ -50,14 +50,6 @@ enum NotificationInlineReplyComposer {
     }
 }
 
-enum NotificationInlineReplyAvailabilityPolicy {
-    /// Notification actions cannot expose Brev's in-app Undo Send affordance,
-    /// so only offer immediate reply when no cancellation delay is configured.
-    static func allows(undoSendDelaySeconds: Int) -> Bool {
-        undoSendDelaySeconds == 0
-    }
-}
-
 enum NotificationInlineReplyOutcome: Equatable, Sendable {
     case sent
     case failed(draftWasSaved: Bool)

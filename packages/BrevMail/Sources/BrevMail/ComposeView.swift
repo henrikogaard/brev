@@ -909,7 +909,7 @@ public struct ComposeView: View {
                     title: Text(warning.title),
                     message: Text(warning.message),
                     primaryButton: .default(Text("Send Anyway", bundle: .module)) {
-                        Task { await send(bypassingSendGuard: true) }
+                        startSend(bypassingSendGuard: true)
                     },
                     secondaryButton: .cancel()
                 )
@@ -2317,10 +2317,25 @@ public struct ComposeView: View {
         if pendingUndoSendTask != nil {
             cancelUndoSend()
         } else {
-            beginUndoSend {
-                await send()
-            }
+            startSend(bypassingSendGuard: false)
         }
+    }
+
+    /// Runs the security and send-warning checks before the Undo Send
+    /// countdown, so a warning never follows the countdown (`ComposeSendStart`).
+    private func startSend(bypassingSendGuard: Bool) {
+        if let securityWarning = sendSecurityWarning() {
+            errorMessage = securityWarning
+            return
+        }
+        ComposeSendStart.start(
+            bypassingSendGuard: bypassingSendGuard,
+            snapshot: { currentSendGuardSnapshot() },
+            preferences: ComposeSendGuardPreferences.load(),
+            warn: { pendingSendGuardWarning = $0 },
+            beginCountdown: { beginUndoSend(action: $0) },
+            send: { await send(bypassingSendGuard: $0) }
+        )
     }
 
     private var sendButton: some View {
@@ -4660,27 +4675,32 @@ public struct ComposeView: View {
         )
     }
 
+    /// The S/MIME problem that blocks sending, if any: an account that cannot
+    /// sign or encrypt, or a missing trusted identity.
+    private func sendSecurityWarning() -> String? {
+        if let unsupportedWarning = ComposeSecurityPresentation.unsupportedBackendWarning(
+            isSigningEnabled: signMessage,
+            isEncryptionEnabled: encryptMessage,
+            supportsOutboundSMIME: selectedComposeBackend.extendedCapabilities.contains(.outboundSMIME)
+        ) {
+            return unsupportedWarning
+        }
+        return ComposeSecurityPresentation.missingKeyWarning(
+            isSigningEnabled: signMessage,
+            hasTrustedSigningIdentity: hasTrustedSigningIdentity,
+            isEncryptionEnabled: encryptMessage,
+            hasTrustedEncryptionIdentity: hasTrustedEncryptionIdentity
+        )
+    }
+
     func send(bypassingSendGuard: Bool = false) async {
         guard canSend else { return }
         guard !ComposeQuotedBodyUpgradePolicy.blocksSending(
             isUpgradePending: isQuotedBodyUpgradePending
         ) else { return }
         guard canStartComposeOperation(kind: .send) else { return }
-        if let unsupportedWarning = ComposeSecurityPresentation.unsupportedBackendWarning(
-            isSigningEnabled: signMessage,
-            isEncryptionEnabled: encryptMessage,
-            supportsOutboundSMIME: selectedComposeBackend.extendedCapabilities.contains(.outboundSMIME)
-        ) {
-            errorMessage = unsupportedWarning
-            return
-        }
-        if let missingKeyWarning = ComposeSecurityPresentation.missingKeyWarning(
-            isSigningEnabled: signMessage,
-            hasTrustedSigningIdentity: hasTrustedSigningIdentity,
-            isEncryptionEnabled: encryptMessage,
-            hasTrustedEncryptionIdentity: hasTrustedEncryptionIdentity
-        ) {
-            errorMessage = missingKeyWarning
+        if let securityWarning = sendSecurityWarning() {
+            errorMessage = securityWarning
             return
         }
         if !bypassingSendGuard,

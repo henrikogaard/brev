@@ -10906,12 +10906,11 @@ public struct BrevMailRootView: View {
         guard matchesFilter else { return }
 
         if decision.shouldDeliver {
+            // A notification reply sends at once: Undo Send applies to the
+            // compose window and the reader, which can show the Undo control.
             let allowsInlineReply = supportsCachedHeaders
                 && backend.capabilities.contains(.smtpOAuth)
                 && preview != nil
-                && NotificationInlineReplyAvailabilityPolicy.allows(
-                    undoSendDelaySeconds: ComposeUndoSendPolicy.delaySeconds()
-                )
             await notificationCenter.postNewMailNotification(
                 from: preview?.from ?? Correspondent(name: nil, email: ""),
                 subject: preview?.subject ?? "",

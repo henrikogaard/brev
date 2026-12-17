@@ -60,7 +60,7 @@ struct SignInCodeVerificationGuidanceSnapshotTests {
             Spacer(minLength: 0)
         }
         .padding(20)
-        .frame(width: 640, height: 430, alignment: .topLeading)
+        .frame(width: 640, height: 500, alignment: .topLeading)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .tint(theme.accent.color)
@@ -72,7 +72,7 @@ struct SignInCodeVerificationGuidanceSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
-            of: Self.retinaImage(of: host, size: CGSize(width: 640, height: 430)),
+            of: Self.retinaImage(of: host, size: CGSize(width: 640, height: 500)),
             as: .image(precision: 0.99),
             named: "signin-code-verification-guidance-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil

@@ -26,14 +26,39 @@ struct ComposeUndoSendPolicyTests {
         #expect(ComposeUndoSendPolicy.delaySeconds(defaults: defaults) == 10)
     }
 
-    @Test("negative stored delay is treated as off")
-    func negativeStoredDelayIsOff() {
-        let suiteName = "ComposeUndoSendPolicyTests.negative"
+    @Test("an unset delay matches the five-second Settings default")
+    func unsetDelayDefaultsToFiveSeconds() {
+        let suiteName = "ComposeUndoSendPolicyTests.unset"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        defaults.set(-5, forKey: ComposeUndoSendPolicy.delayKey)
+
+        #expect(ComposeUndoSendPolicy.delaySeconds(defaults: defaults) == 5)
+    }
+
+    @Test("an explicit Off choice sends at once")
+    func explicitOffSendsAtOnce() {
+        let suiteName = "ComposeUndoSendPolicyTests.off"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(0, forKey: ComposeUndoSendPolicy.delayKey)
 
         #expect(ComposeUndoSendPolicy.delaySeconds(defaults: defaults) == 0)
+    }
+
+    @Test("an unknown stored delay falls back to the default, as Settings shows it")
+    func unknownStoredDelayFallsBackToDefault() {
+        let suiteName = "ComposeUndoSendPolicyTests.unknown"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        for stored in [-5, 7, 99] {
+            defaults.set(stored, forKey: ComposeUndoSendPolicy.delayKey)
+            #expect(ComposeUndoSendPolicy.delaySeconds(defaults: defaults) == 5)
+        }
+        for stored in [0, 5, 10, 30] {
+            defaults.set(stored, forKey: ComposeUndoSendPolicy.delayKey)
+            #expect(ComposeUndoSendPolicy.delaySeconds(defaults: defaults) == stored)
+        }
     }
 
     @Test("countdown emits every visible second before send")

@@ -322,10 +322,6 @@ extension SettingsSection {
                 String(localized: "Enable quiet hours", bundle: .module),
                 String(localized: "Starts at", bundle: .module),
                 String(localized: "Ends at", bundle: .module),
-                String(localized: "Closed-App Push (Self-Hosted)", bundle: .module),
-                String(localized: "Enable self-hosted closed-app push", bundle: .module),
-                String(localized: "Push relay URL", bundle: .module),
-                String(localized: "JMAP WebPush", bundle: .module),
             ]
         case .updates: return [
                 String(localized: "Updates", bundle: .module),
@@ -372,14 +368,7 @@ extension SettingsSection {
         if controlTitle == String(localized: "Open Brev at login", bundle: .module) {
             return String(localized: "Keep checking mail in the background", bundle: .module)
         }
-        let pushRelayGroupTitle = String(localized: "Closed-App Push (Self-Hosted)", bundle: .module)
-        let pushRelayAliases: Set<String> = [
-            pushRelayGroupTitle,
-            String(localized: "Enable self-hosted closed-app push", bundle: .module),
-            String(localized: "Push relay URL", bundle: .module),
-            String(localized: "JMAP WebPush", bundle: .module)
-        ]
-        return pushRelayAliases.contains(controlTitle) ? pushRelayGroupTitle : controlTitle
+        return controlTitle
     }
 }
 

@@ -422,6 +422,8 @@ struct ThreadInlineChildRow: View {
     /// "Now" for the relative date label. Injectable so snapshots don't
     /// drift as wall-clock time passes the fixture date.
     var referenceDate = Date()
+    /// macOS hover quick-triage actions; nil shows none.
+    var quickActions: MessageRowQuickActions?
 
     var body: some View {
         let dotDiameter: CGFloat = {
@@ -548,6 +550,9 @@ struct ThreadInlineChildRow: View {
         #endif
         .contentShape(Rectangle())
         .onTapGesture { onSelect() }
+        // After the tap gesture so the buttons get their own clicks; before
+        // `onHover` so the pointer on the bar keeps the row hovered.
+        .overlay(alignment: .topTrailing) { quickActionsBar(rowVerticalPadding: rowVerticalPadding) }
         .onHover { hovering in
             #if os(macOS)
             if hovering, MailLiveScrollMonitor.shared.isLiveScrolling {
@@ -562,6 +567,29 @@ struct ThreadInlineChildRow: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAddTraits(isHighlighted ? .isSelected : [])
         .accessibilityAction { onSelect() }
+        .messageRowQuickActionAccessibility(quickActions, header: header)
+    }
+
+    /// Hover quick-triage bar over the sender line's trailing date (macOS).
+    @ViewBuilder
+    private func quickActionsBar(rowVerticalPadding: CGFloat) -> some View {
+        #if os(macOS)
+        if let quickActions {
+            let controlSide: CGFloat = 18
+            let barHeight = controlSide + 2 * BrevSpacing.xxs
+            MessageRowQuickActionsBar(
+                hoverState: hoverState,
+                quickActions: quickActions,
+                header: header,
+                isInSelectionMode: isInSelectionMode,
+                backing: isHighlighted ? rowSelectionFill : theme.bgSecondary.color,
+                foreground: isHighlighted ? selectionPalette.text.color : theme.textSecondary.color,
+                controlSide: controlSide
+            )
+            .padding(.top, topOpeningSpacing + max(0, rowVerticalPadding + (senderPointSize * 1.2 - barHeight) / 2))
+            .padding(.trailing, BrevSpacing.md)
+        }
+        #endif
     }
 
     /// Relative label via the shared list formatter instead of SwiftUI's

@@ -290,6 +290,7 @@ struct BrevApp: App {
                 reconcileBackgroundMail()
                 if !IsolatedMockConfiguration.isRequested() {
                     await RetiredSecurityMaterialMigration.run()
+                    RetiredPushRelayCleanup.run()
                 }
                 updateController.startIfConfigured()
                 // A mailto: launch URL can arrive in the app delegate before
@@ -302,6 +303,11 @@ struct BrevApp: App {
                 await session.ensureAccountsRestored()
                 sessionRestoreAttempted = true
                 let storedAccountBackendIdentifiers = await (session.accountStore.accounts).map(\.backendIdentifier)
+                // Runs before anything can be sent, using the stored accounts as the
+                // existing-install marker.
+                ComposeUndoSendDefaultMigration.run(
+                    hasExistingAccounts: storedAccountBackendIdentifiers.contains { $0 != BrevAccount.demoBackendIdentifier }
+                )
                 didStartWithoutAccounts = PrivacyOnboardingPresentationPolicy.didStartWithoutAccounts(
                     storedAccountBackendIdentifiers: storedAccountBackendIdentifiers,
                     visibleBackendIdentifiers: session.visibleBackends.map(\.account.backendIdentifier),

@@ -130,7 +130,7 @@ with 11 light and 34 dark choices. Accent colors can be set independently.
 
 ## Scope and provenance
 
-Captured on 16 December 2026 in English from [6746ec14](https://github.com/henrikogaard/brev/commit/6746ec14072dffee83c3bcec2852ef480a4c66eb).
+Captured on 16 and 17 December 2026 in English from [6746ec14](https://github.com/henrikogaard/brev/commit/6746ec14072dffee83c3bcec2852ef480a4c66eb).
 The Mac app captured its own test window on macOS 27 at 1×. The iPhone 17 Pro,
 iPhone Duo and iPad Pro 11-inch (M5) ran in Simulator on 27.2. The iPad status
 bar uses the simulator’s Norwegian date format. These screens show the source
@@ -138,6 +138,11 @@ revision above. Individual downloads may be newer or older.
 Temporary fixtures supplied fictional messages, people, events and tasks and
 opened the relevant screens in the test builds. The organizer lists show
 read-only data. No real mailbox or service account was connected.
+
+The 14 Mail images dated 17 December in the manifest use local illustrations
+to show how Gravatar portraits and BIMI logos look alongside initials. The
+sender marks are fictional. The test builds made no live avatar lookups.
+The other images use the capture date at the top of the manifest.
 
 Brev is open source under the [MIT license](../../LICENSE). See the
 [README](../../README.md) for platform and provider support and the

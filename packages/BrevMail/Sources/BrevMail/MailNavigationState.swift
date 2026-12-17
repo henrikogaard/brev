@@ -1045,17 +1045,12 @@ public final class MailNavigationState {
         }
     }
 
-    /// Move the reading-pane selection for a Home / End / Page Up / Page Down
-    /// key. Other commands, and an empty list, leave the selection unchanged.
-    func moveSelection(_ command: MessageListKeyCommand) {
-        let current = selectedMessageID.flatMap { currentFolderIndex(of: $0) }
-        guard let target = MessageListKeyboardNavigation.targetIndex(
-            for: command,
-            current: current,
-            count: currentFolderHeaders.count
-        ) else { return }
-        readerExpansionSelectionID = currentFolderHeaders[target].id
-        selectedMessageID = currentFolderHeaders[target].id
+    /// Selects a list row the arrow keys landed on, the way ↑ and ↓ always
+    /// have: the reader opens that exact message, expanded.
+    func selectKeyboardRow(_ id: MessageHeader.ID) {
+        guard id != selectedMessageID else { return }
+        readerExpansionSelectionID = id
+        selectedMessageID = id
     }
 
     /// Ask the active message list to refetch the currently visible

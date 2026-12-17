@@ -46,12 +46,6 @@ extension GmailAPITransporting {
 }
 
 extension GmailAPIClientProtocol {
-    func watchMailbox(topicName: String, labelIDs: [String]) async throws -> GmailWatchResponse {
-        throw GmailAPIError.invalidRequest
-    }
-
-    func stopWatch() async throws { throw GmailAPIError.invalidRequest }
-
     func modifyMessageLabels(id: String, addLabelIDs: [String],
                              removeLabelIDs: [String]) async throws -> GmailMessage { throw GmailAPIError.invalidRequest }
     func modifyThreadLabels(id: String, addLabelIDs: [String],

@@ -26,7 +26,7 @@ struct ComposeSettingsTests {
         #expect(settings.attachmentReminderEnabled)
         #expect(settings.externalRecipientWarningEnabled)
         #expect(settings.quotePlacement == .belowReply)
-        #expect(settings.undoSendDelay == .off)
+        #expect(settings.undoSendDelay == .fiveSeconds)
         #expect(settings.textCheckingEnabled)
     }
 
@@ -59,7 +59,15 @@ struct ComposeSettingsTests {
 
         #expect(settings.messageFormat == .automatic)
         #expect(settings.quotePlacement == .belowReply)
-        #expect(settings.undoSendDelay == .off)
+        #expect(settings.undoSendDelay == .fiveSeconds)
+    }
+
+    @Test("an explicit Off choice survives the five-second default")
+    func explicitOffSurvivesDefault() throws {
+        let defaults = try Self.makeDefaults()
+        defaults.set(ComposeUndoSendDelay.off.rawValue, forKey: ComposeSettings.Key.undoSendDelay)
+
+        #expect(ComposeSettings.load(from: defaults).undoSendDelay == .off)
     }
 
     private static func makeDefaults() throws -> UserDefaults {

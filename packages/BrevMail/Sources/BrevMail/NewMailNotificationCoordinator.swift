@@ -84,7 +84,6 @@ public final class NewMailNotificationCoordinator {
     private let badgeUpdater: UnreadBadgeUpdater
     private let notificationSettingsProvider: () -> NotificationSettings
     private let vipSettingsProvider: () -> VIPSenderSettings
-    private let undoSendDelaySecondsProvider: () -> Int
     private let refreshBackends: @Sendable ([any MailBackend]) async -> String?
     private let postNotification: @MainActor (NewMailAlertDelivery) async -> Void
     private let dismissNotifications: @MainActor (_ accountID: String, _ messageIDs: [String]) -> Void
@@ -110,7 +109,6 @@ public final class NewMailNotificationCoordinator {
         badgeUpdater: UnreadBadgeUpdater? = nil,
         notificationSettingsProvider: @escaping () -> NotificationSettings = { NotificationSettings.load() },
         vipSettingsProvider: @escaping () -> VIPSenderSettings = { VIPSenderSettings.load() },
-        undoSendDelaySecondsProvider: @escaping () -> Int = { ComposeUndoSendPolicy.delaySeconds() },
         refreshBackends: (@Sendable ([any MailBackend]) async -> String?)? = nil,
         postNotification: (@MainActor (NewMailAlertDelivery) async -> Void)? = nil,
         dismissNotifications: (@MainActor (_ accountID: String, _ messageIDs: [String]) -> Void)? = nil,
@@ -127,7 +125,6 @@ public final class NewMailNotificationCoordinator {
         self.badgeUpdater = resolvedBadgeUpdater
         self.notificationSettingsProvider = notificationSettingsProvider
         self.vipSettingsProvider = vipSettingsProvider
-        self.undoSendDelaySecondsProvider = undoSendDelaySecondsProvider
         self.refreshBackends = refreshBackends ?? { backends in
             await MailFetchScheduler.performBackgroundRefresh(backends: backends)
         }
@@ -360,11 +357,10 @@ public final class NewMailNotificationCoordinator {
         let cachedProvider = supportsCachedHeaders
             ? backend.extensionService(CachedMessageHeaderProviding.self)
             : nil
+        // A notification reply sends at once: Undo Send applies to the
+        // compose window and the reader, which can show the Undo control.
         let canInlineReply = supportsCachedHeaders
             && backend.capabilities.contains(.smtpOAuth)
-            && NotificationInlineReplyAvailabilityPolicy.allows(
-                undoSendDelaySeconds: undoSendDelaySecondsProvider()
-            )
 
         for messageID in messageIDs.prefix(Self.maxAlertsPerBackgroundCycle) {
             let preview = await cachedProvider?.cachedMessageHeader(
@@ -466,10 +462,8 @@ public final class NewMailNotificationCoordinator {
         guard decision.shouldDeliver else { return }
 
         let vipSettings = vipSettingsProvider()
+        // A notification reply sends at once; see the comment above.
         let canInlineReply = backend.capabilities.contains(.smtpOAuth)
-            && NotificationInlineReplyAvailabilityPolicy.allows(
-                undoSendDelaySeconds: undoSendDelaySecondsProvider()
-            )
 
         for header in newlyArrivedUnread.prefix(Self.maxAlertsPerBackgroundCycle) {
             guard NewMailNotificationPolicy.matchesAlertFilter(

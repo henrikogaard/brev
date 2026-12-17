@@ -83,6 +83,37 @@ struct ComposeDraftPreservationTests {
         #expect(persisted.remoteID == original.remoteID)
     }
 
+    @Test("formatted quote lines and blank lines after lists reopen in the hosted editor and save back unchanged",
+          arguments: [
+              (
+                  "Top<br>&gt; first <strong>and</strong> more<br><blockquote>second</blockquote>",
+                  "Top\n> first and more\n> second"
+              ),
+              ("<em>&gt; quoted line</em>", "> quoted line"),
+              ("<ul><li>one</li></ul><div><br></div>after", "one\n\nafter")
+          ], [false, true])
+    func serializerRoundTripFixtures(fixture: (html: String, text: String), autosave: Bool) async throws {
+        let backend = MockBackend()
+        let original = try await backend.save(draft: Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Round trip",
+            htmlBody: fixture.html
+        ))
+        let harness = try Harness(backend: backend, original: original)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let native = try #require(harness.editor)
+        #expect(native.string == fixture.text)
+        #expect(ComposeRichTextHTMLSerializer.html(from: native.attributedString()) == fixture.html)
+        if autosave {
+            await harness.mounted?.autoSaveDraftAfterInactivity()
+        } else {
+            await harness.mounted?.saveDraft()
+        }
+        #expect(try await backend.draft(for: original.remoteID ?? original.id)?.htmlBody == fixture.html)
+    }
+
     @Test("no-reply opt-in survives existing and crash-recovered draft saves", arguments: [false, true])
     func noReplyRequestSurvivesRestoration(recovery: Bool) async throws {
         let backend = MockBackend()
