@@ -238,7 +238,6 @@ final class ComposeRichTextView: NSTextView, ComposeBodyEditorRichActions {
                 layoutManager: layoutManager,
                 container: container
             )
-            drawListMarkers(in: rect)
             if let quoteBarRange, NSMaxRange(quoteBarRange) <= textStorage.length {
                 let glyphRange = layoutManager.glyphRange(
                     forCharacterRange: quoteBarRange,
@@ -255,6 +254,14 @@ final class ComposeRichTextView: NSTextView, ComposeBodyEditorRichActions {
                 NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
             }
         }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        // After the text, not in `drawBackground`: `NSTextView` draws the
+        // background before it lays out the text in `dirtyRect`, so text drawn
+        // for the first time (a reopened Draft) got no markers until a redraw.
+        drawListMarkers(in: dirtyRect)
     }
 
     override func setSelectedRanges(

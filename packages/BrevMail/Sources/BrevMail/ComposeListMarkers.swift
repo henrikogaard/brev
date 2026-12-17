@@ -271,6 +271,7 @@ struct ComposeListMarkerPlacement {
 
 extension ComposeRichTextView {
     /// Paints the list markers in `rect`; see `listMarkerPlacements(in:)`.
+    /// Called after the text is drawn, so the text in `rect` is laid out.
     /// Only text already laid out gets its marker: `NSTextView` draws only
     /// laid-out glyphs, and layout forced here, mid-draw, could paint markers
     /// beside text that is not drawn until a later pass.
