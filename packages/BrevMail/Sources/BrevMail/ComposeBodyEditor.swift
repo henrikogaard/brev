@@ -16,7 +16,10 @@ import BrevThemes
 import SwiftUI
 import UniformTypeIdentifiers
 
-private func updateAttributedEditorText(_ text: String, storage: NSMutableAttributedString) {
+/// Replaces only the span that differs between the editor storage and `text`,
+/// so untouched runs keep their attributes, quote protection and inline-image
+/// identity. Positions follow UTF-16, matching `NSString`.
+func updateAttributedEditorText(_ text: String, storage: NSMutableAttributedString) {
     let previous = storage.string as NSString
     let incoming = text as NSString
     let prefixLength = zip(storage.string.unicodeScalars, text.unicodeScalars)
