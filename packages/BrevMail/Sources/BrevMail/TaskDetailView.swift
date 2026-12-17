@@ -63,7 +63,11 @@ public struct TaskDetailView: View {
                             systemImage: task.isCompleted ? "arrow.uturn.backward" : "checkmark"
                         )
                         #if os(iOS)
+                        .brevFont(.body)
+                        .fontWeight(.semibold)
+                        .padding(.horizontal, BrevSpacing.md)
                         .frame(minHeight: 44)
+                        .background(theme.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md))
                         #endif
                         .contentShape(Rectangle())
                     }
@@ -103,12 +107,12 @@ public struct TaskDetailView: View {
                 provenance
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: 720)
+            .frame(maxWidth: .infinity)
             #if os(macOS)
-                .frame(maxWidth: 720)
-                .frame(maxWidth: .infinity)
                 .padding(BrevSpacing.xl)
             #else
-                .padding(BrevSpacing.md)
+                .padding(BrevSpacing.lg)
             #endif
         }
         .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
@@ -116,6 +120,7 @@ public struct TaskDetailView: View {
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+            #if os(macOS)
             Image(
                 systemName: task.isCompleted
                     ? "checkmark.circle.fill" : "circle"
@@ -125,6 +130,7 @@ public struct TaskDetailView: View {
                     ? theme.success.color : theme.textTertiary.color
             )
             .accessibilityHidden(true)
+            #endif
             Text(task.title ?? String(
                 localized: "Untitled task", bundle: .module
             ))
@@ -132,6 +138,7 @@ public struct TaskDetailView: View {
             .foregroundStyle(theme.textPrimary.color)
             .strikethrough(task.isCompleted)
             .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
         }
     }
 
@@ -205,6 +212,9 @@ public struct TaskDetailView: View {
     private var provenance: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
             BrevDivider()
+            #if os(iOS)
+            let source = source?.displayName == collection?.displayName ? nil : source
+            #endif
             if let collection {
                 Text(collection.displayName)
                     .brevFont(.caption)

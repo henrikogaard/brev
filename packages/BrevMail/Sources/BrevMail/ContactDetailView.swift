@@ -151,11 +151,9 @@ public struct ContactDetailView: View {
                 provenanceFooter
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            #if os(macOS)
-                .frame(maxWidth: 720)
-                .frame(maxWidth: .infinity)
-            #endif
-                .padding(BrevSpacing.xl)
+            .frame(maxWidth: 720)
+            .frame(maxWidth: .infinity)
+            .padding(BrevSpacing.xl)
         }
         .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
         .accessibilityElement(children: .contain)
@@ -230,9 +228,12 @@ public struct ContactDetailView: View {
                     .brevFont(.callout)
                     .foregroundStyle(theme.textSecondary.color)
                 }
-                if let subtitle = ContactPresentation.subtitle(
-                    for: contact
-                ) {
+                #if os(iOS)
+                let subtitle = ContactPresentation.subtitle(for: contact, includesContactMethods: false)
+                #else
+                let subtitle = ContactPresentation.subtitle(for: contact)
+                #endif
+                if let subtitle {
                     Text(subtitle)
                         .brevFont(.callout)
                         .foregroundStyle(theme.textSecondary.color)
@@ -257,30 +258,53 @@ public struct ContactDetailView: View {
     private var phones: [PIMContactField] { contact.phones.filter { !$0.value.allSatisfy(\.isWhitespace) } }
     private var urls: [PIMContactField] { contact.urls.filter { !$0.value.allSatisfy(\.isWhitespace) } }
 
-    private func contactMethod<Content: View>(_ value: String, @ViewBuilder content: () -> Content) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs, content: content)
-            Spacer(minLength: BrevSpacing.sm)
-            Button {
-                #if os(macOS)
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(value, forType: .string)
-                #else
-                UIPasteboard.general.string = value
-                #endif
-            } label: {
-                Image(systemName: "doc.on.doc")
-                    .foregroundStyle(theme.semanticAccent.color)
-                #if os(iOS)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-                #endif
+    private func contactMethod<Content: View>(
+        _ field: PIMContactField, fallback: String, @ViewBuilder content: () -> Content
+    ) -> some View {
+        #if os(iOS)
+        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+            HStack(spacing: BrevSpacing.xs) {
+                content()
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                copyButton(field.value)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Copy", bundle: .module))
-            .accessibilityValue(value)
-            .help(String(localized: "Copy", bundle: .module))
+            if let label = field.label, !label.isEmpty {
+                fieldLabel(label, fallback: fallback)
+            }
         }
+        #else
+        HStack {
+            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                content()
+                fieldLabel(field.label, fallback: fallback)
+            }
+            Spacer(minLength: BrevSpacing.sm)
+            copyButton(field.value)
+        }
+        #endif
+    }
+
+    private func copyButton(_ value: String) -> some View {
+        Button {
+            #if os(macOS)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(value, forType: .string)
+            #else
+            UIPasteboard.general.string = value
+            #endif
+        } label: {
+            Image(systemName: "doc.on.doc")
+                .foregroundStyle(theme.semanticAccent.color)
+            #if os(iOS)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+            #endif
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Copy", bundle: .module))
+        .accessibilityValue(value)
+        .help(String(localized: "Copy", bundle: .module))
     }
 
     @ViewBuilder
@@ -294,7 +318,7 @@ public struct ContactDetailView: View {
                     Array(emails.enumerated()),
                     id: \.offset
                 ) { _, field in
-                    contactMethod(field.value) {
+                    contactMethod(field, fallback: String(localized: "Email", bundle: .module)) {
                         if let url = URL(
                             string: "mailto:\(field.value)"
                         ) {
@@ -313,13 +337,6 @@ public struct ContactDetailView: View {
                         } else {
                             fieldText(field.value)
                         }
-                        fieldLabel(
-                            field.label,
-                            fallback: String(
-                                localized: "Email",
-                                bundle: .module
-                            )
-                        )
                     }
                 }
             }
@@ -333,15 +350,8 @@ public struct ContactDetailView: View {
                     Array(phones.enumerated()),
                     id: \.offset
                 ) { _, field in
-                    contactMethod(field.value) {
+                    contactMethod(field, fallback: String(localized: "Phone", bundle: .module)) {
                         fieldText(field.value)
-                        fieldLabel(
-                            field.label,
-                            fallback: String(
-                                localized: "Phone",
-                                bundle: .module
-                            )
-                        )
                     }
                 }
             }
@@ -390,7 +400,7 @@ public struct ContactDetailView: View {
                 Array(urls.enumerated()),
                 id: \.offset
             ) { _, field in
-                contactMethod(field.value) {
+                contactMethod(field, fallback: String(localized: "URL", bundle: .module)) {
                     if let url = URL(string: field.value),
                        ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
                         Button {
@@ -408,13 +418,6 @@ public struct ContactDetailView: View {
                     } else {
                         fieldText(field.value)
                     }
-                    fieldLabel(
-                        field.label,
-                        fallback: String(
-                            localized: "URL",
-                            bundle: .module
-                        )
-                    )
                 }
             }
         }
@@ -507,6 +510,9 @@ public struct ContactDetailView: View {
 
     private var provenanceFooter: some View {
         HStack(spacing: BrevSpacing.xs) {
+            #if os(iOS)
+            let source = source?.displayName == collection?.displayName ? nil : source
+            #endif
             if let collection {
                 Text(collection.displayName)
             }
@@ -517,7 +523,13 @@ public struct ContactDetailView: View {
                 Text(source.displayName)
             }
             if let providerUpdatedAt = contact.providerUpdatedAt {
+                #if os(iOS)
+                if collection != nil || source != nil {
+                    Text(verbatim: " · ")
+                }
+                #else
                 Text(verbatim: " · ")
+                #endif
                 Text(String(
                     localized:
                     "Updated \(providerUpdatedAt.formatted(.dateTime.month().day().hour().minute()))",

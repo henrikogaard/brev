@@ -405,8 +405,10 @@ public struct ContactsRootView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        // Share the system More menu with Jump to Letter, leaving room for the
+        // directory title between Search and New Contact in a narrow split.
         if !model.allCollections.isEmpty {
-            ToolbarItem(placement: .pimFilter) {
+            ToolbarItem(placement: .secondaryAction) {
                 Menu {
                     Button {
                         model.selectedCollectionID = nil
@@ -441,10 +443,12 @@ public struct ContactsRootView: View {
                         }
                     }
                 } label: {
-                    Label(
-                        String(localized: "Filter", bundle: .module),
-                        systemImage: "line.3.horizontal.decrease.circle"
-                    )
+                    #if os(iOS)
+                    let title = String(localized: "Filter by group", bundle: .module)
+                    #else
+                    let title = String(localized: "Filter", bundle: .module)
+                    #endif
+                    Label(title, systemImage: "line.3.horizontal.decrease.circle")
                 }
                 .accessibilityLabel(
                     String(
@@ -473,7 +477,7 @@ public struct ContactsRootView: View {
                 )
             }
         }
-        ToolbarItem(placement: .primaryAction) {
+        ToolbarItem(placement: syncPlacement) {
             PIMSyncButton(
                 label: String(localized: "Sync contacts now", bundle: .module),
                 canSync: model.canSyncAny, syncing: !model.syncingSourceIDs.isEmpty
@@ -482,5 +486,13 @@ public struct ContactsRootView: View {
                 await model.syncAll()
             }
         }
+    }
+
+    private var syncPlacement: ToolbarItemPlacement {
+        #if os(iOS)
+        .secondaryAction
+        #else
+        .primaryAction
+        #endif
     }
 }

@@ -17,6 +17,7 @@ import SwiftUI
 
 /// Continuous directory with a letter menu for long lists.
 public struct ContactsListView: View {
+    @Environment(\.brevTheme) private var theme
     /// Letter buckets in alphabetical order ("#" trails).
     let sections: [ContactsBrowsingModel.LetterSection]
     /// Selection shared with the detail pane.
@@ -42,8 +43,14 @@ public struct ContactsListView: View {
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                         .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(PIMSelectionRowBackground(isSelected: selected))
+                        #if os(iOS)
+                            .listRowSeparator(selected ? .hidden : .visible)
+                            .listRowSeparatorTint(theme.separator.color)
+                            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + 32 + BrevSpacing.md }
+                        #else
+                            .listRowSeparator(.hidden)
+                        #endif
+                            .listRowBackground(PIMSelectionRowBackground(isSelected: selected))
                     }
                 }
             }
@@ -135,7 +142,12 @@ public struct ContactRowView: View {
                 }
             }
         }
+        #if os(iOS)
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, BrevSpacing.sm)
+        #else
         .padding(.vertical, BrevSpacing.xxs)
+        #endif
         .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)

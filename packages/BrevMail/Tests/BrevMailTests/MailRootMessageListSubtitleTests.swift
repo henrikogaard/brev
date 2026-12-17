@@ -28,4 +28,15 @@ struct MailRootMessageListSubtitleTests {
         #expect(MailRootMessageListTitlePolicy.subtitle(unreadCount: nil) == nil)
         #expect(MailRootMessageListTitlePolicy.subtitle(unreadCount: 0) == nil)
     }
+
+    @Test("A narrow native subtitle keeps the unread count ahead of a long account name")
+    func compactSubtitle() throws {
+        let account = "Studio North (Work)"
+        let unread = try #require(MailRootMessageListTitlePolicy.subtitle(unreadCount: 11))
+        #expect(MailRootMessageListTitlePolicy.subtitle(context: account, unreadCount: 11, unreadFirst: true)
+            == "\(unread) · \(account)")
+        #expect(MailRootMessageListTitlePolicy.subtitle(context: account, unreadCount: 0, unreadFirst: true) == account)
+        #expect(MailRootMessageListTitlePolicy.subtitle(context: account, unreadCount: 11)
+            == "\(account) · \(unread)")
+    }
 }

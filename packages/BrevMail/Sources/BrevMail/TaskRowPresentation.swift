@@ -97,6 +97,16 @@ enum TaskRowPresentation {
         task.status == .cancelled ? String(localized: "Cancelled", bundle: .module) : toggleLabel()
     }
 
+    /// Date sections already say "No date" or "Completed". Keep both in the spoken row label.
+    static func showsDateColumn(for task: PIMTask, sectionID: String) -> Bool {
+        guard sectionID != task.collectionID else { return true }
+        switch DueGroup(rawValue: sectionID) {
+        case .undated: return false
+        case .completed: return task.status == .cancelled
+        default: return true
+        }
+    }
+
     static func dateColumn(for task: PIMTask, now: Date, calendar: Calendar) -> String {
         if task.isCompleted { return completedText(for: task) }
         guard let due = dueText(for: task, calendar: calendar) else { return DueGroup.undated.title }
