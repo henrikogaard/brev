@@ -7,6 +7,13 @@
 
 import PackageDescription
 
+// The CI guard runs after the complete Debug suite. Only its first PR attempt
+// needs a smaller test module. Keep all product targets and dependencies intact.
+let environment = Context.environment
+let releaseGuardOnly = environment["BREV_CI_RELEASE_GUARD"] == "1"
+    && environment["GITHUB_EVENT_NAME"] == "pull_request"
+    && environment["GITHUB_RUN_ATTEMPT"] == "1"
+
 let package = Package(
     name: "BrevMail",
     defaultLocalization: "en",
@@ -60,8 +67,8 @@ let package = Package(
                 "BrevThemes",
                 .product(name: "SnapshotTesting", package: "swift-snapshot-testing")
             ],
-            path: "Tests/BrevMailTests",
-            exclude: ["__Snapshots__"]
+            path: releaseGuardOnly ? "Tests/BrevMailTests/ReleaseGuard" : "Tests/BrevMailTests",
+            exclude: releaseGuardOnly ? [] : ["__Snapshots__"]
         )
     ]
 )

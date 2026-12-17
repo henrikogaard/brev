@@ -81,8 +81,8 @@ jobs:
             -skipMacroValidation \
             test || (echo "::error::xcodebuild test failed for BrevIOS"; exit 1)
 
-  # Runs deterministic Swift-package logic suites. UIKit snapshot suites run in
-  # the iOS Simulator job below.
+  # SwiftPM and snapshot jobs use the selected Xcode directly. Only the app
+  # builds above need Tuist and the other mise tools.
   test:
     runs-on: macos-15
     # BrevMail compiles and tests both Debug and Release on a cold runner.
@@ -109,12 +109,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Install mise
-        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
-        with:
-          install: true
-          cache: true
 
       - name: Select Xcode
         run: |
@@ -196,12 +190,21 @@ jobs:
           if [[ '${{ matrix.package }}' == 'BrevMail' ]]; then
             swift test --package-path packages/BrevMail --skip-build --no-parallel --filter "$main_actor_suites" \
               || (echo "::error::tests failed for BrevMail main actor suites"; exit 1)
-            swift test --package-path packages/BrevMail --filter ContactsAccessPolicyTests \
+            swift test --package-path packages/BrevMail --skip-build --filter ContactsAccessPolicyTests \
               || (echo "::error::tests failed for BrevMail/ContactsAccessPolicyTests"; exit 1)
-            swift test -c release --package-path packages/BrevMail \
-              --filter AppSessionFactoryTests.releaseBuildIgnoresInjectedDemoRequest \
-              || (echo "::error::release demo-mailbox guard failed for BrevMail"; exit 1)
           fi
+
+      - name: Test Release demo-mailbox guard
+        if: matrix.package == 'BrevMail'
+        env:
+          BREV_CI_RELEASE_GUARD: '1'
+        run: |
+          set -o pipefail
+          swift test -c release --disable-build-manifest-caching --package-path packages/BrevMail \
+            --filter AppSessionFactoryTests.releaseBuildIgnoresInjectedDemoRequest \
+            2>&1 | tee "$RUNNER_TEMP/mail-release.log"
+          # SwiftPM can exit successfully when a filter matches no tests.
+          grep -F 'Test "release builds ignore injected demo requests" passed' "$RUNNER_TEMP/mail-release.log"
 
   snapshot-test:
     runs-on: macos-15
@@ -211,12 +214,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Install mise
-        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
-        with:
-          install: true
-          cache: true
 
       - name: Select Xcode
         run: |
@@ -328,12 +325,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Install mise
-        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
-        with:
-          install: true
-          cache: true
 
       - name: Select Xcode
         run: |
@@ -466,28 +457,15 @@ jobs:
         run: echo "macOS snapshot source and baselines are verified locally on macOS 26+; this host runs behavior tests only."
 
   performance-budget:
-    runs-on: macos-15
+    # Policy fixtures use only Bash and Python. Swift performance fixtures stay on macOS.
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Install ripgrep
-        run: brew install ripgrep
-
-      - name: Install mise
-        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
         with:
-          install: true
-          cache: true
-
-      - name: Select Xcode
-        run: |
-          if [[ -n "${BREV_XCODE_APP:-}" ]]; then
-            sudo xcode-select -s "$BREV_XCODE_APP/Contents/Developer"
-          elif [[ -d /Applications/Xcode.app/Contents/Developer ]]; then
-            sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
-          fi
+          sparse-checkout: scripts/performance-budget-gate.sh
+          sparse-checkout-cone-mode: false
 
       - name: Performance budget policy self-test
         run: scripts/performance-budget-gate.sh --self-test

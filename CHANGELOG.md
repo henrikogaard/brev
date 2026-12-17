@@ -4,6 +4,8 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- CI compiles a smaller macOS Release test module for the demo-mailbox check on the first PR run. Reruns and pushes to `main` still compile the full module.
+
 - Large folders and All Inboxes refresh faster, especially when marking messages as read. Expanded conversations show message text while inline images and calendar invitations load.
 
 - On iPhone and iPad, matching messages stay visible as you type. Tap a result to open it or use the filters above the list to narrow the search.
