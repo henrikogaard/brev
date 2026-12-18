@@ -4,6 +4,8 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Fixed: when an IMAP server renumbers a folder while Brev is closed (its UIDVALIDITY changes), Brev now notices on the next launch or when you select the folder again. It discards the account's cached messages and loads them again, and changes queued offline for that folder show as conflicts instead of being applied. Before, the old list could stay until the next scheduled mail check, and actions taken in that time could reach the wrong messages.
+
 - On iPhone and iPad, open Home from Mailboxes or the inbox menu. See replies, upcoming events and tasks together, or choose to open Home at launch. Mac’s Today pane shares the new layout.
 - Ask Brev shows which mailbox you’re asking about. Suggested questions can be edited before sending on iPhone, iPad and Mac.
 

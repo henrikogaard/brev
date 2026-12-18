@@ -1,5 +1,41 @@
 # Worklog
 
+## 2026-12-18 — Agent — #269 native run and fix/imap-uidvalidity-relaunch
+
+- Goal: run the native Release measurements #269 still needed (the #283 and #287 checklists) and fix the correctness defect the run found.
+- Native run, 2026-12-17, on macmini-devbox (Mac18,5, macOS 27.0, Xcode 27.2):
+  - Builds: optimized Release, ad-hoc test identities. main `24ca46fb` at 10k/50k/100k, pre-cutover `e476096e` against main, and `e0fc3f9a` against `8e7f3e1f` for #276.
+  - Fixture: a temporary loopback-only Dovecot 2.4.5 with generated mail.
+  - An independent pass recomputed every figure from the samples.
+  - Results JSON and a **Live measurements** section are in `docs/qa/`. The full write-up is on #269.
+- Gate: query (p95 1 ms), cached thread (155 ms) and idle RSS (267.3 MB) pass at 10k. Usable inbox misses the 800 ms target at every size and is at the 1500 ms limit as measured; the accessibility end point is uncalibrated. The scroll frame time is missing because Instruments' frame tables were empty on the host, so the gate exits 1.
+- Defect found by check 13c: after a relaunch, a cached IMAP folder whose server UIDVALIDITY changed kept its 10000 stale rows and `folder_sync_state`.
+  - A cache hit only schedules a stale-while-revalidate refresh. Any message open cancelled that refresh, and nothing re-queued it.
+  - The IDLE session's `SELECT` result was discarded.
+  - The in-memory UIDVALIDITY record is empty after launch, so detection relies on that refresh.
+- Fix:
+  - `IMAPIdleEvent.selected(uidValidity:)`: every IDLE session forces a real `SELECT` and reports it before `IDLE`. The backend reconciles it, and refetches when it changed. It does not count as a mailbox event, so backoff, OAuth retry and the event bound are unchanged.
+  - Refreshes a message open cancelled are re-queued after the last open, unless a newer refresh for the folder ran meanwhile. `disconnect()` drops them.
+  - The reset scope (`clearLocalCaches`, account-wide) is unchanged.
+- Verification on macmini-devbox (package tests only):
+  - Red on main sources: the new persistent-store tests for relaunch with a message open, for the IDLE SELECT and for reselect failed on behaviour. The explicit-refresh control passed.
+  - Green after the fix: BrevSyncEngine (79 Swift Testing tests and 78 XCTest) and BrevBackend (1302 tests).
+  - Independent review found no behavioural defects. It flagged two narrow races in re-queuing, fixed in `d0156e9c`. That commit's new test fails on `f873b015` (a second refresh after the open) and passes with the fix. On `d0156e9c`: BrevBackend 1303 tests, BrevSyncEngine 79 Swift Testing tests and 78 XCTest, all passing. The timing-based tests passed 5 of 5 repeat runs, the acceptance suite 3 of 3.
+  - swiftformat and swiftlint are clean on the changed files.
+- Not verified:
+  - No native re-run of 13c: Dovecot was removed after the run, and reinstalling it needs approval.
+  - No Tuist app build.
+  - A UIDVALIDITY change while the app is running and the command session still has the old `SELECT` cached could clear the cache up to three times before it settles. RFC 3501 servers end such sessions.
+- Found and reported on #269, not changed here:
+  - "Update password" on an existing account clears the legacy header JSON before import, and also queued offline changes and staged drafts. This needs a decision.
+  - Retention reruns over the whole folder on every launch (286k–366k file-system calls at 21k rows).
+  - `OFFSET` paging, and load-more cost that grows with the rows already loaded.
+  - Idle RSS is 16% above the pre-cutover build on a matched cache, although footprint is lower.
+- Mini cleanup:
+  - Dovecot (with lua and openldap) is uninstalled, and `brew list` matches the list from before. The ports are free.
+  - Test builds (13 GB), traces and the run's own keychain item are deleted.
+  - Removing the test CA trust needs Henrik's password at the console. See the DEVBOX runbook.
+
 ## 2026-12-17 — Agent — fix/mailbox-responsiveness
 
 - Profiled large folders and All Inboxes. Reuse ordered pages and shared snapshots, skip unused pin and snooze work, avoid duplicate read updates and mutate Gmail's current header index in place. An expanded conversation now shows its body during attachment loading.
