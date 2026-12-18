@@ -1,8 +1,8 @@
 # Message list and main-window launch restructure
 
 Size: Medium. The work spans shared mail UI (`BrevMail`) on macOS, with smaller effects on iOS.
-Status: Proposed. Awaiting Henrik's review. Nothing in this plan is implemented.
-Owner: Henrik · Drafted: 2026-12-18
+Status: Approved 2026-12-18 (Henrik: "approve D-1 to D-4, start phase 0"). Phase 0 is done (see §6). Phase 1 is next.
+Owner: Henrik · Drafted: 2026-12-18 · Approved: 2026-12-18, Henrik
 Tracking: [#269](https://github.com/henrikogaard/brev/issues/269).
 Parent plan: [Mail visuals and performance](2026-10-28-mail-visuals-and-performance-plan.md). This plan follows its D-3, "Measure before choosing a UI refactor". The trace now exists.
 Baseline: `origin/main` at `c0af4f0a`, after #489.
@@ -115,50 +115,63 @@ How each current feature carries over (macOS):
 | VoiceOver | `List` table semantics | Unchanged | `NSTableView` semantics. Hosted-cell labels must be checked. |
 | Themed backgrounds and separators | Custom | Unchanged | Custom, table backgrounds off |
 
-## 5. Proposed decisions (Henrik)
+## 5. Decisions
 
-### D-1: Do phase 1 (type firewalls) first, on its own
+### D-1: Do phase 1 (type firewalls) first, on its own (Accepted, 2026-12-18)
 
-It is behavior-neutral, applies to both platforms and is measurable alone. Proposed: accept.
+It is behavior-neutral, applies to both platforms and is measurable alone.
 
-### D-2: Prove B3 with a throwaway spike before committing to it
+### D-2: Prove B3 with a throwaway spike before committing to it (Accepted, 2026-12-18)
 
 The spike is a debug-only list behind a developer flag in isolated-mock builds. It covers rows, sections and selection only.
 
 - **Continue to full B3 only if** the spike cuts list-data-to-ready by at least 40 % against B1 in a matched A/B.
 - **If not,** keep `List` with B1 and accept a usable-inbox result between 800 and 1,200 ms as the outcome for this layer.
 
-Proposed: accept. B3 adds a second list implementation on macOS. That is a lasting maintenance cost, so it needs measured proof, not an estimate.
+B3 adds a second list implementation on macOS. That is a lasting maintenance cost, so it needs measured proof, not an estimate.
 
-### D-3: Row heights come from a pure function of the row model
+### D-3: Row heights come from a pure function of the row model (Accepted, 2026-12-18)
 
 Both B1 and B3 need a row height known before layout. Two ways to get it:
 
 - **(a) Compute it.** Calculate the height from the density, text size, preview line count and the optional lines present: sign-in code, attachment match, source context, triage snippet. Rows keep their current look.
 - **(b) Reserve fixed slots.** Rows get fixed slots per density, as in Apple Mail. Rows with fewer lines keep blank space, which is a visual change.
 
-Accessibility text sizes keep automatic heights in both cases. Proposed: (a).
+Accessibility text sizes keep automatic heights in both cases. Accepted: (a).
 
-### D-4: Measure on the mock harness, accept on the Dovecot fixture
+### D-4: Measure on the mock harness, accept on the Dovecot fixture (Accepted, 2026-12-18)
 
 Iterate on the 10k isolated-mock harness, which is cheap and needs no network, using interleaved A/B pairs.
 
 The budget is accepted only by S1 on the Dovecot fixture. That needs the local test CA trusted on macmini-devbox again, which needs Henrik's password in the trust dialog.
 
-Frame-time p95 stays unmeasured until a host with a real display is available. Proposed: accept, and name the display host.
+Frame-time p95 stays unmeasured until a host with a real display is available. The display host is still open (Q-3).
 
 ## 6. Build plan
 
-Each phase is one PR to `main`, measured before it is offered for review. A phase that does not improve its gate is reported and not merged.
+Phase 0 ships with this plan's PR (#490), since it changes no app code. Every later phase is one PR to `main`, measured before it is offered for review. A phase that does not improve its gate is reported and not merged.
 
 | Phase | Deliverable | Gate |
 |---|---|---|
-| 0 | Commit the launch harness to `scripts/perf/`. It includes the timed launches, per-PID `log stream` capture, interleaved A/B with a sign test, Time Profiler summaries and the main-thread busy-run proxy. These currently live only in a session scratchpad. No app change. | The harness reproduces the `c0af4f0a` baseline within 5 %. |
+| 0 (done) | Commit the launch harness to `scripts/perf/`. It includes the timed launches, per-PID `log stream` capture, interleaved A/B with a sign test, Time Profiler summaries and the main-thread busy-run proxy. These currently live only in a session scratchpad. No app change. | The harness reproduces the `c0af4f0a` baseline within 5 %. |
 | 1 | Type firewalls (option A), ranked by metadata samples. Each extraction is its own commit. | FR-1, plus no regression in the existing BrevMail tests, lint and format |
 | 2 | Row-height function (D-3), with unit tests over every optional-line combination and density. Then B1 inside `List`. | FR-2 partial. NFR-1 hard-limit margin (p95 ≤ 1,200 ms on mock). |
 | 3 | B3 spike, debug-only, not merged. | D-2 threshold. Report to Henrik. |
 | 4 | Only if D-2 passes: B3 in full. Feature-table parity, characterization tests first, AX check, live resize, iOS untouched. | FR-2, FR-3, NFR-1 target, NFR-2 |
 | 5 | Acceptance run: S1 on the Dovecot fixture, plus frame time on a display host. | NFR-1, NFR-2. Results go to `docs/qa/results/`. |
+
+### Phase 0 result (2026-12-18)
+
+The harness ran on macmini-devbox against `main` `c0af4f0a`: an optimized isolated-mock build (`-O` in all 60 Swift compile steps), 10k mock messages, macOS 27.0, Apple M6. The 1-minute host load was 1.3–4.4, with `mediaanalysisd` active at the start.
+
+| Check | Result |
+|---|---|
+| Baseline, 20 launches | list median 724.5 ms, p95 769 ms. Ready median 1,415.5 ms, p95 1,471 ms. Earlier runs gave 735 ms and 1,405.5 ms, so within 2 % and inside the 5 % gate. |
+| A/A, two builds of the same commit, with warm-up (10 pairs) | ready: median difference −0.5 ms, p = 1.0. list: −1.5 ms, p = 0.75. |
+| A/A, one build and a copy of it (10 pairs) | ready: +25 ms, p = 0.75. list: +14.5 ms, p = 0.75. |
+| A/A before the warm-up launch existed | list +21 ms, slower in 9 of 10 pairs (p = 0.02). The warm-up launch was added because of this. |
+| Launch profile | 280 ms of type-metadata lookup on the main thread in the first 1.5 s, against 1,191 ms of main-thread samples. About 51 ms around 1.0 s is in `BrevMailRootView.settleReaderPaneWidth`: a phase 1 candidate. |
+| Scroll proxy (50 steps down and 50 up, 6 notches each) | 677 busy runs: median 4 ms, p95 21 ms, max 57 ms. 65 runs were over 16.7 ms and 14 over 33.3 ms. RSS after scrolling: 259 MB. |
 
 `docs/design/design-system-and-ui.md` and `docs/design/architecture.md` are updated in phase 4 if B3 lands, since that adds an AppKit list implementation to `BrevMail`. Phases 1–2 do not change architecture.
 
@@ -175,8 +188,9 @@ Each phase is one PR to `main`, measured before it is offered for review. A phas
 
 ## 8. Open questions
 
+Q-1 resolved: Henrik accepted D-1 to D-4 on 2026-12-18.
+
 | ID | Question | Blocks |
 |---|---|---|
-| Q-1 | Approve D-1 to D-4? | Phases 1–4 |
 | Q-2 | When can the trust dialog on macmini-devbox get your password, for the Dovecot fixture's test CA? | Phase 5 |
 | Q-3 | Which host with a real display may be used for frame time: a Cua Space with a virtual display, or a named Mac? | NFR-2 frame p95 |
