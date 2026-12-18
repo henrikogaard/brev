@@ -529,6 +529,83 @@ struct IMAPSMTPBackendTests {
         #expect(await listingRecorder.callCount == 1)
     }
 
+    @Test("a refresh that completes during a message open is not repeated after it")
+    func refreshCompletedDuringMessageOpenIsNotRepeated() async throws {
+        let header = MessageHeader(
+            id: "Archive:1",
+            threadID: "Archive:1",
+            folderID: "Archive",
+            from: Correspondent(email: "person@example.org"),
+            to: [Correspondent(email: "recipient@example.org")],
+            subject: "Cached",
+            snippet: "Cached message",
+            date: Date(timeIntervalSince1970: 1)
+        )
+        let headerCache = InMemoryIMAPMailboxHeaderCache(snapshotsByFolderByAccount: [
+            Self.account.id: [
+                "Archive": IMAPMailboxHeaderCacheSnapshot(headers: [header]),
+            ],
+        ])
+        let listingRecorder = MessageListingRecorder(messages: [])
+        let bodyRecorder = MessageBodyRecorder()
+        let bodyGate = AsyncGate()
+        let backend = IMAPSMTPBackend(
+            account: Self.account,
+            configuration: Self.configuration,
+            credential: Self.credential,
+            listFolders: { _, _ in [
+                IMAPFolderListing(
+                    path: "INBOX",
+                    displayName: "Inbox",
+                    delimiter: "/",
+                    flags: [],
+                    role: .inbox
+                ),
+            ] },
+            listMessages: { configuration, credential, folderID, pageToken, limit in
+                try await listingRecorder.listMessages(
+                    configuration: configuration,
+                    credential: credential,
+                    folderID: folderID,
+                    pageToken: pageToken,
+                    limit: limit
+                )
+            },
+            fetchMessageBody: { configuration, credential, folderID, uid in
+                await bodyGate.enterAndWait()
+                return await bodyRecorder.recordFetch(
+                    configuration: configuration,
+                    credential: credential,
+                    folderID: folderID,
+                    uid: uid
+                )
+            },
+            headerCache: headerCache
+        )
+        let archive = Folder(id: "Archive", name: "Archive", role: .archive)
+
+        try await backend.connect()
+        _ = try await backend.messages(in: archive, pageToken: nil)
+        // A slow message open cancels that refresh and remembers the folder.
+        let read = Task { try await backend.body(for: "INBOX:1") }
+        try await bodyGate.waitUntilEntered()
+        // A second cached listing during the open schedules a newer refresh,
+        // which runs to completion while the open is still in progress.
+        _ = try await backend.messages(in: archive, pageToken: nil)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await listingRecorder.callCount == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(await listingRecorder.callCount == 1)
+        try await Task.sleep(for: .milliseconds(200))
+
+        await bodyGate.release()
+        _ = try await read.value
+        // Past the 200 ms grace: the cancelled refresh was not re-queued.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(await listingRecorder.callCount == 1)
+    }
+
     @Test("sync health does not wait for a slow cache size scan")
     func syncHealthDoesNotWaitForSlowCacheSizeScan() async throws {
         let backend = IMAPSMTPBackend(
