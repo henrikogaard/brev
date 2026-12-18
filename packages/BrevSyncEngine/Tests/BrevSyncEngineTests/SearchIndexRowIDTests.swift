@@ -163,6 +163,51 @@ struct SearchIndexRowIDTests {
         }
     }
 
+    @Test("folder-scoped deleteBodies clears search body text and leaves rows without body text untouched")
+    func folderDeleteBodiesRewritesOnlySearchRowsWithBodyText() throws {
+        try withDatabase { url in
+            let store = try SQLiteSyncStore(databaseURL: url)
+            try store.ensureAccount(id: "acc-a")
+            try store.upsertHeaders((1 ... 4).map { header($0, folder: "INBOX", subject: "Retention \($0)") }, accountID: "acc-a")
+            try store.storeBody(
+                Data("Content-Type: text/plain; charset=utf-8\r\n\r\nQuarterly cobalt ledger".utf8),
+                accountID: "acc-a",
+                messageID: "INBOX:1"
+            )
+            try store.indexBodyText("Structured tangerine note", accountID: "acc-a", messageID: "INBOX:2")
+            try store.storeBody(
+                Data("Content-Type: text/plain; charset=utf-8\r\n\r\nPinned saffron memo".utf8),
+                accountID: "acc-a",
+                messageID: "INBOX:3"
+            )
+            let ids = (1 ... 4).map { "INBOX:\($0)" }
+            let before = try ids.map { try searchRowID(url, $0) }
+
+            try store.deleteBodies(accountID: "acc-a", folderID: "INBOX", exceptMessageIDs: ["INBOX:3"])
+
+            let afterExcept = try ids.map { try searchRowID(url, $0) }
+            #expect(afterExcept[0] != before[0])
+            #expect(afterExcept[1] != before[1])
+            #expect(afterExcept[2] == before[2])
+            #expect(afterExcept[3] == before[3])
+            #expect(store.searchHeaders(SearchQuery(text: "cobalt"), accountID: "acc-a", limit: 10).isEmpty)
+            #expect(store.searchHeaders(SearchQuery(text: "tangerine"), accountID: "acc-a", limit: 10).isEmpty)
+            #expect(store.searchHeaders(SearchQuery(text: "saffron"), accountID: "acc-a", limit: 10).map(\.id) == ["INBOX:3"])
+
+            try store.deleteBodies(accountID: "acc-a", folderID: "INBOX")
+
+            let after = try ids.map { try searchRowID(url, $0) }
+            #expect(after[0] == afterExcept[0])
+            #expect(after[1] == afterExcept[1])
+            #expect(after[2] != afterExcept[2])
+            #expect(after[3] == afterExcept[3])
+            #expect(try scalar(url, "SELECT COUNT(*) FROM message_bodies;") == 0)
+            #expect(try scalar(url, "SELECT COUNT(*) FROM message_search WHERE body != '';") == 0)
+            #expect(try scalar(url, "SELECT COUNT(*) FROM message_search;") == 4)
+            #expect(store.searchHeaders(SearchQuery(text: "Retention"), accountID: "acc-a", limit: 10).count == 4)
+        }
+    }
+
     @Test("v10 to v11 migration backfills search index, prunes duplicates, and rolls back on failure")
     func v10MigrationAndRollback() throws {
         try withDatabase { url in

@@ -74,6 +74,48 @@ struct IMAPRetentionSweepTests {
         await backend.disconnect()
     }
 
+    @Test("a repeated headers-only sweep keeps pinned bodies and rewrites no search row")
+    func repeatedHeadersOnlySweepRewritesNoSearchRow() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("brev-retention-sweep-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("index.sqlite")
+        let engine = try BrevSyncEngine(databaseURL: databaseURL)
+        await engine.storeHeaders((1 ... 50).map { Self.header(uid: $0, date: Date()) }, account: Self.account)
+        let sources = RemovalCountingSourceCache(
+            FileIMAPMessageSourceCache(rootDirectory: root.appendingPathComponent("sources"))
+        )
+        let bodies = RemovalCountingBodyCache(FileIMAPMessageBodyCache(rootDirectory: root.appendingPathComponent("bodies")))
+        let pinned: Set<MessageHeader.ID> = ["INBOX:20"]
+        for id in ["INBOX:10", "INBOX:20"] {
+            await seedPayload(id: id, sources: sources, bodies: bodies, engine: engine)
+        }
+        let backend = backend(index: engine, root: root, sourceCache: sources, bodyCache: bodies)
+
+        await backend.applyRetention(folderID: "INBOX", retentionDays: nil, keepsBodies: false, keepingMessageIDs: pinned)
+
+        #expect(try Self.messagesWithSearchBodyText(databaseURL) == pinned)
+        #expect(await sources.cachedMessageIDs(accountID: Self.account.id, folderID: "INBOX") == pinned)
+        let searchRowsBeforeNoOpSweep = try Self.searchRowIDs(databaseURL)
+
+        await backend.applyRetention(folderID: "INBOX", retentionDays: nil, keepsBodies: false, keepingMessageIDs: pinned)
+
+        #expect(try Self.searchRowIDs(databaseURL) == searchRowsBeforeNoOpSweep)
+        #expect(try Self.messagesWithSearchBodyText(databaseURL) == pinned)
+
+        // A message opened after the previous sweep is still evicted, and no other row is rewritten.
+        // INBOX:40 holds the highest FTS rowid, so its rewrite may reuse it; check its body text instead.
+        await seedPayload(id: "INBOX:40", sources: sources, bodies: bodies, engine: engine)
+        #expect(try Self.messagesWithSearchBodyText(databaseURL) == pinned.union(["INBOX:40"]))
+        let searchRowsBeforeEviction = try Self.searchRowIDs(databaseURL).filter { $0.key != "INBOX:40" }
+        await backend.applyRetention(folderID: "INBOX", retentionDays: nil, keepsBodies: false, keepingMessageIDs: pinned)
+
+        #expect(try Self.searchRowIDs(databaseURL).filter { $0.key != "INBOX:40" } == searchRowsBeforeEviction)
+        #expect(try Self.messagesWithSearchBodyText(databaseURL) == pinned)
+        #expect(await sources.cachedMessageIDs(accountID: Self.account.id, folderID: "INBOX") == pinned)
+        #expect(await bodies.cachedMessageIDs(accountID: Self.account.id, folderID: "INBOX") == pinned)
+        await backend.disconnect()
+    }
+
     private func seedPayload(
         id: MessageHeader.ID,
         sources: RemovalCountingSourceCache,
