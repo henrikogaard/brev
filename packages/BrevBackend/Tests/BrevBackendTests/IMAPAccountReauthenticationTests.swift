@@ -99,6 +99,29 @@ struct IMAPAccountReauthenticationTests {
         try await fixture.expectLocalDataCleared()
     }
 
+    @Test("the throwaway validation backend gets no offline queue to replay")
+    func validationBackendHasNoOfflineQueue() async throws {
+        let fixture = try ReauthenticationFixture()
+        defer { fixture.cleanUp() }
+        let account = try await fixture.provisioner.addAccount(
+            emailAddress: "person@example.org",
+            displayName: "Person",
+            discovery: ReauthenticationFixture.discovery,
+            password: "old-password"
+        )
+        try await fixture.seedLocalData()
+
+        let backend = try #require(try await fixture.connector().restore(account, includeLocalStores: false))
+        // Sync health reads the same queue and conflict store that replay
+        // uses, so this proves without timing that replay has nothing to run.
+        let health = await backend.syncHealth(for: MailSourceID(accountID: account.id, mailboxID: account.id))
+        await backend.disconnect()
+
+        #expect(health.pendingMutationCount == 0)
+        #expect(health.replayConflictCount == 0)
+        #expect(try await fixture.queue.pending().count == 2)
+    }
+
     @Test("updating the OAuth token keeps local data and replays the queue")
     func oauthUpdateKeepsLocalData() async throws {
         let fixture = try ReauthenticationFixture()
