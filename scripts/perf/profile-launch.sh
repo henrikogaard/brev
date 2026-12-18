@@ -47,8 +47,8 @@ cleanup() {
 trap cleanup EXIT
 
 # xctrace exits non-zero when the time limit ends the launched process. Pass
-# the bundle, not its executable: with two builds of the same name present,
-# xctrace rejects the executable path as ambiguous.
+# the bundle, not its executable: xctrace rejects the executable path more
+# often when several builds share a name.
 xcrun xctrace record --quiet --template 'Time Profiler' --time-limit "${SECONDS_LIMIT}s" \
   --output "$OUT/launch.trace" \
   --env BREV_USE_MOCK=1 --env BREV_MOCK_EXTRA_MESSAGES="$MESSAGES" \
@@ -56,8 +56,8 @@ xcrun xctrace record --quiet --template 'Time Profiler' --time-limit "${SECONDS_
 if [[ ! -d "$OUT/launch.trace" ]]; then
   cat "$OUT/record.log" >&2
   if grep -q 'is ambiguous' "$OUT/record.log"; then
-    # Separate builds get separate bundle identifiers; a plain copy does not.
-    echo "profile-launch: another copy of this app has the same bundle identifier; remove it and retry" >&2
+    # xctrace resolves the app by name and refuses when it finds several.
+    echo "profile-launch: other builds share this app's name; remove them, or profile before building the next one" >&2
   fi
   echo "profile-launch: no trace recorded" >&2
   exit 1

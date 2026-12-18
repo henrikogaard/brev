@@ -173,8 +173,8 @@ scripts/perf/time_profile.py runs "$OUT/scroll/time-profile.xml"
   p ≥ 0.75).
 - `launch_stats.py compare` reports the paired median difference and a
   two-sided exact sign test. p95 appears only from 20 runs.
-- `profile-launch.sh` needs a unique bundle identifier. xctrace rejects a
-  plain copy of the same build as ambiguous.
+- `profile-launch.sh` can fail with "ambiguous" when several builds share the
+  app's name. Profile a build before making the next one, or remove the others.
 - `time_profile.py metadata` gives main-thread time in Swift type-metadata
   lookup. `runs` gives main-thread busy runs, a proxy for long frames where the
   Animation Hitches tables stay empty. It is not a frame time.

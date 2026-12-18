@@ -63,6 +63,13 @@ class LaunchStatsTests(unittest.TestCase):
         self.assertEqual((result["candidate_faster"], result["candidate_slower"]), (1, 1))
         self.assertEqual(result["median_delta_ms"], -25)
 
+    def test_compare_keeps_small_p_values_visible(self):
+        runs = []
+        for pair in range(1, 21):
+            runs.append({"label": "a", "pair": pair, "ready_ms": 1400, "list_ms": 1, "rss_mb": 1, "run": pair})
+            runs.append({"label": "b", "pair": pair, "ready_ms": 1200, "list_ms": 1, "rss_mb": 1, "run": pair})
+        self.assertAlmostEqual(STATS.compare(runs, "a", "b")["sign_test_p"], 1.91e-06)
+
     def test_load_runs_reads_tsv_and_logs(self):
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory)

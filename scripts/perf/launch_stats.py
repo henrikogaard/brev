@@ -121,7 +121,8 @@ def compare(runs, base, candidate, metric="ready_ms"):
         "candidate_faster": faster,
         "candidate_slower": slower,
         "ties": len(deltas) - faster - slower,
-        "sign_test_p": round(sign_test(faster, slower), 4),
+        # Three significant figures: 20 of 20 pairs gives p ≈ 1.9e-06, not 0.
+        "sign_test_p": float(f"{sign_test(faster, slower):.3g}"),
     }
 
 
