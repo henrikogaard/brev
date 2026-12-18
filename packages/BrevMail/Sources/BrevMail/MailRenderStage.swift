@@ -32,3 +32,30 @@ struct MailRenderStage: View {
 
     var body: some View { content() }
 }
+
+/// Runs an action when a navigation value changes, reading the value in its own
+/// body. A view that calls `onChange(of: navigation.value)` reads the value in
+/// its own body, so each change re-runs that body and every stage below it. For
+/// a value such as the last local read change, that re-ran the whole message
+/// list once per message marked read (#269).
+struct NavigationValueObserver<Value: Equatable>: ViewModifier {
+    let navigation: MailNavigationState
+    let value: KeyPath<MailNavigationState, Value>
+    let action: (Value) -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: navigation[keyPath: value]) { _, newValue in action(newValue) }
+    }
+}
+
+extension View {
+    /// Runs `action` with the new value when `value` of `navigation` changes,
+    /// without making the caller's body depend on it (see `NavigationValueObserver`).
+    func onNavigationChange<Value: Equatable>(
+        of value: KeyPath<MailNavigationState, Value>,
+        in navigation: MailNavigationState,
+        perform action: @escaping (Value) -> Void
+    ) -> some View {
+        modifier(NavigationValueObserver(navigation: navigation, value: value, action: action))
+    }
+}

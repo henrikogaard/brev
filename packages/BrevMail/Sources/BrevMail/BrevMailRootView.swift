@@ -1253,7 +1253,9 @@ public struct BrevMailRootView: View {
                     consumePendingPanelReplyRouteIfReady()
                 }
             }
-            .onChange(of: navigation.lastLocalUnreadCountDelta) { _, delta in
+            // Read in its own body: read here, every message marked read
+            // re-ran this body and the whole window below it (#269).
+            .onNavigationChange(of: \.lastLocalUnreadCountDelta, in: navigation) { delta in
                 guard let delta else { return }
                 applyUnreadCountChange(
                     folderID: delta.folderID,

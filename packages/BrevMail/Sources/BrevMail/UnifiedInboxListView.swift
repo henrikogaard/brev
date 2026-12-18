@@ -729,7 +729,7 @@ struct UnifiedInboxListView: View {
         )
         #endif
         .onReceive(navigation.unifiedInboxChange) { applyWindowChange($0) }
-        .onChange(of: navigation.lastLocalReadStateMutation) { _, mutation in
+        .onNavigationChange(of: \.lastLocalReadStateMutation, in: navigation) { mutation in
             applyLocalReadStateMutation(mutation)
         }
         .onDisappear {
