@@ -5745,6 +5745,8 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                         try await refreshConnectedFolderFirstPage(folder)
                     case .expunged, .flagsChanged:
                         try await refreshConnectedFolderFirstPage(folder)
+                    case .selected:
+                        break
                     }
                 }
             } catch let imapError as IMAPClientError {

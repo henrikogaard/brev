@@ -1408,6 +1408,10 @@ public enum IMAPIdleEvent: Sendable, Hashable {
     case recent(count: Int)
     case expunged(sequenceNumber: Int)
     case flagsChanged(sequenceNumber: Int)
+    /// Reported once per IDLE session after `SELECT` and before `IDLE`, with
+    /// the mailbox's current UIDVALIDITY, so the watcher can detect a mailbox
+    /// whose UIDs were reassigned. Never produced by `parse(_:)`.
+    case selected(uidValidity: Int?)
 
     public static func parse(_ line: String) -> IMAPIdleEvent? {
         guard line.hasPrefix("* ") else { return nil }
