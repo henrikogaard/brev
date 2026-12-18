@@ -982,7 +982,12 @@ payloads; minimal account/folder/message suppression IDs and folder import
 markers remain so stale files cannot revive them. Clear Cache also requests
 deletion of unvisited legacy files and normal external content caches.
 Account removal deletes the account's indexed rows, including recovery and
-import markers, and requests external-cache cleanup. SQLite deletion is
+import markers, and requests external-cache cleanup. Updating an account's
+password or OAuth sign-in keeps unvisited legacy files, external content
+caches, staged drafts and queued offline changes with their conflict records.
+When the update changes the incoming server host, port or login, Brev deletes
+those for that account, because they belong to the previous mailbox; its
+indexed rows remain until one of the triggers above. SQLite deletion is
 logical: physical destruction of database, WAL, SHM or disk bytes is not
 guaranteed. Other accounts are unaffected. Already-completed historical
 imports cannot be retroactively classified by this policy. If the index

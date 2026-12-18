@@ -910,7 +910,7 @@ public struct IMAPAccountConnector: Sendable {
             }
             try await validateOutgoingServerIfNeeded(accountID: account.id)
             if snapshot.existingAccount != nil {
-                await clearLocalStores(accountID: account.id)
+                await clearLocalStoresIfMailboxChanged(since: snapshot)
                 guard let backend = try await restore(account) else {
                     throw MailBackendError.notFound(id: account.id)
                 }
@@ -982,7 +982,7 @@ public struct IMAPAccountConnector: Sendable {
             }
             try await validateOutgoingServerIfNeeded(accountID: account.id)
             if snapshot.existingAccount != nil {
-                await clearLocalStores(accountID: account.id)
+                await clearLocalStoresIfMailboxChanged(since: snapshot)
                 guard let backend = try await restore(account) else {
                     throw MailBackendError.notFound(id: account.id)
                 }
@@ -1146,8 +1146,11 @@ public struct IMAPAccountConnector: Sendable {
             bodyCache: includeContentCaches ? bodyCache : nil,
             localSearchIndex: index,
             draftStagingStore: includeLocalStores ? draftStagingStore : nil,
-            offlineMutationQueue: offlineMutationQueue?(account.id),
-            offlineMutationConflictStore: offlineMutationConflictStore?(account.id),
+            // A throwaway validation backend must not replay queued changes:
+            // the restored backend replays them too, and a changed mailbox
+            // would receive them before the connector clears the queue.
+            offlineMutationQueue: includeLocalStores ? offlineMutationQueue?(account.id) : nil,
+            offlineMutationConflictStore: includeLocalStores ? offlineMutationConflictStore?(account.id) : nil,
             outboundMessagePreparer: outboundMessagePreparer,
             sentMessageLedger: SentMessageLedger(),
             attachmentIndexConsent: attachmentIndexConsent
@@ -1182,6 +1185,36 @@ public struct IMAPAccountConnector: Sendable {
         await draftStagingStore?.clear(accountID: accountID)
         try? await offlineMutationQueue?(accountID).removeAll()
         try? await offlineMutationConflictStore?(accountID).removeAll()
+    }
+
+    /// Clears an existing account's local stores only when re-provisioning
+    /// pointed it at another IMAP mailbox. "Update password" for the same
+    /// mailbox keeps cached mail, staged drafts and queued changes.
+    private func clearLocalStoresIfMailboxChanged(since snapshot: RollbackSnapshot) async {
+        let current = await configurationStore.configuration(for: snapshot.accountID)
+        if let previous = snapshot.configuration, let current,
+           Self.isSameIncomingMailbox(previous, current) {
+            return
+        }
+        // Without both configurations the mailbox cannot be proven unchanged.
+        await clearLocalStores(accountID: snapshot.accountID)
+    }
+
+    /// Cached UIDs and queued changes belong to one login on one IMAP
+    /// endpoint, so host, port and resolved username decide the mailbox. TLS
+    /// mode, authentication method and SMTP/ManageSieve settings change only
+    /// how Brev reaches or sends from that mailbox. Port is kept because one
+    /// host (for example a local bridge) can serve different stores per port.
+    private static func isSameIncomingMailbox(
+        _ previous: IMAPAccountConfiguration,
+        _ current: IMAPAccountConfiguration
+    ) -> Bool {
+        // Usernames compare case-insensitively like account IDs: the sheet
+        // prefills the lowercased address, while setup kept the typed case.
+        previous.incoming.host.lowercased() == current.incoming.host.lowercased()
+            && previous.incoming.port == current.incoming.port
+            && previous.incoming.resolvedUsername(for: previous.emailAddress).lowercased()
+            == current.incoming.resolvedUsername(for: current.emailAddress).lowercased()
     }
 
     private func validateOutgoingServerIfNeeded(
