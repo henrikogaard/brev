@@ -14,7 +14,9 @@
 import Foundation
 import Testing
 
-@Suite("MessageListDatePresentation")
+// Different dates can share an elapsed-time bucket. Keep other examples from
+// incrementing its hit count between a cache lookup and the exact assertion.
+@Suite("MessageListDatePresentation", .serialized)
 struct MessageListDatePresentationTests {
     @Test("Norwegian elapsed dates use the same positive age in parent and reply rows")
     func norwegianElapsedDatesAreConsistent() {
