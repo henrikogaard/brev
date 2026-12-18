@@ -16,6 +16,20 @@ Brev enforces architectural and privacy invariants mechanically in CI and local 
 
 *(The former `adr-required` protected-path CI gate is retired. Update the matching doc in `docs/design/` when architecture, privacy, or protocols actually change.)*
 
+### BrevMail Release guard
+
+Every PR and push to `main` builds the full macOS Debug test target. The main actor
+and Contacts suites run in separate processes against that same Debug binary.
+The demo-mailbox guard always builds BrevMail in Release and must report a passing
+test. Only the guard step sets `BREV_CI_RELEASE_GUARD=1`. On the first PR
+attempt this limits the Release test module to `Tests/BrevMailTests/ReleaseGuard`.
+The normal test target includes this directory recursively.
+
+Re-run the BrevMail job to compile the full Release test module. Pushes to
+`main`, unknown events, local builds and the separate navigation profile use
+the full target. The iOS Release launch and compose tests also keep the full
+target, including on hosts too old for the iOS 27 pixel baselines.
+
 ## Distribution & Release Rings
 
 - **macOS direct download (Developer ID + Notarization + Sparkle 2):**

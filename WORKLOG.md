@@ -11530,6 +11530,25 @@ buttons, and package-aware localization.
 - Built BrevIOS on macmini-devbox with Xcode 27.2. Passed 275 BrevMail tests, two parameterized or split Settings tests and 78 Gmail tests. Inspected and compared 20 updated or new iOS references. Verified a sender prefix and result tap with the keyboard open on iPhone 17 Pro and iPad, and checked search scope, unfolding, selection and profile persistence on iPhone Duo. Lint, formatting, privacy audit, snapshot inventory and whitespace checks passed.
 - Used offline fixtures, including Inbox and Sent attachment responses and iOS preview and sharing. Live Gmail, physical devices, spoken VoiceOver and a separate macOS app build were outside this pass. Review against main before release.
 
+## 2026-12-18 — Agent — BrevMail CI timing
+
+- Sampled 23 successful PR Builds and 11 main Builds. BrevMail finished last on 17 PRs. Ten detailed logs put the median macOS Release test compilation interval at 10m 48s for one guard. Checked the guard and filter in 100 merged changes. No new path filters.
+- Limited the first PR Release test module to the unchanged guard file. Kept full Debug compilation, full Release on main and reruns, all iOS compilation and renderer gates. Reused the Debug binary for Contacts, removed unused tool setup and moved the unchanged performance policy to Linux.
+- On macmini-devbox with Xcode 27.2, the manifest test failed before the change and passed after it. The Debug factory test, seven isolated Contacts tests, both Release variants, strict lint, formatting, snapshot inventory and six trace tests passed. With the same Release production object, the guard took 259.9s with all test sources and 8.7s on the focused repeat. Both used warm caches. These are Mac mini timings.
+- On the already running devbox01-one linux-test Space, verified sparse checkout, policy boundaries and failure propagation. Left it running. Compared workflow jobs and selectors with main. Left the full suites and pixel rendering to their existing gates because the commands and selectors are unchanged. Ran the added repository self-test directly because the remote scratch copy lacks Git metadata and ripgrep. Check the new Release step and queue time on the PR.
+
+## 2026-12-18 — Agent — PR #486
+
+- The BrevMail Debug run counted two spoken date cache hits instead of one. Run the date presentation suite serially because its VoiceOver, rounding and cache tests share elapsed-time buckets. Keep the exact hit and miss assertions and parallelism across suites.
+- Moved this PR’s log and release note away from concurrent entries on main. No production code or workflow changes in this follow-up.
+- On macmini-devbox, 100 repetitions of three overlapping tests produced four spoken and two compact count failures before the fix and none after. All 25 date, inline row and reader header tests passed, as did strict lint and formatting. Left the full package and Release guard to PR CI because only test scheduling changed.
+
+## 2026-12-18 — Agent — PR #486 IMAP IDLE
+
+- Reproduced the BrevBackend subscription timeout by delaying Archive installation 1.25 s. Delaying the return to INBOX by 180 ms also exposed that the foreground fetch could satisfy the event check before IDLE refreshed the folder.
+- Wait for the sole live subscription with the same five-second deadline as the event. Removed the 50 ms sleep, checked cancellation of the old INBOX stream and required a separate listing for the new message. Only the test and its recorder changed.
+- On macmini-devbox, all ten branch IDLE tests, lint and formatting passed. With the test patch on main at `076c5943`, both delays together and 100 ordinary repetitions passed. Three Keychain tests returned `-25308` over SSH. The 1,300-test run excluding those three passed with the usual opt-in TLS probes skipped. Hosted CI retains the Keychain tests.
+
 ## 2026-12-17 — Agent — PR #480
 
 - Merged `origin/main` at `c3fca09b` into the performance branch. Kept both sets of release notes and worklog entries. Retained the retry regression and the test for visible text during an invitation download. Both tests use Swift Testing’s one-minute limit so a busy runner can service the main actor.

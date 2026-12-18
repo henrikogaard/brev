@@ -25,7 +25,7 @@ rules.
 | `list_scroll_frame_p95_ms` | 16 | 32 | ms | 95th percentile frame time while scrolling a warm list |
 | `idle_resident_memory_mb` | 600 | 900 | MB | Resident memory after 60s idle with warm 10k-header mailbox |
 
-Normative constants live in `MailPerformanceBudgetTable` inside `BrevBackend`.
+The hard limits are enforced by `scripts/performance-budget-gate.sh`.
 
 ## Running the Gate
 
@@ -35,7 +35,10 @@ Normative constants live in `MailPerformanceBudgetTable` inside `BrevBackend`.
 scripts/performance-budget-gate.sh --self-test
 ```
 
-Runs the budget-table unit tests and validates the gate script itself.
+The `performance-budget` job runs this policy check on Linux with Bash and
+Python. It checks synthetic values, including missing and invalid measurements.
+The Swift performance fixtures run separately in the macOS `BrevBackend` and
+`BrevSyncEngine` jobs. Live app measurements require the procedure below.
 
 ### Live measurement pass
 

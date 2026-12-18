@@ -60,6 +60,9 @@ scripts/test-build-run-env.sh
 echo "── isolated macOS mock profile ──"
 /bin/bash scripts/test-isolated-mock.sh
 
+echo "── BrevMail Release guard scope ──"
+python3 scripts/test-mail-release-guard.py
+
 echo "── local build versioning ──"
 scripts/test-local-build-version.sh
 
