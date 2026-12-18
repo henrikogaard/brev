@@ -113,3 +113,47 @@ Findings:
 - Scroll health proxy is clean: `Message List Presentation Build` fired 15
   times at ≤1 ms during aggressive scrolling — no per-frame rebuilds.
 - Idle footprint is far inside budget (208 MB RSS, 0.2% CPU).
+
+## Live measurements — native Release run 2026-12-17 (#269)
+
+Conditions: optimized (`-O`) Release builds with an ad-hoc test identity,
+main `24ca46fb`, on macmini-devbox (Mac18,5, Apple M6, 16 GB, macOS 27.0,
+Xcode 27.2). The IMAP fixture was a loopback-only Dovecot 2.4.5 with
+generated synthetic mail at 10k, 50k and 100k INBOX messages. Input was
+driven through accessibility actions, not keyboard or wheel. The host was
+shared with other sessions, so every number is labelled **shared host, not a
+quiet-host result**. The 50k and 100k caches reached only 21.3k and 26.25k
+rows within their time boxes. Results JSON, with per-metric n, median, p95,
+max and labels: `docs/qa/results/performance-live-2026-12-17.json`.
+
+Gate (`BREV_PERF_RESULTS_JSON=… scripts/performance-budget-gate.sh`): exit 1,
+`cached_inbox_usable_ms=1534 exceeds hard limit 1500` and
+`missing measurement: list_scroll_frame_p95_ms`.
+
+| Metric | Measured (10k) | Target / limit | Verdict |
+| --- | ---: | ---: | --- |
+| `cached_inbox_usable_ms` | p95 1534, median 1494 (n=20) | 800 / 1500 | target missed; at the limit as measured, see note |
+| `cached_inbox_query_ms` | p95 1 (n=46); process-cold first page median 3.5 | 200 / 400 | pass |
+| `cached_thread_open_ms` | p95 155 (n=57) | 300 / 600 | pass |
+| `list_scroll_frame_p95_ms` | not measured | 16 / 32 | open: Instruments frame and hitch tables were empty on this host |
+| `idle_resident_memory_mb` | p95 267.3 (61 samples) | 600 / 900 | pass |
+
+- Usable inbox was timed from `open -n` to the first row seen through
+  accessibility polling, with a background server refresh running. That end
+  point trails the app's first list reload by about 755 ms that nothing has
+  calibrated, so the 34 ms excess at 10k is not an established failure. 50k
+  (median 1525.5 ms) is also at the limit as measured; 100k (median 1991.5
+  ms, n=10) is over it.
+- Memory after paging through the whole folder is far higher than at idle:
+  1229 MB at 10k and 1784 MB at 50k (footprint 417 and 532 MB). Against the
+  pre-cutover build `e476096e` on a matched 2650-row cache, idle RSS rose
+  from 195.7 to 226.9 MB, although footprint fell from 159 to 132 MB.
+- #276 had no measurable effect on accessibility-driven selection: 3036 vs
+  3033 ms per step and 653 vs 650 ms to Message Open, ABABAB over a matched
+  901-row state. Sampling showed each row rebuilding its context menu and
+  running `InboxClassificationPolicy` inside the SwiftUI update.
+- Load-more cost grows with the rows already loaded (155 ms to 1.3 s at 50k),
+  header paging uses `OFFSET`, and retention runs over the whole folder on
+  every launch (286k–366k file-system calls at 21k rows).
+- Not measured: scroll frame time, sidebar resize, search, unified inbox,
+  background CPU, an OS-cache-purged first page and in-app flag timing.
