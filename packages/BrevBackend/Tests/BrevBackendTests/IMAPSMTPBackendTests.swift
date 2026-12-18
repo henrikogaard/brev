@@ -459,8 +459,8 @@ struct IMAPSMTPBackendTests {
         #expect(await draftStore.conflictDraftIDs.isEmpty)
     }
 
-    @Test("opening a message cancels pending stale cache refreshes")
-    func openingMessageCancelsPendingStaleCacheRefreshes() async throws {
+    @Test("opening a message defers pending stale cache refreshes until the read ends")
+    func openingMessageDefersPendingStaleCacheRefreshes() async throws {
         let header = MessageHeader(
             id: "Archive:1",
             threadID: "Archive:1",
@@ -515,10 +515,18 @@ struct IMAPSMTPBackendTests {
         try await backend.connect()
         _ = try await backend.messages(in: archive, pageToken: nil)
         _ = try await backend.body(for: "INBOX:1")
-        try await Task.sleep(nanoseconds: 300_000_000)
 
+        // The read cancelled the refresh rather than waiting behind it…
         #expect(await bodyRecorder.callCount == 1)
         #expect(await listingRecorder.callCount == 0)
+        // …and the refresh runs once afterwards, so a changed UIDVALIDITY is
+        // still noticed on a cached relaunch (#269).
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await listingRecorder.callCount == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await listingRecorder.callCount == 1)
     }
 
     @Test("sync health does not wait for a slow cache size scan")
