@@ -63,28 +63,6 @@ final class HTMLBodyWebViewStore: ObservableObject {
         return webView
     }
 
-    /// A hidden store kept warm for the app's lifetime. Every `WKWebView`
-    /// draws from the same WebKit process pool, so keeping one offscreen
-    /// instance alive means the first message open pays only the document
-    /// load — not the multi-hundred-ms process spawn.
-    private static var sharedWarmStore: HTMLBodyWebViewStore?
-
-    /// Spins up the shared WebKit process and compiles the remote-content
-    /// rule list off the open path. Idempotent; call once during the
-    /// background startup phase so the first real open hits warm caches.
-    /// A late call is harmless: a store that already loaded content just
-    /// reloads its empty document.
-    static func prewarmSharedRenderer() {
-        let store = sharedWarmStore ?? HTMLBodyWebViewStore()
-        sharedWarmStore = store
-        store.prewarm()
-    }
-
-    /// Whether the shared warm-up already ran (testing hook).
-    static var isSharedRendererPrewarmed: Bool {
-        sharedWarmStore?.isPrewarmed == true
-    }
-
     /// The navigation `prewarm()` started, so the mounted coordinator can
     /// ignore its `didFinish` — warm-up completing after the delegate
     /// attaches must not read as the message body finishing (it would clear
