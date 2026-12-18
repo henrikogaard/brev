@@ -236,6 +236,7 @@ MODE="run"
 MODE_SET=0
 BUILD_KIND="test"
 RELEASE_MAIN_REQUESTED=0
+OPTIMIZED_REQUESTED=0
 MOCK_FLAG_REQUESTED=0
 LIVE_FLAG_REQUESTED=0
 MOCK_MODE="${BREV_USE_MOCK:-}"
@@ -436,7 +437,7 @@ ensure_workspace_dependencies() {
 }
 
 usage() {
-  echo "usage: $0 [run|install|install-run|--debug|--logs|--telemetry|--verify|--build-only|--print-config|--preflight|--setup-env] [--mock|--live|--isolated-mock|--isolated-mock-content-qa] [--release-main]" >&2
+  echo "usage: $0 [run|install|install-run|--debug|--logs|--telemetry|--verify|--build-only|--print-config|--preflight|--setup-env] [--mock|--live|--isolated-mock|--isolated-mock-content-qa] [--optimized] [--release-main]" >&2
 }
 
 set_mode() {
@@ -504,6 +505,9 @@ parse_args() {
         ;;
       --release-main|release-main)
         RELEASE_MAIN_REQUESTED=1
+        ;;
+      --optimized)
+        OPTIMIZED_REQUESTED=1
         ;;
       --help|-h|help)
         usage
@@ -591,6 +595,10 @@ validate_build_request() {
     echo "error: --build-only requires --isolated-mock" >&2
     exit 2
   fi
+  if [[ "$OPTIMIZED_REQUESTED" -eq 1 && "$ISOLATED_MOCK_REQUESTED" -ne 1 ]]; then
+    echo "error: --optimized requires --isolated-mock" >&2
+    exit 2
+  fi
   if [[ "$ISOLATED_MOCK_REQUESTED" -eq 1 ]]; then
     if [[ "$RELEASE_MAIN_REQUESTED" -eq 1 || "$LIVE_FLAG_REQUESTED" -eq 1 || "$MOCK_MODE" != "1" ]]; then
       echo "error: isolated mock builds cannot use live or release mode" >&2
@@ -676,6 +684,16 @@ build_app() {
       BREV_APP_PRODUCT_NAME="$APP_NAME"
       BREV_APP_BUNDLE_ID="$BUNDLE_ID"
       INFOPLIST_KEY_CFBundleDisplayName="$APP_NAME"
+    )
+  fi
+  if [[ "$OPTIMIZED_REQUESTED" -eq 1 ]]; then
+    # Launch measurements need optimized code, but mock mail exists only in
+    # DEBUG builds. Keep the Debug configuration and optimize it instead.
+    build_args+=(
+      SWIFT_OPTIMIZATION_LEVEL=-O
+      SWIFT_COMPILATION_MODE=wholemodule
+      GCC_OPTIMIZATION_LEVEL=s
+      ENABLE_TESTABILITY=NO
     )
   fi
 
@@ -949,6 +967,7 @@ print_config() {
   echo "BREV_ISOLATED_MOCK=$ISOLATED_MOCK_REQUESTED"
   if [[ "$ISOLATED_MOCK_REQUESTED" -eq 1 ]]; then
     echo "BREV_ISOLATED_MOCK_PROFILE=$ISOLATED_MOCK_PROFILE"
+    echo "BREV_OPTIMIZED=$OPTIMIZED_REQUESTED"
   fi
   echo "BREV_APP_NAME=$APP_NAME"
   echo "BREV_BUNDLE_ID=$BUNDLE_ID"

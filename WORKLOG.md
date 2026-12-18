@@ -1,5 +1,40 @@
 # Worklog
 
+## 2026-12-18 — Agent — #269 launch restructure, phases 1–3
+
+- Goal: Henrik asked to finish the remaining work in the approved launch restructure plan without stopping.
+- **Phase 1, landed.**
+  - `MailRenderStage` (renamed from `MailRootRenderStage`) now erases its content type on macOS too.
+  - The same stage boundary sits at four points of `MessageListView` and two of `UnifiedInboxListView`, all outside the `List`.
+  - The reader pane no longer commits a measured width equal to the restored one at launch, which had re-rendered the window.
+- **Phase 2, measured and not built.** Pinning every row to one height gave no gain (+25 ms, p = 0.15). Erasing row content made launch 3.9 s slower: the `List` then resolves every row. That change was reverted, and the code now warns against it.
+- **Phase 3, measured.** Removing every row is worth at most 249.5 ms. That is below D-2's threshold, so B3 (`NSTableView`) is ruled out and phase 4 does not apply.
+- **Result.** 20 interleaved pairs against `main` `c0af4f0a`: ready median 1,375 → 1,182.5 ms, p95 1,437 → 1,203 ms. List median 737.5 → 598 ms. Faster in 20 of 20 pairs. RSS and the scroll proxy are unchanged.
+- **Verification on macmini-devbox:**
+  - Focused BrevMail tests (filter MessageList|UnifiedInbox|ListRowSelection|InlineThread|NavigationSelection|MessageRow|MailRootComposePresentationPolicy|MessageDetail): 495 tests pass, including the new reader-width test.
+  - iOS compile of BrevMail passes; `lint.sh` OK; `format.sh` left every file unchanged.
+  - UI smoke check with cua-driver. Rows render, and arrow keys move the selection in the folder list and the unified inbox. The row context menu opens.
+- **Skipped:**
+  - The red step of the new test was not run separately. The test was written first, but the red run was skipped to save a mini build.
+  - Swipe and drag were not exercised; their modifiers are unchanged.
+  - Frame time and the Dovecot S1 run (Q-2, Q-3) are still open.
+- **Next:** Q-4 in the spec, on whether to go beyond this plan. Opening the unified inbox puts focus in its search field; `main` does the same.
+
+## 2026-12-18 — Agent — #269 plan: message list and main-window launch restructure
+
+- Goal: Henrik approved drafting a plan for the remaining usable-inbox gap (800 ms target, about 1.34–1.53 s measured).
+- Added `docs/specs/2026-12-18-message-list-launch-restructure-plan.md`. It sets out the launch evidence and the arithmetic showing that both the pre-list type-metadata time and the post-list row layout must shrink. It covers type firewalls in the root view (phase 1), a row-height function, `List` versus an `NSTableView` host with a feature-parity table, measurement-gated phases and four decisions for Henrik.
+- Docs only. Nothing is implemented, so no tests ran and `CHANGELOG.md` is unchanged. `docs/design/` changes only if the `NSTableView` phase lands.
+- Henrik accepted D-1 to D-4 the same day and asked for phase 0. It is on the same branch:
+  - `script/build_and_run.sh --optimized`, which works only with `--isolated-mock`.
+  - `scripts/perf/`: launch timing, paired stats with a sign test, launch profile, type-metadata and busy-run summaries, and a scroll proxy.
+  - `scripts/test-perf-harness.py`, now part of `scripts/test.sh`.
+  - A harness section in `docs/qa/performance-live-run.md`.
+- Phase 0 gate, on macmini-devbox against `main` `c0af4f0a`: the baseline reproduced within 2 %. Two A/A checks showed no difference once a warm-up launch was added; an earlier A/A without it found a 21 ms first-launch bias. Results are in the spec, §6.
+- Fixed while running: xctrace calls an executable path ambiguous when two builds share a name, so the script passes the bundle. A plain copy with the same bundle identifier is still ambiguous, and the script now says so. Each cua-driver run needs a fresh session label.
+- Skipped: the scroll proxy measures main-thread busy runs, not frame time; there is still no display host. `CHANGELOG.md` is unchanged because nothing changes for users.
+- Next: phase 1 (type firewalls), starting with the metadata callers and `settleReaderPaneWidth`.
+
 ## 2026-12-18 — Agent — #269 native mock run on macmini-devbox: launch and scroll
 
 - Goal: Henrik asked to build and run on the mini and continue the #269 native work there.

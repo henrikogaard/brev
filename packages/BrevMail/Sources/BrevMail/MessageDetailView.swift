@@ -336,7 +336,7 @@ public struct MessageDetailView: View {
     public var body: some View {
         // On iPhone the newly visible reader can be built during a size-class
         // change. Resolve the sheets and the observed reader in separate frames.
-        MailRootRenderStage { readerObservedContent }
+        MailRenderStage { readerObservedContent }
             .focusedSceneValue(\.mailPrintExportActions, printExportActions)
             .sheet(item: $attachmentController.pendingDriveSave, onDismiss: {
                 attachmentController.pendingDriveSave?.payload.clear()
@@ -753,7 +753,7 @@ public struct MessageDetailView: View {
     // Keep the full message's generic view type out of both branches of the
     // reader, including a first unfold with no selected message.
     private func messageContent(for header: MessageHeader) -> some View {
-        MailRootRenderStage { content(for: header) }
+        MailRenderStage { content(for: header) }
     }
 
     @ViewBuilder

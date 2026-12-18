@@ -12,24 +12,18 @@
 
 import SwiftUI
 
-#if os(macOS)
-/// Defers each mailbox construction stage into its own SwiftUI body frame
-/// without `AnyView` type erasure so macOS preserves static structural diffing.
-struct MailRootRenderStage<Content: View>: View {
-    private let content: () -> Content
-
-    init(@ViewBuilder content: @escaping () -> Content) {
-        self.content = content
-    }
-
-    var body: some View { content() }
-}
-#else
 /// Defers each mailbox construction stage until SwiftUI evaluates its body.
 /// Computed `some View` properties alone still construct one deeply nested
 /// value on the caller's stack. Release builds exceeded the iPhone's 1 MiB
 /// stack at launch; a fixed-size boundary lets each stage unwind first.
-struct MailRootRenderStage: View {
+///
+/// The erasure also keeps each stage's type short. Without it, macOS
+/// resolved the whole window's nested generic type at launch, which cost
+/// about 0.3 s of Swift metadata lookup (#269). Each stage's content type is
+/// fixed, so SwiftUI still updates the erased subtree in place. Use it only
+/// at such stable boundaries, never around individual list rows: the List
+/// then resolves every row to find its traits (about 4 s more at 10k rows).
+struct MailRenderStage: View {
     private let content: () -> AnyView
 
     init(@ViewBuilder content: @escaping () -> some View) {
@@ -38,4 +32,3 @@ struct MailRootRenderStage: View {
 
     var body: some View { content() }
 }
-#endif
