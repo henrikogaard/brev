@@ -488,6 +488,15 @@ extension View {
         }
     }
 
+    /// The same outline for a message list. The outline reads whether a
+    /// message is selected in its own body: read in the list's body, the
+    /// selection made every arrow-key step rebuild the whole list (#269).
+    func mailPaneFocus(_ focused: Bool, navigation: MailNavigationState) -> some View {
+        focusEffectDisabled().overlay {
+            MailPaneSelectionFocusOutline(focused: focused, navigation: navigation)
+        }
+    }
+
     /// Applies the macOS sidebar backing surface: lets macOS 26's native
     /// floating Liquid Glass column shine cleanly unless Reduce Transparency
     /// or macOS < 26 requires the themed surface fallback.
@@ -593,6 +602,15 @@ private struct MacSidebarScrollEdgeChromeModifier: ViewModifier {
 #endif
 
 #if os(macOS)
+private struct MailPaneSelectionFocusOutline: View {
+    let focused: Bool
+    let navigation: MailNavigationState
+
+    var body: some View {
+        MailPaneFocusOutline(focused: focused, hasSelection: navigation.hasSelectedMessage)
+    }
+}
+
 private struct MailPaneFocusOutline: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.controlActiveState) private var active

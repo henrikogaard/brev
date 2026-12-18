@@ -4,6 +4,7 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Fixed: on Mac, moving through the message list or All Inboxes with the arrow keys rebuilt the whole list on every step again, because the list's focus outline read the selection. It now redraws only the rows whose selection changed. Over 20 steps in a 10k-message test mailbox, SwiftUI updated about 7,100 list rows instead of 13,300, and spent about 2.1 s instead of 2.6 s on view updates in total (#269).
 - Loading older messages in large IMAP folders no longer re-reads the whole folder from Brev's local cache for each page.
 - The message list and the unified inbox do a little less work per row when a large folder opens. In a 10k-message test mailbox, the window became ready about 60 ms sooner at launch.
 - The Mac mail window is ready about 0.2 s sooner at launch. In a 10k-message test mailbox it now takes about 1.18 s instead of 1.38 s, and the message list appears about 0.14 s sooner. Brev resolves less view type information while it opens, and it no longer redraws the window when the reader pane's restored width is measured.

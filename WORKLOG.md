@@ -1,5 +1,17 @@
 # Worklog
 
+## 2026-12-18 — Agent — #269 Q-4: launch observation churn and the selection-step regression
+
+- Goal: after #490 merged, Henrik asked to continue. Q-4 looked for a further launch gain beyond the plan, on macmini-devbox (optimized 10k mock, A/B against `4ecb197f`).
+- Launch experiments, none shipped:
+  - Moving the parent row's gesture, context menu and appear/disappear modifiers inside the selection reader: ready −1.5 ms (p = 0.77), list +16.5 ms (10 of 12 slower). Reverted.
+  - Deferring the reader's `HTMLBodyWebViewStore.prewarm()` until after the list: list −27 ms (16 of 16), but ready +26.5 ms and `ui.body.visible` 507 → 555 ms. WebKit starts its process asynchronously, so the early prewarm overlaps list building. Reverted.
+  - The extra row passes seen in the first SwiftUI launch trace (7,756 `ForEachChild` updates) were a first-launch artifact; warm launches build the rows once (about 3,700).
+- Found and fixed: `c993b6b3` (Dec 12) added `.mailPaneFocus(listKeyboardFocus, hasSelection: navigation.selectedMessageID != nil)` to the message list and All Inboxes. Reading `selectedMessageID` in the list body undid #414: every selection step rebuilt the list. The outline now reads `navigation.hasSelectedMessage` in its own view.
+- Verification: SwiftUI trace of 20 Down-arrow steps, base vs fix: `ForEachChild` 13,287 → 7,107 updates (327 → 124 ms), Text Content 17,380 → 8,337, all updates 625,818 → 481,568 (2,551 → 2,124 ms). Launch A/B, 16 pairs: ready +11 ms (p = 0.21), list +1.5 ms (p = 1.0), so no launch change. New hosted test `focusOutlineKeepsSelectionStepLocal` in `ListRowSelectionTests`.
+- Not fixed, flagged: in `BrevMailRootView`, `prewarmBodyRendererIfEnabled()` follows `await observeMailboxSyncSettingsChanges()` in the same task, and that loop never returns, so the shared renderer prewarm never runs. The reader's own prewarm covers launch; enabling the shared one would add a second web view.
+- Next: about half the per-step row work remains (about 355 `ForEachChild` updates per step); the List's own selection representable is the likely source.
+
 ## 2026-12-18 — Agent — #269 launch restructure, phases 1–3
 
 - Goal: Henrik asked to finish the remaining work in the approved launch restructure plan without stopping.
