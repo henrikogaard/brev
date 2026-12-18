@@ -1,5 +1,29 @@
 # Worklog
 
+## 2026-12-18 — Agent — #269 follow-ups: re-auth data loss and retention re-sweep
+
+- Goal: fix two defects the #269 native run found, after Henrik's go-ahead ("ok fix"): "Update password" deleting local data (B-4), and the offline-retention sweep redoing work for every old message on each launch.
+- Re-auth (`IMAPAccountConnector.provisionAndConnect` and the OAuth twin):
+  - An existing account now clears its local stores only when the incoming host, port or resolved username changed (case-insensitive). TLS mode, authentication method and SMTP settings do not count. Missing configurations still clear.
+  - The throwaway validation backend no longer gets the offline queue or conflict store. On main it replayed the old mailbox's queue during validation, before the clear.
+  - Restore replays with `processSends: false`, so keeping the queue cannot double-send during the old/new backend overlap. A move or delete replayed by both in that narrow window could still leave a spurious conflict; not changed.
+  - The validation backend is still not disconnected for existing accounts. Not changed: the IMAP session pool is shared per account, so it holds no extra connection, and disconnecting it would close the session the restored backend uses.
+  - PRIVACY.md and `docs/design/mail-sync-and-storage.md` describe the new triggers.
+- Retention:
+  - `IMAPSMTPBackend.applyRetention` lists each cache's keys once and removes only IDs still cached.
+  - `SQLiteSyncStore` rewrites a search row only when it still holds body text, for age-window and Headers-only sweeps.
+  - The startup order is unchanged.
+  - Synthetic measurement on macmini-devbox, debug build: with 20k old headers and nothing cached, a sweep took 1.645–1.674 s before and 0.157–0.162 s after. Per-message cache calls went from 40,000 to 0 and search-row rewrites from 20,000 to 0.
+- Verification, on macmini-devbox only: each fix was red on main and green after.
+  - Re-auth branch: BrevBackend 1310 tests pass.
+  - Retention branch: BrevBackend 1304 and BrevSyncEngine (83 Swift Testing tests and 78 XCTest) pass.
+  - The combined branch was re-run before the push (see the PR).
+  - An independent read-only review per fix: the confirmed timing-dependent assertion was fixed in `b70314d2`. The Headers-only FTS rewrite was found during self-check and fixed in `e9f330f1`.
+- Not verified:
+  - No app build or UI run of the "Update password" sheet.
+  - No native launch measurement with a real 21k-row cache. The perf269 fixture was removed.
+- Next: #269's gate still fails on usable-inbox latency (row context-menu and classification cost) and `OFFSET` paging; scroll frame time is still unmeasured.
+
 ## 2026-12-18 — Agent — #269 native run and fix/imap-uidvalidity-relaunch
 
 - Goal: run the native Release measurements #269 still needed (the #283 and #287 checklists) and fix the correctness defect the run found.

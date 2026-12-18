@@ -4,6 +4,8 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Fixed: updating an IMAP account's password, or signing in to it again, no longer deletes the account's local data. Cached messages, drafts waiting to be sent and changes queued offline are kept, and the queued changes are sent once the new sign-in works. Brev still clears them if you point the account at a different incoming server, port or login, because they belong to the previous mailbox.
+- Launching Brev and changing offline retention settings no longer re-check every old message in large folders. Retention now only removes downloaded messages that are still stored, so a repeat pass does almost no work.
 - Fixed: when an IMAP server renumbers a folder while Brev is closed (its UIDVALIDITY changes), Brev now notices on the next launch or when you select the folder again. It discards the account's cached messages and loads them again, and changes queued offline for that folder show as conflicts instead of being applied. Before, the old list could stay until the next scheduled mail check, and actions taken in that time could reach the wrong messages.
 
 - On iPhone and iPad, open Home from Mailboxes or the inbox menu. See replies, upcoming events and tasks together, or choose to open Home at launch. Mac’s Today pane shares the new layout.
