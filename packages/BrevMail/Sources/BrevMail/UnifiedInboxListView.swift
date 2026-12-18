@@ -1928,17 +1928,65 @@ struct UnifiedInboxListView: View {
         accountDotColor: Color?,
         signInCodeSettings: SignInCodeSettings
     ) -> some View {
+        // Only the row itself reads the selection flag. The list walks every
+        // row's modifiers to collect row traits, so keeping them outside the
+        // reader stops that walk from evaluating every offscreen row (#269).
         ListRowSelectionReader(flag: rowSelection.flag(for: item.id)) { isSelected in
             parentMessageRowContent(
                 for: item,
                 isSelected: isSelected,
-                visibleIndex: visibleIndex,
-                visibleCount: visibleCount,
                 pinnedMessageIDs: pinnedMessageIDs,
                 threadKey: threadKey,
                 threadCount: threadCount,
                 accountDotColor: accountDotColor,
                 signInCodeSettings: signInCodeSettings
+            )
+        }
+        .messageListRowContent()
+        .draggable(item.dragRepresentation)
+        .listRowInsets(EdgeInsets())
+        #if os(macOS)
+            .listRowSeparator(rowSeparatorVisibility)
+        #endif
+        #if os(iOS)
+        .listRowSeparatorTint(theme.separator.color.opacity(MessageListPresentation.iOSRowSeparatorOpacity))
+        #endif
+        .messageListThemedRowBackground()
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            ForEach(
+                MessageCommandPresentation.trailingSwipeActions(
+                    hasArchive: item.archiveFolder != nil,
+                    isCompact: usesCompactMessageRows
+                ),
+                id: \.self
+            ) { action in
+                trailingSwipeButton(action, for: item)
+            }
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            ForEach(
+                MessageCommandPresentation.leadingSwipeActions(isCompact: usesCompactMessageRows),
+                id: \.self
+            ) { action in
+                leadingSwipeButton(action, for: item)
+            }
+        }
+        .contextMenu { messageContextMenu(for: item) }
+        .onAppear {
+            triageViewportTracker.rowAppeared(
+                item.id,
+                onSchedule: isUnifiedProactiveTriageActive ? { scheduleUnifiedProactiveTriageIfEligible() } : nil
+            )
+            guard shouldLoadMore(
+                visibleIndex: visibleIndex,
+                visibleCount: visibleCount
+            ) else { return }
+            Task { await loadMore() }
+        }
+        .onDisappear {
+            triageViewportTracker.rowDisappeared(
+                item.id,
+                onSchedule: isUnifiedProactiveTriageActive ? { scheduleUnifiedProactiveTriageIfEligible() } : nil
             )
         }
     }
@@ -1949,8 +1997,6 @@ struct UnifiedInboxListView: View {
     private func parentMessageRowContent(
         for item: UnifiedInboxItem,
         isSelected: Bool,
-        visibleIndex: Int,
-        visibleCount: Int,
         pinnedMessageIDs: Set<MessageHeader.ID>,
         threadKey: String,
         threadCount: Int,
@@ -2027,51 +2073,11 @@ struct UnifiedInboxListView: View {
         }
         .withQuickActions(rowQuickActions(for: item))
         .accessibilityHint(showsRowSourceContext ? item.sourceSubtitle : "")
-        .messageListRowContent()
-        .draggable(item.dragRepresentation)
-        .listRowInsets(EdgeInsets())
-        .listRowSeparator(isSelected ? .hidden : rowSeparatorVisibility)
         #if os(iOS)
-            .listRowSeparatorTint(theme.separator.color.opacity(MessageListPresentation.iOSRowSeparatorOpacity))
+            // iOS hides the separator under the selected row, so this trait stays
+            // with the selection read. macOS never shows row separators.
+            .listRowSeparator(isSelected ? .hidden : rowSeparatorVisibility)
         #endif
-            .messageListThemedRowBackground()
-            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                ForEach(
-                    MessageCommandPresentation.trailingSwipeActions(
-                        hasArchive: item.archiveFolder != nil,
-                        isCompact: usesCompactMessageRows
-                    ),
-                    id: \.self
-                ) { action in
-                    trailingSwipeButton(action, for: item)
-                }
-            }
-            .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                ForEach(
-                    MessageCommandPresentation.leadingSwipeActions(isCompact: usesCompactMessageRows),
-                    id: \.self
-                ) { action in
-                    leadingSwipeButton(action, for: item)
-                }
-            }
-            .contextMenu { messageContextMenu(for: item) }
-            .onAppear {
-                triageViewportTracker.rowAppeared(
-                    item.id,
-                    onSchedule: isUnifiedProactiveTriageActive ? { scheduleUnifiedProactiveTriageIfEligible() } : nil
-                )
-                guard shouldLoadMore(
-                    visibleIndex: visibleIndex,
-                    visibleCount: visibleCount
-                ) else { return }
-                Task { await loadMore() }
-            }
-            .onDisappear {
-                triageViewportTracker.rowDisappeared(
-                    item.id,
-                    onSchedule: isUnifiedProactiveTriageActive ? { scheduleUnifiedProactiveTriageIfEligible() } : nil
-                )
-            }
     }
 
     private func messageContextMenu(for item: UnifiedInboxItem) -> some View {

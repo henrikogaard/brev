@@ -942,7 +942,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                 predicate = "h.uid > ?"
                 extra = .int64(Int64(uid))
             case .window(let token):
-                predicate = "EXISTS (SELECT 1 FROM imap_page_windows w WHERE w.account_id = h.account_id AND w.folder_id = h.folder_id AND w.uid = h.uid AND w.page_key = ?)"
+                predicate = ""
                 extra = .text(token)
             case .olderThan(let date): predicate = "h.date_ts <= ?"; extra = .int64(Int64(date.timeIntervalSince1970))
             case .invalidDates: predicate = "h.date_ts = ?"; extra = .int64(Int64(Date.distantPast.timeIntervalSince1970))
@@ -957,6 +957,8 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                 sql = "SELECT header_json FROM message_headers WHERE account_id = ? AND folder_id = ? ORDER BY uid DESC LIMIT 1;"
             } else if case .attachmentsOrCachedBodies = selection {
                 sql = Self.attachmentOrCachedBodyHeadersSQL
+            } else if case .window = selection {
+                sql = Self.windowHeadersSQL
             } else {
                 sql = "SELECT h.header_json FROM message_headers h WHERE h.account_id = ? AND h.folder_id = ? AND \(predicate) ORDER BY h.date_ts DESC, h.uid DESC;"
             }
@@ -990,6 +992,16 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             return result
         }
     }
+
+    // Reads one page window's rows from its membership table outward. Filtering every folder row
+    // through an EXISTS probe cost a full folder pass per server page (#269 native run, finding 3).
+    static let windowHeadersSQL = """
+    SELECT h.header_json FROM imap_page_windows w
+    CROSS JOIN message_headers h
+    WHERE w.account_id = ?1 AND w.folder_id = ?2 AND w.page_key = ?3
+      AND h.account_id = w.account_id AND h.folder_id = w.folder_id AND h.uid = w.uid
+    ORDER BY h.date_ts DESC, h.uid DESC;
+    """
 
     // CROSS JOIN keeps the selective candidates outermost instead of scanning the folder for ORDER BY.
     // Both UNION branches pin their selective indexes so SQLite 3.54+'s MERGE (UNION) planner
