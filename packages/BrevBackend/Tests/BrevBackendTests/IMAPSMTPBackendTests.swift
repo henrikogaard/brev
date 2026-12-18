@@ -477,6 +477,7 @@ struct IMAPSMTPBackendTests {
             ],
         ])
         let listingRecorder = MessageListingRecorder(messages: [])
+        let listingBarrier = CancellableBarrier()
         let bodyRecorder = MessageBodyRecorder()
         let backend = IMAPSMTPBackend(
             account: Self.account,
@@ -492,7 +493,8 @@ struct IMAPSMTPBackendTests {
                 ),
             ] },
             listMessages: { configuration, credential, folderID, pageToken, limit in
-                try await listingRecorder.listMessages(
+                try await listingBarrier.pass()
+                return try await listingRecorder.listMessages(
                     configuration: configuration,
                     credential: credential,
                     folderID: folderID,
@@ -514,14 +516,17 @@ struct IMAPSMTPBackendTests {
 
         try await backend.connect()
         _ = try await backend.messages(in: archive, pageToken: nil)
+        // Listings wait at the barrier, so a refresh that outlives its grace
+        // period on a slow runner still cannot list before the read cancels it.
         _ = try await backend.body(for: "INBOX:1")
 
         // The read cancelled the refresh rather than waiting behind it…
         #expect(await bodyRecorder.callCount == 1)
         #expect(await listingRecorder.callCount == 0)
+        await listingBarrier.open()
         // …and the refresh runs once afterwards, so a changed UIDVALIDITY is
         // still noticed on a cached relaunch (#269).
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + .seconds(5)
         while await listingRecorder.callCount == 0, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -547,6 +552,7 @@ struct IMAPSMTPBackendTests {
             ],
         ])
         let listingRecorder = MessageListingRecorder(messages: [])
+        let listingBarrier = CancellableBarrier()
         let bodyRecorder = MessageBodyRecorder()
         let bodyGate = AsyncGate()
         let backend = IMAPSMTPBackend(
@@ -563,7 +569,8 @@ struct IMAPSMTPBackendTests {
                 ),
             ] },
             listMessages: { configuration, credential, folderID, pageToken, limit in
-                try await listingRecorder.listMessages(
+                try await listingBarrier.pass()
+                return try await listingRecorder.listMessages(
                     configuration: configuration,
                     credential: credential,
                     folderID: folderID,
@@ -587,12 +594,15 @@ struct IMAPSMTPBackendTests {
         try await backend.connect()
         _ = try await backend.messages(in: archive, pageToken: nil)
         // A slow message open cancels that refresh and remembers the folder.
+        // Listings wait at the barrier until then, so the cancelled refresh
+        // never lists even if it outlived its grace period on a slow runner.
         let read = Task { try await backend.body(for: "INBOX:1") }
         try await bodyGate.waitUntilEntered()
+        await listingBarrier.open()
         // A second cached listing during the open schedules a newer refresh,
         // which runs to completion while the open is still in progress.
         _ = try await backend.messages(in: archive, pageToken: nil)
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + .seconds(5)
         while await listingRecorder.callCount == 0, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -11240,6 +11250,23 @@ private actor BlockingMessageListingRecorder {
 
 private enum IMAPEventTimeout: Error {
     case timedOut
+}
+
+/// Holds callers until opened. A caller whose task is cancelled throws
+/// instead of passing, like an IMAP command that never reached the server.
+private actor CancellableBarrier {
+    private var isOpen = false
+
+    func open() {
+        isOpen = true
+    }
+
+    func pass() async throws {
+        while !isOpen {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        try Task.checkCancellation()
+    }
 }
 
 private actor AsyncGate {
