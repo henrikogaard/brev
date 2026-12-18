@@ -124,6 +124,13 @@ All screenshots use fictional data.
 
 ### Mail — read, organize, compose
 
+- Open **Mailboxes → Home** on iPhone or iPad to see who needs a reply, who
+  you’re waiting on and what’s coming up today. Tap a conversation to read it.
+  To start there each time, choose **… → Open Home at launch**. On Mac the
+  same overview appears in the reader when no message is selected.
+- **Ask Brev** can find attachments, summarize recent threads and help you
+  follow up. Choose a question, edit it and press Send. Home works with AI off.
+
 - On Mac, reorder Favorites above your accounts and navigate folders with the
   keyboard. On iPhone, tap Edit next to Favorites to change the list.
 - Mailbox folders support creation, renaming and deletion where the provider

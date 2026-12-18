@@ -24,11 +24,11 @@ typealias MailboxChatActionExecute = @Sendable (MailboxActionAgentPlan) async th
 /// `_dispatch_assert_queue_fail` (#369).
 enum MailboxChatSearchBridge {
     static func makeSearch(
-        resolveBackend: @escaping @MainActor @Sendable (MailSourceID?) -> any MailBackend
+        resolveBackend: @escaping @MainActor @Sendable (MailSourceID?) throws -> any MailBackend
     ) -> MailboxChatSearch {
         { query, sourceID in
-            let targetBackend = await MainActor.run {
-                resolveBackend(sourceID)
+            let targetBackend = try await MainActor.run {
+                try resolveBackend(sourceID)
             }
             if let sourceID {
                 return try await targetBackend.search(query, sourceID: sourceID)
@@ -367,6 +367,7 @@ final class MailboxChatController: ObservableObject {
                        fetchedIDs.count >= maxMessages {
                         continue
                     }
+                    try Task.checkCancellation()
                     let batch = try await search(query, sourceID)
                     for header in batch {
                         fetchedIDs.insert(header.id)
@@ -414,6 +415,7 @@ final class MailboxChatController: ObservableObject {
                     maxMessages: maxMessages,
                     maxBytes: maxBytes
                 )
+                try Task.checkCancellation()
                 let response = try await aiBackend.generateReply(
                     to: answerContext.messages,
                     instruction: answerContext.instruction

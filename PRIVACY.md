@@ -826,6 +826,10 @@ Intelligence via `FoundationModels`).
   bounded in-memory LRU cache that clears immediately when AI or proactive
   triage is turned off.
 
+Home uses cached mail and works with AI off. Choosing a suggested question
+in Ask Brev fills the input field. You can edit it or close the sheet without
+sending it. The optional daily brief uses an on-device provider only.
+
 Mailbox chat Q&A and Brev's built-in assistant harness use the same consent and
 provider routing. When you explicitly send a question from the Assistant or AI
 Sidebar, Brev runs cache-only local searches and tool calls (bounded message

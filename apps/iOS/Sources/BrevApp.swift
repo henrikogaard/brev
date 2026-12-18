@@ -190,6 +190,7 @@ struct BrevApp: App {
                             readerCommandHandoff = nil
                             showSettings = true
                         },
+                        onOpenAISettings: { openOrganizerSettings(.aiWriter) },
                         onRequestReauthentication: { account in
                             guard session.reauthenticate(account: account) == .credentialsRequired else {
                                 return

@@ -11498,3 +11498,10 @@ buttons, and package-aware localization.
 - Merged `origin/main` at `c3fca09b` into the performance branch. Kept both sets of release notes and worklog entries. Retained the retry regression and the test for visible text during an invitation download. Both tests use Swift Testing’s one-minute limit so a busy runner can service the main actor.
 - Compared the 19 Swift patches with `e2118b27`. Only the reader test file needed different edits. Production changes match the original patch. Swift parsing for macOS and iOS, strict lint, formatting, the privacy audit and whitespace checks passed.
 - The two reader tests need AppKit. The updated branch will run them in macOS CI alongside the Gmail and search suites before merging. No new app behavior, measurements or live provider checks in this resolution.
+
+## 2026-12-17 — Agent — Mobile Home and Ask Brev
+
+- Added an optional launch destination inside Mail on iPhone and iPad. Reused the Mac Today digest, kept the Today date filter separate and preserved the original mailbox when opening a conversation. Both platforms share the date, Inbox and Ask Brev actions, theme tint and editable questions.
+- Kept the brief on device. Limited profiles omit unscoped calendar, task and memory data. Restricted chat uses mailbox search without global tools. Added coverage for account changes and cancellation before and during AI generation.
+- On macmini-devbox, both app builds passed along with 151 focused Mac tests and 28 iOS snapshots. Reviewed Home, Ask Brev, Mailboxes and Mac Today in light and dark appearances. Checked launch, reading, Back, AI settings, large text, folding and the split reader on iPhone 17 Pro, iPhone Duo and iPad Pro simulators. Used the existing one-pixel-per-point Mac renderer for stable references. Lint, formatting, privacy audit, snapshot inventory and whitespace checks passed.
+- Used mock mail and provider fixtures. Physical hardware and live account or AI calls remain outside this pass. Review the opt-in launch behavior and the assistant handoff with a configured provider before release.

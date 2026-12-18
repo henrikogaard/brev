@@ -203,8 +203,8 @@ struct SignInCodePanelSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 640, height: 520)),
+            of: organizerImage(of: host, size: CGSize(width: 640, height: 520)),
+            as: .image,
             named: "today-active-signin-code-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

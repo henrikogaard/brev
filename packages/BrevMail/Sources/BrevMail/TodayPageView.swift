@@ -26,6 +26,9 @@ struct TodayPageView: View {
     #endif
     @Environment(\.brevTheme) private var theme
     @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var calendarClock = CalendarDisplayClock()
     @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 28
 
@@ -37,8 +40,12 @@ struct TodayPageView: View {
     let load: (@escaping @MainActor @Sendable (TodayDigest) -> Void) async -> TodayDigest?
     /// Opens one conversation in the reader.
     let onOpen: (TodayDigest.Row) -> Void
-    /// Opens the assistant; nil hides the button (no AI configured).
+    /// Opens the assistant or its provider setup.
     let onAsk: (() -> Void)?
+    let onOpenInbox: (() -> Void)?
+    let onOpenTasks: (() -> Void)?
+    let profileName: String?
+    let selection: SourceMessageID?
     /// Starts sequential triage mode (#293); nil hides the button.
     let onStartTriage: (() -> Void)?
     /// Opens the Calendar view when schedule items or conflicts are shown.
@@ -81,8 +88,12 @@ struct TodayPageView: View {
         load: @escaping (@escaping @MainActor @Sendable (TodayDigest) -> Void) async -> TodayDigest?,
         onOpen: @escaping (TodayDigest.Row) -> Void,
         onAsk: (() -> Void)?,
+        onOpenInbox: (() -> Void)? = nil,
+        profileName: String? = nil,
+        selection: SourceMessageID? = nil,
         onStartTriage: (() -> Void)? = nil,
         onOpenCalendar: (() -> Void)? = nil,
+        onOpenTasks: (() -> Void)? = nil,
         onSweep: ((QuickSweepAction) -> Void)? = nil,
         dailyBriefLine: String? = nil,
         dailyBriefAttribution: String? = nil,
@@ -95,6 +106,10 @@ struct TodayPageView: View {
         self.load = load
         self.onOpen = onOpen
         self.onAsk = onAsk
+        self.onOpenInbox = onOpenInbox
+        self.profileName = profileName
+        self.selection = selection
+        self.onOpenTasks = onOpenTasks
         self.onStartTriage = onStartTriage
         self.onOpenCalendar = onOpenCalendar
         self.onSweep = onSweep
@@ -108,7 +123,7 @@ struct TodayPageView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: BrevSpacing.xl) {
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 if let activeSignInCode {
                     if usesFixedClock {
                         if !SignInCodePresentationFormat.isProbablyExpired(
@@ -130,9 +145,6 @@ struct TodayPageView: View {
                 }
                 header
                 if let digest {
-                    if !digest.briefing.memoryContext.isEmpty {
-                        memoryContextStrip(digest.briefing.memoryContext)
-                    }
                     if !digest.briefing.schedule.isEmpty {
                         scheduleCard(digest.briefing.schedule)
                     }
@@ -153,6 +165,9 @@ struct TodayPageView: View {
                             rows: digest.youreWaitingOn
                         )
                     }
+                    if !digest.briefing.memoryContext.isEmpty {
+                        memoryContextStrip(digest.briefing.memoryContext)
+                    }
                     if !digest.briefing.quickSweep.isEmpty, onSweep != nil {
                         quickSweepBanner(digest.briefing.quickSweep)
                     }
@@ -166,10 +181,18 @@ struct TodayPageView: View {
                 }
                 #endif
             }
-            .frame(maxWidth: 560, alignment: .leading)
-            .padding(.horizontal, BrevSpacing.xl)
-            .padding(.vertical, BrevSpacing.xxl)
+            .frame(maxWidth: 620, alignment: .leading)
+            .padding(BrevSpacing.lg)
             .frame(maxWidth: .infinity)
+        }
+        .background {
+            if !reduceTransparency, contrast == .standard {
+                RadialGradient(
+                    colors: [theme.accent.color.opacity(theme.mode == .dark ? 0.16 : 0.10), Color.clear],
+                    center: .bottomTrailing, startRadius: 0, endRadius: 510
+                )
+                .allowsHitTesting(false)
+            }
         }
         #if os(macOS)
         .background(TodaySheetDismissalObserver(onDismiss: openPendingRow))
@@ -211,7 +234,12 @@ struct TodayPageView: View {
         }
         .sheet(isPresented: $isShowingQuickSweepSheet) {
             if let sweep = digest?.briefing.quickSweep {
+                #if os(iOS)
+                ScrollView { quickSweepReviewSheet(sweep) }
+                    .brevSheetAppearance(theme)
+                #else
                 quickSweepReviewSheet(sweep)
+                #endif
             }
         }
         .scrollContentBackground(.hidden)
@@ -236,17 +264,31 @@ struct TodayPageView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
-            Text(now.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(locale)).uppercased(with: locale))
-                .brevFont(.caption)
-                .fontWeight(.semibold)
-                .foregroundStyle(theme.textTertiary.color)
-            Text(verbatim: TodayGreeting.text(
-                period: TodayGreeting.period(at: now),
-                firstName: displayName.flatMap(TodayGreeting.firstName(from:))
-            ))
-            .brevFont(.largeTitle)
+            let dateLayout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: BrevSpacing.xs))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: BrevSpacing.sm))
+            dateLayout {
+                Text(now, format: .dateTime.weekday(.wide))
+                    .font(.system(.largeTitle, design: .serif, weight: .medium))
+                Text(now, format: .dateTime.day().month(.abbreviated))
+                    .textCase(.uppercase)
+                    .brevFont(.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(theme.textSecondary.color)
+            }
             .foregroundStyle(theme.textPrimary.color)
+            .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
+            if let profileName {
+                Text(verbatim: profileName)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textSecondary.color)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: BrevSpacing.sm) { actions }.fixedSize()
+                VStack(alignment: .leading, spacing: BrevSpacing.xs) { actions }
+            }
+            .buttonStyle(.plain)
             if refreshing, digest == nil || digest?.incomplete == true {
                 ProgressView(String(localized: "Loading mailboxes…", bundle: .module)).controlSize(.small)
             } else if digest?.incomplete == true {
@@ -258,10 +300,18 @@ struct TodayPageView: View {
                 .foregroundStyle(theme.textSecondary.color)
             }
             if let digest, !digest.incomplete {
-                Text(verbatim: Self.summary(digest))
+                Text(verbatim: digest.isEmpty
+                    ? TodayGreeting.text(period: TodayGreeting.period(at: now),
+                                         firstName: displayName.flatMap(TodayGreeting.firstName(from:)))
+                    : Self.summary(digest))
                     .brevFont(.body)
                     .foregroundStyle(theme.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if digest?.isEmpty == true, digest?.incomplete == false {
+                Text("You’re all caught up. New mail and upcoming plans will appear here.", bundle: .module)
+                    .brevFont(.callout)
+                    .foregroundStyle(theme.textSecondary.color)
             }
             if let brief = dailyBriefLine?.trimmingCharacters(in: .whitespacesAndNewlines), !brief.isEmpty {
                 VStack(alignment: .leading, spacing: BrevSpacing.xs) {
@@ -293,45 +343,46 @@ struct TodayPageView: View {
                         .strokeBorder(theme.border.color, lineWidth: 0.5)
                 )
             }
-            if onAsk != nil || onStartTriage != nil {
-                HStack(spacing: BrevSpacing.sm) {
-                    if let onStartTriage {
-                        Button(action: onStartTriage) {
-                            Label {
-                                Text("Start Triage", bundle: .module)
-                            } icon: {
-                                Image(systemName: "tray.full")
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-                        .tint(theme.accent.color)
-                        .accessibilityIdentifier("today.startTriage")
-                    }
-                    if let onAsk {
-                        Button(action: onAsk) {
-                            Label {
-                                Text("Ask about my mail", bundle: .module)
-                            } icon: {
-                                Image(systemName: "sparkles")
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-                        .tint(theme.accent.color)
-                    }
-                }
-                .padding(.top, BrevSpacing.sm)
-            }
         }
     }
 
-    /// One sentence about the day, e.g. "3 conversations from people need
-    /// you. 12 updates are unread."
+    @ViewBuilder
+    private var actions: some View {
+        if let onAsk {
+            shortcut(String(localized: "Ask Brev", bundle: .module), icon: "sparkles", action: onAsk)
+                .accessibilityIdentifier("today.ask")
+        }
+        if let onOpenInbox {
+            shortcut(String(localized: "Inbox", bundle: .module), icon: "tray", action: onOpenInbox)
+                .accessibilityIdentifier("today.inbox")
+        }
+        if let onStartTriage {
+            shortcut(String(localized: "Start Triage", bundle: .module), icon: "tray.full", action: onStartTriage)
+                .accessibilityIdentifier("today.startTriage")
+        }
+    }
+
+    private func shortcut(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: BrevSpacing.xs) {
+                Image(systemName: icon).foregroundStyle(theme.accent.color)
+                Text(verbatim: title).foregroundStyle(theme.textPrimary.color)
+            }
+            .brevFont(.callout)
+            .fontWeight(.medium)
+            .padding(.horizontal, BrevSpacing.md)
+            .padding(.vertical, BrevSpacing.sm)
+            .background(theme.bgTertiary.color, in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+    }
+
+    /// A brief count of replies and unread updates.
     static func summary(_ digest: TodayDigest) -> String {
         let people = digest.waitingOnYouCount == 0
-            ? String(localized: "Nothing from people needs you.", bundle: .module)
-            : String(localized: "\(digest.waitingOnYouCount) conversations from people need you.", bundle: .module)
+            ? String(localized: "No replies waiting.", bundle: .module)
+            : String(localized: "\(digest.waitingOnYouCount) conversations need a reply.", bundle: .module)
         guard digest.unreadUpdatesCount > 0 else { return people }
         return people + " "
             + String(localized: "\(digest.unreadUpdatesCount) updates are unread.", bundle: .module)
@@ -340,8 +391,11 @@ struct TodayPageView: View {
     private func section(group: Section, title: String, count: Int, rows: [TodayDigest.Row]) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xs) {
             HStack(spacing: BrevSpacing.xs) {
+                Image(systemName: group == .waitingOnYou ? "arrowshape.turn.up.left" : "clock")
+                    .foregroundStyle(theme.accent.color)
+                    .accessibilityHidden(true)
                 Text(verbatim: title)
-                    .brevFont(.caption)
+                    .brevFont(.subheadline)
                     .fontWeight(.semibold)
                     .foregroundStyle(theme.textSecondary.color)
                 Text(verbatim: "\(count)")
@@ -351,13 +405,26 @@ struct TodayPageView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            ForEach(rows.prefix(TodayDigestBuilder.rowLimit)) { row in
+            #if os(iOS)
+            let limit = 3
+            #else
+            let limit = TodayDigestBuilder.rowLimit
+            #endif
+            ForEach(rows.prefix(limit)) { row in
                 rowView(row) { onOpen(row) }
             }
-            if rows.count > TodayDigestBuilder.rowLimit {
-                Button(String(localized: "Show all \(count)", bundle: .module)) { expandedSection = group }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(Text("\(title), Show all \(count)", bundle: .module))
+            if rows.count > limit {
+                Button {
+                    expandedSection = group
+                } label: {
+                    Text("Show all \(count)", bundle: .module)
+                    #if os(iOS)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    #endif
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text("\(title), Show all \(count)", bundle: .module))
             }
         }
     }
@@ -384,26 +451,39 @@ struct TodayPageView: View {
                         .brevFont(.body)
                         .fontWeight(row.header.isRead ? .regular : .semibold)
                         .foregroundStyle(theme.textPrimary.color)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                     Text(verbatim: row.header.subject)
                         .brevFont(.callout)
                         .foregroundStyle(theme.textSecondary.color)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    if typeSize.isAccessibilitySize { rowTime(row.dueAt ?? row.header.date) }
                 }
-                Spacer(minLength: BrevSpacing.sm)
-                Text(verbatim: Self.timeText(row.dueAt ?? row.header.date, now: now, locale: locale))
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                    .monospacedDigit()
+                if !typeSize.isAccessibilitySize {
+                    Spacer(minLength: BrevSpacing.sm)
+                    rowTime(row.dueAt ?? row.header.date)
+                }
             }
             .padding(.vertical, BrevSpacing.xs)
-            .padding(.horizontal, BrevSpacing.sm)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, BrevSpacing.xs)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(
+                selection == row.id ? theme.selection.color : Color.clear,
+                in: RoundedRectangle(cornerRadius: BrevRadius.md)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(TodayRowButtonStyle())
+        .accessibilityAddTraits(selection == row.id ? .isSelected : [])
         .accessibilityValue(row.header.isRead ? "" : String(localized: "Unread", bundle: .module))
         .accessibilityHint(String(localized: "Opens the conversation", bundle: .module))
+    }
+
+    private func rowTime(_ date: Date) -> some View {
+        Text(verbatim: Self.timeText(date, now: now, locale: locale))
+            .brevFont(.caption)
+            .foregroundStyle(theme.textSecondary.color)
+            .monospacedDigit()
+            .fixedSize()
     }
 
     /// Time for today, day and month otherwise.
@@ -453,6 +533,28 @@ struct TodayPageView: View {
         }
     }
 
+    private func scheduleLink(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(theme.accent.color)
+        .accessibilityLabel(Text(verbatim: label))
+        .help(label)
+    }
+
+    private func upcomingEvents(in schedule: ProactiveScheduleBriefing) -> [ProactiveScheduleItem] {
+        #if os(iOS)
+        // The first timed event should stay visible even on a day with multiple all-day entries.
+        if onOpenCalendar != nil, let next = schedule.todayEvents.first(where: { !$0.isAllDay }) ?? schedule.todayEvents.first {
+            return [next]
+        }
+        #endif
+        return Array(schedule.todayEvents.prefix(4))
+    }
+
     private func scheduleCard(_ schedule: ProactiveScheduleBriefing) -> some View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             HStack {
@@ -463,12 +565,10 @@ struct TodayPageView: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 if let onOpenCalendar {
-                    Button(action: onOpenCalendar) {
-                        Text("Open Calendar", bundle: .module)
-                            .brevFont(.caption)
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(theme.accent.color)
+                    scheduleLink("calendar", label: String(localized: "Open Calendar", bundle: .module), action: onOpenCalendar)
+                }
+                if let onOpenTasks, !schedule.dueTasks.isEmpty {
+                    scheduleLink("checklist", label: String(localized: "Tasks", bundle: .module), action: onOpenTasks)
                 }
             }
 
@@ -556,25 +656,24 @@ struct TodayPageView: View {
 
             if !schedule.todayEvents.isEmpty {
                 VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                    ForEach(schedule.todayEvents.prefix(4)) { item in
-                        HStack(spacing: BrevSpacing.md) {
-                            Text(verbatim: eventTimeLabel(item))
-                                .brevFont(.caption)
-                                .foregroundStyle(item.hasConflict ? theme.warning.color : theme.textTertiary.color)
-                                .monospacedDigit()
-                                .frame(minWidth: 74, alignment: .leading)
+                    ForEach(upcomingEvents(in: schedule)) { item in
+                        HStack(spacing: BrevSpacing.sm) {
+                            Capsule()
+                                .fill(item.hasConflict ? theme.warning.color : theme.accent.color)
+                                .frame(width: 3)
+                                .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(verbatim: item.title)
                                     .brevFont(.callout)
                                     .fontWeight(.medium)
                                     .foregroundStyle(theme.textPrimary.color)
-                                    .lineLimit(1)
-                                if !item.calendarName.isEmpty {
-                                    Text(verbatim: item.calendarName)
-                                        .brevFont(.caption)
-                                        .foregroundStyle(theme.textTertiary.color)
-                                        .lineLimit(1)
-                                }
+                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                                Text(verbatim: [eventTimeLabel(item), item.location ?? item.calendarName]
+                                    .filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .brevFont(.caption)
+                                    .foregroundStyle(theme.textSecondary.color)
+                                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                                    .monospacedDigit()
                             }
                             Spacer(minLength: BrevSpacing.xs)
                             if item.hasConflict {
@@ -584,6 +683,8 @@ struct TodayPageView: View {
                                     .accessibilityLabel(Text("Scheduling conflict", bundle: .module))
                             }
                         }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: 44)
                     }
                 }
             }
@@ -597,7 +698,7 @@ struct TodayPageView: View {
                 VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                     ForEach(schedule.dueTasks.prefix(3)) { task in
                         HStack(spacing: BrevSpacing.sm) {
-                            Image(systemName: "checkmark.circle")
+                            Image(systemName: "circle")
                                 .font(.system(size: 12))
                                 .foregroundStyle(task.isOverdue ? theme.danger.color : theme.textSecondary.color)
                                 .accessibilityHidden(true)
@@ -617,7 +718,8 @@ struct TodayPageView: View {
                 }
             }
         }
-        .padding(BrevSpacing.md)
+        .padding(.horizontal, BrevSpacing.md)
+        .padding(.bottom, BrevSpacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: BrevRadius.md)
@@ -660,34 +762,34 @@ struct TodayPageView: View {
                             .frame(width: avatarSize, height: avatarSize)
                             .background(Circle().fill(tint.opacity(0.14)))
                             .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 1) {
-                            HStack(spacing: BrevSpacing.xs) {
-                                Text(verbatim: alert.header.from.name ?? alert.header.from.email)
-                                    .brevFont(.body)
-                                    .fontWeight(.semibold)
-                                    .foregroundStyle(theme.textPrimary.color)
-                                    .lineLimit(1)
-                                Text(verbatim: alert.reasonLabel)
-                                    .brevFont(.caption)
-                                    .foregroundStyle(tint)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 1)
-                                    .background(Capsule().fill(tint.opacity(0.12)))
-                            }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: alert.header.from.name ?? alert.header.from.email)
+                                .brevFont(.body)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(theme.textPrimary.color)
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                             Text(verbatim: alert.header.subject)
                                 .brevFont(.callout)
                                 .foregroundStyle(theme.textSecondary.color)
-                                .lineLimit(1)
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                            Text(verbatim: alert.reasonLabel)
+                                .brevFont(.caption)
+                                .foregroundStyle(tint)
+                            if typeSize.isAccessibilitySize { rowTime(alert.header.date) }
                         }
-                        Spacer(minLength: BrevSpacing.sm)
-                        Text(verbatim: Self.timeText(alert.header.date, now: now, locale: locale))
-                            .brevFont(.caption)
-                            .foregroundStyle(theme.textTertiary.color)
-                            .monospacedDigit()
+                        if !typeSize.isAccessibilitySize {
+                            Spacer(minLength: BrevSpacing.sm)
+                            rowTime(alert.header.date)
+                        }
                     }
                     .padding(.vertical, BrevSpacing.xs)
-                    .padding(.horizontal, BrevSpacing.sm)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, BrevSpacing.xs)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .background(
+                        selection == SourceMessageID(sourceID: alert.sourceID, messageID: alert.header.id)
+                            ? theme.selection.color : Color.clear,
+                        in: RoundedRectangle(cornerRadius: BrevRadius.md)
+                    )
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(TodayRowButtonStyle())
@@ -768,8 +870,15 @@ struct TodayPageView: View {
                 }
             }
 
-            HStack(spacing: BrevSpacing.sm) {
+            #if os(iOS)
+            let actionLayout = AnyLayout(VStackLayout(alignment: .leading, spacing: BrevSpacing.sm))
+            #else
+            let actionLayout = AnyLayout(HStackLayout(spacing: BrevSpacing.sm))
+            #endif
+            actionLayout {
+                #if os(macOS)
                 Spacer()
+                #endif
                 Button(String(localized: "Move \(selectedItems.count) to Trash", bundle: .module)) {
                     isShowingQuickSweepSheet = false
                     onSweep?(QuickSweepAction(disposition: .moveToTrash, items: selectedItems))
@@ -789,8 +898,8 @@ struct TodayPageView: View {
         .padding(BrevSpacing.lg)
         #if os(macOS)
             .frame(minWidth: 420)
-        #endif
             .brevSheetAppearance(theme)
+        #endif
     }
 
     private func quickSweepCategoryToggle(

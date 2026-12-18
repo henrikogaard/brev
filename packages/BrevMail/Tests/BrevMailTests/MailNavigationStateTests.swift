@@ -20,6 +20,29 @@ import Testing
 @Suite("MailNavigationState")
 @MainActor
 struct MailNavigationStateTests {
+    @Test("Home keeps the reader tied to its account without changing the Today filter")
+    func homeSelection() {
+        let state = MailNavigationState(searchText: "old query")
+        let source = MailSourceID(accountID: "work", mailboxID: "work")
+        state.selectHome()
+        #expect(state.isHomeSelected)
+        #expect(!state.hasActiveSearch)
+        #expect(!state.isAwaitingFolderHeaders)
+        let header = Self.makeHeader(id: "message")
+        state.selectMessage(header, in: source, headers: [header])
+        #expect(state.isHomeSelected)
+        #expect(state.selectedSourceID == source)
+        #expect(state.selectedHeader == header)
+        state.reconcileReaderSources([])
+        #expect(state.isHomeSelected)
+        #expect(state.selectedHeader == nil)
+        state.selectSmartView(folderID: MailNavigationState.todaySmartViewFolderID)
+        #expect(state.isTodaySmartViewSelected)
+        #expect(!state.isHomeSelected)
+        state.selectUnifiedInbox()
+        #expect(state.isUnifiedInboxSelected)
+    }
+
     @Test("Reading focus follows navigation and ends with the selection")
     func readerTools() {
         let state = MailNavigationState(selectedMessageID: "a")

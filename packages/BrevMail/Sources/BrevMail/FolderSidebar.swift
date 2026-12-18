@@ -698,6 +698,15 @@ public struct FolderSidebar: View {
         return VStack(spacing: 0) {
             List {
                 if !sourceSections.isEmpty {
+                    destinationRow(
+                        title: String(localized: "Home", bundle: .module),
+                        systemImage: "house",
+                        isSelected: navigation.isHomeSelected
+                    ) {
+                        selectedFavoriteID = nil
+                        activateDestination { navigation.selectHome() }
+                    }
+                    .accessibilityIdentifier("mail.home")
                     favoritesListSection(favorites, hasCandidates: !candidates.isEmpty, activeFavoriteID: activeFavoriteID)
                     if showsSmartViews,
                        smartViewSettings.showInSidebar,

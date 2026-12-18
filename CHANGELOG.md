@@ -4,6 +4,9 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- On iPhone and iPad, open Home from Mailboxes or the inbox menu. See replies, upcoming events and tasks together, or choose to open Home at launch. Mac’s Today pane shares the new layout.
+- Ask Brev shows which mailbox you’re asking about. Suggested questions can be edited before sending on iPhone, iPad and Mac.
+
 - Large folders and All Inboxes refresh faster, especially when marking messages as read. Expanded conversations show message text while inline images and calendar invitations load.
 
 - On iPhone and iPad, matching messages stay visible as you type. Tap a result to open it or use the filters above the list to narrow the search.
