@@ -1,7 +1,7 @@
 # Message list and main-window launch restructure
 
 Size: Medium. The work spans shared mail UI (`BrevMail`) on macOS, with smaller effects on iOS.
-Status: Approved 2026-12-18 (Henrik: "approve D-1 to D-4, start phase 0"). Phase 0 is done (see §6). Phase 1 is next.
+Status: Approved 2026-12-18 (Henrik: "approve D-1 to D-4, start phase 0"). Phases 0–3 are done (see §6). Phase 4 does not apply, because D-2 failed on measurement. Phase 5 waits on Q-2 and Q-3.
 Owner: Henrik · Drafted: 2026-12-18 · Approved: 2026-12-18, Henrik
 Tracking: [#269](https://github.com/henrikogaard/brev/issues/269).
 Parent plan: [Mail visuals and performance](2026-10-28-mail-visuals-and-performance-plan.md). This plan follows its D-3, "Measure before choosing a UI refactor". The trace now exists.
@@ -149,16 +149,16 @@ Frame-time p95 stays unmeasured until a host with a real display is available. T
 
 ## 6. Build plan
 
-Phase 0 ships with this plan's PR (#490), since it changes no app code. Every later phase is one PR to `main`, measured before it is offered for review. A phase that does not improve its gate is reported and not merged.
+Every phase is a commit on this plan's PR (#490), following AGENTS.md: one issue, one branch, one PR. Each phase is measured before it is committed, and a change that does not improve its gate is reported and left out.
 
 | Phase | Deliverable | Gate |
 |---|---|---|
 | 0 (done) | Commit the launch harness to `scripts/perf/`. It includes the timed launches, per-PID `log stream` capture, interleaved A/B with a sign test, Time Profiler summaries and the main-thread busy-run proxy. These currently live only in a session scratchpad. No app change. | The harness reproduces the `c0af4f0a` baseline within 5 %. |
-| 1 | Type firewalls (option A), ranked by metadata samples. Each extraction is its own commit. | FR-1, plus no regression in the existing BrevMail tests, lint and format |
-| 2 | Row-height function (D-3), with unit tests over every optional-line combination and density. Then B1 inside `List`. | FR-2 partial. NFR-1 hard-limit margin (p95 ≤ 1,200 ms on mock). |
-| 3 | B3 spike, debug-only, not merged. | D-2 threshold. Report to Henrik. |
-| 4 | Only if D-2 passes: B3 in full. Feature-table parity, characterization tests first, AX check, live resize, iOS untouched. | FR-2, FR-3, NFR-1 target, NFR-2 |
-| 5 | Acceptance run: S1 on the Dovecot fixture, plus frame time on a display host. | NFR-1, NFR-2. Results go to `docs/qa/results/`. |
+| 1 (done) | Type firewalls (option A), ranked by metadata samples. Each extraction is its own commit. | FR-1, plus no regression in the existing BrevMail tests, lint and format |
+| 2 (measured; not built) | Row-height function (D-3), with unit tests over every optional-line combination and density. Then B1 inside `List`. | FR-2 partial. NFR-1 hard-limit margin (p95 ≤ 1,200 ms on mock). |
+| 3 (done, as an upper bound) | B3 spike, debug-only, not merged. | D-2 threshold. Report to Henrik. |
+| 4 (does not apply) | Only if D-2 passes: B3 in full. Feature-table parity, characterization tests first, AX check, live resize, iOS untouched. | FR-2, FR-3, NFR-1 target, NFR-2 |
+| 5 (blocked: Q-2, Q-3) | Acceptance run: S1 on the Dovecot fixture, plus frame time on a display host. | NFR-1, NFR-2. Results go to `docs/qa/results/`. |
 
 ### Phase 0 result (2026-12-18)
 
@@ -172,6 +172,30 @@ The harness ran on macmini-devbox against `main` `c0af4f0a`: an optimized isolat
 | A/A before the warm-up launch existed | list +21 ms, slower in 9 of 10 pairs (p = 0.02). The warm-up launch was added because of this. |
 | Launch profile | 280 ms of type-metadata lookup on the main thread in the first 1.5 s, against 1,191 ms of main-thread samples. About 51 ms around 1.0 s is in `BrevMailRootView.settleReaderPaneWidth`: a phase 1 candidate. |
 | Scroll proxy (50 steps down and 50 up, 6 notches each) | 677 busy runs: median 4 ms, p95 21 ms, max 57 ms. 65 runs were over 16.7 ms and 14 over 33.3 ms. RSS after scrolling: 259 MB. |
+
+### Phases 1–3 results (2026-12-18)
+
+Same host and method as phase 0. Each A/B ran in interleaved pairs against an unchanged build, with one warm-up launch per app. The 1-minute host load was 3–10.
+
+| Step | Change | Result |
+|---|---|---|
+| 1a | `MailRenderStage` erases its content type on macOS too, as it already did on iOS | Ready −80.5 ms, list −94.5 ms (12 of 12 pairs, p = 0.0005). Metadata lookup 280 → 196 ms. |
+| 1b | 1a, plus the same stage boundary at four points of `MessageListView` (all outside the `List`) and a skipped no-op reader-width commit at launch | Ready −205.5 ms, list −134.5 ms (12 of 12). Metadata lookup 156 ms. The `settleReaderPaneWidth` re-render fell from 51–74 ms to 1 ms. |
+| 2, B1 bound | Every row pinned to one constant height (throwaway) | Ready +25 ms, p = 0.15: no gain. NSTableView's automatic row heights are not the cost. |
+| 2, row stage | Row behaviour modifiers behind a stage boundary (throwaway) | Ready +3,949 ms (12 of 12). Erasing rows makes the `List` resolve every row to find its traits. Reverted, and the code now warns against it. |
+| 3, B3 bound | No message rows rendered at all (throwaway) | Ready −249.5 ms against 1b (12 of 12). This is the most any list implementation could save. |
+| Accepted | 1b, plus the same stage boundaries in `UnifiedInboxListView` | 20 pairs against `main`: ready median 1,375 → 1,182.5 ms, p95 1,437 → 1,203 ms. List median 737.5 → 598 ms, p95 753 → 620 ms. Faster in 20 of 20 pairs (p ≈ 2e-6). RSS 253 → 252 MB. Scroll proxy: busy-run median 4 ms, p95 21 ms, max 61 ms (`main` 4, 21, 60). |
+
+**What the measurements changed.**
+- §1 read the time between list data and readiness as list materialization. That was too broad. `ui.startup.ready` is logged when the workspace load finishes, and its steps queue behind all main-thread UI work, so it marks the end of the launch's main-thread work. The rows account for at most 250 ms of it.
+- The rest is AppKit opening the window (ordering it front, first responder, constraints and the first layout), plus SwiftUI updates.
+- One SwiftUI trace counted 185 action callbacks (77 ms) caused by changes to the optional `MailSourceID` properties of `MailNavigationState`, and 3,711 `ForEachChild` updates over the header list (65 ms).
+
+**Decisions applied.**
+- **D-2.** B3 would still host SwiftUI rows, so it cannot beat the 250 ms upper bound for removing every row. The threshold was 40 % of about 592 ms of list-data-to-ready time, about 237 ms, so B3 is ruled out. The list stays a SwiftUI `List`, and a usable-inbox result between 800 and 1,200 ms is this plan's outcome.
+  - The upper bound replaced the B3 spike because it is the stricter test: if no list at all cannot pass, no list implementation can.
+- **D-3.** A constant row height gave nothing, so the row-height function was not built. It would have added visual risk with no measured gain.
+- **NFR-1.** On the mock, p95 is 1,203 ms against the 1,200 ms margin target, 3 ms over under load. The 1,500 ms hard limit has about 300 ms of margin. The 800 ms target is not reached. The accepting measurement is still S1 on the Dovecot fixture (Q-2).
 
 `docs/design/design-system-and-ui.md` and `docs/design/architecture.md` are updated in phase 4 if B3 lands, since that adds an AppKit list implementation to `BrevMail`. Phases 1–2 do not change architecture.
 
@@ -194,3 +218,4 @@ Q-1 resolved: Henrik accepted D-1 to D-4 on 2026-12-18.
 |---|---|---|
 | Q-2 | When can the trust dialog on macmini-devbox get your password, for the Dovecot fixture's test CA? | Phase 5 |
 | Q-3 | Which host with a real display may be used for frame time: a Cua Space with a virtual display, or a named Mac? | NFR-2 frame p95 |
+| Q-4 | Is a further launch pass beyond this plan wanted? Measured leads: observation churn in `MailNavigationState` (about 77 ms), the `ForEachChild` walk over headers (65 ms) and window-opening work. A `LazyVStack` list (B2, rejected in §4) is the one option not bounded by per-row hosting. | Any work under 1,100 ms |
