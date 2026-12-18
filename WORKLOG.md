@@ -1,5 +1,16 @@
 # Worklog
 
+## 2026-12-18 — Agent — #269 native mock run on macmini-devbox: launch and scroll
+
+- Goal: Henrik asked to build and run on the mini and continue the #269 native work there.
+- Setup: `main` at `d6734df9` cloned on macmini-devbox. Mock mode only exists in `DEBUG` builds, so the app was an isolated-mock test build of the Debug configuration with `-O`, whole-module optimisation and no testability ("optimized Debug", not Release). 10k synthetic messages via `BREV_MOCK_EXTRA_MESSAGES`. No live IMAP server, no new certificate trust, no network.
+- Launch on `main` (20 launches): first list load at 735 ms median after `open`, workspace ready at 1,456 ms (p95 1,475). The main thread is fully busy until then: about 0.1-0.45 s resolving Swift type metadata for the root view on first use, then List row materialisation and NSTableView automatic row-height layout. Brev's own code is a small share.
+- Found: SwiftUI evaluated `ListRowSelectionReader` once per row (4,326 times in the first 2.5 s), because the row traits, swipe actions, drag, context menu and `onAppear` sat inside the reader. They now sit outside it; only the row and, on iOS, the selection-dependent separator stay inside. Interleaved A/B, 15 pairs: workspace ready 1,398 → 1,338 ms median, faster in 13 of 15 pairs. Applied to the folder list and the unified inbox.
+- Ruled out: capping the List to 300 rows did not change launch time. The row work is on the ~50 rows on or near screen, re-laid out over several frames, not a walk over every row.
+- Scroll: Animation Hitches and the display tables record nothing on this host, so frame time is still unmeasured. Proxy, main-thread busy runs during 50 wheel steps of 6 notches: median 4 ms, p95 20 ms (17 ms on the change), max 69 ms in both.
+- Verification: see the PR (focused BrevMail tests, iOS compile of BrevMail, format and lint on the mini).
+- Next: usable-inbox time is still above the 800 ms target. What is left is mostly SwiftUI/AppKit cost (type-metadata lookup, List row layout); reducing it needs a decision on the list architecture. Frame time needs a host with a real display.
+
 ## 2026-12-18 — Agent — #269 finding 3: page-window reads and OFFSET paging
 
 - Goal: fix the bounded-read gap from the #269 native run (finding 3). Henrik asked to continue the planned #269 work after merging #488.
