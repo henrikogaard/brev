@@ -1470,16 +1470,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                 try forEachMessageIDChunk(messageIDs) { chunk in
                     try deleteBodies(messageIDs: chunk, accountID: accountID)
                 }
-                for messageID in messageIDs {
-                    if let header = header(accountID: accountID, messageID: messageID) {
-                        try upsertSearchRow(
-                            header,
-                            accountID: accountID,
-                            bodyText: nil,
-                            statements: searchRow
-                        )
-                    }
-                }
+                try clearSearchBodyText(messageIDs: messageIDs, accountID: accountID, statements: searchRow)
             } catch {
                 try? execSQL("ROLLBACK;")
                 throw error
@@ -1494,24 +1485,12 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             defer { searchRow.finalize() }
             try execSQL("BEGIN IMMEDIATE;")
             do {
-                let headers = headersUnlocked(
-                    accountID: accountID,
-                    folderID: folderID,
-                    limit: Int.max,
-                    offset: 0
-                )
+                let messageIDs = messageIDsUnlocked(accountID: accountID, folderID: folderID)
                 try deleteBodiesByMessageIDPrefix(
                     accountID: accountID,
                     folderID: folderID
                 )
-                for header in headers {
-                    try upsertSearchRow(
-                        header,
-                        accountID: accountID,
-                        bodyText: nil,
-                        statements: searchRow
-                    )
-                }
+                try clearSearchBodyText(messageIDs: messageIDs, accountID: accountID, statements: searchRow)
             } catch {
                 try? execSQL("ROLLBACK;")
                 throw error
@@ -1526,25 +1505,17 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             defer { searchRow.finalize() }
             try execSQL("BEGIN IMMEDIATE;")
             do {
-                let allHeaders = headersUnlocked(
-                    accountID: accountID,
-                    folderID: folderID,
-                    limit: Int.max,
-                    offset: 0
-                )
+                let messageIDs = messageIDsUnlocked(accountID: accountID, folderID: folderID)
                 try deleteBodiesByMessageIDPrefix(
                     accountID: accountID,
                     folderID: folderID,
                     exceptMessageIDs: exceptMessageIDs
                 )
-                for header in allHeaders where !exceptMessageIDs.contains(header.id) {
-                    try upsertSearchRow(
-                        header,
-                        accountID: accountID,
-                        bodyText: nil,
-                        statements: searchRow
-                    )
-                }
+                try clearSearchBodyText(
+                    messageIDs: messageIDs.filter { !exceptMessageIDs.contains($0) },
+                    accountID: accountID,
+                    statements: searchRow
+                )
             } catch {
                 try? execSQL("ROLLBACK;")
                 throw error
@@ -3203,6 +3174,53 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                 throw SyncStoreError.executeFailed(errMsg())
             }
         }
+    }
+
+    /// Drops indexed body text for `messageIDs` after their bodies were deleted.
+    ///
+    /// Retention passes every old (or, in Headers-only, every) message in a folder
+    /// on each sweep. Only a row that still holds body text (from a raw source or
+    /// indexBodyText) needs the header decode and FTS delete/insert that clears it;
+    /// a header without a search row is left for header sync to index.
+    private func clearSearchBodyText(
+        messageIDs: [MessageHeader.ID],
+        accountID: String,
+        statements: SearchRowStatements
+    ) throws {
+        for messageID in messageIDs {
+            guard let rowID = searchRowID(accountID: accountID, messageID: messageID, statements: statements),
+                  existingSearchBodyText(ftsRowID: rowID, statements: statements)?.isEmpty == false,
+                  let header = header(accountID: accountID, messageID: messageID)
+            else { continue }
+            try upsertSearchRow(
+                header,
+                accountID: accountID,
+                bodyText: nil,
+                existingRowID: .some(rowID),
+                statements: statements
+            )
+        }
+    }
+
+    /// Lists one folder's stored message IDs without decoding their headers.
+    private func messageIDsUnlocked(accountID: String, folderID: String) -> [MessageHeader.ID] {
+        var stmt: OpaquePointer?
+        let sql = """
+            SELECT message_id FROM message_headers
+            WHERE account_id = ? AND folder_id = ?;
+        """
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(stmt) }
+
+        sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
+        sqlite3_bind_text(stmt, 2, folderID, -1, Self.transient)
+        var ids: [MessageHeader.ID] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let ptr = sqlite3_column_text(stmt, 0) {
+                ids.append(String(cString: ptr))
+            }
+        }
+        return ids
     }
 
     private func deleteBodies(messageIDs: ArraySlice<MessageHeader.ID>, accountID: String) throws {
