@@ -1,5 +1,15 @@
 # Worklog
 
+## 2026-12-18 — Agent — #269 finding 3: page-window reads and OFFSET paging
+
+- Goal: fix the bounded-read gap from the #269 native run (finding 3). Henrik asked to continue the planned #269 work after merging #488.
+- Change: `SQLiteSyncStore.selectIMAPHeaders(.window)` now starts from `imap_page_windows`' primary key and looks up each member header by uid (`windowHeadersSQL`). Before, it walked `idx_msg_date` over every row in the folder and probed the window with `EXISTS`. `IMAPSMTPBackend.reconcileCachedPageRemovals` runs this for every server page fetched with a page token.
+- Measured on macmini-devbox (Release, synthetic store, best of 5, a debug build running at the same time): one 50-row window took 2.97 ms → 0.016 ms at 10k rows and 18.76 ms → 0.018 ms at 50k.
+- `OFFSET` paging was not changed. In the same probe, an `OFFSET` page 20,000 rows deep at 50k took 4.9 ms (0.2 ms for the first page). So `OFFSET` does not explain the 155 ms → 1.3 s load-more growth seen in the app; that cost sits outside the store. Changing the page-token format was not worth the compatibility risk.
+- The row context-menu and `InboxClassificationPolicy` cost in the native run's #276 comparison came from November builds (`e0fc3f9a`/`8e7f3e1f`). `main` has deferred context-menu construction since #400, so that finding needs a fresh native measurement on `main` before any change.
+- Verification (macmini-devbox): the new plan-and-behaviour test fails with the old query (the plan scans `idx_msg_date`) and passes with the new one; the full BrevSyncEngine suite and lint were run before the push (see the PR).
+- Next: the remaining #269 gaps are native only: usable-inbox latency and load-more cost measured on `main`, scroll frame time, and maintainer sign-off.
+
 ## 2026-12-18 — Agent — #269 follow-ups: re-auth data loss and retention re-sweep
 
 - Goal: fix two defects the #269 native run found, after Henrik's go-ahead ("ok fix"): "Update password" deleting local data (B-4), and the offline-retention sweep redoing work for every old message on each launch.
