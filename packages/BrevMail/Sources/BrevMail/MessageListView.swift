@@ -352,7 +352,9 @@ public struct MessageListView: View {
     }
 
     public var body: some View {
-        workflowObservedContent
+        // Each stage keeps its own nested type out of the parent's, so launch
+        // resolves several short generic types instead of one very deep one (#269).
+        MailRenderStage { workflowObservedContent }
             .onChange(of: localMessageWorkflowState) {
                 snoozeWakeScheduleRevision += 1
                 reconcileNavigationHeaders(selectFirstIfNeeded: selectsFirstMessageWhenNeeded)
@@ -416,7 +418,7 @@ public struct MessageListView: View {
     @ViewBuilder
     private var workflowObservedContent: some View {
         let presentation = presentationSnapshot
-        mailboxContent(presentation: presentation)
+        MailRenderStage { mailboxContent(presentation: presentation) }
             .task(id: reloadKey) {
                 // A reload that finds a selection means an action (or a refresh) consumed it,
                 // so selection mode ends with it; an empty selection means the user has only
@@ -585,7 +587,7 @@ public struct MessageListView: View {
             #endif
             Group {
                 if folder != nil {
-                    listContent(presentation: presentation)
+                    MailRenderStage { listContent(presentation: presentation) }
                         .mailListHeader {
                             VStack(spacing: 0) {
                                 #if os(macOS)
@@ -1291,7 +1293,8 @@ public struct MessageListView: View {
             }
         } else {
             let signInCodeSettings = signInCodeSettings
-            Group {
+            // The stage sits outside the List, so rows keep their structural identity.
+            MailRenderStage {
                 ScrollViewReader { proxy in
                     List {
                         if showsPeopleUpdatesBar && activePeopleUpdatesTab != .all {
@@ -1596,6 +1599,8 @@ public struct MessageListView: View {
         // Only the row itself reads the selection flag. The list walks every
         // row's modifiers to collect row traits, so keeping them outside the
         // reader stops that walk from evaluating every offscreen row (#269).
+        // Never wrap a row in `MailRenderStage` or `AnyView`: the walk then has
+        // to resolve every row, and a 10k folder took about 4 s longer to open.
         ListRowSelectionReader(flag: rowSelection.flag(for: header.id)) { isSelected in
             parentMessageRowContent(
                 for: header,

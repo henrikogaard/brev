@@ -437,7 +437,8 @@ struct UnifiedInboxListView: View {
     }
 
     var body: some View {
-        workflowObservedContent
+        // Same stage boundaries as the folder list: short generic types at launch (#269).
+        MailRenderStage { workflowObservedContent }
             .onChange(of: localMessageWorkflowState) {
                 snoozeWakeScheduleRevision += 1
                 reconcileNavigationAfterItemsChanged(selectFirstIfNeeded: navigation.selectedMessageID != nil)
@@ -583,7 +584,8 @@ struct UnifiedInboxListView: View {
                 } else {
                     let signInCodeSettings = signInCodeSettings
                     let accountDotColorsBySourceID = makeAccountDotColorsBySourceID()
-                    Group {
+                    // The stage sits outside the List, so rows keep their structural identity.
+                    MailRenderStage {
                         ScrollViewReader { proxy in
                             List {
                                 if groupByDate {

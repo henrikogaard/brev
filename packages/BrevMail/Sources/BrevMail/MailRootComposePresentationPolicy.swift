@@ -436,6 +436,14 @@ enum MailRootDetailToolbarPolicy {
     /// without making a released divider drag feel laggy.
     static let readerWidthSettleDuration: Duration = .milliseconds(180)
 
+    /// Whether a settled reader width changes what the toolbar already uses.
+    /// At launch the effective width is the one restored from the last
+    /// session, so the first measurement usually matches it. Committing it
+    /// anyway re-rendered the whole window about a second into launch (#269).
+    static func readerWidthNeedsCommit(measured: CGFloat, effective: CGFloat) -> Bool {
+        measured != effective
+    }
+
     /// Narrowest measured macOS reader that shows the reply and filing
     /// capsules in full (#306): the full cluster plus a minimum-width search
     /// field. Below it, the extra actions fold into More so the cluster never

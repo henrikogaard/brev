@@ -343,7 +343,7 @@ public struct BrevMailRootView: View {
     /// for why the intermediate widths have to be dropped rather than
     /// merely de-animated.
     private func settleReaderPaneWidth(_ width: CGFloat) {
-        guard width != measuredReaderPaneWidth else {
+        guard MailRootDetailToolbarPolicy.readerWidthNeedsCommit(measured: width, effective: readerPaneWidth) else {
             // A drag can cross the condensation threshold and return to the
             // already-settled width before the delay expires. Cancel the stale
             // excursion instead of committing it after the divider is released.
@@ -960,7 +960,7 @@ public struct BrevMailRootView: View {
     }
 
     private var mailRootContent: some View {
-        MailRootRenderStage { mailRootPresentationContent }
+        MailRenderStage { mailRootPresentationContent }
             .task(id: ObjectIdentifier(selectedBackend)) {
                 outboxPendingCount = 0
                 await refreshOutboxCount()
@@ -1041,7 +1041,7 @@ public struct BrevMailRootView: View {
     }
 
     private var mailRootCacheContent: some View {
-        MailRootRenderStage { mailRootStatusLayout }
+        MailRenderStage { mailRootStatusLayout }
         #if os(iOS)
             // Mail and organizers use the same window coordinates for the fold.
             .background {
@@ -1100,7 +1100,7 @@ public struct BrevMailRootView: View {
     }
 
     private var mailRootLoadingContent: some View {
-        MailRootRenderStage { mailRootCacheContent }
+        MailRenderStage { mailRootCacheContent }
             .task {
                 monitor.start()
                 scheduleWorkflowSnoozeReconciliation()
@@ -1184,7 +1184,7 @@ public struct BrevMailRootView: View {
     /// Kept out of `mailRootObservedContent`: one more modifier in that chain
     /// is more than Swift 6.1 type-checks in time.
     private var mailRootSettingsContextStage: some View {
-        MailRootRenderStage { mailRootLoadingContent }
+        MailRenderStage { mailRootLoadingContent }
             .onChange(of: initialMailboxSelectionAccountID) { _, accountID in
                 guard accountID != nil else { return }
                 workspace?.open(.mail)
@@ -1356,7 +1356,7 @@ public struct BrevMailRootView: View {
     }
 
     private var mailRootPresentationContent: some View {
-        MailRootRenderStage { mailRootBriefingObservedContent }
+        MailRenderStage { mailRootBriefingObservedContent }
             .accessibilityHidden(isMailBackgroundAccessibilityHidden)
             .modifier(
                 MailAuxiliaryPresentationModifier(sheet: sheetBinding) { sheet, close in
@@ -1576,7 +1576,7 @@ public struct BrevMailRootView: View {
     }
 
     private var mailRootCommandContextContent: some View {
-        MailRootRenderStage { mailPaneLayout }
+        MailRenderStage { mailPaneLayout }
         #if os(macOS)
             .focusedSceneValue(\.mailPaletteMailboxContext, MailPaletteMailboxContext(
                 sections: { sidebarSourceSections },
