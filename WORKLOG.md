@@ -21,6 +21,7 @@
   - Red on main sources: the new persistent-store tests for relaunch with a message open, for the IDLE SELECT and for reselect failed on behaviour. The explicit-refresh control passed.
   - Green after the fix: BrevSyncEngine (79 Swift Testing tests and 78 XCTest) and BrevBackend (1302 tests).
   - Independent review found no behavioural defects. It flagged two narrow races in re-queuing, fixed in `d0156e9c`. That commit's new test fails on `f873b015` (a second refresh after the open) and passes with the fix. On `d0156e9c`: BrevBackend 1303 tests, BrevSyncEngine 79 Swift Testing tests and 78 XCTest, all passing. The timing-based tests passed 5 of 5 repeat runs, the acceptance suite 3 of 3.
+  - CI then failed the new test once: on a loaded runner the first refresh outlived its 200 ms grace and listed before the open cancelled it. `cff3a8cf` holds test listings at a cancellation-aware barrier until the open has started. With a 300 ms pause before the open to simulate a slow runner, the old tests failed at the same assertion as CI (3 of 3) and the new ones passed (3 of 3). Without it they passed 10 of 10, still fail on `f873b015` sources, and the full BrevBackend suite (1303 tests) passes.
   - swiftformat and swiftlint are clean on the changed files.
 - Not verified:
   - No native re-run of 13c: Dovecot was removed after the run, and reinstalling it needs approval.
