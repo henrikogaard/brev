@@ -316,6 +316,9 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     private var remoteDraftDiscoveryTask: (id: UUID, task: Task<Void, Never>)?
     private var hasPendingRemoteDraftDiscoveryRetry = false
     private var foregroundIMAPReadCount = 0
+    /// Folders whose cached-page refresh a foreground read cancelled. They are
+    /// re-queued after the final foreground read so the refresh still runs.
+    private var foregroundCancelledRefreshFolders: [Folder.ID: Folder] = [:]
     /// Sync-health polling runs every few seconds while an account is visible.
     /// Keep directory-size walks off that path so a large cache cannot occupy
     /// the same cache actor needed by a foreground message open.
@@ -682,6 +685,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         cancelRemoteDraftDiscovery()
         deferredStartupLock.withLock { didStartDeferredStartupWork = false }
         cancelBackgroundRefreshTasks()
+        remoteDraftDiscoveryLock.withLock { foregroundCancelledRefreshFolders.removeAll() }
         cancelBackgroundDateRepairTasks()
         await headerCache?.flushPendingWrites()
         await disconnectSessionOperation?(configuration)
@@ -1524,12 +1528,22 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     /// in-flight one (N rapid reloads → 1 fetch) and `disconnect()` can cancel
     /// them all rather than leaving fetches running against a closed session.
     private let backgroundRefreshLock = NSLock()
-    private var backgroundRefreshTasks: [Folder.ID: Task<Void, Never>] = [:]
+    private var backgroundRefreshTasks: [Folder.ID: BackgroundFirstPageRefresh] = [:]
+
+    private struct BackgroundFirstPageRefresh {
+        let id: UUID
+        let folder: Folder
+        let task: Task<Void, Never>
+    }
 
     private func scheduleFirstPageRefreshAfterCachedReturn(_ folder: Folder) {
         guard listMessagesOperation != nil else { return }
+        let id = UUID()
         let task = Task(priority: .utility) { [weak self] in
             guard let self else { return }
+            // Drop the finished entry so a later foreground read re-queues
+            // only refreshes it actually cancelled.
+            defer { finishBackgroundRefresh(folderID: folder.id, id: id) }
             do {
                 try await Task.sleep(nanoseconds: IMAPBackgroundRefreshPolicy.graceNanoseconds)
                 try Task.checkCancellation()
@@ -1544,31 +1558,45 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             }
         }
         let previous: Task<Void, Never>? = backgroundRefreshLock.withLock {
-            let existing = backgroundRefreshTasks[folder.id]
-            backgroundRefreshTasks[folder.id] = task
+            let existing = backgroundRefreshTasks[folder.id]?.task
+            backgroundRefreshTasks[folder.id] = BackgroundFirstPageRefresh(id: id, folder: folder, task: task)
             return existing
         }
         previous?.cancel()
     }
 
-    private func cancelBackgroundRefreshTasks() {
-        let tasks = backgroundRefreshLock.withLock {
+    private func finishBackgroundRefresh(folderID: Folder.ID, id: UUID) {
+        backgroundRefreshLock.withLock {
+            guard backgroundRefreshTasks[folderID]?.id == id else { return }
+            backgroundRefreshTasks[folderID] = nil
+        }
+    }
+
+    /// Cancels pending first-page refreshes and returns the folders they were for.
+    @discardableResult
+    private func cancelBackgroundRefreshTasks() -> [Folder] {
+        let refreshes = backgroundRefreshLock.withLock {
             let snapshot = Array(backgroundRefreshTasks.values)
             backgroundRefreshTasks.removeAll()
             return snapshot
         }
-        for task in tasks {
-            task.cancel()
+        for refresh in refreshes {
+            refresh.task.cancel()
         }
+        return refreshes.map(\.folder)
     }
 
     /// Lets foreground body reads take the IMAP command session before stale
-    /// refreshes and draft discovery. Draft discovery resumes after the final
-    /// concurrent foreground read rather than being dropped for this connection.
+    /// refreshes and draft discovery. Both resume after the final concurrent
+    /// foreground read rather than being dropped for this connection: the
+    /// cached-page refresh is what notices a changed UIDVALIDITY on relaunch.
     private func beginForegroundIMAPRead() {
-        cancelBackgroundRefreshTasks()
+        let cancelledRefreshFolders = cancelBackgroundRefreshTasks()
         let task = remoteDraftDiscoveryLock.withLock { () -> Task<Void, Never>? in
             foregroundIMAPReadCount += 1
+            for folder in cancelledRefreshFolders {
+                foregroundCancelledRefreshFolders[folder.id] = folder
+            }
             guard let remoteDraftDiscoveryTask else { return nil }
             self.remoteDraftDiscoveryTask = nil
             hasPendingRemoteDraftDiscoveryRetry = true
@@ -1578,13 +1606,20 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     }
 
     private func endForegroundIMAPRead() {
-        let shouldResume = remoteDraftDiscoveryLock.withLock { () -> Bool in
+        let (shouldResume, refreshFolders) = remoteDraftDiscoveryLock.withLock { () -> (Bool, [Folder]) in
             foregroundIMAPReadCount = max(0, foregroundIMAPReadCount - 1)
-            guard foregroundIMAPReadCount == 0, hasPendingRemoteDraftDiscoveryRetry else {
-                return false
-            }
+            guard foregroundIMAPReadCount == 0 else { return (false, []) }
+            let refreshFolders = Array(foregroundCancelledRefreshFolders.values)
+            foregroundCancelledRefreshFolders.removeAll()
+            let shouldResume = hasPendingRemoteDraftDiscoveryRetry
             hasPendingRemoteDraftDiscoveryRetry = false
-            return true
+            return (shouldResume, refreshFolders)
+        }
+        // A cached listing during the read may already have scheduled a newer
+        // refresh for the folder; keep that one instead of restarting it.
+        for folder in refreshFolders
+            where backgroundRefreshLock.withLock({ backgroundRefreshTasks[folder.id] == nil }) {
+            scheduleFirstPageRefreshAfterCachedReturn(folder)
         }
         if shouldResume {
             scheduleRemoteDraftDiscovery()
@@ -5736,6 +5771,16 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             do {
                 for try await event in stream {
                     guard !Task.isCancelled else { return }
+                    if case .selected(let uidValidity) = event {
+                        // Every IDLE session starts with a SELECT. Its
+                        // UIDVALIDITY catches a mailbox renumbered while the
+                        // app was closed. It is not a mailbox change, so it
+                        // neither resets backoff nor the OAuth refresh guard.
+                        if await reconcileUIDValidity(uidValidity, folderID: folder.id) {
+                            try await refreshConnectedFolderFirstPage(folder)
+                        }
+                        continue
+                    }
                     receivedEvent = true
                     // The refreshed credential has proven usable. Permit a
                     // later expiry to perform one more bounded refresh.
@@ -5746,7 +5791,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                     case .expunged, .flagsChanged:
                         try await refreshConnectedFolderFirstPage(folder)
                     case .selected:
-                        break
+                        break // Handled above.
                     }
                 }
             } catch let imapError as IMAPClientError {

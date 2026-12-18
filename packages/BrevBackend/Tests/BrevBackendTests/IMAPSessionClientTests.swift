@@ -2582,6 +2582,7 @@ struct IMAPSessionClientTests {
         )
         var iterator = stream.makeAsyncIterator()
 
+        #expect(try await iterator.next() == .selected(uidValidity: nil))
         await #expect(throws: IMAPClientError.transport("Timed out waiting for IMAP IDLE response.")) {
             _ = try await iterator.next()
         }

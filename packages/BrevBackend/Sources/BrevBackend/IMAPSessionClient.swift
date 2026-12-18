@@ -3031,7 +3031,11 @@ public actor IMAPSessionClient {
             credential: credential,
             tagCounter: &tagCounter
         )
-        _ = try await select(folderPath: folderPath, tagCounter: &tagCounter)
+        // Always send SELECT, even if a reused session has this mailbox
+        // cached: the watcher relies on the reported UIDVALIDITY to notice a
+        // mailbox whose UIDs were reassigned.
+        let selectedMailbox = try await select(folderPath: folderPath, tagCounter: &tagCounter, force: true)
+        continuation.yield(.selected(uidValidity: selectedMailbox.uidValidity))
 
         let tag = nextTag(&tagCounter)
         try await transport.writeLine("\(tag) IDLE")

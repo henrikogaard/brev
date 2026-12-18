@@ -295,7 +295,7 @@ private struct UIDValidityRelaunch {
                 return IMAPMessageListingPage(messages: messages, uidValidity: uidValidity, highestModSeq: 4,
                                               nextPageToken: nil)
             },
-            condstore: { _, _, _, _ in (highestModSeq: 4, uidValidity: await server.uidValidity, changes: []) },
+            condstore: { _, _, _, _ in await (highestModSeq: 4, uidValidity: server.uidValidity, changes: []) },
             idleEvents: idleEvents,
             queue: queue,
             conflicts: conflicts,
