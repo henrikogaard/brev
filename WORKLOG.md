@@ -1,5 +1,12 @@
 # Worklog
 
+## 2026-12-18 — Agent — #269 plan: message list and main-window launch restructure
+
+- Goal: Henrik approved drafting a plan for the remaining usable-inbox gap (800 ms target, about 1.34–1.53 s measured).
+- Added `docs/specs/2026-12-18-message-list-launch-restructure-plan.md`. It sets out the launch evidence and the arithmetic showing that both the pre-list type-metadata time and the post-list row layout must shrink. It covers type firewalls in the root view (phase 1), a row-height function, `List` versus an `NSTableView` host with a feature-parity table, measurement-gated phases and four decisions for Henrik.
+- Docs only. Nothing is implemented, so no tests ran and `CHANGELOG.md` is unchanged. `docs/design/` changes only if the `NSTableView` phase lands.
+- Next: Henrik decides D-1 to D-4 and Q-1 to Q-3 in the PR. Phase 0 (commit the launch harness) can start once he approves.
+
 ## 2026-12-18 — Agent — #269 native mock run on macmini-devbox: launch and scroll
 
 - Goal: Henrik asked to build and run on the mini and continue the #269 native work there.

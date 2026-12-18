@@ -1,0 +1,182 @@
+# Message list and main-window launch restructure
+
+Size: Medium. The work spans shared mail UI (`BrevMail`) on macOS, with smaller effects on iOS.
+Status: Proposed. Awaiting Henrik's review. Nothing in this plan is implemented.
+Owner: Henrik · Drafted: 2026-12-18
+Tracking: [#269](https://github.com/henrikogaard/brev/issues/269).
+Parent plan: [Mail visuals and performance](2026-10-28-mail-visuals-and-performance-plan.md). This plan follows its D-3, "Measure before choosing a UI refactor". The trace now exists.
+Baseline: `origin/main` at `c0af4f0a`, after #489.
+
+## 1. Problem and evidence
+
+On the 10k fixture, Brev misses the `cached_inbox_usable_ms` target of 800 ms, and is at or near the 1,500 ms hard limit (see [performance budgets](../qa/performance-budgets.md)). The storage work has already removed the data side. The local first-page query takes about 4 ms. The remaining time is spent building SwiftUI views and laying out the list.
+
+| Evidence | Value | Source |
+|---|---|---|
+| Launch to first row (Dovecot fixture, Release `-O`, 20 launches) | p95 1,534 ms. The row appears about 755 ms after the first list reload log line. | `docs/qa/results/performance-live-2026-12-17.json` |
+| Launch to first `ui.list finished` (mock, 10k, optimized Debug, 20 launches) | median 735 ms, p95 747 ms | #269 comment, 2026-12-18 |
+| Launch to `ui.startup.ready surface=workspace` (same runs) | median 1,456 ms, p95 1,475 ms. About 1,338 ms median after #489. | same, and #489 A/B |
+| Main thread at launch | Busy from about 0.1 s until ready. | Time Profiler, macmini-devbox |
+| Swift type-metadata lookup | About 0.3 s, from about 0.1 to 0.45 s. It is spread over `BrevMailRootView.mailRootContent` and the layers below it (56 samples), `MessageListView.body` (54), `workflowObservedContent` (43), `mailboxContent` (28) and smaller callers. There is no single hotspot. | Time Profiler on `c0af4f0a` |
+| List materialization | From about 0.7 to 1.5 s. Rows on or near screen are created, and `NSTableView` measures their automatic row heights and lays them out again over several frames. | Time Profiler and SwiftUI trace |
+| Ruled out | Capping the list at 300 rows changed nothing, so the cost is in the visible rows, not in a walk over all rows. #489 removed the per-row selection-reader walk, worth about 64 ms. | #269 comment |
+| Scroll | `list_scroll_frame_p95_ms` is unmeasured because the mini has no display. As a proxy, main-thread busy runs during wheel scrolling were median 4 ms, p95 17–20 ms and max 69 ms. | #269 comment |
+
+The arithmetic matters. Even if list rendering cost nothing, the first row could not appear before the list data arrives at about 735 ms. So the 800 ms target needs both of these:
+
+1. **Before the list (0.1–0.735 s).** Cut the type-metadata time, which is most of the 0.35 s up to about 0.45 s.
+2. **After the list (0.735–1.4 s).** Reduce row creation and row-height layout from about 650–720 ms to under about 250 ms.
+
+Neither change alone reaches 800 ms. Either one would give the hard limit a safe margin.
+
+### Why the metadata cost exists
+
+On macOS, `MailRootRenderStage` is a plain generic wrapper (`MailRootRenderStage<Content>`). Only iOS erases it with `AnyView`, and that was done to fix stack depth. Computed `some View` properties and `@ViewBuilder` helpers put their entire result type into the parent's type.
+
+Before the first body runs, the Swift runtime has to build type metadata for each of these deeply nested generic types. That includes branches not taken at launch:
+
+- sheet and alert contents
+- the organizers
+- Triage
+- the AI Sidebar
+- inline-reply and compose hosts
+
+A `_ConditionalContent<A, B>` or `SheetPresentationModifier<…, Content>` cannot exist without the metadata for `A`, `B` and `Content`.
+
+## 2. Requirements
+
+| ID | Requirement | Priority | Acceptance criterion |
+|---|---|---|---|
+| FR-1 | Remove launch-time construction of type metadata for UI that is not visible at launch. | Must | Matched Time Profiler traces show the metadata-lookup samples in the launch window down by at least half. The workspace becomes ready sooner in an interleaved A/B (paired median, sign test p < 0.05). |
+| FR-2 | Make first-row layout cost scale with the rows on screen, with no repeated height measurement. | Must | Matched traces show the time from list data to first row down by at least half. On macOS, rows are measured at most once before first display. |
+| FR-3 | Keep every current message-list behavior. | Must | The feature list in §4 passes its existing tests plus the new characterization tests. Keyboard, VoiceOver, drag, menus, swipe, hover actions, thread expansion, date sections, load-more and live resize are checked on macmini-devbox. |
+| NFR-1 | Meet the usable-inbox budget. | Must for the hard limit, Should for the target | Measured by S1 in [performance-live-run.md](../qa/performance-live-run.md) on the 10k fixture: p95 ≤ 1,200 ms after phase 2, which leaves margin under the 1,500 ms limit. Target: p95 ≤ 800 ms. |
+| NFR-2 | Do not regress scrolling or memory. | Must | Scroll busy-run p95 and maximum are no worse than baseline. Idle RSS is no worse. The after-scroll RSS figure is reported. Frame p95 is measured once a host with a display is available. |
+| CON-1 | No new package, dependency or network behavior. Views still see no Realm or provider types. | Must | AGENTS.md hard rules 3–5 hold. |
+| CON-2 | Test builds use the isolated test identity on macmini-devbox. | Must | AGENTS.md rule 6 and remote-testing rules. |
+
+## 3. Scope
+
+- **In:**
+  - the macOS main window launch path: `BrevMailRootView` and its render stages
+  - the macOS message list: `MessageListView` and `UnifiedInboxListView`
+  - committing the launch-measurement harness
+- **Shared:** the view-type boundary changes in phase 1 also apply on iOS, since the views are shared. The iOS list stays SwiftUI `List`.
+- **Out:**
+  - a general rewrite of the 11,640-line root view or 6,953-line list file
+  - visual redesign
+  - iOS list replacement
+  - row-content changes, except as decided in D-3
+
+## 4. Options
+
+### A. Type firewalls in the root view and list (recommended, phase 1)
+
+Move launch-hidden surfaces behind nominal, non-generic `View` structs. Where a struct is impractical, use a stable `AnyView` at a rarely changing boundary.
+
+A nominal struct's own metadata is trivial. Its `Body` metadata is built only when SwiftUI first evaluates it. Candidates, to be ranked by the trace:
+
+- the sheet, alert and confirmation-dialog contents
+- the organizer and Triage branches
+- the AI Sidebar and inspector
+- the docked-compose and inline-reply hosts
+- the undo toast and status rail overlays
+- the list's empty, error and skeleton branches
+- `peopleUpdatesListRows`
+
+Make the macOS `MailRootRenderStage` erase only where the trace shows a gain.
+
+- **Cost:** mechanical extraction, with no behavior change. Each extraction is a small diff that can be checked on its own.
+- **Risk:** `AnyView` at a frequently updated boundary would hurt diffing. Prefer nominal structs and leave hot paths alone.
+- **Expected effect:** it can only remove the share of the 0.3 s that belongs to hidden surfaces. Visible-content metadata stays. Estimate: 100–250 ms, unproven.
+
+### B. Message-list options (phases 2–3)
+
+| Option | What it removes | Main costs and risks |
+|---|---|---|
+| **B1. Deterministic row heights inside `List`** | Repeated auto-height passes, if `NSTableView` stops re-measuring once each hosted row reports a fixed size | There is no public switch for `usesAutomaticRowHeights`. The gain depends on SwiftUI internals and may be small. Rows vary in height: sign-in code chip, attachment match, source context, triage snippet, empty preview, accessibility layout. This is the cheapest test. |
+| **B2. `ScrollView` + `LazyVStack`** | `NSTableView` row-height and update machinery | No cell reuse: memory grows with scrolling, and after-scroll RSS is already 1.2 GB at 10k. No `swipeActions` and no table semantics for accessibility. Scroll-to-row and keyboard paging would have to be rebuilt. Not recommended. |
+| **B3. `NSTableView` through `NSViewRepresentable`, rows hosted in reused `NSHostingView` cells** | Automatic row heights: `heightOfRow` comes from a pure height function. Also SwiftUI `List` diffing over all rows. It adds cell reuse. | About 1,000–1,500 lines of AppKit glue in `BrevMail`, macOS only. It is a second list implementation beside iOS `List`. Drag, context menu, swipe, accessibility and first-responder handling have to be rebuilt on table delegates. #469's live-resize crash area must be checked again. |
+
+How each current feature carries over (macOS):
+
+| Feature | Today | B1 | B3 |
+|---|---|---|---|
+| Selection highlight | Custom (`ListRowSelectionReader`, #414) | Unchanged | Same row view with a per-cell flag; table selection drawing off |
+| Arrow keys, Shift-extend, single-key shortcuts, ⌘A | `onKeyPress` on the wrapping container | Unchanged | Same container. The table must not become first responder, or must forward `keyDown`. Risk. |
+| Scroll to selection or range cursor | `ScrollViewReader.scrollTo` | Unchanged | `scrollRowToVisible` |
+| Context menu | `.contextMenu` on the row | Unchanged | `.contextMenu` inside the hosted cell (works in `NSHostingView`), or `NSMenu` from `menu(for:)`. Spike decides. |
+| Drag to folder | `.draggable` | Unchanged | Table `pasteboardWriterForRow` with the same payload. Risk: conflict with hosted-cell gestures. |
+| Trackpad swipe actions | `.swipeActions` | Unchanged | `rowActionsForRow:edge:` (native) |
+| Hover quick actions (#476), double-click open | Row view and `simultaneousGesture` | Unchanged | Row view, `doubleAction` |
+| Date sections with collapse | Header rows in `List` | Unchanged | Plain rows with their own height |
+| Inline thread expansion | Extra rows (`InlineThreadListRows`) | Unchanged | Row insert and remove with animation |
+| Load more, footer status | `onAppear` on rows and footer row | Unchanged | Visible-rows observer, footer row |
+| VoiceOver | `List` table semantics | Unchanged | `NSTableView` semantics. Hosted-cell labels must be checked. |
+| Themed backgrounds and separators | Custom | Unchanged | Custom, table backgrounds off |
+
+## 5. Proposed decisions (Henrik)
+
+### D-1: Do phase 1 (type firewalls) first, on its own
+
+It is behavior-neutral, applies to both platforms and is measurable alone. Proposed: accept.
+
+### D-2: Prove B3 with a throwaway spike before committing to it
+
+The spike is a debug-only list behind a developer flag in isolated-mock builds. It covers rows, sections and selection only.
+
+- **Continue to full B3 only if** the spike cuts list-data-to-ready by at least 40 % against B1 in a matched A/B.
+- **If not,** keep `List` with B1 and accept a usable-inbox result between 800 and 1,200 ms as the outcome for this layer.
+
+Proposed: accept. B3 adds a second list implementation on macOS. That is a lasting maintenance cost, so it needs measured proof, not an estimate.
+
+### D-3: Row heights come from a pure function of the row model
+
+Both B1 and B3 need a row height known before layout. Two ways to get it:
+
+- **(a) Compute it.** Calculate the height from the density, text size, preview line count and the optional lines present: sign-in code, attachment match, source context, triage snippet. Rows keep their current look.
+- **(b) Reserve fixed slots.** Rows get fixed slots per density, as in Apple Mail. Rows with fewer lines keep blank space, which is a visual change.
+
+Accessibility text sizes keep automatic heights in both cases. Proposed: (a).
+
+### D-4: Measure on the mock harness, accept on the Dovecot fixture
+
+Iterate on the 10k isolated-mock harness, which is cheap and needs no network, using interleaved A/B pairs.
+
+The budget is accepted only by S1 on the Dovecot fixture. That needs the local test CA trusted on macmini-devbox again, which needs Henrik's password in the trust dialog.
+
+Frame-time p95 stays unmeasured until a host with a real display is available. Proposed: accept, and name the display host.
+
+## 6. Build plan
+
+Each phase is one PR to `main`, measured before it is offered for review. A phase that does not improve its gate is reported and not merged.
+
+| Phase | Deliverable | Gate |
+|---|---|---|
+| 0 | Commit the launch harness to `scripts/perf/`. It includes the timed launches, per-PID `log stream` capture, interleaved A/B with a sign test, Time Profiler summaries and the main-thread busy-run proxy. These currently live only in a session scratchpad. No app change. | The harness reproduces the `c0af4f0a` baseline within 5 %. |
+| 1 | Type firewalls (option A), ranked by metadata samples. Each extraction is its own commit. | FR-1, plus no regression in the existing BrevMail tests, lint and format |
+| 2 | Row-height function (D-3), with unit tests over every optional-line combination and density. Then B1 inside `List`. | FR-2 partial. NFR-1 hard-limit margin (p95 ≤ 1,200 ms on mock). |
+| 3 | B3 spike, debug-only, not merged. | D-2 threshold. Report to Henrik. |
+| 4 | Only if D-2 passes: B3 in full. Feature-table parity, characterization tests first, AX check, live resize, iOS untouched. | FR-2, FR-3, NFR-1 target, NFR-2 |
+| 5 | Acceptance run: S1 on the Dovecot fixture, plus frame time on a display host. | NFR-1, NFR-2. Results go to `docs/qa/results/`. |
+
+`docs/design/design-system-and-ui.md` and `docs/design/architecture.md` are updated in phase 4 if B3 lands, since that adds an AppKit list implementation to `BrevMail`. Phases 1–2 do not change architecture.
+
+## 7. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Type firewalls save less than estimated, because most metadata belongs to visible content | Phase 1 is measured per extraction. Stop when the gains stop. |
+| Hosted-cell SwiftUI rows in B3 still cost most of the row time | The spike measures exactly this before any full implementation (D-2). |
+| Keyboard focus or VoiceOver regresses with an `NSTableView` | Characterization tests and an AX check on the mini before review. The table never owns key handling. |
+| Height function drifts from the real row layout, causing clipped or padded rows | Snapshot tests per optional-line combination. Debug assertion comparing the computed height with the measured fitting size. |
+| Shared-host load skews A/B results | Interleaved pairs with a sign test, as in #489. Record the host load. |
+| Mini lacks a display, so frame time stays unknown | NFR-2 is reported as unmeasured, not as passing. |
+
+## 8. Open questions
+
+| ID | Question | Blocks |
+|---|---|---|
+| Q-1 | Approve D-1 to D-4? | Phases 1–4 |
+| Q-2 | When can the trust dialog on macmini-devbox get your password, for the Dovecot fixture's test CA? | Phase 5 |
+| Q-3 | Which host with a real display may be used for frame time: a Cua Space with a virtual display, or a named Mac? | NFR-2 frame p95 |
