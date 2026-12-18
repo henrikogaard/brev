@@ -1388,7 +1388,7 @@ public struct MessageListView: View {
             .focusSection()
             .focusable()
             .focused($listKeyboardFocus)
-            .mailPaneFocus(listKeyboardFocus, hasSelection: navigation.selectedMessageID != nil)
+            .mailPaneFocus(listKeyboardFocus, navigation: navigation)
             .modifier(MailSingleKeyShortcutModifier(focused: listKeyboardFocus) { shortcut in
                 performSingleKeyShortcut(shortcut, presentation: presentation)
             })

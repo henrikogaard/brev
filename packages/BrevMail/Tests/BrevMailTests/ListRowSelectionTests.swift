@@ -101,6 +101,21 @@ struct ListRowSelectionHostedTests {
         #expect(list.log.changes == [.init(messageID: "b", rowID: "b")])
     }
 
+    @Test("the list's focus outline does not re-render the list on a selection step")
+    func focusOutlineKeepsSelectionStepLocal() async throws {
+        let list = HostedSelectionList(ids: ["a", "b", "c"], focusOutline: true)
+        defer { list.close() }
+        list.navigation.selectedMessageID = "a"
+        await list.settle()
+
+        list.log.reset()
+        list.navigation.selectedMessageID = "b"
+        await list.settle()
+
+        #expect(list.log.listBodies == 0)
+        #expect(list.log.rowBodies.keys.sorted() == ["a", "b"])
+    }
+
     @Test("a row that starts selected is drawn selected")
     func initialSelectionIsDrawn() async throws {
         let navigation = MailNavigationState()
@@ -145,10 +160,11 @@ private struct SelectionList: View {
     let navigation: MailNavigationState
     let selection: ListRowSelection<String>
     let log: SelectionRenderLog
+    var focusOutline = false
 
     var body: some View {
         log.listBodies += 1
-        return VStack {
+        let list = VStack {
             ForEach(ids, id: \.self) { id in
                 ListRowSelectionReader(flag: selection.flag(for: id)) { isSelected in
                     SelectionRow(id: id, isSelected: isSelected, log: log)
@@ -162,6 +178,14 @@ private struct SelectionList: View {
             resolveRowID: { messageID, _ in messageID.flatMap { ids.contains($0) ? $0 : nil } },
             onChange: { _, new in log.changes.append(new) }
         ))
+        // Applied in this body, as `MessageListView` applies it in its own.
+        return Group {
+            if focusOutline {
+                list.mailPaneFocus(true, navigation: navigation)
+            } else {
+                list
+            }
+        }
     }
 }
 
@@ -183,11 +207,12 @@ private struct HostedSelectionList {
     let log = SelectionRenderLog()
     private let window: NSWindow
 
-    init(ids: [String], navigation: MailNavigationState? = nil) {
+    init(ids: [String], navigation: MailNavigationState? = nil, focusOutline: Bool = false) {
         let navigation = navigation ?? MailNavigationState()
         self.navigation = navigation
         let host = NSHostingView(rootView: SelectionList(
-            ids: ids, navigation: navigation, selection: ListRowSelection(), log: log
+            ids: ids, navigation: navigation, selection: ListRowSelection(), log: log,
+            focusOutline: focusOutline
         ))
         host.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
         window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
