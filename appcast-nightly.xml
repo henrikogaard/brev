@@ -1,5 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261217</title><pubDate>Thu, 17 Dec 2026 13:00:10 GMT</pubDate><sparkle:version>2026121712</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261217</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at 584db3ec257a7e36e976b654e5bff1063d88ceed.
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261217</title><pubDate>Fri, 18 Dec 2026 00:21:25 GMT</pubDate><sparkle:version>2026121723</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261217</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at 6b64656f8257b8e5759abd5c885acc87594c4287.
+
+- Merge pull request #480 from henrikogaard/fix/mailbox-responsiveness (6b64656f)
+- chore(mail): reconcile reader tests and release notes with main (39b11b64)
+- Merge pull request #483 from henrikogaard/fix/ios-inbox-and-profiles (c3fca09b)
+- fix(ios): refine mailbox density and profile setup and verify live search and attachments (dcf8a3bd)
+- Merge pull request #482 from henrikogaard/fix/compose-draft-paint-and-list-return (90f06cd7)
+- fix(ios): keep matching messages selectable while typing in Mail (960b8584)
+- fix(ios): tighten Settings navigation and clarify sidebar selection (360895c6)
+- fix(gmail): decode attachment bodies and recover empty cached previews (96ceb953)
+- docs: changelog and worklog for the reopened-draft paint and list Return fix (d37a0281)
+- fix(compose): lay out visible text before drawing, not by overriding draw (4372111d)
+- fix(compose): draw list markers after the text so a reopened draft shows them (b5cc3317)
+- test(compose): list markers appear in the draw that first lays out their text (85a95a5a)
+- fix(compose): paint reopened drafts at once and end a list on Return in an empty item (4e054b82)
+- test(compose): cover Return on an empty list item and the TextKit switch before the first draw (d33103ec)
+- Merge pull request #481 from henrikogaard/fix/ios-calendar-polish (e4fc864b)
+- fix(ios): align calendar navigation and give organizer lists room before selection (9720491d)
+- feat(ios): adapt calendar grids to available space and preserve event dates (247ded7e)
+- fix(ios): prioritize mailbox and contact titles and clarify task actions (6b417cd2)
+- fix(calendar): keep all-day dates and selection aligned with visible days (aaaf4211)
+- chore(mail): merge origin/main into the mailbox performance branch (e2118b27)
+- perf(mail): speed up large inboxes and show thread text sooner (7e4ffb3c)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261217.dmg" length="47010621" type="application/octet-stream" sparkle:edSignature="aog8iL4gH8Xh4UbtH5guL8YAwOAwVE/AInN6n1jC3YyW8F+4lTGubVA/iYRWCNXnGx1xZuOqiFUVYl3ud1pYBQ==" /></item><item><title>0.3.0-nightly.20261217</title><pubDate>Thu, 17 Dec 2026 13:00:10 GMT</pubDate><sparkle:version>2026121712</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261217</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 584db3ec257a7e36e976b654e5bff1063d88ceed.
 
 - Merge pull request #461 from henrikogaard/chore/product-screenshots (584db3ec)
 - docs: capture every Mac workspace at the same window size (c5ba5386)
@@ -53,10 +75,10 @@
 - docs: drop the stale copies of this branch's entries left by the rebase onto main (1254b1e3)
 - docs(changelog): drop the stale copies of this branch's entry left by the rebase onto main (5e6c3422)
 - fix(compose): keep quote detection to top-level line starts in rich HTML (#278) (97fa96a3)
-- fix(compose): find quote lines from a literal &gt; before decoding entities (#278) (41282dc6)
+- fix(compose): find quote lines from a literal &amp;gt; before decoding entities (#278) (41282dc6)
 - docs(compose): document the draft safe subset and crash-only recovery (#278) (1ebe32d1)
 - test(compose): cover minimal editor text replacement and restoration copy (#278) (051b85c4)
-- fix(compose): reopen drafts with formatted &gt; lines and blank lines after lists (#278) (72e89460)
+- fix(compose): reopen drafts with formatted &amp;gt; lines and blank lines after lists (#278) (72e89460)
 - Merge pull request #476 from henrikogaard/feature/list-hover-triage-keys (d58b74af)
 - test(mail): follow the hover-action guard in the Drafts double-click source contract (#427) (6fa26195)
 - fix(ios): make the bulk Archive rule available to the iOS selection toolbar (#427) (8cd50122)
@@ -77,7 +99,7 @@
 - test(sign-in-codes): re-record settings snapshots with the after-use picker (#239) (d7970e8a)
 - fix(sign-in-codes): gate after-use on a real open, carry the mail source, finish before iOS completion (#239) (41d8a308)
 - feat(sign-in-codes): choose what happens to the message after using a code or link (#239) (3ca9049e)
-- docs: refresh Brev screenshots and product overview for Mac, iPhone and iPad (fe6216eb)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261217.dmg" length="46905469" type="application/octet-stream" sparkle:edSignature="biZW9g43RkVqX0Zv1UinA41Fuz3r5K1gcRGxEIMFQE41TrRyP7hPBc+rY8GQ8wrRvyfCvvF2XxcaFgtsF2uoDQ==" /></item><item><title>0.3.0-nightly.20261216</title><pubDate>Thu, 17 Dec 2026 00:38:26 GMT</pubDate><sparkle:version>2026121623</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261216</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 6746ec14072dffee83c3bcec2852ef480a4c66eb.
+- docs: refresh Brev screenshots and product overview for Mac, iPhone and iPad (fe6216eb)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261217.dmg" length="46905469" type="application/octet-stream" sparkle:edSignature="biZW9g43RkVqX0Zv1UinA41Fuz3r5K1gcRGxEIMFQE41TrRyP7hPBc+rY8GQ8wrRvyfCvvF2XxcaFgtsF2uoDQ==" /></item><item><title>0.3.0-nightly.20261216</title><pubDate>Thu, 17 Dec 2026 00:38:26 GMT</pubDate><sparkle:version>2026121623</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261216</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 6746ec14072dffee83c3bcec2852ef480a4c66eb.
 
 - Merge pull request #477 from henrikogaard/fix/duo-navigation-editing (6746ec14)
 - fix: keep Duo navigation clear and offer editing on connected services (8af7b4cb)
@@ -441,7 +463,4 @@
 - fix(gmail): enable archive via synthetic All Mail and hydrate folder unread counts (#420) (49aeef69)
 - fix(macos): replace opaque toolbar scroll gradient with luminance-neutral blur (#419) (c62102f0)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261207.dmg" length="40863105" type="application/octet-stream" sparkle:edSignature="nf5fzrUPNBLwtzzPFgqjkg1VIXfoA6SrTQ3TscsUTqDR+Z6C8kVd0ly1ej8JSRxrAcWttRsYrSOeu2Y0KXT8DQ==" /></item><item><title>0.3.0-nightly.20261206</title><pubDate>Mon, 07 Dec 2026 00:15:47 GMT</pubDate><sparkle:version>2026120623</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261206</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 4c350d4578a1d78cfdd36f613bf0953850108ac9.
 
-- fix(mail): keep reader and headers intact when opening mail from right sidebar (#418) (4c350d45)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261206.dmg" length="40739585" type="application/octet-stream" sparkle:edSignature="/5lmzdcCrZy5ZPbUpNRYALTMXgHgH/cmnJVrsO0dGWg1KkM54vjLtTQGhlhXarJnV8e9z2LAX+GRZ7Xysix4Cg==" /></item><item><title>0.3.0-nightly.20261206</title><pubDate>Sun, 06 Dec 2026 20:39:46 GMT</pubDate><sparkle:version>2026120620</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261206</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 545652030b6a0d4a1c5ace340277e63cecf3bb76.
-
-- fix(macos): make full-window transparency work across mail list, reader, and Settings (#416) (54565203)
-- feat(macos): move mail search to a collapsible bar over the message list (#417) (2581157e)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261206.dmg" length="40718923" type="application/octet-stream" sparkle:edSignature="gcrW9yXQavZw/Rw7/5jToEtgDyb+v1XmE/7plRxZ3OCsbG9AqEhHxEYD5dxMrOjSRzQ/hr7WrqsM0m7N9gJ/Dg==" /></item></channel></rss>
+- fix(mail): keep reader and headers intact when opening mail from right sidebar (#418) (4c350d45)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261206.dmg" length="40739585" type="application/octet-stream" sparkle:edSignature="/5lmzdcCrZy5ZPbUpNRYALTMXgHgH/cmnJVrsO0dGWg1KkM54vjLtTQGhlhXarJnV8e9z2LAX+GRZ7Xysix4Cg==" /></item></channel></rss>
