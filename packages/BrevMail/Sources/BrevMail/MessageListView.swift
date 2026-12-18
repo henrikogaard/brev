@@ -1593,14 +1593,91 @@ public struct MessageListView: View {
         signInCodeSettings: SignInCodeSettings,
         rowThreadCount: Int = 1
     ) -> some View {
+        // Only the row itself reads the selection flag. The list walks every
+        // row's modifiers to collect row traits, so keeping them outside the
+        // reader stops that walk from evaluating every offscreen row (#269).
         ListRowSelectionReader(flag: rowSelection.flag(for: header.id)) { isSelected in
             parentMessageRowContent(
                 for: header,
                 isSelected: isSelected,
-                visibleIndex: visibleIndex,
-                visibleCount: visibleCount,
                 signInCodeSettings: signInCodeSettings,
                 rowThreadCount: rowThreadCount
+            )
+        }
+        .messageListRowContent(
+            isArrival: MessageListRefreshArrivalPolicy.shouldAnimate(
+                headerID: header.id,
+                arrivalIDs: refreshArrivalIDs,
+                isSearchActive: navigation.hasActiveSearch
+            ),
+            delay: refreshArrivalDelay(for: header.id)
+        )
+        .draggable(draggablePayload(for: header))
+        .listRowInsets(EdgeInsets())
+        #if os(macOS)
+            .listRowSeparator(rowSeparatorVisibility)
+        #endif
+        #if os(iOS)
+        .listRowSeparatorTint(theme.separator.color.opacity(MessageListPresentation.iOSRowSeparatorOpacity))
+        #endif
+        .messageListThemedRowBackground()
+        // Double-click opens non-drafts in their own window; drafts already
+        // activate the composer on the first click. A simultaneous
+        // high-count tap gesture (rather than a second `onTapGesture(count:)`)
+        // keeps single-click selection instant while still recognizing the
+        // double-click — stacked tap gestures of differing counts do not
+        // disambiguate reliably on macOS List rows.
+        .simultaneousGesture(
+            TapGesture(count: 2).onEnded {
+                guard folder?.role != .drafts, Self.allowsRowDoubleClick else { return }
+                onOpenInNewWindow?(header)
+            }
+        )
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            ForEach(
+                MessageCommandPresentation.trailingSwipeActions(
+                    // A row already in Archive gets no Archive action;
+                    // `archiveRow` would ignore it.
+                    hasArchive: MessageRowQuickActions.canArchive(
+                        folderID: header.folderID,
+                        archiveFolderID: archiveFolder?.id
+                    ),
+                    isCompact: usesCompactMessageRows
+                ),
+                id: \.self
+            ) { action in
+                trailingSwipeButton(action, for: header)
+            }
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            ForEach(
+                MessageCommandPresentation.leadingSwipeActions(isCompact: usesCompactMessageRows),
+                id: \.self
+            ) { action in
+                leadingSwipeButton(action, for: header)
+            }
+        }
+        .contextMenu {
+            FolderMessageRowContextMenu(
+                header: header,
+                buildMenu: { messageContextMenu(for: $0) }
+            )
+        }
+        .onAppear {
+            triageViewportTracker.rowAppeared(
+                header.id,
+                onSchedule: isProactiveTriageActive ? { scheduleProactiveOnDeviceTriageIfEligible() } : nil
+            )
+            guard !needsManualPageContinuation, shouldLoadMore(
+                afterAppearingAt: visibleIndex,
+                totalCount: visibleCount
+            ) else { return }
+            Task { await loadMore() }
+        }
+        .onDisappear {
+            triageViewportTracker.rowDisappeared(
+                header.id,
+                onSchedule: isProactiveTriageActive ? { scheduleProactiveOnDeviceTriageIfEligible() } : nil
             )
         }
     }
@@ -1611,8 +1688,6 @@ public struct MessageListView: View {
     private func parentMessageRowContent(
         for header: MessageHeader,
         isSelected: Bool,
-        visibleIndex: Int,
-        visibleCount: Int,
         signInCodeSettings: SignInCodeSettings,
         rowThreadCount: Int
     ) -> some View {
@@ -1693,80 +1768,11 @@ public struct MessageListView: View {
         }
         .withQuickActions(rowQuickActions(for: header))
         #endif
-        .messageListRowContent(
-            isArrival: MessageListRefreshArrivalPolicy.shouldAnimate(
-                headerID: header.id,
-                arrivalIDs: refreshArrivalIDs,
-                isSearchActive: navigation.hasActiveSearch
-            ),
-            delay: refreshArrivalDelay(for: header.id)
-        )
-        .draggable(draggablePayload(for: header))
-        .listRowInsets(EdgeInsets())
-        .listRowSeparator(isSelected ? .hidden : rowSeparatorVisibility)
         #if os(iOS)
-            .listRowSeparatorTint(theme.separator.color.opacity(MessageListPresentation.iOSRowSeparatorOpacity))
+        // iOS hides the separator under the selected row, so this trait stays
+        // with the selection read. macOS never shows row separators.
+        .listRowSeparator(isSelected ? .hidden : rowSeparatorVisibility)
         #endif
-            .messageListThemedRowBackground()
-            // Double-click opens non-drafts in their own window; drafts already
-            // activate the composer on the first click. A simultaneous
-            // high-count tap gesture (rather than a second `onTapGesture(count:)`)
-            // keeps single-click selection instant while still recognizing the
-            // double-click — stacked tap gestures of differing counts do not
-            // disambiguate reliably on macOS List rows.
-            .simultaneousGesture(
-                TapGesture(count: 2).onEnded {
-                    guard folder?.role != .drafts, Self.allowsRowDoubleClick else { return }
-                    onOpenInNewWindow?(header)
-                }
-            )
-            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                ForEach(
-                    MessageCommandPresentation.trailingSwipeActions(
-                        // A row already in Archive gets no Archive action;
-                        // `archiveRow` would ignore it.
-                        hasArchive: MessageRowQuickActions.canArchive(
-                            folderID: header.folderID,
-                            archiveFolderID: archiveFolder?.id
-                        ),
-                        isCompact: usesCompactMessageRows
-                    ),
-                    id: \.self
-                ) { action in
-                    trailingSwipeButton(action, for: header)
-                }
-            }
-            .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                ForEach(
-                    MessageCommandPresentation.leadingSwipeActions(isCompact: usesCompactMessageRows),
-                    id: \.self
-                ) { action in
-                    leadingSwipeButton(action, for: header)
-                }
-            }
-            .contextMenu {
-                FolderMessageRowContextMenu(
-                    header: header,
-                    buildMenu: { messageContextMenu(for: $0) }
-                )
-            }
-            .onAppear {
-                triageViewportTracker.rowAppeared(
-                    header.id,
-                    onSchedule: isProactiveTriageActive ? { scheduleProactiveOnDeviceTriageIfEligible() } : nil
-                )
-                guard !needsManualPageContinuation, shouldLoadMore(
-                    afterAppearingAt: visibleIndex,
-                    totalCount: visibleCount
-                ) else { return }
-                Task { await loadMore() }
-            }
-            .onDisappear {
-                triageViewportTracker.rowDisappeared(
-                    header.id,
-                    onSchedule: isProactiveTriageActive ? { scheduleProactiveOnDeviceTriageIfEligible() } : nil
-                )
-            }
     }
 
     private var usesCompactMessageRows: Bool {
