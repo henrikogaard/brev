@@ -571,6 +571,10 @@ struct IMAPLegacyRecoveryTests {
                  condstore: IMAPSMTPBackend.CONDSTORESyncOperation? = nil,
                  flag: IMAPSMTPBackend.MessageFlagOperation? = nil,
                  move: IMAPSMTPBackend.MessageMoveWithResultOperation? = nil,
+                 idleEvents: IMAPSMTPBackend.IdleEventOperation? = nil,
+                 queue: (any OfflineMutationQueue)? = nil,
+                 conflicts: (any OfflineMutationConflictStore)? = nil,
+                 extraFolders: [IMAPFolderListing] = [],
                  indexed: Bool = true, account: BrevAccount = Self.account) -> IMAPSMTPBackend {
         let configuration = IMAPAccountConfiguration(
             accountID: account.id, emailAddress: account.emailAddress, displayName: account.displayName,
@@ -602,10 +606,12 @@ struct IMAPLegacyRecoveryTests {
                                    delimiter: "/",
                                    flags: [],
                                    role: .inbox
-                               )] },
+                               )] + extraFolders },
                                listMessages: messages, fetchMessageSource: fetch, setMessageFlag: flag,
-                               moveMessagesWithResult: move, condstoreSync: condstore, headerCache: legacy,
-                               sourceCache: sources, bodyCache: bodies, localSearchIndex: indexed ? engine : nil)
+                               moveMessagesWithResult: move, idleEvents: idleEvents, condstoreSync: condstore,
+                               headerCache: legacy, sourceCache: sources, bodyCache: bodies,
+                               localSearchIndex: indexed ? engine : nil, offlineMutationQueue: queue,
+                               offlineMutationConflictStore: conflicts)
     }
 
     func sql(_ url: URL, _ query: String) throws {
