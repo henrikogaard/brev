@@ -142,3 +142,41 @@ repository; it can contain symbolicated paths.
 | S5 heaviest stack in `BrevBackend` | Sidebar resize triggers backend derivation | Bug; file it with the stack |
 | S10 `%cpu` steady above 1–2 % | Background cadence or IDLE loop is busy | Check `BackgroundMailCoordinator` tick interval |
 | `idle_resident_memory_mb` over 600 with one 10k folder | Header snapshots or presentation caches retained per folder | Allocations track → largest live category |
+
+## 6. Mock launch harness (UI side only)
+
+`scripts/perf/` measures launch work in isolated-mock test builds, without a
+mail server or network. It is how the
+[launch restructure plan](../specs/2026-12-18-message-list-launch-restructure-plan.md)
+iterates. It does not replace S1: only the fixture run above gives
+`cached_inbox_usable_ms`. Every script refuses a bundle that is not an
+isolated mock, and outputs go to a new private directory.
+
+```sh
+script/build_and_run.sh --isolated-mock --optimized --build-only   # mock code with -O, WMO
+scripts/perf/launch-timing.sh --out "$OUT/ab" --runs 15 main=<A.app> change=<B.app>
+scripts/perf/launch_stats.py compare "$OUT/ab" --base main --candidate change
+scripts/perf/profile-launch.sh --out "$OUT/tp" <app>
+scripts/perf/time_profile.py metadata "$OUT/tp/time-profile.xml" --to 1500
+scripts/perf/scroll-proxy.sh --out "$OUT/scroll" <app>               # needs cua-driver
+scripts/perf/time_profile.py runs "$OUT/scroll/time-profile.xml"
+```
+
+- `launch-timing.sh` times `open` to the first `ui.list finished` and
+  `ui.startup.ready` lines of the launched PID, with 10k mock messages by
+  default. With two apps it runs them in pairs and alternates which goes first.
+  Each app first gets one unrecorded warm-up launch, because a new copy's
+  first launch also pays for its container and registration. Compare two
+  separate builds rather than two copies of one build.
+- Treat a paired difference under about 25 ms with caution. Two builds of the
+  same commit differed by a median of 0.5–25 ms in A/A checks (sign test
+  p ≥ 0.75).
+- `launch_stats.py compare` reports the paired median difference and a
+  two-sided exact sign test. p95 appears only from 20 runs.
+- `profile-launch.sh` needs a unique bundle identifier. xctrace rejects a
+  plain copy of the same build as ambiguous.
+- `time_profile.py metadata` gives main-thread time in Swift type-metadata
+  lookup. `runs` gives main-thread busy runs, a proxy for long frames where the
+  Animation Hitches tables stay empty. It is not a frame time.
+- Record content-free numbers only. Leave traces and logs out of the
+  repository.

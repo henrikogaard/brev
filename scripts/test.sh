@@ -87,6 +87,9 @@ scripts/test-gmail-live-smoke.sh
 echo "── synthetic selection profiling harness ──"
 /bin/bash scripts/test-profile-navigation-selection.sh
 
+echo "── mock launch performance harness ──"
+python3 scripts/test-perf-harness.py
+
 echo "── public source markers ──"
 scripts/test-public-source-markers.sh
 

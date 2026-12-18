@@ -12,6 +12,17 @@ grep -Fq '/isolated-mock/' <<<"$config"
 second="$(BREV_ENV_FILE=/dev/null /bin/bash "$SCRIPT" --isolated-mock --print-config)"
 [[ "$(grep '^BREV_BUNDLE_ID=' <<<"$config")" != "$(grep '^BREV_BUNDLE_ID=' <<<"$second")" ]]
 grep -Fxq 'BREV_ISOLATED_MOCK_PROFILE=strict' <<<"$config"
+grep -Fxq 'BREV_OPTIMIZED=0' <<<"$config"
+optimized_config="$(BREV_ENV_FILE=/dev/null /bin/bash "$SCRIPT" --isolated-mock --optimized --print-config)"
+grep -Fxq 'BREV_OPTIMIZED=1' <<<"$optimized_config"
+grep -Fxq 'BREV_BUILD_KIND=test' <<<"$optimized_config"
+for arguments in '--optimized --print-config' '--optimized --release-main --print-config' '--optimized --live --print-config'; do
+  # Intentional word splitting: fixed argument fixtures, never user input.
+  if BREV_ENV_FILE=/dev/null /bin/bash "$SCRIPT" $arguments >/dev/null 2>&1; then
+    echo "optimized build unexpectedly accepted $arguments" >&2
+    exit 1
+  fi
+done
 content_config="$(BREV_ENV_FILE=/dev/null /bin/bash "$SCRIPT" --isolated-mock-content-qa --print-config)"
 grep -Fxq 'BREV_ISOLATED_MOCK_PROFILE=content-qa' <<<"$content_config"
 grep -Fxq 'BREV_ISOLATED_MOCK=1' <<<"$content_config"

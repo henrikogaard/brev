@@ -5,7 +5,15 @@
 - Goal: Henrik approved drafting a plan for the remaining usable-inbox gap (800 ms target, about 1.34–1.53 s measured).
 - Added `docs/specs/2026-12-18-message-list-launch-restructure-plan.md`. It sets out the launch evidence and the arithmetic showing that both the pre-list type-metadata time and the post-list row layout must shrink. It covers type firewalls in the root view (phase 1), a row-height function, `List` versus an `NSTableView` host with a feature-parity table, measurement-gated phases and four decisions for Henrik.
 - Docs only. Nothing is implemented, so no tests ran and `CHANGELOG.md` is unchanged. `docs/design/` changes only if the `NSTableView` phase lands.
-- Next: Henrik decides D-1 to D-4 and Q-1 to Q-3 in the PR. Phase 0 (commit the launch harness) can start once he approves.
+- Henrik accepted D-1 to D-4 the same day and asked for phase 0. It is on the same branch:
+  - `script/build_and_run.sh --optimized`, which works only with `--isolated-mock`.
+  - `scripts/perf/`: launch timing, paired stats with a sign test, launch profile, type-metadata and busy-run summaries, and a scroll proxy.
+  - `scripts/test-perf-harness.py`, now part of `scripts/test.sh`.
+  - A harness section in `docs/qa/performance-live-run.md`.
+- Phase 0 gate, on macmini-devbox against `main` `c0af4f0a`: the baseline reproduced within 2 %. Two A/A checks showed no difference once a warm-up launch was added; an earlier A/A without it found a 21 ms first-launch bias. Results are in the spec, §6.
+- Fixed while running: xctrace calls an executable path ambiguous when two builds share a name, so the script passes the bundle. A plain copy with the same bundle identifier is still ambiguous, and the script now says so. Each cua-driver run needs a fresh session label.
+- Skipped: the scroll proxy measures main-thread busy runs, not frame time; there is still no display host. `CHANGELOG.md` is unchanged because nothing changes for users.
+- Next: phase 1 (type firewalls), starting with the metadata callers and `settleReaderPaneWidth`.
 
 ## 2026-12-18 — Agent — #269 native mock run on macmini-devbox: launch and scroll
 
