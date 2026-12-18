@@ -4223,8 +4223,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 let cutoff = Date().addingTimeInterval(-Double(retentionDays) * 86400)
                 let old = try await indexed.index.selectIMAPHeaders(.olderThan(cutoff), folderID: folderID, account: account)
                 let ids = old.map(\.id).filter { !keepingMessageIDs.contains($0) }
-                await sourceCache?.removeSources(messageIDs: ids, accountID: account.id)
-                await bodyCache?.removeBodies(messageIDs: ids, accountID: account.id)
+                await removeCachedPayloads(messageIDs: ids)
                 await indexed.index.deleteRawMessages(ids, account: account)
             } catch { return }
             return
@@ -4246,10 +4245,33 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         }
 
         guard !evictIDs.isEmpty else { return }
-        await sourceCache?.removeSources(messageIDs: evictIDs, accountID: account.id)
-        await bodyCache?.removeBodies(messageIDs: evictIDs, accountID: account.id)
+        await removeCachedPayloads(messageIDs: evictIDs)
         if keepsBodies || !keepingMessageIDs.isEmpty {
             await localSearchIndex?.deleteRawMessages(evictIDs, account: account)
+        }
+    }
+
+    /// Evicts cached raw sources and parsed bodies for `messageIDs`, touching
+    /// only the IDs each cache still holds.
+    ///
+    /// Retention re-sweeps every old message on each launch and settings
+    /// change, yet almost none of them still have a cached payload. One key
+    /// listing per cache replaces a stat and remove per message, while a body
+    /// opened since the last sweep is still found and evicted.
+    private func removeCachedPayloads(messageIDs: [MessageHeader.ID]) async {
+        guard !messageIDs.isEmpty else { return }
+        let candidates = Set(messageIDs)
+        if let sourceCache {
+            let cached = await sourceCache.cachedMessageIDs(accountID: account.id, matching: candidates)
+            if !cached.isEmpty {
+                await sourceCache.removeSources(messageIDs: messageIDs.filter(cached.contains), accountID: account.id)
+            }
+        }
+        if let bodyCache {
+            let cached = await bodyCache.cachedMessageIDs(accountID: account.id, matching: candidates)
+            if !cached.isEmpty {
+                await bodyCache.removeBodies(messageIDs: messageIDs.filter(cached.contains), accountID: account.id)
+            }
         }
     }
 

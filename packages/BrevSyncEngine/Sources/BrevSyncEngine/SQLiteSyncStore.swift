@@ -1471,14 +1471,20 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                     try deleteBodies(messageIDs: chunk, accountID: accountID)
                 }
                 for messageID in messageIDs {
-                    if let header = header(accountID: accountID, messageID: messageID) {
-                        try upsertSearchRow(
-                            header,
-                            accountID: accountID,
-                            bodyText: nil,
-                            statements: searchRow
-                        )
-                    }
+                    // Retention passes every old message on each sweep. Only a row that
+                    // still holds body text (from a raw source or indexBodyText) needs
+                    // the header decode and FTS delete/insert that clears it.
+                    guard let rowID = searchRowID(accountID: accountID, messageID: messageID, statements: searchRow),
+                          existingSearchBodyText(ftsRowID: rowID, statements: searchRow)?.isEmpty == false,
+                          let header = header(accountID: accountID, messageID: messageID)
+                    else { continue }
+                    try upsertSearchRow(
+                        header,
+                        accountID: accountID,
+                        bodyText: nil,
+                        existingRowID: .some(rowID),
+                        statements: searchRow
+                    )
                 }
             } catch {
                 try? execSQL("ROLLBACK;")

@@ -2403,6 +2403,45 @@ struct IMAPSMTPBackendTests {
         #expect(snapshot?.headers.map(\.id) == ["INBOX:1", "INBOX:2"])
     }
 
+    @Test("applyRetention removes only cached old sources, and a repeated sweep removes none")
+    func applyRetentionRemovesOnlyCachedOldSources() async throws {
+        let headerCache = InMemoryIMAPMailboxHeaderCache()
+        let sourceCache = RemovalCountingIMAPMessageSourceCache()
+        let now = Date()
+        let headers = (1 ... 100).map { uid in
+            Self.retentionHeader(id: "INBOX:\(uid)", date: now.addingTimeInterval(-60 * 86400 - Double(uid) * 60))
+        }
+        await headerCache.setSnapshot(
+            IMAPMailboxHeaderCacheSnapshot(headers: headers, nextPageToken: nil),
+            accountID: Self.account.id,
+            folderID: "INBOX"
+        )
+        let cached = ["INBOX:10", "INBOX:20", "INBOX:30"]
+        for id in cached {
+            await sourceCache.setSource(
+                IMAPMessageSource(uid: 1, rawMessage: "old body"),
+                accountID: Self.account.id,
+                messageID: id
+            )
+        }
+        let backend = IMAPSMTPBackend(
+            account: Self.account,
+            configuration: Self.configuration,
+            credential: Self.credential,
+            listFolders: { _, _ in [] },
+            headerCache: headerCache,
+            sourceCache: sourceCache
+        )
+
+        await backend.applyRetention(folderID: "INBOX", retentionDays: 30, keepsBodies: true)
+        #expect(await Set(sourceCache.removedMessageIDs) == Set(cached))
+        #expect(await sourceCache.removedMessageIDs.count == cached.count)
+        #expect(await sourceCache.cachedMessageIDs(accountID: Self.account.id, folderID: "INBOX").isEmpty)
+
+        await backend.applyRetention(folderID: "INBOX", retentionDays: 30, keepsBodies: true)
+        #expect(await sourceCache.removedMessageIDs.count == cached.count)
+    }
+
     @Test("applyRetention never evicts a kept-offline (pinned) body in the age-window mode")
     func applyRetentionExemptsKeptOfflineBodies() async throws {
         let headerCache = InMemoryIMAPMailboxHeaderCache()
@@ -12837,6 +12876,49 @@ struct OfflineMutationReplayGuardTests {
         await state.endReplay()
         #expect(await state.beginReplayIfIdle())
         await state.endReplay()
+    }
+}
+
+/// In-memory source cache that records each per-message removal a retention sweep makes.
+private actor RemovalCountingIMAPMessageSourceCache: IMAPMessageSourceCache {
+    private let inner = InMemoryIMAPMessageSourceCache()
+    private(set) var removedMessageIDs: [MessageHeader.ID] = []
+
+    func cachedMessageIDs(accountID: BrevAccount.ID, folderID: Folder.ID) async -> Set<MessageHeader.ID> {
+        await inner.cachedMessageIDs(accountID: accountID, folderID: folderID)
+    }
+
+    func cachedMessageIDs(accountID: BrevAccount.ID, matching candidates: Set<MessageHeader.ID>) async -> Set<MessageHeader.ID> {
+        await inner.cachedMessageIDs(accountID: accountID, matching: candidates)
+    }
+
+    func source(accountID: BrevAccount.ID, messageID: MessageHeader.ID) async -> IMAPMessageSource? {
+        await inner.source(accountID: accountID, messageID: messageID)
+    }
+
+    func setSource(_ source: IMAPMessageSource, accountID: BrevAccount.ID, messageID: MessageHeader.ID) async {
+        await inner.setSource(source, accountID: accountID, messageID: messageID)
+    }
+
+    func removeSource(accountID: BrevAccount.ID, messageID: MessageHeader.ID) async {
+        removedMessageIDs.append(messageID)
+        await inner.removeSource(accountID: accountID, messageID: messageID)
+    }
+
+    func removeSources(inFolder folderID: Folder.ID, accountID: BrevAccount.ID) async {
+        await inner.removeSources(inFolder: folderID, accountID: accountID)
+    }
+
+    func removeSources(inFolder folderID: Folder.ID, accountID: BrevAccount.ID, exceptMessageIDs: Set<MessageHeader.ID>) async {
+        await inner.removeSources(inFolder: folderID, accountID: accountID, exceptMessageIDs: exceptMessageIDs)
+    }
+
+    func sizeBytes(accountID: BrevAccount.ID) async -> Int {
+        await inner.sizeBytes(accountID: accountID)
+    }
+
+    func clear(accountID: BrevAccount.ID) async {
+        await inner.clear(accountID: accountID)
     }
 }
 
