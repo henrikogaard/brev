@@ -11506,6 +11506,12 @@ buttons, and package-aware localization.
 - Moved this PR’s log and release note away from concurrent entries on main. No production code or workflow changes in this follow-up.
 - On macmini-devbox, 100 repetitions of three overlapping tests produced four spoken and two compact count failures before the fix and none after. All 25 date, inline row and reader header tests passed, as did strict lint and formatting. Left the full package and Release guard to PR CI because only test scheduling changed.
 
+## 2026-12-18 — Agent — PR #486 IMAP IDLE
+
+- Reproduced the BrevBackend subscription timeout by delaying Archive installation 1.25 s. Delaying the return to INBOX by 180 ms also exposed that the foreground fetch could satisfy the event check before IDLE refreshed the folder.
+- Wait for the sole live subscription with the same five-second deadline as the event. Removed the 50 ms sleep, checked cancellation of the old INBOX stream and required a separate listing for the new message. Only the test and its recorder changed.
+- On macmini-devbox, all ten branch IDLE tests, lint and formatting passed. With the test patch on main at `076c5943`, both delays together and 100 ordinary repetitions passed. Three Keychain tests returned `-25308` over SSH. The 1,300-test run excluding those three passed with the usual opt-in TLS probes skipped. Hosted CI retains the Keychain tests.
+
 ## 2026-12-17 — Agent — PR #480
 
 - Merged `origin/main` at `c3fca09b` into the performance branch. Kept both sets of release notes and worklog entries. Retained the retry regression and the test for visible text during an invitation download. Both tests use Swift Testing’s one-minute limit so a busy runner can service the main actor.

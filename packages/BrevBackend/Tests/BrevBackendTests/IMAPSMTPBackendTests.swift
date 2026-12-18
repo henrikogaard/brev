@@ -8722,31 +8722,32 @@ struct IMAPSMTPBackendTests {
         let stream = backend.subscribeToChanges()
 
         // Default focus is INBOX until another folder becomes active.
-        try await idle.waitUntilSubscribed("INBOX")
+        let firstInbox = try await idle.waitForOnlySubscription(to: "INBOX")
 
         let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
         let archive = Folder(id: "Archive", name: "Archive", role: .archive)
         _ = try await backend.messages(in: inbox, pageToken: nil)
         _ = try await backend.messages(in: archive, pageToken: nil)
-        try await idle.waitUntilSubscribed("Archive")
+        _ = try await idle.waitForOnlySubscription(to: "Archive")
+        guard case .terminated = firstInbox.yield(.exists(count: 2)) else {
+            Issue.record("The old INBOX watcher still accepted events while Archive was selected")
+            return
+        }
 
-        // Single-watcher policy: while Archive is selected, INBOX events are not
-        // observed until focus returns to INBOX.
+        // The foreground fetch can itself publish messagesAdded. Introduce the
+        // new message only after it returns and the new INBOX stream is ready.
+        _ = try await backend.messages(in: inbox, pageToken: nil)
+        let secondInbox = try await idle.waitForOnlySubscription(to: "INBOX")
         await recorder.setMessages([
             Self.messageListing(uid: 2, subject: "New inbox"),
             Self.messageListing(uid: 1, subject: "Existing inbox"),
         ])
-        await idle.emit(.exists(count: 2), to: "INBOX")
-        try await Task.sleep(nanoseconds: 50_000_000)
-
-        // Returning focus to INBOX restarts the single watcher there.
-        _ = try await backend.messages(in: inbox, pageToken: nil)
-        try await idle.waitUntilSubscribed("INBOX")
-        await idle.emit(.exists(count: 2), to: "INBOX")
+        secondInbox.yield(.exists(count: 2))
 
         let event = try await nextIMAPEvent(from: stream)
         #expect(event == .messagesAdded(folderID: "INBOX", messageIDs: ["INBOX:2"]))
-        await idle.finishAll()
+        #expect(await recorder.requestedFolderIDs == ["INBOX", "Archive", "INBOX", "INBOX"])
+        secondInbox.finish()
     }
 
     @Test("paginating offline after a cached first page ends gracefully")
@@ -11653,46 +11654,33 @@ private actor IMAPIdleFolderSubscriptionRecorder {
     }
 }
 
-/// IDLE event recorder that keeps a separate continuation per folder, so a test
-/// can drive INBOX and the active folder independently (the shared
-/// `IMAPIdleEventRecorder` keeps only the most recent continuation).
+/// Track live streams so returning to INBOX cannot reuse its cancelled subscription.
 private actor PerFolderIdleEventRecorder {
-    private var continuations: [String: AsyncThrowingStream<IMAPIdleEvent, any Error>.Continuation] = [:]
+    typealias Stream = AsyncThrowingStream<IMAPIdleEvent, any Error>
+    private var continuations: [String: Stream.Continuation] = [:]
 
-    func stream(for folderID: String) -> AsyncThrowingStream<IMAPIdleEvent, any Error> {
-        AsyncThrowingStream { continuation in
-            install(folderID: folderID, continuation: continuation)
+    func stream(for folderID: String) -> Stream {
+        let (stream, continuation) = Stream.makeStream()
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeSubscription(for: folderID) }
         }
-    }
-
-    func emit(_ event: IMAPIdleEvent, to folderID: String) {
-        continuations[folderID]?.yield(event)
-    }
-
-    func waitUntilSubscribed(
-        _ folderID: String,
-        timeoutNanoseconds: UInt64 = 1_000_000_000
-    ) async throws {
-        let startedAt = Date()
-        while continuations[folderID] == nil {
-            guard Date().timeIntervalSince(startedAt) < Double(timeoutNanoseconds) / 1_000_000_000 else {
-                throw IMAPEventTimeout.timedOut
-            }
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
-    }
-
-    func finishAll() {
-        for continuation in continuations.values {
-            continuation.finish()
-        }
-    }
-
-    private func install(
-        folderID: String,
-        continuation: AsyncThrowingStream<IMAPIdleEvent, any Error>.Continuation
-    ) {
         continuations[folderID] = continuation
+        return stream
+    }
+
+    private func removeSubscription(for folderID: String) {
+        continuations[folderID] = nil
+    }
+
+    func waitForOnlySubscription(to folderID: String) async throws -> Stream.Continuation {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            if continuations.count == 1, let continuation = continuations[folderID] {
+                return continuation
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw IMAPEventTimeout.timedOut
     }
 }
 
