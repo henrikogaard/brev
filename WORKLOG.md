@@ -1,5 +1,36 @@
 # Worklog
 
+## 2026-12-19 — Agent — #269 phase 5: S1 on the Dovecot fixture
+
+- Goal: Henrik trusted the new loopback test CA on macmini-devbox and asked for the S1 run.
+- Run: Release `-O` build of `main` `3ece7f78`, loopback Dovecot 2.4.5 with implicit TLS, 10k INBOX fully cached (warmed by scrolling the list through accessibility). 20 process-cold launches, first row seen through accessibility: median 1,341 ms, p95 1,429 ms. First `ui.list` reload median 586.5 ms; first page 3 ms from cache.
+- Result: under the 1,500 ms hard limit; misses the 1,200 ms margin and the 800 ms target. Against 2026-12-17 (`24ca46fb`): p95 1,534 → 1,429 ms, with lower host load this time.
+- Docs: `docs/qa/results/performance-live-2026-12-19.json`, a 2026-12-19 section in `docs/qa/performance-baseline-2026-09.md`, plan §6 phase 5 and Q-2 resolved.
+- Verification: `scripts/performance-budget-gate.sh` on the mini with the new JSON: `cached_inbox_usable_ms` within the limit; exit 1 only for the four metrics this run did not measure.
+- Not measured: thread open, idle memory, scroll frame time (no physical display, Q-3), 50k and 100k.
+- Mini: Dovecot, `lua` and `openldap` uninstalled (brew lists match the pre-install lists); builds, containers, keychain items, fixture keys and data removed. The test CA's trust can only be removed at the console: `trust-remove.sh` in the fixture folder (see DEVBOX).
+
+## 2026-12-19 — Agent — #269 selection-step follow-ups and phase 5 attempt
+
+- Goal: Henrik asked to merge #491 and carry out the remaining plan, using parallel subagents: remaining selection-step work, the dead renderer prewarm, the Q-4 write-up, the Dovecot S1 run and frame time on a virtual display.
+- Changes:
+  - Marking a message read re-ran the message list, All Inboxes and root bodies, because each read `lastLocalReadStateMutation` or `lastLocalUnreadCountDelta` through `onChange(of:)` in its own body. A new `onNavigationChange(of:in:perform:)` observer modifier (`MailRenderStage.swift`) reads them in its own body. 20 Down steps on the 10k mock (n = 3): `ForEachChild` median 8,061 → 4,017, all SwiftUI updates 515,781 → 415,640. Plain selection steps already did no row walk; the remaining two passes per read (headers, folder counts) are needed.
+  - Removed `prewarmBodyRendererIfEnabled()`, `HTMLBodyWebViewStore.prewarmSharedRenderer()`, `sharedWarmStore`, `isSharedRendererPrewarmed` and their one test: the call followed the endless `observeMailboxSyncSettingsChanges()` loop and never ran.
+  - Plan spec: Q-4 results, the phase 5 attempt, updated Q-2 and Q-3. `docs/qa/results/frame-time-2026-12-18.json` holds the scroll results.
+- Verification (macmini-devbox):
+  - New hosted test "a read change from the reader re-renders neither the list nor its rows" fails with the old read and passes with the fix.
+  - Combined branch: `swift test --package-path packages/BrevMail --filter 'ListRowSelection|MailNavigationState|HTMLBodyDocument|MessageDetail|MailRootStatusRail'` ran 150 tests; the only failure is the `MailRootStatusRailSnapshotTests` pixel mismatch on macOS 27, which passes in CI. The prewarm commit alone: build, 69 tests, format and lint clean.
+  - Behaviour via cua-driver: click, Down, Shift-Down range, collapse, scroll-to-selection, reader follows, unread count drops on open.
+  - Scroll proxy, 7 interleaved pairs: p95 19 ms for main and baseline; one 329 ms max in 1 of 7 main traces.
+- Not verified:
+  - Frame time: Instruments recorded no display or frame rows on a `CGVirtualDisplay` or a Screens virtual display.
+  - S1 on Dovecot: a new test CA ("Brev Perf269b Test CA") is ready on the mini but was not trusted during the session, and SSH then failed (1Password agent refused to sign). Dovecot is installed and the fixture and build are still on the mini.
+  - Thread disclosure with Left/Right: not visible in the accessibility tree.
+- Found, not changed:
+  - `xctrace` leaves raw trace data in the mini's temp folder even after a clean finish. Two frame recordings filled the disk to 238 MB free around 00:37; about 20 GB of older files from other sessions remain.
+  - A rich mock message (`stress-msg-5`) showed the plain-text fallback once during arrow-key steps on a loaded host. The fallback needs two failed loads; not investigated.
+- Next: when Henrik has trusted the new CA, run S1 (20+ launches), then uninstall Dovecot, `lua` and `openldap` and clean the mini (see DEVBOX). Frame time needs a physical display.
+
 ## 2026-12-18 — Agent — #269 Q-4: launch observation churn and the selection-step regression
 
 - Goal: after #490 merged, Henrik asked to continue. Q-4 looked for a further launch gain beyond the plan, on macmini-devbox (optimized 10k mock, A/B against `4ecb197f`).

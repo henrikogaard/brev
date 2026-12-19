@@ -337,16 +337,6 @@ struct HTMLBodyDocumentTests {
     }
 
     @MainActor
-    @Test("shared renderer prewarm is idempotent")
-    func sharedRendererPrewarmIsIdempotent() {
-        HTMLBodyWebViewStore.prewarmSharedRenderer()
-        #expect(HTMLBodyWebViewStore.isSharedRendererPrewarmed)
-        // A second call must not spawn a replacement warm store.
-        HTMLBodyWebViewStore.prewarmSharedRenderer()
-        #expect(HTMLBodyWebViewStore.isSharedRendererPrewarmed)
-    }
-
-    @MainActor
     @Test("prewarm tracks its navigation so its completion can be ignored")
     func prewarmTracksItsNavigation() {
         let store = HTMLBodyWebViewStore()

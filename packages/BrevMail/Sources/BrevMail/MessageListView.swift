@@ -394,7 +394,8 @@ public struct MessageListView: View {
                 triageViewportTracker.cancelPending()
                 triageStore?.cancelScheduledTasks(forOwner: triageOwnerID)
             }
-            .onChange(of: navigation.lastLocalReadStateMutation) { _, mutation in
+            // A read change re-runs only the observer, not this body (#269).
+            .onNavigationChange(of: \.lastLocalReadStateMutation, in: navigation) { mutation in
                 applyLocalReadStateMutation(mutation)
             }
             // Not a `.task(id:)`: that also runs on appear, where the `reloadKey` task has

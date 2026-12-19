@@ -157,3 +157,32 @@ Gate (`BREV_PERF_RESULTS_JSON=… scripts/performance-budget-gate.sh`): exit 1,
   every launch (286k–366k file-system calls at 21k rows).
 - Not measured: scroll frame time, sidebar resize, search, unified inbox,
   background CPU, an OS-cache-purged first page and in-app flag timing.
+
+## Live measurements — S1 on the Dovecot fixture 2026-12-19 (#269)
+
+Conditions: same host, toolchain, fixture server and method as 2026-12-17,
+with an optimized (`-O`) Release build of main `3ece7f78` (with #490
+and #491). Only the 10k fixture was run, and the
+INBOX cache held all 10,000 headers. A new loopback test CA was trusted for the
+run. Labelled **shared host, not a quiet-host result**; the 1-minute load was
+0.92–1.33. Results JSON:
+`docs/qa/results/performance-live-2026-12-19.json`.
+
+Gate (`BREV_PERF_RESULTS_JSON=… scripts/performance-budget-gate.sh`): exit 1,
+only for the four `missing measurement` entries this run did not cover
+(`cached_inbox_query_ms`, `cached_thread_open_ms`, `list_scroll_frame_p95_ms`,
+`idle_resident_memory_mb`). `cached_inbox_usable_ms=1429` is under the limit.
+
+| Metric (10k, n=20) | 2026-12-19 (`3ece7f78`) | 2026-12-17 (`24ca46fb`) | Target / limit |
+| --- | ---: | ---: | ---: |
+| `cached_inbox_usable_ms` (AX first row) | p95 1429, median 1341 | p95 1534, median 1494 | 800 / 1500 |
+| Launch to first `ui.list` reload (log only) | p95 609, median 586.5 | p95 756, median 728 | – |
+| AX first row minus first reload | median 748 | about 755 | – |
+| Process-cold first page (`cacheHit`) | p95 3, median 3 | p95 4, median 3.5 | 200 / 400 |
+
+- Usable inbox is under the 1,500 ms hard limit by 71 ms. It misses the
+  launch restructure plan's 1,200 ms margin target and the 800 ms target.
+- The first list reload is about 140 ms earlier than on 12-17. The host load
+  was lower this time, so part of that may be load.
+- Not measured in this run: thread open, idle memory, scroll frame time and
+  the 50k and 100k sizes.
