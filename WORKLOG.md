@@ -1,5 +1,13 @@
 # Worklog
 
+## 2026-12-19 — Agent — #269 closeout
+
+- Goal: record Henrik's closing decisions in the launch restructure plan.
+- Decisions: Henrik accepted the S1 result (p95 1,429 ms, about 1.4 s) and skipped the frame-time measurement; #269 is closed as completed.
+- Changes: plan status, phase 5 row and outcome, D-4 frame-time note, Q-3 resolved; no questions remain open.
+- Verification: documentation only; no code or test change.
+- Mini: the test CA, its System-keychain copy and the fixture folder are gone (checked over SSH, see DEVBOX).
+
 ## 2026-12-19 — Agent — #269 phase 5: S1 on the Dovecot fixture
 
 - Goal: Henrik trusted the new loopback test CA on macmini-devbox and asked for the S1 run.

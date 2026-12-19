@@ -1,7 +1,7 @@
 # Message list and main-window launch restructure
 
 Size: Medium. The work spans shared mail UI (`BrevMail`) on macOS, with smaller effects on iOS.
-Status: Approved 2026-12-18 (Henrik: "approve D-1 to D-4, start phase 0"). Phases 0–3 are done (see §6). Phase 4 does not apply, because D-2 failed on measurement. Phase 5: S1 on the Dovecot fixture ran on 2026-12-19 (§6); frame time still waits on Q-3. Q-2 and Q-4 are answered.
+Status: Approved 2026-12-18 (Henrik: "approve D-1 to D-4, start phase 0"). Phases 0–3 are done (see §6). Phase 4 does not apply, because D-2 failed on measurement. Phase 5: S1 on the Dovecot fixture ran on 2026-12-19 (§6). Closed 2026-12-19: Henrik accepted the S1 result (about 1.4 s) and skipped frame time. All open questions are resolved, and #269 is closed.
 Owner: Henrik · Drafted: 2026-12-18 · Approved: 2026-12-18, Henrik
 Tracking: [#269](https://github.com/henrikogaard/brev/issues/269).
 Parent plan: [Mail visuals and performance](2026-10-28-mail-visuals-and-performance-plan.md). This plan follows its D-3, "Measure before choosing a UI refactor". The trace now exists.
@@ -145,7 +145,7 @@ Iterate on the 10k isolated-mock harness, which is cheap and needs no network, u
 
 The budget is accepted only by S1 on the Dovecot fixture. That needs the local test CA trusted on macmini-devbox again, which needs Henrik's password in the trust dialog.
 
-Frame-time p95 stays unmeasured until a host with a real display is available. The display host is still open (Q-3).
+Frame-time p95 was never measured: no host with a real display was used, and Henrik skipped it on 2026-12-19 (Q-3).
 
 ## 6. Build plan
 
@@ -158,7 +158,7 @@ Every phase is a commit on this plan's PR (#490), following AGENTS.md: one issue
 | 2 (measured; not built) | Row-height function (D-3), with unit tests over every optional-line combination and density. Then B1 inside `List`. | FR-2 partial. NFR-1 hard-limit margin (p95 ≤ 1,200 ms on mock). |
 | 3 (done, as an upper bound) | B3 spike, debug-only, not merged. | D-2 threshold. Report to Henrik. |
 | 4 (does not apply) | Only if D-2 passes: B3 in full. Feature-table parity, characterization tests first, AX check, live resize, iOS untouched. | FR-2, FR-3, NFR-1 target, NFR-2 |
-| 5 (S1 done; frame time blocked: Q-3) | Acceptance run: S1 on the Dovecot fixture, plus frame time on a display host. | NFR-1, NFR-2. Results go to `docs/qa/results/`. |
+| 5 (S1 done; frame time skipped, Q-3) | Acceptance run: S1 on the Dovecot fixture, plus frame time on a display host. | NFR-1, NFR-2. Results go to `docs/qa/results/`. |
 
 ### Phase 0 result (2026-12-18)
 
@@ -220,6 +220,7 @@ The 1,100 ms launch level is not reached by any measured lead. Below it, only a 
   - NFR-1: under the 1,500 ms hard limit (71 ms margin). It misses the 1,200 ms margin target and the 800 ms target, so the 800–1,200 ms outcome that D-2 settled for is not reached on the live fixture.
   - Against 2026-12-17 (`main` `24ca46fb`, same method and host): p95 1,534 → 1,429 ms, median 1,494 → 1,341 ms. The first list reload moved from a median of 728 to 586.5 ms. The host load was lower this time (1-minute load 0.9–1.3 against 1.1–2.3), so part of the change may be load.
   - The accessibility first row still trails the first list reload by a median of 748 ms (about 755 ms on 12-17). That gap includes driver overhead and is not calibrated.
+- **Outcome (2026-12-19).** Henrik accepted about 1.4 s (S1 p95 1,429 ms) as this plan's result for a SwiftUI `List`, and skipped frame time. NFR-1 meets the hard limit only. For NFR-2, only the busy-run proxy and RSS were measured, and both matched the baseline.
 
 `docs/design/design-system-and-ui.md` and `docs/design/architecture.md` are updated in phase 4 if B3 lands, since that adds an AppKit list implementation to `BrevMail`. Phases 1–2 do not change architecture.
 
@@ -240,8 +241,8 @@ Q-1 resolved: Henrik accepted D-1 to D-4 on 2026-12-18.
 
 Q-2 resolved: Henrik trusted the new test CA on 2026-12-19, and S1 ran (see Phase 5 in §6).
 
+Q-3 resolved: Virtual displays give Instruments no frame data. Henrik skipped the frame-time measurement on 2026-12-19 instead of providing a display host.
+
 Q-4 resolved: Henrik asked for the further pass on 2026-12-18. No launch lead paid off; two selection-step fixes shipped (see Q-4 follow-up results in §6).
 
-| ID | Question | Blocks |
-|---|---|---|
-| Q-3 | Virtual displays give Instruments no frame data. Which host with a physical display, or an HDMI dummy plug on the mini, may be used? | NFR-2 frame p95 |
+No questions remain open.
