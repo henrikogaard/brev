@@ -11605,6 +11605,7 @@ private struct MacListSearchBarLeaf: View {
             onBeginEditing: {
                 hasEditedSearch = true
                 isSearchFieldToggledOpen = true
+                navigation.cancelPendingMessageListFocusRequest()
             },
             onEndEditing: {
                 // Initial window focus changes must not dismiss the default field.

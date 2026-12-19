@@ -11,10 +11,14 @@
  */
 
 #if os(macOS)
+import AppKit
 import BrevBackend
 @testable import BrevMail
+import BrevSettings
+import BrevThemes
 import Combine
 import Foundation
+import SwiftUI
 import Testing
 
 @Suite("Unified inbox keyboard navigation sequence")
@@ -172,6 +176,171 @@ struct UnifiedInboxKeyboardNavTests {
             sourceSubtitle: "mailbox@example.org",
             archiveFolder: nil
         )
+    }
+}
+
+@Suite("Unified inbox hosted keyboard navigation", .serialized)
+@MainActor
+struct UnifiedInboxKeyboardNavHostedTests {
+    @Test("opening All Inboxes focuses the list and Down arrow selects the first row instead of focusing search")
+    func downArrowWithNothingSelectedSelectsFirstRow() async throws {
+        let suiteName = "UnifiedInboxKeyboardNavHosted-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let navigation = MailNavigationState()
+        let rootView = BrevMailRootView(
+            testingBackend: MockBackend(),
+            navigation: navigation,
+            settingsStore: SettingsPersistenceStore(defaults: defaults),
+            onChangeTheme: { _ in }
+        )
+        .brevTheme(.brevMonoDark)
+        .defaultAppStorage(defaults)
+
+        let host = NSHostingController(rootView: rootView)
+        let window = NSWindow(contentViewController: host)
+        window.setContentSize(NSSize(width: 1200, height: 740))
+        window.isReleasedWhenClosed = false
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+
+        await Self.waitUntil(in: window) {
+            navigation.selectedMessageID != nil && Self.firstView(of: NSSearchField.self, in: host.view) != nil
+        }
+
+        // Mirror clicking "All Inboxes" in FolderSidebar: select unified inbox and hand focus to the list.
+        navigation.selectUnifiedInbox()
+        navigation.requestMessageListFocus()
+
+        _ = try await MailHostedControl.element(in: window, containing: "Stavanger rollout")
+        await Self.settle(in: window, steps: 6)
+
+        let searchField = try #require(Self.firstView(of: NSSearchField.self, in: host.view))
+        #expect(navigation.isUnifiedInboxSelected)
+        #expect(navigation.selectedMessageID == nil)
+        #expect(!Self.isSearchFieldFocused(searchField, in: window))
+
+        try Self.sendDownArrow(to: window)
+        await Self.waitUntil(in: window, maxSteps: 40) {
+            navigation.selectedMessageID != nil
+        }
+
+        #expect(navigation.isUnifiedInboxSelected)
+        #expect(navigation.selectedMessageID != nil)
+        #expect(navigation.selectedHeader?.subject.localizedCaseInsensitiveContains("Stavanger") == true)
+        #expect(!Self.isSearchFieldFocused(searchField, in: window))
+    }
+
+    @Test("an already-handled focus request does not steal focus back from the search field when results return")
+    func searchFieldKeepsFocusWhenResultsReturn() async throws {
+        let suiteName = "UnifiedInboxKeyboardNavSearch-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let navigation = MailNavigationState()
+        let rootView = BrevMailRootView(
+            testingBackend: MockBackend(),
+            navigation: navigation,
+            settingsStore: SettingsPersistenceStore(defaults: defaults),
+            onChangeTheme: { _ in }
+        )
+        .brevTheme(.brevMonoDark)
+        .defaultAppStorage(defaults)
+
+        let host = NSHostingController(rootView: rootView)
+        let window = NSWindow(contentViewController: host)
+        window.setContentSize(NSSize(width: 1200, height: 740))
+        window.isReleasedWhenClosed = false
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+
+        await Self.waitUntil(in: window) {
+            navigation.selectedMessageID != nil && Self.firstView(of: NSSearchField.self, in: host.view) != nil
+        }
+
+        navigation.selectUnifiedInbox()
+        navigation.requestMessageListFocus()
+        _ = try await MailHostedControl.element(in: window, containing: "Stavanger rollout")
+        await Self.settle(in: window, steps: 6)
+
+        let searchField = try #require(Self.firstView(of: NSSearchField.self, in: host.view))
+        navigation.requestSearchFocus()
+        await Self.waitUntil(in: window, maxSteps: 40) {
+            Self.isSearchFieldFocused(searchField, in: window)
+        }
+        #expect(Self.isSearchFieldFocused(searchField, in: window))
+
+        // Filter to zero results (unmounts the List branch), then clear so rows return.
+        searchField.stringValue = "zzzz-no-such-message-9999"
+        searchField.delegate?.controlTextDidChange?(
+            Notification(name: NSControl.textDidChangeNotification, object: searchField)
+        )
+        await Self.waitUntil(in: window, maxSteps: 80) {
+            MailHostedControl.find(in: host.view, containing: "Stavanger rollout") == nil
+        }
+
+        searchField.stringValue = ""
+        searchField.delegate?.controlTextDidChange?(
+            Notification(name: NSControl.textDidChangeNotification, object: searchField)
+        )
+        _ = try await MailHostedControl.element(in: window, containing: "Stavanger rollout")
+        await Self.settle(in: window, steps: 6)
+
+        #expect(Self.isSearchFieldFocused(searchField, in: window))
+    }
+
+    private static func isSearchFieldFocused(_ field: NSSearchField, in window: NSWindow) -> Bool {
+        if window.firstResponder === field { return true }
+        if let editor = field.currentEditor(), window.firstResponder === editor { return true }
+        return false
+    }
+
+    private static func sendDownArrow(to window: NSWindow) throws {
+        let down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.numericPad, .function],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: down,
+            charactersIgnoringModifiers: down,
+            isARepeat: false,
+            keyCode: 125
+        ))
+        NSApplication.shared.sendEvent(event)
+    }
+
+    private static func waitUntil(
+        in window: NSWindow,
+        maxSteps: Int = 80,
+        condition: () -> Bool
+    ) async {
+        for _ in 0 ..< maxSteps {
+            window.layoutIfNeeded()
+            if condition() { return }
+            RunLoop.main.run(mode: .default, before: .distantPast)
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+    }
+
+    private static func settle(in window: NSWindow, steps: Int) async {
+        for _ in 0 ..< steps {
+            window.layoutIfNeeded()
+            RunLoop.main.run(mode: .default, before: .distantPast)
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+    }
+
+    private static func firstView<T: NSView>(of type: T.Type, in root: NSView?) -> T? {
+        guard let root else { return nil }
+        if let match = root as? T { return match }
+        for subview in root.subviews {
+            if let found = firstView(of: type, in: subview) { return found }
+        }
+        return nil
     }
 }
 #endif

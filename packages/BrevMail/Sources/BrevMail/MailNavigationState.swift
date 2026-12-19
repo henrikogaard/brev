@@ -357,15 +357,37 @@ public final class MailNavigationState {
 
     /// Monotonic token incremented whenever the UI asks to move keyboard
     /// focus into the message list (macOS: activating a mailbox from the
-    /// sidebar, e.g. Return or → on a leaf row). `MessageListView`
-    /// observes the token and claims its container focus so arrow keys
-    /// drive the list — the same hand-off Apple Mail performs when a
+    /// sidebar, e.g. Return or → on a leaf row). `MessageListView` and
+    /// `UnifiedInboxListView` observe the token and claim container focus so
+    /// arrow keys drive the list — the same hand-off Apple Mail performs when a
     /// mailbox is opened.
     public var messageListFocusRequestID = 0
+
+    /// Last `messageListFocusRequestID` already claimed or cancelled. Kept
+    /// unobserved so claiming focus never invalidates views reading navigation.
+    @ObservationIgnored private var handledMessageListFocusRequestID = 0
 
     /// Requests keyboard focus move into the message list.
     public func requestMessageListFocus() {
         messageListFocusRequestID += 1
+    }
+
+    /// Consumes a pending list-focus request once. Returns `true` only when
+    /// `requestMessageListFocus()` ran since the last claim or cancellation,
+    /// so a list that mounts or finishes loading after the request fired still
+    /// takes focus while later search result transitions leave search focused.
+    func consumePendingMessageListFocusRequest() -> Bool {
+        guard messageListFocusRequestID != handledMessageListFocusRequestID else {
+            return false
+        }
+        handledMessageListFocusRequestID = messageListFocusRequestID
+        return true
+    }
+
+    /// Cancels any unconsumed list-focus request (e.g. once the user explicitly
+    /// moves focus into the search field).
+    func cancelPendingMessageListFocusRequest() {
+        handledMessageListFocusRequestID = messageListFocusRequestID
     }
 
     /// Multi-selection in the message list. Empty means single-select
@@ -712,6 +734,7 @@ public final class MailNavigationState {
     /// Ask the visible message list search field to take focus, replacing the
     /// Find shortcut that `.searchable` used to provide from the toolbar.
     public func requestSearchFocus() {
+        cancelPendingMessageListFocusRequest()
         searchFocusRequestID += 1
     }
 

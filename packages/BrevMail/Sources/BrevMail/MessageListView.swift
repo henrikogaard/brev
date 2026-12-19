@@ -1433,10 +1433,13 @@ public struct MessageListView: View {
             ) { press in
                 handleListKeyPress(press)
             }
-            .onChange(of: navigation.messageListFocusRequestID) { _, _ in
+            .onChange(of: navigation.messageListFocusRequestID, initial: true) { _, _ in
                 // Mailbox activation from the sidebar (Return / → on a
-                // leaf, or a click) hands the keyboard to this list.
-                listKeyboardFocus = true
+                // leaf, or a click) hands the keyboard to this list, even when
+                // the list mounts or finishes loading after the request fired.
+                if navigation.consumePendingMessageListFocusRequest() {
+                    listKeyboardFocus = true
+                }
             }
             #endif
         }

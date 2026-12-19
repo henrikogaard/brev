@@ -671,14 +671,9 @@ struct UnifiedInboxListView: View {
                     .focused($listKeyboardFocus)
                     .mailPaneFocus(listKeyboardFocus, navigation: navigation)
                     .modifier(MailSingleKeyShortcutModifier(focused: listKeyboardFocus, perform: performSingleKeyShortcut))
-                    .onKeyPress(.upArrow) {
+                    .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
                         listKeyboardFocus = true
-                        selectAdjacentItem(forward: false)
-                        return .handled
-                    }
-                    .onKeyPress(.downArrow) {
-                        listKeyboardFocus = true
-                        selectAdjacentItem(forward: true)
+                        selectAdjacentItem(forward: press.key == .downArrow)
                         return .handled
                     }
                     .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
@@ -689,10 +684,14 @@ struct UnifiedInboxListView: View {
                         activateSelectedItemFromKeyboard()
                         return .handled
                     }
-                    .onChange(of: navigation.messageListFocusRequestID) { _, _ in
+                    .onChange(of: navigation.messageListFocusRequestID, initial: true) { _, _ in
                         // Mailbox activation from the sidebar (Return / → on
-                        // a leaf, or a click) hands the keyboard to this list.
-                        listKeyboardFocus = true
+                        // a leaf, or a click) hands the keyboard to this list,
+                        // even when the list mounts or finishes loading after
+                        // the request fired.
+                        if navigation.consumePendingMessageListFocusRequest() {
+                            listKeyboardFocus = true
+                        }
                     }
                     #endif
                 }
