@@ -37,7 +37,8 @@ struct UnifiedInboxItem: Identifiable, Equatable, Sendable {
     var dragRepresentation: String {
         SourceMessageDragPayload(
             sourceID: sourceID,
-            messageID: header.id
+            messageID: header.id,
+            folderID: folder.id
         ).encodedRepresentation
     }
 }

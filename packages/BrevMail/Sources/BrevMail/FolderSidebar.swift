@@ -135,6 +135,8 @@ public struct FolderSidebar: View {
     private let onSwitchMailbox: ((String) -> Void)?
     private let onDropMessages: (([String], Folder) -> Void)?
     private let onDropSourceMessages: (([String], MailSourceID, Folder) -> Void)?
+    /// Handles routed folder drops carrying the dragged message's origin folder ID.
+    private var onDropRoute: ((MessageDropRoute, Folder) -> Void)?
     private let onCreateSubfolder: ((Folder, MailSourceID?) -> Void)?
     private let onMarkFolderAsRead: ((Folder, MailSourceID?) -> Void)?
     private let onSetFolderLocalName: ((Folder, MailSourceID) -> Void)?
@@ -254,6 +256,15 @@ public struct FolderSidebar: View {
         self.onOpenMessages = onOpenMessages
         self.onNewLocalFolder = onNewLocalFolder
         self.onNewFolder = onNewFolder
+    }
+
+    /// Handles routed folder drops carrying the dragged message's origin folder
+    /// ID. Kept off the public initializer so `MessageDropRoute` stays internal
+    /// to BrevMail.
+    func onDropRoute(_ handler: @escaping (MessageDropRoute, Folder) -> Void) -> FolderSidebar {
+        var copy = self
+        copy.onDropRoute = handler
+        return copy
     }
 
     /// Adds the window chrome from #306: the Assistant row, the add-account
@@ -2725,10 +2736,14 @@ public struct FolderSidebar: View {
         ) else {
             return false
         }
+        if let onDropRoute {
+            onDropRoute(route, folder)
+            return true
+        }
         switch route {
-        case .plain(let messageIDs):
+        case .plain(let messageIDs, _):
             onDropMessages?(messageIDs, folder)
-        case .source(let routeSourceID, let messageIDs):
+        case .source(let routeSourceID, let messageIDs, _):
             onDropSourceMessages?(messageIDs, routeSourceID, folder)
         }
         return true

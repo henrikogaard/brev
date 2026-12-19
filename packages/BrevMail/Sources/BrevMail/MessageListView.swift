@@ -2666,10 +2666,19 @@ public struct MessageListView: View {
     // MARK: - Drag payload
 
     private func draggablePayload(for header: MessageHeader) -> DraggableMessageID {
+        let originFolderID = folder?.id ?? header.folderID
         if navigation.bulkSelection.contains(header.id), !navigation.bulkSelection.isEmpty {
-            return DraggableMessageID(ids: Array(navigation.bulkSelection), sourceID: sourceID)
+            return DraggableMessageID(
+                ids: Array(navigation.bulkSelection),
+                sourceID: sourceID,
+                folderID: originFolderID
+            )
         }
-        return DraggableMessageID(ids: [header.id], sourceID: sourceID)
+        return DraggableMessageID(
+            ids: [header.id],
+            sourceID: sourceID,
+            folderID: originFolderID
+        )
     }
 
     private var presentationSnapshot: MessageListPresentationSnapshot {

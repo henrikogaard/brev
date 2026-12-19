@@ -12,10 +12,195 @@
 
 import BrevBackend
 @testable import BrevMail
+import Foundation
 import Testing
+import UniformTypeIdentifiers
 
 @Suite("Message drag payload")
 struct MessageDragPayloadTests {
+    @Test("DraggableMessageID exports plain text accepted by FolderSidebar string drop destinations")
+    func draggableMessageIDExportsPlainTextAcceptedByDropRouting() async throws {
+        let sourceID = MailSourceID(accountID: "account", mailboxID: "mailbox")
+        let otherSourceID = MailSourceID(accountID: "account", mailboxID: "other")
+        let payload = DraggableMessageID(
+            ids: ["message-1", "message-2"],
+            sourceID: sourceID,
+            folderID: "inbox"
+        )
+
+        let provider = NSItemProvider()
+        provider.register(payload)
+        let representation: String = try await withCheckedThrowingContinuation { continuation in
+            _ = provider.loadTransferable(type: String.self) { result in
+                continuation.resume(with: result)
+            }
+        }
+
+        let route = MessageDropRoutingPolicy.route(
+            [representation],
+            destinationSourceID: sourceID,
+            selectedSourceID: nil
+        )
+        let rejectedCrossSource = MessageDropRoutingPolicy.route(
+            [representation],
+            destinationSourceID: otherSourceID,
+            selectedSourceID: nil
+        )
+
+        #expect(route == .source(
+            sourceID: sourceID,
+            messageIDs: ["message-1", "message-2"],
+            sourceFolderID: "inbox"
+        ))
+        #expect(rejectedCrossSource == nil)
+    }
+
+    @Test("DraggableMessageID without source routes as plain or matches selected source while keeping folderID")
+    func draggableMessageIDWithoutSourceRoutesCleanly() async throws {
+        let sourceID = MailSourceID(accountID: "account", mailboxID: "mailbox")
+        let otherSourceID = MailSourceID(accountID: "account", mailboxID: "other")
+        let payload = DraggableMessageID(ids: ["message-1"], sourceID: nil, folderID: "promotions")
+
+        let provider = NSItemProvider()
+        provider.register(payload)
+        let representation: String = try await withCheckedThrowingContinuation { continuation in
+            _ = provider.loadTransferable(type: String.self) { result in
+                continuation.resume(with: result)
+            }
+        }
+
+        let plainRoute = MessageDropRoutingPolicy.route(
+            [representation],
+            destinationSourceID: nil,
+            selectedSourceID: nil
+        )
+        let sourceRoute = MessageDropRoutingPolicy.route(
+            [representation],
+            destinationSourceID: sourceID,
+            selectedSourceID: sourceID
+        )
+        let rejectedCrossSource = MessageDropRoutingPolicy.route(
+            [representation],
+            destinationSourceID: otherSourceID,
+            selectedSourceID: sourceID
+        )
+
+        #expect(plainRoute == .plain(messageIDs: ["message-1"], sourceFolderID: "promotions"))
+        #expect(sourceRoute == .source(sourceID: sourceID, messageIDs: ["message-1"], sourceFolderID: "promotions"))
+        #expect(rejectedCrossSource == nil)
+    }
+
+    @Test("UnifiedInboxItem drag representation preserves owning folder for drop routing")
+    func unifiedInboxItemDragRepresentationPreservesFolderID() {
+        let sourceID = MailSourceID(accountID: "account", mailboxID: "private")
+        let inbox = Folder(id: "private-inbox", name: "Inbox", role: .inbox)
+        let header = MessageHeader(
+            id: "msg-42",
+            threadID: "thread-42",
+            folderID: inbox.id,
+            from: Correspondent(name: "Alice", email: "alice@example.org"),
+            subject: "Subject",
+            snippet: "Preview",
+            date: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        let item = UnifiedInboxItem(
+            sourceID: sourceID,
+            folder: inbox,
+            header: header,
+            sourceTitle: "Private",
+            sourceSubtitle: "bob@example.org",
+            archiveFolder: Folder(id: "archive", name: "Archive", role: .archive)
+        )
+
+        let route = MessageDropRoutingPolicy.route(
+            [item.dragRepresentation],
+            destinationSourceID: sourceID,
+            selectedSourceID: nil
+        )
+
+        #expect(route == .source(
+            sourceID: sourceID,
+            messageIDs: ["msg-42"],
+            sourceFolderID: "private-inbox"
+        ))
+    }
+
+    @Test("MessageDropSourceFolderPolicy resolves owning folder when All Inboxes has no selection or another source is open")
+    func sourceFolderPolicyResolvesOriginatingFolderAcrossSelectionStates() {
+        let account = BrevAccount.preview
+        let privateMailbox = Mailbox(id: "private", email: "private@example.org", displayName: "Private", isPrimary: true)
+        let workMailbox = Mailbox(id: "work", email: "work@example.org", displayName: "Work")
+        let privateSource = MailSourceID(accountID: account.id, mailboxID: privateMailbox.id)
+        let workSource = MailSourceID(accountID: account.id, mailboxID: workMailbox.id)
+
+        let privateInbox = Folder(id: "private-inbox", name: "Inbox", role: .inbox)
+        let privatePromotions = Folder(id: "private-promotions", name: "Promotions", role: .custom)
+        let workInbox = Folder(id: "work-inbox", name: "Inbox", role: .inbox)
+
+        let sections = [
+            MailSourceSection(
+                id: privateSource,
+                account: account,
+                mailbox: privateMailbox,
+                folders: [privateInbox, privatePromotions]
+            ),
+            MailSourceSection(
+                id: workSource,
+                account: account,
+                mailbox: workMailbox,
+                folders: [workInbox]
+            )
+        ]
+
+        // All Inboxes open with no row selected (`selectedFolder == nil`).
+        let noSelectionResolved = MessageDropSourceFolderPolicy.resolve(
+            sourceID: privateSource,
+            sourceFolderID: privateInbox.id,
+            selectedFolder: nil,
+            selectedSourceID: nil,
+            isUnifiedInboxSelected: true,
+            sourceSections: sections,
+            fallbackFolders: []
+        )
+        #expect(noSelectionResolved == privateInbox)
+
+        // All Inboxes open with a Work row selected while dragging an unselected Private row.
+        let crossSelectionResolved = MessageDropSourceFolderPolicy.resolve(
+            sourceID: privateSource,
+            sourceFolderID: privateInbox.id,
+            selectedFolder: workInbox,
+            selectedSourceID: workSource,
+            isUnifiedInboxSelected: true,
+            sourceSections: sections,
+            fallbackFolders: []
+        )
+        #expect(crossSelectionResolved == privateInbox)
+
+        // Legacy All Inboxes payload without explicit sourceFolderID still resolves owning source's inbox.
+        let legacyUnifiedResolved = MessageDropSourceFolderPolicy.resolve(
+            sourceID: privateSource,
+            sourceFolderID: nil,
+            selectedFolder: nil,
+            selectedSourceID: nil,
+            isUnifiedInboxSelected: true,
+            sourceSections: sections,
+            fallbackFolders: []
+        )
+        #expect(legacyUnifiedResolved == privateInbox)
+
+        // Non-unified drop with mismatched selection and no explicit folder ID is rejected rather than misrouted.
+        let crossSourceLegacyRejected = MessageDropSourceFolderPolicy.resolve(
+            sourceID: privateSource,
+            sourceFolderID: nil,
+            selectedFolder: workInbox,
+            selectedSourceID: workSource,
+            isUnifiedInboxSelected: false,
+            sourceSections: sections,
+            fallbackFolders: []
+        )
+        #expect(crossSourceLegacyRejected == nil)
+    }
+
     @Test("source message payloads round trip through a string representation")
     func sourceMessagePayloadsRoundTrip() throws {
         let payload = SourceMessageDragPayload(

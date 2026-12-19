@@ -2637,6 +2637,38 @@ public struct BrevMailRootView: View {
                 presentCreateFolderPrompt(sourceID: sourceID)
             }
         )
+        .onDropRoute { route, destinationFolder in
+            let messageIDs: [MessageHeader.ID]
+            let routeSourceID: MailSourceID?
+            let sourceFolderID: Folder.ID?
+            switch route {
+            case .plain(let ids, let folderID):
+                messageIDs = ids
+                routeSourceID = nil
+                sourceFolderID = folderID
+            case .source(let sourceID, let ids, let folderID):
+                messageIDs = ids
+                routeSourceID = sourceID
+                sourceFolderID = folderID
+            }
+            let sourceFolder = MessageDropSourceFolderPolicy.resolve(
+                sourceID: routeSourceID,
+                sourceFolderID: sourceFolderID,
+                selectedFolder: selectedFolder,
+                selectedSourceID: navigation.selectedSourceID,
+                isUnifiedInboxSelected: navigation.isUnifiedInboxSelected,
+                sourceSections: sidebarSourceSections,
+                fallbackFolders: folders
+            )
+            Task {
+                await handleDroppedMessages(
+                    messageIDs: messageIDs,
+                    sourceID: routeSourceID,
+                    sourceFolder: sourceFolder,
+                    to: destinationFolder
+                )
+            }
+        }
         #if os(macOS)
         .sidebarChrome(
             onOpenAssistant: selectedAIBackend == nil || navigation.inlineReply != nil ? nil : {
@@ -10346,7 +10378,9 @@ public struct BrevMailRootView: View {
         defer { undoQueue.endMutation(undoLease) }
         let rollback = MessageCommandMutationRollback(navigation: navigation)
         clearRootStatus()
-        navigation.removeHeaders(ids: Set(messageIDs))
+        if ownerSourceID == nil || navigation.selectedSourceID == ownerSourceID {
+            navigation.removeHeaders(ids: Set(messageIDs))
+        }
         do {
             let source: MailSourceID
             if let ownerSourceID {
