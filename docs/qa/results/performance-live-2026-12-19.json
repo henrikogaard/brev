@@ -1,0 +1,128 @@
+{
+  "cached_inbox_usable_ms": 1429,
+  "_measurement_notes": {
+    "cached_inbox_usable_ms": "10k process-cold p95 of 20 launches (main 3ece7f78), AX first row via perfdrive (20 ms poll) with a background server refresh, same method as 2026-12-17. Includes AX/driver overhead: the AX row trails the first ui.list reload log line (median 586.5 ms) by a median of 748 ms. Under the 1500 hard limit, over the 1200 NFR-1 margin and the 800 target.",
+    "cached_inbox_query_ms": "NOT MEASURED in this run (no S2/S6 summarizer pass). Process-cold first page from mail.messages.page: median 3 / p95 3 / max 3 ms, path cacheHit (n=20).",
+    "cached_thread_open_ms": "NOT MEASURED in this run.",
+    "idle_resident_memory_mb": "NOT MEASURED in this run. RSS 8 s after the AX first row: median 233, max 234 MB (n=20); that is not the settled-idle condition.",
+    "list_scroll_frame_p95_ms": "NOT MEASURED. Needs a host with a physical display (plan Q-3)."
+  },
+  "_provenance": {
+    "issue": "#269",
+    "date": "2026-12-19",
+    "label": "shared host, not a quiet-host result",
+    "commits": {
+      "main": "3ece7f785498fb4d52922e9d9323ad092777fbfd"
+    },
+    "build": "Release, SWIFT_OPTIMIZATION_LEVEL=-O, ad-hoc signed test identity (Brev Test Perf 2026-12-19); cdhash 5b1680b67c9f8c94a9b02dd25bc9ad85f270ef20",
+    "toolchain": "Xcode 27.2 (27B52)",
+    "os": "macOS 27.0 (26A425)",
+    "hardware": {
+      "model": "Mac18,5",
+      "chip": "Apple M6",
+      "ram_gb": 16
+    },
+    "fixture": {
+      "server": "Dovecot 2.4.5, loopback only, implicit TLS via owned local helper with a test CA trusted for the run",
+      "generator": "gen_maildir.py, synthetic messages",
+      "sizes": {
+        "10k": "INBOX 10000, Small 100"
+      },
+      "warm_cache_reached": {
+        "10k": "INBOX 10000 of 10000 rows (Small 50 of 100)"
+      },
+      "content": "synthetic, reserved .test domains; no real mail"
+    },
+    "methods": {
+      "usable_inbox": "t0 before open -n, end = AX first row (perfdrive wait-rows, 20 ms poll); app quit with SIGTERM 8 s after the first row",
+      "log_only": "log stream, category Performance, per-PID; ui.list / mail.messages.page / ui.startup.ready lines",
+      "warm_up": "cache filled by AX scroll-bar set to the end of the list until INBOX held all 10000 headers",
+      "p95": "nearest-rank, only for n >= 20",
+      "iqr": "linear quartiles"
+    },
+    "load": "1-min load 0.92-1.33 on timed launches (2026-12-17 A-10k: 1.1-2.3), so part of the change against 2026-12-17 may be host load.",
+    "privacy": "content-free: timings, counts and labels only; no paths, credentials or message content"
+  },
+  "_measurements": [
+    {
+      "block": "S1-10k",
+      "metric": "usable_inbox_process_cold_ax_first_row",
+      "size": "10k",
+      "build": "main",
+      "n": "20",
+      "median": 1341,
+      "p95": 1429,
+      "max": 1437,
+      "iqr": [1308.75, 1376],
+      "unit": "ms",
+      "target_limit": "800/1500",
+      "verdict": "under the hard limit; misses the 1200 NFR-1 margin and the 800 target"
+    },
+    {
+      "block": "S1-10k",
+      "metric": "launch_to_first_ui_list_reload_log_only",
+      "size": "10k",
+      "build": "main",
+      "n": "20",
+      "median": 586.5,
+      "p95": 609,
+      "max": 618,
+      "iqr": [578.75, 605],
+      "unit": "ms",
+      "target_limit": "-",
+      "verdict": "cross-check, no AX"
+    },
+    {
+      "block": "S1-10k",
+      "metric": "ax_first_row_minus_first_ui_list",
+      "size": "10k",
+      "build": "main",
+      "n": "20",
+      "median": 748,
+      "p95": 820,
+      "max": 834,
+      "unit": "ms",
+      "target_limit": "-",
+      "verdict": "AX/driver overhead plus main-thread work after the first reload; not calibrated"
+    },
+    {
+      "block": "S1-10k",
+      "metric": "first_page_query_process_cold",
+      "size": "10k",
+      "build": "main",
+      "n": "20",
+      "median": 3,
+      "p95": 3,
+      "max": 3,
+      "unit": "ms",
+      "target_limit": "200/400",
+      "verdict": "pass (cacheHit)"
+    },
+    {
+      "block": "S1-10k",
+      "metric": "ui_list_reload_process_cold",
+      "size": "10k",
+      "build": "main",
+      "n": "20",
+      "median": 39,
+      "p95": 49,
+      "max": 52,
+      "unit": "ms",
+      "target_limit": "-",
+      "verdict": "cross-check"
+    },
+    {
+      "block": "S1-10k",
+      "metric": "launch_to_ui_startup_ready",
+      "size": "10k",
+      "build": "main",
+      "n": "20",
+      "median": 1103,
+      "p95": 1137,
+      "max": 1196,
+      "unit": "ms",
+      "target_limit": "-",
+      "verdict": "session-restore diagnostic, not launch timing"
+    }
+  ]
+}

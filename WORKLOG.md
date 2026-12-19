@@ -1,5 +1,15 @@
 # Worklog
 
+## 2026-12-19 — Agent — #269 phase 5: S1 on the Dovecot fixture
+
+- Goal: Henrik trusted the new loopback test CA on macmini-devbox and asked for the S1 run.
+- Run: Release `-O` build of `main` `3ece7f78`, loopback Dovecot 2.4.5 with implicit TLS, 10k INBOX fully cached (warmed by scrolling the list through accessibility). 20 process-cold launches, first row seen through accessibility: median 1,341 ms, p95 1,429 ms. First `ui.list` reload median 586.5 ms; first page 3 ms from cache.
+- Result: under the 1,500 ms hard limit; misses the 1,200 ms margin and the 800 ms target. Against 2026-12-17 (`24ca46fb`): p95 1,534 → 1,429 ms, with lower host load this time.
+- Docs: `docs/qa/results/performance-live-2026-12-19.json`, a 2026-12-19 section in `docs/qa/performance-baseline-2026-09.md`, plan §6 phase 5 and Q-2 resolved.
+- Verification: `scripts/performance-budget-gate.sh` on the mini with the new JSON: `cached_inbox_usable_ms` within the limit; exit 1 only for the four metrics this run did not measure.
+- Not measured: thread open, idle memory, scroll frame time (no physical display, Q-3), 50k and 100k.
+- Mini: Dovecot, `lua` and `openldap` uninstalled (brew lists match the pre-install lists); builds, containers, keychain items, fixture keys and data removed. The test CA's trust can only be removed at the console: `trust-remove.sh` in the fixture folder (see DEVBOX).
+
 ## 2026-12-19 — Agent — #269 selection-step follow-ups and phase 5 attempt
 
 - Goal: Henrik asked to merge #491 and carry out the remaining plan, using parallel subagents: remaining selection-step work, the dead renderer prewarm, the Q-4 write-up, the Dovecot S1 run and frame time on a virtual display.
