@@ -441,6 +441,7 @@ public struct MessageListView: View {
             }
             .modifier(
                 PeopleUpdatesObserverModifier(
+                    isActive: showsPeopleUpdatesBar,
                     activeTab: activePeopleUpdatesTab,
                     signalRefreshKey: peopleUpdatesSignalRefreshKey,
                     navigation: navigation,

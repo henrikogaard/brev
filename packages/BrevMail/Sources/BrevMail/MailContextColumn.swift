@@ -96,11 +96,9 @@ struct MailContextColumn: View {
     var usesInlineTabs = false
     var chatDraft: Binding<String>?
 
-    @State private var senderPanelState: SenderContextPanelState = .idle
-    @State private var senderLoadGeneration = 0
-    @State private var lastSenderSelectionChangeAt: Date?
     @State private var inlineTab = MailContextColumnTab.sender
-    private let senderContextCache = SenderContextSnapshotCache.shared
+    @State private var hasMountedChat = false
+    @State private var chatSelectedHeader: MessageHeader?
 
     private var activeTab: Binding<MailContextColumnTab> {
         tabSelection ?? $inlineTab
@@ -140,66 +138,80 @@ struct MailContextColumn: View {
         .brevMacSidebarPaneSurface()
         .overlay(alignment: .leading) { MailContextColumnLeadingEdge() }
         .accessibilityLabel(MailContextColumnVisibility.toolbarLabel)
-        .task(id: senderLoadTaskID) {
-            await loadSenderContext()
+        .onChange(of: activeTab.wrappedValue, initial: true) { _, tab in
+            if tab == .chat {
+                if !hasMountedChat { hasMountedChat = true }
+                if chatSelectedHeader != selectedHeader { chatSelectedHeader = selectedHeader }
+            }
         }
     }
 
-    /// Keep both tabs mounted so switching to Sender preserves the field and scroll state.
+    /// Mount Mailbox chat lazily once visited and keep it alive so switching
+    /// back to Sender preserves the field and scroll state without updating
+    /// the hidden chat panel on every arrow-key selection step (#269).
     private var selectedTabContent: some View {
-        ZStack {
+        let isChatSelected = activeTab.wrappedValue == .chat
+        let effectiveChatHeader = isChatSelected ? selectedHeader : chatSelectedHeader
+        return ZStack {
             tabPane(.sender) {
-                SenderContextPanel(
-                    state: effectiveSenderPanelState,
+                SenderContextTabPane(
+                    selectedHeader: selectedHeader,
                     sourceID: sourceID,
+                    backend: backend,
+                    folderNameByID: folderNameByID,
                     composeActions: composeActions,
                     onOpenMessage: onOpenMessage,
                     onShowAllFromSender: onShowAllFromSender,
                     contactActions: contactActions,
                     onOpenCalendar: onOpenCalendar,
-                    onOpenContacts: onOpenContacts
+                    onOpenContacts: onOpenContacts,
+                    onOpenChat: { activeTab.wrappedValue = .chat }
                 )
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    askEntry
-                }
             }
             tabPane(.chat) {
-                if aiBackend != nil {
-                    MailboxChatPanel(
-                        scope: mailboxChatScope,
-                        draft: chatDraft,
-                        sharedController: inspectorChat,
-                        sourceID: sourceID,
-                        senderDisplayName: resolvedSenderDisplayName,
-                        aiBackend: aiBackend,
-                        aiRouteRevision: aiRouteRevision,
-                        actionFolders: actionFolders,
-                        focusedFolder: focusedFolder,
-                        focusedFolderDisplayName: focusedFolder.flatMap { folderNameByID[$0.id] },
-                        actionSourceScope: actionSourceScope,
-                        executeAction: executeAction,
-                        toolRuntime: toolRuntime,
-                        memoryStore: memoryStore,
-                        activeContext: MailboxAgentActiveContext(
-                            accountID: sourceID?.accountID,
+                if hasMountedChat || isChatSelected {
+                    if aiBackend != nil {
+                        MailboxChatPanel(
+                            scope: MailContextColumnScopePolicy.chatScope(
+                                selectedHeader: effectiveChatHeader,
+                                focusedFolder: focusedFolder
+                            ),
+                            draft: chatDraft,
+                            sharedController: inspectorChat,
                             sourceID: sourceID,
-                            selectedMessageID: selectedHeader?.id,
-                            selectedThreadID: selectedHeader?.threadID,
-                            selectedSenderName: selectedHeader?.from.name,
-                            selectedSenderEmail: selectedHeader?.from.email,
-                            selectedFolderID: focusedFolder?.id,
-                            selectedFolderName: focusedFolder?.name
-                        ),
-                        undoQueue: undoQueue,
-                        search: mailboxChatSearch,
-                        onOpenCitation: { citation in
-                            onOpenMessage(citation.recentItem)
-                        },
-                        onOpenSettings: onOpenSettings,
-                        onScheduleFollowUpReminder: onScheduleFollowUpReminder
-                    )
+                            senderDisplayName: resolvedSenderDisplayName(for: effectiveChatHeader),
+                            aiBackend: aiBackend,
+                            aiRouteRevision: aiRouteRevision,
+                            actionFolders: actionFolders,
+                            focusedFolder: focusedFolder,
+                            focusedFolderDisplayName: focusedFolder.flatMap { folderNameByID[$0.id] },
+                            actionSourceScope: actionSourceScope,
+                            executeAction: executeAction,
+                            toolRuntime: toolRuntime,
+                            memoryStore: memoryStore,
+                            activeContext: MailboxAgentActiveContext(
+                                accountID: sourceID?.accountID,
+                                sourceID: sourceID,
+                                selectedMessageID: effectiveChatHeader?.id,
+                                selectedThreadID: effectiveChatHeader?.threadID,
+                                selectedSenderName: effectiveChatHeader?.from.name,
+                                selectedSenderEmail: effectiveChatHeader?.from.email,
+                                selectedFolderID: focusedFolder?.id,
+                                selectedFolderName: focusedFolder?.name
+                            ),
+                            undoQueue: undoQueue,
+                            search: mailboxChatSearch,
+                            onOpenCitation: { citation in
+                                onOpenMessage(citation.recentItem)
+                            },
+                            onOpenSettings: onOpenSettings,
+                            onScheduleFollowUpReminder: onScheduleFollowUpReminder
+                        )
+                    } else {
+                        unconfiguredChatState
+                    }
                 } else {
-                    unconfiguredChatState
+                    Color.clear
                 }
             }
         }
@@ -218,18 +230,128 @@ struct MailContextColumn: View {
             .accessibilityHidden(!isSelected)
     }
 
+    /// The Mailbox chat tab before an AI provider is set up: what is missing
+    /// and the one action that fixes it (#405). The tab above already names
+    /// the panel, so the state does not repeat "Mailbox chat" as a title.
+    private var unconfiguredChatState: some View {
+        VStack(spacing: BrevSpacing.md) {
+            Image(systemName: "sparkles")
+                .brevFont(.largeTitle)
+                .foregroundStyle(theme.textTertiary.color)
+                .accessibilityHidden(true)
+            Text("Mailbox chat needs an AI provider for this account.", bundle: .module)
+                .brevFont(.body)
+                .foregroundStyle(theme.textSecondary.color)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if let onOpenSettings {
+                BrevButton(verbatim: String(localized: "Set Up Provider…", bundle: .module)) {
+                    onOpenSettings()
+                }
+            }
+        }
+        .padding(.horizontal, BrevSpacing.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func senderCacheKey(for header: MessageHeader) -> SenderContextCacheKey? {
+        guard let backend else { return nil }
+        let cacheSourceID = sourceID ?? MailSourceID(
+            accountID: backend.account.id,
+            mailboxID: backend.account.id
+        )
+        return SenderContextCacheKey(
+            sourceID: cacheSourceID,
+            senderEmail: header.from.email
+        )
+    }
+
+    private func resolvedSenderDisplayName(for header: MessageHeader?) -> String? {
+        if let header,
+           let cacheKey = senderCacheKey(for: header),
+           let cached = SenderContextSnapshotCache.shared.cachedValueSynchronously(for: cacheKey) {
+            let candidate = cached.identity.contactDisplayName ?? cached.identity.displayName
+            if !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               candidate.caseInsensitiveCompare(cached.identity.email) != .orderedSame {
+                return candidate
+            }
+        }
+        return header?.from.name
+    }
+
+    private var mailboxChatSearch: MailboxChatSearch {
+        let capturedBackend = backend
+        return { query, sourceID in
+            guard let capturedBackend else {
+                throw MailBackendError.notConnected
+            }
+            if let sourceID {
+                return try await capturedBackend.search(query, sourceID: sourceID)
+            }
+            return try await capturedBackend.search(query)
+        }
+    }
+}
+
+/// Non-observed bookkeeping for `SenderContextTabPane` so debounce timestamps,
+/// generation counters, and synchronous cache hits do not trigger extra SwiftUI
+/// body evaluations (#269).
+@MainActor
+private final class SenderContextLoadBox {
+    var generation = 0
+    var lastSelectionChangeAt: Date?
+    var cachedRenderState: (headerID: MessageHeader.ID, state: SenderContextPanelState)?
+}
+
+/// Owns the Sender tab's async loading state so transitions between `.pending`,
+/// `.loading`, and `.loaded` never invalidate `MailContextColumn` or the chat tab (#269).
+private struct SenderContextTabPane: View {
+    @Environment(\.brevTheme) private var theme
+
+    let selectedHeader: MessageHeader?
+    let sourceID: MailSourceID?
+    let backend: (any MailBackend)?
+    let folderNameByID: [String: String]
+    let composeActions: MailComposePresentationActions
+    let onOpenMessage: (SenderContextRecentItem) -> Void
+    let onShowAllFromSender: (String) -> Void
+    var contactActions: MailSenderContactActions?
+    var onOpenCalendar: (() -> Void)?
+    var onOpenContacts: (() -> Void)?
+    let onOpenChat: () -> Void
+
+    @State private var senderPanelState: SenderContextPanelState = .idle
+    @State private var loadBox = SenderContextLoadBox()
+    private let senderContextCache = SenderContextSnapshotCache.shared
+
+    private static let loadingPlaceholderDelayNanoseconds: UInt64 = 120_000_000
+
+    var body: some View {
+        SenderContextPanel(
+            state: effectiveSenderPanelState,
+            sourceID: sourceID,
+            composeActions: composeActions,
+            onOpenMessage: onOpenMessage,
+            onShowAllFromSender: onShowAllFromSender,
+            contactActions: contactActions,
+            onOpenCalendar: onOpenCalendar,
+            onOpenContacts: onOpenContacts
+        )
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            askEntry
+        }
+        .task(id: senderLoadTaskID) {
+            await loadSenderContext()
+        }
+    }
+
     /// The foot of the Sender tab: a one-line field, level with the reader's
     /// reply field, that opens Mailbox chat (#405). It gives the column a
     /// bottom edge the way Canary's "Ask me anything" field does, instead of
     /// ending wherever the sender's recent mail runs out.
     private var askEntry: some View {
-        // Neutral on purpose: the chat's scope chip can differ from this
-        // column's default, and without a provider the tab it opens explains
-        // the setup (the setup sentence did not fit one line).
         let prompt = String(localized: "Ask about your mail", bundle: .module)
-        return Button {
-            activeTab.wrappedValue = .chat
-        } label: {
+        return Button(action: onOpenChat) {
             HStack(spacing: BrevSpacing.sm) {
                 Image(systemName: "sparkles")
                     .accessibilityHidden(true)
@@ -259,30 +381,6 @@ struct MailContextColumn: View {
         .accessibilityHint(String(localized: "Opens Mailbox chat", bundle: .module))
     }
 
-    /// The Mailbox chat tab before an AI provider is set up: what is missing
-    /// and the one action that fixes it (#405). The tab above already names
-    /// the panel, so the state does not repeat "Mailbox chat" as a title.
-    private var unconfiguredChatState: some View {
-        VStack(spacing: BrevSpacing.md) {
-            Image(systemName: "sparkles")
-                .brevFont(.largeTitle)
-                .foregroundStyle(theme.textTertiary.color)
-                .accessibilityHidden(true)
-            Text("Mailbox chat needs an AI provider for this account.", bundle: .module)
-                .brevFont(.body)
-                .foregroundStyle(theme.textSecondary.color)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            if let onOpenSettings {
-                BrevButton(verbatim: String(localized: "Set Up Provider…", bundle: .module)) {
-                    onOpenSettings()
-                }
-            }
-        }
-        .padding(.horizontal, BrevSpacing.xl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
     private var senderLoadTaskID: String {
         [
             selectedHeader?.id ?? "none",
@@ -297,11 +395,20 @@ struct MailContextColumn: View {
         if senderPanelState.header?.id == selectedHeader.id {
             return senderPanelState
         }
+        if let cachedRender = loadBox.cachedRenderState,
+           cachedRender.headerID == selectedHeader.id {
+            return cachedRender.state
+        }
         if let cacheKey = senderCacheKey(for: selectedHeader),
            let cached = senderContextCache.cachedValueSynchronously(for: cacheKey) {
-            return .loaded(selectedHeader, cached.replacingSelectedIdentity(selectedHeader))
+            let state = SenderContextPanelState.loaded(
+                selectedHeader,
+                cached.replacingSelectedIdentity(selectedHeader)
+            )
+            loadBox.cachedRenderState = (selectedHeader.id, state)
+            return state
         }
-        return .loading(selectedHeader)
+        return .pending(selectedHeader)
     }
 
     private func senderCacheKey(for header: MessageHeader) -> SenderContextCacheKey? {
@@ -316,48 +423,20 @@ struct MailContextColumn: View {
         )
     }
 
-    private var resolvedSenderDisplayName: String? {
-        if case .loaded(_, let snapshot) = effectiveSenderPanelState {
-            let candidate = snapshot.identity.contactDisplayName ?? snapshot.identity.displayName
-            if !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               candidate.caseInsensitiveCompare(snapshot.identity.email) != .orderedSame {
-                return candidate
-            }
-        }
-        return selectedHeader?.from.name
-    }
-
-    private var mailboxChatScope: MailboxChatScope {
-        MailContextColumnScopePolicy.chatScope(
-            selectedHeader: selectedHeader,
-            focusedFolder: focusedFolder
-        )
-    }
-
-    private var mailboxChatSearch: MailboxChatSearch {
-        let capturedBackend = backend
-        return { query, sourceID in
-            guard let capturedBackend else {
-                throw MailBackendError.notConnected
-            }
-            if let sourceID {
-                return try await capturedBackend.search(query, sourceID: sourceID)
-            }
-            return try await capturedBackend.search(query)
-        }
-    }
-
     @MainActor
     private func loadSenderContext() async {
         guard let selectedHeader else {
-            senderPanelState = .idle
+            loadBox.cachedRenderState = nil
+            if senderPanelState != .idle { senderPanelState = .idle }
             return
         }
         guard let backend else {
-            senderPanelState = .failed(
+            loadBox.cachedRenderState = nil
+            let next = SenderContextPanelState.failed(
                 selectedHeader,
                 String(localized: "No backend is available for the current selection.", bundle: .module)
             )
+            if senderPanelState != next { senderPanelState = next }
             return
         }
 
@@ -370,23 +449,30 @@ struct MailContextColumn: View {
             senderEmail: selectedHeader.from.email
         )
         if let cached = await senderContextCache.value(for: cacheKey) {
-            senderPanelState = .loaded(
+            let next = SenderContextPanelState.loaded(
                 selectedHeader,
                 cached.replacingSelectedIdentity(selectedHeader)
             )
+            // Already rendered synchronously on frame 0; avoid a redundant body pass.
+            if loadBox.cachedRenderState?.headerID == selectedHeader.id,
+               loadBox.cachedRenderState?.state == next {
+                return
+            }
+            loadBox.cachedRenderState = (selectedHeader.id, next)
+            if senderPanelState != next { senderPanelState = next }
             return
         }
 
         let now = Date()
         let shouldDebounce = MailContextSenderLoadPolicy.shouldDebounce(
-            since: lastSenderSelectionChangeAt,
+            since: loadBox.lastSelectionChangeAt,
             now: now
         )
-        lastSenderSelectionChangeAt = now
+        loadBox.lastSelectionChangeAt = now
 
-        senderLoadGeneration += 1
-        let generation = senderLoadGeneration
-        senderPanelState = .loading(selectedHeader)
+        loadBox.generation += 1
+        let generation = loadBox.generation
+        loadBox.cachedRenderState = nil
 
         if shouldDebounce {
             do {
@@ -396,6 +482,16 @@ struct MailContextColumn: View {
                 return
             }
         }
+
+        let placeholderTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: Self.loadingPlaceholderDelayNanoseconds)
+            guard !Task.isCancelled, loadBox.generation == generation else { return }
+            let loading = SenderContextPanelState.loading(selectedHeader)
+            if senderPanelState != loading {
+                senderPanelState = loading
+            }
+        }
+        defer { placeholderTask.cancel() }
 
         let loader = SenderContextLoader(folderNameByID: folderNameByID)
         let loadTask = Task.detached(priority: .utility) {
@@ -411,16 +507,20 @@ struct MailContextColumn: View {
             loadTask.cancel()
         }
 
-        guard !Task.isCancelled, generation == senderLoadGeneration else { return }
+        placeholderTask.cancel()
+        guard !Task.isCancelled, generation == loadBox.generation else { return }
 
         if case .success(let snapshot) = result {
             await senderContextCache.insert(snapshot, for: cacheKey)
         }
 
-        senderPanelState = SenderContextPanelStatePolicy.state(
+        let next = SenderContextPanelStatePolicy.state(
             for: selectedHeader,
             result: result
         )
+        if senderPanelState != next {
+            senderPanelState = next
+        }
     }
 }
 
@@ -569,8 +669,9 @@ struct MailContextInspectorModifier: ViewModifier {
     @Binding var selectedTab: MailContextColumnTab
     let onToggle: () -> Void
     let platform: MailPanePlatform
-    /// Called in this modifier's body, so the selection read invalidates the
-    /// modifier and not the window content it wraps (#269).
+    /// Called inside `MailContextColumnHost` so reading the selection invalidates
+    /// only the inspector column, not this modifier, the split view, or the
+    /// inspector toolbar (#269).
     let selectedHeader: () -> MessageHeader?
     let sourceID: MailSourceID?
     let backend: (any MailBackend)?
@@ -640,8 +741,9 @@ struct MailContextInspectorModifier: ViewModifier {
             }
         }
 
-        let column = MailContextColumn(
-            selectedHeader: selectedHeader(),
+        let columnHost = MailContextColumnHost(
+            isActive: isPresented || showsOverlay,
+            selectedHeader: selectedHeader,
             sourceID: sourceID,
             backend: backend,
             aiBackend: aiBackend,
@@ -681,7 +783,7 @@ struct MailContextInspectorModifier: ViewModifier {
                         setColumnPresentation(isPresented)
                     }
                 )) {
-                    column
+                    columnHost
                         .inspectorColumnWidth(
                             min: width.minimum,
                             ideal: width.ideal,
@@ -741,13 +843,77 @@ struct MailContextInspectorModifier: ViewModifier {
                 }
                 .overlay(alignment: .trailing) {
                     if showsOverlay {
-                        column
+                        columnHost
                             .frame(width: width.ideal)
                             .background(BrevWindowSurfaceBackground(role: .sidebar))
                     }
                 }
         } else {
             content
+        }
+    }
+}
+
+/// Reads `selectedHeader` inside the inspector subtree so selection steps never
+/// invalidate `MailContextInspectorModifier`, the split view, or the inspector
+/// toolbar (#269).
+private struct MailContextColumnHost: View {
+    let isActive: Bool
+    let selectedHeader: () -> MessageHeader?
+    let sourceID: MailSourceID?
+    let backend: (any MailBackend)?
+    let aiBackend: (any AIBackend)?
+    let aiRouteRevision: Int
+    let actionFolders: [Folder]
+    let focusedFolder: Folder?
+    let actionSourceScope: MailboxActionAgentSourceScope
+    let executeAction: MailboxChatActionExecute?
+    let toolRuntime: MailboxToolRuntime?
+    let memoryStore: AgentMemoryStore?
+    let undoQueue: UndoQueue?
+    let folderNameByID: [String: String]
+    let composeActions: MailComposePresentationActions
+    let onOpenMessage: (SenderContextRecentItem) -> Void
+    let onShowAllFromSender: (String) -> Void
+    let onOpenSettings: (() -> Void)?
+    let contactActions: MailSenderContactActions?
+    let onOpenCalendar: (() -> Void)?
+    let onOpenContacts: (() -> Void)?
+    let onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)?
+    let tabSelection: Binding<MailContextColumnTab>?
+    let usesInlineTabs: Bool
+    let chatDraft: Binding<String>?
+
+    var body: some View {
+        if isActive {
+            MailContextColumn(
+                selectedHeader: selectedHeader(),
+                sourceID: sourceID,
+                backend: backend,
+                aiBackend: aiBackend,
+                aiRouteRevision: aiRouteRevision,
+                actionFolders: actionFolders,
+                focusedFolder: focusedFolder,
+                actionSourceScope: actionSourceScope,
+                executeAction: executeAction,
+                toolRuntime: toolRuntime,
+                memoryStore: memoryStore,
+                undoQueue: undoQueue,
+                folderNameByID: folderNameByID,
+                composeActions: composeActions,
+                onOpenMessage: onOpenMessage,
+                onShowAllFromSender: onShowAllFromSender,
+                onOpenSettings: onOpenSettings,
+                contactActions: contactActions,
+                onOpenCalendar: onOpenCalendar,
+                onOpenContacts: onOpenContacts,
+                onScheduleFollowUpReminder: onScheduleFollowUpReminder,
+                tabSelection: tabSelection,
+                usesInlineTabs: usesInlineTabs,
+                chatDraft: chatDraft
+            )
+        } else {
+            Color.clear
         }
     }
 }

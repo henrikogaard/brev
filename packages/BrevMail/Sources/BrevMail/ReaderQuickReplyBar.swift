@@ -220,6 +220,7 @@ struct ReaderQuickReplyBar: View {
         case failed
     }
 
+    let targetID: MessageHeader.ID?
     let recipientName: String
     let onSend: (String) async -> Bool
     let onExpand: (String) -> Void
@@ -246,6 +247,7 @@ struct ReaderQuickReplyBar: View {
     @State private var status: Status?
 
     init(
+        targetID: MessageHeader.ID? = nil,
         recipientName: String,
         onSend: @escaping (String) async -> Bool,
         onExpand: @escaping (String) -> Void,
@@ -253,6 +255,7 @@ struct ReaderQuickReplyBar: View {
         draftWasSaved: Binding<Bool> = .constant(false),
         draft: Binding<String> = .constant("")
     ) {
+        self.targetID = targetID
         self.recipientName = recipientName
         self.onSend = onSend
         self.onExpand = onExpand
@@ -512,6 +515,9 @@ struct ReaderQuickReplyBar: View {
             if isCountingDown { announce(String(localized: "Sending", bundle: .module)) }
         }
         #endif
+        .onChange(of: targetID) { _, _ in
+            resetTransientStateForTargetChange()
+        }
         .onChange(of: isSending) { _, sending in
             workspace?.route.isEditing = sending
         }
@@ -521,6 +527,22 @@ struct ReaderQuickReplyBar: View {
                 sendTask?.cancel()
             }
         }
+    }
+
+    /// Resets transient send/status chrome when stepping to another message
+    /// without destroying and reconstructing the bar's view subtree (#269).
+    private func resetTransientStateForTargetChange() {
+        if remainingSeconds != nil {
+            sendTask?.cancel()
+            sendTask = nil
+            remainingSeconds = nil
+        }
+        if isSending {
+            workspace?.route.isEditing = false
+            isSending = false
+        }
+        if pendingSendText != nil { pendingSendText = nil }
+        if status != nil { status = nil }
     }
 
     #if os(iOS)

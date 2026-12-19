@@ -19,6 +19,8 @@ import SwiftUI
 
 enum SenderContextPanelState: Equatable, Sendable {
     case idle
+    /// Waiting briefly for a fast local lookup before showing skeleton bars (#269).
+    case pending(MessageHeader)
     case loading(MessageHeader)
     case empty(MessageHeader)
     case loaded(MessageHeader, SenderContextSnapshot)
@@ -28,19 +30,26 @@ enum SenderContextPanelState: Equatable, Sendable {
         switch self {
         case .idle:
             nil
-        case .loading(let header),
+        case .pending(let header),
+             .loading(let header),
              .empty(let header),
              .loaded(let header, _),
              .failed(let header, _):
             header
         }
     }
+
+    var snapshot: SenderContextSnapshot? {
+        if case .loaded(_, let snapshot) = self {
+            return snapshot
+        }
+        return nil
+    }
 }
 
 struct SenderContextPanel: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.locale) private var locale
-    @Environment(\.openURL) private var openURL
 
     let state: SenderContextPanelState
     let sourceID: MailSourceID?
@@ -54,44 +63,32 @@ struct SenderContextPanel: View {
     var onOpenCalendar: (() -> Void)?
     var onOpenContacts: (() -> Void)?
 
-    @State private var hoveredRecentItemID: SenderContextRecentItem.ID?
-    @State private var hoveredActionID: String?
     @State private var showsSenderDetails = false
-    @State private var contactSheet: ContactSheet?
-
-    /// The sheet the contact actions present.
-    private enum ContactSheet: Identifiable {
-        case detail(PIMContact)
-        case create(ContactDraft)
-
-        var id: String {
-            switch self {
-            case .detail(let contact): return "detail-" + contact.id
-            case .create: return "create"
-            }
-        }
-    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                // Keep the sender card outside the state switch so loading ->
+                // loaded transitions update it in place instead of tearing down
+                // the avatar, hover buttons, and popover on every step (#269).
+                if let header = state.header {
+                    senderCard(for: header, snapshot: state.snapshot)
+                }
                 switch state {
                 case .idle:
                     idleState
-                case .loading(let header):
-                    senderCard(for: header, snapshot: nil)
+                case .pending:
+                    EmptyView()
+                case .loading:
                     loadingState
-                case .empty(let header):
-                    senderCard(for: header, snapshot: nil)
+                case .empty:
                     emptyState
                 case .loaded(let header, let snapshot):
-                    senderCard(for: header, snapshot: snapshot)
                     let recent = SenderContextRecentPolicy.visible(snapshot.recent, openMessageID: header.id)
                     if !recent.isEmpty {
                         recentSection(recent, sender: header.from.email)
                     }
-                case .failed(let header, let message):
-                    senderCard(for: header, snapshot: nil)
+                case .failed(_, let message):
                     errorState(message)
                 }
             }
@@ -99,72 +96,8 @@ struct SenderContextPanel: View {
         }
         .scrollContentBackground(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .sheet(item: $contactSheet) { sheet in
-            contactSheetContent(sheet)
-        }
         .onChange(of: state.header?.from.email) { _, _ in
-            showsSenderDetails = false
-        }
-        .task(id: state.header?.from.email) {
-            guard let header = state.header else { return }
-            await contactActions?.resolve(email: header.from.email)
-        }
-    }
-
-    /// The contact card or editor the contact actions present (#10).
-    /// Resolution helpers stay cache-only; the sheet closes itself on
-    /// dismiss and reloads the sender resolution after a save.
-    @ViewBuilder
-    private func contactSheetContent(_ sheet: ContactSheet) -> some View {
-        switch sheet {
-        case .detail(let contact):
-            if let actions = contactActions {
-                SenderContactDetailSheet(
-                    contact: contact,
-                    actions: actions,
-                    onClose: { contactSheet = nil },
-                    onChanged: {
-                        contactSheet = nil
-                        if let header = state.header {
-                            Task {
-                                await actions.resolve(email: header.from.email)
-                            }
-                        }
-                    },
-                    onOpenInContacts: {
-                        guard let url = PIMDeepLinkPolicy.url(
-                            forContactID: contact.id
-                        ) else { return }
-                        contactSheet = nil
-                        // The sheet must finish dismissing before the
-                        // deep link presents the Contacts surface —
-                        // on iOS a cover requested during the sheet's
-                        // dismissal is dropped.
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(350))
-                            openURL(url)
-                        }
-                    }
-                )
-            }
-        case .create(let draft):
-            if let editing = contactActions?.editing {
-                ContactEditorView(
-                    editing: editing,
-                    draft: draft,
-                    source: nil,
-                    onSaved: {
-                        contactSheet = nil
-                        if let header = state.header {
-                            Task {
-                                await contactActions?.resolve(
-                                    email: header.from.email
-                                )
-                            }
-                        }
-                    }
-                )
-            }
+            if showsSenderDetails { showsSenderDetails = false }
         }
     }
 
@@ -248,7 +181,7 @@ struct SenderContextPanel: View {
                     .help(email)
 
                 HStack(spacing: 6) {
-                    inspectorAction(
+                    SenderInspectorActionButton(
                         title: String(localized: "Reply", bundle: .module),
                         systemImage: "envelope"
                     ) {
@@ -256,12 +189,21 @@ struct SenderContextPanel: View {
                     }
                     .disabled(!composeActions.isAvailable)
                     if let onOpenCalendar {
-                        inspectorAction(title: String(localized: "Calendar", bundle: .module),
-                                        systemImage: "calendar", action: onOpenCalendar)
+                        SenderInspectorActionButton(
+                            title: String(localized: "Calendar", bundle: .module),
+                            systemImage: "calendar",
+                            action: onOpenCalendar
+                        )
                     }
-                    contactAction(for: header)
-                    inspectorAction(title: String(localized: "Sender details", bundle: .module),
-                                    systemImage: "ellipsis") {
+                    SenderContactActionButton(
+                        header: header,
+                        contactActions: contactActions,
+                        onOpenContacts: onOpenContacts
+                    )
+                    SenderInspectorActionButton(
+                        title: String(localized: "Sender details", bundle: .module),
+                        systemImage: "ellipsis"
+                    ) {
                         showsSenderDetails.toggle()
                     }
                     .popover(isPresented: $showsSenderDetails) {
@@ -314,112 +256,15 @@ struct SenderContextPanel: View {
             .padding(.bottom, BrevSpacing.xs)
 
             ForEach(recent) { item in
-                let isHovered = hoveredRecentItemID == item.id
-                Button {
-                    onOpenMessage(item)
-                } label: {
-                    HStack(spacing: BrevSpacing.sm) {
-                        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                            Text(item.subject)
-                                .brevFont(.body, desktopSize: 14)
-                                .fontWeight(item.isUnread ? .semibold : .regular)
-                                .foregroundStyle(theme.semanticAccent.color)
-                                .multilineTextAlignment(.leading)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                            HStack(spacing: BrevSpacing.xs) {
-                                if item.isUnread {
-                                    Circle()
-                                        .fill(MailAccentHierarchyPolicy.semanticAccentToken(in: theme).color)
-                                        .frame(width: 6, height: 6)
-                                        .accessibilityHidden(true)
-                                }
-                                if item.header?.hasAttachments == true {
-                                    Image(systemName: "paperclip")
-                                        .accessibilityLabel(String(localized: "Has attachments", bundle: .module))
-                                }
-                                Text(formattedDate(item.date)).layoutPriority(1)
-                                if let folderName = item.folderName {
-                                    Text(verbatim: "•")
-                                    Text(folderName)
-                                }
-                            }
-                            .brevFont(.callout, desktopSize: 13)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .layoutPriority(1)
-
-                        Image(systemName: "chevron.right")
-                            .brevFont(.caption)
-                            .foregroundStyle(theme.textTertiary.color)
-                            .accessibilityHidden(true)
-                    }
-                    .padding(.vertical, BrevSpacing.md)
-                    .padding(.horizontal, BrevSpacing.sm)
-                    .background(
-                        RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
-                            .fill(
-                                theme.textPrimary.color
-                                    .opacity(isHovered ? MailContextSeparator.rowHoverOpacity : 0)
-                            )
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                // Insets the row's highlight without moving its text off the
-                // leading edge the rest of the column shares.
-                .padding(.horizontal, -BrevSpacing.sm)
-                .onHover { isHovering in
-                    hoveredRecentItemID = isHovering ? item.id : nil
-                }
-                .accessibilityValue(item.isUnread ? String(localized: "Unread", bundle: .module) : "")
-                .accessibilityHint(String(localized: "Opens this message.", bundle: .module))
+                SenderContextRecentRow(
+                    item: item,
+                    formattedDate: formattedDate(item.date),
+                    onOpenMessage: onOpenMessage
+                )
                 if item.id != recent.last?.id {
                     MailContextDivider()
                 }
             }
-        }
-    }
-
-    private func inspectorAction(
-        title: String,
-        systemImage: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .brevFont(.body, desktopSize: 15)
-                .foregroundStyle(theme.textPrimary.color)
-                .frame(width: 31, height: 31)
-                .background(theme.textPrimary.color.opacity(hoveredActionID == systemImage ? 0.17 : 0.08), in: Circle())
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .help(title)
-        .onHover { hoveredActionID = $0 ? systemImage : nil }
-    }
-
-    /// Prefer the resolved contact and its editing capabilities. Otherwise
-    /// offer the Contacts window, including its connection setup.
-    @ViewBuilder
-    private func contactAction(for header: MessageHeader) -> some View {
-        let email = header.from.email.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolved = contactActions?.resolvedEmail == email ? contactActions : nil
-        if let actions = resolved, actions.isAvailable,
-           case .existing(let contact) = actions.state {
-            inspectorAction(title: String(localized: "Open Contact", bundle: .module), systemImage: "person") {
-                contactSheet = .detail(contact)
-            }
-        } else if let actions = resolved, actions.isAvailable, actions.canAdd,
-                  case .missing = actions.state {
-            inspectorAction(title: String(localized: "Add to Contacts", bundle: .module), systemImage: "person.badge.plus") {
-                contactSheet = .create(actions.draftForNewContact(email: header.from.email, displayName: header.from.name))
-            }
-        } else if let onOpenContacts {
-            inspectorAction(title: String(localized: "Contacts", bundle: .module), systemImage: "person", action: onOpenContacts)
         }
     }
 
@@ -457,5 +302,224 @@ struct SenderContextPanel: View {
         formatter.timeStyle = .none
         dateFormatterCache[key] = formatter
         return formatter
+    }
+}
+
+/// Circular inspector shortcut button with local hover state so pointer moves
+/// do not invalidate `SenderContextPanel` (#269).
+private struct SenderInspectorActionButton: View {
+    @Environment(\.brevTheme) private var theme
+    let title: String
+    let systemImage: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .brevFont(.body, desktopSize: 15)
+                .foregroundStyle(theme.textPrimary.color)
+                .frame(width: 31, height: 31)
+                .background(theme.textPrimary.color.opacity(isHovered ? 0.17 : 0.08), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .help(title)
+        .onHover { isHovered = $0 }
+    }
+}
+
+/// Recent-mail row with local hover state so hovering or updating one row stays
+/// out of `SenderContextPanel`'s body (#269).
+private struct SenderContextRecentRow: View {
+    @Environment(\.brevTheme) private var theme
+    let item: SenderContextRecentItem
+    let formattedDate: String
+    let onOpenMessage: (SenderContextRecentItem) -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button {
+            onOpenMessage(item)
+        } label: {
+            HStack(spacing: BrevSpacing.sm) {
+                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                    Text(item.subject)
+                        .brevFont(.body, desktopSize: 14)
+                        .fontWeight(item.isUnread ? .semibold : .regular)
+                        .foregroundStyle(theme.semanticAccent.color)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: BrevSpacing.xs) {
+                        if item.isUnread {
+                            Circle()
+                                .fill(MailAccentHierarchyPolicy.semanticAccentToken(in: theme).color)
+                                .frame(width: 6, height: 6)
+                                .accessibilityHidden(true)
+                        }
+                        if item.header?.hasAttachments == true {
+                            Image(systemName: "paperclip")
+                                .accessibilityLabel(String(localized: "Has attachments", bundle: .module))
+                        }
+                        Text(formattedDate).layoutPriority(1)
+                        if let folderName = item.folderName {
+                            Text(verbatim: "•")
+                            Text(folderName)
+                        }
+                    }
+                    .brevFont(.callout, desktopSize: 13)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
+
+                Image(systemName: "chevron.right")
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textTertiary.color)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, BrevSpacing.md)
+            .padding(.horizontal, BrevSpacing.sm)
+            .background(
+                RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
+                    .fill(
+                        theme.textPrimary.color
+                            .opacity(isHovered ? MailContextSeparator.rowHoverOpacity : 0)
+                    )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // Insets the row's highlight without moving its text off the
+        // leading edge the rest of the column shares.
+        .padding(.horizontal, -BrevSpacing.sm)
+        .onHover { isHovered = $0 }
+        .accessibilityValue(item.isUnread ? String(localized: "Unread", bundle: .module) : "")
+        .accessibilityHint(String(localized: "Opens this message.", bundle: .module))
+    }
+}
+
+/// Observes `MailSenderContactActions` in its own leaf view so contact-cache
+/// resolution on selection steps never re-runs `SenderContextPanel` (#269).
+private struct SenderContactActionButton: View {
+    @Environment(\.openURL) private var openURL
+
+    let header: MessageHeader
+    let contactActions: MailSenderContactActions?
+    let onOpenContacts: (() -> Void)?
+
+    @State private var contactSheet: ContactSheet?
+
+    private enum ContactSheet: Identifiable {
+        case detail(PIMContact)
+        case create(ContactDraft)
+
+        var id: String {
+            switch self {
+            case .detail(let contact): return "detail-" + contact.id
+            case .create: return "create"
+            }
+        }
+    }
+
+    var body: some View {
+        buttonContent
+            .sheet(item: $contactSheet) { sheet in
+                contactSheetContent(sheet)
+            }
+            .task(id: header.from.email) {
+                await contactActions?.resolve(email: header.from.email)
+            }
+    }
+
+    /// Prefer the resolved contact and its editing capabilities. Otherwise
+    /// offer the Contacts window, including its connection setup.
+    @ViewBuilder
+    private var buttonContent: some View {
+        let email = header.from.email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved = contactActions?.resolvedEmail == email ? contactActions : nil
+        if let actions = resolved, actions.isAvailable,
+           case .existing(let contact) = actions.state {
+            SenderInspectorActionButton(
+                title: String(localized: "Open Contact", bundle: .module),
+                systemImage: "person"
+            ) {
+                contactSheet = .detail(contact)
+            }
+        } else if let actions = resolved, actions.isAvailable, actions.canAdd,
+                  case .missing = actions.state {
+            SenderInspectorActionButton(
+                title: String(localized: "Add to Contacts", bundle: .module),
+                systemImage: "person.badge.plus"
+            ) {
+                contactSheet = .create(
+                    actions.draftForNewContact(email: header.from.email, displayName: header.from.name)
+                )
+            }
+        } else if let onOpenContacts {
+            SenderInspectorActionButton(
+                title: String(localized: "Contacts", bundle: .module),
+                systemImage: "person",
+                action: onOpenContacts
+            )
+        }
+    }
+
+    /// The contact card or editor the contact actions present (#10).
+    /// Resolution helpers stay cache-only; the sheet closes itself on
+    /// dismiss and reloads the sender resolution after a save.
+    @ViewBuilder
+    private func contactSheetContent(_ sheet: ContactSheet) -> some View {
+        switch sheet {
+        case .detail(let contact):
+            if let actions = contactActions {
+                SenderContactDetailSheet(
+                    contact: contact,
+                    actions: actions,
+                    onClose: { contactSheet = nil },
+                    onChanged: {
+                        contactSheet = nil
+                        Task {
+                            await actions.resolve(email: header.from.email)
+                        }
+                    },
+                    onOpenInContacts: {
+                        guard let url = PIMDeepLinkPolicy.url(
+                            forContactID: contact.id
+                        ) else { return }
+                        contactSheet = nil
+                        // The sheet must finish dismissing before the
+                        // deep link presents the Contacts surface —
+                        // on iOS a cover requested during the sheet's
+                        // dismissal is dropped.
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(350))
+                            openURL(url)
+                        }
+                    }
+                )
+            }
+        case .create(let draft):
+            if let editing = contactActions?.editing {
+                ContactEditorView(
+                    editing: editing,
+                    draft: draft,
+                    source: nil,
+                    onSaved: {
+                        contactSheet = nil
+                        Task {
+                            await contactActions?.resolve(
+                                email: header.from.email
+                            )
+                        }
+                    }
+                )
+            }
+        }
     }
 }

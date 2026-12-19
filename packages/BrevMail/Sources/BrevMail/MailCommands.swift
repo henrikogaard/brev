@@ -99,13 +99,13 @@ public struct MailCommands: Commands {
                 navigation?.selectPreviousHeader()
             }
             .keyboardShortcut(.upArrow, modifiers: [.command])
-            .disabled(navigation?.currentFolderHeaders.isEmpty != false)
+            .disabled(navigation?.hasCurrentFolderHeaders != true)
 
             Button(String(localized: "Next Message", bundle: .module)) {
                 navigation?.selectNextHeader()
             }
             .keyboardShortcut(.downArrow, modifiers: [.command])
-            .disabled(navigation?.currentFolderHeaders.isEmpty != false)
+            .disabled(navigation?.hasCurrentFolderHeaders != true)
 
             Divider()
 
@@ -169,29 +169,23 @@ public struct MailCommands: Commands {
 
             let moveFolderCandidates = MessageCommandPresentation.moveFolderCandidates(
                 from: folders ?? [],
-                currentFolderID: navigation?.selectedHeader?.folderID
+                currentFolderID: navigation?.selectedHeaderCommandSummary?.folderID
             )
             if !moveFolderCandidates.isEmpty {
-                let aliases = FolderAliasPreferencesStorage.decode(folderAliasData) ?? .defaults
-                Menu(String(localized: "Move", bundle: .module)) {
-                    ForEach(moveFolderCandidates) { destination in
-                        let title = FolderSidebarPresentation.displayName(
-                            for: destination,
-                            sourceID: navigation?.selectedSourceID,
-                            aliasPreferences: aliases,
-                            capabilities: mailBackendCapabilities
-                        )
-                        Button(title) {
-                            guard isMessageActionAvailable,
-                                  let header = navigation?.selectedHeader else { return }
-                            Task {
-                                await messageActions?.move(header, to: destination)
-                            }
+                MailCommandsMoveSubmenu(
+                    destinations: moveFolderCandidates,
+                    sourceID: navigation?.selectedSourceID,
+                    folderAliasData: folderAliasData,
+                    capabilities: mailBackendCapabilities,
+                    canMove: messageCommandState.canMove,
+                    onMove: { destination in
+                        guard isMessageActionAvailable,
+                              let header = navigation?.selectedHeader else { return }
+                        Task {
+                            await messageActions?.move(header, to: destination)
                         }
-                        .disabled(!messageCommandState.canMove)
                     }
-                }
-                .disabled(!messageCommandState.canMove)
+                )
             }
 
             // Copy/Move to Local Folder (ADR-0077): offered when the session
@@ -286,14 +280,14 @@ public struct MailCommands: Commands {
                 }
                 // Cmd+[ — Gmail-style previous-message shortcut
                 .keyboardShortcut("[")
-                .disabled(navigation?.currentFolderHeaders.isEmpty != false)
+                .disabled(navigation?.hasCurrentFolderHeaders != true)
 
                 Button(String(localized: "Next Message", bundle: .module)) {
                     navigation?.selectNextHeader()
                 }
                 // Cmd+] — Gmail-style next-message shortcut
                 .keyboardShortcut("]")
-                .disabled(navigation?.currentFolderHeaders.isEmpty != false)
+                .disabled(navigation?.hasCurrentFolderHeaders != true)
             }
 
             Button(String(localized: "Focus Search", bundle: .module)) {
@@ -362,7 +356,7 @@ public struct MailCommands: Commands {
 
     private var messageCommandState: MailMessageCommandState {
         MailMessageCommandStatePolicy.state(
-            selectedHeader: navigation?.selectedHeader,
+            selectedSummary: navigation?.selectedHeaderCommandSummary,
             folders: folders,
             backendCapabilities: mailBackendCapabilities,
             messageActionsAvailable: isMessageActionAvailable,
@@ -371,7 +365,7 @@ public struct MailCommands: Commands {
     }
 
     private var currentFolder: Folder? {
-        guard let folderID = navigation?.selectedHeader?.folderID else { return nil }
+        guard let folderID = navigation?.selectedHeaderCommandSummary?.folderID else { return nil }
         return folders?.first { $0.id == folderID }
     }
 
@@ -409,4 +403,34 @@ public struct MailCommands: Commands {
         }
     }
     #endif
+}
+
+/// Defers decoding folder aliases and building the Move submenu buttons until
+/// the submenu's inputs change or the menu opens (#269).
+private struct MailCommandsMoveSubmenu: View {
+    let destinations: [Folder]
+    let sourceID: MailSourceID?
+    let folderAliasData: Data
+    let capabilities: BackendCapabilities
+    let canMove: Bool
+    let onMove: (Folder) -> Void
+
+    var body: some View {
+        Menu(String(localized: "Move", bundle: .module)) {
+            let aliases = FolderAliasPreferencesStorage.decode(folderAliasData) ?? .defaults
+            ForEach(destinations) { destination in
+                let title = FolderSidebarPresentation.displayName(
+                    for: destination,
+                    sourceID: sourceID,
+                    aliasPreferences: aliases,
+                    capabilities: capabilities
+                )
+                Button(title) {
+                    onMove(destination)
+                }
+                .disabled(!canMove)
+            }
+        }
+        .disabled(!canMove)
+    }
 }

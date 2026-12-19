@@ -42,7 +42,10 @@ struct ReaderQuickReplyFooter: View {
     let bar: ReaderQuickReplyBar
 
     var body: some View {
-        bar.id(targetID)
+        // Preserve bar identity across selection steps so SwiftUI updates the
+        // prompt and draft binding in place instead of tearing down the glass
+        // container, text field, and buttons on every arrow-key step (#269).
+        bar
     }
 }
 
@@ -1048,10 +1051,11 @@ public struct MessageDetailView: View {
                 // condensation. The context menu below still carries both.
             }
             .contextMenu {
-                // Reader-body context menu: the same consolidated reader inventory
-                // as the overflow menu, so right-click/long-press parity with the
-                // row context menu holds without duplicating a second list.
-                readerMenuButtons(for: header)
+                // Reader-body context menu: deferred inside a leaf view so the
+                // consolidated reader inventory is only built when the menu opens (#269).
+                DeferredReaderContextMenu {
+                    readerMenuButtons(for: header)
+                }
             }
             .modifier(MessageDetailLinkOpenURLModifier(
                 analysis: securityAnalysis,
@@ -2452,8 +2456,12 @@ public struct MessageDetailView: View {
     /// instead of showing literal angle brackets.
     @ViewBuilder
     private func quotedPlainBody(_ text: String) -> some View {
-        PlainReaderBody(text: text, revision: messageBodyRevision, style: messageBodyStyle)
-            .id(header?.id)
+        PlainReaderBody(
+            text: text,
+            revision: messageBodyRevision,
+            style: messageBodyStyle,
+            messageID: header?.id
+        )
     }
 
     @ViewBuilder
@@ -2795,10 +2803,10 @@ public struct MessageDetailView: View {
         let matchingPreload = preloadedBody?.messageID == header.id ? preloadedBody : nil
         // A preloaded HTML document still needs its own privacy analysis before display.
         if matchingPreload == nil || matchingPreload?.html != nil || messageBody?.messageID != header.id {
-            resetState(for: .messageLoadStarted)
-            if let previewText = MessageDetailPresentation.previewFallbackPlainText(header.snippet) {
-                setMessageBody(MessageBody(messageID: header.id, plainText: previewText))
+            let previewBody = MessageDetailPresentation.previewFallbackPlainText(header.snippet).map {
+                MessageBody(messageID: header.id, plainText: $0)
             }
+            resetState(for: .messageLoadStarted, replacementBody: previewBody)
             isLoading = true
         }
         do {
@@ -3009,50 +3017,61 @@ public struct MessageDetailView: View {
         messageBodyRevision &+= 1
     }
 
-    private func resetState(for reason: MessageDetailStateResetReason) {
+    private func resetState(
+        for reason: MessageDetailStateResetReason,
+        replacementBody: MessageBody? = nil
+    ) {
         for field in MessageDetailStateResetPolicy.clearedFields(for: reason) {
             switch field {
             case .messageBody:
-                setMessageBody(nil)
-                inlineCIDReferencedContentIDs = []
-                messageSecurityState = .none
+                setMessageBody(replacementBody)
+                if !inlineCIDReferencedContentIDs.isEmpty { inlineCIDReferencedContentIDs = [] }
+                if messageSecurityState != .none { messageSecurityState = .none }
             case .renderedHTML:
-                renderedHTML = nil
+                if renderedHTML != nil { renderedHTML = nil }
             case .bodyLoadError:
-                errorMessage = nil
+                if errorMessage != nil { errorMessage = nil }
             case .bodyLoadFallbackNotice:
-                bodyLoadFallbackNotice = nil
+                if bodyLoadFallbackNotice != nil { bodyLoadFallbackNotice = nil }
             case .loading:
-                isLoading = false
+                if isLoading { isLoading = false }
             case .readStatus:
-                readStatus = nil
+                if readStatus != nil { readStatus = nil }
             case .downloadingAttachment:
-                attachmentController.downloadingAttachmentID = nil
+                if attachmentController.downloadingAttachmentID != nil {
+                    attachmentController.downloadingAttachmentID = nil
+                }
             case .attachmentError:
-                attachmentController.error = nil
+                if attachmentController.error != nil {
+                    attachmentController.error = nil
+                }
             case .recipientsExpansion:
-                isRecipientsExpanded = false
+                if isRecipientsExpanded { isRecipientsExpanded = false }
             case .parsedInvite:
-                parsedInvite = nil
-                calendarInviteEvent = nil
+                if parsedInvite != nil { parsedInvite = nil }
+                if calendarInviteEvent != nil { calendarInviteEvent = nil }
             case .inviteLoadStatus:
-                inviteLoadStatus = nil
+                if inviteLoadStatus != nil { inviteLoadStatus = nil }
             case .remoteContentOverride:
-                showRemoteContent = false
+                if showRemoteContent { showRemoteContent = false }
             case .calendarResponse:
-                calendarResponse = nil
+                if calendarResponse != nil { calendarResponse = nil }
             case .inviteResponseConfirmation:
-                inviteResponseConfirmation = nil
+                if inviteResponseConfirmation != nil { inviteResponseConfirmation = nil }
             case .inviteResponseStatus:
-                inviteResponseStatus = nil
+                if inviteResponseStatus != nil { inviteResponseStatus = nil }
             case .failedInviteResponse:
-                failedInviteResponse = nil
+                if failedInviteResponse != nil { failedInviteResponse = nil }
             case .inviteResponseProgress:
-                isRespondingToInvite = false
+                if isRespondingToInvite { isRespondingToInvite = false }
             case .listUnsubscribeConfirmation:
-                clearPendingListUnsubscribeAction()
+                if pendingListUnsubscribeAction != nil || isShowingListUnsubscribeConfirmation {
+                    clearPendingListUnsubscribeAction()
+                }
             case .quickLookPreview:
-                attachmentController.quickLookURL = nil
+                if attachmentController.quickLookURL != nil {
+                    attachmentController.quickLookURL = nil
+                }
             }
         }
     }
@@ -3352,6 +3371,14 @@ public struct MessageDetailView: View {
             )
         }
         return await MessageHTMLImporter.importAttributedHTML(importHTML)
+    }
+}
+
+private struct DeferredReaderContextMenu<MenuContent: View>: View {
+    @ViewBuilder let buildMenu: () -> MenuContent
+
+    var body: some View {
+        buildMenu()
     }
 }
 

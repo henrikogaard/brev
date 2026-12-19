@@ -90,15 +90,20 @@ final class RelatedConversationController {
         mergeMemo = nil
         generation += 1
         let current = generation
-        snapshot = nil
-        snapshotRevision += 1
-        isLoadingRemote = false
-        remoteLoadDidFail = false
-        remoteLoadAttempted = false
-        includesSpamAndTrash = false
+        if snapshot != nil {
+            snapshot = nil
+            snapshotRevision += 1
+        }
+        if isLoadingRemote { isLoadingRemote = false }
+        if remoteLoadDidFail { remoteLoadDidFail = false }
+        if remoteLoadAttempted { remoteLoadAttempted = false }
+        if includesSpamAndTrash { includesSpamAndTrash = false }
         self.backend = backend
-        canLoadRelated = backend.extendedCapabilities.contains(.relatedConversationLoading)
+        let nextCanLoadRelated = backend.extendedCapabilities.contains(.relatedConversationLoading)
             && backend.extensionService(RelatedConversationLoading.self) != nil
+        if canLoadRelated != nextCanLoadRelated {
+            canLoadRelated = nextCanLoadRelated
+        }
         guard let header, let sourceID else {
             anchor = nil
             return

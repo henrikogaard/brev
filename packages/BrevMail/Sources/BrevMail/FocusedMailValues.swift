@@ -147,30 +147,56 @@ public enum MailMessageCommandStatePolicy {
         messageActionsAvailable: Bool,
         composePresentationAvailable: Bool
     ) -> MailMessageCommandState {
-        let hasSelection = selectedHeader != nil
+        state(
+            selectedSummary: selectedHeader.map {
+                MailNavigationState.SelectedHeaderCommandSummary(
+                    folderID: $0.folderID,
+                    isRead: $0.isRead,
+                    isFlagged: $0.isFlagged
+                )
+            },
+            folders: folders,
+            backendCapabilities: backendCapabilities,
+            messageActionsAvailable: messageActionsAvailable,
+            composePresentationAvailable: composePresentationAvailable
+        )
+    }
+
+    public static func state(
+        selectedSummary: MailNavigationState.SelectedHeaderCommandSummary?,
+        folders: [Folder]?,
+        backendCapabilities: BackendCapabilities = [],
+        messageActionsAvailable: Bool,
+        composePresentationAvailable: Bool
+    ) -> MailMessageCommandState {
+        let hasSelection = selectedSummary != nil
         let hasArchiveFolder = folders.flatMap {
             MailArchiveFolderPolicy.resolve(in: $0, capabilities: backendCapabilities)
         } != nil
-        let currentFolder = folders?.first { $0.id == selectedHeader?.folderID }
-        let junkActionTitle = selectedHeader.map { _ in
+        let currentFolder = folders?.first { $0.id == selectedSummary?.folderID }
+        let junkActionTitle = selectedSummary.map { _ in
             MessageCommandPresentation.junkActionTitle(
                 currentFolder: currentFolder,
                 capabilities: backendCapabilities,
                 folders: folders ?? []
             )
         } ?? nil
-        let canMove = selectedHeader.map { header in
+        let canMove = selectedSummary.map { summary in
             MessageCommandPresentation.moveFolderCandidates(
                 from: folders ?? [],
-                currentFolderID: header.folderID
+                currentFolderID: summary.folderID
             ).isEmpty == false
         } ?? false
+        let readToggleTitle = selectedSummary?.isRead == true
+            ? String(localized: "Mark as Unread", bundle: .module)
+            : String(localized: "Mark as Read", bundle: .module)
+        let flagToggleTitle = selectedSummary?.isFlagged == true
+            ? String(localized: "Unflag", bundle: .module)
+            : String(localized: "Flag", bundle: .module)
 
         return MailMessageCommandState(
-            readToggleTitle: selectedHeader.map(MessageCommandPresentation.readToggleTitle)
-                ?? String(localized: "Mark as Read", bundle: .module),
-            flagToggleTitle: selectedHeader.map(MessageCommandPresentation.flagToggleTitle)
-                ?? String(localized: "Flag", bundle: .module),
+            readToggleTitle: readToggleTitle,
+            flagToggleTitle: flagToggleTitle,
             canReply: hasSelection && composePresentationAvailable,
             canReplyAll: hasSelection && composePresentationAvailable,
             canForward: hasSelection && composePresentationAvailable,

@@ -2743,12 +2743,15 @@ public struct BrevMailRootView: View {
     }
 
     private func threadHeadersForSelection(fallbackHeader: MessageHeader? = nil) -> [MessageHeader] {
-        guard let threadID = navigation.selectedHeader?.threadID ?? fallbackHeader?.threadID else {
-            return []
+        guard let fallbackHeader else {
+            return navigation.selectedThreadHeaders
+        }
+        if fallbackHeader.id == navigation.selectedHeader?.id {
+            return navigation.selectedThreadHeaders
         }
         return readerThreadMemo.headers(
             in: navigation.currentFolderHeaders,
-            threadID: threadID
+            threadID: fallbackHeader.threadID
         )
     }
 
@@ -2828,6 +2831,7 @@ public struct BrevMailRootView: View {
                 return ReaderQuickReplyFooter(
                     targetID: reply.draftID,
                     bar: ReaderQuickReplyBar(
+                        targetID: reply.draftID,
                         recipientName: quickReplyRecipientName(for: reply),
                         onSend: { text in
                             guard quickReplyDraft.beginDelivery(of: reply.draftID) else { return false }
@@ -2955,7 +2959,10 @@ public struct BrevMailRootView: View {
 
     private var readingPaneDetailPaneContent: some View {
         VStack(spacing: 0) {
-            backgroundReadingPaneContent
+            // Isolate per-message selection reads inside the content column so
+            // stepping between messages does not re-run the detail pane's
+            // toolbar, geometry observer, or surface modifiers (#269).
+            ObservationScope { backgroundReadingPaneContent }
             #if os(macOS)
             // Docked here, outside the reader, so it stays open while other
             // messages, the Today page or a bulk selection take the pane.
@@ -3026,11 +3033,11 @@ public struct BrevMailRootView: View {
                 actions: navigation.bulkSelectionActions,
                 isDisabled: isCommandMutationBlocked
             )
-        } else if navigation.selectedMessageID == nil, !navigation.isTodaySmartViewSelected,
+        } else if !navigation.hasSelectedMessage, !navigation.isTodaySmartViewSelected,
                   navigation.isSmartViewSelected || navigation.selectedSavedSearchID != nil
                   || navigation.isSubscriptionsSelected || navigation.isAllAttachmentsSelected {
             if hasSelectableSmartViewRows { readingPaneContent() } else { Color.clear }
-        } else if navigation.selectedMessageID == nil,
+        } else if !navigation.hasSelectedMessage,
                   !navigation.isAwaitingFolderHeaders,
                   hasValidSelectedSourceBackend,
                   !sidebarSourceSections.isEmpty {
@@ -4884,11 +4891,12 @@ public struct BrevMailRootView: View {
             #endif
         }
 
-        if let header = navigation.selectedHeader {
+        if navigation.hasSelectedHeader {
             if MailRootDetailToolbarPolicy.usesCondensedLayout(platform: toolbarPlatform) {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Menu {
                         Button {
+                            guard let header = navigation.selectedHeader else { return }
                             presentReaderReply(to: header, mode: .all)
                         } label: {
                             Label(
@@ -4897,6 +4905,7 @@ public struct BrevMailRootView: View {
                             )
                         }
                         Button {
+                            guard let header = navigation.selectedHeader else { return }
                             presentForward(of: header)
                         } label: {
                             Label(
@@ -4911,6 +4920,7 @@ public struct BrevMailRootView: View {
                         )
                         .labelStyle(.iconOnly)
                     } primaryAction: {
+                        guard let header = navigation.selectedHeader else { return }
                         presentReaderReply(to: header)
                     }
                     .disabled(!canPresentCompose())
@@ -4933,6 +4943,7 @@ public struct BrevMailRootView: View {
                 #endif
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button {
+                        guard let header = navigation.selectedHeader else { return }
                         Task { await archive(header: header) }
                     } label: {
                         #if os(iOS)
@@ -4950,6 +4961,7 @@ public struct BrevMailRootView: View {
                     ))
 
                     Button {
+                        guard let header = navigation.selectedHeader else { return }
                         Task { await trash(header: header) }
                     } label: {
                         #if os(iOS)
@@ -4973,6 +4985,7 @@ public struct BrevMailRootView: View {
                     ) {
                         if !folders.isEmpty {
                             Button {
+                                guard let header = navigation.selectedHeader else { return }
                                 presentMoveToFolder(for: header)
                             } label: {
                                 Image(systemName: "folder")
@@ -4982,14 +4995,16 @@ public struct BrevMailRootView: View {
                             .help(String(localized: "Move to folder", bundle: .module))
                         }
 
-                        Button {
-                            readerToggleSnooze(header: header, sourceID: navigation.selectedSourceID)
-                        } label: {
-                            Image(systemName: snoozeMenuSymbolName(for: header))
-                        }
-                        .disabled(isMessageWorkBlocked || navigation.presentedSheet != nil)
-                        .accessibilityLabel(snoozeMenuTitle(for: header))
-                        .help(MailSingleKeyShortcut.snooze.help(snoozeMenuTitle(for: header), enabled: showsSingleKeyHints))
+                        ReaderToolbarSnoozeButton(
+                            navigation: navigation,
+                            hasAnySnoozes: !currentLocalMessageWorkflowState().snoozes.isEmpty,
+                            isDisabled: isMessageWorkBlocked || navigation.presentedSheet != nil,
+                            showsSingleKeyHints: showsSingleKeyHints,
+                            isSnoozed: { isReaderSnoozed($0) },
+                            onToggle: { header in
+                                readerToggleSnooze(header: header, sourceID: navigation.selectedSourceID)
+                            }
+                        )
                     }
                     #endif
 
@@ -4997,129 +5012,17 @@ public struct BrevMailRootView: View {
                         platform: toolbarPlatform,
                         readerWidth: readerPaneWidth
                     ) {
-                        Button {
+                        ReaderToolbarFlagButton(
+                            navigation: navigation,
+                            isDisabled: !canStartCommandMutation(),
+                            showsSingleKeyHints: showsSingleKeyHints
+                        ) { header in
                             Task { await toggleStar(for: header) }
-                        } label: {
-                            Image(systemName: MessageCommandPresentation.flagToggleSymbolName(for: header))
                         }
-                        .disabled(!canStartCommandMutation())
-                        .accessibilityLabel(MessageCommandPresentation.flagToggleTitle(for: header))
-                        .help(MailSingleKeyShortcut.star.help(
-                            MessageCommandPresentation.flagToggleTitle(for: header), enabled: showsSingleKeyHints
-                        ))
                     } else if MailRootDetailToolbarPolicy.showsRootOverflowMenu(platform: toolbarPlatform) {
                         Menu {
-                            #if os(macOS)
-                            Button {
-                                Task { await refreshVisibleMail() }
-                            } label: {
-                                Label(String(localized: "Refresh", bundle: .module), systemImage: "arrow.clockwise")
-                            }
-                            .disabled(visibleRefreshTarget == nil || !canStartRefresh())
-
-                            Divider()
-
-                            Button {
-                                Task { await toggleRead(for: header) }
-                            } label: {
-                                Label(
-                                    MessageCommandPresentation.readToggleTitle(for: header),
-                                    systemImage: header.isRead ? "envelope.badge" : "envelope.open"
-                                )
-                            }
-                            .disabled(!canStartCommandMutation())
-
-                            Button {
-                                Task { await toggleStar(for: header) }
-                            } label: {
-                                Label(
-                                    MessageCommandPresentation.flagToggleTitle(for: header),
-                                    systemImage: MessageCommandPresentation.flagToggleSymbolName(for: header)
-                                )
-                            }
-                            .disabled(!canStartCommandMutation())
-
-                            #endif
-
-                            if toolbarPlatform == .macOS,
-                               !MailRootDetailToolbarPolicy.showsMessageOrganizerActions(
-                                   platform: toolbarPlatform,
-                                   readerWidth: readerPaneWidth
-                               ) {
-                                // Workflow actions stay secondary to the core
-                                // reader actions.
-                                Button {
-                                    presentCreateTask(for: header)
-                                } label: {
-                                    Label(String(localized: "Create Task", bundle: .module), systemImage: "checklist")
-                                }
-                                .disabled(isMessageWorkBlocked || navigation.presentedSheet != nil)
-
-                                Button {
-                                    presentFollowUp(for: header)
-                                } label: {
-                                    Label(String(localized: "Follow Up", bundle: .module), systemImage: "flag")
-                                }
-                                .disabled(navigation.presentedSheet != nil)
-
-                                if !MailRootDetailToolbarPolicy.showsFilingActions(
-                                    platform: toolbarPlatform,
-                                    readerWidth: readerPaneWidth
-                                ) {
-                                    Button {
-                                        readerToggleSnooze(header: header, sourceID: navigation.selectedSourceID)
-                                    } label: {
-                                        Label(snoozeMenuTitle(for: header), systemImage: snoozeMenuSymbolName(for: header))
-                                    }
-                                    .disabled(isMessageWorkBlocked || navigation.presentedSheet != nil)
-
-                                    if !folders.isEmpty {
-                                        Button {
-                                            presentMoveToFolder(for: header)
-                                        } label: {
-                                            Label(String(localized: "Move", bundle: .module), systemImage: "folder")
-                                        }
-                                        .disabled(isMessageWorkBlocked)
-                                    }
-                                }
-
-                                let relatedPresentation = RelatedConversationBarPresentation(
-                                    controller: relatedConversation
-                                )
-                                if relatedPresentation.actions.contains(.loadRelatedMail) {
-                                    Button {
-                                        relatedConversation.loadRelatedMail()
-                                    } label: {
-                                        Label(
-                                            String(localized: "Load related mail", bundle: .module),
-                                            systemImage: "arrow.triangle.2.circlepath"
-                                        )
-                                    }
-                                    .disabled(isMessageWorkBlocked)
-                                }
-                                if relatedPresentation.actions.contains(.includeSpamAndTrash) {
-                                    Button {
-                                        relatedConversation.includeSpamAndTrash()
-                                    } label: {
-                                        Label(
-                                            String(localized: "Include Spam and Trash", bundle: .module),
-                                            systemImage: "tray.full"
-                                        )
-                                    }
-                                    .disabled(isMessageWorkBlocked)
-                                }
-                            }
-
-                            if MailRootSettingsToolbarPolicy.showsSettingsButton(
-                                on: .detail,
-                                platform: toolbarPlatform
-                            ) {
-                                Button {
-                                    presentSettings()
-                                } label: {
-                                    Label(String(localized: "Settings", bundle: .module), systemImage: "gearshape")
-                                }
-                                .disabled(!canPresentSettings())
+                            ReaderToolbarDeferredMenu {
+                                detailToolbarOverflowMenuContent
                             }
                         } label: {
                             Image(systemName: "ellipsis.circle")
@@ -5130,15 +5033,16 @@ public struct BrevMailRootView: View {
                 }
             } else {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    Button {
+                    ReaderToolbarFlagButton(
+                        navigation: navigation,
+                        isDisabled: !canStartCommandMutation(),
+                        showsSingleKeyHints: false
+                    ) { header in
                         Task { await toggleStar(for: header) }
-                    } label: {
-                        Image(systemName: MessageCommandPresentation.flagToggleSymbolName(for: header))
                     }
-                    .disabled(!canStartCommandMutation())
-                    .accessibilityLabel(MessageCommandPresentation.flagToggleTitle(for: header))
 
                     Button {
+                        guard let header = navigation.selectedHeader else { return }
                         presentReaderReply(to: header)
                     } label: {
                         Image(systemName: "arrowshape.turn.up.left")
@@ -5147,6 +5051,7 @@ public struct BrevMailRootView: View {
                     .accessibilityLabel(String(localized: "Reply", bundle: .module))
 
                     Button {
+                        guard let header = navigation.selectedHeader else { return }
                         presentForward(of: header)
                     } label: {
                         Image(systemName: "arrowshape.turn.up.right")
@@ -5155,6 +5060,7 @@ public struct BrevMailRootView: View {
                     .accessibilityLabel(String(localized: "Forward", bundle: .module))
 
                     Button {
+                        guard let header = navigation.selectedHeader else { return }
                         Task { await archive(header: header) }
                     } label: {
                         Image(systemName: "archivebox")
@@ -5163,6 +5069,7 @@ public struct BrevMailRootView: View {
                     .accessibilityLabel(String(localized: "Archive", bundle: .module))
 
                     Button {
+                        guard let header = navigation.selectedHeader else { return }
                         Task { await trash(header: header) }
                     } label: {
                         Image(systemName: "trash")
@@ -5186,6 +5093,7 @@ public struct BrevMailRootView: View {
                 #endif
                 ToolbarItem(placement: .primaryAction) {
                     Button {
+                        guard let header = navigation.selectedHeader else { return }
                         presentCreateTask(for: header)
                     } label: {
                         Image(systemName: "checklist")
@@ -5196,6 +5104,7 @@ public struct BrevMailRootView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
+                        guard let header = navigation.selectedHeader else { return }
                         presentFollowUp(for: header)
                     } label: {
                         Image(systemName: "flag")
@@ -5205,18 +5114,21 @@ public struct BrevMailRootView: View {
                     .help(String(localized: "Follow Up", bundle: .module))
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        readerToggleSnooze(header: header, sourceID: navigation.selectedSourceID)
-                    } label: {
-                        Image(systemName: snoozeMenuSymbolName(for: header))
-                    }
-                    .disabled(isMessageWorkBlocked || navigation.presentedSheet != nil)
-                    .accessibilityLabel(snoozeMenuTitle(for: header))
-                    .help(snoozeMenuTitle(for: header))
+                    ReaderToolbarSnoozeButton(
+                        navigation: navigation,
+                        hasAnySnoozes: !currentLocalMessageWorkflowState().snoozes.isEmpty,
+                        isDisabled: isMessageWorkBlocked || navigation.presentedSheet != nil,
+                        showsSingleKeyHints: false,
+                        isSnoozed: { isReaderSnoozed($0) },
+                        onToggle: { header in
+                            readerToggleSnooze(header: header, sourceID: navigation.selectedSourceID)
+                        }
+                    )
                 }
                 if !folders.isEmpty {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
+                            guard let header = navigation.selectedHeader else { return }
                             presentMoveToFolder(for: header)
                         } label: {
                             Image(systemName: "folder")
@@ -5231,7 +5143,7 @@ public struct BrevMailRootView: View {
         }
 
         #if os(macOS)
-        if navigation.selectedHeader == nil {
+        if !navigation.hasSelectedHeader {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button {
@@ -5252,10 +5164,127 @@ public struct BrevMailRootView: View {
         if MailRootSettingsToolbarPolicy.showsSettingsButton(
             on: .detail,
             platform: toolbarPlatform
-        ), navigation.selectedHeader == nil
+        ), !navigation.hasSelectedHeader
             || !MailRootDetailToolbarPolicy.usesCondensedLayout(platform: toolbarPlatform) {
             ToolbarItem(placement: .primaryAction) {
                 settingsToolbarButton
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var detailToolbarOverflowMenuContent: some View {
+        if let header = navigation.selectedHeader {
+            #if os(macOS)
+            Button {
+                Task { await refreshVisibleMail() }
+            } label: {
+                Label(String(localized: "Refresh", bundle: .module), systemImage: "arrow.clockwise")
+            }
+            .disabled(visibleRefreshTarget == nil || !canStartRefresh())
+
+            Divider()
+
+            Button {
+                Task { await toggleRead(for: header) }
+            } label: {
+                Label(
+                    MessageCommandPresentation.readToggleTitle(for: header),
+                    systemImage: header.isRead ? "envelope.badge" : "envelope.open"
+                )
+            }
+            .disabled(!canStartCommandMutation())
+
+            Button {
+                Task { await toggleStar(for: header) }
+            } label: {
+                Label(
+                    MessageCommandPresentation.flagToggleTitle(for: header),
+                    systemImage: MessageCommandPresentation.flagToggleSymbolName(for: header)
+                )
+            }
+            .disabled(!canStartCommandMutation())
+            #endif
+
+            if toolbarPlatform == .macOS,
+               !MailRootDetailToolbarPolicy.showsMessageOrganizerActions(
+                   platform: toolbarPlatform,
+                   readerWidth: readerPaneWidth
+               ) {
+                // Workflow actions stay secondary to the core
+                // reader actions.
+                Button {
+                    presentCreateTask(for: header)
+                } label: {
+                    Label(String(localized: "Create Task", bundle: .module), systemImage: "checklist")
+                }
+                .disabled(isMessageWorkBlocked || navigation.presentedSheet != nil)
+
+                Button {
+                    presentFollowUp(for: header)
+                } label: {
+                    Label(String(localized: "Follow Up", bundle: .module), systemImage: "flag")
+                }
+                .disabled(navigation.presentedSheet != nil)
+
+                if !MailRootDetailToolbarPolicy.showsFilingActions(
+                    platform: toolbarPlatform,
+                    readerWidth: readerPaneWidth
+                ) {
+                    Button {
+                        readerToggleSnooze(header: header, sourceID: navigation.selectedSourceID)
+                    } label: {
+                        Label(snoozeMenuTitle(for: header), systemImage: snoozeMenuSymbolName(for: header))
+                    }
+                    .disabled(isMessageWorkBlocked || navigation.presentedSheet != nil)
+
+                    if !folders.isEmpty {
+                        Button {
+                            presentMoveToFolder(for: header)
+                        } label: {
+                            Label(String(localized: "Move", bundle: .module), systemImage: "folder")
+                        }
+                        .disabled(isMessageWorkBlocked)
+                    }
+                }
+
+                let relatedPresentation = RelatedConversationBarPresentation(
+                    controller: relatedConversation
+                )
+                if relatedPresentation.actions.contains(.loadRelatedMail) {
+                    Button {
+                        relatedConversation.loadRelatedMail()
+                    } label: {
+                        Label(
+                            String(localized: "Load related mail", bundle: .module),
+                            systemImage: "arrow.triangle.2.circlepath"
+                        )
+                    }
+                    .disabled(isMessageWorkBlocked)
+                }
+                if relatedPresentation.actions.contains(.includeSpamAndTrash) {
+                    Button {
+                        relatedConversation.includeSpamAndTrash()
+                    } label: {
+                        Label(
+                            String(localized: "Include Spam and Trash", bundle: .module),
+                            systemImage: "tray.full"
+                        )
+                    }
+                    .disabled(isMessageWorkBlocked)
+                }
+            }
+
+            if MailRootSettingsToolbarPolicy.showsSettingsButton(
+                on: .detail,
+                platform: toolbarPlatform
+            ) {
+                Button {
+                    presentSettings()
+                } label: {
+                    Label(String(localized: "Settings", bundle: .module), systemImage: "gearshape")
+                }
+                .disabled(!canPresentSettings())
             }
         }
     }
@@ -11614,7 +11643,70 @@ enum MailRootInlineReplyLayout {
     static let height: CGFloat = 360
 }
 
+/// Defers building the reader toolbar overflow menu until opened (#269).
+private struct ReaderToolbarDeferredMenu<Content: View>: View {
+    @ViewBuilder let build: () -> Content
+
+    var body: some View {
+        build()
+    }
+}
+
+/// Observes only the selected message's flag state in its own leaf view so
+/// stepping between unflagged messages never rebuilds the detail toolbar (#269).
+private struct ReaderToolbarFlagButton: View {
+    let navigation: MailNavigationState
+    let isDisabled: Bool
+    let showsSingleKeyHints: Bool
+    let onToggle: (MessageHeader) -> Void
+
+    var body: some View {
+        let isFlagged = navigation.selectedHeaderCommandSummary?.isFlagged ?? false
+        let title = isFlagged
+            ? String(localized: "Unflag", bundle: .module)
+            : String(localized: "Flag", bundle: .module)
+        let symbol = isFlagged ? "flag.slash" : "flag"
+        Button {
+            guard let header = navigation.selectedHeader else { return }
+            onToggle(header)
+        } label: {
+            Image(systemName: symbol)
+        }
+        .disabled(isDisabled)
+        .accessibilityLabel(title)
+        .help(MailSingleKeyShortcut.star.help(title, enabled: showsSingleKeyHints))
+    }
+}
+
 #if os(macOS)
+/// Isolates the reader toolbar's snooze toggle in its own leaf view. When no
+/// messages are snoozed, it avoids observing `navigation.selectedHeader` altogether (#269).
+private struct ReaderToolbarSnoozeButton: View {
+    let navigation: MailNavigationState
+    let hasAnySnoozes: Bool
+    let isDisabled: Bool
+    let showsSingleKeyHints: Bool
+    let isSnoozed: (MessageHeader) -> Bool
+    let onToggle: (MessageHeader) -> Void
+
+    var body: some View {
+        let snoozed = hasAnySnoozes && (navigation.selectedHeader.map(isSnoozed) ?? false)
+        let title = snoozed
+            ? String(localized: "Unsnooze", bundle: .module)
+            : String(localized: "Snooze…", bundle: .module)
+        let symbol = snoozed ? "alarm.waves.left.and.right" : "clock"
+        Button {
+            guard let header = navigation.selectedHeader else { return }
+            onToggle(header)
+        } label: {
+            Image(systemName: symbol)
+        }
+        .disabled(isDisabled)
+        .accessibilityLabel(title)
+        .help(MailSingleKeyShortcut.snooze.help(title, enabled: showsSingleKeyHints))
+    }
+}
+
 /// Leaf view hosting the collapsible macOS list search field so keystroke
 /// mutations to `navigation.searchText` stay isolated from `BrevMailRootView`.
 private struct MacListSearchBarLeaf: View {
