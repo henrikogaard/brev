@@ -1438,7 +1438,9 @@ public struct MessageListView: View {
                 // Mailbox activation from the sidebar (Return / → on a
                 // leaf, or a click) hands the keyboard to this list, even when
                 // the list mounts or finishes loading after the request fired.
-                if navigation.consumePendingMessageListFocusRequest() {
+                // Guard on `!isUnifiedInboxSelected` so a tearing-down folder
+                // list never consumes a focus request meant for All Inboxes.
+                if !navigation.isUnifiedInboxSelected, navigation.consumePendingMessageListFocusRequest() {
                     listKeyboardFocus = true
                 }
             }

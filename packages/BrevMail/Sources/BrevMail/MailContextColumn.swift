@@ -138,10 +138,17 @@ struct MailContextColumn: View {
         .brevMacSidebarPaneSurface()
         .overlay(alignment: .leading) { MailContextColumnLeadingEdge() }
         .accessibilityLabel(MailContextColumnVisibility.toolbarLabel)
-        .onChange(of: activeTab.wrappedValue, initial: true) { _, tab in
+        .onChange(of: activeTab.wrappedValue, initial: true) { oldTab, tab in
             if tab == .chat {
                 if !hasMountedChat { hasMountedChat = true }
                 if chatSelectedHeader != selectedHeader { chatSelectedHeader = selectedHeader }
+            } else if oldTab == .chat, chatSelectedHeader != selectedHeader {
+                chatSelectedHeader = selectedHeader
+            }
+        }
+        .onChange(of: selectedHeader) { _, header in
+            if activeTab.wrappedValue == .chat, chatSelectedHeader != header {
+                chatSelectedHeader = header
             }
         }
     }

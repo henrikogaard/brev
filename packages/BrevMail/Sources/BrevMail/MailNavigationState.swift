@@ -373,12 +373,17 @@ public final class MailNavigationState {
         messageListFocusRequestID += 1
     }
 
+    /// Whether a list-focus request is still waiting to be claimed or cancelled.
+    var hasPendingMessageListFocusRequest: Bool {
+        messageListFocusRequestID != handledMessageListFocusRequestID
+    }
+
     /// Consumes a pending list-focus request once. Returns `true` only when
     /// `requestMessageListFocus()` ran since the last claim or cancellation,
     /// so a list that mounts or finishes loading after the request fired still
     /// takes focus while later search result transitions leave search focused.
     func consumePendingMessageListFocusRequest() -> Bool {
-        guard messageListFocusRequestID != handledMessageListFocusRequestID else {
+        guard hasPendingMessageListFocusRequest else {
             return false
         }
         handledMessageListFocusRequestID = messageListFocusRequestID

@@ -210,19 +210,25 @@ struct UnifiedInboxKeyboardNavHostedTests {
         }
 
         // Mirror clicking "All Inboxes" in FolderSidebar: select unified inbox and hand focus to the list.
+        window.makeKeyAndOrderFront(nil)
         navigation.selectUnifiedInbox()
         navigation.requestMessageListFocus()
 
         _ = try await MailHostedControl.element(in: window, containing: "Stavanger rollout")
+        await Self.waitUntil(in: window, maxSteps: 120) {
+            !navigation.hasPendingMessageListFocusRequest
+        }
         await Self.settle(in: window, steps: 6)
 
         let searchField = try #require(Self.firstView(of: NSSearchField.self, in: host.view))
         #expect(navigation.isUnifiedInboxSelected)
+        #expect(!navigation.hasPendingMessageListFocusRequest)
         #expect(navigation.selectedMessageID == nil)
         #expect(!Self.isSearchFieldFocused(searchField, in: window))
 
+        window.makeKeyAndOrderFront(nil)
         try Self.sendDownArrow(to: window)
-        await Self.waitUntil(in: window, maxSteps: 40) {
+        await Self.waitUntil(in: window, maxSteps: 120) {
             navigation.selectedMessageID != nil
         }
 
@@ -259,14 +265,19 @@ struct UnifiedInboxKeyboardNavHostedTests {
             navigation.selectedMessageID != nil && Self.firstView(of: NSSearchField.self, in: host.view) != nil
         }
 
+        window.makeKeyAndOrderFront(nil)
         navigation.selectUnifiedInbox()
         navigation.requestMessageListFocus()
         _ = try await MailHostedControl.element(in: window, containing: "Stavanger rollout")
+        await Self.waitUntil(in: window, maxSteps: 120) {
+            !navigation.hasPendingMessageListFocusRequest
+        }
         await Self.settle(in: window, steps: 6)
 
         let searchField = try #require(Self.firstView(of: NSSearchField.self, in: host.view))
+        window.makeKeyAndOrderFront(nil)
         navigation.requestSearchFocus()
-        await Self.waitUntil(in: window, maxSteps: 40) {
+        await Self.waitUntil(in: window, maxSteps: 120) {
             Self.isSearchFieldFocused(searchField, in: window)
         }
         #expect(Self.isSearchFieldFocused(searchField, in: window))
@@ -310,7 +321,7 @@ struct UnifiedInboxKeyboardNavHostedTests {
             isARepeat: false,
             keyCode: 125
         ))
-        NSApplication.shared.sendEvent(event)
+        window.sendEvent(event)
     }
 
     private static func waitUntil(
