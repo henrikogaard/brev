@@ -220,7 +220,7 @@ The 1,100 ms launch level is not reached by any measured lead. Below it, only a 
   - NFR-1: under the 1,500 ms hard limit (71 ms margin). It misses the 1,200 ms margin target and the 800 ms target, so the 800–1,200 ms outcome that D-2 settled for is not reached on the live fixture.
   - Against 2026-12-17 (`main` `24ca46fb`, same method and host): p95 1,534 → 1,429 ms, median 1,494 → 1,341 ms. The first list reload moved from a median of 728 to 586.5 ms. The host load was lower this time (1-minute load 0.9–1.3 against 1.1–2.3), so part of the change may be load.
   - The accessibility first row still trails the first list reload by a median of 748 ms (about 755 ms on 12-17). That gap includes driver overhead and is not calibrated.
-- **Outcome (2026-12-19).** Henrik accepted about 1.4 s (S1 p95 1,429 ms) as this plan's result for a SwiftUI `List`, and skipped frame time. NFR-1 meets the hard limit only. For NFR-2, only the busy-run proxy and RSS were measured, and both matched the baseline.
+- **Outcome (2026-12-19).** Henrik accepted about 1.4 s (S1 p95 1,429 ms) as this plan's result for a SwiftUI `List`, and skipped frame time. NFR-1 meets the hard limit only. For NFR-2, only the busy-run proxy and RSS were measured. Busy-run p95 (19 ms) and RSS matched the baseline. The busy-run maximum is not settled: 329 ms in 1 of 7 `main` traces against a baseline maximum of 62 ms. So NFR-2 is not established.
 
 `docs/design/design-system-and-ui.md` and `docs/design/architecture.md` are updated in phase 4 if B3 lands, since that adds an AppKit list implementation to `BrevMail`. Phases 1–2 do not change architecture.
 
