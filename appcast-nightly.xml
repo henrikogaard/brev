@@ -1,9 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261218</title><pubDate>Fri, 18 Dec 2026 01:29:15 GMT</pubDate><sparkle:version>2026121801</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261218</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at a6f384dc49464a27f6be4d365e15fe05d766954e.
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261218</title><pubDate>Sat, 19 Dec 2026 00:11:06 GMT</pubDate><sparkle:version>2026121823</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261218</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at 3ece7f785498fb4d52922e9d9323ad092777fbfd.
+
+- Merge pull request #491 from henrikogaard/perf/launch-observation-churn (3ece7f78)
+- fix(mail): keep arrow-key selection steps from rebuilding the message list (#269) (8f0d88cb)
+- Merge pull request #490 from henrikogaard/chore/list-launch-restructure-plan (4ecb197f)
+- docs(specs): record launch restructure phases 1-3 results (#269) (97b60dac)
+- perf(mail): open the Mac mail window about 0.2 s sooner (#269) (75866b75)
+- fix(perf): clearer harness output for ambiguous profiles and small p-values (fe35dc26)
+- chore(perf): add the mock launch harness for #269 phase 0 (b74f8d4a)
+- docs(specs): record approval of the launch restructure plan (#269) (46901e8f)
+- docs(specs): plan the message-list and main-window launch restructure (#269) (caa9b3f7)
+- Merge pull request #489 from henrikogaard/perf/selection-and-paging (c0af4f0a)
+- docs: changelog and worklog for the mini launch and scroll run (#269) (525e9f92)
+- perf(mail): keep list-row modifiers outside the row selection reader (#269) (478b4df3)
+- docs: changelog and worklog for the page-window read fix (01575cee)
+- perf(sync): read IMAP page windows from their membership rows (844b59b5)
+- Merge pull request #488 from henrikogaard/fix/reauth-and-retention-sweep (d6734df9)
+- Merge pull request #486 from henrikogaard/perf/speed-up-ci-testing (711a4b7a)
+- docs: changelog and worklog for the re-auth and retention fixes (3800c0d8)
+- perf(retention): skip body-less search rows in Headers-only sweeps (507aa853)
+- perf(retention): skip uncached payloads and body-less search rows on repeat sweeps (af68c651)
+- test(backend): wait for the active IMAP IDLE subscription (858b81db)
+- test(imap): check the validation backend has no offline queue without timing (b70314d2)
+- fix(imap): keep local data when re-authenticating an existing account (aec23785)
+- test(mail): serialize checks sharing date label cache counters (29691e00)
+- Merge pull request #487 from henrikogaard/fix/imap-uidvalidity-relaunch (076c5943)
+- docs(worklog): record the refresh timing test fix for #487 (ee671cd0)
+- test(imap): hold listings until the message open cancels the stale refresh (cff3a8cf)
+- docs: changelog and worklog for the #269 run and the UIDVALIDITY relaunch fix (160f5dae)
+- fix(imap): re-queue only stale refreshes that did not run during a read (d0156e9c)
+- test(imap): expect a cancelled stale refresh to run after the message open (f873b015)
+- fix(imap): re-check UIDVALIDITY after a cached relaunch (8a9140b3)
+- test(imap): cover UIDVALIDITY changes after a cached relaunch (41211560)
+- docs(qa): record the #269 native Release performance run (38f46b6d)
+- perf(ci): focus BrevMail Release test compilation on first PR runs (80418709)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261218.dmg" length="46846783" type="application/octet-stream" sparkle:edSignature="hV6lf4KSaCjcFDYYZYlASjZk8xdxMw7R+dxC9Sm6S1rmmVZJcoqzqnDcKlWeT4BvnKlLyUFr/m5jE67RryvDCA==" /></item><item><title>0.3.0-nightly.20261218</title><pubDate>Fri, 18 Dec 2026 01:29:15 GMT</pubDate><sparkle:version>2026121801</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261218</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at a6f384dc49464a27f6be4d365e15fe05d766954e.
 
 - Merge pull request #485 from henrikogaard/feature/mobile-today (a6f384dc)
 - docs: streamline development and verification guidance (#484) (8bc1c776)
-- feat(mail): bring Home and Ask Brev to iPhone and iPad (6732cbfd)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261218.dmg" length="47111752" type="application/octet-stream" sparkle:edSignature="PQctPBiRf7O+fld9MOisg0nC9aaQQXfXXaO2wnGeFbWYCQzfMdJ2yhqeBfDbfECK5m8aGEypiNjq2qZFr8v1Bw==" /></item><item><title>0.3.0-nightly.20261217</title><pubDate>Fri, 18 Dec 2026 00:21:25 GMT</pubDate><sparkle:version>2026121723</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261217</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 6b64656f8257b8e5759abd5c885acc87594c4287.
+- feat(mail): bring Home and Ask Brev to iPhone and iPad (6732cbfd)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261218.dmg" length="47111752" type="application/octet-stream" sparkle:edSignature="PQctPBiRf7O+fld9MOisg0nC9aaQQXfXXaO2wnGeFbWYCQzfMdJ2yhqeBfDbfECK5m8aGEypiNjq2qZFr8v1Bw==" /></item><item><title>0.3.0-nightly.20261217</title><pubDate>Fri, 18 Dec 2026 00:21:25 GMT</pubDate><sparkle:version>2026121723</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261217</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 6b64656f8257b8e5759abd5c885acc87594c4287.
 
 - Merge pull request #480 from henrikogaard/fix/mailbox-responsiveness (6b64656f)
 - chore(mail): reconcile reader tests and release notes with main (39b11b64)
@@ -460,9 +494,4 @@
 - feat(mail): polish nested inline thread list hierarchy and connector rail (#426) (42c4079e)
 - feat(push): wire opt-in iOS APNs, Gmail users.watch, and reference Zero-Content Wake Relay (#425) (bdb8f896)
 - feat(notifications): default local alerts on, add scene-less delivery, alert filters, and cross-device auto-dismiss (#424) (beaf1b26)
-- feat(sync): add Automatic fetch default, fast Gmail/Graph live delta sync, and opt-in Gmail IMAP IDLE doorbell (#423) (aaade58c)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261207.dmg" length="41117648" type="application/octet-stream" sparkle:edSignature="GhyhuszZwEd6/Z3pKKZywhX3z3S+1JrcCYsLfFO5ud7kISDJhxcfH6q67sFjPjbydMuYyH28BGcAwPtoco+hBQ==" /></item><item><title>0.3.0-nightly.20261207</title><pubDate>Mon, 07 Dec 2026 03:39:09 GMT</pubDate><sparkle:version>2026120703</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261207</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 568fdf9c7e4163fe414459fffc419e72d69bfc98.
-
-- perf(macos): accelerate message-list scrolling and Gmail/list search (#422) (568fdf9c)
-- feat(macos): move Smart Views above accounts, color-code icons, and polish sidebar (#421) (92c21d18)
-- fix(gmail): enable archive via synthetic All Mail and hydrate folder unread counts (#420) (49aeef69)
-- fix(macos): replace opaque toolbar scroll gradient with luminance-neutral blur (#419) (c62102f0)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261207.dmg" length="40863105" type="application/octet-stream" sparkle:edSignature="nf5fzrUPNBLwtzzPFgqjkg1VIXfoA6SrTQ3TscsUTqDR+Z6C8kVd0ly1ej8JSRxrAcWttRsYrSOeu2Y0KXT8DQ==" /></item></channel></rss>
+- feat(sync): add Automatic fetch default, fast Gmail/Graph live delta sync, and opt-in Gmail IMAP IDLE doorbell (#423) (aaade58c)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261207.dmg" length="41117648" type="application/octet-stream" sparkle:edSignature="GhyhuszZwEd6/Z3pKKZywhX3z3S+1JrcCYsLfFO5ud7kISDJhxcfH6q67sFjPjbydMuYyH28BGcAwPtoco+hBQ==" /></item></channel></rss>
