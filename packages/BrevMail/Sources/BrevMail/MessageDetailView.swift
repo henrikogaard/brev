@@ -2312,8 +2312,18 @@ public struct MessageDetailView: View {
         }
     }
 
+    /// Only expose `messageBody` when it belongs to the currently displayed
+    /// `header`, so fast selection steps do not feed the previous message's
+    /// HTML into `HTMLBodyWebView` under the next message's identity before
+    /// `reload()` runs.
+    private func activeMessageBody(for header: MessageHeader) -> MessageBody? {
+        guard let messageBody, messageBody.messageID == header.id else { return nil }
+        return messageBody
+    }
+
     private func bodyPresentation(for header: MessageHeader) -> MessageDetailBodyPresentation {
-        let html = messageBody?.html
+        let activeBody = activeMessageBody(for: header)
+        let html = activeBody?.html
         let remoteContentState = html.map {
             messageRemoteContentState(for: $0, header: header)
         }
@@ -2322,8 +2332,8 @@ public struct MessageDetailView: View {
                 isLoading: isLoading,
                 errorMessage: errorMessage,
                 html: html,
-                plainText: messageBody?.plainText,
-                renderedHTML: renderedHTML,
+                plainText: activeBody?.plainText,
+                renderedHTML: activeBody != nil ? renderedHTML : nil,
                 useRichRenderer: usesRichHTMLBodyRenderer,
                 isRemoteContentBlocked: remoteContentState?.isBlocked == true
             )
@@ -2356,7 +2366,8 @@ public struct MessageDetailView: View {
 
     @ViewBuilder
     private func bodyContent(for header: MessageHeader) -> some View {
-        let html = messageBody?.html
+        let activeBody = activeMessageBody(for: header)
+        let html = activeBody?.html
         let remoteContentState = html.map {
             messageRemoteContentState(for: $0, header: header)
         }
@@ -2424,7 +2435,7 @@ public struct MessageDetailView: View {
                 // `loadMessage` flips `isLoading`. Render the skeleton in
                 // that window so the body area never flashes a blank or a
                 // premature "no content" label.
-                if messageBody == nil {
+                if activeBody == nil {
                     BrevSkeletonText(lineCount: 8)
                         .padding(.vertical, BrevSpacing.sm)
                 } else {
@@ -2477,7 +2488,7 @@ public struct MessageDetailView: View {
                 onDidFinishRendering: {
                     finishMessageOpenTiming(messageID: header.id, renderer: .webView)
                 },
-                fallbackText: messageBody?.plainText
+                fallbackText: activeMessageBody(for: header)?.plainText
             )
         }
     }
