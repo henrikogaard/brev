@@ -1,7 +1,7 @@
 # Message list and main-window launch restructure
 
 Size: Medium. The work spans shared mail UI (`BrevMail`) on macOS, with smaller effects on iOS.
-Status: Approved 2026-12-18 (Henrik: "approve D-1 to D-4, start phase 0"). Phases 0–3 are done (see §6). Phase 4 does not apply, because D-2 failed on measurement. Phase 5 waits on Q-2 and Q-3.
+Status: Approved 2026-12-18 (Henrik: "approve D-1 to D-4, start phase 0"). Phases 0–3 are done (see §6). Phase 4 does not apply, because D-2 failed on measurement. Phase 5 waits on Q-2 and Q-3; the 2026-12-19 attempt is recorded in §6. Q-4 is answered.
 Owner: Henrik · Drafted: 2026-12-18 · Approved: 2026-12-18, Henrik
 Tracking: [#269](https://github.com/henrikogaard/brev/issues/269).
 Parent plan: [Mail visuals and performance](2026-10-28-mail-visuals-and-performance-plan.md). This plan follows its D-3, "Measure before choosing a UI refactor". The trace now exists.
@@ -197,6 +197,27 @@ Same host and method as phase 0. Each A/B ran in interleaved pairs against an un
 - **D-3.** A constant row height gave nothing, so the row-height function was not built. It would have added visual risk with no measured gain.
 - **NFR-1.** On the mock, p95 is 1,203 ms against the 1,200 ms margin target, 3 ms over under load. The 1,500 ms hard limit has about 300 ms of margin. The 800 ms target is not reached. The accepting measurement is still S1 on the Dovecot fixture (Q-2).
 
+### Q-4 follow-up results (2026-12-18 and 19)
+
+Henrik asked for the further pass after #490 merged. Same host and mock fixture.
+
+| Lead | Change | Result |
+|---|---|---|
+| Launch: row modifiers | The parent row's gesture, context menu and appear/disappear modifiers moved inside the selection reader (throwaway) | Ready −1.5 ms (p = 0.77), list +16.5 ms (10 of 12 slower). Reverted. |
+| Launch: reader prewarm | The reader's web view prewarm deferred until after the list (throwaway) | List −27 ms (16 of 16), but ready +26.5 ms and the opened message's body 48 ms later. WebKit starts its process asynchronously, so the early prewarm overlaps list building. Reverted. |
+| Launch: extra row passes | None | The 7,756 `ForEachChild` updates in the first SwiftUI trace came from the bundle's first launch. Warm launches build the rows once (about 3,700). |
+| Selection: focus outline | The list's focus outline read `selectedMessageID` in the list body since `c993b6b3`, which undid #414 (fixed in #491) | 20 arrow-key steps: `ForEachChild` 13,287 → 7,107, all SwiftUI updates 2,551 → 2,124 ms. No launch change. |
+| Selection: marking read | The message list, All Inboxes and the root view read the last read change or unread delta in their bodies through `onChange(of:)`. They now read them in an observer modifier. | Each newly read message cost 4 full list passes; now 2 (the header and folder-count updates). 20 steps, n = 3: `ForEachChild` median 8,061 → 4,017, all updates 515,781 → 415,640. |
+| Dead code | The root view's shared renderer prewarm ran after a notification loop that never returns, so it never ran. Removed. | No behaviour change. |
+
+The 1,100 ms launch level is not reached by any measured lead. Below it, only a list without per-row hosting (B2, rejected in §4) remains, and it is not planned.
+
+### Phase 5 attempt (2026-12-18 and 19)
+
+- **NFR-2, scroll.** `scroll-proxy.sh`, 10k mock, 7 interleaved pairs (`docs/qa/results/frame-time-2026-12-18.json`). Busy-run p95 is 19 ms for both `main` (`3ece7f78`) and the pre-plan baseline (`c0af4f0a`), median 4 ms for both. The maximum was 329 ms in 1 of 7 `main` traces and 56–63 ms in the other six (baseline 59–62 ms), so the maximum is not settled. RSS after scrolling 259 MB against 260 MB.
+- **Frame time.** Still unmeasured. Instruments recorded no display, hitch or frame rows on a temporary `CGVirtualDisplay` (1920×1080 at 60 Hz) or on a Screens virtual display, the same as on 12-17. It needs a physical display or an HDMI dummy plug.
+- **S1 on Dovecot.** The old test CA's private key was gone, so a new CA was made (valid until 2026-12-21). Dovecot, the 10k fixture and a Release build of `3ece7f78` were ready, but the new CA was not trusted during the session and SSH access to the mini stopped. Not measured yet.
+
 `docs/design/design-system-and-ui.md` and `docs/design/architecture.md` are updated in phase 4 if B3 lands, since that adds an AppKit list implementation to `BrevMail`. Phases 1–2 do not change architecture.
 
 ## 7. Risks
@@ -214,8 +235,9 @@ Same host and method as phase 0. Each A/B ran in interleaved pairs against an un
 
 Q-1 resolved: Henrik accepted D-1 to D-4 on 2026-12-18.
 
+Q-4 resolved: Henrik asked for the further pass on 2026-12-18. No launch lead paid off; two selection-step fixes shipped (see Q-4 follow-up results in §6).
+
 | ID | Question | Blocks |
 |---|---|---|
-| Q-2 | When can the trust dialog on macmini-devbox get your password, for the Dovecot fixture's test CA? | Phase 5 |
-| Q-3 | Which host with a real display may be used for frame time: a Cua Space with a virtual display, or a named Mac? | NFR-2 frame p95 |
-| Q-4 | Is a further launch pass beyond this plan wanted? Measured leads: observation churn in `MailNavigationState` (about 77 ms), the `ForEachChild` walk over headers (65 ms) and window-opening work. A `LazyVStack` list (B2, rejected in §4) is the one option not bounded by per-row hosting. | Any work under 1,100 ms |
+| Q-2 | The Dovecot run needs Henrik to trust the new test CA ("Brev Perf269b Test CA") at the mini's console. | Phase 5 S1 |
+| Q-3 | Virtual displays give Instruments no frame data. Which host with a physical display, or an HDMI dummy plug on the mini, may be used? | NFR-2 frame p95 |

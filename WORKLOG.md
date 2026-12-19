@@ -1,5 +1,26 @@
 # Worklog
 
+## 2026-12-19 — Agent — #269 selection-step follow-ups and phase 5 attempt
+
+- Goal: Henrik asked to merge #491 and carry out the remaining plan, using parallel subagents: remaining selection-step work, the dead renderer prewarm, the Q-4 write-up, the Dovecot S1 run and frame time on a virtual display.
+- Changes:
+  - Marking a message read re-ran the message list, All Inboxes and root bodies, because each read `lastLocalReadStateMutation` or `lastLocalUnreadCountDelta` through `onChange(of:)` in its own body. A new `onNavigationChange(of:in:perform:)` observer modifier (`MailRenderStage.swift`) reads them in its own body. 20 Down steps on the 10k mock (n = 3): `ForEachChild` median 8,061 → 4,017, all SwiftUI updates 515,781 → 415,640. Plain selection steps already did no row walk; the remaining two passes per read (headers, folder counts) are needed.
+  - Removed `prewarmBodyRendererIfEnabled()`, `HTMLBodyWebViewStore.prewarmSharedRenderer()`, `sharedWarmStore`, `isSharedRendererPrewarmed` and their one test: the call followed the endless `observeMailboxSyncSettingsChanges()` loop and never ran.
+  - Plan spec: Q-4 results, the phase 5 attempt, updated Q-2 and Q-3. `docs/qa/results/frame-time-2026-12-18.json` holds the scroll results.
+- Verification (macmini-devbox):
+  - New hosted test "a read change from the reader re-renders neither the list nor its rows" fails with the old read and passes with the fix.
+  - Combined branch: `swift test --package-path packages/BrevMail --filter 'ListRowSelection|MailNavigationState|HTMLBodyDocument|MessageDetail|MailRootStatusRail'` ran 150 tests; the only failure is the `MailRootStatusRailSnapshotTests` pixel mismatch on macOS 27, which passes in CI. The prewarm commit alone: build, 69 tests, format and lint clean.
+  - Behaviour via cua-driver: click, Down, Shift-Down range, collapse, scroll-to-selection, reader follows, unread count drops on open.
+  - Scroll proxy, 7 interleaved pairs: p95 19 ms for main and baseline; one 329 ms max in 1 of 7 main traces.
+- Not verified:
+  - Frame time: Instruments recorded no display or frame rows on a `CGVirtualDisplay` or a Screens virtual display.
+  - S1 on Dovecot: a new test CA ("Brev Perf269b Test CA") is ready on the mini but was not trusted during the session, and SSH then failed (1Password agent refused to sign). Dovecot is installed and the fixture and build are still on the mini.
+  - Thread disclosure with Left/Right: not visible in the accessibility tree.
+- Found, not changed:
+  - `xctrace` leaves raw trace data in the mini's temp folder even after a clean finish. Two frame recordings filled the disk to 238 MB free around 00:37; about 20 GB of older files from other sessions remain.
+  - A rich mock message (`stress-msg-5`) showed the plain-text fallback once during arrow-key steps on a loaded host. The fallback needs two failed loads; not investigated.
+- Next: when Henrik has trusted the new CA, run S1 (20+ launches), then uninstall Dovecot, `lua` and `openldap` and clean the mini (see DEVBOX). Frame time needs a physical display.
+
 ## 2026-12-18 — Agent — #269 Q-4: launch observation churn and the selection-step regression
 
 - Goal: after #490 merged, Henrik asked to continue. Q-4 looked for a further launch gain beyond the plan, on macmini-devbox (optimized 10k mock, A/B against `4ecb197f`).
