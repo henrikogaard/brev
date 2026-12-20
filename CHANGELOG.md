@@ -4,6 +4,7 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Fixed: closing a Mac compose window (`Cmd-W` or the close button) after attaching files now uploads pending attachments with the saved draft instead of silently dropping them (#278).
 - Fixed: on Mac, opening All Inboxes and pressing the Down arrow with no message selected now selects the first message instead of leaving focus outside the list; holding Up or Down in All Inboxes now repeats like folder lists (#269).
 - Fixed: stepping quickly through rich HTML messages in the reader on a busy Mac no longer falls back prematurely to plain text when a navigation is cancelled or a WebContent process termination overlaps the message switch (#269).
 - Fixed: dragging messages from a folder list to a folder in the sidebar works again on Mac, and dragging messages from All Inboxes now works even when no message is selected or another account's message is selected (#269).

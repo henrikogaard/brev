@@ -983,6 +983,51 @@ struct ComposeDraftPreservationTests {
         }
     }
 
+    @Test("closing a mounted composer uploads newly attached files with the dismissal draft save")
+    func dismissalCloseUploadsPendingAttachments() async throws {
+        let backend = MockBackend()
+        let mailbox = try await backend.currentMailbox()
+        let source = backend.sourceID(for: mailbox)
+        let original = try await backend.save(draft: Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Dismissal attachment",
+            htmlBody: "<strong>Body</strong>"
+        ), sourceID: source)
+
+        let payload = Data("dismissal attachment bytes".utf8)
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dismissal-attach-\(UUID().uuidString).txt")
+        try payload.write(to: tempURL)
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let harness = try Harness(backend: backend, original: original, sourceID: source)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        await mounted.importAttachments(from: [tempURL])
+        harness.host?.layoutSubtreeIfNeeded()
+
+        mounted.close()
+        let drained = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        #expect(drained)
+
+        let saved = try #require(await backend.draft(for: original.remoteID ?? original.id, sourceID: source))
+        #expect(saved.attachmentIDs.count == 1)
+        let localAttachments = try await backend.localDraftAttachments(for: saved, sourceID: source)
+        #expect(localAttachments.count == 1)
+        #expect(localAttachments.first?.filename == tempURL.lastPathComponent)
+        #expect(localAttachments.first?.data == payload)
+
+        let reopened = try await ComposeDraftRestoration.resolveExisting(
+            draft: saved,
+            backend: backend,
+            sourceID: source
+        )
+        #expect(reopened.attachments.map(\.data) == [payload])
+        #expect(reopened.draft.htmlBody == "<strong>Body</strong>")
+    }
+
     private enum DraftSaveFailure: Error {
         case failed
     }

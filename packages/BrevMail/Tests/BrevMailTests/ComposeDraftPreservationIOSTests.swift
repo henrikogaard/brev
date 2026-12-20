@@ -94,7 +94,7 @@ struct ComposeDraftPreservationIOSTests {
         "paragraphs, lists, nested emphasis/links and quoted lines reopen on iOS and save back unchanged",
         arguments: [
             (
-                "<strong><em>Both</em></strong> and <a href=\"https://example.invalid/doc\"><strong>Link</strong></a><br><br>Second",
+                "<strong><em>Both</em></strong> and <strong><a href=\"https://example.invalid/doc\">Link</a></strong><br><br>Second",
                 "Both and Link\n\nSecond"
             ),
             ("<ul><li>one</li><li>two</li></ul><div><br></div>after", "one\ntwo\n\nafter"),

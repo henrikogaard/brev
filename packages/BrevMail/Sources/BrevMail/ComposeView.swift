@@ -430,6 +430,7 @@ public struct ComposeView: View {
         let draft: Draft
         let cidSourceHTML: String
         let activeCIDs: Set<String>
+        let pendingAttachments: [PendingAttachment]
     }
 
     // #251 Rich-compose: inline images + link sheet
@@ -5102,7 +5103,8 @@ public struct ComposeView: View {
             let dismissalSnapshot = DismissalSaveSnapshot(
                 draft: currentDraft(),
                 cidSourceHTML: fullInlineCIDSourceHTML,
-                activeCIDs: activeInlineContentIDs
+                activeCIDs: activeInlineContentIDs,
+                pendingAttachments: pendingAttachments
             )
             let inFlightAutoSave = inlineAttachmentSession.activeAutoSaveTask
             inlineAttachmentSession.isDismissalSaveInFlight = true
@@ -5130,20 +5132,21 @@ public struct ComposeView: View {
     }
 
     func autoSaveDraftOnDismiss() async {
-        await autoSaveDraft(requireApplicableResponse: false, dismissalSnapshot: nil)
+        await autoSaveDraft(requireApplicableResponse: false, dismissalSnapshot: nil, isDismissal: true)
     }
 
     private func autoSaveDraftOnDismiss(snapshot: DismissalSaveSnapshot) async {
-        await autoSaveDraft(requireApplicableResponse: false, dismissalSnapshot: snapshot)
+        await autoSaveDraft(requireApplicableResponse: false, dismissalSnapshot: snapshot, isDismissal: true)
     }
 
     func autoSaveDraftAfterInactivity() async {
-        await autoSaveDraft(requireApplicableResponse: true, dismissalSnapshot: nil)
+        await autoSaveDraft(requireApplicableResponse: true, dismissalSnapshot: nil, isDismissal: false)
     }
 
     private func autoSaveDraft(
         requireApplicableResponse: Bool,
-        dismissalSnapshot: DismissalSaveSnapshot?
+        dismissalSnapshot: DismissalSaveSnapshot?,
+        isDismissal: Bool = false
     ) async {
         if dismissalSnapshot != nil {
             guard !isWorkBlocked, !restorationBlocksWork else { return }
@@ -5168,7 +5171,11 @@ public struct ComposeView: View {
                 }
             }
             do {
-                let saved = try await persistDraft(for: request, dismissalSnapshot: dismissalSnapshot)
+                let saved = try await persistDraft(
+                    for: request,
+                    dismissalSnapshot: dismissalSnapshot,
+                    isDismissal: isDismissal
+                )
                 if requireApplicableResponse {
                     guard canApplyComposeOperationResponse(request) else { return }
                 }
@@ -5216,7 +5223,10 @@ public struct ComposeView: View {
     /// `inlineAttachmentSession.staged` for the lifetime of the compose session so
     /// Undo after an autosave still has the image bytes and attachment ID
     /// available; outgoing drafts only include `activeInlineContentIDs`.
-    private func stageInlineImages(cidSourceHTML: String? = nil) async throws {
+    private func stageInlineImages(
+        cidSourceHTML: String? = nil,
+        regularAttachments: [PendingAttachment]? = nil
+    ) async throws {
         if restorationBlocksWork {
             throw MailBackendError
                 .backendSpecific(message: draftRestorationError ?? ComposeDraftRestoration.recoveryUnavailableMessage)
@@ -5228,7 +5238,9 @@ public struct ComposeView: View {
             reconcileRegistry: false
         )
         var remaining = ComposeAttachmentImport.maxAttachmentByteCount
-        let sizes = pendingAttachments.map { ($0.filename, $0.data.count) } + images.map { ($0.filename, $0.data.count) }
+        let effectiveRegularAttachments = regularAttachments ?? pendingAttachments
+        let sizes = effectiveRegularAttachments.map { ($0.filename, $0.data.count) }
+            + images.map { ($0.filename, $0.data.count) }
         for (filename, count) in sizes {
             guard count <= remaining else {
                 throw MailBackendError
@@ -5276,14 +5288,20 @@ public struct ComposeView: View {
 
     private func persistDraft(
         for request: ComposeOperationRequest,
-        dismissalSnapshot: DismissalSaveSnapshot? = nil
+        dismissalSnapshot: DismissalSaveSnapshot? = nil,
+        isDismissal: Bool = false
     ) async throws -> Draft {
+        let effectiveDismissal = isDismissal || dismissalSnapshot != nil
         if dismissalSnapshot == nil {
             htmlPublicationFlushBox.performFlush()
         }
+        var attachmentsToPersist = dismissalSnapshot?.pendingAttachments ?? pendingAttachments
         // Save and autosave must persist CID parts too, not only the send path.
         // The staging method is idempotent for already-known Content-IDs.
-        try await stageInlineImages(cidSourceHTML: dismissalSnapshot?.cidSourceHTML)
+        try await stageInlineImages(
+            cidSourceHTML: dismissalSnapshot?.cidSourceHTML,
+            regularAttachments: attachmentsToPersist
+        )
         let draft: Draft
         if var snapshotDraft = dismissalSnapshot?.draft, let activeCIDs = dismissalSnapshot?.activeCIDs {
             snapshotDraft.remoteID = inlineAttachmentSession.latestSavedRemoteID
@@ -5295,7 +5313,7 @@ public struct ComposeView: View {
                     for: activeComposeSourceID,
                     activeContentIDs: activeCIDs
                 ),
-                regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: pendingAttachments)
+                regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: attachmentsToPersist)
             )
             draft = snapshotDraft
         } else {
@@ -5309,16 +5327,20 @@ public struct ComposeView: View {
         savedDraftRemoteID = saved.remoteID
         inlineAttachmentSession.latestSavedRemoteID = saved.remoteID
         hasSavedDraftInSession = true
-        if dismissalSnapshot == nil {
+        if !effectiveDismissal {
             guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
         }
-        let shouldUploadAttachments = ComposeAttachmentUploadState.shouldUploadAttachments(for: request.kind)
+        let shouldUploadAttachments = ComposeAttachmentUploadState.shouldUploadAttachments(
+            for: request.kind,
+            isDismissal: effectiveDismissal
+        )
         if shouldUploadAttachments,
-           ComposeAttachmentUploadState.unresolvedFailureMessage(for: pendingAttachments) != nil {
+           !effectiveDismissal,
+           ComposeAttachmentUploadState.unresolvedFailureMessage(for: attachmentsToPersist) != nil {
             throw ComposeAttachmentRetryRequiredError()
         }
 
-        for att in shouldUploadAttachments ? ComposeAttachmentUploadState.attachmentsNeedingUpload(pendingAttachments) : [] {
+        for att in shouldUploadAttachments ? ComposeAttachmentUploadState.attachmentsNeedingUpload(attachmentsToPersist) : [] {
             do {
                 let attID = try await uploadAttachment(
                     draftID: saved.remoteID ?? saved.id,
@@ -5326,21 +5348,48 @@ public struct ComposeView: View {
                     filename: att.filename,
                     mimeType: att.mimeType
                 )
-                guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
-                markAttachmentUploaded(id: att.id, remoteID: attID)
+                if let index = attachmentsToPersist.firstIndex(where: { $0.id == att.id }) {
+                    attachmentsToPersist[index] = ComposeAttachmentUploadState.markUploaded(
+                        attachmentsToPersist[index],
+                        remoteID: attID
+                    )
+                }
+                if !effectiveDismissal {
+                    guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
+                    markAttachmentUploaded(id: att.id, remoteID: attID)
+                }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
-                markAttachmentFailed(id: att.id, error: error)
-                throw error
+                if !effectiveDismissal {
+                    guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
+                    markAttachmentFailed(id: att.id, error: error)
+                    throw error
+                }
             }
         }
         if shouldUploadAttachments {
             // Set (not append) the full uploaded set — currentDraft() already
             // carries forward previously-uploaded IDs, so appending would
             // duplicate them.
-            let reconciledAttachmentIDs = currentAttachmentIDs
+            let reconciledAttachmentIDs: [String]
+            if let snapshot = dismissalSnapshot {
+                reconciledAttachmentIDs = ComposeAttachmentUploadState.mergedAttachmentIDs(
+                    inline: ComposeAttachmentUploadState.inlineAttachmentIDs(
+                        from: inlineAttachmentSession.staged,
+                        for: activeComposeSourceID,
+                        activeContentIDs: snapshot.activeCIDs
+                    ),
+                    regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: attachmentsToPersist)
+                )
+            } else if effectiveDismissal {
+                reconciledAttachmentIDs = ComposeAttachmentUploadState.mergedAttachmentIDs(
+                    inline: currentInlineAttachmentIDs,
+                    regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: attachmentsToPersist)
+                )
+            } else {
+                reconciledAttachmentIDs = currentAttachmentIDs
+            }
             if ComposeAttachmentUploadState.requiresDraftResave(
                 savedAttachmentIDs: saved.attachmentIDs,
                 reconciledAttachmentIDs: reconciledAttachmentIDs
@@ -5351,7 +5400,9 @@ public struct ComposeView: View {
                 // a newer operation supersedes the actual latest remote draft.
                 savedDraftRemoteID = saved.remoteID
                 inlineAttachmentSession.latestSavedRemoteID = saved.remoteID
-                guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
+                if !effectiveDismissal {
+                    guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
+                }
             }
         }
         return saved
@@ -5728,7 +5779,7 @@ public struct ComposeView: View {
         }
     }
 
-    private func importAttachments(from urls: [URL]) async {
+    func importAttachments(from urls: [URL]) async {
         let imported = await ComposeAttachmentImport.importFiles(
             from: urls,
             existingFilenames: Set(pendingAttachments.map(\.filename)),
