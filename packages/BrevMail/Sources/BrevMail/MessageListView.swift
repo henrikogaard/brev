@@ -441,6 +441,7 @@ public struct MessageListView: View {
             }
             .modifier(
                 PeopleUpdatesObserverModifier(
+                    isActive: showsPeopleUpdatesBar,
                     activeTab: activePeopleUpdatesTab,
                     signalRefreshKey: peopleUpdatesSignalRefreshKey,
                     navigation: navigation,
@@ -1433,10 +1434,15 @@ public struct MessageListView: View {
             ) { press in
                 handleListKeyPress(press)
             }
-            .onChange(of: navigation.messageListFocusRequestID) { _, _ in
+            .onChange(of: navigation.messageListFocusRequestID, initial: true) { _, _ in
                 // Mailbox activation from the sidebar (Return / → on a
-                // leaf, or a click) hands the keyboard to this list.
-                listKeyboardFocus = true
+                // leaf, or a click) hands the keyboard to this list, even when
+                // the list mounts or finishes loading after the request fired.
+                // Guard on `!isUnifiedInboxSelected` so a tearing-down folder
+                // list never consumes a focus request meant for All Inboxes.
+                if !navigation.isUnifiedInboxSelected, navigation.consumePendingMessageListFocusRequest() {
+                    listKeyboardFocus = true
+                }
             }
             #endif
         }
@@ -2663,10 +2669,19 @@ public struct MessageListView: View {
     // MARK: - Drag payload
 
     private func draggablePayload(for header: MessageHeader) -> DraggableMessageID {
+        let originFolderID = folder?.id ?? header.folderID
         if navigation.bulkSelection.contains(header.id), !navigation.bulkSelection.isEmpty {
-            return DraggableMessageID(ids: Array(navigation.bulkSelection), sourceID: sourceID)
+            return DraggableMessageID(
+                ids: Array(navigation.bulkSelection),
+                sourceID: sourceID,
+                folderID: originFolderID
+            )
         }
-        return DraggableMessageID(ids: [header.id], sourceID: sourceID)
+        return DraggableMessageID(
+            ids: [header.id],
+            sourceID: sourceID,
+            folderID: originFolderID
+        )
     }
 
     private var presentationSnapshot: MessageListPresentationSnapshot {

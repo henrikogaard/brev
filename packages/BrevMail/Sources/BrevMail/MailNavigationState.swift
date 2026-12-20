@@ -95,10 +95,10 @@ public final class MailNavigationState {
         didSet {
             if (oldValue == nil) != (selectedMessageID == nil) { hasSelectedMessage = selectedMessageID != nil }
             if selectedMessageID == nil {
-                isReadingFocused = false
-                isFindingInMessage = false
+                if isReadingFocused { isReadingFocused = false }
+                if isFindingInMessage { isFindingInMessage = false }
             } else if selectedMessageID != oldValue {
-                isFindingInMessage = false
+                if isFindingInMessage { isFindingInMessage = false }
             }
             readerSelectionRevision &+= 1
             if oldValue != selectedMessageID { restoredSelectionHeader = nil }
@@ -237,7 +237,7 @@ public final class MailNavigationState {
 
     // A confirmed restored message may sit outside the first refreshed page.
     // Keep its reader header until that page reaches it or selection changes.
-    private var restoredSelectionHeader: MessageHeader?
+    @ObservationIgnored private var restoredSelectionHeader: MessageHeader?
 
     /// Incremented when a menu command or shortcut asks the message list
     /// search field to take focus. The field observes the counter rather than
@@ -342,6 +342,7 @@ public final class MailNavigationState {
     @ObservationIgnored private var headerIndexByIDCache: [MessageHeader.ID: Int]?
 
     @ObservationIgnored private var isUpdatingHeaderMetadata = false
+    @ObservationIgnored private var isUpdatingUnrelatedThreadMetadata = false
 
     private func currentFolderIndex(of id: MessageHeader.ID) -> Int? {
         if headerIndexByIDCache == nil {
@@ -357,15 +358,42 @@ public final class MailNavigationState {
 
     /// Monotonic token incremented whenever the UI asks to move keyboard
     /// focus into the message list (macOS: activating a mailbox from the
-    /// sidebar, e.g. Return or → on a leaf row). `MessageListView`
-    /// observes the token and claims its container focus so arrow keys
-    /// drive the list — the same hand-off Apple Mail performs when a
+    /// sidebar, e.g. Return or → on a leaf row). `MessageListView` and
+    /// `UnifiedInboxListView` observe the token and claim container focus so
+    /// arrow keys drive the list — the same hand-off Apple Mail performs when a
     /// mailbox is opened.
     public var messageListFocusRequestID = 0
+
+    /// Last `messageListFocusRequestID` already claimed or cancelled. Kept
+    /// unobserved so claiming focus never invalidates views reading navigation.
+    @ObservationIgnored private var handledMessageListFocusRequestID = 0
 
     /// Requests keyboard focus move into the message list.
     public func requestMessageListFocus() {
         messageListFocusRequestID += 1
+    }
+
+    /// Whether a list-focus request is still waiting to be claimed or cancelled.
+    var hasPendingMessageListFocusRequest: Bool {
+        messageListFocusRequestID != handledMessageListFocusRequestID
+    }
+
+    /// Consumes a pending list-focus request once. Returns `true` only when
+    /// `requestMessageListFocus()` ran since the last claim or cancellation,
+    /// so a list that mounts or finishes loading after the request fired still
+    /// takes focus while later search result transitions leave search focused.
+    func consumePendingMessageListFocusRequest() -> Bool {
+        guard hasPendingMessageListFocusRequest else {
+            return false
+        }
+        handledMessageListFocusRequestID = messageListFocusRequestID
+        return true
+    }
+
+    /// Cancels any unconsumed list-focus request (e.g. once the user explicitly
+    /// moves focus into the search field).
+    func cancelPendingMessageListFocusRequest() {
+        handledMessageListFocusRequestID = messageListFocusRequestID
     }
 
     /// Multi-selection in the message list. Empty means single-select
@@ -395,8 +423,8 @@ public final class MailNavigationState {
 
     /// Leaves selection mode and clears the selection.
     public func endSelection() {
-        isSelecting = false
-        bulkSelection.removeAll()
+        if isSelecting { isSelecting = false }
+        if !bulkSelection.isEmpty { bulkSelection.removeAll() }
     }
 
     /// Bulk handlers the message list publishes for the reader pane's
@@ -494,10 +522,43 @@ public final class MailNavigationState {
         syncSelectedHeader()
     }
 
+    /// Lightweight command-relevant projection of `selectedHeader` (#269).
+    ///
+    /// Menu commands and reader toolbar controls only depend on selection
+    /// presence, folder membership, read state, and flag state — not message
+    /// ID, subject, sender, or date. Observing this summary instead of
+    /// `selectedHeader` avoids rebuilding menus and toolbars on every
+    /// arrow-key step between messages with matching flags in the same folder.
+    public struct SelectedHeaderCommandSummary: Equatable, Sendable {
+        public let folderID: Folder.ID
+        public let isRead: Bool
+        public let isFlagged: Bool
+
+        public init(folderID: Folder.ID, isRead: Bool, isFlagged: Bool) {
+            self.folderID = folderID
+            self.isRead = isRead
+            self.isFlagged = isFlagged
+        }
+    }
+
     /// Cached lookup of the currently selected message's header. Stored rather
     /// than computed from `currentFolderHeaders` so appending scroll pages in
     /// `loadMore()` never invalidates the reader pane, toolbar, or AI Sidebar.
     public private(set) var selectedHeader: MessageHeader?
+
+    /// Presence of `selectedHeader`, flipping only on `nil <-> non-nil`
+    /// transitions so the reader toolbar does not rebuild on selection steps (#269).
+    public private(set) var hasSelectedHeader = false
+
+    /// Command-state summary derived from `selectedHeader`; updates only when
+    /// presence, folder, read state, or flag state actually changes.
+    public private(set) var selectedHeaderCommandSummary: SelectedHeaderCommandSummary?
+
+    /// Loaded headers sharing the currently selected message's thread, sorted
+    /// oldest → newest. Stored rather than derived from `currentFolderHeaders`
+    /// in the reader view body so unrelated header mutations and scroll
+    /// pagination never invalidate the reading pane (#269).
+    public private(set) var selectedThreadHeaders: [MessageHeader] = []
 
     private func syncSelectedHeader() {
         let next: MessageHeader? = if let id = selectedMessageID, let index = currentFolderIndex(of: id) {
@@ -507,6 +568,33 @@ public final class MailNavigationState {
         }
         if selectedHeader != next {
             selectedHeader = next
+        }
+        let nextHasHeader = next != nil
+        if hasSelectedHeader != nextHasHeader {
+            hasSelectedHeader = nextHasHeader
+        }
+        let nextSummary = next.map {
+            SelectedHeaderCommandSummary(
+                folderID: $0.folderID,
+                isRead: $0.isRead,
+                isFlagged: $0.isFlagged
+            )
+        }
+        if selectedHeaderCommandSummary != nextSummary {
+            selectedHeaderCommandSummary = nextSummary
+        }
+        if !isUpdatingUnrelatedThreadMetadata {
+            let nextThread: [MessageHeader] = if let next {
+                ThreadMessageDerivation.threadHeaders(
+                    from: currentFolderHeaders,
+                    threadID: next.threadID
+                )
+            } else {
+                []
+            }
+            if selectedThreadHeaders != nextThread {
+                selectedThreadHeaders = nextThread
+            }
         }
     }
 
@@ -712,6 +800,7 @@ public final class MailNavigationState {
     /// Ask the visible message list search field to take focus, replacing the
     /// Find shortcut that `.searchable` used to provide from the toolbar.
     public func requestSearchFocus() {
+        cancelPendingMessageListFocusRequest()
         searchFocusRequestID += 1
     }
 
@@ -945,21 +1034,31 @@ public final class MailNavigationState {
         var updated = currentFolderHeaders
         var changed = false
         var preservesIDs = true
+        let activeThreadID = selectedHeader?.threadID
+        var touchedActiveThread = false
         for id in ids {
             guard let index = currentFolderIndex(of: id) else { continue }
             // The list may echo the reader's optimistic mark-read. Avoid copying the whole
             // folder and publishing a second observation when the value already matches.
             var header = updated[index]
+            let previousThreadID = header.threadID
             mutate(&header)
             if restoredSelectionHeader?.id == id { restoredSelectionHeader = header }
             guard header != updated[index] else { continue }
             updated[index] = header
             changed = true
             if header.id != id { preservesIDs = false }
+            if let activeThreadID, previousThreadID == activeThreadID || header.threadID == activeThreadID {
+                touchedActiveThread = true
+            }
         }
         guard changed else { return }
         isUpdatingHeaderMetadata = preservesIDs
-        defer { isUpdatingHeaderMetadata = false }
+        isUpdatingUnrelatedThreadMetadata = preservesIDs && !touchedActiveThread
+        defer {
+            isUpdatingHeaderMetadata = false
+            isUpdatingUnrelatedThreadMetadata = false
+        }
         currentFolderHeaders = updated
     }
 

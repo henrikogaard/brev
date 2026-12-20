@@ -74,6 +74,15 @@ final class ThreadWebViewStoreRecycler {
     }
 }
 
+/// Defers per-card context menu construction until the user opens the menu (#269).
+private struct DeferredThreadCardContextMenu<MenuContent: View>: View {
+    @ViewBuilder let buildMenu: () -> MenuContent
+
+    var body: some View {
+        buildMenu()
+    }
+}
+
 /// Non-observed memo box so `ThreadConversationView` context menus do not
 /// decode workflow JSON or hit `UserDefaults` on every SwiftUI `body` pass.
 @MainActor
@@ -386,11 +395,13 @@ public struct ThreadConversationView: View {
                             }
                             .id(header.id)
                             // Per-card parity with the single-message reader:
-                            // the same consolidated, capability-gated
-                            // inventory, dispatched through the detached
-                            // command owner so undo/optimistic UI stay in the
-                            // root view's shared handlers.
-                            .contextMenu { cardMenuButtons(for: header) }
+                            // deferred in a leaf view so each card's consolidated
+                            // menu is only built when opened (#269).
+                            .contextMenu {
+                                DeferredThreadCardContextMenu {
+                                    cardMenuButtons(for: header)
+                                }
+                            }
                         }
                     }
                     if hiddenReadCount > 0 {

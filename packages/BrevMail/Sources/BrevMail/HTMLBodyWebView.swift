@@ -30,6 +30,10 @@ final class HTMLBodyWebViewStore: ObservableObject {
     private var storedWebView: WKWebView?
     private(set) var isPrewarmed = false
     private var hasScheduledContentLoad = false
+    /// Tracks whether the remote-blocking content rule list is currently
+    /// installed on `storedWebView` so remounting `HTMLBodyWebView` on the same
+    /// warm store does not churn `WKUserContentController` on every message step.
+    var installedBlockerActive: Bool?
     /// Whether WebKit has been instantiated for this store.
     var isWebViewCreated: Bool { storedWebView != nil }
     /// Whether the underlying WebKit view is currently unmounted and safe to
@@ -97,8 +101,8 @@ final class HTMLBodyWebViewStore: ObservableObject {
         hasScheduledContentLoad = false
         prewarmNavigation = nil
         guard let storedWebView else { return }
-        storedWebView.stopLoading()
         storedWebView.navigationDelegate = nil
+        storedWebView.stopLoading()
         #if canImport(AppKit)
         (storedWebView as? ScrollForwardingWebView)?.onLayoutWidthChange = nil
         #else
@@ -115,6 +119,7 @@ final class HTMLBodyWebViewStore: ObservableObject {
         isPrewarmed = false
         hasScheduledContentLoad = false
         prewarmNavigation = nil
+        installedBlockerActive = nil
     }
 
     private static func configuration() -> WKWebViewConfiguration {
@@ -635,12 +640,11 @@ extension WebViewRepresentable {
         private var loadTask: Task<Void, Never>?
         private var loadGeneration = 0
         private var navigation: WKNavigation?
-        private var hasRetried = false
+        private var recovery = HTMLBodyLoadRecoveryState()
         private var measurementID = 0
         private var searchID = 0
         private var lastMatch: Int?
         private var pendingRemeasureWorkItem: DispatchWorkItem?
-        private var installedBlockerActive: Bool?
         private var painted = false
         private var lastQuery = ""
         private var quoteOpen = false
@@ -665,11 +669,13 @@ extension WebViewRepresentable {
             allowRemoteContent: Bool,
             stripTrackingPixels: Bool,
             style: MessageBodyStyle,
-            retrying: Bool = false
+            resetRecovery: Bool = true
         ) {
             cancelLoad()
             let generation = loadGeneration
-            hasRetried = retrying
+            if resetRecovery {
+                recovery.beginFreshLoad()
+            }
             lastQuery = ""
             lastMatch = nil
             quoteOpen = false
@@ -708,16 +714,19 @@ extension WebViewRepresentable {
                 guard !Task.isCancelled, let document, let self, loadGeneration == generation,
                       let webView, webView.navigationDelegate === self else { return }
                 let wantsBlocker = blocker != nil
-                if installedBlockerActive != wantsBlocker {
+                if parent.store.installedBlockerActive != wantsBlocker {
                     let controller = webView.configuration.userContentController
                     controller.removeAllContentRuleLists()
                     if let blocker {
                         controller.add(blocker)
                     }
-                    installedBlockerActive = wantsBlocker
+                    parent.store.installedBlockerActive = wantsBlocker
                 }
+                recovery.beginNavigation()
                 navigation = webView.loadHTMLString(document, baseURL: nil)
-                if navigation == nil { recover(webView) }
+                if navigation == nil {
+                    applyRecovery(recovery.handleLoadNilNavigation(), to: webView)
+                }
             }
         }
 
@@ -762,39 +771,60 @@ extension WebViewRepresentable {
         /// the web view's own scrolling (see below) so nothing is lost.
         static let maxContentHeight: CGFloat = 20000
 
-        /// A cancelled navigation from an earlier message may finish after
-        /// the store has been rebound. Only the active document can recover.
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             guard let navigation, navigation === self.navigation else { return }
-            recover(webView)
+            recovery.markNavigationStarted()
+        }
+
+        /// A cancelled navigation from an earlier message may finish after
+        /// the store has been rebound. Only the active document can recover,
+        /// and benign `NSURLErrorCancelled` interruptions do not burn the
+        /// renderer-failure budget.
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            if let warmUp = parent.store.prewarmNavigation, navigation === warmUp {
+                parent.store.completePrewarmNavigation()
+                return
+            }
+            guard let navigation, navigation === self.navigation else { return }
+            applyRecovery(recovery.handleNavigationError(error), to: webView)
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            if let warmUp = parent.store.prewarmNavigation, navigation === warmUp {
+                parent.store.completePrewarmNavigation()
+                return
+            }
             guard let navigation, navigation === self.navigation else { return }
-            recover(webView)
+            applyRecovery(recovery.handleNavigationError(error), to: webView)
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             guard navigation != nil else { return }
-            recover(webView)
+            applyRecovery(recovery.handleProcessTermination(), to: webView)
         }
 
-        private func recover(_ webView: WKWebView) {
+        private func applyRecovery(_ outcome: HTMLBodyRecoveryOutcome, to webView: WKWebView) {
             guard webView.navigationDelegate === self else { return }
-            parent.onInterrupted(hasRetried)
-            if hasRetried {
-                cancelLoad()
+            switch outcome {
+            case .ignore:
                 return
+            case .fallback:
+                parent.onInterrupted(true)
+                cancelLoad()
+            case .reload:
+                parent.onInterrupted(false)
+                // Render the same local message using its existing privacy policy.
+                // A manual retry remounts the representable with a fresh budget.
+                load(into: webView, html: parent.html, contentIdentity: parent.contentIdentity,
+                     allowRemoteContent: parent.allowRemoteContent, stripTrackingPixels: parent.stripTrackingPixels,
+                     style: parent.style, resetRecovery: false)
             }
-            // Render the same local message using its existing privacy policy.
-            // A manual retry remounts the representable with a fresh budget.
-            load(into: webView, html: parent.html, contentIdentity: parent.contentIdentity,
-                 allowRemoteContent: parent.allowRemoteContent, stripTrackingPixels: parent.stripTrackingPixels,
-                 style: parent.style, retrying: true)
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-            guard parent.allowRemoteContent, let navigation, navigation === self.navigation else { return }
+            guard let navigation, navigation === self.navigation else { return }
+            recovery.markNavigationStarted()
+            guard parent.allowRemoteContent else { return }
             // didFinish includes every remote image. Reveal the active local document
             // as soon as its text is ready, and remeasure when images finally arrive.
             webView.callAsyncJavaScript(
@@ -830,6 +860,7 @@ extension WebViewRepresentable {
 
         private func present(_ webView: WKWebView) {
             painted = true
+            recovery.markPainted()
             parent.expanded = false
             parent.hasQuote = false
             let generation = loadGeneration
@@ -930,6 +961,119 @@ extension WebViewRepresentable {
 enum HTMLBodyNavigationPolicy {
     static func isLocalDocumentURL(_ url: URL?) -> Bool {
         url?.absoluteString == "about:blank"
+    }
+}
+
+enum HTMLBodyNavigationErrorPolicy {
+    static func isCancellation(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        return nsError.domain == NSURLErrorDomain
+            && nsError.code == NSURLErrorCancelled
+    }
+}
+
+enum HTMLBodyRecoveryOutcome: Equatable, Sendable {
+    case ignore
+    case reload(isRetry: Bool)
+    case fallback
+}
+
+/// Tracks interruption and cancellation recovery for a single rendered HTML
+/// document load so benign cancellations, companion process-termination
+/// callbacks for the same crash, and delayed pre-start terminations from an
+/// earlier WebContent process do not prematurely exhaust the retry budget
+/// while genuine repeated crashes still fall back cleanly to plain text.
+struct HTMLBodyLoadRecoveryState: Equatable, Sendable {
+    static let maxCancelledRetries = 2
+
+    private(set) var hasRetried = false
+    private(set) var hasStartedActiveNavigation = false
+    private(set) var isPainted = false
+    private(set) var cancelledRetryCount = 0
+    private var awaitingCompanionTermination = false
+    private var coalescedPreStartTermination = false
+
+    mutating func beginFreshLoad() {
+        hasRetried = false
+        hasStartedActiveNavigation = false
+        isPainted = false
+        cancelledRetryCount = 0
+        awaitingCompanionTermination = false
+        coalescedPreStartTermination = false
+    }
+
+    mutating func beginNavigation() {
+        hasStartedActiveNavigation = false
+        isPainted = false
+    }
+
+    mutating func markNavigationStarted() {
+        hasStartedActiveNavigation = true
+        awaitingCompanionTermination = false
+    }
+
+    mutating func markPainted() {
+        hasStartedActiveNavigation = true
+        isPainted = true
+        awaitingCompanionTermination = false
+        cancelledRetryCount = 0
+    }
+
+    mutating func handleNavigationError(_ error: Error) -> HTMLBodyRecoveryOutcome {
+        if HTMLBodyNavigationErrorPolicy.isCancellation(error) {
+            if isPainted {
+                return .ignore
+            }
+            if cancelledRetryCount < Self.maxCancelledRetries {
+                cancelledRetryCount += 1
+                hasStartedActiveNavigation = false
+                return .reload(isRetry: hasRetried)
+            }
+        }
+        return handleNonCancellationFailure()
+    }
+
+    mutating func handleLoadNilNavigation() -> HTMLBodyRecoveryOutcome {
+        handleNonCancellationFailure()
+    }
+
+    mutating func handleProcessTermination() -> HTMLBodyRecoveryOutcome {
+        // A navigation failure (e.g. didFailProvisionalNavigation) may be
+        // followed by its companion webViewWebContentProcessDidTerminate
+        // before the retry navigation even starts in a new WebContent process.
+        // Coalesce that into the same recovery attempt once.
+        if awaitingCompanionTermination, !hasStartedActiveNavigation {
+            awaitingCompanionTermination = false
+            return .reload(isRetry: true)
+        }
+
+        // During fast selection steps on a loaded host, a delayed termination
+        // from an earlier WebContent process can arrive right after
+        // loadHTMLString before the new navigation has even started. Reload
+        // once without burning the single post-start retry budget.
+        if !hasRetried, !hasStartedActiveNavigation, !coalescedPreStartTermination {
+            coalescedPreStartTermination = true
+            return .reload(isRetry: false)
+        }
+
+        if hasRetried {
+            return .fallback
+        }
+        hasRetried = true
+        hasStartedActiveNavigation = false
+        isPainted = false
+        return .reload(isRetry: true)
+    }
+
+    private mutating func handleNonCancellationFailure() -> HTMLBodyRecoveryOutcome {
+        if hasRetried {
+            return .fallback
+        }
+        hasRetried = true
+        hasStartedActiveNavigation = false
+        isPainted = false
+        awaitingCompanionTermination = true
+        return .reload(isRetry: true)
     }
 }
 

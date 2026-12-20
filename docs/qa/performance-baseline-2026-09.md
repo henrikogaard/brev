@@ -186,3 +186,77 @@ only for the four `missing measurement` entries this run did not cover
   was lower this time, so part of that may be load.
 - Not measured in this run: thread open, idle memory, scroll frame time and
   the 50k and 100k sizes.
+
+## Live measurements — full Dovecot follow-up run 2026-12-19 (#269, `f8a984c7`)
+
+Conditions: same host (`macmini-devbox`, Mac18,5, Apple M6, 16 GB, macOS 27.0,
+Xcode 27.2), loopback-only Dovecot 2.4.5 with local TLS helper and short-lived
+test CA, and Release (`-O`) ad-hoc signed isolated test build of main
+`f8a984c7` (includes #488, #489, #490, #491, #492). Synthetic `.test` Maildir
+fixtures at 10k (`INBOX` 10,000, `Small` 100), 50k (`INBOX` 50,000, `Small`
+100), and 100k (`INBOX` 100,000, `Small` 100) with top 80 single-message
+threads alternating plain text and rich HTML. Warm caches reached 10,000 /
+10,000 (100%) at 10k, 25,500 / 50,000 (51.0%, 12-min time box) at 50k, and
+21,450 / 100,000 (21.45%, scroll stall at 640 s) at 100k; `Small` cached 100 /
+100 in all three. Labelled **shared host, not a quiet-host result**; 1-min
+host load was 1.11–2.10 (10k S1), 1.18–1.75 (10k S2+S6), 1.14–1.41 (10k idle),
+0.91–1.54 (50k S1), and 1.06–1.61 (100k S1). Results JSON (preserving the
+earlier `3ece7f78` S1-only file):
+`docs/qa/results/performance-live-2026-12-19-dovecot.json`.
+
+Gate (`BREV_PERF_RESULTS_JSON=… scripts/performance-budget-gate.sh` run on
+`macmini-devbox`): exit 1, **solely** on the single unmeasured metric
+`missing measurement: list_scroll_frame_p95_ms` (requires a physical display).
+All four measured budget metrics pass hard limits.
+
+| Metric (10k, `f8a984c7`) | Measured | 2026-12-17 (`24ca46fb`) | Target / limit | Verdict |
+| --- | ---: | ---: | ---: | --- |
+| `cached_inbox_usable_ms` (AX first row, n=20) | p95 1262, median 1241 | p95 1534, median 1494 | 800 / 1500 | pass hard limit (misses 1200 margin / 800 target) |
+| `cached_inbox_query_ms` (S2 summarizer, n=118) | p95 1.0, median 1.0 | p95 1.0 (n=46) | 200 / 400 | pass |
+| `cached_thread_open_ms` (S2+S6 summarizer, n=64) | p95 157.0 (S6 explicit p95 75.0, n=24) | p95 155.0 (n=57) | 300 / 600 | pass |
+| `list_scroll_frame_p95_ms` | not measured | not measured | 16 / 32 | open: needs physical display |
+| `idle_resident_memory_mb` (61×1 s, no AX) | p95 210.4, footprint 118.0 | p95 267.3, footprint 151 | 600 / 900 | pass (-56.9 MB RSS, -33 MB footprint) |
+
+- **S6 thread-open split (10k, n=24 explicit cached opens, 12 Plain / 12 HTML,
+  all `ui.body.fetch=0 ms`)**: Plain (`renderer=bodyState`, n=12) median
+  50.0 ms, max 52.0 ms; HTML reused WebKit (`renderer=webView`, n=12) median
+  74.0 ms, max 76.0 ms; combined explicit S6 median 52.5 ms, p95 75.0 ms, max
+  76.0 ms. First WebKit paint of the session (from launch before
+  `cached_start`) was 523.0 ms. The summarizer p95 (157.0 ms) is driven by the
+  40 S2 folder-switch auto-opens (median 154.5, p95 158.0, max 179.0 ms).
+- **S1 scaling across 10k / 50k / 100k (n=20 process-cold launches each)**:
+  - **10k (10,000 cached)**: AX first row median 1241.0 / p95 1262.0 / max
+    1280.0 ms; log-only first `ui.list` reload median 600.35 / p95 627.4 ms;
+    first-page `cacheHit` 3.0 ms median/p95/max.
+  - **50k (25,500 cached, 51.0%)**: AX first row median 1251.5 / p95 2769.0 /
+    max 2968.0 ms (14 launches 1181–1563 ms, 6 tail launches 1794–2968 ms);
+    log-only first `ui.list` median 622.6 / p95 2152.0 ms; first-page
+    `cacheHit` 3.0 ms median/p95/max; idle RSS 212.1 MB median / 212.2 MB p95
+    (footprint 116.0 MB; `settled=false` due to 1.0–2.3% CPU blips, median
+    0.7%).
+  - **100k (21,450 cached, 21.45%)**: AX first row median 1238.5 / p95 1259.0 /
+    max 1267.0 ms (753 ms faster median than 2026-12-17's 1991.5 ms, n=10);
+    log-only first `ui.list` median 607.2 / p95 629.7 ms; first-page
+    `cacheHit` 3.0 ms median/p95/max; idle RSS 211.1 MB median/p95 (footprint
+    116.0 MB; `settled=false` due to 1.0–1.9% CPU blips, median 0.9%).
+- **Item 1 load-more cost per page as rows grow**:
+  - Backend `mail.messages.page path=server` is flat O(1) with page depth
+    (no OFFSET degradation across 1k–25.5k rows) and `mail.threads.resolve` is
+    0 ms across all 1,148 observed pages, while server page fetch time scales
+    with total server mailbox size: **45.0 ms** median at 10k (`p95 50.0`),
+    **176–182 ms** at 50k, and **506.0 ms** at 100k (`p95 524.0`).
+  - UI `ui.list path=loadMore` with O(1) scroll polling grows linearly at
+    **~22.5 ms per +1k loaded rows** on 50k (15.0 ms early cached -> 265 ms at
+    11k–12k cached -> 330.5 ms at 14k–15k server -> 475.5 ms at 20k–21k ->
+    583.5 ms at 25k–26k, >2× faster than 2026-12-17's 1.3 s at 21.3k rows)
+    once SwiftUI main-thread list layout outlasts the server interval. At 100k,
+    the 506 ms server interval gives SwiftUI time to finish laying out each
+    page before the next arrives, keeping `ui.list path=loadMore` at
+    505–547 ms from 1k to 21.45k rows. Paging 21k–25.5k rows into one session
+    still peaks at 3.56–4.12 GB RSS (3.34–3.95 GB footprint).
+- Note on AX calibration: the `ax_first_row_minus_first_ui_list` gap dropped
+  from ~748 ms (`3ece7f78`) to ~633–636 ms (`f8a984c7`) across 10k/50k/100k;
+  part of that reduction comes from restricting `perfdrive` to container-only
+  AX traversal with a 0.25 s messaging timeout.
+- Not measured in this run: scroll frame time (needs physical display),
+  sidebar resize, search, unified inbox, and background CPU.

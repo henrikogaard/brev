@@ -214,12 +214,33 @@ final class ReaderReplyDraft {
     }
 }
 
+/// Tracks the active quick-reply delivery generation without triggering SwiftUI
+/// view invalidations when stepping between messages (#269).
+@MainActor
+final class ReaderQuickReplyDeliveryTracker {
+    private(set) var generation = 0
+
+    /// Advances the active generation so any earlier in-flight delivery ignores
+    /// UI state updates after a target switch or cancellation.
+    @discardableResult
+    func advance() -> Int {
+        generation &+= 1
+        return generation
+    }
+
+    /// Returns `true` while `generation` still owns the bar's transient status.
+    func matches(_ generation: Int) -> Bool {
+        self.generation == generation
+    }
+}
+
 struct ReaderQuickReplyBar: View {
     private enum Status: Equatable {
         case sent
         case failed
     }
 
+    let targetID: MessageHeader.ID?
     let recipientName: String
     let onSend: (String) async -> Bool
     let onExpand: (String) -> Void
@@ -244,8 +265,10 @@ struct ReaderQuickReplyBar: View {
     @State private var pendingSendText: String?
     @State private var sendTask: Task<Void, Never>?
     @State private var status: Status?
+    @State private var deliveryTracker = ReaderQuickReplyDeliveryTracker()
 
     init(
+        targetID: MessageHeader.ID? = nil,
         recipientName: String,
         onSend: @escaping (String) async -> Bool,
         onExpand: @escaping (String) -> Void,
@@ -253,6 +276,7 @@ struct ReaderQuickReplyBar: View {
         draftWasSaved: Binding<Bool> = .constant(false),
         draft: Binding<String> = .constant("")
     ) {
+        self.targetID = targetID
         self.recipientName = recipientName
         self.onSend = onSend
         self.onExpand = onExpand
@@ -512,6 +536,9 @@ struct ReaderQuickReplyBar: View {
             if isCountingDown { announce(String(localized: "Sending", bundle: .module)) }
         }
         #endif
+        .onChange(of: targetID) { _, _ in
+            resetTransientStateForTargetChange()
+        }
         .onChange(of: isSending) { _, sending in
             workspace?.route.isEditing = sending
         }
@@ -521,6 +548,23 @@ struct ReaderQuickReplyBar: View {
                 sendTask?.cancel()
             }
         }
+    }
+
+    /// Resets transient send/status chrome when stepping to another message
+    /// without destroying and reconstructing the bar's view subtree (#269).
+    private func resetTransientStateForTargetChange() {
+        deliveryTracker.advance()
+        if remainingSeconds != nil {
+            sendTask?.cancel()
+            remainingSeconds = nil
+        }
+        if sendTask != nil { sendTask = nil }
+        if isSending {
+            workspace?.route.isEditing = false
+            isSending = false
+        }
+        if pendingSendText != nil { pendingSendText = nil }
+        if status != nil { status = nil }
     }
 
     #if os(iOS)
@@ -535,6 +579,8 @@ struct ReaderQuickReplyBar: View {
               !isSending,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let send = onSend
+        let draft = $draftText
+        let generation = deliveryTracker.advance()
         status = nil
         draftWasSaved = false
         pendingSendText = text
@@ -542,13 +588,13 @@ struct ReaderQuickReplyBar: View {
 
         let delaySeconds = ComposeUndoSendPolicy.delaySeconds()
         guard delaySeconds > 0 else {
-            sendTask = Task { await deliver(text, using: send) }
+            sendTask = Task { await deliver(text, draft: draft, generation: generation, using: send) }
             return
         }
 
         sendTask = Task {
             for remaining in ComposeUndoSendPolicy.countdownValues(for: delaySeconds) {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, deliveryTracker.matches(generation) else { return }
                 remainingSeconds = remaining
                 do {
                     try await Task.sleep(nanoseconds: 1_000_000_000)
@@ -556,13 +602,14 @@ struct ReaderQuickReplyBar: View {
                     return
                 }
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, deliveryTracker.matches(generation) else { return }
             remainingSeconds = nil
-            await deliver(text, using: send)
+            await deliver(text, draft: draft, generation: generation, using: send)
         }
     }
 
     private func cancelSend() {
+        deliveryTracker.advance()
         sendTask?.cancel()
         sendTask = nil
         remainingSeconds = nil
@@ -576,20 +623,25 @@ struct ReaderQuickReplyBar: View {
 
     private func deliver(
         _ text: String,
+        draft: Binding<String>,
+        generation: Int,
         using send: @escaping (String) async -> Bool
     ) async {
         let sent = await send(text)
+        if sent, draft.wrappedValue == text {
+            draft.wrappedValue = ""
+        }
+        guard deliveryTracker.matches(generation) else { return }
         sendTask = nil
         remainingSeconds = nil
         isSending = false
         pendingSendText = nil
         if sent {
-            if draftText == text { draftText = "" }
             draftWasSaved = false
             status = .sent
             Task {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
-                if status == .sent {
+                if deliveryTracker.matches(generation), status == .sent {
                     status = nil
                 }
             }

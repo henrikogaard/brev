@@ -4,6 +4,10 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Fixed: on Mac, opening All Inboxes and pressing the Down arrow with no message selected now selects the first message instead of leaving focus outside the list; holding Up or Down in All Inboxes now repeats like folder lists (#269).
+- Fixed: stepping quickly through rich HTML messages in the reader on a busy Mac no longer falls back prematurely to plain text when a navigation is cancelled or a WebContent process termination overlaps the message switch (#269).
+- Fixed: dragging messages from a folder list to a folder in the sidebar works again on Mac, and dragging messages from All Inboxes now works even when no message is selected or another account's message is selected (#269).
+- On Mac, stepping through messages in the list does less SwiftUI work in the reader pane, toolbar and AI Sidebar sender panel. Over 20 Down-arrow steps in a 10k-message test mailbox, reader and context action callbacks dropped by 59% (3,342 to 1,368) and total SwiftUI updates dropped by 18% (544,952 to 448,026), with no launch regression (#269).
 - On Mac, moving onto an unread message in the message list, with the arrow keys or a click, now rebuilds the list two times instead of four while Brev marks the message read. All Inboxes skips one of those rebuilds too. Over 20 arrow-key steps in a 10k-message test mailbox, SwiftUI updated message rows about half as often (about 4,000 times instead of 8,000) (#269).
 - Fixed: on Mac, moving through the message list or All Inboxes with the arrow keys rebuilt the whole list on every step again, because the list's focus outline read the selection. It now redraws only the rows whose selection changed. Over 20 steps in a 10k-message test mailbox, SwiftUI updated about 7,100 list rows instead of 13,300, and spent about 2.1 s instead of 2.6 s on view updates in total (#269).
 - Loading older messages in large IMAP folders no longer re-reads the whole folder from Brev's local cache for each page.

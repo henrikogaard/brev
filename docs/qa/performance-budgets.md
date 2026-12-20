@@ -27,6 +27,10 @@ rules.
 
 The hard limits are enforced by `scripts/performance-budget-gate.sh`.
 
+### Sign-off
+
+- **Signed off 2026-12-19 (Henrik):** Confirmed the targets and hard limits above as written (`800/1500 ms` usable inbox, `200/400 ms` query, `300/600 ms` thread open, `16/32 ms` scroll frame p95, `600/900 MB` idle RSS) against the latest 10k Release `-O` Dovecot measurements (`cached_inbox_usable_ms` p95 `1,429 ms` on 2026-12-19, `cached_inbox_query_ms` `1–3 ms`, `cached_thread_open_ms` p95 `155 ms`, `idle_resident_memory_mb` p95 `267.3 MB`; `list_scroll_frame_p95_ms` remains unmeasured on the headless mini, with scroll busy-run proxy p95 `19 ms`). The follow-up 10k/50k/100k Dovecot run on `main` `f8a984c7` (`docs/qa/results/performance-live-2026-12-19-dovecot.json`) subsequently measured 10k S1 p95 `1,262 ms`, S2 query p95 `1.0 ms`, S6 thread open p95 `157.0 ms`, and S9 idle RSS p95 `210.4 MB`.
+
 ## Running the Gate
 
 ### Policy self-test (no live app required)

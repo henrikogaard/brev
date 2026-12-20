@@ -142,8 +142,8 @@ final class MessageAttachmentController: ObservableObject {
     /// Drops the in-flight download so its reply is ignored (message change).
     func cancelActiveDownload() {
         activeRequest = nil
-        downloadingAttachmentID = nil
-        downloadedURLs.removeAll()
+        if downloadingAttachmentID != nil { downloadingAttachmentID = nil }
+        if !downloadedURLs.isEmpty { downloadedURLs.removeAll() }
         if let pendingDriveSave, !pendingDriveSave.isValid() {
             pendingDriveSave.payload.clear()
             self.pendingDriveSave = nil

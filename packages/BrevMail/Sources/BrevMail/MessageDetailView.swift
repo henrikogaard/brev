@@ -42,7 +42,10 @@ struct ReaderQuickReplyFooter: View {
     let bar: ReaderQuickReplyBar
 
     var body: some View {
-        bar.id(targetID)
+        // Preserve bar identity across selection steps so SwiftUI updates the
+        // prompt and draft binding in place instead of tearing down the glass
+        // container, text field, and buttons on every arrow-key step (#269).
+        bar
     }
 }
 
@@ -1048,10 +1051,11 @@ public struct MessageDetailView: View {
                 // condensation. The context menu below still carries both.
             }
             .contextMenu {
-                // Reader-body context menu: the same consolidated reader inventory
-                // as the overflow menu, so right-click/long-press parity with the
-                // row context menu holds without duplicating a second list.
-                readerMenuButtons(for: header)
+                // Reader-body context menu: deferred inside a leaf view so the
+                // consolidated reader inventory is only built when the menu opens (#269).
+                DeferredReaderContextMenu {
+                    readerMenuButtons(for: header)
+                }
             }
             .modifier(MessageDetailLinkOpenURLModifier(
                 analysis: securityAnalysis,
@@ -2312,8 +2316,18 @@ public struct MessageDetailView: View {
         }
     }
 
+    /// Only expose `messageBody` when it belongs to the currently displayed
+    /// `header`, so fast selection steps do not feed the previous message's
+    /// HTML into `HTMLBodyWebView` under the next message's identity before
+    /// `reload()` runs.
+    private func activeMessageBody(for header: MessageHeader) -> MessageBody? {
+        guard let messageBody, messageBody.messageID == header.id else { return nil }
+        return messageBody
+    }
+
     private func bodyPresentation(for header: MessageHeader) -> MessageDetailBodyPresentation {
-        let html = messageBody?.html
+        let activeBody = activeMessageBody(for: header)
+        let html = activeBody?.html
         let remoteContentState = html.map {
             messageRemoteContentState(for: $0, header: header)
         }
@@ -2322,8 +2336,8 @@ public struct MessageDetailView: View {
                 isLoading: isLoading,
                 errorMessage: errorMessage,
                 html: html,
-                plainText: messageBody?.plainText,
-                renderedHTML: renderedHTML,
+                plainText: activeBody?.plainText,
+                renderedHTML: activeBody != nil ? renderedHTML : nil,
                 useRichRenderer: usesRichHTMLBodyRenderer,
                 isRemoteContentBlocked: remoteContentState?.isBlocked == true
             )
@@ -2356,7 +2370,8 @@ public struct MessageDetailView: View {
 
     @ViewBuilder
     private func bodyContent(for header: MessageHeader) -> some View {
-        let html = messageBody?.html
+        let activeBody = activeMessageBody(for: header)
+        let html = activeBody?.html
         let remoteContentState = html.map {
             messageRemoteContentState(for: $0, header: header)
         }
@@ -2424,7 +2439,7 @@ public struct MessageDetailView: View {
                 // `loadMessage` flips `isLoading`. Render the skeleton in
                 // that window so the body area never flashes a blank or a
                 // premature "no content" label.
-                if messageBody == nil {
+                if activeBody == nil {
                     BrevSkeletonText(lineCount: 8)
                         .padding(.vertical, BrevSpacing.sm)
                 } else {
@@ -2441,8 +2456,12 @@ public struct MessageDetailView: View {
     /// instead of showing literal angle brackets.
     @ViewBuilder
     private func quotedPlainBody(_ text: String) -> some View {
-        PlainReaderBody(text: text, revision: messageBodyRevision, style: messageBodyStyle)
-            .id(header?.id)
+        PlainReaderBody(
+            text: text,
+            revision: messageBodyRevision,
+            style: messageBodyStyle,
+            messageID: header?.id
+        )
     }
 
     @ViewBuilder
@@ -2477,7 +2496,7 @@ public struct MessageDetailView: View {
                 onDidFinishRendering: {
                     finishMessageOpenTiming(messageID: header.id, renderer: .webView)
                 },
-                fallbackText: messageBody?.plainText
+                fallbackText: activeMessageBody(for: header)?.plainText
             )
         }
     }
@@ -2784,10 +2803,10 @@ public struct MessageDetailView: View {
         let matchingPreload = preloadedBody?.messageID == header.id ? preloadedBody : nil
         // A preloaded HTML document still needs its own privacy analysis before display.
         if matchingPreload == nil || matchingPreload?.html != nil || messageBody?.messageID != header.id {
-            resetState(for: .messageLoadStarted)
-            if let previewText = MessageDetailPresentation.previewFallbackPlainText(header.snippet) {
-                setMessageBody(MessageBody(messageID: header.id, plainText: previewText))
+            let previewBody = MessageDetailPresentation.previewFallbackPlainText(header.snippet).map {
+                MessageBody(messageID: header.id, plainText: $0)
             }
+            resetState(for: .messageLoadStarted, replacementBody: previewBody)
             isLoading = true
         }
         do {
@@ -2998,50 +3017,61 @@ public struct MessageDetailView: View {
         messageBodyRevision &+= 1
     }
 
-    private func resetState(for reason: MessageDetailStateResetReason) {
+    private func resetState(
+        for reason: MessageDetailStateResetReason,
+        replacementBody: MessageBody? = nil
+    ) {
         for field in MessageDetailStateResetPolicy.clearedFields(for: reason) {
             switch field {
             case .messageBody:
-                setMessageBody(nil)
-                inlineCIDReferencedContentIDs = []
-                messageSecurityState = .none
+                setMessageBody(replacementBody)
+                if !inlineCIDReferencedContentIDs.isEmpty { inlineCIDReferencedContentIDs = [] }
+                if messageSecurityState != .none { messageSecurityState = .none }
             case .renderedHTML:
-                renderedHTML = nil
+                if renderedHTML != nil { renderedHTML = nil }
             case .bodyLoadError:
-                errorMessage = nil
+                if errorMessage != nil { errorMessage = nil }
             case .bodyLoadFallbackNotice:
-                bodyLoadFallbackNotice = nil
+                if bodyLoadFallbackNotice != nil { bodyLoadFallbackNotice = nil }
             case .loading:
-                isLoading = false
+                if isLoading { isLoading = false }
             case .readStatus:
-                readStatus = nil
+                if readStatus != nil { readStatus = nil }
             case .downloadingAttachment:
-                attachmentController.downloadingAttachmentID = nil
+                if attachmentController.downloadingAttachmentID != nil {
+                    attachmentController.downloadingAttachmentID = nil
+                }
             case .attachmentError:
-                attachmentController.error = nil
+                if attachmentController.error != nil {
+                    attachmentController.error = nil
+                }
             case .recipientsExpansion:
-                isRecipientsExpanded = false
+                if isRecipientsExpanded { isRecipientsExpanded = false }
             case .parsedInvite:
-                parsedInvite = nil
-                calendarInviteEvent = nil
+                if parsedInvite != nil { parsedInvite = nil }
+                if calendarInviteEvent != nil { calendarInviteEvent = nil }
             case .inviteLoadStatus:
-                inviteLoadStatus = nil
+                if inviteLoadStatus != nil { inviteLoadStatus = nil }
             case .remoteContentOverride:
-                showRemoteContent = false
+                if showRemoteContent { showRemoteContent = false }
             case .calendarResponse:
-                calendarResponse = nil
+                if calendarResponse != nil { calendarResponse = nil }
             case .inviteResponseConfirmation:
-                inviteResponseConfirmation = nil
+                if inviteResponseConfirmation != nil { inviteResponseConfirmation = nil }
             case .inviteResponseStatus:
-                inviteResponseStatus = nil
+                if inviteResponseStatus != nil { inviteResponseStatus = nil }
             case .failedInviteResponse:
-                failedInviteResponse = nil
+                if failedInviteResponse != nil { failedInviteResponse = nil }
             case .inviteResponseProgress:
-                isRespondingToInvite = false
+                if isRespondingToInvite { isRespondingToInvite = false }
             case .listUnsubscribeConfirmation:
-                clearPendingListUnsubscribeAction()
+                if pendingListUnsubscribeAction != nil || isShowingListUnsubscribeConfirmation {
+                    clearPendingListUnsubscribeAction()
+                }
             case .quickLookPreview:
-                attachmentController.quickLookURL = nil
+                if attachmentController.quickLookURL != nil {
+                    attachmentController.quickLookURL = nil
+                }
             }
         }
     }
@@ -3341,6 +3371,14 @@ public struct MessageDetailView: View {
             )
         }
         return await MessageHTMLImporter.importAttributedHTML(importHTML)
+    }
+}
+
+private struct DeferredReaderContextMenu<MenuContent: View>: View {
+    @ViewBuilder let buildMenu: () -> MenuContent
+
+    var body: some View {
+        buildMenu()
     }
 }
 
