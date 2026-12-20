@@ -10,6 +10,9 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+#if os(macOS)
+import AppKit
+#endif
 import BrevBackend
 @testable import BrevMail
 import BrevSettings
@@ -176,6 +179,47 @@ struct SignInCodePanelTests {
             #expect(used.count == (opened ? 1 : 0))
             #expect(controller.stateController.activePresentation == nil)
         }
+    }
+
+    @Test("hosted macOS NSPanel stays non-activating, keeps host first responder, and hides on timeout")
+    func hostedNonActivatingPanelAndTimeoutDismissal() async throws {
+        _ = NSApplication.shared
+        let hostWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 140))
+        hostWindow.contentView = editor
+        hostWindow.makeFirstResponder(editor)
+        defer { hostWindow.orderOut(nil) }
+
+        let controller = SignInCodePanelController(pasteboard: MockConcealedPasteboard())
+        defer { controller.dismiss(accountID: "acct-1") }
+
+        controller.present(SignInCodePresentation(
+            accountID: "acct-1",
+            messageID: "msg-timeout",
+            folderID: "INBOX",
+            sender: "GitHub",
+            content: .code("482913"),
+            timeout: 1
+        ))
+
+        let panel = try #require(controller.panelForTesting)
+        #expect(panel.styleMask.contains(.nonactivatingPanel))
+        #expect(panel.level == .floating)
+        #expect(panel.hidesOnDeactivate == false)
+        #expect(panel.isKeyWindow == false)
+        #expect(hostWindow.firstResponder === editor)
+
+        // Wait up to 3 s for the 1 s timeout + 150 ms auto-hide watcher to dismiss and hide the panel.
+        for _ in 0 ..< 60 where controller.stateController.activePresentation != nil || panel.isVisible {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(controller.stateController.activePresentation == nil)
+        #expect(panel.isVisible == false)
     }
     #endif
 
