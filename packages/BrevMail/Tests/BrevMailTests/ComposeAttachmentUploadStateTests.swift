@@ -77,11 +77,12 @@ struct ComposeAttachmentUploadStateTests {
         #expect(ComposeAttachmentUploadState.unresolvedFailureMessage(for: [retrying]) == nil)
     }
 
-    @Test("autosave does not upload attachment bytes")
+    @Test("periodic autosave skips attachment upload while dismissal save uploads pending files")
     func autosaveDoesNotUploadAttachmentBytes() {
         #expect(ComposeAttachmentUploadState.shouldUploadAttachments(for: .send))
         #expect(ComposeAttachmentUploadState.shouldUploadAttachments(for: .saveDraft))
         #expect(!ComposeAttachmentUploadState.shouldUploadAttachments(for: .autoSaveDraft))
+        #expect(ComposeAttachmentUploadState.shouldUploadAttachments(for: .autoSaveDraft, isDismissal: true))
     }
 
     @Test("inline attachment IDs survive regular attachment upload reconciliation")

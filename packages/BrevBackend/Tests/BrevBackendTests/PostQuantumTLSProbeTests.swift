@@ -47,7 +47,9 @@ import Testing
 /// has already been chosen by then. Do not trust the throwaway certificate.
 @Suite("PostQuantumTLSProbe")
 struct PostQuantumTLSProbeTests {
-    private static let host = "127.0.0.1"
+    private static var host: String {
+        ProcessInfo.processInfo.environment["BREV_PQ_TLS_HOST"] ?? "127.0.0.1"
+    }
 
     private static func port(_ name: String) -> UInt16? {
         let environment = ProcessInfo.processInfo.environment
@@ -55,21 +57,26 @@ struct PostQuantumTLSProbeTests {
         return UInt16(raw)
     }
 
+    private static var loginSyncEnabled: Bool {
+        ProcessInfo.processInfo.environment["BREV_PQ_TLS_LOGIN_SYNC"] == "1"
+    }
+
     @Test(
-        "implicit TLS handshake reaches the probe server",
+        "implicit TLS handshake reaches the probe server (IMAP 993)",
         .enabled(if: port("BREV_PQ_TLS_IMPLICIT_PORT") != nil)
     )
     func implicitTLS() async throws {
         let port = try #require(Self.port("BREV_PQ_TLS_IMPLICIT_PORT"))
-        let socket = MailSocketConnectionFactory.make(host: Self.host, port: port, tlsMode: .implicit)
-        defer { Task { await socket.close() } }
-        let error = await #expect(throws: MailSocketError.self) { try await socket.connect() }
-        print("PQ probe implicit: handshake ended with \(String(describing: error))")
-        // After the 30 s connect timeout, the error names the rejected certificate.
-        let plainTimeout = MailSocketError.connectionFailed(
-            NWConnectionSocketTransport.timeoutReason(lastWaitingError: nil)
-        )
-        #expect(error != plainTimeout)
+        try await probeImplicitTLS(port: port, label: "IMAP implicit")
+    }
+
+    @Test(
+        "implicit TLS handshake reaches the probe server (SMTP 465)",
+        .enabled(if: port("BREV_PQ_TLS_IMPLICIT_SMTP_PORT") != nil)
+    )
+    func implicitSMTPProbe() async throws {
+        let port = try #require(Self.port("BREV_PQ_TLS_IMPLICIT_SMTP_PORT"))
+        try await probeImplicitTLS(port: port, label: "SMTP implicit")
     }
 
     @Test(
@@ -90,6 +97,54 @@ struct PostQuantumTLSProbeTests {
         try await probeStartTLS(port: port, commands: ["EHLO probe\r\n", "STARTTLS\r\n"], ready: "220 ")
     }
 
+    @Test(
+        "implicit TLS IMAP login and folder/inbox sync succeeds against a trusted test server",
+        .enabled(if: loginSyncEnabled && port("BREV_PQ_TLS_TRUSTED_IMPLICIT_IMAP_PORT") != nil)
+    )
+    func trustedImplicitIMAPLoginSync() async throws {
+        let port = try #require(Self.port("BREV_PQ_TLS_TRUSTED_IMPLICIT_IMAP_PORT"))
+        try await runIMAPLoginAndSync(port: port, tlsMode: .implicit)
+    }
+
+    @Test(
+        "STARTTLS IMAP login and folder/inbox sync succeeds against a trusted test server",
+        .enabled(if: loginSyncEnabled && port("BREV_PQ_TLS_TRUSTED_STARTTLS_IMAP_PORT") != nil)
+    )
+    func trustedStartTLSIMAPLoginSync() async throws {
+        let port = try #require(Self.port("BREV_PQ_TLS_TRUSTED_STARTTLS_IMAP_PORT"))
+        try await runIMAPLoginAndSync(port: port, tlsMode: .startTLS)
+    }
+
+    @Test(
+        "implicit TLS SMTP credential validation succeeds against a trusted test server",
+        .enabled(if: loginSyncEnabled && port("BREV_PQ_TLS_TRUSTED_IMPLICIT_SMTP_PORT") != nil)
+    )
+    func trustedImplicitSMTPValidate() async throws {
+        let port = try #require(Self.port("BREV_PQ_TLS_TRUSTED_IMPLICIT_SMTP_PORT"))
+        try await runSMTPValidate(port: port, tlsMode: .implicit)
+    }
+
+    @Test(
+        "STARTTLS SMTP credential validation succeeds against a trusted test server",
+        .enabled(if: loginSyncEnabled && port("BREV_PQ_TLS_TRUSTED_STARTTLS_SMTP_PORT") != nil)
+    )
+    func trustedStartTLSSMTPValidate() async throws {
+        let port = try #require(Self.port("BREV_PQ_TLS_TRUSTED_STARTTLS_SMTP_PORT"))
+        try await runSMTPValidate(port: port, tlsMode: .startTLS)
+    }
+
+    private func probeImplicitTLS(port: UInt16, label: String) async throws {
+        let socket = MailSocketConnectionFactory.make(host: Self.host, port: port, tlsMode: .implicit)
+        defer { Task { await socket.close() } }
+        let error = await #expect(throws: MailSocketError.self) { try await socket.connect() }
+        print("PQ probe \(label): handshake ended with \(String(describing: error))")
+        // After the 30 s connect timeout, the error names the rejected certificate.
+        let plainTimeout = MailSocketError.connectionFailed(
+            NWConnectionSocketTransport.timeoutReason(lastWaitingError: nil)
+        )
+        #expect(error != plainTimeout)
+    }
+
     /// Reads the greeting, sends each plaintext command, checks that the last
     /// reply starts with `ready`, then upgrades the same stream to TLS.
     private func probeStartTLS(port: UInt16, commands: [String], ready: String) async throws {
@@ -107,5 +162,59 @@ struct PostQuantumTLSProbeTests {
         // A rejected certificate must end in an error. Before #401 the upgrade waited forever.
         let error = await #expect(throws: MailSocketError.self) { try await transport.upgradeToTLS() }
         print("PQ probe STARTTLS: handshake ended with \(String(describing: error))")
+    }
+
+    private func runIMAPLoginAndSync(port: UInt16, tlsMode: MailServerTLSMode) async throws {
+        let config = Self.accountConfiguration(imapPort: port, imapTLS: tlsMode, smtpPort: 465, smtpTLS: .implicit)
+        let credential = Self.testCredential()
+        let client = IMAPSessionClient(
+            transport: NetworkIMAPSessionTransport(),
+            responseTimeoutNanoseconds: 15_000_000_000
+        )
+        let folders = try await client.loginAndListFolders(configuration: config, credential: credential)
+        #expect(folders.contains { $0.path.caseInsensitiveCompare("INBOX") == .orderedSame })
+        let page = try await client.loginAndListMessages(
+            configuration: config,
+            credential: credential,
+            folderPath: "INBOX",
+            limit: 10
+        )
+        #expect(!page.messages.isEmpty)
+        await client.disconnect()
+    }
+
+    private func runSMTPValidate(port: UInt16, tlsMode: MailServerTLSMode) async throws {
+        let config = Self.accountConfiguration(imapPort: 993, imapTLS: .implicit, smtpPort: port, smtpTLS: tlsMode)
+        let credential = Self.testCredential()
+        let client = SMTPSessionClient(
+            transport: NetworkSMTPSessionTransport(),
+            responseTimeoutNanoseconds: 15_000_000_000
+        )
+        try await client.loginAndValidateCredentials(configuration: config, credential: credential)
+    }
+
+    private static func accountConfiguration(
+        imapPort: UInt16,
+        imapTLS: MailServerTLSMode,
+        smtpPort: UInt16,
+        smtpTLS: MailServerTLSMode
+    ) -> IMAPAccountConfiguration {
+        IMAPAccountConfiguration(
+            accountID: "pq-tls-probe",
+            emailAddress: "probe@brev.test",
+            displayName: "PQ Probe",
+            incoming: MailServerSettings(kind: .imap, host: host, port: imapPort, tlsMode: imapTLS),
+            outgoing: MailServerSettings(kind: .smtp, host: host, port: smtpPort, tlsMode: smtpTLS),
+            credentialID: "pq-tls-probe"
+        )
+    }
+
+    private static func testCredential() -> MailAccountCredential {
+        MailAccountCredential(
+            incomingUsername: "probe@brev.test",
+            outgoingUsername: "probe@brev.test",
+            secret: "probe-test-secret",
+            authentication: .password
+        )
     }
 }

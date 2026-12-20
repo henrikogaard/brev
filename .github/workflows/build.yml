@@ -256,6 +256,8 @@ jobs:
             -parallel-testing-enabled NO \
             -only-testing:BrevMailTests/BrevMailRootLaunchTests \
             -only-testing:BrevMailTests/ComposeBodyEditorAppearanceIOSTests \
+            -only-testing:BrevMailTests/ComposeDraftPreservationIOSTests \
+            -only-testing:BrevMailTests/ComposeListIOSTests \
             test
 
       - name: Test stable non-WebKit BrevMail snapshots on iOS Simulator

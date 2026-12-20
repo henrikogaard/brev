@@ -914,6 +914,120 @@ struct ComposeDraftPreservationTests {
         #expect(try await backend.draft(for: original.remoteID ?? original.id) == original)
     }
 
+    @Test(
+        "macOS restart boundary preserves saved and crash-recovered rich drafts across separate sessions",
+        arguments: [false, true]
+    )
+    func restartBoundaryPreservesRichDraft(editedBeforeRestart: Bool) async throws {
+        let backend = MockBackend()
+        let mailbox = try await backend.currentMailbox()
+        let source = backend.sourceID(for: mailbox)
+        let defaultsName = "ComposeDraftPreservationTests.restart.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+
+        let initialHTML = "<strong>Intro</strong> <em>note</em><ul><li>Alpha</li><li>Beta</li></ul><div><br></div>End"
+        let saved = try await backend.save(draft: Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Restart boundary macOS",
+            htmlBody: initialHTML
+        ), sourceID: source)
+
+        // Session 1: open, optionally edit + autosave, then tear down host without explicit close.
+        let session1 = try Harness(
+            backend: backend,
+            original: saved,
+            recovery: false,
+            sourceID: source,
+            sharedDefaults: defaults
+        )
+        try await session1.prepare()
+        let editor1 = try #require(session1.editor)
+        if editedBeforeRestart {
+            editor1.insertText(" persisted", replacementRange: NSRange(location: (editor1.string as NSString).length, length: 0))
+            session1.host?.layoutSubtreeIfNeeded()
+        }
+        await session1.mounted?.autoSaveDraftAfterInactivity()
+        let afterSession1 = try #require(await backend.draft(for: saved.remoteID ?? saved.id, sourceID: source))
+        let recoverySnapshot = try #require(
+            ComposeDraftRecoveryStore.load(accountID: backend.account.id, sourceID: source, defaults: defaults)
+        )
+        #expect(recoverySnapshot.draftID == afterSession1.id)
+        session1.dispose(removeDefaults: false)
+
+        // Session 2: fresh ComposeView recovering from persisted Draft + recovery store.
+        let session2 = try Harness(
+            backend: backend,
+            original: afterSession1,
+            recovery: true,
+            sourceID: source,
+            sharedDefaults: defaults
+        )
+        defer { session2.dispose(removeDefaults: false) }
+        try await session2.prepare()
+        let editor2 = try #require(session2.editor)
+        if editedBeforeRestart {
+            #expect(editor2.string.hasSuffix("End persisted"))
+        } else {
+            #expect(editor2.string == "Intro note\nAlpha\nBeta\n\nEnd")
+        }
+        await session2.mounted?.saveDraft()
+        let afterSession2 = try #require(await backend.draft(for: afterSession1.remoteID ?? afterSession1.id, sourceID: source))
+        #expect(afterSession2.htmlBody == afterSession1.htmlBody)
+        #expect(afterSession2.htmlBody.contains("<strong>Intro</strong>"))
+        #expect(afterSession2.htmlBody.contains("<em>note</em>"))
+        #expect(afterSession2.htmlBody.contains("<ul><li>Alpha</li><li>Beta</li></ul>"))
+        if editedBeforeRestart {
+            #expect(afterSession2.htmlBody.contains("End persisted"))
+        }
+    }
+
+    @Test("closing a mounted composer uploads newly attached files with the dismissal draft save")
+    func dismissalCloseUploadsPendingAttachments() async throws {
+        let backend = MockBackend()
+        let mailbox = try await backend.currentMailbox()
+        let source = backend.sourceID(for: mailbox)
+        let original = try await backend.save(draft: Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Dismissal attachment",
+            htmlBody: "<strong>Body</strong>"
+        ), sourceID: source)
+
+        let payload = Data("dismissal attachment bytes".utf8)
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dismissal-attach-\(UUID().uuidString).txt")
+        try payload.write(to: tempURL)
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let harness = try Harness(backend: backend, original: original, sourceID: source)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        await mounted.importAttachments(from: [tempURL])
+        harness.host?.layoutSubtreeIfNeeded()
+
+        mounted.close()
+        await harness.render { !harness.completions.isEmpty }
+        #expect(!harness.completions.isEmpty)
+
+        let saved = try #require(await backend.draft(for: original.remoteID ?? original.id, sourceID: source))
+        #expect(saved.attachmentIDs.count == 1)
+        let localAttachments = try await backend.localDraftAttachments(for: saved, sourceID: source)
+        #expect(localAttachments.count == 1)
+        #expect(localAttachments.first?.filename == tempURL.lastPathComponent)
+        #expect(localAttachments.first?.data == payload)
+
+        let reopened = try await ComposeDraftRestoration.resolveExisting(
+            draft: saved,
+            backend: backend,
+            sourceID: source
+        )
+        #expect(reopened.attachments.map(\.data) == [payload])
+        #expect(reopened.draft.htmlBody == "<strong>Body</strong>")
+    }
+
     private enum DraftSaveFailure: Error {
         case failed
     }
@@ -1072,13 +1186,20 @@ struct ComposeDraftPreservationTests {
             format: String = "richText",
             sourceID: MailSourceID? = nil,
             attachments: [MIMEMessageAttachment] = [],
-            isServerSourced: Bool = false
+            isServerSourced: Bool = false,
+            sharedDefaults: UserDefaults? = nil
         ) throws {
-            defaults = try #require(UserDefaults(suiteName: defaultsName))
+            if let sharedDefaults {
+                defaults = sharedDefaults
+            } else {
+                defaults = try #require(UserDefaults(suiteName: defaultsName))
+            }
             accountID = backend.account.id
             self.sourceID = sourceID
             defaults.set(format, forKey: "compose.messageFormat")
-            if recovery, let snapshot = ComposeDraftRecoverySnapshot.recoverableNewMessageDraft(from: original) {
+            if recovery,
+               ComposeDraftRecoveryStore.load(accountID: accountID, sourceID: sourceID, defaults: defaults) == nil,
+               let snapshot = ComposeDraftRecoverySnapshot.recoverableNewMessageDraft(from: original) {
                 ComposeDraftRecoveryStore.save(snapshot, accountID: accountID, sourceID: sourceID, defaults: defaults)
             }
             var view = ComposeView(
@@ -1133,12 +1254,14 @@ struct ComposeDraftPreservationTests {
             return view.subviews.lazy.compactMap { editor(in: $0) }.first
         }
 
-        func dispose() {
+        func dispose(removeDefaults: Bool = true) {
             host?.rootView = AnyView(EmptyView())
             host?.layoutSubtreeIfNeeded()
             host = nil
             mounted = nil
-            defaults.removePersistentDomain(forName: defaultsName)
+            if removeDefaults {
+                defaults.removePersistentDomain(forName: defaultsName)
+            }
         }
     }
 }

@@ -1,0 +1,492 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+#if os(iOS)
+@testable import BrevBackend
+@testable import BrevMail
+import SwiftUI
+import Testing
+import UIKit
+
+@Suite("Compose draft preservation on iOS", .serialized)
+@MainActor
+struct ComposeDraftPreservationIOSTests {
+    @Test(
+        "actual serializer multiline output restores on iOS without rewriting HTML",
+        arguments: [false, true], [false, true]
+    )
+    func serializedMultilineBody(recovery: Bool, autosave: Bool) async throws {
+        let text = "Bold Italic Underline Link\n\nSecond paragraph"
+        let baseFont = UIFont.systemFont(ofSize: 15)
+        let authored = NSMutableAttributedString(string: text, attributes: [.font: baseFont])
+        for (word, trait) in [("Bold", UIFontDescriptor.SymbolicTraits.traitBold), ("Italic", .traitItalic)] {
+            authored.addAttribute(
+                .font,
+                value: Self.emphasizedFont(trait, base: baseFont),
+                range: (text as NSString).range(of: word)
+            )
+        }
+        authored.addAttribute(.underlineStyle, value: 1, range: (text as NSString).range(of: "Underline"))
+        try authored.addAttribute(
+            .link,
+            value: #require(URL(string: "https://example.invalid/help")),
+            range: (text as NSString).range(of: "Link")
+        )
+        let html = ComposeRichTextHTMLSerializer.html(from: authored)
+        #expect(html ==
+            "<strong>Bold</strong> <em>Italic</em> <u>Underline</u> <a href=\"https://example.invalid/help\">Link</a><br><br>Second paragraph")
+        let backend = MockBackend()
+        let original = try await backend.save(draft: Draft(id: UUID().uuidString, subject: "Serialized iOS", htmlBody: html))
+        let harness = try Harness(backend: backend, original: original, recovery: recovery)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let native = try #require(harness.editor)
+        #expect(native.text == text)
+        if autosave {
+            await harness.mounted?.autoSaveDraftAfterInactivity()
+        } else {
+            await harness.mounted?.saveDraft()
+        }
+        #expect(try await backend.draft(for: original.remoteID ?? original.id) == original)
+    }
+
+    @Test(
+        "hosted iOS existing and recovered drafts retain rich HTML through Save and autosave",
+        arguments: [false, true], [false, true]
+    )
+    func noEditSave(recovery: Bool, autosave: Bool) async throws {
+        let backend = MockBackend()
+        let html = "<strong>Bold</strong> <em>Italic</em> <u>Underline</u> "
+            + "<a href=\"https://example.invalid/help\">Link</a><br>Second paragraph"
+        let original = try await backend.save(draft: Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Rich draft iOS",
+            htmlBody: html
+        ))
+        let harness = try Harness(backend: backend, original: original, recovery: recovery)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let native = try #require(harness.editor)
+        #expect(native.allowsEditingTextAttributes)
+        let mounted = try #require(harness.mounted)
+        if autosave {
+            await mounted.autoSaveDraftAfterInactivity()
+        } else {
+            await mounted.saveDraft()
+        }
+        let persisted = try #require(await backend.draft(for: original.remoteID ?? original.id))
+        #expect(persisted.htmlBody == html)
+        #expect(persisted.id == original.id)
+        #expect(persisted.remoteID == original.remoteID)
+    }
+
+    @Test(
+        "paragraphs, lists, nested emphasis/links and quoted lines reopen on iOS and save back unchanged",
+        arguments: [
+            (
+                "<strong><em>Both</em></strong> and <strong><a href=\"https://example.invalid/doc\">Link</a></strong><br><br>Second",
+                "Both and Link\n\nSecond"
+            ),
+            ("<ul><li>one</li><li>two</li></ul><div><br></div>after", "one\ntwo\n\nafter"),
+            ("<ol><li>first</li><li>second</li></ol><div><br></div>tail", "first\nsecond\n\ntail"),
+            (
+                "Top<br>&gt; first <strong>and</strong> more<br><blockquote>second</blockquote>",
+                "Top\n> first and more\n> second"
+            ),
+            ("<em>&gt; quoted line</em>", "> quoted line")
+        ], [false, true]
+    )
+    func serializerRoundTripFixtures(fixture: (html: String, text: String), autosave: Bool) async throws {
+        let backend = MockBackend()
+        let original = try await backend.save(draft: Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Round trip iOS",
+            htmlBody: fixture.html
+        ))
+        let harness = try Harness(backend: backend, original: original)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let native = try #require(harness.editor)
+        #expect(native.text == fixture.text)
+        #expect(ComposeRichTextHTMLSerializer.html(from: native.attributedText) == fixture.html)
+        if autosave {
+            await harness.mounted?.autoSaveDraftAfterInactivity()
+        } else {
+            await harness.mounted?.saveDraft()
+        }
+        #expect(try await backend.draft(for: original.remoteID ?? original.id)?.htmlBody == fixture.html)
+    }
+
+    @Test("native iOS edit and Send retain restored rich semantics", arguments: [false, true], [false, true])
+    func editRoundTrip(recovery: Bool, send: Bool) async throws {
+        let backend = MockBackend()
+        let original = try await backend.save(draft: Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: UUID().uuidString,
+            htmlBody: "<strong>Bold</strong> <em>Italic</em> <u>Underline</u> "
+                + "<a href=\"https://example.invalid/help\">Link</a><br>Second paragraph"
+        ))
+        let harness = try Harness(backend: backend, original: original, recovery: recovery)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let native = try #require(harness.editor)
+        let beforeLength = (native.text as NSString).length
+        native.selectedRange = NSRange(location: beforeLength, length: 0)
+        native.insertText(" edited")
+        harness.layout()
+        let mounted = try #require(harness.mounted)
+        let html: String
+        if send {
+            await mounted.send(bypassingSendGuard: true)
+            let sent = try #require(await backend.folders().first { $0.role == .sent })
+            let header = try #require(await backend.messages(in: sent, pageToken: nil).0.first { $0.subject == original.subject })
+            html = try #require(await backend.body(for: header.id).html)
+        } else {
+            await mounted.saveDraft()
+            html = try #require(await backend.draft(for: original.remoteID ?? original.id)).htmlBody
+        }
+        #expect(html.contains("<strong>Bold</strong>"))
+        #expect(html.contains("<em>Italic</em>"))
+        #expect(html.contains("<u>Underline</u>"))
+        #expect(html.contains("<a href=\"https://example.invalid/help\">Link</a>"))
+        #expect(html.contains("<br>Second paragraph edited"))
+    }
+
+    @Test(
+        "iOS restart boundary preserves saved and crash-recovered rich drafts across separate sessions",
+        arguments: [false, true]
+    )
+    func restartBoundaryPreservesRichDraft(editedBeforeRestart: Bool) async throws {
+        let backend = MockBackend()
+        let mailbox = try await backend.currentMailbox()
+        let source = backend.sourceID(for: mailbox)
+        let defaultsName = "ComposeDraftPreservationIOSTests.restart.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+
+        let initialHTML = "<strong>Intro</strong> <em>note</em><ul><li>Alpha</li><li>Beta</li></ul><div><br></div>End"
+        let saved = try await backend.save(draft: Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Restart boundary iOS",
+            htmlBody: initialHTML
+        ), sourceID: source)
+
+        // Session 1: open, optionally edit + autosave (simulating crash before explicit close).
+        let session1 = try Harness(
+            backend: backend,
+            original: saved,
+            recovery: false,
+            sourceID: source,
+            sharedDefaults: defaults
+        )
+        try await session1.prepare()
+        let editor1 = try #require(session1.editor)
+        if editedBeforeRestart {
+            editor1.selectedRange = NSRange(location: (editor1.text as NSString).length, length: 0)
+            editor1.insertText(" persisted")
+            session1.layout()
+            await session1.mounted?.autoSaveDraftAfterInactivity()
+        } else {
+            await session1.mounted?.autoSaveDraftAfterInactivity()
+        }
+        let afterSession1 = try #require(await backend.draft(for: saved.remoteID ?? saved.id, sourceID: source))
+        let recoverySnapshot = try #require(
+            ComposeDraftRecoveryStore.load(accountID: backend.account.id, sourceID: source, defaults: defaults)
+        )
+        #expect(recoverySnapshot.draftID == afterSession1.id)
+        session1.dispose(removeDefaults: false)
+
+        // Session 2 (fresh UIWindow/ComposeView after process restart): recover from store and resave.
+        let session2 = try Harness(
+            backend: backend,
+            original: afterSession1,
+            recovery: true,
+            sourceID: source,
+            sharedDefaults: defaults
+        )
+        defer { session2.dispose(removeDefaults: false) }
+        try await session2.prepare()
+        let editor2 = try #require(session2.editor)
+        if editedBeforeRestart {
+            #expect(editor2.text.hasSuffix("End persisted"))
+        } else {
+            #expect(editor2.text == "Intro note\nAlpha\nBeta\n\nEnd")
+        }
+        await session2.mounted?.saveDraft()
+        let afterSession2 = try #require(await backend.draft(for: afterSession1.remoteID ?? afterSession1.id, sourceID: source))
+        #expect(afterSession2.htmlBody == afterSession1.htmlBody)
+        #expect(afterSession2.htmlBody.contains("<strong>Intro</strong>"))
+        #expect(afterSession2.htmlBody.contains("<em>note</em>"))
+        #expect(afterSession2.htmlBody.contains("<ul><li>Alpha</li><li>Beta</li></ul>"))
+        if editedBeforeRestart {
+            #expect(afterSession2.htmlBody.contains("End persisted"))
+        }
+    }
+
+    @Test("iOS signature and Unicode delta changes preserve restored mixed emphasis")
+    func signatureAndUnicodePreserveBody() async throws {
+        let backend = MockBackend()
+        let original = try await backend.save(draft: Draft(
+            id: UUID().uuidString,
+            subject: "Signature iOS",
+            htmlBody: "<strong>Bold 🌱</strong> plain <em>Italic</em><br>End"
+        ))
+        let harness = try Harness(backend: backend, original: original)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let native = try #require(harness.editor)
+        for body in ["Sign 🌱", "Sign 🌿", "Sign e\u{301}", "Sign é"] {
+            harness.mounted?.applySignatureSelection(ComposeSignatureOption(id: "signature", title: "Signature", body: body))
+            await harness.render { native.text.hasSuffix(body) }
+            let html = ComposeRichTextHTMLSerializer.html(from: native.attributedText)
+            #expect(html.contains("<strong>Bold 🌱</strong>"))
+            #expect(html.contains("<em>Italic</em>"))
+            #expect(native.text.hasSuffix(body))
+        }
+        harness.mounted?.applySignatureSelection(nil)
+        await harness.render { !native.text.contains("Sign") }
+        await harness.mounted?.saveDraft()
+        #expect(try await backend.draft(for: original.remoteID ?? original.id)?.htmlBody == original.htmlBody)
+    }
+
+    @Test(
+        "iOS reopened drafts with nested, styled, Gmail and Outlook quotes preserve tail on no-edit Save and top edit",
+        arguments: [false, true]
+    )
+    func preservedQuoteEditRoundTrip(send: Bool) async throws {
+        let backend = MockBackend()
+        let quoteTail = """
+        <div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Mon, Alice wrote:<br></div>\
+        <blockquote class="gmail_quote" style="margin:0;border-left:1px solid #ccc">\
+        <table><tr><td style="padding:4px">Nested webmail cell</td></tr></table>\
+        </blockquote></div>
+        """
+        let originalHTML = "<strong>Thanks</strong> for sending<br><br>\(quoteTail)"
+        let subject = "Re: iOS Preserved edit \(UUID().uuidString)"
+        let original = try await backend.save(draft: Draft(
+            id: UUID().uuidString,
+            threadID: "thread-ios-quote",
+            inReplyToMessageID: "<parent-ios@example.invalid>",
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: subject,
+            htmlBody: originalHTML
+        ))
+        let harness = try Harness(backend: backend, original: original)
+        defer { harness.dispose() }
+        try await harness.prepare()
+
+        // No-edit Save preserves originalHTML byte-for-byte.
+        let mounted = try #require(harness.mounted)
+        await mounted.saveDraft()
+        #expect(try await backend.draft(for: original.remoteID ?? original.id)?.htmlBody == originalHTML)
+
+        // Edit top reply and verify quoted tail stays byte-for-byte intact.
+        let native = try #require(harness.editor)
+        await harness.render { native.isEditable }
+        #expect(native.text == "Thanks for sending")
+        native.selectedRange = NSRange(location: (native.text as NSString).length, length: 0)
+        native.insertText(" this over!")
+        harness.layout()
+
+        let resultingHTML: String
+        if send {
+            await mounted.send(bypassingSendGuard: true)
+            let sent = try #require(await backend.folders().first { $0.role == .sent })
+            let header = try #require(await backend.messages(in: sent, pageToken: nil).0.first { $0.subject == subject })
+            resultingHTML = try #require(await backend.body(for: header.id).html)
+        } else {
+            await mounted.saveDraft()
+            let saved = try #require(await backend.draft(for: original.remoteID ?? original.id))
+            #expect(saved.threadID == original.threadID)
+            #expect(saved.inReplyToMessageID == original.inReplyToMessageID)
+            resultingHTML = saved.htmlBody
+        }
+        #expect(resultingHTML.contains("<strong>Thanks</strong> for sending this over!"))
+        #expect(resultingHTML.hasSuffix("<br><br>\(quoteTail)"))
+    }
+
+    @Test(
+        "plain and empty controls remain editable on iOS",
+        arguments: ["", "Plain &amp; escaped<br>Second line"],
+        ["plainText", "richText"]
+    )
+    func plainAndEmpty(html: String, format: String) async throws {
+        let backend = MockBackend()
+        let original = try await backend.save(draft: Draft(id: UUID().uuidString, subject: "Control iOS", htmlBody: html))
+        let harness = try Harness(backend: backend, original: original, format: format)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        #expect(harness.editor != nil)
+        await harness.mounted?.saveDraft()
+        #expect(try await backend.draft(for: original.remoteID ?? original.id)?.htmlBody == html)
+    }
+
+    @Test(
+        "refused recovery on iOS opens a blank message and forgets only the pointer",
+        arguments: ["stale", "missing", "list", "unowned"]
+    )
+    func refusedRecoveryFallsBack(kind: String) async throws {
+        let backend = MockBackend()
+        var hint = Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Recovery hint iOS",
+            htmlBody: "<strong>Original</strong>"
+        )
+        switch kind {
+        case "list": hint.htmlBody = "<ul><li>Item<ul><li>Nested</li></ul></li></ul>"
+        case "unowned": hint.attachmentIDs = ["server-only-id"]
+        default: break
+        }
+        if kind != "missing" { hint = try await backend.save(draft: hint) }
+        let original = try await backend.draft(for: hint.remoteID ?? hint.id)
+        var snapshotSource = hint
+        if kind == "stale" { snapshotSource.subject = "Unsaved newer subject" }
+        let harness = try Harness(backend: backend, original: snapshotSource, recovery: true)
+        defer { harness.dispose() }
+        #expect(harness.storedRecovery != nil)
+        try await harness.prepare()
+        await harness.render { harness.editor != nil }
+        #expect(harness.editor?.text == "")
+        #expect(harness.storedRecovery == nil)
+        await harness.mounted?.autoSaveDraftAfterInactivity()
+        #expect(harness.completions.isEmpty)
+        #expect(try await backend.draft(for: hint.remoteID ?? hint.id) == original)
+    }
+
+    private static func emphasizedFont(
+        _ traits: UIFontDescriptor.SymbolicTraits,
+        base: UIFont
+    ) -> UIFont {
+        guard let descriptor = base.fontDescriptor.withSymbolicTraits(traits) else { return base }
+        return UIFont(descriptor: descriptor, size: base.pointSize)
+    }
+
+    @MainActor
+    private final class Harness {
+        var mounted: ComposeView?
+        private var window: UIWindow?
+        private var host: UIHostingController<AnyView>?
+        var closeCount = 0
+        var completions: [ComposeCompletion] = []
+        private let defaultsName: String
+        private let defaults: UserDefaults
+        private let accountID: String
+        private let sourceID: MailSourceID?
+
+        var storedRecovery: ComposeDraftRecoverySnapshot? {
+            ComposeDraftRecoveryStore.load(accountID: accountID, sourceID: sourceID, defaults: defaults)
+        }
+
+        init(
+            backend: any MailBackend,
+            original: Draft,
+            recovery: Bool = false,
+            format: String = "richText",
+            sourceID: MailSourceID? = nil,
+            attachments: [MIMEMessageAttachment] = [],
+            isServerSourced: Bool = false,
+            sharedDefaults: UserDefaults? = nil
+        ) throws {
+            defaultsName = "ComposeDraftPreservationIOSTests.\(UUID().uuidString)"
+            if let sharedDefaults {
+                defaults = sharedDefaults
+            } else {
+                defaults = try #require(UserDefaults(suiteName: defaultsName))
+            }
+            accountID = backend.account.id
+            self.sourceID = sourceID
+            defaults.set(format, forKey: "compose.messageFormat")
+            if recovery,
+               ComposeDraftRecoveryStore.load(accountID: accountID, sourceID: sourceID, defaults: defaults) == nil,
+               let snapshot = ComposeDraftRecoverySnapshot.recoverableNewMessageDraft(from: original) {
+                ComposeDraftRecoveryStore.save(snapshot, accountID: accountID, sourceID: sourceID, defaults: defaults)
+            }
+            var view = ComposeView(
+                backend: backend,
+                sourceID: sourceID,
+                from: Correspondent(email: "sender@example.invalid"),
+                senderOptions: [],
+                recoveredDraft: recovery ? storedRecovery : nil,
+                existingDraft: recovery ? nil : original,
+                existingDraftAttachments: attachments,
+                existingDraftIsServerSourced: isServerSourced,
+                recoveryDefaults: defaults,
+                onClose: { [weak self] in self?.closeCount += 1 },
+                onCompletion: { [weak self] completion, _ in
+                    guard let self else { return }
+                    completions.append(completion)
+                    updateComposeDraftRecovery(for: completion, accountID: accountID, sourceID: sourceID, defaults: defaults)
+                }
+            )
+            view.inspection = { [weak self] in self?.mounted = $0 }
+            let size = CGSize(width: 390, height: 740)
+            let controller = UIHostingController(rootView: AnyView(view.defaultAppStorage(defaults)))
+            let uiWindow = UIWindow(frame: CGRect(origin: .zero, size: size))
+            uiWindow.rootViewController = controller
+            uiWindow.makeKeyAndVisible()
+            controller.view.frame = CGRect(origin: .zero, size: size)
+            controller.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            host = controller
+            window = uiWindow
+        }
+
+        func layout() {
+            host?.view.setNeedsLayout()
+            host?.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+
+        func prepare() async throws {
+            let mounted = try #require(mounted)
+            await mounted.restoreDraftIfNeeded()
+            layout()
+        }
+
+        func render(until condition: () -> Bool) async {
+            for _ in 0 ..< 500 {
+                layout()
+                if condition() { return }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+
+        var editor: ComposeBodyTextView? {
+            guard let rootView = host?.view else { return nil }
+            return Self.editor(in: rootView)
+        }
+
+        private static func editor(in view: UIView) -> ComposeBodyTextView? {
+            if let editor = view as? ComposeBodyTextView { return editor }
+            return view.subviews.lazy.compactMap { editor(in: $0) }.first
+        }
+
+        func dispose(removeDefaults: Bool = true) {
+            host?.rootView = AnyView(EmptyView())
+            layout()
+            window?.isHidden = true
+            window?.rootViewController = nil
+            window = nil
+            host = nil
+            mounted = nil
+            if removeDefaults {
+                defaults.removePersistentDomain(forName: defaultsName)
+            }
+        }
+    }
+}
+#endif
