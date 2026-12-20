@@ -26,6 +26,7 @@ The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro
 | Test | Reference | Verification |
 | --- | --- | --- |
 | `PhoneMailboxSnapshotTests/home(dark:)` | `PhoneMailboxSnapshotTests/home-dark.*.png` | Graphite and Paper at 340 pt with a meeting, a task, an unread reply and shortcuts to Ask Brev and Inbox. |
+| `PhoneMailboxSnapshotTests/compactAccessibilityHeading(size:)` | `PhoneMailboxSnapshotTests/compactAccessibilityHeading-size.nb-{ax3,ax5}.png` | Xcode 27.2, iOS 27.2, 390×140 pt inline `NavigationStack` toolbar in Graphite dark mode at `AX3` and `AX5` (`nb_NO`): verifies `MailCompactListHeading` keeps Norwegian `Innboks` and `11 uleste` visible without truncation or UIKit `.principal` dropping beside leading/trailing controls (#281). |
 | `PhoneMailboxSnapshotTests/askBrev()` | `PhoneMailboxSnapshotTests/askBrev.graphite.png` | The mailbox, provider, four prompt shortcuts and composer fit a narrow phone. |
 | `PhoneMailboxSnapshotTests/liveSearchResults(dark:)` | `PhoneMailboxSnapshotTests/liveSearchResults-dark.*.png` | Graphite and Paper show two messages below one row of filters. |
 | `PhoneMailboxSnapshotTests/profiles(editing:)` | `PhoneMailboxSnapshotTests/profiles-editing.*.png` | First profile in dark mode and editing a saved profile in light mode. |
