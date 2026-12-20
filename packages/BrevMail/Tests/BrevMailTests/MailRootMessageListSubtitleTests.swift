@@ -39,4 +39,21 @@ struct MailRootMessageListSubtitleTests {
         #expect(MailRootMessageListTitlePolicy.subtitle(context: account, unreadCount: 11)
             == "\(account) · \(unread)")
     }
+
+    @Test("Compact accessibility heading keeps UIKit-safe 64 pt width and scales localized titles cleanly")
+    func compactHeadingSizingPolicy() {
+        #expect(MailRootMessageListTitlePolicy.compactHeadingMaxWidth(
+            isAccessibilitySize: false, isVerticalSplit: false
+        ) == nil)
+        #expect(MailRootMessageListTitlePolicy.compactHeadingMaxWidth(
+            isAccessibilitySize: true, isVerticalSplit: false
+        ) == 64)
+        #expect(MailRootMessageListTitlePolicy.compactHeadingMaxWidth(
+            isAccessibilitySize: false, isVerticalSplit: true
+        ) == 72)
+        #expect(MailRootMessageListTitlePolicy.compactHeadingMaxWidth(
+            isAccessibilitySize: true, isVerticalSplit: true
+        ) == 64)
+        #expect(MailRootMessageListTitlePolicy.compactHeadingTitleMinimumScaleFactor == 0.72)
+    }
 }

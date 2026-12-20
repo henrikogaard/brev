@@ -4489,35 +4489,13 @@ public struct BrevMailRootView: View {
         if !navigation.isInSelectionMode {
             if usesCompactListHeading {
                 ToolbarItem(placement: .principal) {
-                    VStack(spacing: 0) {
-                        Text(verbatim: selectedMessageDestinationTitle)
-                            .font(horizontalSizeClass == .compact ? .title3.bold() : .headline)
-                            .minimumScaleFactor(0.85)
-                            .layoutPriority(1)
-                        if let subtitle = selectedMessageDestinationSubtitle {
-                            ViewThatFits(in: .horizontal) {
-                                Text(verbatim: subtitle)
-                                if let unread = MailRootMessageListTitlePolicy
-                                    .subtitle(unreadCount: selectedMessageDestinationUnreadCount) {
-                                    Text(verbatim: unread)
-                                }
-                                if let count = selectedMessageDestinationUnreadCount, count > 0 {
-                                    Text(count, format: .number)
-                                }
-                            }
-                            .truncationMode(.middle)
-                            .font(.caption)
-                            .foregroundStyle(theme.textSecondary.color)
-                            .accessibilityLabel(Text(verbatim: subtitle))
-                        }
-                    }
-                    .lineLimit(1)
-                    // A principal item taller or wider than the space between
-                    // toolbar controls disappears entirely at accessibility sizes.
-                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                    .frame(maxWidth: compactHeadingWidth)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isHeader)
+                    MailCompactListHeading(
+                        title: selectedMessageDestinationTitle,
+                        subtitle: selectedMessageDestinationSubtitle,
+                        unreadCount: selectedMessageDestinationUnreadCount,
+                        isCompactWidth: horizontalSizeClass == .compact,
+                        maxWidth: compactHeadingWidth
+                    )
                 }
             }
             ToolbarItem(placement: .primaryAction) {
@@ -4641,8 +4619,10 @@ public struct BrevMailRootView: View {
     }
 
     private var compactHeadingWidth: CGFloat? {
-        if dynamicTypeSize.isAccessibilitySize { return 64 }
-        return unfoldedDivision?.orientation == .vertical ? 72 : nil
+        MailRootMessageListTitlePolicy.compactHeadingMaxWidth(
+            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
+            isVerticalSplit: unfoldedDivision?.orientation == .vertical
+        )
     }
 
     private var nativeListSubtitle: String? {
@@ -11750,6 +11730,47 @@ private struct MacListSearchBarLeaf: View {
         .padding(.horizontal, BrevSpacing.md)
         .padding(.top, BrevSpacing.xs)
         .padding(.bottom, hasActiveQuery ? BrevSpacing.xxs : BrevSpacing.sm)
+    }
+}
+#else
+struct MailCompactListHeading: View {
+    let title: String
+    let subtitle: String?
+    let unreadCount: Int?
+    let isCompactWidth: Bool
+    let maxWidth: CGFloat?
+
+    @Environment(\.brevTheme) private var theme
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(verbatim: title)
+                .font(isCompactWidth ? .title3.bold() : .headline)
+                .minimumScaleFactor(MailRootMessageListTitlePolicy.compactHeadingTitleMinimumScaleFactor)
+                .layoutPriority(1)
+            if let subtitle {
+                ViewThatFits(in: .horizontal) {
+                    Text(verbatim: subtitle)
+                    if let unread = MailRootMessageListTitlePolicy.subtitle(unreadCount: unreadCount) {
+                        Text(verbatim: unread)
+                    }
+                    if let unreadCount, unreadCount > 0 {
+                        Text(unreadCount, format: .number)
+                    }
+                }
+                .truncationMode(.middle)
+                .font(.caption)
+                .foregroundStyle(theme.textSecondary.color)
+                .accessibilityLabel(Text(verbatim: subtitle))
+            }
+        }
+        .lineLimit(1)
+        // A principal item taller or wider than the space between
+        // toolbar controls disappears entirely at accessibility sizes.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .frame(maxWidth: maxWidth)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 #endif

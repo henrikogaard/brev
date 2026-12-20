@@ -11426,6 +11426,17 @@
         }
       }
     },
+    "Message body": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingstekst"
+          }
+        }
+      }
+    },
     "Message content is taking too long to load. Check the connection and try again.": {
       "extractionState": "manual",
       "localizations": {
