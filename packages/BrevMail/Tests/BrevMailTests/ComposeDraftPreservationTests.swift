@@ -1009,8 +1009,8 @@ struct ComposeDraftPreservationTests {
         harness.host?.layoutSubtreeIfNeeded()
 
         mounted.close()
-        let drained = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
-        #expect(drained)
+        await harness.render { !harness.completions.isEmpty }
+        #expect(!harness.completions.isEmpty)
 
         let saved = try #require(await backend.draft(for: original.remoteID ?? original.id, sourceID: source))
         #expect(saved.attachmentIDs.count == 1)

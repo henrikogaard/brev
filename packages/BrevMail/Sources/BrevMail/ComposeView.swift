@@ -5372,9 +5372,10 @@ public struct ComposeView: View {
             // Set (not append) the full uploaded set — currentDraft() already
             // carries forward previously-uploaded IDs, so appending would
             // duplicate them.
-            let reconciledAttachmentIDs: [String]
+            let reconciledAttachmentIDs = currentAttachmentIDs
+            let targetAttachmentIDs: [String]
             if let snapshot = dismissalSnapshot {
-                reconciledAttachmentIDs = ComposeAttachmentUploadState.mergedAttachmentIDs(
+                targetAttachmentIDs = ComposeAttachmentUploadState.mergedAttachmentIDs(
                     inline: ComposeAttachmentUploadState.inlineAttachmentIDs(
                         from: inlineAttachmentSession.staged,
                         for: activeComposeSourceID,
@@ -5383,18 +5384,18 @@ public struct ComposeView: View {
                     regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: attachmentsToPersist)
                 )
             } else if effectiveDismissal {
-                reconciledAttachmentIDs = ComposeAttachmentUploadState.mergedAttachmentIDs(
+                targetAttachmentIDs = ComposeAttachmentUploadState.mergedAttachmentIDs(
                     inline: currentInlineAttachmentIDs,
                     regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: attachmentsToPersist)
                 )
             } else {
-                reconciledAttachmentIDs = currentAttachmentIDs
+                targetAttachmentIDs = reconciledAttachmentIDs
             }
             if ComposeAttachmentUploadState.requiresDraftResave(
                 savedAttachmentIDs: saved.attachmentIDs,
-                reconciledAttachmentIDs: reconciledAttachmentIDs
+                reconciledAttachmentIDs: targetAttachmentIDs
             ) {
-                saved.attachmentIDs = reconciledAttachmentIDs
+                saved.attachmentIDs = targetAttachmentIDs
                 saved = try await save(saved)
                 // As above, record the server id before cancellation checks so
                 // a newer operation supersedes the actual latest remote draft.
