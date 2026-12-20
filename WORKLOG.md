@@ -1,5 +1,14 @@
 # Worklog
 
+## 2026-12-20 — Backlog QA closeout (#427, #278, #401, #281)
+
+- Goal: build, test, and clear the macOS/CI-verifiable backlog acceptance items across `#427`, `#278`, `#401`, and `#281`, leaving console-gated and live-account items explicitly open.
+- Changes on `chore/backlog-qa-closeout`:
+  - **`#278` / `#282` hosted compose preservation + restart boundaries:** Added `ComposeDraftPreservationIOSTests` (`9` hosted `UIWindow`/`UITextView` round-trip, edit/Send, signature/Unicode, preserved-quote, refused-recovery, and cross-session restart-boundary tests) in `packages/BrevMail/Tests/BrevMailTests/ComposeDraftPreservationIOSTests.swift`, added macOS `restartBoundaryPreservesRichDraft` to `packages/BrevMail/Tests/BrevMailTests/ComposeDraftPreservationTests.swift`, and wired `ComposeDraftPreservationIOSTests` and `ComposeListIOSTests` into `.github/workflows/build.yml`'s Release iOS Simulator job so CI runs them on every PR.
+  - **`#401` post-quantum TLS loopback probes:** Extended `packages/BrevBackend/Tests/BrevBackendTests/PostQuantumTLSProbeTests.swift` with `implicitSMTPProbe` (port 465) and opt-in trusted-CA login/sync probes (`BREV_PQ_TLS_LOGIN_SYNC=1`), ran OpenSSL 4.1.0 loopback wire captures across IMAP 993/143 and SMTP 465/587 in both PQ (`X25519MLKEM768`) and classical (`X25519:P-256`) modes on `macmini-devbox`, and documented the redacted results in `docs/qa/results/post-quantum-tls-2026-12-20.md`.
+  - **`#427`, `#281`, `#278`/`#279` native macOS QA:** Verified `#427` live pointer hover, scroll suppression, and double-click action-button vs row behavior on strict `--isolated-mock` (`studio-devbox`, macOS 27.3) and closed `#427`. Captured redacted macOS Settings + Accessibility/Keyboard/Localization (`en`/`nb`, Light/Dark persistence, collapsed-thread older child retention) in `docs/qa/results/macos-native-acceptance-2026-12-20.md` and formatted-Drafts/Compose verification in `docs/qa/results/formatted-drafts-native-acceptance-2026-12-20.md`.
+- Verification: `BrevMail` Debug focused (`672/672`), Release focused + `DemoMailboxReleaseGuardTests` (`51/51`), concurrent (`3,369/3,369`) + main-actor (`19/19`), `ContactsAccessPolicyTests` (`7/7`), `PostQuantumTLSProbeTests` (`4/4` PQ + `4/4` classical), `./scripts/lint.sh`, `./scripts/privacy-audit.sh`, `test-privacy-audit-coverage.sh`, `test-openpgp-retired.sh`, `test-remote-push-retired.sh`, `test-telemetry-artifacts.sh`, `test-isolated-mock.sh`, `test-mail-release-guard.py`, and `check-live-evidence-redaction.sh` all passed.
+
 ## 2026-12-19 — Agent — #269 follow-ups
 
 - Goal: complete the 14 follow-up items left after #269 closeout (list keyboard & thread disclosure, reader plain-text fallback, reader/context per-step work, swipe & drag QA, Dovecot 10k/50k/100k measurements, budget sign-off, `#428`/`#401` audit, mini `.ktrace` and local Gmail branch cleanup).
