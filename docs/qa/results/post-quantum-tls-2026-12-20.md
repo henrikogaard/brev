@@ -26,9 +26,29 @@
 | IMAP STARTTLS (`143`) | `URLSessionStreamSocketTransport` | Yes (`0x11ec` 1,216 B + `0x001d` 32 B) | **`x25519 (0x001d)`** (32 B, no HRR) | `TLS_AES_256_GCM_SHA384` (`0x1302`) |
 | SMTP STARTTLS (`587`) | `URLSessionStreamSocketTransport` | Yes (`0x11ec` 1,216 B + `0x001d` 32 B) | **`x25519 (0x001d)`** (32 B, no HRR) | `TLS_AES_256_GCM_SHA384` (`0x1302`) |
 
-## 3. Existing transport suites & remaining gaps
+## 3. iOS 27.2 Simulator loopback capture & trusted login/sync (`studio-devbox`)
 
-- `swift test --package-path packages/BrevBackend`: 1,313/1,316 passed over headless SSH (all `NetworkIMAPSessionTransport`, `NetworkSMTPSessionTransport`, `IMAPSessionClient`, `SMTPSessionClient`, and `PostQuantumTLSProbeTests` suites passed; the 3 failures were macOS login-keychain tests hitting `errSecInteractionNotAllowed` `-25308` on a locked SSH keychain).
-- **Still open on #401:**
-  - Full authenticated IMAP/SMTP login + sync against a trusted-certificate classical-only server (`-groups X25519:P-256`) and PQ server (requires console CA trust or an external CA-signed classical IMAP/SMTP fixture).
-  - Repeating the implicit TLS and STARTTLS probes once on an iOS 26+ simulator or device.
+- **Date:** 2026-12-20
+- **Source:** `main` `d564e0bd` (`PostQuantumTLSProbeTests.swift`)
+- **Host & Simulator:** `studio-devbox` (Apple Silicon, macOS 27.3, Xcode 27.2, `iPhone 18 Pro` iOS 27.2 Simulator `arm64-apple-ios17.0-simulator`, Homebrew OpenSSL 4.1.1)
+- **Methodology:**
+  - **Untrusted PQ wire capture:** `TEST_RUNNER_BREV_PQ_TLS_PROBE=1` against local loopback OpenSSL 4.1.1 (`-groups X25519MLKEM768`) on all 4 ports (`993`, `465`, `143`, `587`).
+  - **Trusted login/sync passes (classical & PQ):** Installed an ephemeral loopback CA into the iOS Simulator keychain only (`xcrun simctl keychain <UDID> add-root-cert`, zero macOS host keychain edits) and ran `TEST_RUNNER_BREV_PQ_TLS_PROBE=1 TEST_RUNNER_BREV_PQ_TLS_LOGIN_SYNC=1` across `trustedImplicitIMAPLoginSync`, `trustedStartTLSIMAPLoginSync`, `trustedImplicitSMTPValidate`, and `trustedStartTLSSMTPValidate`. Reset the simulator keychain immediately afterward (`xcrun simctl keychain <UDID> reset`) and deleted all ephemeral keys, certs, and `.pcap` captures.
+
+| Pass / Server Groups | Path | Transport | ClientHello `supported_groups` + `key_share` | ServerHello `key_share` selected | Cipher | Protocol result |
+|---|---|---|---|---|---|---|
+| Untrusted PQ (`X25519MLKEM768`) | IMAP implicit (`993`) | `NWConnectionSocketTransport` | GREASE, `X25519MLKEM768 (0x11ec)` (1,216 B), `x25519 (0x001d)` (32 B), P-256/384/521 | **`X25519MLKEM768 (0x11ec)`** (1,120 B) | `TLS_AES_256_GCM_SHA384` (`0x1302`) | Failed closed on untrusted cert (`4/4` pass) |
+| Untrusted PQ (`X25519MLKEM768`) | SMTP implicit (`465`) | `NWConnectionSocketTransport` | Same (`0x11ec` + `0x001d`) | **`X25519MLKEM768 (0x11ec)`** (1,120 B) | `TLS_AES_256_GCM_SHA384` (`0x1302`) | Failed closed on untrusted cert (`4/4` pass) |
+| Untrusted PQ (`X25519MLKEM768`) | IMAP STARTTLS (`143`) | `URLSessionStreamSocketTransport` | Same (`0x11ec` + `0x001d`) | **`X25519MLKEM768 (0x11ec)`** (1,120 B) | `TLS_AES_256_GCM_SHA384` (`0x1302`) | Upgraded + failed closed on untrusted cert (`4/4` pass) |
+| Untrusted PQ (`X25519MLKEM768`) | SMTP STARTTLS (`587`) | `URLSessionStreamSocketTransport` | Same (`0x11ec` + `0x001d`) | **`X25519MLKEM768 (0x11ec)`** (1,120 B) | `TLS_AES_256_GCM_SHA384` (`0x1302`) | Upgraded + failed closed on untrusted cert (`4/4` pass) |
+| Trusted Classical (`X25519:P-256`) | IMAP implicit (`993`) | `NWConnectionSocketTransport` | Offers `0x11ec` + `0x001d` | **`x25519 (0x001d)`** (32 B, no HRR) | `TLS_AES_256_GCM_SHA384` (`0x1302`) | **Pass** (0.183 s): `LOGIN`, `LIST`, `SELECT`, `FETCH` (`ENVELOPE`) synced inbox |
+| Trusted Classical (`X25519:P-256`) | IMAP STARTTLS (`143`) | `URLSessionStreamSocketTransport` | Offers `0x11ec` + `0x001d` | **`x25519 (0x001d)`** (32 B, no HRR) | `TLS_AES_256_GCM_SHA384` (`0x1302`) | **Pass** (0.209 s): `STARTTLS`, `LOGIN`, `LIST`, `SELECT`, `FETCH` synced inbox |
+| Trusted Classical (`X25519:P-256`) | SMTP implicit (`465`) | `NWConnectionSocketTransport` | Offers `0x11ec` + `0x001d` | **`x25519 (0x001d)`** (32 B, no HRR) | `TLS_AES_256_GCM_SHA384` (`0x1302`) | **Pass** (0.100 s): `EHLO` + `AUTH PLAIN` credential validation |
+| Trusted Classical (`X25519:P-256`) | SMTP STARTTLS (`587`) | `URLSessionStreamSocketTransport` | Offers `0x11ec` + `0x001d` | **`x25519 (0x001d)`** (32 B, no HRR) | `TLS_AES_256_GCM_SHA384` (`0x1302`) | **Pass** (0.143 s): `EHLO` + `STARTTLS` + `AUTH PLAIN` validation |
+| Trusted PQ (`X25519MLKEM768`) | IMAP implicit (`993`) & STARTTLS (`143`) | `NWConnectionSocketTransport` / `URLSessionStreamSocketTransport` | Offers `0x11ec` + `0x001d` | **`X25519MLKEM768 (0x11ec)`** (1,120 B) | `TLS_AES_256_GCM_SHA384` (`0x1302`) | **Pass** (`4/4` suite): full `LOGIN`, `LIST`, `SELECT`, `FETCH` inbox sync |
+| Trusted PQ (`X25519MLKEM768`) | SMTP implicit (`465`) & STARTTLS (`587`) | `NWConnectionSocketTransport` / `URLSessionStreamSocketTransport` | Offers `0x11ec` + `0x001d` | **`X25519MLKEM768 (0x11ec)`** (1,120 B) | `TLS_AES_256_GCM_SHA384` (`0x1302`) | **Pass** (`4/4` suite): `EHLO` + `AUTH PLAIN` credential validation |
+
+## 4. Existing transport suites & status
+
+- `swift test --package-path packages/BrevBackend` (GitHub Actions CI `test (BrevBackend)` on `main` `d564e0bd`, plus local `studio-devbox`/`macmini-devbox` runs): all `NetworkIMAPSessionTransport`, `NetworkSMTPSessionTransport`, `IMAPSessionClient`, `SMTPSessionClient`, and `PostQuantumTLSProbeTests` suites pass.
+- **Status on #401:** All 9/9 acceptance items (macOS implicit TLS + STARTTLS PQ captures, PQ negotiation, trusted classical `-groups X25519:P-256` login/sync on both paths, iOS 27.2 Simulator implicit TLS + STARTTLS PQ and trusted passes, SDK visibility note, privacy doc, S/MIME correction, and `CHANGELOG.md`/`WORKLOG.md`) are verified.

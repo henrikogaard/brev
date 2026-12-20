@@ -105,17 +105,32 @@ struct MessageBodyStyle: Equatable, Sendable {
             )
         case .original:
             let forcesLightCanvas = isLightColor(textHex)
+            let resolvedLinkHex = (forcesLightCanvas && isLightColor(linkHex))
+                ? cssColor(BrevTheme.brevMonoLight.semanticAccent.hex)
+                : linkHex
+            let resolvedMutedHex = (forcesLightCanvas && isLightColor(mutedHex))
+                ? cssColor(BrevTheme.brevMonoLight.textSecondary.hex)
+                : mutedHex
+            let resolvedBorderHex = (forcesLightCanvas && isLightColor(borderHex))
+                ? cssColor(BrevTheme.brevMonoLight.border.hex)
+                : borderHex
+            let resolvedMetadataBackground = forcesLightCanvas
+                ? cssColor(BrevTheme.brevMonoLight.bgTertiary.hex)
+                : metadataBackground
+            let resolvedMetadataTextHex = (forcesLightCanvas && isLightColor(metadataTextHex))
+                ? cssColor(BrevTheme.brevMonoLight.textTertiary.hex)
+                : metadataTextHex
             return MessageBodyStyle(
                 fontFamily: fontFamily,
                 textSize: textSize,
                 bodyPointSize: bodyPointSize,
                 textColorHex: forcesLightCanvas ? cssColor(theme.textPrimary.hex) : textHex,
-                linkColorHex: linkHex,
+                linkColorHex: resolvedLinkHex,
                 backgroundColorHex: forcesLightCanvas ? "#FFFFFF" : nil,
-                mutedTextColorCSS: mutedHex,
-                borderColorCSS: borderHex,
-                metadataBackgroundCSS: metadataBackground,
-                metadataTextColorCSS: metadataTextHex,
+                mutedTextColorCSS: resolvedMutedHex,
+                borderColorCSS: resolvedBorderHex,
+                metadataBackgroundCSS: resolvedMetadataBackground,
+                metadataTextColorCSS: resolvedMetadataTextHex,
                 codeBackgroundCSS: "transparent",
                 bodyInsetPoints: bodyInsetPoints,
                 lineHeight: defaultLineHeight,

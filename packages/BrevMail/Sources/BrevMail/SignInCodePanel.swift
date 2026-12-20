@@ -425,6 +425,8 @@ public final class SignInCodePanelController: SignInCodePresenting {
     private var watchTask: Task<Void, Never>?
     /// Opens a link and reports whether the system accepted it; tests inject a fake.
     var urlOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    /// Exposes the underlying `NSPanel` for hosted macOS non-activating focus and lifecycle tests.
+    var panelForTesting: NSPanel? { panel }
     #endif
 
     public init(

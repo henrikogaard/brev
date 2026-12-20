@@ -317,6 +317,26 @@ struct MessageBodyStyleTests {
         ) == 0)
     }
 
+    @Test("forced original light canvas in dark themes maps pale link and quote accents to readable light-paper tokens")
+    func forcedOriginalLightCanvasKeepsLinksReadable() {
+        let lightLink = normalizedHex(BrevTheme.brevMonoLight.semanticAccent.hex)
+        for darkTheme in [BrevTheme.graphite, .carbon, .obsidian, .brevMonoDark] {
+            let style = MessageBodyStyle.resolve(
+                theme: darkTheme,
+                fontFamily: .system,
+                textSize: .medium,
+                renderingMode: .original,
+                bodyInsetPoints: 0
+            )
+            #expect(style.forcesOriginalLightCanvas)
+            #expect(style.backgroundColorHex == "#FFFFFF")
+            #expect(style.linkColorHex == lightLink)
+            #expect(!MessageBodyStyle.isLightColor(style.linkColorHex))
+            #expect(!MessageBodyStyle.isLightColor(style.mutedTextColorCSS))
+            #expect(style.documentCSS.contains("a{color:\(lightLink)}"))
+        }
+    }
+
     @Test("original mode embeds font size and family in CSS")
     func originalEmbedsTypography() {
         let theme = BrevTheme.brevPaper
