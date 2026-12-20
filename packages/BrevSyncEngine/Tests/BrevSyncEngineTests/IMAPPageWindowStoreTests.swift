@@ -104,6 +104,32 @@ struct IMAPPageWindowStoreTests {
         }
     }
 
+    @Test("window selection reads its members without a folder scan")
+    func windowSelectionPlan() throws {
+        try withDatabase { url in
+            let store = try SQLiteSyncStore(databaseURL: url)
+            for account in ["a", "other"] {
+                try store.ensureAccount(id: account)
+                try store.upsertHeaders((1 ... 1000).map { header($0, folder: "INBOX") }, accountID: account)
+            }
+            try write([998, 999, 1000], to: store)
+            try write([10, 11, 12], to: store, key: "before:13")
+            try write([10, 12], to: store, account: "other", key: "before:13")
+            let selected = try store.selectIMAPHeaders(.window("before:13"), accountID: "a", folderID: "INBOX")
+            #expect(selected.map(\.id) == ["INBOX:12", "INBOX:11", "INBOX:10"])
+            #expect(try store.selectIMAPHeaders(.window("first"), accountID: "a", folderID: "INBOX").map(\.id)
+                == ["INBOX:1000", "INBOX:999", "INBOX:998"])
+            #expect(try store.selectIMAPHeaders(.window("before:13"), accountID: "other", folderID: "INBOX").map(\.id)
+                == ["INBOX:12", "INBOX:10"])
+            #expect(try store.selectIMAPHeaders(.window("missing"), accountID: "a", folderID: "INBOX").isEmpty)
+            let plan = try queryPlan(url, SQLiteSyncStore.windowHeadersSQL)
+            #expect(plan.contains { $0.contains("imap_page_windows") && $0.contains("page_key=?") })
+            #expect(plan.contains { $0.contains("message_headers") && $0.contains("uid=?") })
+            #expect(!plan.contains { $0.hasPrefix("SCAN h") || $0.hasPrefix("SCAN message_headers") || $0.hasPrefix("SCAN w") })
+            print("IMAP window selection EXPLAIN QUERY PLAN: \(plan.joined(separator: "; "))")
+        }
+    }
+
     @Test("replacing first window preserves older windows and survives reopen")
     func replacementAndRestart() throws {
         try withDatabase { url in

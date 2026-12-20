@@ -13,7 +13,7 @@
 import BrevAI
 import BrevBackend
 import BrevCalendar
-import BrevMail
+@testable import BrevMail
 import Foundation
 import Testing
 
@@ -2275,6 +2275,117 @@ struct AppSessionTests {
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         return defaults
+    }
+
+    @Test("source setup follows mailbox setup once, and skipping it never authorizes services", arguments: [
+        BrevAccount.gmailAPIBackendIdentifier, BrevAccount.imapSMTPBackendIdentifier, BrevAccount.jmapBackendIdentifier,
+    ])
+    func sourceSetupRequiresNewAccount(provider: String) async throws {
+        let session = Self.organizerSession(provider: provider)
+        let coordinator = try #require(session.pimSourceCoordinator)
+        #expect(session.offersOrganizerSetup)
+        await session.signIn()
+        let account = try #require(session.backend?.account)
+        #expect(session.pendingSourceSetupAccountID == nil)
+        session.finishInitialMailboxSelection(for: account.id)
+        let setup = try #require(session.pendingSourceSetup)
+        #expect(setup.id == account.id)
+        #expect(setup.kinds == [.calendar, .contacts, .tasks])
+        #expect(setup.model.canEnableGoogleFeatures == (provider == BrevAccount.gmailAPIBackendIdentifier))
+        session.finishSourceSetup(for: account.id)
+        #expect(session.pendingSourceSetupAccountID == nil)
+        #expect(try await coordinator.allSources().isEmpty)
+
+        await session.signIn()
+        session.finishInitialMailboxSelection(for: account.id)
+        #expect(session.pendingSourceSetupAccountID == nil)
+    }
+
+    @Test("Google setup asks once for the chosen service and preserves later opt-outs", arguments: PIMSourceKind.allCases)
+    func sourceSetupHonorsSyncChoice(kind: PIMSourceKind) async throws {
+        var requests: [Bool] = []
+        let session = Self.organizerSession(provider: BrevAccount.gmailAPIBackendIdentifier) { requestedKind, write in
+            #expect(requestedKind == kind)
+            requests.append(write)
+        }
+        let coordinator = try #require(session.pimSourceCoordinator)
+        await session.signIn()
+        let account = try #require(session.backend?.account)
+        let source = try await session.enableGooglePIMFeature(accountID: account.id, kind: kind, allowEditing: true)
+        #expect(source.syncEnabled)
+        #expect(source.enabledCapabilities == [.read, .write])
+        try await coordinator.setSyncEnabled(false, for: source.id)
+        try await coordinator.setWriteEnabled(false, for: source.id)
+        let existing = try await session.enableGooglePIMFeature(accountID: account.id, kind: kind, allowEditing: true)
+        #expect(existing.id == source.id)
+        #expect(!existing.syncEnabled)
+        #expect(existing.enabledCapabilities == [.read])
+        #expect(requests == [true])
+    }
+
+    @Test("Editing existing Google items only unlocks the source after a confirmed grant", arguments: PIMSourceKind.allCases)
+    func existingSourceEditingConsent(kind: PIMSourceKind) async throws {
+        var requests: [Bool] = []
+        let session = Self.organizerSession(provider: BrevAccount.gmailAPIBackendIdentifier) { requestedKind, write in
+            #expect(requestedKind == kind)
+            requests.append(write)
+            if requests.count == 2 { throw GoogleOAuthFlowError.userCancelled }
+        }
+        await session.signIn()
+        let account = try #require(session.backend?.account)
+        let source = try await session.enableGooglePIMFeature(accountID: account.id, kind: kind, allowEditing: false)
+        #expect(source.enabledCapabilities == [.read])
+        let access = try #require(session.pimEditingAccess)
+        await #expect(throws: GoogleOAuthFlowError.self) { try await access.enable(source) }
+        #expect(try await session.pimSourceCoordinator?.source(id: source.id)?.enabledCapabilities == [.read])
+        let enabled = try await access.enable(source)
+        #expect(enabled.enabledCapabilities == [.read, .write])
+        #expect(requests == [false, true, true])
+    }
+
+    static func organizerSession(
+        provider: String,
+        authorize: @escaping (PIMSourceKind, Bool) throws -> Void = { _, _ in Issue.record("Unexpected authorization") }
+    ) -> AppSession {
+        let account = BrevAccount(
+            id: "test", displayName: "Test", emailAddress: "test@example.org",
+            backendIdentifier: provider
+        )
+        let backend = MockBackend(account: account)
+        let local = FilePIMSourceLocalDataStore(rootURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString))
+        let credentials = InMemoryPIMCredentialStore()
+        let coordinator = PIMSourceCoordinator(store: InMemoryPIMSourceStore(), credentials: credentials, localData: local)
+        let collections = JSONPIMCollectionStore(localDataStore: local)
+        return AppSession(
+            accountStore: InMemoryAccountStore(),
+            tokenStore: InMemoryTokenStore(),
+            loginCoordinator: { AppSession.LoginResult(backend: backend, account: account) },
+            imapAccountSetupCoordinator: { _ in fatalError("fixture") },
+            pimSourceCoordinator: coordinator,
+            pimCollectionService: PIMCollectionService(coordinator: coordinator, store: collections, credentials: credentials),
+            pimEventSyncService: PIMEventSyncService(
+                coordinator: coordinator,
+                collectionStore: collections,
+                eventStore: JSONPIMEventStore(localDataStore: local),
+                cursorStore: JSONPIMSyncCursorStore(localDataStore: local),
+                credentials: credentials
+            ),
+            pimContactSyncService: PIMContactSyncService(
+                coordinator: coordinator, collectionStore: collections,
+                contactStore: JSONPIMContactStore(localDataStore: local),
+                cursorStore: JSONPIMContactSyncCursorStore(localDataStore: local), credentials: credentials
+            ),
+            pimTaskSyncService: PIMTaskSyncService(
+                coordinator: coordinator, collectionStore: collections,
+                taskStore: JSONPIMTaskStore(localDataStore: local),
+                cursorStore: JSONPIMSyncCursorStore(localDataStore: local), credentials: credentials
+            ),
+            googlePIMEnablementCoordinator: { id, kind, write in
+                #expect(id == account.id)
+                try authorize(kind, write)
+            }
+        )
     }
 
     @Test("linkedPIMSources returns only sources attached to the account")

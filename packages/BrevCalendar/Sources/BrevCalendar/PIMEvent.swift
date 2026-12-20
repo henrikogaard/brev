@@ -355,6 +355,12 @@ public enum PIMEventStoreError: Error, Sendable {
     case unreadableStore
 }
 
+public extension Notification.Name {
+    /// Posted when cached PIM calendar events change (sync commit, event create/update/delete,
+    /// collection visibility change, or calendar source lifecycle change) so open briefing surfaces refresh.
+    static let pimEventsCacheDidChange = Notification.Name("pim.eventsCacheDidChange")
+}
+
 /// Persistence for synced calendar events (ADR-0072).
 ///
 /// Stores normalized display fields plus the adapter-owned raw payload.
@@ -404,9 +410,14 @@ public actor JSONPIMEventStore: PIMEventStore {
 
     public func events(for sourceID: PIMSource.ID) async throws -> [PIMEvent] {
         let directory = eventsDirectory(for: sourceID)
-        guard let names = try? FileManager.default.contentsOfDirectory(
-            atPath: directory.path
-        ) else { return [] }
+        let names: [String]
+        do {
+            names = try FileManager.default.contentsOfDirectory(
+                atPath: directory.path
+            )
+        } catch where isPIMStoreMissingPathError(error) {
+            return []
+        }
         var all: [PIMEvent] = []
         for name in names where name.hasSuffix(".json") {
             let data = try Data(contentsOf: directory.appendingPathComponent(name))
@@ -434,6 +445,7 @@ public actor JSONPIMEventStore: PIMEventStore {
         let data = try JSONEncoder.pimEventStore.encode(events)
         try data.write(to: url, options: .atomic)
         cache[cacheKey(sourceID: sourceID, collectionID: collectionID)] = events
+        NotificationCenter.default.post(name: .pimEventsCacheDidChange, object: nil)
     }
 
     public func deleteEvents(
@@ -445,6 +457,7 @@ public actor JSONPIMEventStore: PIMEventStore {
             try FileManager.default.removeItem(at: url)
         }
         cache[cacheKey(sourceID: sourceID, collectionID: collectionID)] = nil
+        NotificationCenter.default.post(name: .pimEventsCacheDidChange, object: nil)
     }
 
     /// The events file location inside the source's cache directory.
@@ -486,11 +499,13 @@ public actor JSONPIMEventStore: PIMEventStore {
         let key = cacheKey(sourceID: sourceID, collectionID: collectionID)
         if let cached = cache[key] { return cached }
         let url = fileURL(for: sourceID, collectionID: collectionID)
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch where isPIMStoreMissingPathError(error) {
             cache[key] = []
             return []
         }
-        let data = try Data(contentsOf: url)
         guard let records = try? JSONDecoder.pimEventStore.decode(
             [PIMEvent].self,
             from: data

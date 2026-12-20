@@ -42,7 +42,10 @@ struct ReaderQuickReplyFooter: View {
     let bar: ReaderQuickReplyBar
 
     var body: some View {
-        bar.id(targetID)
+        // Preserve bar identity across selection steps so SwiftUI updates the
+        // prompt and draft binding in place instead of tearing down the glass
+        // container, text field, and buttons on every arrow-key step (#269).
+        bar
     }
 }
 
@@ -97,6 +100,7 @@ private final class MessageDetailRenderMemo {
 }
 
 public struct MessageDetailView: View {
+    private var calendarClock = CalendarDisplayClock()
     private static let bodyLoadTimeoutNanoseconds: UInt64 = 15_000_000_000
     private static let bodyLoadLogger = Logger(
         subsystem: "eu.brevmail.brev",
@@ -131,6 +135,7 @@ public struct MessageDetailView: View {
     /// When present, the view is shown in a standalone window and renders an
     /// in-content action bar; destructive actions invoke this to close the window.
     private let closeWindow: (() -> Void)?
+    private var composeFromPlaceholder: (() -> Void)?
     /// Shared-calendar RSVP reconciliation (#10); nil keeps the
     /// mail-only confirmation.
     private let inviteReconciler: CalendarInviteReconciler?
@@ -240,6 +245,7 @@ public struct MessageDetailView: View {
     #if os(iOS)
     @Environment(\.openWindow) private var openWindow
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.isSideBySideMailReader) private var isSideBySideMailReader
     #endif
 
     /// Creates a source-owned message reader with capability-driven actions.
@@ -303,6 +309,7 @@ public struct MessageDetailView: View {
         contactActions: MailSenderContactActions? = nil,
         driveFeature: GoogleDriveFeature? = nil,
         quickReplyFooter: ReaderQuickReplyFooter?,
+        composeFromPlaceholder: (() -> Void)? = nil,
         preloadedBody: MessageBody? = nil
     ) {
         self.backend = backend
@@ -319,6 +326,7 @@ public struct MessageDetailView: View {
         self.driveFeature = driveFeature
         readerFooter = nil
         self.quickReplyFooter = quickReplyFooter
+        self.composeFromPlaceholder = composeFromPlaceholder
         self.preloadedBody = preloadedBody
         if let preloadedBody, preloadedBody.html == nil, let header, preloadedBody.messageID == header.id {
             _messageBody = State(initialValue: preloadedBody)
@@ -329,7 +337,9 @@ public struct MessageDetailView: View {
     }
 
     public var body: some View {
-        readerObservedContent
+        // On iPhone the newly visible reader can be built during a size-class
+        // change. Resolve the sheets and the observed reader in separate frames.
+        MailRenderStage { readerObservedContent }
             .focusedSceneValue(\.mailPrintExportActions, printExportActions)
             .sheet(item: $attachmentController.pendingDriveSave, onDismiss: {
                 attachmentController.pendingDriveSave?.payload.clear()
@@ -408,13 +418,13 @@ public struct MessageDetailView: View {
                 if showsWindowActionBar {
                     VStack(spacing: 0) {
                         windowActionBar(for: header)
-                        content(for: header)
+                        messageContent(for: header)
                         #if os(macOS)
                         detachedReplyButton(for: header)
                         #endif
                     }
                 } else {
-                    content(for: header)
+                    messageContent(for: header)
                 }
             } else {
                 placeholder
@@ -519,23 +529,40 @@ public struct MessageDetailView: View {
 
     @ViewBuilder
     private var placeholder: some View {
-        VStack(spacing: BrevSpacing.md) {
-            Image(systemName: "envelope.open")
-                .font(.system(size: 52, weight: .light))
-                .foregroundStyle(theme.textTertiary.color)
+        ViewThatFits(in: .vertical) {
+            placeholderContent.fixedSize(horizontal: false, vertical: true)
+            ScrollView { placeholderContent }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var placeholderContent: some View {
+        VStack(spacing: BrevSpacing.lg) {
+            WorkspacePlaceholderIcon(symbol: "envelope.open")
             VStack(spacing: BrevSpacing.xs) {
                 Text("No message selected", bundle: .module)
-                    .brevFont(.headline)
-                    .foregroundStyle(theme.textSecondary.color)
+                    .brevFont(.headline, desktopSize: 20)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .accessibilityAddTraits(.isHeader)
                 Text("Choose a conversation from the list to read it here.", bundle: .module)
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textTertiary.color)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .brevFont(.callout, desktopSize: 14)
+                    .foregroundStyle(theme.textSecondary.color)
+            }
+            if let composeFromPlaceholder {
+                Button(action: composeFromPlaceholder) {
+                    Label {
+                        Text("New Message", bundle: .module)
+                    } icon: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .tint(theme.semanticAccent.color)
             }
         }
+        .multilineTextAlignment(.center)
         .frame(maxWidth: 320)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(BrevSpacing.xl)
     }
 
@@ -552,7 +579,8 @@ public struct MessageDetailView: View {
         MessageReaderLayoutPolicy.layout(platform: .macOS, density: mailboxListDensity)
         #else
         return MessageReaderLayoutPolicy.layout(
-            platform: MailPanePlatformPolicy.iOSPlatform(horizontalSizeClass: horizontalSizeClass),
+            platform: isSideBySideMailReader ? .iPhone : MailPanePlatformPolicy
+                .iOSPlatform(horizontalSizeClass: horizontalSizeClass),
             density: mailboxListDensity
         )
         #endif
@@ -723,6 +751,12 @@ public struct MessageDetailView: View {
         #else
         mailboxListDensity.metadataSpacing
         #endif
+    }
+
+    // Keep the full message's generic view type out of both branches of the
+    // reader, including a first unfold with no selected message.
+    private func messageContent(for header: MessageHeader) -> some View {
+        MailRenderStage { content(for: header) }
     }
 
     @ViewBuilder
@@ -943,18 +977,16 @@ public struct MessageDetailView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let quickReplyFooter {
                     quickReplyFooter
-                    #if os(macOS)
-                    // The bar already supplies one standard horizontal inset.
-                    .padding(.horizontal, readerLayout.contentPadding - BrevSpacing.md)
-                    .frame(maxWidth: readerLayout.maximumContentWidth)
-                    .padding(.horizontal, readerLayout.outerHorizontalPadding)
-                    .frame(maxWidth: .infinity)
-                    #endif
-                    .padding(.leading, readerHingeInsets.leading)
-                    .padding(.trailing, readerHingeInsets.trailing)
-                    .background {
-                        ReaderQuickReplyBottomFade()
-                    }
+                        // The bar already supplies one standard horizontal inset.
+                        .padding(.horizontal, readerLayout.contentPadding - BrevSpacing.md)
+                        .frame(maxWidth: readerLayout.maximumContentWidth)
+                        .padding(.horizontal, readerLayout.outerHorizontalPadding)
+                        .frame(maxWidth: .infinity)
+                        .padding(.leading, readerHingeInsets.leading)
+                        .padding(.trailing, readerHingeInsets.trailing)
+                        .background {
+                            ReaderQuickReplyBottomFade()
+                        }
                 } else if let readerFooter {
                     readerFooter
                         .padding(.leading, readerHingeInsets.leading)
@@ -1019,10 +1051,11 @@ public struct MessageDetailView: View {
                 // condensation. The context menu below still carries both.
             }
             .contextMenu {
-                // Reader-body context menu: the same consolidated reader inventory
-                // as the overflow menu, so right-click/long-press parity with the
-                // row context menu holds without duplicating a second list.
-                readerMenuButtons(for: header)
+                // Reader-body context menu: deferred inside a leaf view so the
+                // consolidated reader inventory is only built when the menu opens (#269).
+                DeferredReaderContextMenu {
+                    readerMenuButtons(for: header)
+                }
             }
             .modifier(MessageDetailLinkOpenURLModifier(
                 analysis: securityAnalysis,
@@ -1540,6 +1573,7 @@ public struct MessageDetailView: View {
         let scale = scaledBodyMetric / 100
         let isLargeText = dynamicTypeSize.isAccessibilitySize
         let shortDate = MessageReaderHeaderPresentation.shortDate(for: header.date, now: referenceDate ?? Date())
+        let hasRecipients = !header.to.isEmpty || !header.cc.isEmpty
         let recipientSummary = recipientLine(header.to.isEmpty ? header.cc : header.to)
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             // The name and "to" rows each keep a 44 pt frame for hit targets,
@@ -1571,7 +1605,7 @@ public struct MessageDetailView: View {
                             .foregroundStyle(theme.textTertiary.color)
                             .accessibilityHidden(true)
                     }
-                    if !header.to.isEmpty || !header.cc.isEmpty {
+                    if hasRecipients {
                         Button {
                             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
                                 isRecipientsExpanded.toggle()
@@ -1601,7 +1635,7 @@ public struct MessageDetailView: View {
                         ))
                     }
                 }
-                .padding(.vertical, isLargeText ? 0 : -Self.phoneHeaderRowOverlap)
+                .padding(.vertical, isLargeText || !hasRecipients ? 0 : -Self.phoneHeaderRowOverlap)
             }
             if isRecipientsExpanded {
                 recipientDetail(header: header)
@@ -1650,7 +1684,11 @@ public struct MessageDetailView: View {
                     .fixedSize()
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: isLargeText ? .leading : .bottomLeading)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: 44,
+            alignment: isLargeText || (header.to.isEmpty && header.cc.isEmpty) ? .leading : .bottomLeading
+        )
         .contentShape(Rectangle())
         // One VoiceOver stop for sender and date, reading the full
         // date rather than the abbreviated visual one.
@@ -2097,7 +2135,7 @@ public struct MessageDetailView: View {
             HStack(spacing: BrevSpacing.xxs) {
                 Image(systemName: "clock")
                     .font(.system(size: 11))
-                Text(Self.formatEventRange(start: event.start, end: event.end, isAllDay: event.isAllDay))
+                Text(formatEventRange(start: event.start, end: event.end, isAllDay: event.isAllDay))
             }
             .brevFont(.footnote)
             .foregroundStyle(theme.textSecondary.color)
@@ -2242,8 +2280,10 @@ public struct MessageDetailView: View {
         isRespondingToInvite = false
     }
 
-    private static func formatEventRange(start: Date, end: Date?, isAllDay: Bool) -> String {
-        CalendarEventRangeFormatter.string(start: start, end: end, isAllDay: isAllDay, separator: "–")
+    private func formatEventRange(start: Date, end: Date?, isAllDay: Bool) -> String {
+        CalendarEventRangeFormatter.string(
+            start: start, end: end, isAllDay: isAllDay, separator: "–", calendar: calendarClock.displayCalendar
+        )
     }
 
     private static func inlineStatusTone(for tone: MailRootStatus.Tone) -> BrevInlineStatusTone {
@@ -2276,8 +2316,18 @@ public struct MessageDetailView: View {
         }
     }
 
+    /// Only expose `messageBody` when it belongs to the currently displayed
+    /// `header`, so fast selection steps do not feed the previous message's
+    /// HTML into `HTMLBodyWebView` under the next message's identity before
+    /// `reload()` runs.
+    private func activeMessageBody(for header: MessageHeader) -> MessageBody? {
+        guard let messageBody, messageBody.messageID == header.id else { return nil }
+        return messageBody
+    }
+
     private func bodyPresentation(for header: MessageHeader) -> MessageDetailBodyPresentation {
-        let html = messageBody?.html
+        let activeBody = activeMessageBody(for: header)
+        let html = activeBody?.html
         let remoteContentState = html.map {
             messageRemoteContentState(for: $0, header: header)
         }
@@ -2286,8 +2336,8 @@ public struct MessageDetailView: View {
                 isLoading: isLoading,
                 errorMessage: errorMessage,
                 html: html,
-                plainText: messageBody?.plainText,
-                renderedHTML: renderedHTML,
+                plainText: activeBody?.plainText,
+                renderedHTML: activeBody != nil ? renderedHTML : nil,
                 useRichRenderer: usesRichHTMLBodyRenderer,
                 isRemoteContentBlocked: remoteContentState?.isBlocked == true
             )
@@ -2320,7 +2370,8 @@ public struct MessageDetailView: View {
 
     @ViewBuilder
     private func bodyContent(for header: MessageHeader) -> some View {
-        let html = messageBody?.html
+        let activeBody = activeMessageBody(for: header)
+        let html = activeBody?.html
         let remoteContentState = html.map {
             messageRemoteContentState(for: $0, header: header)
         }
@@ -2388,7 +2439,7 @@ public struct MessageDetailView: View {
                 // `loadMessage` flips `isLoading`. Render the skeleton in
                 // that window so the body area never flashes a blank or a
                 // premature "no content" label.
-                if messageBody == nil {
+                if activeBody == nil {
                     BrevSkeletonText(lineCount: 8)
                         .padding(.vertical, BrevSpacing.sm)
                 } else {
@@ -2405,8 +2456,12 @@ public struct MessageDetailView: View {
     /// instead of showing literal angle brackets.
     @ViewBuilder
     private func quotedPlainBody(_ text: String) -> some View {
-        PlainReaderBody(text: text, revision: messageBodyRevision, style: messageBodyStyle)
-            .id(header?.id)
+        PlainReaderBody(
+            text: text,
+            revision: messageBodyRevision,
+            style: messageBodyStyle,
+            messageID: header?.id
+        )
     }
 
     @ViewBuilder
@@ -2441,7 +2496,7 @@ public struct MessageDetailView: View {
                 onDidFinishRendering: {
                     finishMessageOpenTiming(messageID: header.id, renderer: .webView)
                 },
-                fallbackText: messageBody?.plainText
+                fallbackText: activeMessageBody(for: header)?.plainText
             )
         }
     }
@@ -2748,10 +2803,10 @@ public struct MessageDetailView: View {
         let matchingPreload = preloadedBody?.messageID == header.id ? preloadedBody : nil
         // A preloaded HTML document still needs its own privacy analysis before display.
         if matchingPreload == nil || matchingPreload?.html != nil || messageBody?.messageID != header.id {
-            resetState(for: .messageLoadStarted)
-            if let previewText = MessageDetailPresentation.previewFallbackPlainText(header.snippet) {
-                setMessageBody(MessageBody(messageID: header.id, plainText: previewText))
+            let previewBody = MessageDetailPresentation.previewFallbackPlainText(header.snippet).map {
+                MessageBody(messageID: header.id, plainText: $0)
             }
+            resetState(for: .messageLoadStarted, replacementBody: previewBody)
             isLoading = true
         }
         do {
@@ -2962,50 +3017,61 @@ public struct MessageDetailView: View {
         messageBodyRevision &+= 1
     }
 
-    private func resetState(for reason: MessageDetailStateResetReason) {
+    private func resetState(
+        for reason: MessageDetailStateResetReason,
+        replacementBody: MessageBody? = nil
+    ) {
         for field in MessageDetailStateResetPolicy.clearedFields(for: reason) {
             switch field {
             case .messageBody:
-                setMessageBody(nil)
-                inlineCIDReferencedContentIDs = []
-                messageSecurityState = .none
+                setMessageBody(replacementBody)
+                if !inlineCIDReferencedContentIDs.isEmpty { inlineCIDReferencedContentIDs = [] }
+                if messageSecurityState != .none { messageSecurityState = .none }
             case .renderedHTML:
-                renderedHTML = nil
+                if renderedHTML != nil { renderedHTML = nil }
             case .bodyLoadError:
-                errorMessage = nil
+                if errorMessage != nil { errorMessage = nil }
             case .bodyLoadFallbackNotice:
-                bodyLoadFallbackNotice = nil
+                if bodyLoadFallbackNotice != nil { bodyLoadFallbackNotice = nil }
             case .loading:
-                isLoading = false
+                if isLoading { isLoading = false }
             case .readStatus:
-                readStatus = nil
+                if readStatus != nil { readStatus = nil }
             case .downloadingAttachment:
-                attachmentController.downloadingAttachmentID = nil
+                if attachmentController.downloadingAttachmentID != nil {
+                    attachmentController.downloadingAttachmentID = nil
+                }
             case .attachmentError:
-                attachmentController.error = nil
+                if attachmentController.error != nil {
+                    attachmentController.error = nil
+                }
             case .recipientsExpansion:
-                isRecipientsExpanded = false
+                if isRecipientsExpanded { isRecipientsExpanded = false }
             case .parsedInvite:
-                parsedInvite = nil
-                calendarInviteEvent = nil
+                if parsedInvite != nil { parsedInvite = nil }
+                if calendarInviteEvent != nil { calendarInviteEvent = nil }
             case .inviteLoadStatus:
-                inviteLoadStatus = nil
+                if inviteLoadStatus != nil { inviteLoadStatus = nil }
             case .remoteContentOverride:
-                showRemoteContent = false
+                if showRemoteContent { showRemoteContent = false }
             case .calendarResponse:
-                calendarResponse = nil
+                if calendarResponse != nil { calendarResponse = nil }
             case .inviteResponseConfirmation:
-                inviteResponseConfirmation = nil
+                if inviteResponseConfirmation != nil { inviteResponseConfirmation = nil }
             case .inviteResponseStatus:
-                inviteResponseStatus = nil
+                if inviteResponseStatus != nil { inviteResponseStatus = nil }
             case .failedInviteResponse:
-                failedInviteResponse = nil
+                if failedInviteResponse != nil { failedInviteResponse = nil }
             case .inviteResponseProgress:
-                isRespondingToInvite = false
+                if isRespondingToInvite { isRespondingToInvite = false }
             case .listUnsubscribeConfirmation:
-                clearPendingListUnsubscribeAction()
+                if pendingListUnsubscribeAction != nil || isShowingListUnsubscribeConfirmation {
+                    clearPendingListUnsubscribeAction()
+                }
             case .quickLookPreview:
-                attachmentController.quickLookURL = nil
+                if attachmentController.quickLookURL != nil {
+                    attachmentController.quickLookURL = nil
+                }
             }
         }
     }
@@ -3305,6 +3371,14 @@ public struct MessageDetailView: View {
             )
         }
         return await MessageHTMLImporter.importAttributedHTML(importHTML)
+    }
+}
+
+private struct DeferredReaderContextMenu<MenuContent: View>: View {
+    @ViewBuilder let buildMenu: () -> MenuContent
+
+    var body: some View {
+        buildMenu()
     }
 }
 

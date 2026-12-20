@@ -374,6 +374,17 @@
         }
       }
     },
+    "Gmail can't send encrypted mail with Bcc recipients without revealing them. Remove the Bcc recipients or turn off encryption.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gmail kan ikke sende kryptert e-post med Bcc-mottakere uten å avsløre dem. Fjern Bcc-mottakerne eller slå av kryptering."
+          }
+        }
+      }
+    },
     "This scheduled message is no longer in Outbox.": {
       "extractionState": "manual",
       "localizations": {
@@ -491,6 +502,138 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gmail-historikken overskred hendelsesgrensen (%lld)."
+          }
+        }
+      }
+    },
+    "Gmail's vacation responder can't repeat on weekdays, skip recipients, or reply from another address.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gmails ferieautosvar kan ikke gjentas på ukedager, hoppe over mottakere eller svare fra en annen adresse."
+          }
+        }
+      }
+    },
+    "Gmail filters can't be disabled. Delete the filter instead.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gmail-filtre kan ikke deaktiveres. Slett filteret i stedet."
+          }
+        }
+      }
+    },
+    "Gmail filters have no order.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gmail-filtre har ingen rekkefølge."
+          }
+        }
+      }
+    },
+    "A Gmail filter needs at least one condition and one action.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Et Gmail-filter trenger minst én betingelse og én handling."
+          }
+        }
+      }
+    },
+    "Gmail can't apply this action: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gmail kan ikke utføre denne handlingen: %@"
+          }
+        }
+      }
+    },
+    "That sender address can't be blocked.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne avsenderadressen kan ikke blokkeres."
+          }
+        }
+      }
+    },
+    "Gmail vacation responder": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gmail ferieautosvar"
+          }
+        }
+      }
+    },
+    "From: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fra: %@"
+          }
+        }
+      }
+    },
+    "To: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Til: %@"
+          }
+        }
+      }
+    },
+    "Subject: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Emne: %@"
+          }
+        }
+      }
+    },
+    "Search: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søk: %@"
+          }
+        }
+      }
+    },
+    "Gmail filter": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gmail-filter"
           }
         }
       }

@@ -128,8 +128,22 @@ public struct LoginView: View {
         offersEmailSetup && !session.canStartGoogleSignIn && !session.canStartMicrosoftSignIn
     }
 
+    @ViewBuilder
+    private var providerSubtitle: some View {
+        if emailOnly {
+            Text(verbatim: IMAPAccountSetupPresentation.emailFirstSubtitle)
+        } else {
+            Text("Choose your email provider to get started.", bundle: .module)
+        }
+    }
+
     private var providerPicker: some View {
+        #if os(macOS)
         let singleRoute = emailOnly && closePicker != nil
+        #else
+        // iOS presents a full sheet even when only email setup is available.
+        let singleRoute = false
+        #endif
         return VStack(spacing: singleRoute ? BrevSpacing.md : BrevSpacing.lg) {
             if singleRoute {
                 Text("Add mail account", bundle: .module)
@@ -142,12 +156,20 @@ public struct LoginView: View {
                     Text(closePicker == nil ? "Welcome to Brev" : "Add mail account", bundle: .module)
                         .brevFont(.largeTitle)
                         .foregroundStyle(theme.textPrimary.color)
+                        .accessibilityAddTraits(.isHeader)
                     Group {
-                        if emailOnly {
-                            Text(verbatim: IMAPAccountSetupPresentation.emailFirstSubtitle)
+                        #if os(iOS)
+                        if session.offersOrganizerSetup {
+                            Text(
+                                "Set up mail first. Then choose whether to connect Calendar, Contacts and Tasks.",
+                                bundle: .module
+                            )
                         } else {
-                            Text("Choose your email provider to get started.", bundle: .module)
+                            providerSubtitle
                         }
+                        #else
+                        providerSubtitle
+                        #endif
                     }
                     .brevFont(.body)
                     .foregroundStyle(theme.textSecondary.color)
@@ -185,10 +207,14 @@ public struct LoginView: View {
                 }
                 .disabled(isAuthenticationActionBlocked)
                 .background(theme.bgSecondary.color)
-                .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
-                .overlay {
-                    RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color)
-                }
+                #if os(iOS)
+                    .clipShape(RoundedRectangle(cornerRadius: BrevRadius.lg, style: .continuous))
+                #else
+                    .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: BrevRadius.md).strokeBorder(theme.border.color)
+                    }
+                #endif
             } else {
                 Text(
                     "Mail account setup is not available in this build. Use the demo mailbox for local UI testing.",

@@ -118,6 +118,10 @@ struct BrevApp: App {
                         onOpenSettings: {
                             openWindow(id: BrevWindowID.settings)
                         },
+                        onOpenAISettings: {
+                            settingsSectionRequest = settingsSectionAvailability.fallback(for: .aiWriter)
+                            openWindow(id: BrevWindowID.settings)
+                        },
                         onOpenAccountSettings: {
                             settingsSectionRequest = settingsSectionAvailability.fallback(for: .accounts)
                             openWindow(id: BrevWindowID.settings)
@@ -131,6 +135,7 @@ struct BrevApp: App {
                         },
                         onOpenCalendar: { openWindow(id: BrevWindowID.calendar) },
                         onOpenContacts: { openWindow(id: BrevWindowID.contacts) },
+                        onOpenTasks: { openWindow(id: BrevWindowID.tasks) },
                         onSettingsMailboxContextChange: { settingsMailboxContext = $0 },
                         onAddAccount: {
                             addAccountPrefillEmail = ""
@@ -182,9 +187,27 @@ struct BrevApp: App {
                             writeService: session.pimEventWriteService
                         ),
                         driveFeature: session.googleDriveFeature,
-                        spotlightIndexer: session.spotlightIndexer
+                        spotlightIndexer: session.spotlightIndexer,
+                        agentMemoryStore: session.agentMemoryStore,
+                        calendarSnapshotProvider: { await session.cachedCalendarSnapshot() },
+                        proactiveDailyBriefGenerator: session.proactiveDailyBriefGenerator,
+                        mailboxToolRuntime: session.mailboxToolRuntime,
+                        availableAIProviders: session.availableAIProviders,
+                        onSelectAIProvider: { providerID, accountID in
+                            Task {
+                                await session.selectActiveAIProvider(providerID, forAccountID: accountID)
+                            }
+                        }
                     )
                     .frame(minWidth: 960, minHeight: 600)
+                    .brevWorkspace(
+                        session: session, calendar: calendarBrowsingModel, contacts: contactsBrowsingModel,
+                        tasks: tasksBrowsingModel,
+                        onOpenSettings: { section in
+                            settingsSectionRequest = section
+                            openWindow(id: BrevWindowID.settings)
+                        }
+                    )
                     .environment(\.openURL, browserOpenURLAction)
                     .networkMonitor(networkMonitor)
                 } else if AppSessionRestorePresentationPolicy.shouldShowRestoreProgress(
@@ -230,6 +253,7 @@ struct BrevApp: App {
                 }
                 .brevRootAppearance(session: session)
             }
+            .accountSourceOnboarding(session: session, isAvailable: !isShowingAddAccountSheet)
             .sheet(
                 isPresented: $isShowingPrivacyOnboardingSheet,
                 onDismiss: {
@@ -270,6 +294,7 @@ struct BrevApp: App {
                 reconcileBackgroundMail()
                 if !IsolatedMockConfiguration.isRequested() {
                     await RetiredSecurityMaterialMigration.run()
+                    RetiredPushRelayCleanup.run()
                 }
                 updateController.startIfConfigured()
                 // A mailto: launch URL can arrive in the app delegate before
@@ -282,6 +307,11 @@ struct BrevApp: App {
                 await session.ensureAccountsRestored()
                 sessionRestoreAttempted = true
                 let storedAccountBackendIdentifiers = await (session.accountStore.accounts).map(\.backendIdentifier)
+                // Runs before anything can be sent, using the stored accounts as the
+                // existing-install marker.
+                ComposeUndoSendDefaultMigration.run(
+                    hasExistingAccounts: storedAccountBackendIdentifiers.contains { $0 != BrevAccount.demoBackendIdentifier }
+                )
                 didStartWithoutAccounts = PrivacyOnboardingPresentationPolicy.didStartWithoutAccounts(
                     storedAccountBackendIdentifiers: storedAccountBackendIdentifiers,
                     visibleBackendIdentifiers: session.visibleBackends.map(\.account.backendIdentifier),
@@ -327,6 +357,9 @@ struct BrevApp: App {
                 presentPrivacyOnboardingIfNeeded()
             }
             .onChange(of: session.pendingInitialMailboxSelectionAccountID) { _, _ in
+                presentPrivacyOnboardingIfNeeded()
+            }
+            .onChange(of: session.pendingSourceSetupAccountID) { _, _ in
                 presentPrivacyOnboardingIfNeeded()
             }
             .onChange(of: session.isSigningIn) { _, _ in
@@ -480,8 +513,8 @@ struct BrevApp: App {
                 pimEventSyncService: session.pimEventSyncService,
                 pimContactSyncService: session.pimContactSyncService,
                 pimTaskSyncService: session.pimTaskSyncService,
-                onEnableGooglePIMFeature: { accountID, kind in
-                    _ = try await session.enableGooglePIMFeature(accountID: accountID, kind: kind)
+                onEnableGooglePIMFeature: { accountID, kind, allowEditing in
+                    _ = try await session.enableGooglePIMFeature(accountID: accountID, kind: kind, allowEditing: allowEditing)
                 },
                 onEnableGooglePIMWrite: { accountID, kind in
                     _ = try await session.enableGooglePIMWriteFeature(accountID: accountID, kind: kind)
@@ -507,6 +540,8 @@ struct BrevApp: App {
                 onAIProviderConfigurationChanged: {
                     await session.reloadConfiguredAIBackends()
                 },
+                agentMemoryController: session.agentMemoryStore.settingsController(),
+                localCLIAgentsController: session.localCLIAgentsController(),
                 onSignInCodeConsentChanged: { accountID in
                     session.cancelSignInCodeArrival(accountID: accountID)
                 },
@@ -612,6 +647,7 @@ struct BrevApp: App {
             isRestoringSession: session.isRestoringSession,
             hasPendingInitialMailboxSelection: session.pendingInitialMailboxSelectionAccountID != nil,
             hasOtherModalPresented: isShowingAddAccountSheet
+                || session.pendingSourceSetupAccountID != nil
                 || showRestoreErrorAlert
                 || session.mcpApprovalCoordinator.activeRequest != nil,
             hasExistingCustomizedSettings: PrivacyOnboardingChoices.hasExistingCustomizedSettings()
@@ -871,10 +907,13 @@ final class BrevMacOSAppDelegate: NSObject, NSApplicationDelegate {
     /// `disconnect()` is only called on account switch/removal, so quit is the
     /// last chance to flush debounced header-cache writes. Best-effort: the
     /// flush races a 2-second budget so a stalled write can never block quit.
+    /// Open compose windows are closed first so unsaved text is saved as a
+    /// draft; that save gets its own bounded budget.
     private func flushLocalCachesThenTerminate(_ session: AppSession) {
         guard !isFlushingBeforeTerminate else { return }
         isFlushingBeforeTerminate = true
         Task { @MainActor in
+            await MacComposeWindowTermination.closeComposeWindowsAndWaitForSaves(timeout: .seconds(5))
             await withTaskGroup(of: Void.self) { group in
                 group.addTask { await session.flushLocalCaches() }
                 group.addTask { try? await Task.sleep(for: .seconds(2)) }
@@ -1014,7 +1053,8 @@ extension AppSession {
                     databaseURL: BrevSyncEngine.defaultDatabaseURL(accountID: accountID),
                     cipher: .deviceKeychain()
                 )
-            }
+            },
+            outboundMessagePreparer: OutboundMessagePreparerFactory.makeStandard()
         )
         let microsoftGraphConnector = MicrosoftGraphAccountConnector.standard(
             applicationSupportURL: applicationSupportURL,
@@ -1086,6 +1126,20 @@ extension AppSession {
                     try await gmailConnector.enablePIMFeature(
                         accountID: accountID,
                         additionalScopes: [GoogleDriveClient.scope],
+                        authorize: { scopes in
+                            try await GoogleOAuthFlow().signIn(
+                                presentationContext: oauthPresentationAnchor(),
+                                additionalScopes: scopes
+                            )
+                        }
+                    )
+                },
+                // Gmail auto-reply, filters and Block Sender need the settings
+                // scope, which is requested only after the user confirms the prompt.
+                googleMailSettingsEnablementCoordinator: { accountID in
+                    try await gmailConnector.enablePIMFeature(
+                        accountID: accountID,
+                        additionalScopes: [gmailSettingsBasicScope],
                         authorize: { scopes in
                             try await GoogleOAuthFlow().signIn(
                                 presentationContext: oauthPresentationAnchor(),

@@ -432,6 +432,34 @@ private actor MockTokenStore: TokenStore {
 
 @Suite("MicrosoftGraphBackend")
 struct MicrosoftGraphBackendTests {
+    @Test("A failed discard remains retryable and a server-only draft uses its mailbox header")
+    func discardRetryAndServerDraft() async throws {
+        let account = Self.makeAccount()
+        let store = try SQLiteMicrosoftGraphAccountStore(inMemory: true)
+        let client = MockGraphClient()
+        let backend = MicrosoftGraphBackend(account: account, client: client, store: store)
+        try await backend.connect()
+        let source = MailSourceID(accountID: account.id, mailboxID: account.id)
+        let saved = try await backend.save(draft: Draft(id: "local", subject: "Keep"), sourceID: source)
+        let remote = try #require(saved.remoteID)
+        await client.setNetworkOffline(true)
+        await #expect(throws: (any Error).self) { try await backend.discard(draftID: "local", sourceID: source) }
+        #expect(try await backend.draft(for: "local", sourceID: source) == saved)
+        await client.setNetworkOffline(false)
+        await client.resetRecordedCalls()
+        try await backend.discard(draftID: "local", sourceID: source)
+        #expect(try await backend.draft(for: "local", sourceID: source) == nil)
+        let headers = ["drafts", "inbox"].map { folder in
+            MessageHeader(id: "only-\(folder)", threadID: "t", folderID: folder, from: Correspondent(email: account.emailAddress),
+                          to: [], subject: "Test", snippet: "", date: .now)
+        }
+        try await store.upsertMessages(headers, accountID: account.id, mailboxKey: "me")
+        try await backend.discard(draftID: "only-drafts", sourceID: source)
+        try await backend.discard(draftID: "only-inbox", sourceID: source)
+        #expect(await client.recordedCalls.filter { $0.hasPrefix("deleteMessage:") } ==
+            ["deleteMessage:me:\(remote)", "deleteMessage:me:only-drafts"])
+    }
+
     private static func makeAccount() -> BrevAccount {
         BrevAccount(
             id: BrevAccount.microsoftGraphAccountID(forEmailAddress: "henrik@contoso.com"),
@@ -708,6 +736,8 @@ struct MicrosoftGraphBackendTests {
 
         let offlineFolders = try await offlineBackend.folders()
         #expect(!offlineFolders.isEmpty)
+        let source = MailSourceID(accountID: account.id, mailboxID: account.id)
+        #expect(try await offlineBackend.cachedFolders(in: source) == offlineFolders)
         let (offlineHeaders, _) = try await offlineBackend.messages(in: inbox, pageToken: nil)
         #expect(offlineHeaders.map(\.id) == ["cached-1"])
 

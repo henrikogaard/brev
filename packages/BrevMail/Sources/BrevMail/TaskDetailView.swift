@@ -15,19 +15,21 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// The read-only task detail pane (ADR-0072 #12).
+/// The task detail pane (ADR-0072 #12).
 ///
 /// Shows the synced record's fields plus provenance (source, list,
 /// provider version) and the Copy Link / Edit / Delete affordances
 /// when wired. The view never issues provider requests.
 public struct TaskDetailView: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.calendar) private var calendar
 
     let task: PIMTask
     let collection: PIMCollection?
     let source: PIMSource?
     let onEdit: (() -> Void)?
     let onDelete: (() -> Void)?
+    let onToggleCompleted: (() -> Void)?
     /// Whether this task has a queued offline edit waiting to sync.
     let isPendingSync: Bool
 
@@ -37,6 +39,7 @@ public struct TaskDetailView: View {
         source: PIMSource? = nil,
         onEdit: (() -> Void)? = nil,
         onDelete: (() -> Void)? = nil,
+        onToggleCompleted: (() -> Void)? = nil,
         isPendingSync: Bool = false
     ) {
         self.task = task
@@ -44,13 +47,34 @@ public struct TaskDetailView: View {
         self.source = source
         self.onEdit = onEdit
         self.onDelete = onDelete
+        self.onToggleCompleted = onToggleCompleted
         self.isPendingSync = isPendingSync
     }
 
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
                 header
+                if let onToggleCompleted {
+                    Button(action: onToggleCompleted) {
+                        Label(
+                            task.isCompleted ? String(localized: "Reopen", bundle: .module)
+                                : String(localized: "Complete", bundle: .module),
+                            systemImage: task.isCompleted ? "arrow.uturn.backward" : "checkmark"
+                        )
+                        #if os(iOS)
+                        .brevFont(.body)
+                        .fontWeight(.semibold)
+                        .padding(.horizontal, BrevSpacing.md)
+                        .frame(minHeight: 44)
+                        .background(theme.bgSecondary.color, in: RoundedRectangle(cornerRadius: BrevRadius.md))
+                        #endif
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(theme.semanticAccent.color)
+                }
+                PIMDetailActions(onEdit: onEdit, onDelete: onDelete, link: PIMDeepLinkPolicy.url(forTaskID: task.id))
                 if isPendingSync {
                     PIMPendingSyncBadge()
                 }
@@ -66,17 +90,37 @@ public struct TaskDetailView: View {
                     )
                 }
                 BrevDivider()
-                fields
+                #if os(macOS)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: BrevSpacing.xxl) {
+                        taskDates
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: BrevSpacing.md) {
+                        taskDates
+                    }
+                }
+                #else
+                taskDates
+                #endif
+                notes
                 provenance
             }
-            .padding(BrevSpacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: 720)
+            .frame(maxWidth: .infinity)
+            #if os(macOS)
+                .padding(BrevSpacing.xl)
+            #else
+                .padding(BrevSpacing.lg)
+            #endif
         }
-        .background(theme.bgPrimary.color)
+        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
     }
 
     private var header: some View {
-        HStack(spacing: BrevSpacing.sm) {
+        HStack(alignment: .firstTextBaseline, spacing: BrevSpacing.sm) {
+            #if os(macOS)
             Image(
                 systemName: task.isCompleted
                     ? "checkmark.circle.fill" : "circle"
@@ -86,45 +130,24 @@ public struct TaskDetailView: View {
                     ? theme.success.color : theme.textTertiary.color
             )
             .accessibilityHidden(true)
+            #endif
             Text(task.title ?? String(
                 localized: "Untitled task", bundle: .module
             ))
             .brevFont(.title)
             .foregroundStyle(theme.textPrimary.color)
             .strikethrough(task.isCompleted)
-            Spacer()
-            if let url = PIMDeepLinkPolicy.url(forTaskID: task.id) {
-                BrevIconButton(
-                    systemName: "link",
-                    accessibilityLabel: "copyLink.lower",
-                    bundle: .module
-                ) {
-                    PIMDeepLinkCopy.copy(url)
-                }
-            }
-            if let onEdit {
-                BrevIconButton(
-                    systemName: "pencil",
-                    accessibilityLabel: "editTask.lower",
-                    bundle: .module
-                ) {
-                    onEdit()
-                }
-            }
-            if let onDelete {
-                BrevIconButton(
-                    systemName: "trash",
-                    accessibilityLabel: "Delete task",
-                    bundle: .module
-                ) {
-                    onDelete()
-                }
-            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
         }
     }
 
+    private var timestamp: Date.FormatStyle {
+        CalendarGridLayout.displayStyle(Date.FormatStyle(date: .abbreviated, time: .shortened), calendar: calendar)
+    }
+
     @ViewBuilder
-    private var fields: some View {
+    private var taskDates: some View {
         field(String(localized: "Status", bundle: .module)) {
             Text(statusText)
                 .brevFont(.body)
@@ -132,23 +155,26 @@ public struct TaskDetailView: View {
         }
         if let due = task.due {
             field(String(localized: "Due", bundle: .module)) {
-                Text(due.formatted(date: .abbreviated, time: .shortened))
-                    .brevFont(.body)
-                    .foregroundStyle(theme.textPrimary.color)
-            }
-        }
-        if let completedAt = task.completedAt {
-            field(String(localized: "Completed", bundle: .module)) {
                 Text(
-                    completedAt.formatted(
-                        date: .abbreviated,
-                        time: .shortened
-                    )
+                    verbatim: task.isDueDateOnly
+                        ? TaskRowPresentation.dueText(due, isDateOnly: true, calendar: calendar)
+                        : due.formatted(timestamp)
                 )
                 .brevFont(.body)
                 .foregroundStyle(theme.textPrimary.color)
             }
         }
+        if let completedAt = task.completedAt {
+            field(String(localized: "Completed", bundle: .module)) {
+                Text(verbatim: completedAt.formatted(timestamp))
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textPrimary.color)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var notes: some View {
         if let notes = task.notes,
            !notes.trimmingCharacters(in: .whitespacesAndNewlines)
            .isEmpty {
@@ -185,6 +211,9 @@ public struct TaskDetailView: View {
     private var provenance: some View {
         VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
             BrevDivider()
+            #if os(iOS)
+            let source = source?.displayName == collection?.displayName ? nil : source
+            #endif
             if let collection {
                 Text(collection.displayName)
                     .brevFont(.caption)

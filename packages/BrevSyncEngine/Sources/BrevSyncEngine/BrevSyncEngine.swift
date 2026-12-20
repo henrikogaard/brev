@@ -574,6 +574,68 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
         await store.attachmentMatchNames(query, accountID: account.id, messageIDs: messageIDs)
     }
 
+    public func indexedAttachmentTexts(
+        accountID: String,
+        messageID: MessageHeader.ID
+    ) async -> [LocalIndexedAttachmentText] {
+        await store.indexedAttachmentTexts(accountID: accountID, messageID: messageID)
+    }
+
+    public func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        await store.searchIndexedAttachments(
+            accountID: accountID,
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            allowedFolderID: nil,
+            allowedMessageIDs: nil,
+            limit: limit
+        )
+    }
+
+    public func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        await store.searchIndexedAttachments(
+            accountID: accountID,
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: [],
+            allowedFolderID: allowedFolderID,
+            allowedMessageIDs: allowedMessageIDs,
+            limit: limit
+        )
+    }
+
+    public func searchIndexedAttachments(
+        accountID: String,
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        excludedMessageIDs: Set<MessageHeader.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        await store.searchIndexedAttachments(
+            accountID: accountID,
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: excludedMessageIDs,
+            allowedFolderID: allowedFolderID,
+            allowedMessageIDs: allowedMessageIDs,
+            limit: limit
+        )
+    }
+
     // MARK: SyncEngineProtocol — invalidation
 
     public func invalidate(

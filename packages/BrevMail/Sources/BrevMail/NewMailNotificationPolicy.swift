@@ -60,6 +60,23 @@ enum NotificationPermissionPromptPolicy {
 }
 
 enum NewMailNotificationPolicy {
+    /// Returns whether a live `.messagesAdded` arrival may raise a new-mail alert.
+    ///
+    /// Only unread messages that arrived in the account's Inbox qualify, so sent
+    /// mail, drafts, spam, trash and already-read messages stay silent.
+    /// - Parameters:
+    ///   - folderID: Folder the backend reported the arrival in.
+    ///   - inboxFolderID: The account's `.inbox`-role folder ID, if known.
+    ///   - preview: Cached header for the message, if available.
+    static func isEligibleLiveArrival(
+        folderID: String,
+        inboxFolderID: String?,
+        preview: MessageHeader?
+    ) -> Bool {
+        guard let inboxFolderID, folderID == inboxFolderID else { return false }
+        return preview?.isRead != true
+    }
+
     static func matchesAlertFilter(
         _ filter: NotificationAlertFilter,
         header: MessageHeader?,

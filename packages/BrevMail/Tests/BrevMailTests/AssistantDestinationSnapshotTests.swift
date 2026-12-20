@@ -14,6 +14,7 @@
 import AppKit
 import BrevAI
 import BrevBackend
+import BrevCalendar
 import BrevDesign
 @testable import BrevMail
 import BrevThemes
@@ -61,8 +62,8 @@ struct AssistantDestinationSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 720, height: 680)),
+            of: organizerImage(of: host, size: CGSize(width: 720, height: 680)),
+            as: .image,
             named: "assistant-empty-hero-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -144,8 +145,8 @@ struct AssistantDestinationSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 720, height: 680)),
+            of: organizerImage(of: host, size: CGSize(width: 720, height: 680)),
+            as: .image,
             named: "assistant-cards-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -238,9 +239,189 @@ struct AssistantDestinationSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 720, height: 340)),
+            of: organizerImage(of: host, size: CGSize(width: 720, height: 340)),
+            as: .image,
             named: "assistant-archive-review-" + mode,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    @Test("Assistant empty state surfaces Today's radar strip when proactive signals exist", arguments: ["light", "dark"])
+    func assistantWithProactiveRadar(_ mode: String) {
+        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 13, minute: 30))!
+        let h14 = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 14, minute: 0))!
+        let h15 = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 15, minute: 0))!
+        let source = MailSourceID(accountID: "acct", mailboxID: "box")
+
+        let event1 = PIMEvent(id: "e1", sourceID: "s1", collectionID: "work", providerItemKey: "e1",
+                              summary: "Product Sync", start: h14, end: h15)
+        let event2 = PIMEvent(id: "e2", sourceID: "s2", collectionID: "personal", providerItemKey: "e2",
+                              summary: "Product Sync", start: h14, end: h15)
+        let conflict = CalendarConflict(
+            kind: .duplicateBooking,
+            primary: PIMEventOccurrence(id: "e1", event: event1, originalStart: h14, start: h14, end: h15, occurrenceIndex: nil),
+            secondary: PIMEventOccurrence(
+                id: "e2",
+                event: event2,
+                originalStart: h14,
+                start: h14,
+                end: h15,
+                occurrenceIndex: nil
+            ),
+            overlapInterval: DateInterval(start: h14, end: h15)
+        )
+        let alertHeader = MessageHeader(
+            id: "suno-1",
+            threadID: "t-suno",
+            folderID: "inbox",
+            from: Correspondent(name: "Suno", email: "billing@suno.com"),
+            subject: "Payment of $12.50 failed again",
+            snippet: "Card declined.",
+            date: now.addingTimeInterval(-3600)
+        )
+        let otpHeader = MessageHeader(
+            id: "otp-1",
+            threadID: "t-otp",
+            folderID: "inbox",
+            from: Correspondent(name: "Aurora", email: "noreply@aurora.example"),
+            subject: "Your verification code",
+            snippet: "Expired sign-in code",
+            date: now.addingTimeInterval(-7200)
+        )
+        let briefing = TodayProactiveBriefing(
+            schedule: ProactiveScheduleBriefing(todayEvents: [], conflicts: [conflict], dueTasks: []),
+            alerts: [ProactiveAlertItem(sourceID: source, header: alertHeader, kind: .billingFailure, severity: .high)],
+            quickSweep: QuickSweepSummary(
+                expiredSignInItems: [QuickSweepMessageRef(sourceID: source, header: otpHeader, category: .expiredSignIn)],
+                resolvedAlertItems: [],
+                unreadPromotionItems: []
+            ),
+            memoryContext: [],
+            generatedAt: now
+        )
+
+        let view = AssistantDestinationView(
+            sourceID: source,
+            aiBackend: SnapshotAI(),
+            search: { _, _ in [] },
+            onOpenCard: { _ in },
+            onReplyCard: { _ in },
+            proactiveBriefing: briefing,
+            preloadedTurns: []
+        )
+        .frame(width: 720, height: 760)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        .environment(\.locale, Locale(identifier: "en_US"))
+
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
+        assertSnapshot(
+            of: organizerImage(of: host, size: CGSize(width: 720, height: 760)),
+            as: .image,
+            named: "assistant-proactive-radar-" + mode,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    @Test("Assistant renders inline cleanup, memory, and draft approval cards", arguments: ["light", "dark"])
+    func assistantAgentApprovalCards(_ mode: String) {
+        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 15, minute: 0))!
+        let source = MailSourceID(accountID: "acct", mailboxID: "box")
+
+        let spamHeader = MessageHeader(
+            id: "spam-1",
+            threadID: "t-spam-1",
+            folderID: "inbox",
+            from: Correspondent(name: "Promo Deals", email: "deals@promo.example"),
+            subject: "Flash Sale 80% off today",
+            snippet: "Unsubscribe anytime",
+            date: now.addingTimeInterval(-1800)
+        )
+        let cleanupPlan = MailboxToolCleanupPlan(
+            id: UUID(uuidString: "11111111-2222-3333-4444-555555555555")!,
+            accountID: "acct",
+            mode: .moveToSpam,
+            senderEmail: "deals@promo.example",
+            senderDomain: "promo.example",
+            targetFolder: Folder(id: "spam", name: "Spam", role: .spam),
+            matchedStates: [
+                MailboxToolMatchedMessageState(header: spamHeader),
+                MailboxToolMatchedMessageState(header: MessageHeader(
+                    id: "spam-2",
+                    threadID: "t-spam-2",
+                    folderID: "inbox",
+                    from: Correspondent(name: "Promo Deals", email: "deals@promo.example"),
+                    subject: "Last chance: weekend coupon",
+                    snippet: "Limited time offer",
+                    date: now.addingTimeInterval(-7200)
+                )),
+            ],
+            folderCounts: ["Inbox": 2],
+            sampleMessages: [
+                MailboxToolMessageSummary(
+                    id: "spam-1",
+                    threadID: "t-spam-1",
+                    folderID: "inbox",
+                    from: "Promo Deals <deals@promo.example>",
+                    to: ["me@brev.example"],
+                    subject: "Flash Sale 80% off today",
+                    snippet: "Unsubscribe anytime",
+                    date: now.addingTimeInterval(-1800),
+                    isRead: false,
+                    isFlagged: false,
+                    hasAttachments: false
+                ),
+            ],
+            alsoBlockSender: true,
+            canBlockSender: true,
+            requiredConfirmationPhrase: nil
+        )
+        let memoryProposal = MailboxAgentMemoryProposal(
+            id: UUID(uuidString: "66666666-7777-8888-9999-aaaaaaaaaaaa")!,
+            fact: "Prefer concise Norwegian replies for local clients",
+            category: .identityAndStyle
+        )
+        let draftProposal = MailboxAgentDraftProposal(
+            id: UUID(uuidString: "bbbbbbbb-cccc-dddd-eeee-ffffffffffff")!,
+            accountID: "acct",
+            to: ["maya@northwind.example"],
+            subject: "Re: Q4 roadmap sign-off",
+            bodyText: "Hi Maya,\n\nLooks good — approved from my side.\n\nBest,\nHenrik",
+            inReplyToMessageID: "m1"
+        )
+        let turns: [MailboxChatTurnKind] = [
+            .cleanupReview(cleanupPlan, providerLabel: "Claude"),
+            .memoryReview(memoryProposal, providerLabel: "Claude"),
+            .draftReview(draftProposal, providerLabel: "Claude"),
+        ]
+        let view = AssistantDestinationView(
+            sourceID: source,
+            aiBackend: SnapshotAI(),
+            search: { _, _ in [] },
+            onOpenCard: { _ in },
+            onReplyCard: { _ in },
+            preloadedTurns: turns
+        )
+        .frame(width: 720, height: 860)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        .environment(\.locale, Locale(identifier: "en_US"))
+
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
+        assertSnapshot(
+            of: organizerImage(of: host, size: CGSize(width: 720, height: 860)),
+            as: .image,
+            named: "assistant-agent-approval-cards-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }

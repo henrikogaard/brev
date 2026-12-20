@@ -25,8 +25,6 @@ import Foundation
 /// - `SecurityKeyMaterialSettings` — key material must never leave the device.
 /// - `NotificationSettings.backgroundMailEnabled` / `launchAtLoginRequested` —
 ///   device-bound per ADR-0075, stripped via `NotificationBackupSettings`.
-/// - `PushRelaySettings` — device-local closed-app push relay endpoint,
-///   device client ID, and account opt-ins (#11); never exported or synced.
 /// - `CalDAVSettings.credentialAccount` — Keychain credential pointer,
 ///   stripped via `CalDAVBackupSettings`.
 /// - `SpotlightIndexingSettings` — device-local Spotlight opt-in must never
@@ -80,9 +78,7 @@ struct SettingsBackupPayload: Codable, Equatable {
     static let retiredKeys: Set<String> = ["appIcon"]
 }
 
-/// `NotificationSettings` minus the device-bound ADR-0075 fields
-/// (`backgroundMailEnabled`, `launchAtLoginRequested`), which must never
-/// travel between devices in a backup.
+/// Portable notification preferences. Background mail, login, panel and tone stay on the device.
 struct NotificationBackupSettings: Codable, Equatable {
     var notificationsEnabled: Bool
     var badgeEnabled: Bool

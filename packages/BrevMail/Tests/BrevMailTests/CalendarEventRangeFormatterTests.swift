@@ -53,7 +53,29 @@ struct CalendarEventRangeFormatterTests {
         #expect(formatted == start.formatted(localStyle))
     }
 
-    @Test("a range joins start and end with the supplied separator")
+    @Test("all-day ranges show only the covered dates, including across a DST change",
+          arguments: ["Europe/Oslo", "America/Los_Angeles"])
+    func allDayRange(zone: String) throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: zone))
+        var utc = calendar
+        utc.timeZone = .gmt
+        func date(_ day: Int) -> Date {
+            utc.date(from: DateComponents(year: 2026, month: 3, day: day))!
+        }
+        func range(through end: Int?) -> String {
+            CalendarEventRangeFormatter.string(
+                start: date(28), end: end.map(date), isAllDay: true, separator: "→", calendar: calendar
+            )
+        }
+        let style = CalendarGridLayout.displayStyle(.dateTime.weekday(.wide).month().day().year(), calendar: utc)
+        let first = date(28).formatted(style)
+        #expect(range(through: nil) == first)
+        #expect(range(through: 29) == first)
+        #expect(range(through: 31) == "\(first) → \(date(30).formatted(style))")
+    }
+
+    @Test("a timed range joins start and end with the supplied separator")
     func rangeUsesSeparator() {
         let start = Self.allDayInstant()
         var utc = Calendar(identifier: .gregorian)
@@ -61,7 +83,7 @@ struct CalendarEventRangeFormatterTests {
         let end = utc.date(from: DateComponents(year: 2026, month: 6, day: 16))!
 
         let formatted = CalendarEventRangeFormatter.string(
-            start: start, end: end, isAllDay: true, separator: "–"
+            start: start, end: end, isAllDay: false, separator: "–"
         )
 
         #expect(formatted.contains(" – "))

@@ -11,6 +11,7 @@
  */
 
 import BrevDesign
+import BrevThemes
 import CoreGraphics
 import SwiftUI
 #if os(iOS)
@@ -27,14 +28,39 @@ enum MailPaneDivisionOrientation: Equatable, Sendable {
 struct MailPaneDivisionGeometry: Equatable, Sendable {
     let frame: CGRect
     let orientation: MailPaneDivisionOrientation
+    /// Only an inactive horizontal division can show a continuous portrait canvas.
+    var drawerWidth: CGFloat?
 }
 
 /// Rounded geometry snapshot published by `HingeDivisionRegionObserver`.
 struct HingeDivisionObservation: Equatable, Sendable {
     let containerSize: CGSize
     let divisionRect: CGRect?
+    var isFlatPortrait = false
 
     static let empty = HingeDivisionObservation(containerSize: .zero, divisionRect: nil)
+
+    /// Connected organizers and setup must use the same window coordinates.
+    var organizerDivision: MailPaneDivisionGeometry? {
+        var division = MailPaneHingeLayoutPolicy.normalizedContainerDivision(
+            in: containerSize, divisionRect: divisionRect
+        )
+        if isFlatPortrait {
+            division?.drawerWidth = min(420, max(320, (containerSize.width * 0.6).rounded()))
+        }
+        return division
+    }
+
+    /// Keep setup copy and its button in the first pane without assuming a device width.
+    var organizerSetupInsets: EdgeInsets {
+        var insets = EdgeInsets()
+        guard !isFlatPortrait, let division = organizerDivision else { return insets }
+        switch division.orientation {
+        case .vertical: insets.trailing = containerSize.width - division.frame.minX
+        case .horizontal: insets.bottom = containerSize.height - division.frame.minY
+        }
+        return insets
+    }
 }
 
 /// Clearances applied to the reader pane so headers, body copy, and inline reply
@@ -70,10 +96,26 @@ enum MailPaneHingeLayoutPolicy {
 
     /// Classify the fold in the window's safe area. The keyboard changes the
     /// height proposed to the reader, but never moves the physical division.
-    static func workspaceObservation(windowSafeArea: CGRect, windowDivisionRect: CGRect) -> HingeDivisionObservation {
-        roundedObservation(
+    static func workspaceObservation(
+        windowSafeArea: CGRect, windowDivisionRect: CGRect, isActive: Bool = true
+    ) -> HingeDivisionObservation {
+        var observation = roundedObservation(
             containerSize: windowSafeArea.size,
             divisionRect: windowDivisionRect.offsetBy(dx: -windowSafeArea.minX, dy: -windowSafeArea.minY)
+        )
+        guard !isActive, let division = observation.organizerDivision else { return observation }
+        if division.orientation == .horizontal {
+            observation.isFlatPortrait = true
+            return observation
+        }
+
+        // On a flat display the crease identifies the two-pane workspace, but
+        // doesn't obstruct the reader. Share one divider across all four modes.
+        let size = observation.containerSize
+        let listWidth = min(400, max(min(320, size.width / 2), floor(size.width * 0.45)))
+        return HingeDivisionObservation(
+            containerSize: size,
+            divisionRect: CGRect(x: listWidth, y: 0, width: 0, height: size.height)
         )
     }
 
@@ -382,6 +424,33 @@ extension EnvironmentValues {
 }
 
 #if os(iOS)
+/// The portrait list gets the full drawer width for its account and unread count.
+struct MailDrawerHeading: View {
+    @Environment(\.brevTheme) private var theme
+    let title: String
+    let subtitle: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+            Text(verbatim: title)
+                .font(.largeTitle.bold())
+                .foregroundStyle(theme.textPrimary.color)
+                .lineLimit(2)
+            if let subtitle {
+                Text(verbatim: subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .lineLimit(2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, BrevSpacing.lg)
+        .padding(.vertical, BrevSpacing.sm)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
 enum MailPaneEditor {
     case search
     case reply
@@ -389,7 +458,9 @@ enum MailPaneEditor {
 
 extension EnvironmentValues {
     @Entry var unfoldedMailEditor: Binding<MailPaneEditor?>?
+    @Entry var isBehindWorkspaceDrawer = false
     @Entry var isStackedMailReader = false
+    @Entry var isSideBySideMailReader = false
 }
 
 /// Preserve both navigation stacks as the hinge rotates. When folding during
@@ -397,11 +468,16 @@ extension EnvironmentValues {
 struct MailHingePanes<Mailbox: View, Reader: View>: View {
     let division: MailPaneDivisionGeometry?
     @Binding var editor: MailPaneEditor?
+    @Binding var showsDrawer: Bool
+    @Environment(\.brevTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var direction
     @ViewBuilder let mailbox: () -> Mailbox
     @ViewBuilder let reader: () -> Reader
 
     private var layout: AnyLayout {
-        switch division?.orientation {
+        if division?.drawerWidth != nil { return AnyLayout(ZStackLayout(alignment: .leading)) }
+        return switch division?.orientation {
         case .vertical: AnyLayout(HStackLayout(spacing: 0))
         case .horizontal: AnyLayout(VStackLayout(spacing: 0))
         case nil: AnyLayout(ZStackLayout())
@@ -409,37 +485,75 @@ struct MailHingePanes<Mailbox: View, Reader: View>: View {
     }
 
     var body: some View {
-        let stacked = division?.orientation == .horizontal
+        let drawer = division?.drawerWidth
+        let presented = drawer != nil && showsDrawer
+        let stacked = division?.orientation == .horizontal && drawer == nil
         // Either keyboard can leave only 105 pt below a portrait hinge.
         // Reserve that space for the message and draft, including while searching.
         let compactReaderChrome = stacked && editor != nil
-        let hidesList = division == nil && editor == .reply
+        let hidesList = drawer != nil ? !showsDrawer : division == nil && editor == .reply
         let hidesReader = division == nil && editor == .search
         layout {
             mailbox()
+                .environment(\.isBehindWorkspaceDrawer, hidesList)
+                .transformPreference(WorkspaceSearchPresented.self) { if hidesList { $0 = false } }
                 .frame(
-                    width: division.flatMap { stacked ? nil : floor($0.frame.midX) },
+                    width: drawer ?? division.flatMap { stacked ? nil : floor($0.frame.midX) },
                     height: division.flatMap { stacked ? floor($0.frame.minY) : nil }
                 )
+                .background {
+                    if drawer != nil { BrevWindowSurfaceBackground(role: .content).ignoresSafeArea() }
+                }
+                .overlay(alignment: .trailing) {
+                    if drawer != nil { Divider().ignoresSafeArea() }
+                }
+                .offset(x: hidesList ? (drawer ?? 0) * (direction == .rightToLeft ? 1 : -1) : 0)
+                .zIndex(drawer == nil ? 0 : 1)
                 .opacity(hidesList ? 0 : 1)
                 .allowsHitTesting(!hidesList)
                 .accessibilityHidden(hidesList)
             Divider()
                 .padding(.bottom, stacked ? division?.frame.height ?? 0 : 0)
-                .opacity(division == nil ? 0 : 1)
+                .opacity(division == nil || drawer != nil ? 0 : 1)
             NavigationStack {
                 reader()
+                    .environment(\.isBehindWorkspaceDrawer, presented)
                     .environment(\.isStackedMailReader, stacked)
+                    .environment(\.isSideBySideMailReader, division?.orientation == .vertical)
                     .safeAreaPadding(.top, stacked && !compactReaderChrome ? BrevSpacing.sm : 0)
+                    .toolbar {
+                        if drawer != nil {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button {
+                                    showsDrawer = true
+                                } label: {
+                                    Label(String(localized: "Show Sidebar", bundle: .module), systemImage: "sidebar.left")
+                                }
+                            }
+                        }
+                    }
                     .toolbar(compactReaderChrome ? .hidden : .automatic, for: .navigationBar)
                     .toolbarBackground(stacked ? .visible : .automatic, for: .navigationBar)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea(.keyboard, edges: editor == .search ? .bottom : [])
             .opacity(hidesReader ? 0 : 1)
-            .allowsHitTesting(!hidesReader)
-            .accessibilityHidden(hidesReader)
+            .allowsHitTesting(!hidesReader && !presented)
+            .accessibilityHidden(hidesReader || presented)
+            .overlay {
+                if presented {
+                    Button {
+                        showsDrawer = false
+                    } label: {
+                        theme.bgPrimary.color.opacity(0.55).ignoresSafeArea()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Hide Sidebar", bundle: .module))
+                    .keyboardShortcut(.cancelAction)
+                }
+            }
         }
+        .animation(reduceMotion || drawer == nil ? nil : .snappy(duration: 0.24), value: showsDrawer)
         .ignoresSafeArea(.keyboard, edges: stacked && editor == .search ? .bottom : [])
         .environment(\.unfoldedMailEditor, $editor)
     }
@@ -477,6 +591,10 @@ struct HingeDivisionRegionObserver: UIViewRepresentable {
         var syncsSplitViewTiling = false
         var splitViewVisibility: NavigationSplitViewVisibility = .doubleColumn
         var onChange: ((HingeDivisionObservation) -> Void)?
+        // Keep the source local to the observer so a simulated fold follows
+        // the same safe-area conversion and publication path as a device.
+        typealias WindowDivision = (frame: CGRect, isActive: Bool)
+        var windowDivisionProvider: @MainActor (UIWindow) -> WindowDivision? = HingeDivisionObserverView.windowDivision
         private var lastPublished: HingeDivisionObservation?
         private var didOverrideSplitBehavior = false
 
@@ -500,6 +618,7 @@ struct HingeDivisionRegionObserver: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            lastPublished = nil
             publishIfChanged()
         }
 
@@ -514,17 +633,19 @@ struct HingeDivisionRegionObserver: UIViewRepresentable {
         }
 
         func publishIfChanged() {
-            guard bounds.width > 0, bounds.height > 0 else { return }
+            guard let window, bounds.width > 0, bounds.height > 0 else { return }
             let observation: HingeDivisionObservation
-            if !syncsSplitViewTiling, let window, let division = activeWindowDivisionRect(in: window) {
+            if !syncsSplitViewTiling, let division = windowDivisionProvider(window) {
                 observation = MailPaneHingeLayoutPolicy.workspaceObservation(
-                    windowSafeArea: window.safeAreaLayoutGuide.layoutFrame, windowDivisionRect: division
+                    windowSafeArea: window.safeAreaLayoutGuide.layoutFrame,
+                    windowDivisionRect: division.frame, isActive: division.isActive
                 )
             } else {
-                // The reader needs its actual local intersection, including when
-                // the keyboard is present. Ordinary windows also keep local sizing.
+                // Measure the window for the iPad rail. A keyboard-shortened
+                // portrait viewport is still portrait. The reader stays local.
+                let useWindow = !syncsSplitViewTiling && traitCollection.userInterfaceIdiom == .pad
                 observation = MailPaneHingeLayoutPolicy.roundedObservation(
-                    containerSize: bounds.size, divisionRect: activeDivisionRect()
+                    containerSize: useWindow ? window.bounds.size : bounds.size, divisionRect: activeDivisionRect()
                 )
             }
             if syncsSplitViewTiling {
@@ -532,9 +653,11 @@ struct HingeDivisionRegionObserver: UIViewRepresentable {
             }
             guard observation != lastPublished else { return }
             lastPublished = observation
-            let callback = onChange
-            DispatchQueue.main.async {
-                callback?(observation)
+            // During a section change SwiftUI can attach the new observer before
+            // removing the old one. A detached view must never clear its successor's fold.
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window, self.window === window, lastPublished == observation else { return }
+                onChange?(observation)
             }
         }
 
@@ -549,7 +672,7 @@ struct HingeDivisionRegionObserver: UIViewRepresentable {
                 return
             }
             let windowSize = window.bounds.size
-            let windowDivision = activeWindowDivisionRect(in: window)
+            let windowDivision = windowDivisionProvider(window).flatMap { $0.isActive ? $0.frame : nil }
             if splitVC.displayMode != .twoBesideSecondary,
                let fraction = MailPaneHingeLayoutPolicy.splitViewSupplementaryFraction(
                    containerSize: windowSize,
@@ -586,16 +709,16 @@ struct HingeDivisionRegionObserver: UIViewRepresentable {
             return nil
         }
 
-        private func activeWindowDivisionRect(in window: UIWindow) -> CGRect? {
+        private static func windowDivision(in window: UIWindow) -> WindowDivision? {
             #if compiler(>=6.4)
             if #available(iOS 27.1, *) {
                 let regions = window.reservedRegions(kind: .division, options: .includeInactive)
                 let preferred = regions.filter(\.isActive)
                 let frames = (preferred.isEmpty ? regions : preferred).map(\.frame)
-                return MailPaneHingeLayoutPolicy.primaryDivisionRect(
-                    from: frames,
-                    in: window.bounds.size
-                )
+                guard let frame = MailPaneHingeLayoutPolicy.primaryDivisionRect(
+                    from: frames, in: window.bounds.size
+                ) else { return nil }
+                return (frame, !preferred.isEmpty)
             }
             #endif
             return nil
@@ -604,17 +727,9 @@ struct HingeDivisionRegionObserver: UIViewRepresentable {
         private func activeDivisionRect() -> CGRect? {
             #if compiler(>=6.4)
             if #available(iOS 27.1, *) {
-                // On iPhone Duo, `.division` reports `isActive == true` when
-                // partially folded and `isActive == false` when opened flat at
-                // 180°, while still returning the physical hinge frame and
-                // margins (40 pt band centered at 475.5 pt). Non-foldable
-                // displays and the folded outer cover screen return no division
-                // regions even with `.includeInactive`. Prefer active regions
-                // when both exist, and fall back to any division region present
-                // on the display.
-                let localRegions = reservedRegions(kind: .division, options: .includeInactive)
-                let preferredLocal = localRegions.filter(\.isActive)
-                let localFrames = (preferredLocal.isEmpty ? localRegions : preferredLocal).map(\.frame)
+                // Only an active hinge can occlude the local reader. In particular
+                // the flat landscape reader intentionally crosses the crease.
+                let localFrames = reservedRegions(kind: .division).map(\.frame)
                 if let primary = MailPaneHingeLayoutPolicy.primaryDivisionRect(
                     from: localFrames,
                     in: bounds.size
@@ -622,9 +737,7 @@ struct HingeDivisionRegionObserver: UIViewRepresentable {
                     return primary
                 }
                 if let window {
-                    let windowRegions = window.reservedRegions(kind: .division, options: .includeInactive)
-                    let preferredWindow = windowRegions.filter(\.isActive)
-                    let windowFrames = (preferredWindow.isEmpty ? windowRegions : preferredWindow)
+                    let windowFrames = window.reservedRegions(kind: .division)
                         .map { convert($0.frame, from: window) }
                     return MailPaneHingeLayoutPolicy.primaryDivisionRect(
                         from: windowFrames,

@@ -176,9 +176,25 @@ final class URLSessionStreamSocketTransport: MailSocketConnection, @unchecked Se
     /// Reads with `ofMinLength: 0`, which completes once the handshake settles
     /// without waiting for (or consuming) any application data; the IMAP/SMTP
     /// session layer then reads the post-STARTTLS server response normally.
+    ///
+    /// When the server certificate fails trust evaluation during the in-place
+    /// upgrade, the stream task never completes this read, and its own read
+    /// timeout does not fire. The deadline below cancels the task so the caller
+    /// gets an error instead of waiting forever before LOGIN.
     private func forceHandshakeCompletion(task: URLSessionStreamTask) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let gate = MailSocketContinuationGate<Void>(continuation)
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + readTimeout) {
+                let timedOut = gate.resume(
+                    throwing: MailSocketError.connectionFailed(
+                        String(
+                            localized: "TLS handshake did not complete. The server certificate may not be trusted.",
+                            bundle: .module
+                        )
+                    )
+                )
+                if timedOut { task.cancel() }
+            }
             task.readData(
                 ofMinLength: 0,
                 maxLength: 0,
@@ -187,7 +203,7 @@ final class URLSessionStreamSocketTransport: MailSocketConnection, @unchecked Se
                 if let error {
                     gate.resume(
                         throwing: MailSocketError.connectionFailed(
-                            "TLS handshake failed: \(error.localizedDescription)"
+                            String(localized: "TLS handshake failed: \(error.localizedDescription)", bundle: .module)
                         )
                     )
                 } else {

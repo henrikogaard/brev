@@ -823,10 +823,18 @@ struct PIMOfflineWriteQueueTests {
         #expect(try await eventStore.events(for: source.id, collectionID: collection.id).isEmpty)
     }
 
-    @Test("offline Google task create followed by cross-list move deletes the server-assigned origin key on replay")
+    @Test(
+        "offline Google task create followed by cross-list move deletes the server-assigned origin key and preserves canonical deadline clear on chained rename"
+    )
     func googleOfflineTaskCreateAndCrossListMoveDeletesServerOrigin() async throws {
         let root = try Self.makeTempRoot()
         defer { try? FileManager.default.removeItem(at: root) }
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12MidnightUTC = try #require(
+            utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0))
+        )
 
         let source = PIMSource(
             id: "gtasks-1",
@@ -849,16 +857,16 @@ struct PIMOfflineWriteQueueTests {
         let taskStore = InMemoryTaskStore()
 
         // Step 1: initial create offline -> error.
-        // Step 2: replay pass 1 create succeeds -> server ID "srv-origin-42".
+        // Step 2: replay pass 1 create succeeds -> server ID "srv-origin-42" (keeps Dec 12 due).
         // Step 3: replay pass 1 cross-list move destination create defers offline.
-        // Step 4: replay pass 2 destination create succeeds -> server ID "srv-dest-99".
+        // Step 4: replay pass 2 destination create succeeds -> server ID "srv-dest-99" (omits due = canonical clear).
         // Step 5: replay pass 2 origin delete hits "srv-origin-42" -> 204.
-        // Step 6: replay pass 2 destination update hits "srv-dest-99" -> 200.
+        // Step 6: replay pass 2 destination update hits "srv-dest-99" -> 200 (must send "due": null).
         let transport = ScriptedTransport(steps: [
             .error(URLError(.notConnectedToInternet)),
             .response(
                 200,
-                body: #"{"id":"srv-origin-42","etag":"\"t-1\"","title":"Buy milk","status":"needsAction"}"#
+                body: #"{"id":"srv-origin-42","etag":"\"t-1\"","title":"Buy milk","status":"needsAction","due":"2026-12-12T00:00:00.000Z"}"#
             ),
             .error(URLError(.timedOut)),
             .response(
@@ -895,14 +903,16 @@ struct PIMOfflineWriteQueueTests {
             taskWriteService: service
         )
 
-        // 1. Create offline in inboxList.
+        // 1. Create offline in inboxList with a floating Dec 12 due date.
         let offlineCreated = try await service.create(
             PIMTask(
                 id: "draft",
                 sourceID: source.id,
                 collectionID: inboxList.id,
                 providerItemKey: "draft",
-                title: "Buy milk"
+                title: "Buy milk",
+                due: dec12MidnightUTC,
+                dueIsDateOnly: true
             ),
             in: inboxList,
             source: source
@@ -914,7 +924,7 @@ struct PIMOfflineWriteQueueTests {
             in: inboxList,
             source: source
         )
-        // 3. Edit moved task offline in workList.
+        // 3. Edit moved task title offline in workList without modifying due.
         movedOffline.title = "Buy oat milk"
         _ = try await service.update(movedOffline, in: workList, source: source)
         #expect(try await queue.pendingWriteCount(for: source.id) == 3)
@@ -923,8 +933,8 @@ struct PIMOfflineWriteQueueTests {
         let pass1 = await replayer.replayPendingWrites(for: source.id)
         #expect(pass1 == PIMOfflineWriteReplaySummary(succeededCount: 1, deferredCount: 1, conflictCount: 0))
 
-        // Pass 2: cross-list move creates in workList and deletes "srv-origin-42" from inboxList,
-        // then updates "srv-dest-99" in workList.
+        // Pass 2: cross-list move creates in workList (omitting due) and deletes "srv-origin-42" from inboxList,
+        // then updates "srv-dest-99" in workList without restoring the cleared deadline.
         let pass2 = await replayer.replayPendingWrites(for: source.id)
         #expect(pass2 == PIMOfflineWriteReplaySummary(succeededCount: 2, deferredCount: 0, conflictCount: 0))
         #expect(try await queue.pendingWriteCount(for: source.id) == 0)
@@ -936,11 +946,741 @@ struct PIMOfflineWriteQueueTests {
         let updateDestReq = transport.requests[5]
         #expect(updateDestReq.httpMethod == "PATCH")
         #expect(updateDestReq.url?.path.hasSuffix("/lists/list-work/tasks/srv-dest-99") == true)
+        let patchBody = try #require(
+            updateDestReq.httpBody.flatMap {
+                try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
+            }
+        )
+        #expect(patchBody["title"] as? String == "Buy oat milk")
+        #expect(patchBody["due"] is NSNull)
 
         #expect(try await taskStore.tasks(for: source.id, collectionID: inboxList.id).isEmpty)
         let workTasks = try await taskStore.tasks(for: source.id, collectionID: workList.id)
         #expect(workTasks.count == 1)
         #expect(workTasks[0].providerItemKey == "srv-dest-99")
+        #expect(workTasks[0].uid == "srv-dest-99")
         #expect(workTasks[0].title == "Buy oat milk")
+        #expect(workTasks[0].due == nil)
+        #expect(workTasks[0].dueIsDateOnly == false)
+        #expect(workTasks[0].isDueDateOnly == false)
+    }
+
+    @Test(
+        "deferred chained rename after cross-list move canonical deadline clear preserves null due across restart"
+    )
+    func googleOfflineCrossListMoveCanonicalClearSurvivesRestartBeforeRenameReplay() async throws {
+        let root = try Self.makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12MidnightUTC = try #require(
+            utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0))
+        )
+
+        let source = PIMSource(
+            id: "gtasks-restart",
+            kind: .tasks,
+            provider: .google,
+            linkedAccountID: "acct-google",
+            displayName: "Google Tasks",
+            enabledCapabilities: [.read, .write],
+            status: .ready,
+            createdAt: Self.fixedNow,
+            updatedAt: Self.fixedNow
+        )
+        let inboxList = Self.collection(source: source, key: "list-inbox")
+        let workList = Self.collection(source: source, key: "list-work")
+
+        let sourceStore = InMemorySourceStore()
+        try await sourceStore.save(source)
+        let collectionStore = InMemoryCollectionStore()
+        try await collectionStore.saveCollections([inboxList, workList], for: source.id)
+        let taskStore = InMemoryTaskStore()
+
+        let existing = PIMTask(
+            id: PIMTask.makeID(collectionID: inboxList.id, providerItemKey: "srv-orig-1"),
+            sourceID: source.id,
+            collectionID: inboxList.id,
+            providerItemKey: "srv-orig-1",
+            providerVersion: "\"v1\"",
+            uid: "srv-orig-1",
+            title: "Buy milk",
+            due: dec12MidnightUTC,
+            dueIsDateOnly: true
+        )
+        try await taskStore.saveTasks([existing], for: source.id, collectionID: inboxList.id)
+
+        // Step 1: initial cross-list move fails offline -> queues.
+        // Step 2: replay pass 1 destination create succeeds -> "srv-dest-55" (omits due = canonical clear).
+        // Step 3: replay pass 1 origin delete hits "srv-orig-1" -> 204.
+        // Step 4: replay pass 1 chained rename defers offline -> queue persists chained key "srv-dest-55".
+        // Step 5: after restart (fresh queue/service/replayer), pass 2 rename hits "srv-dest-55" -> must send "due": null.
+        let transport = ScriptedTransport(steps: [
+            .error(URLError(.notConnectedToInternet)),
+            .response(
+                200,
+                body: #"{"id":"srv-dest-55","etag":"\"d-1\"","title":"Buy milk","status":"needsAction"}"#
+            ),
+            .response(204),
+            .error(URLError(.timedOut)),
+            .response(
+                200,
+                body: #"{"id":"srv-dest-55","etag":"\"d-2\"","title":"Buy soy milk","status":"needsAction"}"#
+            ),
+        ])
+
+        let queue1 = PIMOfflineWriteQueue(rootURL: root, now: { Self.fixedNow })
+        let coordinator1 = PIMSourceCoordinator(
+            store: sourceStore,
+            credentials: InMemoryCredentialStore(),
+            localData: InMemoryLocalDataStore(),
+            offlineWriteQueue: queue1
+        )
+        let service1 = PIMTaskWriteService(
+            coordinator: coordinator1,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: InMemoryCredentialStore(),
+            googleWriter: GoogleTaskWriter(transport: { try await transport.send($0) }),
+            offlineQueue: queue1,
+            googleAccessToken: { _ in "token" },
+            now: { Self.fixedNow }
+        )
+        let replayer1 = PIMOfflineWriteReplayer(
+            queue: queue1,
+            coordinator: coordinator1,
+            taskWriteService: service1
+        )
+
+        var movedOffline = try await service1.move(
+            existing,
+            to: workList,
+            in: inboxList,
+            source: source
+        )
+        movedOffline.title = "Buy soy milk"
+        _ = try await service1.update(movedOffline, in: workList, source: source)
+
+        let pass1 = await replayer1.replayPendingWrites(for: source.id)
+        #expect(pass1 == PIMOfflineWriteReplaySummary(succeededCount: 1, deferredCount: 1, conflictCount: 0))
+
+        // Simulate app restart with a freshly loaded queue (context.rekeyedItemKey is nil;
+        // only applyingChainedIdentity updated providerItemKey on disk).
+        let queue2 = PIMOfflineWriteQueue(rootURL: root, now: { Self.fixedNow })
+        let coordinator2 = PIMSourceCoordinator(
+            store: sourceStore,
+            credentials: InMemoryCredentialStore(),
+            localData: InMemoryLocalDataStore(),
+            offlineWriteQueue: queue2
+        )
+        let service2 = PIMTaskWriteService(
+            coordinator: coordinator2,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: InMemoryCredentialStore(),
+            googleWriter: GoogleTaskWriter(transport: { try await transport.send($0) }),
+            offlineQueue: queue2,
+            googleAccessToken: { _ in "token" },
+            now: { Self.fixedNow }
+        )
+        let replayer2 = PIMOfflineWriteReplayer(
+            queue: queue2,
+            coordinator: coordinator2,
+            taskWriteService: service2
+        )
+
+        let pass2 = await replayer2.replayPendingWrites(for: source.id)
+        #expect(pass2 == PIMOfflineWriteReplaySummary(succeededCount: 1, deferredCount: 0, conflictCount: 0))
+        #expect(try await queue2.pendingWriteCount(for: source.id) == 0)
+
+        let finalPatchReq = try #require(transport.requests.last)
+        #expect(finalPatchReq.httpMethod == "PATCH")
+        #expect(finalPatchReq.url?.path.hasSuffix("/lists/list-work/tasks/srv-dest-55") == true)
+        let patchBody = try #require(
+            finalPatchReq.httpBody.flatMap {
+                try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
+            }
+        )
+        #expect(patchBody["title"] as? String == "Buy soy milk")
+        #expect(patchBody["due"] is NSNull)
+
+        let workTasks = try await taskStore.tasks(for: source.id, collectionID: workList.id)
+        #expect(workTasks.count == 1)
+        #expect(workTasks[0].providerItemKey == "srv-dest-55")
+        #expect(workTasks[0].uid == "srv-dest-55")
+        #expect(workTasks[0].due == nil)
+        #expect(workTasks[0].isDueDateOnly == false)
+    }
+
+    @Test(
+        "deferred rename after A->B canonical clear still sends null due and canonical UID when offline B->C evicts B from cache"
+    )
+    func googleOfflineCrossListMoveThenEvictingBToCPreservesClearedDueAndCanonicalUID() async throws {
+        let root = try Self.makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12MidnightUTC = try #require(
+            utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0))
+        )
+
+        let source = PIMSource(
+            id: "gtasks-abc",
+            kind: .tasks,
+            provider: .google,
+            linkedAccountID: "acct-google",
+            displayName: "Google Tasks",
+            enabledCapabilities: [.read, .write],
+            status: .ready,
+            createdAt: Self.fixedNow,
+            updatedAt: Self.fixedNow
+        )
+        let listA = Self.collection(source: source, key: "list-a")
+        let listB = Self.collection(source: source, key: "list-b")
+        let listC = Self.collection(source: source, key: "list-c")
+
+        let sourceStore = InMemorySourceStore()
+        try await sourceStore.save(source)
+        let collectionStore = InMemoryCollectionStore()
+        try await collectionStore.saveCollections([listA, listB, listC], for: source.id)
+        let taskStore = InMemoryTaskStore()
+
+        let existing = PIMTask(
+            id: PIMTask.makeID(collectionID: listA.id, providerItemKey: "srv-orig-a"),
+            sourceID: source.id,
+            collectionID: listA.id,
+            providerItemKey: "srv-orig-a",
+            providerVersion: "\"a-1\"",
+            uid: "srv-orig-a",
+            title: "Buy milk",
+            due: dec12MidnightUTC,
+            dueIsDateOnly: true
+        )
+        try await taskStore.saveTasks([existing], for: source.id, collectionID: listA.id)
+
+        // Step 0: A->B fails offline -> queues.
+        // Step 1: Pass 1 A->B creates "srv-dest-b" in list-b omitting `due` (canonical clear).
+        // Step 2: Pass 1 A->B deletes "srv-orig-a" from list-a -> 204.
+        // Step 3: Pass 1 deferred rename in list-b times out offline.
+        // Step 4: Offline B->C fails offline -> queues and EVICTS list-b from cache.
+        // Step 5: Pass 2 rename PATCH hits "srv-dest-b" in list-b -> must send "due": null.
+        // Step 6: Pass 2 B->C creates "srv-dest-c" in list-c -> must not restore Dec 12 due.
+        // Step 7: Pass 2 B->C deletes "srv-dest-b" from list-b -> 204.
+        let transport = ScriptedTransport(steps: [
+            .error(URLError(.notConnectedToInternet)),
+            .response(
+                200,
+                body: #"{"id":"srv-dest-b","etag":"\"b-1\"","title":"Buy milk","status":"needsAction"}"#
+            ),
+            .response(204),
+            .error(URLError(.timedOut)),
+            .error(URLError(.notConnectedToInternet)),
+            .response(
+                200,
+                body: #"{"id":"srv-dest-b","etag":"\"b-2\"","title":"Buy oat milk","status":"needsAction"}"#
+            ),
+            .response(
+                200,
+                body: #"{"id":"srv-dest-c","etag":"\"c-1\"","title":"Buy oat milk","status":"needsAction"}"#
+            ),
+            .response(204),
+        ])
+
+        let queue1 = PIMOfflineWriteQueue(rootURL: root, now: { Self.fixedNow })
+        let coordinator1 = PIMSourceCoordinator(
+            store: sourceStore,
+            credentials: InMemoryCredentialStore(),
+            localData: InMemoryLocalDataStore(),
+            offlineWriteQueue: queue1
+        )
+        let service1 = PIMTaskWriteService(
+            coordinator: coordinator1,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: InMemoryCredentialStore(),
+            googleWriter: GoogleTaskWriter(transport: { try await transport.send($0) }),
+            offlineQueue: queue1,
+            googleAccessToken: { _ in "token" },
+            now: { Self.fixedNow }
+        )
+        let replayer1 = PIMOfflineWriteReplayer(
+            queue: queue1,
+            coordinator: coordinator1,
+            taskWriteService: service1
+        )
+
+        var movedB = try await service1.move(existing, to: listB, in: listA, source: source)
+        movedB.title = "Buy oat milk"
+        _ = try await service1.update(movedB, in: listB, source: source)
+
+        // Pass 1: A->B succeeds with canonical clear; rename in B defers.
+        let pass1 = await replayer1.replayPendingWrites(for: source.id)
+        #expect(pass1 == PIMOfflineWriteReplaySummary(succeededCount: 1, deferredCount: 1, conflictCount: 0))
+
+        // While offline, user moves the task from B -> C, evicting B from the local cache.
+        let cachedInB = try #require(try await taskStore.tasks(for: source.id, collectionID: listB.id).first)
+        _ = try await service1.move(cachedInB, to: listC, in: listB, source: source)
+        #expect(try await taskStore.tasks(for: source.id, collectionID: listB.id).isEmpty)
+
+        // Pass 2 after restart: B's cache is empty when the deferred rename runs.
+        let queue2 = PIMOfflineWriteQueue(rootURL: root, now: { Self.fixedNow })
+        let coordinator2 = PIMSourceCoordinator(
+            store: sourceStore,
+            credentials: InMemoryCredentialStore(),
+            localData: InMemoryLocalDataStore(),
+            offlineWriteQueue: queue2
+        )
+        let service2 = PIMTaskWriteService(
+            coordinator: coordinator2,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: InMemoryCredentialStore(),
+            googleWriter: GoogleTaskWriter(transport: { try await transport.send($0) }),
+            offlineQueue: queue2,
+            googleAccessToken: { _ in "token" },
+            now: { Self.fixedNow }
+        )
+        let replayer2 = PIMOfflineWriteReplayer(
+            queue: queue2,
+            coordinator: coordinator2,
+            taskWriteService: service2
+        )
+
+        let pass2 = await replayer2.replayPendingWrites(for: source.id)
+        #expect(pass2 == PIMOfflineWriteReplaySummary(succeededCount: 2, deferredCount: 0, conflictCount: 0))
+        #expect(try await queue2.pendingWriteCount(for: source.id) == 0)
+
+        let renameReq = transport.requests[5]
+        #expect(renameReq.httpMethod == "PATCH")
+        #expect(renameReq.url?.path.hasSuffix("/lists/list-b/tasks/srv-dest-b") == true)
+        let renameBody = try #require(
+            renameReq.httpBody.flatMap {
+                try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
+            }
+        )
+        #expect(renameBody["title"] as? String == "Buy oat milk")
+        #expect(renameBody["due"] is NSNull)
+
+        let createCReq = transport.requests[6]
+        #expect(createCReq.httpMethod == "POST")
+        #expect(createCReq.url?.path.hasSuffix("/lists/list-c/tasks") == true)
+        let createCBody = try #require(
+            createCReq.httpBody.flatMap {
+                try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
+            }
+        )
+        #expect(createCBody["title"] as? String == "Buy oat milk")
+        #expect(createCBody["due"] == nil || createCBody["due"] is NSNull)
+
+        let deleteBReq = transport.requests[7]
+        #expect(deleteBReq.httpMethod == "DELETE")
+        #expect(deleteBReq.url?.path.hasSuffix("/lists/list-b/tasks/srv-dest-b") == true)
+
+        #expect(try await taskStore.tasks(for: source.id, collectionID: listA.id).isEmpty)
+        #expect(try await taskStore.tasks(for: source.id, collectionID: listB.id).isEmpty)
+        let listCTasks = try await taskStore.tasks(for: source.id, collectionID: listC.id)
+        #expect(listCTasks.count == 1)
+        #expect(listCTasks[0].providerItemKey == "srv-dest-c")
+        #expect(listCTasks[0].title == "Buy oat milk")
+        #expect(listCTasks[0].due == nil)
+    }
+
+    @Test(
+        "deferred CalDAV rename after A->B preserves canonical server UID even after offline B->C evicts B from cache"
+    )
+    func calDAVOfflineCrossListMoveThenEvictingBToCPreservesCanonicalUID() async throws {
+        let root = try Self.makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let source = Self.davSource(id: "caldav-abc", kind: .tasks)
+        let listA = Self.collection(source: source, key: "https://dav.example.com/tasks/a/")
+        let listB = Self.collection(source: source, key: "https://dav.example.com/tasks/b/")
+        let listC = Self.collection(source: source, key: "https://dav.example.com/tasks/c/")
+
+        let sourceStore = InMemorySourceStore()
+        try await sourceStore.save(source)
+        let collectionStore = InMemoryCollectionStore()
+        try await collectionStore.saveCollections([listA, listB, listC], for: source.id)
+        let taskStore = InMemoryTaskStore()
+        let creds = InMemoryCredentialStore()
+        try await creds.setCredential(
+            .basic(username: "alice", password: "secret"),
+            for: source.credentialAccount ?? source.id
+        )
+
+        let existing = PIMTask(
+            id: PIMTask.makeID(collectionID: listA.id, providerItemKey: "https://dav.example.com/tasks/a/orig.ics"),
+            sourceID: source.id,
+            collectionID: listA.id,
+            providerItemKey: "https://dav.example.com/tasks/a/orig.ics",
+            providerVersion: "\"a-etag\"",
+            uid: "orig@brev",
+            title: "Ship report"
+        )
+        try await taskStore.saveTasks([existing], for: source.id, collectionID: listA.id)
+
+        let transport = ScriptedTransport(steps: [
+            .error(URLError(.notConnectedToInternet)), // A->B initial offline
+            .response(201, headers: ["ETag": "\"b-etag-1\""]), // Pass 1 A->B PUT in B
+            .response(204), // Pass 1 A->B DELETE in A
+            .error(URLError(.timedOut)), // Pass 1 rename in B defers
+            .error(URLError(.notConnectedToInternet)), // Offline B->C evicts B
+            .response(204, headers: ["ETag": "\"b-etag-2\""]), // Pass 2 rename PUT in B
+            .response(201, headers: ["ETag": "\"c-etag-1\""]), // Pass 2 B->C PUT in C
+            .response(204), // Pass 2 B->C DELETE in B
+        ])
+
+        let queue = PIMOfflineWriteQueue(rootURL: root, now: { Self.fixedNow })
+        let coordinator = PIMSourceCoordinator(
+            store: sourceStore,
+            credentials: creds,
+            localData: InMemoryLocalDataStore(),
+            offlineWriteQueue: queue
+        )
+        let service = PIMTaskWriteService(
+            coordinator: coordinator,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: creds,
+            davWriter: PIMDAVTaskWriter(transport: { try await transport.send($0) }),
+            offlineQueue: queue,
+            now: { Self.fixedNow }
+        )
+        let replayer = PIMOfflineWriteReplayer(
+            queue: queue,
+            coordinator: coordinator,
+            taskWriteService: service
+        )
+
+        var movedB = try await service.move(existing, to: listB, in: listA, source: source)
+        let optimisticUID = try #require(movedB.uid)
+        movedB.title = "Ship final report"
+        _ = try await service.update(movedB, in: listB, source: source)
+
+        let pass1 = await replayer.replayPendingWrites(for: source.id)
+        #expect(pass1 == PIMOfflineWriteReplaySummary(succeededCount: 1, deferredCount: 1, conflictCount: 0))
+
+        // Extract the canonical UID generated by server create in B.
+        let createdInB = try #require(try await taskStore.tasks(for: source.id, collectionID: listB.id).first)
+        let canonicalBUID = try #require(createdInB.uid)
+        #expect(canonicalBUID != optimisticUID)
+
+        // Move B -> C while offline, evicting B from the local cache.
+        _ = try await service.move(createdInB, to: listC, in: listB, source: source)
+        #expect(try await taskStore.tasks(for: source.id, collectionID: listB.id).isEmpty)
+
+        // Pass 2: deferred rename PUT in B must still carry canonicalBUID, NOT optimisticUID.
+        let pass2 = await replayer.replayPendingWrites(for: source.id)
+        #expect(pass2 == PIMOfflineWriteReplaySummary(succeededCount: 2, deferredCount: 0, conflictCount: 0))
+
+        let renamePUT = transport.requests[5]
+        #expect(renamePUT.httpMethod == "PUT")
+        let renameICS = try #require(renamePUT.httpBody.flatMap { String(data: $0, encoding: .utf8) })
+        #expect(renameICS.contains("UID:\(canonicalBUID)"))
+        #expect(!renameICS.contains("UID:\(optimisticUID)"))
+        #expect(renameICS.contains("SUMMARY:Ship final report"))
+
+        let createCPUT = transport.requests[6]
+        #expect(createCPUT.httpMethod == "PUT")
+        let createCICS = try #require(createCPUT.httpBody.flatMap { String(data: $0, encoding: .utf8) })
+        #expect(createCICS.contains("SUMMARY:Ship final report"))
+        #expect(!createCICS.contains("SUMMARY:Ship report\r\n"))
+
+        #expect(try await taskStore.tasks(for: source.id, collectionID: listA.id).isEmpty)
+        #expect(try await taskStore.tasks(for: source.id, collectionID: listB.id).isEmpty)
+        let listCTasks = try await taskStore.tasks(for: source.id, collectionID: listC.id)
+        #expect(listCTasks.count == 1)
+        #expect(listCTasks[0].title == "Ship final report")
+    }
+
+    @Test(
+        "explicit title edit during offline B->C move beats an earlier deferred rename in B while preserving canonical null due"
+    )
+    func googleOfflineCrossListMoveExplicitRenameBeatsEarlierDeferredRename() async throws {
+        let root = try Self.makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12MidnightUTC = try #require(
+            utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0))
+        )
+
+        let source = PIMSource(
+            id: "gtasks-abc-explicit",
+            kind: .tasks,
+            provider: .google,
+            linkedAccountID: "acct-google",
+            displayName: "Google Tasks",
+            enabledCapabilities: [.read, .write],
+            status: .ready,
+            createdAt: Self.fixedNow,
+            updatedAt: Self.fixedNow
+        )
+        let listA = Self.collection(source: source, key: "list-a")
+        let listB = Self.collection(source: source, key: "list-b")
+        let listC = Self.collection(source: source, key: "list-c")
+
+        let sourceStore = InMemorySourceStore()
+        try await sourceStore.save(source)
+        let collectionStore = InMemoryCollectionStore()
+        try await collectionStore.saveCollections([listA, listB, listC], for: source.id)
+        let taskStore = InMemoryTaskStore()
+
+        let existing = PIMTask(
+            id: PIMTask.makeID(collectionID: listA.id, providerItemKey: "srv-orig-a"),
+            sourceID: source.id,
+            collectionID: listA.id,
+            providerItemKey: "srv-orig-a",
+            providerVersion: "\"a-1\"",
+            uid: "srv-orig-a",
+            title: "Buy milk",
+            due: dec12MidnightUTC,
+            dueIsDateOnly: true
+        )
+        try await taskStore.saveTasks([existing], for: source.id, collectionID: listA.id)
+
+        let transport = ScriptedTransport(steps: [
+            .error(URLError(.notConnectedToInternet)), // A->B queues
+            .response(
+                200,
+                body: #"{"id":"srv-dest-b","etag":"\"b-1\"","title":"Buy milk","status":"needsAction"}"#
+            ),
+            .response(204),
+            .error(URLError(.timedOut)), // Deferred rename in B
+            .error(URLError(.notConnectedToInternet)), // Explicit rename + move B->C queues
+            .response(
+                200,
+                body: #"{"id":"srv-dest-b","etag":"\"b-2\"","title":"Buy oat milk","status":"needsAction"}"#
+            ),
+            .response(
+                200,
+                body: #"{"id":"srv-dest-c","etag":"\"c-1\"","title":"Buy almond milk","status":"needsAction"}"#
+            ),
+            .response(204),
+        ])
+
+        let queue = PIMOfflineWriteQueue(rootURL: root, now: { Self.fixedNow })
+        let coordinator = PIMSourceCoordinator(
+            store: sourceStore,
+            credentials: InMemoryCredentialStore(),
+            localData: InMemoryLocalDataStore(),
+            offlineWriteQueue: queue
+        )
+        let service = PIMTaskWriteService(
+            coordinator: coordinator,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: InMemoryCredentialStore(),
+            googleWriter: GoogleTaskWriter(transport: { try await transport.send($0) }),
+            offlineQueue: queue,
+            googleAccessToken: { _ in "token" },
+            now: { Self.fixedNow }
+        )
+        let replayer = PIMOfflineWriteReplayer(
+            queue: queue,
+            coordinator: coordinator,
+            taskWriteService: service
+        )
+
+        var movedB = try await service.move(existing, to: listB, in: listA, source: source)
+        movedB.title = "Buy oat milk"
+        _ = try await service.update(movedB, in: listB, source: source)
+
+        let pass1 = await replayer.replayPendingWrites(for: source.id)
+        #expect(pass1 == PIMOfflineWriteReplaySummary(succeededCount: 1, deferredCount: 1, conflictCount: 0))
+
+        var editedMoveToC = try #require(try await taskStore.tasks(for: source.id, collectionID: listB.id).first)
+        editedMoveToC.title = "Buy almond milk"
+        _ = try await service.move(editedMoveToC, to: listC, in: listB, source: source)
+
+        let pass2 = await replayer.replayPendingWrites(for: source.id)
+        #expect(pass2 == PIMOfflineWriteReplaySummary(succeededCount: 2, deferredCount: 0, conflictCount: 0))
+
+        let createCBody = try #require(
+            transport.requests[6].httpBody.flatMap {
+                try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
+            }
+        )
+        #expect(createCBody["title"] as? String == "Buy almond milk")
+        #expect(createCBody["due"] == nil || createCBody["due"] is NSNull)
+        let listCTasks = try await taskStore.tasks(for: source.id, collectionID: listC.id)
+        #expect(listCTasks.count == 1)
+        #expect(listCTasks[0].title == "Buy almond milk")
+        #expect(listCTasks[0].due == nil)
+    }
+
+    @Test(
+        "explicit status change on offline B->C move after deferred completion keeps completedAt nil and isCompleted false, while pure B->C move preserves completion atomically"
+    )
+    func calDAVDeferredCompletionFollowedByExplicitInProcessBToCMoveDoesNotRestoreCompletedAt() async throws {
+        let root = try Self.makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let source = Self.davSource(id: "caldav-completion-atomic", kind: .tasks)
+        let listA = Self.collection(source: source, key: "https://dav.example.com/tasks/a/")
+        let listB = Self.collection(source: source, key: "https://dav.example.com/tasks/b/")
+        let listC = Self.collection(source: source, key: "https://dav.example.com/tasks/c/")
+
+        let sourceStore = InMemorySourceStore()
+        try await sourceStore.save(source)
+        let collectionStore = InMemoryCollectionStore()
+        try await collectionStore.saveCollections([listA, listB, listC], for: source.id)
+        let taskStore = InMemoryTaskStore()
+        let creds = InMemoryCredentialStore()
+        try await creds.setCredential(
+            .basic(username: "alice", password: "secret"),
+            for: source.credentialAccount ?? source.id
+        )
+
+        let existing = PIMTask(
+            id: PIMTask.makeID(collectionID: listA.id, providerItemKey: "https://dav.example.com/tasks/a/orig.ics"),
+            sourceID: source.id,
+            collectionID: listA.id,
+            providerItemKey: "https://dav.example.com/tasks/a/orig.ics",
+            providerVersion: "\"a-1\"",
+            uid: "orig-comp@brev",
+            title: "File taxes",
+            status: .needsAction
+        )
+        try await taskStore.saveTasks([existing], for: source.id, collectionID: listA.id)
+
+        // 1. Explicit status change to `.inProcess` on B->C after deferred completion in B.
+        let transport1 = ScriptedTransport(steps: [
+            .error(URLError(.notConnectedToInternet)), // A->B queues
+            .response(201, headers: ["ETag": "\"b-1\""]), // Pass 1 A->B PUT in B
+            .response(204), // Pass 1 A->B DELETE in A
+            .error(URLError(.timedOut)), // Pass 1 deferred completion in B
+            .error(URLError(.notConnectedToInternet)), // Offline explicit `.inProcess` B->C move queues
+            .response(204, headers: ["ETag": "\"b-2\""]), // Pass 2 completion PUT in B
+            .response(201, headers: ["ETag": "\"c-1\""]), // Pass 2 B->C PUT in C
+            .response(204), // Pass 2 B->C DELETE in B
+        ])
+        let queue1 = PIMOfflineWriteQueue(rootURL: root.appendingPathComponent("case1"), now: { Self.fixedNow })
+        let coordinator1 = PIMSourceCoordinator(
+            store: sourceStore,
+            credentials: creds,
+            localData: InMemoryLocalDataStore(),
+            offlineWriteQueue: queue1
+        )
+        let service1 = PIMTaskWriteService(
+            coordinator: coordinator1,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: creds,
+            davWriter: PIMDAVTaskWriter(transport: { try await transport1.send($0) }),
+            offlineQueue: queue1,
+            now: { Self.fixedNow }
+        )
+        let replayer1 = PIMOfflineWriteReplayer(
+            queue: queue1,
+            coordinator: coordinator1,
+            taskWriteService: service1
+        )
+
+        var movedB = try await service1.move(existing, to: listB, in: listA, source: source)
+        movedB.status = .completed
+        movedB.completedAt = Self.fixedNow
+        _ = try await service1.update(movedB, in: listB, source: source)
+
+        let pass1 = await replayer1.replayPendingWrites(for: source.id)
+        #expect(pass1 == PIMOfflineWriteReplaySummary(succeededCount: 1, deferredCount: 1, conflictCount: 0))
+
+        var explicitInProcessMove = try #require(
+            try await taskStore.tasks(for: source.id, collectionID: listB.id).first
+        )
+        explicitInProcessMove.status = .inProcess
+        explicitInProcessMove.completedAt = nil
+        _ = try await service1.move(explicitInProcessMove, to: listC, in: listB, source: source)
+
+        let pass2 = await replayer1.replayPendingWrites(for: source.id)
+        #expect(pass2 == PIMOfflineWriteReplaySummary(succeededCount: 2, deferredCount: 0, conflictCount: 0))
+
+        let createCICS = try #require(
+            transport1.requests[6].httpBody.flatMap { String(data: $0, encoding: .utf8) }
+        )
+        #expect(createCICS.contains("STATUS:IN-PROCESS"))
+        #expect(!createCICS.contains("COMPLETED:"))
+        #expect(!createCICS.contains("PERCENT-COMPLETE:100"))
+
+        let listCTasks = try await taskStore.tasks(for: source.id, collectionID: listC.id)
+        #expect(listCTasks.count == 1)
+        #expect(listCTasks[0].status == .inProcess)
+        #expect(listCTasks[0].completedAt == nil)
+        #expect(listCTasks[0].isCompleted == false)
+
+        // 2. Pure B->C move (unchanged status and completedAt) preserves deferred completion atomically.
+        try await taskStore.deleteTasks(for: source.id, collectionID: listC.id)
+        try await taskStore.saveTasks([existing], for: source.id, collectionID: listA.id)
+
+        let transport2 = ScriptedTransport(steps: [
+            .error(URLError(.notConnectedToInternet)),
+            .response(201, headers: ["ETag": "\"b-1\""]),
+            .response(204),
+            .error(URLError(.timedOut)),
+            .error(URLError(.notConnectedToInternet)),
+            .response(204, headers: ["ETag": "\"b-2\""]),
+            .response(201, headers: ["ETag": "\"c-1\""]),
+            .response(204),
+        ])
+        let queue2 = PIMOfflineWriteQueue(rootURL: root.appendingPathComponent("case2"), now: { Self.fixedNow })
+        let coordinator2 = PIMSourceCoordinator(
+            store: sourceStore,
+            credentials: creds,
+            localData: InMemoryLocalDataStore(),
+            offlineWriteQueue: queue2
+        )
+        let service2 = PIMTaskWriteService(
+            coordinator: coordinator2,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: creds,
+            davWriter: PIMDAVTaskWriter(transport: { try await transport2.send($0) }),
+            offlineQueue: queue2,
+            now: { Self.fixedNow }
+        )
+        let replayer2 = PIMOfflineWriteReplayer(
+            queue: queue2,
+            coordinator: coordinator2,
+            taskWriteService: service2
+        )
+
+        var movedB2 = try await service2.move(existing, to: listB, in: listA, source: source)
+        movedB2.status = .completed
+        movedB2.completedAt = Self.fixedNow
+        _ = try await service2.update(movedB2, in: listB, source: source)
+
+        _ = await replayer2.replayPendingWrites(for: source.id)
+        let pureMoveToC = try #require(
+            try await taskStore.tasks(for: source.id, collectionID: listB.id).first
+        )
+        _ = try await service2.move(pureMoveToC, to: listC, in: listB, source: source)
+
+        let purePass2 = await replayer2.replayPendingWrites(for: source.id)
+        #expect(purePass2 == PIMOfflineWriteReplaySummary(succeededCount: 2, deferredCount: 0, conflictCount: 0))
+
+        let pureCICS = try #require(
+            transport2.requests[6].httpBody.flatMap { String(data: $0, encoding: .utf8) }
+        )
+        #expect(pureCICS.contains("STATUS:COMPLETED"))
+        #expect(pureCICS.contains("COMPLETED:"))
+
+        let pureCTasks = try await taskStore.tasks(for: source.id, collectionID: listC.id)
+        #expect(pureCTasks.count == 1)
+        #expect(pureCTasks[0].status == .completed)
+        #expect(pureCTasks[0].completedAt == Self.fixedNow)
+        #expect(pureCTasks[0].isCompleted == true)
+
+        // 3. Defense-in-depth: applying only `.completedAt` or only `.status` never splits completion state.
+        let completedState = PIMOfflineChainedTaskState(task: pureCTasks[0])
+        var splitProbe = existing
+        splitProbe.status = .inProcess
+        splitProbe.completedAt = nil
+        completedState.applying(to: &splitProbe, preservedFields: [.completedAt])
+        #expect(splitProbe.status == .inProcess)
+        #expect(splitProbe.completedAt == nil)
+        #expect(splitProbe.isCompleted == false)
     }
 }

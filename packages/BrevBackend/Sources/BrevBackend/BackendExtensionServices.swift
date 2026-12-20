@@ -18,7 +18,27 @@ import Foundation
 /// or `BackendFeature` support state.
 public protocol BackendExtensionService: Sendable {}
 
+/// Auto-reply fields a provider stores, so the UI hides the ones it would drop.
+public struct AutoReplyFeatures: OptionSet, Sendable, Hashable {
+    public let rawValue: Int
+
+    /// Creates a feature set from its raw bits.
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    /// The reply has its own subject line.
+    public static let subject = AutoReplyFeatures(rawValue: 1 << 0)
+    /// The reply is active between a start and an end date.
+    public static let schedule = AutoReplyFeatures(rawValue: 1 << 1)
+    /// The reply is sent only on chosen weekdays.
+    public static let weekdayRecurrence = AutoReplyFeatures(rawValue: 1 << 2)
+    /// Chosen recipients are skipped.
+    public static let excludedRecipients = AutoReplyFeatures(rawValue: 1 << 3)
+}
+
 public protocol AutoReplyManaging: BackendExtensionService {
+    /// Which auto-reply fields this provider stores. Defaults to dates, weekday repeats and
+    /// skipped recipients, without a subject.
+    var autoReplyFeatures: AutoReplyFeatures { get }
     func vacationResponderSettings(
         for sourceID: MailSourceID
     ) async throws -> [VacationResponderSettings]
@@ -32,11 +52,34 @@ public protocol AutoReplyManaging: BackendExtensionService {
     func resetVacationResponderCounter(id: String, sourceID: MailSourceID) async throws
 }
 
+public extension AutoReplyManaging {
+    var autoReplyFeatures: AutoReplyFeatures { [.schedule, .weekdayRecurrence, .excludedRecipients] }
+}
+
+/// Rule fields a provider stores, so the UI hides the ones it would drop.
+public struct ServerRuleFeatures: OptionSet, Sendable, Hashable {
+    public let rawValue: Int
+
+    /// Creates a feature set from its raw bits.
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    /// Rules keep a user-chosen name.
+    public static let names = ServerRuleFeatures(rawValue: 1 << 0)
+    /// Rules can be turned off without being deleted.
+    public static let disabling = ServerRuleFeatures(rawValue: 1 << 1)
+}
+
 public protocol ServerRuleManaging: BackendExtensionService {
+    /// Which rule fields this provider stores. Defaults to names and on/off state.
+    var ruleFeatures: ServerRuleFeatures { get }
     func serverRules(for sourceID: MailSourceID) async throws -> [ServerRule]
     func saveServerRule(_ rule: ServerRule, sourceID: MailSourceID) async throws -> ServerRule
     func deleteServerRule(id: String, sourceID: MailSourceID) async throws
     func reorderServerRules(ids: [String], sourceID: MailSourceID) async throws
+}
+
+public extension ServerRuleManaging {
+    var ruleFeatures: ServerRuleFeatures { [.names, .disabling] }
 }
 
 /// Syncs Brev's local rules to a Brev-owned server-side Sieve script.
@@ -310,12 +353,58 @@ public protocol CachedMessageBodyProviding: AnyObject, Sendable {
     ///   - messageID: Provider message identifier to look up in local cache.
     ///   - sourceID: Optional mailbox source; `nil` targets the backend's default mailbox.
     func cachedBody(for messageID: MessageHeader.ID, sourceID: MailSourceID?) async -> MessageBody?
+
+    /// Returns locally cached bytes for `attachment` without performing any network fetch, or `nil` on a cache miss.
+    /// - Parameters:
+    ///   - attachment: Attachment metadata from a cached message body.
+    ///   - sourceID: Optional mailbox source; `nil` targets the backend's default mailbox.
+    func cachedAttachmentData(_ attachment: Attachment, sourceID: MailSourceID?) async -> Data?
 }
 
-/// Persists extracted searchable attachment text into the backend's local FTS index.
+public extension CachedMessageBodyProviding {
+    /// Default cache-only attachment lookup returns `nil` when a backend does not retain attachment payloads locally.
+    func cachedAttachmentData(_: Attachment, sourceID _: MailSourceID?) async -> Data? {
+        nil
+    }
+}
+
+/// One locally extracted attachment text record stored in the opt-in attachment FTS index (cache-only; zero network).
+public struct LocalIndexedAttachmentText: Equatable, Hashable, Sendable {
+    /// Owning message identifier.
+    public let messageID: MessageHeader.ID
+    /// Folder identifier recorded when the attachment was indexed.
+    public let folderID: Folder.ID
+    /// Attachment identifier within the message.
+    public let attachmentID: String
+    /// Original attachment filename used for grounded citations.
+    public let filename: String
+    /// Extracted plain text stored locally for this attachment.
+    public let text: String
+
+    /// Creates a locally indexed attachment text record.
+    public init(
+        messageID: MessageHeader.ID,
+        folderID: Folder.ID,
+        attachmentID: String,
+        filename: String,
+        text: String
+    ) {
+        self.messageID = messageID
+        self.folderID = folderID
+        self.attachmentID = attachmentID
+        self.filename = filename
+        self.text = text
+    }
+}
+
+/// Persists and reads extracted searchable attachment text in the backend's local FTS index.
 /// Discovered through `MailBackend.extensionService(_:)` so callers never branch on
 /// concrete backend types.
 public protocol LocalAttachmentTextIndexing: BackendExtensionService {
+    /// Whether reading locally indexed attachment text is currently permitted by live account consent.
+    /// Backends backed by `AttachmentIndexConsentStore` MUST return `false` immediately on revocation.
+    var isAttachmentTextReadingEnabled: Bool { get }
+
     /// Inserts or replaces extracted text for one attachment in the local search index.
     func indexAttachmentText(
         messageID: MessageHeader.ID,
@@ -330,11 +419,177 @@ public protocol LocalAttachmentTextIndexing: BackendExtensionService {
 
     /// Returns the per-message sets of attachment IDs currently stored in the local FTS index.
     func indexedAttachmentIDs() async -> [MessageHeader.ID: Set<String>]
+
+    /// Returns all locally indexed attachment texts for `messageID` without hitting the network.
+    func indexedAttachmentTexts(for messageID: MessageHeader.ID) async -> [LocalIndexedAttachmentText]
+
+    /// Searches locally indexed attachment texts across cached folders excluding `excludedFolderIDs`.
+    func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText]
+
+    /// Searches locally indexed attachment texts excluding `excludedFolderIDs`, optionally
+    /// constraining results to `allowedFolderID` and/or `allowedMessageIDs` before applying `limit`.
+    func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText]
+
+    /// Searches locally indexed attachment texts excluding `excludedFolderIDs` and `excludedMessageIDs`,
+    /// optionally constraining results to `allowedFolderID` and/or `allowedMessageIDs` before applying `limit`.
+    func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        excludedMessageIDs: Set<MessageHeader.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText]
 }
 
 public extension LocalAttachmentTextIndexing {
+    /// Default returns `true` for test doubles without a separate consent store; live backends override this.
+    var isAttachmentTextReadingEnabled: Bool { true }
+
     /// Default returns empty for adapters that only report message-level IDs.
     func indexedAttachmentIDs() async -> [MessageHeader.ID: Set<String>] { [:] }
+
+    /// Default returns empty for adapters that do not support local attachment text reads.
+    func indexedAttachmentTexts(for messageID: MessageHeader.ID) async -> [LocalIndexedAttachmentText] {
+        _ = messageID
+        return []
+    }
+
+    /// Default returns empty for adapters that do not support local attachment text search.
+    func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        _ = query
+        _ = excludedFolderIDs
+        _ = limit
+        return []
+    }
+
+    /// Default scoped attachment search delegates to per-message reads when `allowedMessageIDs`
+    /// is supplied so active chat scope is applied before limiting, even on test doubles.
+    func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        let boundedLimit = min(max(1, limit), 25)
+        if allowedFolderID == nil, allowedMessageIDs == nil {
+            return await searchIndexedAttachments(
+                query: query,
+                excludedFolderIDs: excludedFolderIDs,
+                limit: boundedLimit
+            )
+        }
+        let terms = query
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+        guard !terms.isEmpty else { return [] }
+
+        if let allowedMessageIDs {
+            guard !allowedMessageIDs.isEmpty else { return [] }
+            var matches: [LocalIndexedAttachmentText] = []
+            for messageID in allowedMessageIDs.sorted() {
+                guard isAttachmentTextReadingEnabled else { return [] }
+                let rows = await indexedAttachmentTexts(for: messageID)
+                guard isAttachmentTextReadingEnabled else { return [] }
+                for row in rows {
+                    if excludedFolderIDs.contains(row.folderID) { continue }
+                    if let allowedFolderID, row.folderID != allowedFolderID { continue }
+                    let nameLower = row.filename.lowercased()
+                    let textLower = row.text.lowercased()
+                    guard terms.allSatisfy({ nameLower.contains($0) || textLower.contains($0) }) else { continue }
+                    matches.append(row)
+                }
+            }
+            matches.sort { lhs, rhs in
+                let cmp = lhs.filename.localizedCaseInsensitiveCompare(rhs.filename)
+                if cmp != .orderedSame { return cmp == .orderedAscending }
+                if lhs.messageID != rhs.messageID { return lhs.messageID < rhs.messageID }
+                return lhs.attachmentID < rhs.attachmentID
+            }
+            return Array(matches.prefix(boundedLimit))
+        }
+
+        let rows = await searchIndexedAttachments(
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            limit: max(boundedLimit, 25)
+        )
+        let filtered = rows.filter { row in
+            !excludedFolderIDs.contains(row.folderID)
+                && (allowedFolderID == nil || row.folderID == allowedFolderID)
+        }
+        return Array(filtered.prefix(boundedLimit))
+    }
+
+    /// Default message-exclusion-aware attachment search filters out `excludedMessageIDs`
+    /// before limiting so moved-to-Trash/Spam rows never starve eligible results.
+    func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        excludedMessageIDs: Set<MessageHeader.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        let boundedLimit = min(max(1, limit), 25)
+        if excludedMessageIDs.isEmpty {
+            return await searchIndexedAttachments(
+                query: query,
+                excludedFolderIDs: excludedFolderIDs,
+                allowedFolderID: allowedFolderID,
+                allowedMessageIDs: allowedMessageIDs,
+                limit: boundedLimit
+            )
+        }
+        if let allowedMessageIDs {
+            let eligible = allowedMessageIDs.subtracting(excludedMessageIDs)
+            guard !eligible.isEmpty else { return [] }
+            return await searchIndexedAttachments(
+                query: query,
+                excludedFolderIDs: excludedFolderIDs,
+                allowedFolderID: allowedFolderID,
+                allowedMessageIDs: eligible,
+                limit: boundedLimit
+            )
+        }
+        let indexedIDs = await indexedAttachmentMessageIDs()
+        if !indexedIDs.isEmpty {
+            let eligible = indexedIDs.subtracting(excludedMessageIDs)
+            guard !eligible.isEmpty else { return [] }
+            return await searchIndexedAttachments(
+                query: query,
+                excludedFolderIDs: excludedFolderIDs,
+                allowedFolderID: allowedFolderID,
+                allowedMessageIDs: eligible,
+                limit: boundedLimit
+            )
+        }
+        let rows = await searchIndexedAttachments(
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            allowedFolderID: allowedFolderID,
+            allowedMessageIDs: nil,
+            limit: max(boundedLimit, 25)
+        )
+        return Array(rows.filter { !excludedMessageIDs.contains($0.messageID) }.prefix(boundedLimit))
+    }
 }
 
 /// Low-priority, size-bounded body fetch and FTS indexing seam used by

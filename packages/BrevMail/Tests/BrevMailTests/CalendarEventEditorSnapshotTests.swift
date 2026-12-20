@@ -214,13 +214,18 @@ struct CalendarEventEditorSnapshotTests {
         )
         .brevTheme(theme)
         .background(theme.bgPrimary.color)
+        .tint(theme.semanticAccent.color)
+        .environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        .environment(\.locale, Locale(identifier: "en_US"))
         .frame(width: 440, height: 640)
         let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: theme.mode == .dark ? .darkAqua : .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 440, height: 640)
 
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 440, height: 640)),
+            of: organizerImage(of: host, size: CGSize(width: 440, height: 640)),
+            as: .image,
             named: "conflict-callout",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil

@@ -12,6 +12,7 @@
 
 import BrevCalendar
 @testable import BrevMail
+import BrevSettings
 import Foundation
 import Testing
 
@@ -61,10 +62,41 @@ struct CalendarEventPresentationTests {
         )
     }
 
+    @Test("The time printed on an event matches its lane in the display calendar")
+    func gridTimeZone() throws {
+        var calendar = Self.utcCalendar
+        calendar.locale = Locale(identifier: "en_GB")
+        let start = try #require(calendar.date(from: DateComponents(year: 2026, month: 10, day: 14, hour: 10)))
+        let event = Self.occurrence(Self.event(start: start, end: start.addingTimeInterval(5400)))
+        #expect(CalendarEventPresentation.agendaTimeText(for: event, calendar: calendar) == "10:00 – 11:30")
+        calendar.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        #expect(CalendarEventPresentation.agendaTimeText(for: event, calendar: calendar) == "12:00 – 13:30")
+    }
+
+    @Test("A 24-hour override applies to rows, VoiceOver, ruler and detail in the local zone")
+    func calendarClock() throws {
+        var calendar = Self.utcCalendar
+        let american = Locale(identifier: "en_US")
+        calendar.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        calendar.locale = CalendarClockFormat.twentyFourHour.locale(for: american)
+        let start = try #require(calendar.date(from: DateComponents(year: 2026, month: 6, day: 16, hour: 0, minute: 5)))
+        let occurrence = Self.occurrence(Self.event(start: start, end: start.addingTimeInterval(13 * 3600)))
+        let range = "00:05 – 13:05"
+        #expect(CalendarEventPresentation.agendaTimeText(for: occurrence, calendar: calendar) == range)
+        #expect(CalendarEventPresentation.accessibilityLabel(for: occurrence, calendar: calendar).contains(range))
+        #expect(CalendarEventPresentation.detailRangeText(for: occurrence, calendar: calendar).contains(range))
+        #expect(CalendarEventPresentation.detailRangeText(for: occurrence.event, calendar: calendar).contains(range))
+        #expect(CalendarGridLayout.hourLabel(13, calendar: calendar).hasPrefix("13"))
+        #expect(CalendarClockFormat.system.locale(for: american) == american)
+        calendar.locale = CalendarClockFormat.twelveHour.locale(for: Locale(identifier: "en_GB"))
+        let twelve = CalendarEventPresentation.agendaTimeText(for: occurrence, calendar: calendar).lowercased()
+        #expect(twelve.contains("12:05") && twelve.contains("am") && twelve.contains("pm"))
+    }
+
     // MARK: - Day bucketing
 
-    @Test("all-day events bucket by their literal UTC date, not local")
-    func allDayBucketsInUTC() {
+    @Test("all-day events use local midnight on their literal UTC date")
+    func allDayBucketsAtLocalMidnight() {
         // VALUE=DATE:20260615 pins to midnight UTC. A viewer at UTC-7
         // would otherwise bucket it under June 14.
         var utc = Calendar(identifier: .gregorian)
@@ -81,11 +113,9 @@ struct CalendarEventPresentationTests {
             for: event,
             calendar: pacific
         )
-        #expect(
-            bucket == utc.date(
-                from: DateComponents(year: 2026, month: 6, day: 15)
-            )
-        )
+        let localDay = pacific.date(from: DateComponents(year: 2026, month: 6, day: 15))
+        #expect(bucket == localDay)
+        #expect(CalendarEventPresentation.dayStart(for: Self.occurrence(event), calendar: pacific) == localDay)
     }
 
     @Test("timed events bucket by the viewer's local day")
@@ -126,8 +156,7 @@ struct CalendarEventPresentationTests {
 
     @Test("timed rows join start and end times in the same day")
     func agendaTimedRange() {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let calendar = Calendar.current
         let start = calendar.date(
             from: DateComponents(
                 year: 2026, month: 6, day: 15, hour: 9

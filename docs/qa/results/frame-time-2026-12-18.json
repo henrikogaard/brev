@@ -1,0 +1,119 @@
+{
+  "_measurement_notes": {
+    "list_scroll_frame_p95_ms": "NOT MEASURED, key deliberately omitted so the gate reports it as missing. A temporary CGVirtualDisplay was created on macmini-devbox, but no Animation Hitches run on it produced frame data: the one completed recording (idle, 5 s) had 0 rows in every hitch and display table, including device-display-info, and both scroll recordings on it failed to finalize (see _findings). From 00:35 a Screens session from Henrik-Studio replaced all displays with its own virtual display, and CGVirtualDisplay creation then failed. A scroll recording on that display also had 0 rows in every hitch and display table, as on 2026-12-17.",
+    "scroll_busy_run_proxy": "scripts/perf/scroll-proxy.sh defaults (Time Profiler attach, cua-driver wheel scroll, 50 steps down and 50 up, 6 notches each, about 0.4 s per step), time_profile.py runs with the default 2.5 ms gap. 7 interleaved pairs, order alternating per round. Pooled over all busy runs of the 7 traces per build; nearest-rank p95. A proxy for long frames, not a frame time.",
+    "rss_after_scroll_mb": "ps rss right after the proxy scroll, before quit. Diagnostic only; idle RSS was not measured in this session."
+  },
+  "_provenance": {
+    "issue": "#269",
+    "plan": "docs/specs/2026-12-18-message-list-launch-restructure-plan.md, NFR-2 and phase 5",
+    "date": "2026-12-18 23:47 to 2026-12-19 02:00 CET",
+    "label": "shared host, not a quiet-host result",
+    "commits": {
+      "main": "3ece7f785498fb4d52922e9d9323ad092777fbfd",
+      "baseline_pre_plan": "c0af4f0a409e2e9868b8796f585d5d155b84eea7"
+    },
+    "build": "script/build_and_run.sh --isolated-mock --optimized --build-only (Debug configuration with SWIFT_OPTIMIZATION_LEVEL=-O, whole-module), ad-hoc signed, fresh clone. c0af4f0a predates --optimized, so it was built with the build_and_run.sh from 3ece7f78; app sources unchanged. Bundle IDs eu.brevmail.brev.test.mock.D0E79993-... (main) and eu.brevmail.brev.test.mock.E82D7C05-... (baseline).",
+    "toolchain": "Xcode 27.2 (27B52)",
+    "os": "macOS 27.0 (26A425)",
+    "hardware": {
+      "model": "Mac18,5",
+      "chip": "Apple M6",
+      "ram_gb": 16
+    },
+    "fixture": "BREV_USE_MOCK=1, BREV_MOCK_EXTRA_MESSAGES=10000, isolated mock container, no network",
+    "displays": {
+      "before": "one display: the macOS headless placeholder (CG vendor 'unkn', model 'virt'), 1920x1080 at 60 Hz, 1x",
+      "virtual_display": "temporary helper (Objective-C, private CGVirtualDisplay API as used by DeskPad), one mode 1920x1080 at 60 Hz, hiDPI off, no arrangement change. It replaced the placeholder as the only and main display while it ran (00:13-00:28 and 00:29-00:37). 120 Hz was not tried.",
+      "after_helper": "placeholder back with the same vendor, model and mode (new display ID); system_profiler output identical to before",
+      "proxy_runs": "Screens Virtual Display from a Screens session on Henrik-Studio, 1920x1045 at 60 Hz (3840x2090 backing), the only display from 00:35 onward"
+    },
+    "load": "1-min load average: proxy batches 1.3-2.8 (01:03-01:16 and 01:45-01:51), other agents' test apps present; virtual-display feasibility runs 1.7-3.2 while this session's own baseline build ran",
+    "privacy": "content-free: timings, counts and labels only; no paths, credentials or message content"
+  },
+  "_measurements": [
+    {
+      "block": "proxy",
+      "metric": "scroll_main_thread_busy_runs (pooled)",
+      "size": "10k mock",
+      "build": "baseline c0af4f0a",
+      "n": "7 traces, 5008 runs",
+      "median": 4,
+      "p95": 19,
+      "max": 62,
+      "over_16_7": 394,
+      "over_33_3": 91,
+      "per_trace_p95": [19, 19, 18, 19, 20, 19, 19],
+      "per_trace_max": [62, 62, 60, 60, 62, 59, 59],
+      "unit": "ms",
+      "target_limit": "-",
+      "verdict": "reference"
+    },
+    {
+      "block": "proxy",
+      "metric": "scroll_main_thread_busy_runs (pooled)",
+      "size": "10k mock",
+      "build": "main 3ece7f78",
+      "n": "7 traces, 5003 runs",
+      "median": 4,
+      "p95": 19,
+      "max": 329,
+      "over_16_7": 411,
+      "over_33_3": 88,
+      "per_trace_p95": [19, 20, 19, 20, 19, 19, 18],
+      "per_trace_max": [60, 62, 329, 59, 63, 56, 59],
+      "unit": "ms",
+      "target_limit": "no worse than baseline (NFR-2)",
+      "verdict": "p95 equal; max 329 ms from one busy run in 1 of 7 traces (about 3 s into scrolling, SwiftUI graph work), not repeated in the other 6 (56-63 ms, baseline 59-62); median of per-trace max 60 vs 60"
+    },
+    {
+      "block": "proxy",
+      "metric": "rss_after_scroll (diagnostic)",
+      "size": "10k mock",
+      "build": "baseline c0af4f0a / main 3ece7f78",
+      "n": "7 / 7",
+      "median": "260 / 259",
+      "range": "256-268 / 256-262",
+      "unit": "MB",
+      "target_limit": "-",
+      "verdict": "no difference"
+    },
+    {
+      "block": "frames",
+      "metric": "Animation Hitches tables, CGVirtualDisplay 1920x1080 at 60 Hz",
+      "size": "10k mock",
+      "build": "main 3ece7f78",
+      "n": "1 completed (idle, 5 s); 2 scroll recordings did not finalize",
+      "result": "0 rows in hitches, hitches-frame-lifetimes, hitches-renders, hitches-framewait, display-vsyncs-interval, displayed-surfaces-interval, display-surface-swap, device-display-info, displayed-surfaces-per-second",
+      "verdict": "no frame data"
+    },
+    {
+      "block": "frames",
+      "metric": "Animation Hitches tables, Screens Virtual Display 1920x1045 at 60 Hz",
+      "size": "10k mock",
+      "build": "main 3ece7f78",
+      "n": "1 (20 wheel steps)",
+      "result": "0 rows in hitches, hitches-frame-lifetimes, hitches-renders, hitches-updates, hitches-framewait, hitches-gpu, display-vsyncs-interval, displayed-surfaces-interval, display-surface-swap, display-surface-queue, device-display-info, display-compositor-interval, display-events-interval, displayed-surfaces-per-second; runloop-events and time-profile filled",
+      "verdict": "no frame data"
+    }
+  ],
+  "_nfr_2": {
+    "busy_run_p95": "pass: 19 ms against 19 ms",
+    "busy_run_max": "not established: pooled 329 ms against 62 ms from a single unrepeated busy run; per-trace max otherwise matches the baseline",
+    "frame_p95": "not measured",
+    "idle_rss": "not measured in this session",
+    "after_scroll_rss": "reported: 259 MB against 260 MB"
+  },
+  "_not_measured": [
+    "list_scroll_frame_p95_ms and any hitch data: no Instruments frame or display rows on either virtual display",
+    "a complete scroll recording on the CGVirtualDisplay: interrupted by the Screens session, after which the helper could not create a display",
+    "120 Hz virtual display mode",
+    "idle RSS"
+  ],
+  "_findings": [
+    "Instruments' device-display-info table stays empty on both virtual displays, so its display provider does not appear to see them; frame time likely needs a Mac with a physical display or a hardware display emulator (HDMI dummy plug)",
+    "Animation Hitches writes about 100-170 MB/s of raw ktrace to the user temp folder; two scroll recordings with a 90 s limit on the virtual display and a 6 s --all-processes control wrote 3-10 GB each and never finalized",
+    "xctrace leaves instruments*.ktrace files in the user temp folder even after a normal finish; at 00:37 this session's leftovers (about 22.6 GB) and a build filled the internal disk to 238 MB free until they were deleted at about 00:40",
+    "While a Screens session is connected, CGVirtualDisplay creation fails and an existing CGVirtualDisplay goes offline"
+  ]
+}

@@ -25,6 +25,187 @@ import Testing
 @Suite("Folder sidebar snapshots")
 @MainActor
 struct FolderSidebarSnapshotTests {
+    @Test("Folder editor previews a color override with an inherited icon")
+    func folderAppearance() {
+        let view = FolderAppearanceEditor(
+            title: "Project plans", role: .custom, symbol: "folder",
+            inherited: FolderAppearance(icon: .briefcase, color: .blue),
+            initial: FolderAppearance(color: .teal)
+        ) { _ in }
+            .brevTheme(.brevMonoDark)
+            .environment(\.colorScheme, .dark)
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .darkAqua)
+        assertSnapshot(of: organizerImage(of: host, size: host.view.fittingSize), as: .image, named: "editor",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
+    @Test("Compact mail columns align folder overrides with inbox type", arguments: [false, true])
+    func compactMail(dark: Bool) throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(MailboxListDensity.compact.rawValue, forKey: MailboxViewPreferenceKey.listDensity)
+        let account = BrevAccount(id: "fixture", displayName: "Work", emailAddress: "work@example.org")
+        let source = MailSourceID(accountID: account.id, mailboxID: "work")
+        let folders = [
+            Folder(id: "inbox", name: "Inbox", role: .inbox, unreadCount: 3827),
+            Folder(id: "drafts", name: "Drafts", role: .drafts),
+            Folder(id: "sent", name: "Sent", role: .sent),
+            Folder(id: "projects", name: "Projects", role: .custom),
+            Folder(id: "plans", name: "Project plans", role: .custom, parentID: "projects"),
+            Folder(id: "travel", name: "Travel", role: .custom, parentID: "projects"),
+            Folder(id: "archive", name: "Archive", role: .archive)
+        ]
+        let section = MailSourceSection(id: source, account: account,
+                                        mailbox: Mailbox(id: "work", email: "work@example.org", displayName: "Work"),
+                                        folders: folders)
+        var styles = FolderAppearancePreferences()
+        styles[SourceFolderID(sourceID: source, folderID: "projects")] = FolderAppearance(icon: .briefcase, color: .purple)
+        styles[SourceFolderID(sourceID: source, folderID: "plans")] = FolderAppearance(color: .teal)
+        styles[SourceFolderID(sourceID: source, folderID: "travel")] = FolderAppearance(icon: .airplane)
+        defaults.set(styles.data, forKey: FolderAppearancePreferences.storageKey)
+        let state = FolderDisclosureState(expandedBySource: [source: ["projects"]], usesDefaultCollapsed: true)
+        defaults.set(FolderDisclosureState.encode(state), forKey: "folder.disclosureState")
+        try defaults.set(JSONEncoder().encode(Set([source])), forKey: "mailbox.disclosureState")
+        let navigation = MailNavigationState()
+        navigation.selectFolder("inbox", in: source)
+        let theme = dark ? BrevTheme.brevMonoDark : .brevMonoLight
+        let view = HStack(alignment: .top, spacing: 0) {
+            FolderSidebar(navigation: navigation, folders: [], sourceSections: [section])
+                .frame(width: 220)
+                .background(theme.bgSecondary.color)
+            VStack(alignment: .leading, spacing: 0) {
+                MailListTitle(title: "Inbox", context: "work@example.org", unreadCount: 3827)
+                MessageListSearchField(text: .constant(""), prompt: "Search inbox")
+                    .padding(.horizontal, BrevSpacing.md)
+                    .padding(.vertical, BrevSpacing.sm)
+                MessageListDateSectionHeader(title: "Today", count: 2, isCollapsed: false, onToggle: {})
+                Self.compactRow(sender: "Marte Solheim", subject: "Launch plan", read: false)
+                Self.compactRow(sender: "Jonas Ryland", subject: "Project schedule", read: true)
+            }
+            .frame(width: 360)
+        }
+        .frame(height: 290, alignment: .top)
+        .environment(\.locale, Locale(identifier: "en_US"))
+        .environment(\.timeZone, TimeZone(identifier: "UTC")!)
+        .background(theme.bgPrimary.color)
+        .brevDesktopSizing()
+        .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
+        .defaultAppStorage(defaults)
+        let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        assertSnapshot(of: organizerImage(of: host, size: CGSize(width: 580, height: 290)),
+                       as: .image(precision: 0.99, perceptualPrecision: 0.98),
+                       named: dark ? "dark" : "light",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
+    private static func compactRow(sender: String, subject: String, read: Bool) -> some View {
+        let header = MessageHeader(id: sender, threadID: sender, folderID: "inbox",
+                                   from: Correspondent(name: sender, email: "sender@example.org"), subject: subject,
+                                   snippet: "I’ve attached the notes from our meeting. Let’s review the schedule tomorrow.",
+                                   date: Date(timeIntervalSince1970: 1_800_000_000), isRead: read)
+        return MessageListRow(
+            header: header, threadCount: 1, isSelected: !read, isChecked: false, isInSelectionMode: false,
+            isPinned: false, isThreadExpanded: false, showAvatar: true, previewLineCount: 2,
+            fontFamily: .system, textSize: .medium, density: .compact, showsAbsoluteArrivalTime: false,
+            sourceContext: nil, isBlockedSender: false, hasFollowUp: false, referenceDate: header.date.addingTimeInterval(600),
+            onActivate: {}, onToggleCheck: {}, onToggleThread: {}
+        )
+    }
+
+    @Test("Desktop switcher has four equal slots in both appearances", arguments: ["dark", "light"])
+    func workspaceDock(mode: String) {
+        let theme = mode == "dark" ? BrevTheme.graphite : .paper
+        let view = BrevSectionSwitcher(selection: .constant(.calendar))
+            .background(theme.bgPrimary.color)
+            .brevTheme(theme)
+            .environment(\.colorScheme, theme.mode.colorScheme)
+        let host = NSHostingController(rootView: view)
+        assertSnapshot(
+            of: organizerImage(of: host, size: CGSize(
+                width: MailPaneColumnWidthPolicy.macSidebar.ideal, height: BrevSectionSwitcher.desktopHeight
+            )),
+            as: .image,
+            named: mode,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    @Test("The native split gives the month room and reserves the dock only in the leading column")
+    func organizerColumns() async throws {
+        let route = BrevWorkspaceRoute()
+        let workspace = BrevWorkspace(route: route, selection: .constant(.calendar)) { _ in AnyView(EmptyView()) }
+        let view = PIMNavigation(
+            columnVisibility: .constant(.doubleColumn),
+            preferredCompactColumn: .constant(.sidebar),
+            layout: .calendarGrid, hasSources: true,
+            searchText: .constant(""), searchPrompt: "Search events", onDismiss: nil
+        ) {
+            Button("Last event") {}
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        } detail: {
+            Button("Event detail") {}
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        }
+        .environment(\.brevWorkspace, workspace)
+        .workspaceDock(selection: workspace.selection, width: MailPaneColumnWidthPolicy.macSidebar.ideal)
+        .frame(width: 1800, height: 900)
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer { window.close() }
+        let last = try await MailHostedControl.element(in: window, containing: "Last event", role: .button)
+        let detail = try await MailHostedControl.element(in: window, containing: "Event detail", role: .button)
+        let dock = try await MailHostedControl.element(in: window, containing: BrevSection.mail.title, role: .button)
+        #expect(last.frame.maxX - dock.frame.minX > 950)
+        #expect(last.frame.minY > dock.frame.maxY)
+        #expect(detail.frame.minY < dock.frame.midY)
+    }
+
+    @Test("Desktop destinations fill the sidebar evenly and stay put when the section changes")
+    func stableWorkspaceButtons() async throws {
+        func frames(for section: BrevSection, width: CGFloat, available: CGFloat) async throws -> [CGRect] {
+            let view = Color.clear
+                .frame(width: available, height: 420)
+                .workspaceDockBoundary(visible: true)
+                .frame(width: 1200, alignment: .leading)
+                .workspaceDock(selection: .constant(section), width: width)
+                .brevTheme(.brevMonoDark)
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.isReleasedWhenClosed = false
+            window.setContentSize(NSSize(width: 1200, height: 420))
+            window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+            window.orderBack(nil)
+            defer { window.close() }
+            var result: [CGRect] = []
+            for destination in BrevSection.allCases {
+                let button = try await MailHostedControl.element(in: window, containing: destination.title, role: .button)
+                result.append(button.frame.offsetBy(dx: -window.frame.minX, dy: 0))
+            }
+            return result
+        }
+        let bounds = try #require(MailPaneColumnWidthPolicy.folderSidebar(platform: .macOS))
+        for width in [bounds.minimum, bounds.ideal, bounds.maximum] {
+            let reference = try await frames(for: .mail, width: width, available: width)
+            let slot = (width - 2 * (BrevSpacing.md + BrevSpacing.xs)) / CGFloat(BrevSection.allCases.count)
+            for (index, frame) in reference.enumerated() {
+                #expect(abs(frame.width - slot) <= 1)
+                #expect(frame.height >= 36)
+                #expect(abs(frame.minX - BrevSpacing.md - BrevSpacing.xs - CGFloat(index) * slot) <= 1)
+            }
+            for section in BrevSection.allCases where section != .mail {
+                let current = try await frames(for: section, width: width, available: 560)
+                #expect(current == reference)
+            }
+            let constrained = try await frames(for: .contacts, width: bounds.maximum, available: width)
+            #expect(constrained == reference)
+        }
+    }
+
     @Test("Bokmål Retry fits at the minimum sidebar width beside Settings")
     func localizedRetryFits() async throws {
         let title = "Synkronisering avbrutt"
@@ -83,8 +264,11 @@ struct FolderSidebarSnapshotTests {
             let expanded: Set<MailSourceID> = scope == "collapsed" ? [] : [privateSource, workSource]
             try defaults.set(JSONEncoder().encode(expanded), forKey: "mailbox.disclosureState")
             let nav = MailNavigationState()
-            if scope == "mailbox" { nav.selectFolder("inbox", in: workSource) }
-            else { nav.selectUnifiedInbox() }
+            if scope == "mailbox" {
+                nav.selectFolder("inbox", in: workSource)
+            } else {
+                nav.selectUnifiedInbox()
+            }
             let view = FolderSidebar(navigation: nav, folders: [],
                                      sourceSections: scope == "profile" ? [sources[1]] : sources,
                                      profiles: profiles,
@@ -139,8 +323,8 @@ struct FolderSidebarSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         assertSnapshot(
-            of: host,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 260, height: 480)),
+            of: organizerImage(of: host, size: CGSize(width: 260, height: 480)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: name,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -157,8 +341,13 @@ struct FolderSidebarSnapshotTests {
         window.layoutIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         defer { window.contentViewController = nil; window.close() }
-        assertSnapshot(of: editorHost, as: .image(size: CGSize(width: 520, height: 440)), named: "editor-" + name,
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+        // Native list separators vary slightly in shade between macOS renderers.
+        assertSnapshot(
+            of: editorHost,
+            as: .image(perceptualPrecision: 0.98, size: CGSize(width: 520, height: 440)),
+            named: "editor-" + name,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
     }
 
     @Test("Smart Views expose Today plus create and manage controls")

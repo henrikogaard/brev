@@ -17,8 +17,8 @@ import Testing
 
 @Suite("Built-in themes")
 struct BuiltInThemeTests {
-    @Test("default themes keep small text readable across normal, hover, and selected surfaces",
-          arguments: [BrevTheme.brevMonoLight, BrevTheme.brevMonoGrey, BrevTheme.brevMonoDark])
+    @Test("all palettes keep small text readable across normal, hover, and selected surfaces",
+          arguments: BrevTheme.brevBuiltIns)
     func defaultContrast(theme: BrevTheme) {
         for background in [theme.bgPrimary, theme.bgSecondary, theme.bgTertiary, theme.selection] {
             for foreground in [theme.textPrimary, theme.textSecondary, theme.textTertiary] {
@@ -86,6 +86,17 @@ struct BuiltInThemeTests {
             #expect(theme.controlBorder == theme.border, "\(theme.id)")
         } else {
             #expect(theme.controlBorder != theme.border, "\(theme.id)")
+        }
+    }
+
+    @Test("avatar initials stay legible on every built-in swatch",
+          arguments: BrevTheme.brevBuiltIns)
+    func avatarInitialsContrast(theme: BrevTheme) {
+        for swatch in theme.avatarPalette + [theme.accent] {
+            #expect(theme.avatarForeground(on: swatch).contrastRatio(against: swatch) >= 4.5,
+                    "\(theme.id): \(swatch.hex)")
+            #expect(swatch.contrastingForeground.contrastRatio(against: swatch) >= 4.5,
+                    "\(theme.id): \(swatch.hex)")
         }
     }
 
@@ -171,9 +182,49 @@ struct BuiltInThemeTests {
 
     @Test("built-in themes cover light and dark choices")
     func builtInThemesCoverLightAndDarkChoices() {
-        #expect(BrevTheme.brevBuiltIns.count == 37)
-        #expect(BrevTheme.brevBuiltIns.filter { $0.mode == .light }.count == 10)
-        #expect(BrevTheme.brevBuiltIns.filter { $0.mode == .dark }.count == 27)
+        #expect(BrevTheme.brevBuiltIns.count == 45)
+        #expect(BrevTheme.brevBuiltIns.filter { $0.mode == .light }.count == 11)
+        #expect(BrevTheme.brevBuiltIns.filter { $0.mode == .dark }.count == 34)
+    }
+
+    @Test("neutral canvases, selections and action accents follow the design study")
+    func studioColors() throws {
+        let themes = BrevTheme.brevBuiltIns
+        #expect(Set(themes.map(\.group)) == Set(BrevThemeGroup.allCases))
+        for (id, canvas, selected, action) in [
+            ("graphite", "#1C1C1D", "#39393B", "#C9C9CD"),
+            ("carbon", "#101011", "#2D2D30", "#CECDD2"),
+            ("obsidian", "#080808", "#292929", "#E5E5E5"),
+            ("ash", "#292929", "#464646", "#E2D4BE"),
+            ("plum", "#211E23", "#43394A", "#D5BFE2"),
+            ("paper", "#FAF9F6", "#E1DFD8", "#75552F")
+        ] {
+            let theme = try #require(themes.first { $0.id == id })
+            #expect(theme.bgPrimary.hex == canvas)
+            #expect(theme.selection.hex == selected)
+            #expect(theme.withActionAccent.withReadableAccent().accent.hex == action)
+            #expect(theme.semanticAccent.hex == action)
+            for surface in [theme.bgPrimary, theme.bgSecondary, theme.bgTertiary, theme.selection] {
+                for text in [theme.textPrimary, theme.textSecondary, theme.textTertiary, theme.accent, theme.danger] {
+                    #expect(text.contrastRatio(against: surface) >= 4.5, "\(id) \(text.hex) on \(surface.hex)")
+                }
+            }
+        }
+    }
+
+    @Test("terminal palettes retain their base colors and provide legible content on selections")
+    func terminalPalettes() throws {
+        for (id, background, accent) in [
+            ("basalt-shore", "#14181A", "#7FD8C4"), ("carbon-night", "#0A0C10", "#71B7FF")
+        ] {
+            let theme = try #require(BrevTheme.brevBuiltIns.first { $0.id == id })
+            #expect(theme.mode == .dark)
+            #expect(theme.bgPrimary.hex == background)
+            #expect(theme.accent.hex == accent)
+            for text in [theme.textPrimary, theme.textSecondary, theme.textTertiary] {
+                #expect(text.contrastRatio(against: theme.selection) >= 4.5)
+            }
+        }
     }
 
     @Test("built-in themes define complete avatar palettes")
@@ -240,8 +291,8 @@ struct BuiltInThemeTests {
         #expect(readable.avatarPalette == theme.avatarPalette)
     }
 
-    @Test("default theme pair uses monochrome chrome and semantic state colors")
-    func defaultThemePairUsesMonochromeChrome() {
+    @Test("original Mono pair uses monochrome chrome and semantic state colors")
+    func originalMonoPairUsesMonochromeChrome() {
         #expect(BrevTheme.brevMonoLight.bgPrimary.hex == "#FFFFFF")
         #expect(BrevTheme.brevMonoLight.accent.hex == "#1F1F1F")
         #expect(BrevTheme.brevMonoLight.success.hex == "#3B6B4C")

@@ -84,6 +84,15 @@ struct MessageListFolderStatsFooterPresentation: Equatable, Sendable {
 
 /// Platform-aware row density and typography rules for `MessageListRow` (#398).
 enum MessageListRowPresentationPolicy {
+    /// A checked row and the message open in the reader are independent selections.
+    static func isHighlighted(isSelected: Bool, isInSelectionMode: Bool, isChecked: Bool) -> Bool {
+        #if os(iOS)
+        isInSelectionMode ? isChecked : isSelected
+        #else
+        isSelected
+        #endif
+    }
+
     /// Keeps every row at a uniform 1-line subject rhythm (Sender · Subject ·
     /// Snippet) across iPhone, iPad, and macOS while letting accessibility
     /// Dynamic Type sizes expand freely.
@@ -101,12 +110,20 @@ enum MessageListRowPresentationPolicy {
             min(density.avatarSize, 30)
         }
     }
+}
 
-    /// Compact-width vertical padding on iOS/iPadOS: breathable yet crisp so
-    /// 1-line rows scan at a calm rhythm.
-    static func compactVerticalPadding(density: MailboxListDensity) -> CGFloat {
-        max(10, density.verticalPadding)
-    }
+/// Unscaled iOS row measurements. Larger Dynamic Type keeps the standard reading layout.
+struct PhoneMailRowMetrics {
+    let density: MailboxListDensity
+    let size: MailboxTextSize
+    let accessible: Bool
+
+    private var smallest: Bool { density == .compact && size == .small && !accessible }
+    var sender: CGFloat { size.listTitlePointSize + (smallest ? 0 : 3) }
+    var detail: CGFloat { size.listDetailPointSize + (smallest ? 0 : 2) }
+    var childSender: CGFloat { size.listTitlePointSize + (smallest ? 0 : 2) }
+    var childDetail: CGFloat { size.listDetailPointSize + (smallest ? 0 : 1.5) }
+    var padding: CGFloat { smallest ? density.verticalPadding : max(10, density.verticalPadding) }
 }
 
 enum MessageListPresentation {

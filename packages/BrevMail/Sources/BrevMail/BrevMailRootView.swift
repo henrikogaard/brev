@@ -13,6 +13,7 @@
 import BrevAI
 import BrevAvatars
 import BrevBackend
+import BrevCalendar
 import BrevDesign
 import BrevSettings
 import BrevThemes
@@ -70,14 +71,17 @@ private enum MailRootImportError: LocalizedError {
 }
 
 private enum MailFolderNamePrompt: Equatable {
-    case createSubfolder(MailFolderActionTarget)
+    case createSubfolder(MailFolderActionTarget, isLabel: Bool)
+    /// Top-level folder (or label, for `.labels` accounts) in a server account.
+    case createFolder(sourceID: MailSourceID?, accountName: String, isLabel: Bool)
     case renameFolder(MailFolderActionTarget)
     case setLocalName(MailFolderActionTarget)
     case createLocalFolder
 
     var title: String {
         switch self {
-        case .createSubfolder: return String(localized: "newSubfolder.action", bundle: .module)
+        case .createSubfolder(_, let isLabel): return FolderSidebarPresentation.subfolderPromptTitle(isLabel: isLabel)
+        case .createFolder(_, _, let isLabel): return FolderSidebarPresentation.newFolderPromptTitle(isLabel: isLabel)
         case .renameFolder: return String(localized: "renameFolder.action", bundle: .module)
         case .setLocalName: return String(localized: "setLocalName.action", bundle: .module)
         case .createLocalFolder: return String(localized: "newLocalFolder.action", bundle: .module)
@@ -86,7 +90,7 @@ private enum MailFolderNamePrompt: Equatable {
 
     var actionTitle: String {
         switch self {
-        case .createSubfolder: return String(localized: "Create", bundle: .module)
+        case .createSubfolder, .createFolder: return String(localized: "Create", bundle: .module)
         case .renameFolder: return String(localized: "Rename", bundle: .module)
         case .setLocalName: return String(localized: "Save", bundle: .module)
         case .createLocalFolder: return String(localized: "Create", bundle: .module)
@@ -95,7 +99,7 @@ private enum MailFolderNamePrompt: Equatable {
 
     var textFieldTitle: String {
         switch self {
-        case .createSubfolder: return String(localized: "Name", bundle: .module)
+        case .createSubfolder, .createFolder: return String(localized: "Name", bundle: .module)
         case .renameFolder: return String(localized: "New name", bundle: .module)
         case .setLocalName: return String(localized: "Local name", bundle: .module)
         case .createLocalFolder: return String(localized: "Name", bundle: .module)
@@ -104,8 +108,12 @@ private enum MailFolderNamePrompt: Equatable {
 
     var message: String {
         switch self {
-        case .createSubfolder(let target):
-            return String(localized: "Parent folder: \(target.folder.name)", bundle: .module)
+        case .createSubfolder(let target, let isLabel):
+            return isLabel
+                ? String(localized: "Parent label: \(target.folder.name)", bundle: .module)
+                : String(localized: "Parent folder: \(target.folder.name)", bundle: .module)
+        case .createFolder(_, let accountName, _):
+            return String(localized: "Account: \(accountName)", bundle: .module)
         case .renameFolder(let target):
             return String(localized: "Folder: \(target.folder.name)", bundle: .module)
         case .setLocalName(let target):
@@ -229,12 +237,14 @@ private final class ReaderPaneWidthSettleTaskBox {
 #endif
 
 public struct BrevMailRootView: View {
+    @Environment(\.brevWorkspace) private var workspace
     @Environment(\.brevTheme) private var theme
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.networkMonitor) private var monitor
     #if os(iOS)
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
@@ -246,8 +256,13 @@ public struct BrevMailRootView: View {
     @State private var quickReplyDraft = ReaderReplyDraft()
     /// The reading-pane layout held while a reply is docked (#302).
     @State private var dockedReadingPanePresentation: MailRootReadingPanePresentation?
-    @State private var splitViewVisibility: NavigationSplitViewVisibility = MailRootSidebarTogglePolicy
-        .initialVisibility
+    #if os(iOS)
+    @State private var splitViewVisibility = MailRootSidebarTogglePolicy.initialVisibility(
+        for: MailWindowIdiom(UIDevice.current.userInterfaceIdiom)
+    )
+    #else
+    @State private var splitViewVisibility = MailRootSidebarTogglePolicy.initialVisibility
+    #endif
     @State private var preferredCompactColumn: NavigationSplitViewColumn = .sidebar
     /// Whether the macOS AI Sidebar column is open. Persisted so relaunching
     /// restores the sidebar exactly as the user left it, in step with the
@@ -260,7 +275,12 @@ public struct BrevMailRootView: View {
     // Compact presentation belongs to this window. Never write an automatic
     // collapse back to the user's shared wide-window preference.
     @State private var usesInspectorOverlay = false
+    // Keep the window's last mailbox width when an organizer replaces the split view.
+    @State private var switcherWidth = MailPaneColumnWidthPolicy.macSidebar.ideal
     @State private var inspectorOverlayPresented = false
+    // The pane can move between the detail column and an overlay. Keep
+    // unsent text in this window, scoped to the mailbox that owns it.
+    @State private var inspectorDrafts = MailContextDrafts()
 
     private var showsMailInspector: Bool {
         let requested = usesInspectorOverlay ? inspectorOverlayPresented : isMailContextColumnPresented
@@ -323,7 +343,7 @@ public struct BrevMailRootView: View {
     /// for why the intermediate widths have to be dropped rather than
     /// merely de-animated.
     private func settleReaderPaneWidth(_ width: CGFloat) {
-        guard width != measuredReaderPaneWidth else {
+        guard MailRootDetailToolbarPolicy.readerWidthNeedsCommit(measured: width, effective: readerPaneWidth) else {
             // A drag can cross the condensation threshold and return to the
             // already-settled width before the delay expires. Cancel the stale
             // excursion instead of committing it after the divider is released.
@@ -354,6 +374,7 @@ public struct BrevMailRootView: View {
     /// Active foldable-display hinge division observed on the root workspace (#384).
     @State private var rootHingeObservation: HingeDivisionObservation = .empty
     @State private var showsUnfoldedList = true
+    @State private var showsPortraitDrawer = true
     @State private var unfoldedEditor: MailPaneEditor?
     /// Active foldable-display hinge division observed in the regular reader pane (#384).
     @State private var readerHingeObservation: HingeDivisionObservation = .empty
@@ -457,6 +478,9 @@ public struct BrevMailRootView: View {
     @State private var workflowSnoozeReconciliationCoordinator =
         LocalMessageWorkflowSnoozeReconciliationCoordinator()
     @State private var pendingReaderBlockSenderTarget: DetachedReaderActionTarget?
+    /// Set when blocking a sender needs an extra account permission (Gmail settings).
+    @State private var readerBlockSenderPermission: AccountPermissionRequiredError?
+    @State private var readerBlockSenderRetryTarget: DetachedReaderActionTarget?
     /// Last "open in new window" request — a double-click and a context-menu
     /// invocation can both fire within a fraction of a second; repeats for the
     /// same message inside the guard window are swallowed so only one
@@ -478,10 +502,15 @@ public struct BrevMailRootView: View {
     @AppStorage(MailKeyboardPreferences.singleKeyShortcuts) private var singleKeyShortcutsEnabled = true
     @AppStorage(MailboxSourcePreferencesStorage.storageKey) private var mailboxSourcePreferencesData = Data()
     @AppStorage(FolderVisibilityPreferencesStorage.storageKey) private var folderVisibilityPreferencesData = Data()
+    @AppStorage(FolderAppearancePreferences.storageKey) private var folderAppearanceData = Data()
     @AppStorage(FolderAliasPreferencesStorage.storageKey) private var folderAliasPreferencesData = Data()
     @State private var localMessageWorkflowStateData = Data()
     @AppStorage(SmartMailboxSettings.storageKey) private var smartMailboxData = Data()
     @AppStorage(VIPSenderSettings.Key.senders) private var vipSenderData = Data()
+    @AppStorage(AIWriterSettings.Key.isEnabled) private var aiWriterEnabled = false
+    @AppStorage(AIWriterSettings.Key.consentGiven) private var aiWriterConsentGiven = false
+    @AppStorage(AIWriterSettings.Key.proactiveOnDeviceTriageEnabled)
+    private var proactiveOnDeviceTriageEnabled = false
     /// Decoded once per persisted-data change. These values are read by many
     /// sidebar/list subtrees during one SwiftUI update; decoding JSON in each
     /// computed property multiplied the work with the number of body passes.
@@ -522,6 +551,7 @@ public struct BrevMailRootView: View {
     private let onSignOut: (() async -> Void)?
     private let onChangeTheme: (BrevTheme) -> Void
     private let onOpenSettings: (() -> Void)?
+    private let onOpenAISettings: (() -> Void)?
     /// Opens Settings directly to the Accounts pane from sidebar Account Settings
     /// context menus; nil falls back to generic `onOpenSettings`.
     private let onOpenAccountSettings: (() -> Void)?
@@ -534,13 +564,48 @@ public struct BrevMailRootView: View {
     private let onRequestReauthentication: ((BrevAccount) -> Void)?
     /// Opens the Calendar browsing surface (ADR-0072). Nil hides the
     /// iOS sidebar entry and the corresponding Mac sender action.
-    private let onOpenCalendar: (() -> Void)?
+    private let externalCalendar: (() -> Void)?
+
+    // The Mac's docked composer owns unsaved text and attachments. Keep
+    // its pane alive and use the existing secondary windows until it closes.
+    private var mailWorkspace: BrevWorkspace? {
+        #if os(macOS)
+        if var protected = workspace, navigation.inlineReply != nil || protected.route.isEditing {
+            protected.selection = Binding(get: { .mail }, set: { section in
+                switch section {
+                case .calendar: externalCalendar?()
+                case .contacts: externalContacts?()
+                case .tasks: externalTasks?()
+                case .mail: break
+                }
+            })
+            return protected
+        }
+        #endif
+        return workspace
+    }
+
+    private var onOpenCalendar: (() -> Void)? {
+        guard let workspace = mailWorkspace else { return externalCalendar }
+        return { workspace.open(.calendar) }
+    }
+
     /// Opens the Contacts browsing surface (ADR-0072). Nil hides the
     /// iOS sidebar entry and the corresponding Mac sender action.
-    private let onOpenContacts: (() -> Void)?
+    private let externalContacts: (() -> Void)?
+    private var onOpenContacts: (() -> Void)? {
+        guard let workspace = mailWorkspace else { return externalContacts }
+        return { workspace.open(.contacts) }
+    }
+
     /// Opens the Tasks browsing surface (ADR-0072 #12). Nil hides the
     /// iOS sidebar entry; macOS reaches the surface via the Window menu.
-    private let onOpenTasks: (() -> Void)?
+    private let externalTasks: (() -> Void)?
+    private var onOpenTasks: (() -> Void)? {
+        guard let workspace = mailWorkspace else { return externalTasks }
+        return { workspace.open(.tasks) }
+    }
+
     private let onSettingsMailboxContextChange: ((SettingsMailboxContext) -> Void)?
     private let signatureContextProvider: ((BrevAccount) -> ComposeSignatureContext)?
     private let composeSecurityDefaultsProvider: ((BrevAccount) -> ComposeSecurityDefaultState)?
@@ -559,7 +624,33 @@ public struct BrevMailRootView: View {
     private let notificationActionExecutor: NotificationActionExecutor?
     private let newMailPanelController: NewMailDropDownPanelController?
     private let signInCodeArrivalController: SignInCodeArrivalController?
+    private struct BriefingScope: Hashable {
+        let profileID: String
+        let sources: [MailSourceID]
+        let restricted: Bool
+    }
+
+    private var briefingScope: BriefingScope {
+        let ids = visibleSourceSections.map(\.id)
+        return BriefingScope(profileID: normalizedActiveProfileID, sources: ids,
+                             restricted: ids.isEmpty || normalizedActiveProfileID != MailProfile.allMailboxesID
+                                 || ids.count != sourceSections.count)
+    }
+
+    @State private var loadedBriefingScope: BriefingScope?
+    @State private var codeScope: BriefingScope?
     @State private var todayActiveSignInCode: SignInCodeSurfaceMatch?
+    @State private var latestProactiveBriefing: TodayProactiveBriefing = .empty
+    @State private var todayDailyBriefLine: String?
+    @State private var todayDailyBriefAttribution: String?
+    @State private var todayQuickSweepRevision = 0
+    @State private var pimBriefingRevision = 0
+    @State private var briefingDayBucket = BrevMailRootView.briefingDayBucket(for: Date())
+    @State private var todayWaitingOnYouCount = 0
+    @State private var todayYoureWaitingOnCount = 0
+    @State private var todayDigestRevision: UInt64 = 0
+    @State private var hasLoadedTodayBriefing = false
+    @State private var todayDailyBriefRevision: UInt64 = 0
     /// Session-owned periodic sync for PIM sources the user enabled sync on.
     /// The root view hands it the fetch interval so its cadence tracks the
     /// mail schedule; once started it keeps ticking while the session lives.
@@ -594,6 +685,18 @@ public struct BrevMailRootView: View {
     private let driveFeature: GoogleDriveFeature?
     /// Opt-in on-device CoreSpotlight indexer owned by `AppSession`; nil in tests/previews.
     private let spotlightIndexer: CoreSpotlightIndexer?
+    /// Encrypted sandboxed persistent Agent Memory store; nil in standalone tests/previews.
+    private let agentMemoryStore: AgentMemoryStore?
+    /// Cache-only provider for local calendar events and tasks; nil when PIM is disconnected.
+    private let calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)?
+    /// Zero-network on-device Daily Brief generator gated on `proactiveOnDeviceTriageEnabled`.
+    private let proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator?
+    /// Session-owned shared Mail + Calendar + Tasks + Cleanup + Memory tool runtime.
+    private let mailboxToolRuntime: MailboxToolRuntime?
+    /// Enabled local AI provider configurations shown in the chat header switcher.
+    private let availableAIProviders: [AIProviderConfiguration]
+    /// Callback when the user switches active AI provider in the chat header menu.
+    private let onSelectAIProvider: ((AIProviderID, String?) -> Void)?
 
     private let unreadCountReconciler = UnreadCountReconciler()
 
@@ -608,6 +711,7 @@ public struct BrevMailRootView: View {
         onSignOut: (() async -> Void)? = nil,
         onChangeTheme: @escaping (BrevTheme) -> Void = { _ in },
         onOpenSettings: (() -> Void)? = nil,
+        onOpenAISettings: (() -> Void)? = nil,
         onOpenAccountSettings: (() -> Void)? = nil,
         onRequestReauthentication: ((BrevAccount) -> Void)? = nil,
         onOpenCalendar: (() -> Void)? = nil,
@@ -636,7 +740,13 @@ public struct BrevMailRootView: View {
         senderContactActions: MailSenderContactActions? = nil,
         inviteReconciler: CalendarInviteReconciler? = nil,
         driveFeature: GoogleDriveFeature? = nil,
-        spotlightIndexer: CoreSpotlightIndexer? = nil
+        spotlightIndexer: CoreSpotlightIndexer? = nil,
+        agentMemoryStore: AgentMemoryStore? = nil,
+        calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)? = nil,
+        proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator? = nil,
+        mailboxToolRuntime: MailboxToolRuntime? = nil,
+        availableAIProviders: [AIProviderConfiguration] = [],
+        onSelectAIProvider: ((AIProviderID, String?) -> Void)? = nil
     ) {
         self.init(
             backends: [backend],
@@ -645,6 +755,7 @@ public struct BrevMailRootView: View {
             onSignOut: onSignOut,
             onChangeTheme: onChangeTheme,
             onOpenSettings: onOpenSettings,
+            onOpenAISettings: onOpenAISettings,
             onOpenAccountSettings: onOpenAccountSettings,
             onRequestReauthentication: onRequestReauthentication,
             onOpenCalendar: onOpenCalendar,
@@ -673,7 +784,13 @@ public struct BrevMailRootView: View {
             senderContactActions: senderContactActions,
             inviteReconciler: inviteReconciler,
             driveFeature: driveFeature,
-            spotlightIndexer: spotlightIndexer
+            spotlightIndexer: spotlightIndexer,
+            agentMemoryStore: agentMemoryStore,
+            calendarSnapshotProvider: calendarSnapshotProvider,
+            proactiveDailyBriefGenerator: proactiveDailyBriefGenerator,
+            mailboxToolRuntime: mailboxToolRuntime,
+            availableAIProviders: availableAIProviders,
+            onSelectAIProvider: onSelectAIProvider
         )
     }
 
@@ -693,6 +810,7 @@ public struct BrevMailRootView: View {
         onSignOut: (() async -> Void)? = nil,
         onChangeTheme: @escaping (BrevTheme) -> Void = { _ in },
         onOpenSettings: (() -> Void)? = nil,
+        onOpenAISettings: (() -> Void)? = nil,
         onOpenAccountSettings: (() -> Void)? = nil,
         onRequestReauthentication: ((BrevAccount) -> Void)? = nil,
         onOpenCalendar: (() -> Void)? = nil,
@@ -722,7 +840,13 @@ public struct BrevMailRootView: View {
         senderContactActions: MailSenderContactActions? = nil,
         inviteReconciler: CalendarInviteReconciler? = nil,
         driveFeature: GoogleDriveFeature? = nil,
-        spotlightIndexer: CoreSpotlightIndexer? = nil
+        spotlightIndexer: CoreSpotlightIndexer? = nil,
+        agentMemoryStore: AgentMemoryStore? = nil,
+        calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)? = nil,
+        proactiveDailyBriefGenerator: ProactiveDailyBriefGenerator? = nil,
+        mailboxToolRuntime: MailboxToolRuntime? = nil,
+        availableAIProviders: [AIProviderConfiguration] = [],
+        onSelectAIProvider: ((AIProviderID, String?) -> Void)? = nil
     ) {
         let firstBackend = backends[0]
         backend = firstBackend
@@ -745,11 +869,12 @@ public struct BrevMailRootView: View {
         self.onSignOut = onSignOut
         self.onChangeTheme = onChangeTheme
         self.onOpenSettings = onOpenSettings
+        self.onOpenAISettings = onOpenAISettings
         self.onOpenAccountSettings = onOpenAccountSettings
         self.onRequestReauthentication = onRequestReauthentication
-        self.onOpenCalendar = onOpenCalendar
-        self.onOpenContacts = onOpenContacts
-        self.onOpenTasks = onOpenTasks
+        externalCalendar = onOpenCalendar
+        externalContacts = onOpenContacts
+        externalTasks = onOpenTasks
         self.onSettingsMailboxContextChange = onSettingsMailboxContextChange
         self.onAddAccount = onAddAccount
         self.signatureContextProvider = signatureContextProvider
@@ -767,6 +892,17 @@ public struct BrevMailRootView: View {
             initialNavigation.selectedMessageID = request.header.id
             _navigation = State(initialValue: initialNavigation)
         }
+        #if os(iOS)
+        // Seed once. Refreshing accounts or returning to Mail must never steal an open reader.
+        if readerCommandHandoff == nil, initialMailboxSelectionAccountID == nil,
+           pendingNotificationRoute?.wrappedValue == nil, pendingComposePrefill?.wrappedValue == nil,
+           UserDefaults.standard.bool(forKey: MailNavigationState.launchHomeKey) {
+            let home = MailNavigationState()
+            home.selectHome()
+            _navigation = State(initialValue: home)
+            _preferredCompactColumn = State(initialValue: .content)
+        }
+        #endif
         self.isExternalModalPresented = isExternalModalPresented
         self.initialMailboxSelectionAccountID = initialMailboxSelectionAccountID
         self.onFinishInitialMailboxSelection = onFinishInitialMailboxSelection
@@ -783,6 +919,12 @@ public struct BrevMailRootView: View {
         self.inviteReconciler = inviteReconciler
         self.driveFeature = driveFeature
         self.spotlightIndexer = spotlightIndexer
+        self.agentMemoryStore = agentMemoryStore
+        self.calendarSnapshotProvider = calendarSnapshotProvider
+        self.proactiveDailyBriefGenerator = proactiveDailyBriefGenerator
+        self.mailboxToolRuntime = mailboxToolRuntime
+        self.availableAIProviders = availableAIProviders
+        self.onSelectAIProvider = onSelectAIProvider
     }
 
     /// Internal test seam allowing unit tests to drive navigation state
@@ -807,10 +949,18 @@ public struct BrevMailRootView: View {
         // On iPhone the reader is pushed onto the message list's navigation
         // stack as the split view's detail column, not layered over the workspace.
         mailRootContent
+        #if os(macOS)
+        // The quick-reply bar keeps its text in memory: closing the main
+        // window or quitting saves it as a draft, like a docked reply.
+        .background {
+            MacDockedComposeTeardownBridge { saveQuickRepliesForTeardown() }
+                .frame(width: 0, height: 0)
+        }
+        #endif
     }
 
     private var mailRootContent: some View {
-        MailRootRenderStage { mailRootCommandContextContent }
+        MailRenderStage { mailRootPresentationContent }
             .task(id: ObjectIdentifier(selectedBackend)) {
                 outboxPendingCount = 0
                 await refreshOutboxCount()
@@ -819,22 +969,33 @@ public struct BrevMailRootView: View {
             // A back swipe or the Back button pops the detail column; the
             // system reports it by moving the preferred column off `.detail`.
             .onChange(of: preferredCompactColumn) { _, column in
+                // Back to Mailboxes on the cover should also pop the inner list.
+                if horizontalSizeClass == .compact, unfoldedEditor == nil {
+                    showsUnfoldedList = column != .sidebar
+                }
                 if column != .detail, compactReaderHeader != nil {
                     compactReaderHeader = nil
                 }
             }
             // Keep reading continuity across live fold/unfold transitions
             // (e.g. iPhone Duo outer cover <-> inner display, iPad Slide Over).
-            .onChange(of: horizontalSizeClass) { oldSizeClass, newSizeClass in
+            .onChange(of: workspaceLayout) { previous, current in
+                if current.usesDrawer, !previous.usesDrawer {
+                    showsPortraitDrawer = unfoldedEditor == .search || navigation.isInSelectionMode
+                        || (navigation.selectedMessageID == nil && compactReaderHeader == nil && unfoldedEditor != .reply)
+                }
+                let browsing = previous.usesDrawer && showsPortraitDrawer
                 guard let outcome = MailRootSizeClassTransitionPolicy.transition(
-                    from: oldSizeClass,
-                    to: newSizeClass,
+                    from: previous.sizeClass,
+                    to: current.sizeClass,
                     compactReaderHeader: compactReaderHeader,
-                    selectedHeader: unfoldedEditor == .search ? nil : navigation.selectedHeader,
+                    selectedHeader: browsing || unfoldedEditor == .search ? nil : navigation.selectedHeader,
                     selectedMessageID: navigation.selectedMessageID,
                     hasSelectedMessageDestination: hasSelectedMessageDestination,
                     readingPanePresentation: readingPanePresentation,
-                    currentSplitViewVisibility: splitViewVisibility
+                    currentSplitViewVisibility: splitViewVisibility,
+                    wasUsingHingePanes: previous.usesHingePanes,
+                    showingMailboxes: !showsUnfoldedList && unfoldedEditor == nil
                 ) else { return }
                 if let messageID = outcome.selectedMessageIDToPreserve,
                    navigation.selectedMessageID != messageID {
@@ -880,7 +1041,13 @@ public struct BrevMailRootView: View {
     }
 
     private var mailRootCacheContent: some View {
-        MailRootRenderStage { mailRootStatusLayout }
+        MailRenderStage { mailRootStatusLayout }
+        #if os(iOS)
+            // Mail and organizers use the same window coordinates for the fold.
+            .background {
+                HingeDivisionRegionObserver { rootHingeObservation = $0 }
+            }
+        #endif
             .task(id: visibleSelectedSourceID) {
                 await observeImportSyncHealth()
                 await loadSelectedSearchSyntax()
@@ -933,7 +1100,7 @@ public struct BrevMailRootView: View {
     }
 
     private var mailRootLoadingContent: some View {
-        MailRootRenderStage { mailRootCacheContent }
+        MailRenderStage { mailRootCacheContent }
             .task {
                 monitor.start()
                 scheduleWorkflowSnoozeReconciliation()
@@ -971,21 +1138,7 @@ public struct BrevMailRootView: View {
                 await refreshOutboxCount()
                 await startDeferredBackendStartupWorkIfNeeded()
                 await observeMailboxSyncSettingsChanges()
-                prewarmBodyRendererIfEnabled()
             }
-    }
-
-    /// Warms the shared WebKit process and the remote-content rule list so
-    /// the first message open doesn't pay their cold-start cost — the
-    /// `ui.body.visible` over-budget gap from the perf smoke pass. Skipped
-    /// when bodies render as plain text (no web view is ever mounted).
-    /// Runs in the background startup phase, off the launch path.
-    private func prewarmBodyRendererIfEnabled() {
-        let richEnabled = UserDefaults.standard.object(
-            forKey: MailboxViewPreferenceKey.useRichRenderer
-        ) as? Bool ?? true
-        guard richEnabled else { return }
-        HTMLBodyWebViewStore.prewarmSharedRenderer()
     }
 
     private func handleBackendSessionChange(previousIDs: [ObjectIdentifier]) {
@@ -1017,7 +1170,12 @@ public struct BrevMailRootView: View {
     /// Kept out of `mailRootObservedContent`: one more modifier in that chain
     /// is more than Swift 6.1 type-checks in time.
     private var mailRootSettingsContextStage: some View {
-        MailRootRenderStage { mailRootLoadingContent }
+        MailRenderStage { mailRootLoadingContent }
+            .onChange(of: initialMailboxSelectionAccountID) { _, accountID in
+                guard accountID != nil else { return }
+                workspace?.open(.mail)
+                presentInitialMailboxSelectionIfNeeded(for: sourceSections)
+            }
             // Hiding a mailbox or switching profile moves the account colours
             // in the sidebar, and Settings shows the same ones.
             .onChange(of: visibleSourceSections.map(\.id)) { _, _ in
@@ -1025,7 +1183,7 @@ public struct BrevMailRootView: View {
             }
     }
 
-    private var mailRootObservedContent: some View {
+    private var mailRootCoreObservedContent: some View {
         mailRootSettingsContextStage
             .onChange(of: sourceSectionsRevision, initial: true) { _, _ in
                 onSettingsMailboxContextChange?(settingsMailboxContext)
@@ -1066,6 +1224,10 @@ public struct BrevMailRootView: View {
                 navigation.requestReload()
                 updateUnreadBadge()
             }
+    }
+
+    private var mailRootObservedContent: some View {
+        mailRootCoreObservedContent
             .onReceive(NotificationCenter.default.publisher(for: AppSession.didRequestPanelReplyNotification)) { _ in
                 consumePendingPanelReplyRouteIfReady()
             }
@@ -1077,7 +1239,9 @@ public struct BrevMailRootView: View {
                     consumePendingPanelReplyRouteIfReady()
                 }
             }
-            .onChange(of: navigation.lastLocalUnreadCountDelta) { _, delta in
+            // Read in its own body: read here, every message marked read
+            // re-ran this body and the whole window below it (#269).
+            .onNavigationChange(of: \.lastLocalUnreadCountDelta, in: navigation) { delta in
                 guard let delta else { return }
                 applyUnreadCountChange(
                     folderID: delta.folderID,
@@ -1126,6 +1290,7 @@ public struct BrevMailRootView: View {
                     searchOriginSourceFolderID: navigation.searchOriginSourceFolderID
                 ) else { return }
                 if selectedFolderID != nil {
+                    if navigation.isHomeSelected, compactReaderHeader != nil { return }
                     openSelectedMessagesOnCompact()
                 } else {
                     preferredCompactColumn = .sidebar
@@ -1135,8 +1300,51 @@ public struct BrevMailRootView: View {
             }
     }
 
+    private var mailRootBriefingObservedContent: some View {
+        mailRootObservedContent
+            .onReceive(NotificationCenter.default.publisher(for: .pimEventsCacheDidChange)) { _ in
+                pimBriefingRevision &+= 1
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .pimTasksCacheDidChange)) { _ in
+                pimBriefingRevision &+= 1
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+                syncBriefingDayBucket()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+                syncBriefingDayBucket()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in
+                syncBriefingDayBucket()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    syncBriefingDayBucket()
+                }
+            }
+            .task {
+                await observeLocalDayBoundaryForBriefing()
+            }
+            .onChange(of: briefingScope) { _, scope in
+                if loadedBriefingScope != scope {
+                    latestProactiveBriefing = .empty
+                    hasLoadedTodayBriefing = false
+                    invalidateTodayDailyBriefImmediately()
+                }
+                if codeScope != scope { todayActiveSignInCode = nil }
+                #if os(iOS)
+                showsHomeAssistant = false
+                #endif
+            }
+            .onChange(of: dailyBriefSettingsKey) { _, newKey in
+                if !newKey.isPermitted {
+                    invalidateTodayDailyBriefImmediately()
+                }
+            }
+    }
+
     private var mailRootPresentationContent: some View {
-        MailRootRenderStage { mailRootObservedContent }
+        MailRenderStage { mailRootBriefingObservedContent }
             .accessibilityHidden(isMailBackgroundAccessibilityHidden)
             .modifier(
                 MailAuxiliaryPresentationModifier(sheet: sheetBinding) { sheet, close in
@@ -1234,21 +1442,26 @@ public struct BrevMailRootView: View {
             }
             .alert(
                 String(localized: "Block Sender?", bundle: .module),
-                isPresented: isReaderBlockSenderAlertPresented
-            ) {
+                isPresented: isReaderBlockSenderAlertPresented,
+                presenting: pendingReaderBlockSenderTarget
+            ) { target in
                 Button(String(localized: "Block", bundle: .module), role: .destructive) {
-                    Task { await confirmReaderBlockSender() }
+                    // Dismissal clears the pending target before an asynchronous action can read it.
+                    Task { await confirmReaderBlockSender(target: target, afterGrant: false) }
                 }
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
                     pendingReaderBlockSenderTarget = nil
                 }
-            } message: {
-                if let target = pendingReaderBlockSenderTarget {
-                    Text(String(
-                        localized: "Block \(target.header.from.email)?",
-                        bundle: .module
-                    ))
-                }
+            } message: { target in
+                Text(String(
+                    localized: "Block \(target.header.from.email)?",
+                    bundle: .module
+                ))
+            }
+            .accountPermissionPrompt($readerBlockSenderPermission) {
+                guard let target = readerBlockSenderRetryTarget else { return }
+                readerBlockSenderRetryTarget = nil
+                await confirmReaderBlockSender(target: target, afterGrant: true)
             }
             .confirmationDialog(
                 String(localized: "importMail.action", bundle: .module),
@@ -1288,8 +1501,52 @@ public struct BrevMailRootView: View {
             }
     }
 
-    @ViewBuilder
+    // Keep the session, draft and refresh tasks above the switch. Only the
+    // visible Mail panes should publish mail-specific keyboard commands.
     private var mailRootStatusLayout: some View {
+        #if os(macOS)
+        workspacePanes.workspaceDock(selection: switcherWorkspace?.selection, width: switcherWidth)
+        #else
+        workspacePanes.workspaceDock(
+            selection: switcherWorkspace?.selection,
+            placement: workspace == nil ? .bottom : .resolve(
+                size: rootHingeObservation.containerSize, isPad: UIDevice.current.userInterfaceIdiom == .pad,
+                division: rootHingeObservation.organizerDivision?.orientation
+            )
+        )
+        #endif
+    }
+
+    // All four sections use one window-level switcher.
+    private var switcherWorkspace: BrevWorkspace? {
+        guard let workspace else { return nil }
+        guard workspace.route.section == .mail else { return workspace }
+        guard triageSession == nil else { return nil }
+        #if os(macOS)
+        return navigation.isReadingFocused ? nil : mailWorkspace
+        #else
+        guard !navigation.isInSelectionMode, !isCompactReaderPresented,
+              unfoldedEditor == nil else { return nil }
+        return workspace
+        #endif
+    }
+
+    @ViewBuilder
+    private var workspacePanes: some View {
+        // Read the observable route here. The switcher's binding updates its
+        // selection, but does not invalidate a parent that only holds the binding.
+        if let workspace, workspace.route.section != .mail {
+            workspace.organizer(workspace.route.section)
+            #if os(iOS)
+                .environment(\.organizerHinge, rootHingeObservation)
+            #endif
+        } else {
+            mailRootCommandContextContent
+                .environment(\.brevWorkspace, mailWorkspace)
+        }
+    }
+
+    private var mailPaneLayout: some View {
         #if os(macOS)
         // NavigationSplitView does not consistently propagate a top safe-area
         // inset to every desktop column. Stack the rail so it reserves space.
@@ -1307,7 +1564,7 @@ public struct BrevMailRootView: View {
     }
 
     private var mailRootCommandContextContent: some View {
-        MailRootRenderStage { mailRootPresentationContent }
+        MailRenderStage { mailPaneLayout }
         #if os(macOS)
             .focusedSceneValue(\.mailPaletteMailboxContext, MailPaletteMailboxContext(
                 sections: { sidebarSourceSections },
@@ -1374,7 +1631,7 @@ public struct BrevMailRootView: View {
         if isCompactReaderPresented {
             EmptyView()
         } else {
-            // Clears the list's floating search and compose bar instead of
+            // Clears the workspace dock or the selection toolbar instead of
             // covering it (the bar is about 56 pt tall plus its margin).
             undoToastContent(bottomPadding: BrevSpacing.xl + 40)
         }
@@ -1411,7 +1668,7 @@ public struct BrevMailRootView: View {
             if let triageSession {
                 triageWorkspace(triageSession)
             } else if unfoldedDivision != nil || unfoldedEditor != nil {
-                MailHingePanes(division: unfoldedDivision, editor: $unfoldedEditor) {
+                MailHingePanes(division: unfoldedDivision, editor: $unfoldedEditor, showsDrawer: $showsPortraitDrawer) {
                     unfoldedMailboxPane
                 } reader: {
                     readingPaneDetailPane
@@ -1422,11 +1679,19 @@ public struct BrevMailRootView: View {
         }
         .background {
             nativeToolbarBridge
-            #if os(iOS)
-            HingeDivisionRegionObserver { observation in
-                rootHingeObservation = observation
+        }
+        .sheet(isPresented: $showsHomeAssistant) {
+            NavigationStack {
+                assistantDestinationPane
+                    .navigationTitle(Text("Ask Brev", bundle: .module))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(String(localized: "Done", bundle: .module)) { showsHomeAssistant = false }
+                        }
+                    }
             }
-            #endif
+            .brevSheetAppearance(theme)
         }
         .sheet(isPresented: $isMailContextSheetPresented) {
             // iOS has no trailing column to host the Mail Context; the
@@ -1443,6 +1708,7 @@ public struct BrevMailRootView: View {
                     sourceID: navigation.selectedSourceID,
                     senderDisplayName: navigation.selectedHeader?.from.name,
                     aiBackend: selectedAIBackend,
+                    aiRouteRevision: aiBackendsGeneration,
                     actionFolders: mailboxActionFolders(for: navigation.selectedSourceID),
                     focusedFolder: selectedFolder,
                     focusedFolderDisplayName: selectedFolder.flatMap { mailContextFolderNameByID[$0.id] },
@@ -1450,6 +1716,19 @@ public struct BrevMailRootView: View {
                     executeAction: { plan in
                         try await executeMailboxAction(plan: plan)
                     },
+                    toolRuntime: mailboxToolRuntime,
+                    memoryStore: agentMemoryStore,
+                    activeContext: MailboxAgentActiveContext(
+                        accountID: navigation.selectedSourceID?.accountID,
+                        sourceID: navigation.selectedSourceID,
+                        selectedMessageID: navigation.selectedHeader?.id,
+                        selectedThreadID: navigation.selectedHeader?.threadID,
+                        selectedSenderName: navigation.selectedHeader?.from.name,
+                        selectedSenderEmail: navigation.selectedHeader?.from.email,
+                        selectedFolderID: selectedFolder?.id,
+                        selectedFolderName: selectedFolder?.name
+                    ),
+                    undoQueue: undoQueue,
                     search: { query, sourceID in
                         if let sourceID {
                             return try await chatBackend.search(query, sourceID: sourceID)
@@ -1459,7 +1738,8 @@ public struct BrevMailRootView: View {
                     onOpenCitation: { citation in
                         openMailContextMessage(citation.recentItem)
                     },
-                    onOpenSettings: onOpenSettings
+                    onOpenSettings: onOpenSettings,
+                    onScheduleFollowUpReminder: scheduleCommittedFollowUpReminder
                 )
                 .navigationTitle(Text("Ask AI", bundle: .module))
                 .navigationBarTitleDisplayMode(.inline)
@@ -1483,6 +1763,8 @@ public struct BrevMailRootView: View {
     #if os(iOS)
     /// iOS presents the Mail Context column as a sheet (no trailing column).
     @State private var isMailContextSheetPresented = false
+    @AppStorage(MailNavigationState.launchHomeKey) private var opensHomeAtLaunch = false
+    @State private var showsHomeAssistant = false
     #endif
 
     private var mailContextCommandAction: MailContextColumnAction {
@@ -1631,6 +1913,7 @@ public struct BrevMailRootView: View {
                         canFileLocally: localBackend != nil,
                         aiBackend: aiBackend(for: owner.account),
                         triageStore: onDeviceThreadTriageStore,
+                        calendarSnapshotProvider: calendarSnapshotProvider,
                         inviteReconciler: inviteReconciler,
                         readerFooter: nil
                     )
@@ -1919,18 +2202,31 @@ public struct BrevMailRootView: View {
 
     private var mailSplitView: some View {
         mailSplitViewColumns
-        #if os(macOS)
-        .modifier(ReaderFocusVisibility(
-            visibility: $splitViewVisibility, focused: navigation.isReadingFocused, columns: mailSplitColumnCount
-        ))
-        .onChange(of: mailSplitColumnCount) { oldCount, newCount in
-            navigation.isReadingFocused = false
-            splitViewVisibility = MailRootSidebarTogglePolicy.normalized(
-                splitViewVisibility,
-                fromColumnCount: oldCount,
-                toColumnCount: newCount
-            )
+        #if os(iOS)
+        // In portrait the automatic iPad style can launch into a full-screen
+        // empty reader. Give the message list a column while room permits.
+        .navigationSplitViewStyle(.balanced)
+        .task {
+            // In portrait, iPadOS restores the two-column split before it
+            // can present an open Mailboxes overlay on return from an organizer.
+            guard horizontalSizeClass == .regular, splitViewVisibility == .all,
+                  UIDevice.current.userInterfaceIdiom == .pad else { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            splitViewVisibility = .all
         }
+        #else
+        .modifier(ReaderFocusVisibility(
+                visibility: $splitViewVisibility, focused: navigation.isReadingFocused, columns: mailSplitColumnCount
+            ))
+            .onChange(of: mailSplitColumnCount) { oldCount, newCount in
+                navigation.isReadingFocused = false
+                splitViewVisibility = MailRootSidebarTogglePolicy.normalized(
+                    splitViewVisibility,
+                    fromColumnCount: oldCount,
+                    toColumnCount: newCount
+                )
+            }
         #endif
     }
 
@@ -1954,15 +2250,23 @@ public struct BrevMailRootView: View {
             ) {
                 sidebarPane
             } detail: {
-                if showsStandaloneBrowser {
-                    messageListPane
-                        .brevMailFallbackToolbar { toolbarDetailChrome }
-                } else {
-                    assistantDestinationPane
-                    #if os(macOS) && compiler(>=6.2)
-                    .brevMailFallbackToolbar { sidebarToggleToolbar(in: .assistant) }
-                    #endif
+                Group {
+                    if showsStandaloneBrowser {
+                        messageListPane
+                            .brevMailFallbackToolbar { toolbarDetailChrome }
+                    } else {
+                        assistantDestinationPane
+                        #if os(macOS)
+                        .padding(.bottom, switcherInset(in: .assistant))
+                        #endif
+                        #if os(macOS) && compiler(>=6.2)
+                        .brevMailFallbackToolbar { sidebarToggleToolbar(in: .assistant) }
+                        #endif
+                    }
                 }
+                #if os(macOS)
+                .modifier(mailInspector)
+                #endif
             }
         } else {
             switch readingPanePresentation {
@@ -1977,8 +2281,12 @@ public struct BrevMailRootView: View {
                 } detail: {
                     splitDetailPane
                     #if os(macOS)
+                    .padding(.bottom, switcherInset(in: .reader))
                     .anchorPreference(key: ReaderEdgeKey.self, value: .bounds) { $0 }
                     .background(ReaderListCollapse(focused: navigation.isReadingFocused))
+                    .frame(minWidth: readerMinimumWidth)
+                    .modifier(mailInspector)
+                    .navigationSplitViewColumnWidth(min: readerMinimumWidth ?? 300, ideal: 560)
                     #endif
                 }
                 #if os(macOS)
@@ -1996,30 +2304,76 @@ public struct BrevMailRootView: View {
                     sidebarPane
                 } detail: {
                     bottomReadingPane
+                    #if os(macOS)
+                    .padding(.bottom, switcherInset(in: .list))
+                    // VSplitView includes both sidebar insets in its fitting
+                    // width. Let the outer detail column set the width once.
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                    .modifier(mailInspector)
+                    .navigationSplitViewColumnWidth(min: readerMinimumWidth ?? 300, ideal: 560)
+                    #endif
                 }
             }
         }
     }
 
     private var resolvedAssistantSourceID: MailSourceID? {
-        navigation.assistantSourceID
-            ?? navigation.selectedSourceID
-            ?? preferredDefaultSection(in: visibleSourceSections)?.id
+        let candidate = navigation.isAssistantSelected ? navigation.assistantSourceID : navigation.selectedSourceID
+        let sections = visibleSourceSections
+        return sections.first { $0.id == candidate }?.id ?? preferredDefaultSection(in: sections)?.id
+    }
+
+    private func assistantSettings() {
+        #if os(iOS)
+        showsHomeAssistant = false
+        #endif
+        (onOpenAISettings ?? onOpenSettings)?()
+    }
+
+    private func handleHomeCard(_ card: AssistantConversationCard, reply: Bool) {
+        guard let source = card.sourceID ?? resolvedAssistantSourceID,
+              source == resolvedAssistantSourceID,
+              let owner = currentBackendsProvider().first(where: { $0.account.id == source.accountID }) else { return }
+        #if os(iOS)
+        showsHomeAssistant = false
+        #endif
+        let revision = navigation.readerSelectionRevision
+        Task { @MainActor in
+            let cached = await owner.extensionService(CachedMessageHeaderProviding.self)?
+                .cachedMessageHeader(messageID: card.messageID, folderID: card.folderID)
+            guard revision == navigation.readerSelectionRevision, source == resolvedAssistantSourceID else { return }
+            // A citation's From field cannot stand in for Reply-To or the original thread.
+            guard let header = cached else {
+                presentEphemeralToast(MailRootEphemeralToast(
+                    message: String(localized: "Message unavailable.", bundle: .module), tone: .warning
+                ))
+                return
+            }
+            if reply {
+                presentReply(to: header, sourceID: source)
+            } else {
+                openHomeMessage(header, source: source)
+            }
+        }
     }
 
     private var assistantDestinationPane: some View {
+        let scope = briefingScope
         let resolvedSource = resolvedAssistantSourceID
         let resolvedOwner = backend(for: resolvedSource)
-        let resolvedAIBackend = aiBackend(for: resolvedOwner.account)
+        let provider = aiBackend(for: resolvedOwner.account)
+        // The full agent can consult global memory and unlinked calendars. Restrict a
+        // profile to the source-aware mailbox search path, never downgrade ACP to plain chat.
+        let restrictedAgent = scope.restricted && provider?.capabilities.contains(.externalAgentSession) == true
+        let resolvedAIBackend = resolvedSource == nil || restrictedAgent ? nil : provider
         let currentBackends = currentBackendsProvider
-        let fallbackBackend = selectedBackend
         let assistantSearch = MailboxChatSearchBridge.makeSearch { sourceID in
-            if let sourceID,
-               let match = currentBackends().first(where: { $0.account.id == sourceID.accountID }) {
-                return match
-            }
-            return fallbackBackend
+            guard let sourceID, sourceID == resolvedSource,
+                  let owner = currentBackends().first(where: { $0.account.id == sourceID.accountID })
+            else { throw MailboxToolError.accountUnavailable }
+            return owner
         }
+        let anchorHeader = navigation.selectedHeader ?? navigation.assistantAnchorHeader
         return AssistantDestinationView(
             sourceID: resolvedSource,
             aiBackend: resolvedAIBackend,
@@ -2031,35 +2385,54 @@ public struct BrevMailRootView: View {
             executeAction: { plan in
                 try await executeMailboxAction(plan: plan)
             },
+            toolRuntime: scope.restricted ? nil : mailboxToolRuntime,
+            memoryStore: scope.restricted ? nil : agentMemoryStore,
+            activeContext: MailboxAgentActiveContext(
+                accountID: resolvedSource?.accountID,
+                sourceID: resolvedSource,
+                selectedMessageID: anchorHeader?.id,
+                selectedThreadID: anchorHeader?.threadID,
+                selectedSenderName: anchorHeader?.from.name,
+                selectedSenderEmail: anchorHeader?.from.email,
+                selectedFolderID: selectedFolder?.id,
+                selectedFolderName: selectedFolder?.name
+            ),
+            undoQueue: undoQueue,
             search: assistantSearch,
             onOpenCard: { card in
+                #if os(iOS)
+                handleHomeCard(card, reply: false)
+                #else
                 openMailContextMessage(card.citation.recentItem)
+                #endif
             },
-            onReplyCard: { card in
-                Task { @MainActor in
-                    let owner = card.sourceID.map { backend(for: $0) } ?? selectedBackend
-                    let cachedHeader = await owner
-                        .extensionService(CachedMessageHeaderProviding.self)?
-                        .cachedMessageHeader(messageID: card.messageID, folderID: card.folderID)
-                    let header = cachedHeader
-                        ?? navigation.currentFolderHeaders.first(where: { $0.id == card.messageID })
-                        ?? MessageHeader(
-                            id: card.messageID,
-                            threadID: card.messageID,
-                            folderID: card.folderID,
-                            from: Correspondent(name: card.senderName, email: card.senderEmail),
-                            subject: card.subject,
-                            snippet: card.snippet,
-                            date: card.date,
-                            isRead: card.citation.isRead,
-                            isFlagged: card.citation.isFlagged,
-                            isAnswered: card.citation.isAnswered
-                        )
-                    presentReply(to: header, sourceID: card.sourceID)
+            onReplyCard: { card in handleHomeCard(card, reply: true) },
+            onOpenSettings: assistantSettings,
+            onScheduleFollowUpReminder: scheduleCommittedFollowUpReminder,
+            availableAIProviders: availableAIProviders,
+            onSelectAIProvider: onSelectAIProvider.map { handler in
+                { providerID in
+                    handler(providerID, resolvedSource?.accountID)
                 }
             },
-            onOpenSettings: onOpenSettings
+            proactiveBriefing: scope == loadedBriefingScope && !latestProactiveBriefing.isEmpty
+                ? latestProactiveBriefing : nil,
+            onOpenBriefingMessage: { sourceID, header in
+                #if os(iOS)
+                showsHomeAssistant = false
+                #endif
+                openHomeMessage(header, source: sourceID)
+            }
         )
+        .id(scope)
+        .task(id: Self.proactiveBriefingRefreshKey(
+            sidebarSourceSections,
+            quickSweepRevision: todayQuickSweepRevision,
+            pimRevision: pimBriefingRevision,
+            dayBucket: briefingDayBucket
+        )) {
+            await refreshProactiveBriefing(for: sidebarSourceSections)
+        }
     }
 
     private var readingPanePresentation: MailRootReadingPanePresentation {
@@ -2072,6 +2445,47 @@ public struct BrevMailRootView: View {
         return MailRootReadingPanePresentationPolicy.presentation(for: readingPanePlacementRaw)
     }
 
+    #if os(macOS)
+    // Keep the inspector inside the detail column. Around the entire split view,
+    // AppKit counts its width again as a trailing safe area when sizing the reader.
+    private var mailInspector: MailContextInspectorModifier {
+        MailContextInspectorModifier(
+            isPresented: Binding(
+                get: { !usesInspectorOverlay && showsMailInspector },
+                set: { if !usesInspectorOverlay { setMailInspector($0) } }
+            ),
+            selectedTab: $mailContextTab,
+            onToggle: toggleMailInspector,
+            platform: mailPanePlatform,
+            selectedHeader: { navigation.selectedHeader },
+            sourceID: navigation.selectedSourceID,
+            backend: selectedBackend,
+            aiBackend: selectedAIBackend,
+            aiRouteRevision: aiBackendsGeneration,
+            actionFolders: mailboxActionFolders(for: navigation.selectedSourceID),
+            focusedFolder: selectedFolder,
+            actionSourceScope: mailboxActionSourceScope(for: navigation.selectedSourceID),
+            executeAction: { plan in
+                try await executeMailboxAction(plan: plan)
+            },
+            folderNameByID: mailContextFolderNameByID,
+            composeActions: composePresentationActions,
+            onOpenMessage: openMailContextMessage,
+            onShowAllFromSender: showAllMailFromSender,
+            onOpenSettings: onOpenSettings,
+            contactActions: senderContactActions,
+            onOpenCalendar: onOpenCalendar,
+            onOpenContacts: onOpenContacts,
+            showsOverlay: usesInspectorOverlay && showsMailInspector,
+            chatDraft: $inspectorDrafts[navigation.selectedSourceID],
+            onScheduleFollowUpReminder: scheduleCommittedFollowUpReminder,
+            toolRuntime: mailboxToolRuntime,
+            memoryStore: agentMemoryStore,
+            undoQueue: undoQueue
+        )
+    }
+    #endif
+
     private var mailContextWorkspace: some View {
         // The scroll edge blur is mounted per pane (see
         // `brevMailPaneScrollEdgeBlur`), not as one overlay here: a full-width
@@ -2082,34 +2496,10 @@ public struct BrevMailRootView: View {
             } else {
                 #if os(macOS)
                 mailSplitView
-                    .modifier(MailContextInspectorModifier(
-                        isPresented: Binding(
-                            get: { !usesInspectorOverlay && showsMailInspector },
-                            set: { if !usesInspectorOverlay { setMailInspector($0) } }
-                        ),
-                        selectedTab: $mailContextTab,
-                        onToggle: toggleMailInspector,
-                        platform: mailPanePlatform,
-                        selectedHeader: { navigation.selectedHeader },
-                        sourceID: navigation.selectedSourceID,
-                        backend: selectedBackend,
-                        aiBackend: selectedAIBackend,
-                        actionFolders: mailboxActionFolders(for: navigation.selectedSourceID),
-                        focusedFolder: selectedFolder,
-                        actionSourceScope: mailboxActionSourceScope(for: navigation.selectedSourceID),
-                        executeAction: { plan in
-                            try await executeMailboxAction(plan: plan)
-                        },
-                        folderNameByID: mailContextFolderNameByID,
-                        composeActions: composePresentationActions,
-                        onOpenMessage: openMailContextMessage,
-                        onShowAllFromSender: showAllMailFromSender,
-                        onOpenSettings: onOpenSettings,
-                        contactActions: senderContactActions,
-                        onOpenCalendar: onOpenCalendar,
-                        onOpenContacts: onOpenContacts,
-                        showsOverlay: usesInspectorOverlay && showsMailInspector
-                    ))
+                    .modifier(MailInspectorChatSession(route: .init(
+                        sourceID: navigation.selectedSourceID, provider: selectedAIBackend?.identifier,
+                        revision: aiBackendsGeneration
+                    )))
                     .onGeometryChange(for: Bool.self) { proxy in
                         MailContextColumnVisibility.needsOverlay(
                             width: proxy.size.width, columnCount: mailSplitColumnCount, sidebarHidden: isMailSidebarHidden
@@ -2242,8 +2632,43 @@ public struct BrevMailRootView: View {
             onNewLocalFolder: localBackend == nil ? nil : {
                 folderNamePrompt = .createLocalFolder
                 folderNameDraft = ""
+            },
+            onNewFolder: { sourceID in
+                presentCreateFolderPrompt(sourceID: sourceID)
             }
         )
+        .onDropRoute { route, destinationFolder in
+            let messageIDs: [MessageHeader.ID]
+            let routeSourceID: MailSourceID?
+            let sourceFolderID: Folder.ID?
+            switch route {
+            case .plain(let ids, let folderID):
+                messageIDs = ids
+                routeSourceID = nil
+                sourceFolderID = folderID
+            case .source(let sourceID, let ids, let folderID):
+                messageIDs = ids
+                routeSourceID = sourceID
+                sourceFolderID = folderID
+            }
+            let sourceFolder = MessageDropSourceFolderPolicy.resolve(
+                sourceID: routeSourceID,
+                sourceFolderID: sourceFolderID,
+                selectedFolder: selectedFolder,
+                selectedSourceID: navigation.selectedSourceID,
+                isUnifiedInboxSelected: navigation.isUnifiedInboxSelected,
+                sourceSections: sidebarSourceSections,
+                fallbackFolders: folders
+            )
+            Task {
+                await handleDroppedMessages(
+                    messageIDs: messageIDs,
+                    sourceID: routeSourceID,
+                    sourceFolder: sourceFolder,
+                    to: destinationFolder
+                )
+            }
+        }
         #if os(macOS)
         .sidebarChrome(
             onOpenAssistant: selectedAIBackend == nil || navigation.inlineReply != nil ? nil : {
@@ -2263,6 +2688,8 @@ public struct BrevMailRootView: View {
                 onOpenSettings: onOpenSettings
             )
         )
+        #else
+        .mailboxStatus(showsSidebarActions ? sidebarSyncStatus.title : nil)
         #endif
         // Before the toolbar modifiers, so window chrome stays System (ADR-0086).
         .brevFontSection(.sidebar)
@@ -2276,7 +2703,13 @@ public struct BrevMailRootView: View {
                 .padding(.horizontal, BrevSpacing.md)
                 .padding(.vertical, BrevSpacing.sm)
             }
+            .padding(.bottom, switcherInset(in: .sidebar))
             .brevMacSidebarPaneSurface()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                let bounds = MailPaneColumnWidthPolicy.macSidebar
+                guard !isMailSidebarHidden, (bounds.minimum ... bounds.maximum).contains(width) else { return }
+                switcherWidth = width
+            }
         #else
             .brevMailPaneSurface(.sidebar)
         #endif
@@ -2310,12 +2743,15 @@ public struct BrevMailRootView: View {
     }
 
     private func threadHeadersForSelection(fallbackHeader: MessageHeader? = nil) -> [MessageHeader] {
-        guard let threadID = navigation.selectedHeader?.threadID ?? fallbackHeader?.threadID else {
-            return []
+        guard let fallbackHeader else {
+            return navigation.selectedThreadHeaders
+        }
+        if fallbackHeader.id == navigation.selectedHeader?.id {
+            return navigation.selectedThreadHeaders
         }
         return readerThreadMemo.headers(
             in: navigation.currentFolderHeaders,
-            threadID: threadID
+            threadID: fallbackHeader.threadID
         )
     }
 
@@ -2388,21 +2824,27 @@ public struct BrevMailRootView: View {
                 guard let quickReplyBackend = connectedBackend(forAccountID: accountID),
                       quickReplyBackend.capabilities.contains(.smtpOAuth) else { return nil }
                 let draft = quickReplyDraft.binding(
-                    to: reply, isConversation: navigation.readerExpansionSelectionID != anchor?.id
+                    to: reply,
+                    isConversation: navigation.readerExpansionSelectionID != anchor?.id,
+                    accountID: accountID
                 )
                 return ReaderQuickReplyFooter(
                     targetID: reply.draftID,
                     bar: ReaderQuickReplyBar(
+                        targetID: reply.draftID,
                         recipientName: quickReplyRecipientName(for: reply),
                         onSend: { text in
-                            guard !quickReplyDraft.isDelivering else { return false }
-                            quickReplyDraft.isDelivering = true
-                            defer { quickReplyDraft.isDelivering = false }
-                            let result = await sendQuickReply(
-                                text,
-                                reply: reply,
-                                backend: quickReplyBackend
-                            )
+                            guard quickReplyDraft.beginDelivery(of: reply.draftID) else { return false }
+                            defer { quickReplyDraft.endDelivery() }
+                            var result = (sent: false, draftWasSaved: false)
+                            // Tracked so quitting Brev waits for a send under way.
+                            await ComposeDismissalSaveTracker.shared.perform {
+                                result = await sendQuickReply(
+                                    text,
+                                    reply: reply,
+                                    backend: quickReplyBackend
+                                )
+                            }
                             quickReplyDraftWasSaved = result.draftWasSaved
                             return result.sent
                         },
@@ -2451,6 +2893,7 @@ public struct BrevMailRootView: View {
                         canFileLocally: localBackend != nil,
                         aiBackend: selectedAIBackend,
                         triageStore: onDeviceThreadTriageStore,
+                        calendarSnapshotProvider: calendarSnapshotProvider,
                         inviteReconciler: inviteReconciler,
                         quickReplyFooter: quickReplyFooter
                     )
@@ -2467,7 +2910,8 @@ public struct BrevMailRootView: View {
                         inviteReconciler: inviteReconciler,
                         contactActions: senderContactActions,
                         driveFeature: driveFeature,
-                        quickReplyFooter: quickReplyFooter
+                        quickReplyFooter: quickReplyFooter,
+                        composeFromPlaceholder: placeholderComposeAction
                     )
                 }
             }
@@ -2515,7 +2959,10 @@ public struct BrevMailRootView: View {
 
     private var readingPaneDetailPaneContent: some View {
         VStack(spacing: 0) {
-            backgroundReadingPaneContent
+            // Isolate per-message selection reads inside the content column so
+            // stepping between messages does not re-run the detail pane's
+            // toolbar, geometry observer, or surface modifiers (#269).
+            ObservationScope { backgroundReadingPaneContent }
             #if os(macOS)
             // Docked here, outside the reader, so it stays open while other
             // messages, the Today page or a bulk selection take the pane.
@@ -2569,17 +3016,6 @@ public struct BrevMailRootView: View {
         #endif
             .brevDesktopSizing()
             .brevMailFallbackToolbar { toolbarDetailChrome }
-        #if os(macOS)
-            // Declare the reader floor on the enclosing `NSSplitViewItem` rather
-            // than an inner `.frame(minWidth:)`: an inner frame sits inside the
-            // full-height inspector's trailing safe-area inset on macOS 26/27,
-            // which double-counted the inspector width into `window.minSize`
-            // (`1,341 pt`) and prevented four-column layouts at `1,024 pt`.
-            .navigationSplitViewColumnWidth(
-                min: readerMinimumWidth ?? 300,
-                ideal: 560
-            )
-        #endif
     }
 
     @ViewBuilder
@@ -2597,11 +3033,11 @@ public struct BrevMailRootView: View {
                 actions: navigation.bulkSelectionActions,
                 isDisabled: isCommandMutationBlocked
             )
-        } else if navigation.selectedMessageID == nil, !navigation.isTodaySmartViewSelected,
+        } else if !navigation.hasSelectedMessage, !navigation.isTodaySmartViewSelected,
                   navigation.isSmartViewSelected || navigation.selectedSavedSearchID != nil
                   || navigation.isSubscriptionsSelected || navigation.isAllAttachmentsSelected {
             if hasSelectableSmartViewRows { readingPaneContent() } else { Color.clear }
-        } else if navigation.selectedMessageID == nil,
+        } else if !navigation.hasSelectedMessage,
                   !navigation.isAwaitingFolderHeaders,
                   hasValidSelectedSourceBackend,
                   !sidebarSourceSections.isEmpty {
@@ -2648,33 +3084,79 @@ public struct BrevMailRootView: View {
         }
     }
 
-    /// The Today smart view shows the digest until a message is selected.
+    #endif
+
+    private func openHomeMessage(_ header: MessageHeader, source: MailSourceID) {
+        guard visibleSourceSections.contains(where: { $0.id == source }) else { return }
+        #if os(macOS)
+        navigation.selectFolder(header.folderID, in: source)
+        #endif
+        navigation.selectMessage(header, in: source, headers: [header])
+        openSelectedMessageOnCompact(header: header)
+    }
+
+    private func openHomeInbox() {
+        let inboxes = sidebarSourceSections.filter { $0.folders.contains { $0.role == .inbox } }
+        if inboxes.count == 1, let section = inboxes.first,
+           let inbox = section.folders.first(where: { $0.role == .inbox }) {
+            navigation.selectFolder(inbox.id, in: section.id)
+        } else {
+            navigation.selectUnifiedInbox()
+        }
+        openSelectedMessagesOnCompact()
+    }
+
+    private func askFromHome() {
+        #if os(iOS)
+        showsHomeAssistant = true
+        #else
+        navigation.selectAssistantDestination(preserving: resolvedAssistantSourceID)
+        #endif
+    }
+
+    /// Shared with the Mac Today reading pane. Home keeps its list when opening a message.
     private var todayPage: some View {
         let sections = sidebarSourceSections
-        let refreshKey = Self.todayRefreshKey(sections)
+        let scope = briefingScope
+        let current = scope == loadedBriefingScope
+        let refreshKey = Self.todayRefreshKey(
+            sections,
+            quickSweepRevision: todayQuickSweepRevision,
+            pimRevision: pimBriefingRevision,
+            dayBucket: briefingDayBucket
+        )
         return TodayPageView(
-            displayName: backends.first.map { account in
-                account.account.displayName
-            },
+            displayName: sections.first?.account.displayName,
             refreshKey: refreshKey,
             load: { publish in await loadTodayDigest(sections, publish: publish) },
-            onOpen: { row in
-                navigation.selectFolder(row.header.folderID, in: row.sourceID)
-                navigation.selectMessage(row.header, from: [row.header])
+            onOpen: { row in openHomeMessage(row.header, source: row.sourceID) },
+            onAsk: navigation.inlineReply == nil && resolvedAssistantSourceID != nil ? askFromHome : nil,
+            onOpenInbox: navigation.inlineReply == nil ? openHomeInbox : nil,
+            profileName: scope.restricted ? profiles.first { $0.id == scope.profileID }?.name : nil,
+            selection: navigation.selectedSourceID.flatMap { source in
+                navigation.selectedMessageID.map { SourceMessageID(sourceID: source, messageID: $0) }
             },
-            onAsk: selectedAIBackend == nil || navigation.inlineReply != nil ? nil : {
-                navigation.selectAssistantDestination(
-                    preserving: navigation.selectedSourceID ?? preferredDefaultSection(in: visibleSourceSections)?.id
-                )
-            },
-            onStartTriage: navigation.inlineReply != nil ? nil : {
+            onStartTriage: navigation.inlineReply == nil && !navigation.isHomeSelected ? {
                 Task { await startTriage() }
+            } : nil,
+            onOpenCalendar: onOpenCalendar,
+            onOpenTasks: onOpenTasks,
+            onSweep: { action in
+                Task { await executeQuickSweep(action) }
             },
-            activeSignInCode: todayActiveSignInCode
+            dailyBriefLine: current ? todayDailyBriefLine : nil,
+            dailyBriefAttribution: current ? todayDailyBriefAttribution : nil,
+            activeSignInCode: codeScope == scope ? todayActiveSignInCode : nil
         )
-        .id(sections.map(\.id))
+        .id(scope)
         .task(id: refreshKey) {
-            todayActiveSignInCode = await loadTodayActiveSignInCode(sections)
+            let code = await loadTodayActiveSignInCode(sections)
+            guard !Task.isCancelled, scope == briefingScope else { return }
+            codeScope = scope
+            todayActiveSignInCode = code
+        }
+        .task(id: DailyBriefRequest(settings: dailyBriefSettingsKey, digestRevision: todayDigestRevision)) {
+            await refreshTodayDailyBrief()
         }
     }
 
@@ -2710,10 +3192,18 @@ public struct BrevMailRootView: View {
         return newest
     }
 
-    /// Changes when any Inbox or Sent folder's counts change, so the Today
-    /// page re-reads the cache after a sync.
-    private static func todayRefreshKey(_ sections: [MailSourceSection]) -> Int {
+    /// Changes when any Inbox/Sent folder count, Quick Sweep revision, cached PIM
+    /// calendar/task revision, or local calendar day changes so Today re-reads the cache promptly.
+    static func todayRefreshKey(
+        _ sections: [MailSourceSection],
+        quickSweepRevision: Int = 0,
+        pimRevision: Int = 0,
+        dayBucket: Date = BrevMailRootView.briefingDayBucket(for: Date())
+    ) -> Int {
         var hasher = Hasher()
+        hasher.combine(quickSweepRevision)
+        hasher.combine(pimRevision)
+        hasher.combine(dayBucket)
         for section in sections {
             hasher.combine(section.id)
             for folder in section.folders where folder.role == .inbox || folder.role == .sent {
@@ -2741,8 +3231,21 @@ public struct BrevMailRootView: View {
         let addresses = Set(backends.map(\.account.emailAddress) + sections.map(\.mailbox.email))
         let inputs = Dictionary(sections.map { ($0.id, ($0, backend(for: $0.id))) }, uniquingKeysWith: { first, _ in first })
         let limit = Self.todayDigestHeaderLimit
-        return await TodayDigestLoader.load(
-            sources: sections.map(\.id), addresses: addresses, now: now, reminders: noReplyReminders,
+        let vipSenders = Set(cachedVIPSenderEmails.map { $0.lowercased() })
+        let scope = briefingScope
+        let memoryEntries = scope.restricted ? [] : await (try? agentMemoryStore?.entries(includeExpired: false, now: now)) ?? []
+        let calendarSnapshot = scope.restricted ? .empty : await calendarSnapshotProvider?() ?? .empty
+        let incomingInvites = calendarSnapshot.events.isEmpty ? [] : await loadCachedIncomingInvites(for: sections, now: now)
+
+        let loaded = await TodayDigestLoader.load(
+            sources: sections.map(\.id),
+            addresses: addresses,
+            now: now,
+            reminders: noReplyReminders,
+            vipSenders: vipSenders,
+            memoryEntries: memoryEntries,
+            calendarSnapshot: calendarSnapshot,
+            incomingInvites: incomingInvites,
             read: { source in
                 guard let (section, owner) = inputs[source], section.loadError == nil else { return nil }
                 var mail = TodayDigestLoader.Mail()
@@ -2753,10 +3256,363 @@ public struct BrevMailRootView: View {
                     if folder.role == .inbox { mail.inbox += headers } else { mail.sent += headers }
                 }
                 return mail
-            }, publish: publish
+            },
+            publish: publish
+        )
+
+        guard !Task.isCancelled, scope == briefingScope else { return nil }
+        if let loaded {
+            loadedBriefingScope = scope
+            latestProactiveBriefing = loaded.briefing
+            todayWaitingOnYouCount = loaded.waitingOnYouCount
+            todayYoureWaitingOnCount = loaded.youreWaitingOnCount
+            // Publish the cached rows immediately. Inference runs in the view's cancellable task.
+            hasLoadedTodayBriefing = true
+            todayDigestRevision &+= 1
+        }
+        return loaded
+    }
+
+    /// Executes a user-confirmed reversible Quick Sweep (Archive or Move to Trash) via `UndoQueue`.
+    private func executeQuickSweep(_ action: QuickSweepAction) async {
+        guard !action.items.isEmpty else { return }
+        let groupedBySource = Dictionary(grouping: action.items, by: \.sourceID)
+        let undoLease = undoQueue.beginMutation(navigation: navigation)
+        var receipts: [MailMoveUndo] = []
+        var missingUndoCount = 0
+        var movedCount = 0
+        var missingDestinationCount = 0
+        var providerFailureCount = 0
+        var firstProviderError: String?
+        defer {
+            if !receipts.isEmpty, missingUndoCount == 0 {
+                let description = action.disposition == .archive
+                    ? String(localized: "Quick sweep archived", bundle: .module)
+                    : String(localized: "Quick sweep moved to Trash", bundle: .module)
+                undoQueue.registerMoves(receipts, description: description, lease: undoLease)
+            }
+            undoQueue.endMutation(undoLease)
+        }
+
+        for (sourceID, items) in groupedBySource {
+            guard visibleSourceSections.contains(where: { $0.id == sourceID }),
+                  let owner = currentBackendsProvider().first(where: { $0.account.id == sourceID.accountID }) else {
+                missingDestinationCount += items.count
+                continue
+            }
+            let folders: [Folder]
+            do {
+                folders = try await owner.folders(in: sourceID)
+            } catch {
+                providerFailureCount += items.count
+                if firstProviderError == nil {
+                    firstProviderError = error.localizedDescription
+                }
+                continue
+            }
+            let destination: Folder?
+            switch action.disposition {
+            case .archive:
+                destination = NotificationActionExecutor.archiveDestinationFolder(in: folders)
+            case .moveToTrash:
+                destination = folders.first { $0.role == .trash }
+            }
+            guard let destination else {
+                missingDestinationCount += items.count
+                continue
+            }
+
+            let byFolder = Dictionary(grouping: items, by: \.header.folderID)
+            for (folderID, folderItems) in byFolder where folderID != destination.id {
+                let sourceFolder = folders.first { $0.id == folderID }
+                    ?? Folder(id: folderID, name: folderID, role: .custom)
+                let ids = folderItems.map(\.header.id)
+                do {
+                    if let receipt = try await owner.moveWithUndo(
+                        messageIDs: ids,
+                        from: sourceFolder,
+                        to: destination,
+                        sourceID: sourceID
+                    ) {
+                        receipts.append(receipt)
+                    } else {
+                        missingUndoCount += ids.count
+                    }
+                    movedCount += ids.count
+                } catch {
+                    providerFailureCount += ids.count
+                    if firstProviderError == nil {
+                        firstProviderError = error.localizedDescription
+                    }
+                }
+            }
+        }
+
+        if movedCount > 0 {
+            todayQuickSweepRevision &+= 1
+        }
+        if let toast = QuickSweepOutcomeToastPolicy.toast(
+            movedCount: movedCount,
+            missingDestinationCount: missingDestinationCount,
+            providerFailureCount: providerFailureCount,
+            missingUndoCount: missingUndoCount,
+            firstProviderError: firstProviderError
+        ) {
+            presentEphemeralToast(toast)
+        }
+    }
+
+    private struct DailyBriefRequest: Equatable {
+        let settings: DailyBriefSettingsKey
+        let digestRevision: UInt64
+    }
+
+    private struct DailyBriefSettingsKey: Equatable {
+        let aiWriterEnabled: Bool
+        let aiWriterConsentGiven: Bool
+        let proactiveOnDeviceTriageEnabled: Bool
+        let aiBackendIdentifier: String?
+        let aiBackendIsOnDeviceZeroNetwork: Bool
+
+        var isPermitted: Bool {
+            aiWriterEnabled
+                && aiWriterConsentGiven
+                && proactiveOnDeviceTriageEnabled
+                && aiBackendIsOnDeviceZeroNetwork
+        }
+    }
+
+    private var dailyBriefSettingsKey: DailyBriefSettingsKey {
+        DailyBriefSettingsKey(
+            aiWriterEnabled: aiWriterEnabled,
+            aiWriterConsentGiven: aiWriterConsentGiven,
+            proactiveOnDeviceTriageEnabled: proactiveOnDeviceTriageEnabled,
+            aiBackendIdentifier: selectedAIBackend?.identifier,
+            aiBackendIsOnDeviceZeroNetwork: selectedAIBackend?.isOnDeviceZeroNetwork ?? false
         )
     }
-    #endif
+
+    private func invalidateTodayDailyBriefImmediately() {
+        todayDailyBriefRevision &+= 1
+        todayDailyBriefLine = nil
+        todayDailyBriefAttribution = nil
+        let generator = proactiveDailyBriefGenerator
+        Task { await generator?.clear() }
+    }
+
+    private func refreshTodayDailyBrief() async {
+        todayDailyBriefRevision &+= 1
+        let requestRevision = todayDailyBriefRevision
+        let key = dailyBriefSettingsKey
+        guard key.isPermitted else {
+            todayDailyBriefLine = nil
+            todayDailyBriefAttribution = nil
+            await proactiveDailyBriefGenerator?.clear()
+            return
+        }
+        guard hasLoadedTodayBriefing, loadedBriefingScope == briefingScope else { return }
+        let aiSettings = AIWriterSettings(
+            isEnabled: aiWriterEnabled,
+            consentGiven: aiWriterConsentGiven,
+            proactiveOnDeviceTriageEnabled: proactiveOnDeviceTriageEnabled
+        )
+        let candidateBackend = selectedAIBackend
+        let brief = await proactiveDailyBriefGenerator?.generateBrief(
+            for: latestProactiveBriefing,
+            waitingOnYouCount: todayWaitingOnYouCount,
+            youreWaitingOnCount: todayYoureWaitingOnCount,
+            aiBackend: candidateBackend,
+            settings: aiSettings
+        )
+        guard !Task.isCancelled,
+              requestRevision == todayDailyBriefRevision,
+              dailyBriefSettingsKey == key,
+              key.isPermitted
+        else {
+            return
+        }
+        if let brief {
+            todayDailyBriefLine = brief
+            todayDailyBriefAttribution = candidateBackend?.transparencyLabel
+        } else {
+            todayDailyBriefLine = nil
+            todayDailyBriefAttribution = nil
+        }
+    }
+
+    /// Returns the local start-of-day bucket used to invalidate open briefings across midnight or timezone changes.
+    static func briefingDayBucket(for now: Date, calendar: Calendar = .current) -> Date {
+        calendar.startOfDay(for: now)
+    }
+
+    /// Computes seconds remaining until just after the next local midnight (DST-aware, minimum 1 second).
+    static func secondsUntilNextLocalDay(from now: Date, calendar: Calendar = .current) -> TimeInterval {
+        let startOfToday = calendar.startOfDay(for: now)
+        let nextMidnight = calendar.date(byAdding: .day, value: 1, to: startOfToday)
+            ?? startOfToday.addingTimeInterval(86400)
+        return max(1, ceil(nextMidnight.timeIntervalSince(now)) + 1)
+    }
+
+    private func syncBriefingDayBucket() {
+        let current = Self.briefingDayBucket(for: Date())
+        if current != briefingDayBucket {
+            briefingDayBucket = current
+        }
+    }
+
+    private func observeLocalDayBoundaryForBriefing() async {
+        while !Task.isCancelled {
+            let delay = Self.secondsUntilNextLocalDay(from: Date())
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            syncBriefingDayBucket()
+        }
+    }
+
+    /// Schedules (or replaces) a local notification for a follow-up reminder saved from chat.
+    private func scheduleCommittedFollowUpReminder(_ reminder: FollowUpReminder, subject: String) {
+        let reminderSourceID: MailSourceID? = if let accountID = reminder.accountID {
+            MailSourceID(accountID: accountID, mailboxID: reminder.mailboxID ?? accountID)
+        } else {
+            nil
+        }
+        notificationCenter.cancelFollowUpReminder(
+            messageID: reminder.messageID,
+            sourceID: reminderSourceID
+        )
+        Task {
+            await notificationCenter.scheduleFollowUpReminder(reminder, subject: subject)
+        }
+    }
+
+    /// Cross-platform refresh key for proactive Today & Assistant briefings.
+    static func proactiveBriefingRefreshKey(
+        _ sections: [MailSourceSection],
+        quickSweepRevision: Int = 0,
+        pimRevision: Int = 0,
+        dayBucket: Date = BrevMailRootView.briefingDayBucket(for: Date())
+    ) -> Int {
+        var hasher = Hasher()
+        hasher.combine(quickSweepRevision)
+        hasher.combine(pimRevision)
+        hasher.combine(dayBucket)
+        for section in sections {
+            hasher.combine(section.id)
+            for folder in section.folders where folder.role == .inbox || folder.role == .sent {
+                hasher.combine(folder.id)
+                hasher.combine(folder.unreadCount)
+                hasher.combine(folder.totalCount)
+            }
+        }
+        return hasher.finalize()
+    }
+
+    /// Cross-platform, strictly zero-network proactive briefing refresh used by Assistant on both
+    /// macOS and iOS (even when the user opens Assistant directly without visiting Today first).
+    private func refreshProactiveBriefing(for sections: [MailSourceSection]) async {
+        let now = Date()
+        let cutoff = now.addingTimeInterval(-ProactiveAssistantEngine.alertScanWindow)
+        let addresses = Set(backends.map(\.account.emailAddress) + sections.map(\.mailbox.email))
+        let vipSenders = Set(cachedVIPSenderEmails.map { $0.lowercased() })
+        let scope = briefingScope
+        let memoryEntries = scope.restricted ? [] : await (try? agentMemoryStore?.entries(includeExpired: false, now: now)) ?? []
+        let calendarSnapshot = scope.restricted ? .empty : await calendarSnapshotProvider?() ?? .empty
+
+        var inboxBySource: [(MailSourceID, [MessageHeader])] = []
+        for section in sections where section.loadError == nil {
+            guard !Task.isCancelled else { return }
+            let owner = backend(for: section.id)
+            var headers: [MessageHeader] = []
+            for folder in section.folders where folder.role == .inbox {
+                if let cached = try? await Self.cachedBoundedMessageHeaders(
+                    from: owner,
+                    in: folder,
+                    sourceID: section.id,
+                    limit: 120,
+                    since: cutoff
+                ) {
+                    headers.append(contentsOf: cached)
+                }
+            }
+            if !headers.isEmpty {
+                inboxBySource.append((section.id, headers))
+            }
+        }
+        guard !Task.isCancelled else { return }
+
+        let incomingInvites = calendarSnapshot.events.isEmpty
+            ? [] : await loadCachedIncomingInvites(for: sections, inbox: inboxBySource, now: now)
+        guard !Task.isCancelled else { return }
+
+        let overrides = InboxCategoryOverrideStore()
+        guard scope == briefingScope else { return }
+        loadedBriefingScope = scope
+        latestProactiveBriefing = ProactiveAssistantEngine.buildBriefing(
+            inbox: inboxBySource,
+            calendarSnapshot: calendarSnapshot,
+            memoryEntries: memoryEntries,
+            vipSenders: vipSenders,
+            myAddresses: addresses,
+            now: now,
+            incomingInvites: incomingInvites,
+            classify: { header, sourceID in
+                InboxClassificationPolicy.classification(for: header, sourceID: sourceID, overrideStore: overrides).category
+            }
+        )
+    }
+
+    /// Scans already-cached Inbox message bodies for inline iCalendar invitations without hitting the network.
+    private func loadCachedIncomingInvites(
+        for sections: [MailSourceSection],
+        inbox: [(MailSourceID, [MessageHeader])]? = nil,
+        now: Date
+    ) async -> [ProactiveIncomingInvite] {
+        let cutoff = now.addingTimeInterval(-ProactiveAssistantEngine.alertScanWindow)
+        var invites: [ProactiveIncomingInvite] = []
+        let headersBySource: [(MailSourceID, [MessageHeader])]
+        if let inbox {
+            headersBySource = inbox
+        } else {
+            var collected: [(MailSourceID, [MessageHeader])] = []
+            for section in sections where section.loadError == nil {
+                let owner = backend(for: section.id)
+                var headers: [MessageHeader] = []
+                for folder in section.folders where folder.role == .inbox {
+                    if let cached = try? await Self.cachedBoundedMessageHeaders(
+                        from: owner,
+                        in: folder,
+                        sourceID: section.id,
+                        limit: 40,
+                        since: cutoff
+                    ) {
+                        headers.append(contentsOf: cached)
+                    }
+                }
+                collected.append((section.id, headers))
+            }
+            headersBySource = collected
+        }
+
+        for (sourceID, headers) in headersBySource {
+            let owner = backend(for: sourceID)
+            guard let bodyProvider = owner.extensionService(CachedMessageBodyProviding.self) else { continue }
+            for header in headers.prefix(25) {
+                guard !Task.isCancelled else { return invites }
+                guard let body = await bodyProvider.cachedBody(for: header.id, sourceID: sourceID) else { continue }
+                if let invite = await ProactiveAssistantEngine.extractCachedIncomingInvite(
+                    header: header,
+                    body: body,
+                    sourceID: sourceID,
+                    cachedAttachmentData: { attachment in
+                        await bodyProvider.cachedAttachmentData(attachment, sourceID: sourceID)
+                    }
+                ) {
+                    invites.append(invite)
+                }
+            }
+        }
+        return invites
+    }
 
     private nonisolated static func cachedBoundedMessageHeaders(
         from owner: any MailBackend,
@@ -2893,11 +3749,12 @@ public struct BrevMailRootView: View {
         #if os(macOS)
         VSplitView {
             messageListPane
-                .frame(minHeight: navigation.isReadingFocused ? 0 : 220,
+                .frame(minWidth: 0, maxWidth: .infinity,
+                       minHeight: navigation.isReadingFocused ? 0 : 220,
                        maxHeight: navigation.isReadingFocused ? 0 : .infinity)
                 .accessibilityHidden(navigation.isReadingFocused)
             readingPaneDetailPane
-                .frame(minHeight: 260)
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 260)
         }
         #else
         VStack(spacing: 0) {
@@ -2928,7 +3785,7 @@ public struct BrevMailRootView: View {
         case .compactOverlay:
             openCompactReader(header)
         case .splitInPlace:
-            break
+            if workspaceLayout.usesDrawer { showsPortraitDrawer = false }
         }
         #endif
     }
@@ -3035,6 +3892,9 @@ public struct BrevMailRootView: View {
                 navigation.selectFolder(header.folderID, in: sourceID)
                 navigation.selectedMessageID = header.id
                 navigation.endSelection()
+                #if os(iOS)
+                if workspaceLayout.usesDrawer { showsPortraitDrawer = false }
+                #endif
             }
         )
     }
@@ -3054,10 +3914,44 @@ public struct BrevMailRootView: View {
 
     @ViewBuilder
     private var messageListPane: some View {
+        #if os(iOS)
+        if navigation.isHomeSelected {
+            todayPage
+                .padding(.trailing, messageListHingeTrailingClearance)
+                .brevMailPaneSurface(.messageList)
+                .navigationTitle(Text("Home", bundle: .module))
+                .navigationBarTitleDisplayMode(.inline)
+                .safeAreaInset(edge: .top, spacing: 0) { animatedTopChromeStatusRail }
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) { composeToolbarButton }
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            Toggle(isOn: $opensHomeAtLaunch) {
+                                Text("Open Home at launch", bundle: .module)
+                            }
+                        } label: {
+                            Label(String(localized: "Home options", bundle: .module), systemImage: "ellipsis")
+                        }
+                    }
+                }
+                .brevMailPaneColumnWidth(messageListColumnWidth)
+        } else {
+            mailboxListPane
+        }
+        #else
+        mailboxListPane
+        #endif
+    }
+
+    private var mailboxListPane: some View {
         VStack(spacing: 0) {
             #if os(macOS)
             if showsMailboxSearchControl, isSearchBarVisible {
                 macListSearchBar
+            }
+            #else
+            if showsPortraitListHeading {
+                MailDrawerHeading(title: selectedMessageDestinationTitle, subtitle: selectedMessageDestinationSubtitle)
             }
             #endif
             Group {
@@ -3159,19 +4053,22 @@ public struct BrevMailRootView: View {
         }
         #if os(iOS)
         .padding(.trailing, messageListHingeTrailingClearance)
+        #else
+        .padding(.bottom, mailSplitColumnCount == 3 || showsStandaloneBrowser ? switcherInset(in: .list) : 0)
+        .workspaceDockBoundary(visible: sidebarToggleHost == .list)
         #endif
         .brevFontSection(.messageList)
         .brevMailPaneSurface(.messageList)
-        // iOS uses the system search field (`.searchable`) with a scope bar, tokens and
-        // local suggestions, placed below the navigation bar alongside the
+        // iPhone keeps Search in the toolbar, iPad above the
         // mailbox actions. macOS places a collapsible magnifying-glass button in this
         // column's toolbar section (see `toolbarList`) that reveals an in-pane
         // `NSSearchField` directly above the list, keeping search input, scope
         // controls, and results together without crowding the reader toolbar.
         #if os(iOS)
             .mailListSearch(navigation: navigation, configuration: listSearchConfiguration)
-            .navigationTitle(Text(verbatim: selectedMessageDestinationTitle))
-            .mailListNavigationSubtitle(usesCompactListHeading ? nil : selectedMessageDestinationSubtitle)
+            .navigationTitle(Text(verbatim: showsPortraitListHeading ? "" : selectedMessageDestinationTitle))
+            .navigationBarTitleDisplayMode(.inline)
+            .mailListNavigationSubtitle(nativeListSubtitle)
             .navigationBarBackButtonHidden(navigation.isInSelectionMode)
             // The rail lives inside the pane so it lays out below this
             // column's navigation bar; the list column is present in every
@@ -3289,12 +4186,12 @@ public struct BrevMailRootView: View {
     }
 
     #if os(iOS)
-    private var sidebarBottomStatusLabel: some View {
-        Text(verbatim: sidebarSyncStatus.title)
-            .brevFont(.caption)
-            .foregroundStyle(theme.textSecondary.color)
-            .lineLimit(1)
-            .accessibilityLabel(sidebarSyncStatus.title)
+    private var showsSidebarActions: Bool {
+        MailRootSettingsToolbarPolicy.showsSidebarActions(
+            platform: toolbarPlatform,
+            hasContent: !profiles.isEmpty || !sourceSections.isEmpty,
+            isCompactWidth: horizontalSizeClass == .compact
+        )
     }
     #endif
 
@@ -3322,35 +4219,17 @@ public struct BrevMailRootView: View {
         }
         #endif
         #if os(iOS)
-        if MailRootSettingsToolbarPolicy.showsSidebarBottomBar(
-            platform: toolbarPlatform,
-            hasContent: !profiles.isEmpty || !sourceSections.isEmpty,
-            isCompactWidth: horizontalSizeClass == .compact
-        ) {
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                ToolbarSpacer(.flexible, placement: .bottomBar)
-                ToolbarItem(placement: .bottomBar) {
-                    sidebarBottomStatusLabel
+        if showsSidebarActions {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: presentNewMessage) {
+                    Image(systemName: "square.and.pencil")
+                        .foregroundStyle(theme.accent.color)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .sharedBackgroundVisibility(.hidden)
-                ToolbarSpacer(.flexible, placement: .bottomBar)
-            } else {
-                ToolbarItem(placement: .bottomBar) { Spacer() }
-                ToolbarItem(placement: .bottomBar) {
-                    sidebarBottomStatusLabel
-                }
-                ToolbarItem(placement: .bottomBar) { Spacer() }
-            }
-            #else
-            ToolbarItem(placement: .bottomBar) { Spacer() }
-            ToolbarItem(placement: .bottomBar) {
-                sidebarBottomStatusLabel
-            }
-            ToolbarItem(placement: .bottomBar) { Spacer() }
-            #endif
-            ToolbarItem(placement: .bottomBar) {
-                composeToolbarButton
+                .disabled(!canPresentCompose())
+                .accessibilityLabel(String(localized: "Compose", bundle: .module))
+                .help(String(localized: "Compose", bundle: .module))
             }
         }
         #endif
@@ -3374,6 +4253,7 @@ public struct BrevMailRootView: View {
             // the selected mailbox so both a new selection and reselecting the
             // active row always escape the sidebar.
             await Task.yield()
+            if navigation.isHomeSelected, compactReaderHeader != nil { return }
             preferredCompactColumn =
                 MailRootReadingPanePresentationPolicy.compactColumnAfterSelectingFolder(
                     presentation: readingPanePresentation
@@ -3481,6 +4361,10 @@ public struct BrevMailRootView: View {
 
     private var isMailSidebarHidden: Bool {
         MailRootSidebarTogglePolicy.isSidebarHidden(splitViewVisibility, columnCount: mailSplitColumnCount)
+    }
+
+    private func switcherInset(in pane: MailRootSidebarToggleHost) -> CGFloat {
+        sidebarToggleHost == pane && switcherWorkspace != nil ? BrevSectionSwitcher.desktopHeight : 0
     }
 
     private var sidebarToggleHost: MailRootSidebarToggleHost {
@@ -3607,26 +4491,37 @@ public struct BrevMailRootView: View {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 0) {
                         Text(verbatim: selectedMessageDestinationTitle)
-                            .font(.title3.bold())
-                        HStack(spacing: BrevSpacing.xs) {
-                            if let context = selectedMessageDestinationContext {
-                                Text(verbatim: context).truncationMode(.middle)
-                                if selectedMessageDestinationUnreadCount != nil {
-                                    Text(verbatim: "·").accessibilityHidden(true)
+                            .font(horizontalSizeClass == .compact ? .title3.bold() : .headline)
+                            .minimumScaleFactor(0.85)
+                            .layoutPriority(1)
+                        if let subtitle = selectedMessageDestinationSubtitle {
+                            ViewThatFits(in: .horizontal) {
+                                Text(verbatim: subtitle)
+                                if let unread = MailRootMessageListTitlePolicy
+                                    .subtitle(unreadCount: selectedMessageDestinationUnreadCount) {
+                                    Text(verbatim: unread)
+                                }
+                                if let count = selectedMessageDestinationUnreadCount, count > 0 {
+                                    Text(count, format: .number)
                                 }
                             }
-                            if let unread = MailRootMessageListTitlePolicy
-                                .subtitle(unreadCount: selectedMessageDestinationUnreadCount) {
-                                Text(verbatim: unread).layoutPriority(1)
-                            }
+                            .truncationMode(.middle)
+                            .font(.caption)
+                            .foregroundStyle(theme.textSecondary.color)
+                            .accessibilityLabel(Text(verbatim: subtitle))
                         }
-                        .font(.caption)
-                        .foregroundStyle(theme.textSecondary.color)
                     }
                     .lineLimit(1)
+                    // A principal item taller or wider than the space between
+                    // toolbar controls disappears entirely at accessibility sizes.
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                    .frame(maxWidth: compactHeadingWidth)
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
                 }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                composeToolbarButton
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 if showsMailboxFilterControl {
@@ -3653,13 +4548,6 @@ public struct BrevMailRootView: View {
                 ) {
                     settingsToolbarButton
                 }
-            }
-        }
-        // Keep compose reachable with the thumb. Search belongs to the list above it.
-        if !navigation.isInSelectionMode {
-            ToolbarItem(placement: .bottomBar) { Spacer() }
-            ToolbarItem(placement: .bottomBar) {
-                composeToolbarButton
             }
         }
         #endif
@@ -3722,7 +4610,8 @@ public struct BrevMailRootView: View {
         Button {
             navigation.beginSelection()
         } label: {
-            Text("Select", bundle: .module)
+            Label(String(localized: "Select", bundle: .module), systemImage: "checkmark.circle")
+                .labelStyle(.iconOnly)
         }
         .accessibilityLabel(String(localized: "Select messages", bundle: .module))
     }
@@ -3739,10 +4628,29 @@ public struct BrevMailRootView: View {
     #endif
 
     #if os(iOS)
-    // A compact split view ignores the large-title request. Its principal
-    // item supplies both lines, so omit the system subtitle in that case.
+    // The navigation stack keeps its collapsed title when rotating from landscape.
+    private var showsPortraitListHeading: Bool {
+        workspaceLayout.usesDrawer && !navigation.isInSelectionMode && unfoldedEditor != .search
+    }
+
+    // A phone or narrow Duo list needs the adaptive subtitle so the unread
+    // count survives a long account name. Preserve the full label for VoiceOver.
     private var usesCompactListHeading: Bool {
-        horizontalSizeClass == .compact && !navigation.hasActiveSearch && !navigation.isInSelectionMode
+        (horizontalSizeClass == .compact || unfoldedDivision?.orientation == .vertical)
+            && !navigation.hasActiveSearch && !navigation.isInSelectionMode
+    }
+
+    private var compactHeadingWidth: CGFloat? {
+        if dynamicTypeSize.isAccessibilitySize { return 64 }
+        return unfoldedDivision?.orientation == .vertical ? 72 : nil
+    }
+
+    private var nativeListSubtitle: String? {
+        guard !showsPortraitListHeading, !usesCompactListHeading, !navigation.isInSelectionMode else { return nil }
+        // The native iPad subtitle truncates its trailing edge in a narrow column.
+        return MailRootMessageListTitlePolicy.subtitle(
+            context: selectedMessageDestinationContext, unreadCount: selectedMessageDestinationUnreadCount, unreadFirst: true
+        )
     }
     #endif
 
@@ -3891,7 +4799,8 @@ public struct BrevMailRootView: View {
                 }
             ),
             sortOrder: mailboxSortOrderBinding,
-            lockedFilters: selectedSmartView?.query.activeFilters ?? []
+            lockedFilters: selectedSmartView?.query.activeFilters ?? [],
+            openHome: toolbarPlatform == .iOS && !navigation.hasActiveSearch ? { navigation.selectHome() } : nil
         )
     }
 
@@ -3906,6 +4815,16 @@ public struct BrevMailRootView: View {
             get: { MailboxSortOrder(rawValue: mailboxSortOrderRaw) ?? .newestFirst },
             set: { mailboxSortOrderRaw = $0.rawValue }
         )
+    }
+
+    private var placeholderComposeAction: (() -> Void)? {
+        #if os(iOS)
+        if horizontalSizeClass == .regular, navigation.selectedHeader == nil,
+           !navigation.isInSelectionMode, unfoldedEditor == nil, canPresentCompose() {
+            return presentNewMessage
+        }
+        #endif
+        return nil
     }
 
     /// New Message. Placed by `MailRootMailboxActionToolbarPolicy`.
@@ -3972,11 +4891,12 @@ public struct BrevMailRootView: View {
             #endif
         }
 
-        if let header = navigation.selectedHeader {
+        if navigation.hasSelectedHeader {
             if MailRootDetailToolbarPolicy.usesCondensedLayout(platform: toolbarPlatform) {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Menu {
                         Button {
+                            guard let header = navigation.selectedHeader else { return }
                             presentReaderReply(to: header, mode: .all)
                         } label: {
                             Label(
@@ -3985,6 +4905,7 @@ public struct BrevMailRootView: View {
                             )
                         }
                         Button {
+                            guard let header = navigation.selectedHeader else { return }
                             presentForward(of: header)
                         } label: {
                             Label(
@@ -3999,6 +4920,7 @@ public struct BrevMailRootView: View {
                         )
                         .labelStyle(.iconOnly)
                     } primaryAction: {
+                        guard let header = navigation.selectedHeader else { return }
                         presentReaderReply(to: header)
                     }
                     .disabled(!canPresentCompose())
@@ -4021,6 +4943,7 @@ public struct BrevMailRootView: View {
                 #endif
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button {
+                        guard let header = navigation.selectedHeader else { return }
                         Task { await archive(header: header) }
                     } label: {
                         #if os(iOS)
@@ -4038,6 +4961,7 @@ public struct BrevMailRootView: View {
                     ))
 
                     Button {
+                        guard let header = navigation.selectedHeader else { return }
                         Task { await trash(header: header) }
                     } label: {
                         #if os(iOS)
@@ -4061,6 +4985,7 @@ public struct BrevMailRootView: View {
                     ) {
                         if !folders.isEmpty {
                             Button {
+                                guard let header = navigation.selectedHeader else { return }
                                 presentMoveToFolder(for: header)
                             } label: {
                                 Image(systemName: "folder")
@@ -4070,14 +4995,16 @@ public struct BrevMailRootView: View {
                             .help(String(localized: "Move to folder", bundle: .module))
                         }
 
-                        Button {
-                            readerToggleSnooze(header: header, sourceID: navigation.selectedSourceID)
-                        } label: {
-                            Image(systemName: snoozeMenuSymbolName(for: header))
-                        }
-                        .disabled(isMessageWorkBlocked || navigation.presentedSheet != nil)
-                        .accessibilityLabel(snoozeMenuTitle(for: header))
-                        .help(MailSingleKeyShortcut.snooze.help(snoozeMenuTitle(for: header), enabled: showsSingleKeyHints))
+                        ReaderToolbarSnoozeButton(
+                            navigation: navigation,
+                            hasAnySnoozes: !currentLocalMessageWorkflowState().snoozes.isEmpty,
+                            isDisabled: isMessageWorkBlocked || navigation.presentedSheet != nil,
+                            showsSingleKeyHints: showsSingleKeyHints,
+                            isSnoozed: { isReaderSnoozed($0) },
+                            onToggle: { header in
+                                readerToggleSnooze(header: header, sourceID: navigation.selectedSourceID)
+                            }
+                        )
                     }
                     #endif
 
@@ -4085,129 +5012,17 @@ public struct BrevMailRootView: View {
                         platform: toolbarPlatform,
                         readerWidth: readerPaneWidth
                     ) {
-                        Button {
+                        ReaderToolbarFlagButton(
+                            navigation: navigation,
+                            isDisabled: !canStartCommandMutation(),
+                            showsSingleKeyHints: showsSingleKeyHints
+                        ) { header in
                             Task { await toggleStar(for: header) }
-                        } label: {
-                            Image(systemName: MessageCommandPresentation.flagToggleSymbolName(for: header))
                         }
-                        .disabled(!canStartCommandMutation())
-                        .accessibilityLabel(MessageCommandPresentation.flagToggleTitle(for: header))
-                        .help(MailSingleKeyShortcut.star.help(
-                            MessageCommandPresentation.flagToggleTitle(for: header), enabled: showsSingleKeyHints
-                        ))
                     } else if MailRootDetailToolbarPolicy.showsRootOverflowMenu(platform: toolbarPlatform) {
                         Menu {
-                            #if os(macOS)
-                            Button {
-                                Task { await refreshVisibleMail() }
-                            } label: {
-                                Label(String(localized: "Refresh", bundle: .module), systemImage: "arrow.clockwise")
-                            }
-                            .disabled(visibleRefreshTarget == nil || !canStartRefresh())
-
-                            Divider()
-
-                            Button {
-                                Task { await toggleRead(for: header) }
-                            } label: {
-                                Label(
-                                    MessageCommandPresentation.readToggleTitle(for: header),
-                                    systemImage: header.isRead ? "envelope.badge" : "envelope.open"
-                                )
-                            }
-                            .disabled(!canStartCommandMutation())
-
-                            Button {
-                                Task { await toggleStar(for: header) }
-                            } label: {
-                                Label(
-                                    MessageCommandPresentation.flagToggleTitle(for: header),
-                                    systemImage: MessageCommandPresentation.flagToggleSymbolName(for: header)
-                                )
-                            }
-                            .disabled(!canStartCommandMutation())
-
-                            #endif
-
-                            if toolbarPlatform == .macOS,
-                               !MailRootDetailToolbarPolicy.showsMessageOrganizerActions(
-                                   platform: toolbarPlatform,
-                                   readerWidth: readerPaneWidth
-                               ) {
-                                // Workflow actions stay secondary to the core
-                                // reader actions.
-                                Button {
-                                    presentCreateTask(for: header)
-                                } label: {
-                                    Label(String(localized: "Create Task", bundle: .module), systemImage: "checklist")
-                                }
-                                .disabled(isMessageWorkBlocked || navigation.presentedSheet != nil)
-
-                                Button {
-                                    presentFollowUp(for: header)
-                                } label: {
-                                    Label(String(localized: "Follow Up", bundle: .module), systemImage: "flag")
-                                }
-                                .disabled(navigation.presentedSheet != nil)
-
-                                if !MailRootDetailToolbarPolicy.showsFilingActions(
-                                    platform: toolbarPlatform,
-                                    readerWidth: readerPaneWidth
-                                ) {
-                                    Button {
-                                        readerToggleSnooze(header: header, sourceID: navigation.selectedSourceID)
-                                    } label: {
-                                        Label(snoozeMenuTitle(for: header), systemImage: snoozeMenuSymbolName(for: header))
-                                    }
-                                    .disabled(isMessageWorkBlocked || navigation.presentedSheet != nil)
-
-                                    if !folders.isEmpty {
-                                        Button {
-                                            presentMoveToFolder(for: header)
-                                        } label: {
-                                            Label(String(localized: "Move", bundle: .module), systemImage: "folder")
-                                        }
-                                        .disabled(isMessageWorkBlocked)
-                                    }
-                                }
-
-                                let relatedPresentation = RelatedConversationBarPresentation(
-                                    controller: relatedConversation
-                                )
-                                if relatedPresentation.actions.contains(.loadRelatedMail) {
-                                    Button {
-                                        relatedConversation.loadRelatedMail()
-                                    } label: {
-                                        Label(
-                                            String(localized: "Load related mail", bundle: .module),
-                                            systemImage: "arrow.triangle.2.circlepath"
-                                        )
-                                    }
-                                    .disabled(isMessageWorkBlocked)
-                                }
-                                if relatedPresentation.actions.contains(.includeSpamAndTrash) {
-                                    Button {
-                                        relatedConversation.includeSpamAndTrash()
-                                    } label: {
-                                        Label(
-                                            String(localized: "Include Spam and Trash", bundle: .module),
-                                            systemImage: "tray.full"
-                                        )
-                                    }
-                                    .disabled(isMessageWorkBlocked)
-                                }
-                            }
-
-                            if MailRootSettingsToolbarPolicy.showsSettingsButton(
-                                on: .detail,
-                                platform: toolbarPlatform
-                            ) {
-                                Button {
-                                    presentSettings()
-                                } label: {
-                                    Label(String(localized: "Settings", bundle: .module), systemImage: "gearshape")
-                                }
-                                .disabled(!canPresentSettings())
+                            ReaderToolbarDeferredMenu {
+                                detailToolbarOverflowMenuContent
                             }
                         } label: {
                             Image(systemName: "ellipsis.circle")
@@ -4218,15 +5033,16 @@ public struct BrevMailRootView: View {
                 }
             } else {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    Button {
+                    ReaderToolbarFlagButton(
+                        navigation: navigation,
+                        isDisabled: !canStartCommandMutation(),
+                        showsSingleKeyHints: false
+                    ) { header in
                         Task { await toggleStar(for: header) }
-                    } label: {
-                        Image(systemName: MessageCommandPresentation.flagToggleSymbolName(for: header))
                     }
-                    .disabled(!canStartCommandMutation())
-                    .accessibilityLabel(MessageCommandPresentation.flagToggleTitle(for: header))
 
                     Button {
+                        guard let header = navigation.selectedHeader else { return }
                         presentReaderReply(to: header)
                     } label: {
                         Image(systemName: "arrowshape.turn.up.left")
@@ -4235,6 +5051,7 @@ public struct BrevMailRootView: View {
                     .accessibilityLabel(String(localized: "Reply", bundle: .module))
 
                     Button {
+                        guard let header = navigation.selectedHeader else { return }
                         presentForward(of: header)
                     } label: {
                         Image(systemName: "arrowshape.turn.up.right")
@@ -4243,6 +5060,7 @@ public struct BrevMailRootView: View {
                     .accessibilityLabel(String(localized: "Forward", bundle: .module))
 
                     Button {
+                        guard let header = navigation.selectedHeader else { return }
                         Task { await archive(header: header) }
                     } label: {
                         Image(systemName: "archivebox")
@@ -4251,6 +5069,7 @@ public struct BrevMailRootView: View {
                     .accessibilityLabel(String(localized: "Archive", bundle: .module))
 
                     Button {
+                        guard let header = navigation.selectedHeader else { return }
                         Task { await trash(header: header) }
                     } label: {
                         Image(systemName: "trash")
@@ -4274,6 +5093,7 @@ public struct BrevMailRootView: View {
                 #endif
                 ToolbarItem(placement: .primaryAction) {
                     Button {
+                        guard let header = navigation.selectedHeader else { return }
                         presentCreateTask(for: header)
                     } label: {
                         Image(systemName: "checklist")
@@ -4284,6 +5104,7 @@ public struct BrevMailRootView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
+                        guard let header = navigation.selectedHeader else { return }
                         presentFollowUp(for: header)
                     } label: {
                         Image(systemName: "flag")
@@ -4293,18 +5114,21 @@ public struct BrevMailRootView: View {
                     .help(String(localized: "Follow Up", bundle: .module))
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        readerToggleSnooze(header: header, sourceID: navigation.selectedSourceID)
-                    } label: {
-                        Image(systemName: snoozeMenuSymbolName(for: header))
-                    }
-                    .disabled(isMessageWorkBlocked || navigation.presentedSheet != nil)
-                    .accessibilityLabel(snoozeMenuTitle(for: header))
-                    .help(snoozeMenuTitle(for: header))
+                    ReaderToolbarSnoozeButton(
+                        navigation: navigation,
+                        hasAnySnoozes: !currentLocalMessageWorkflowState().snoozes.isEmpty,
+                        isDisabled: isMessageWorkBlocked || navigation.presentedSheet != nil,
+                        showsSingleKeyHints: false,
+                        isSnoozed: { isReaderSnoozed($0) },
+                        onToggle: { header in
+                            readerToggleSnooze(header: header, sourceID: navigation.selectedSourceID)
+                        }
+                    )
                 }
                 if !folders.isEmpty {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
+                            guard let header = navigation.selectedHeader else { return }
                             presentMoveToFolder(for: header)
                         } label: {
                             Image(systemName: "folder")
@@ -4319,7 +5143,7 @@ public struct BrevMailRootView: View {
         }
 
         #if os(macOS)
-        if navigation.selectedHeader == nil {
+        if !navigation.hasSelectedHeader {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button {
@@ -4340,10 +5164,127 @@ public struct BrevMailRootView: View {
         if MailRootSettingsToolbarPolicy.showsSettingsButton(
             on: .detail,
             platform: toolbarPlatform
-        ), navigation.selectedHeader == nil
+        ), !navigation.hasSelectedHeader
             || !MailRootDetailToolbarPolicy.usesCondensedLayout(platform: toolbarPlatform) {
             ToolbarItem(placement: .primaryAction) {
                 settingsToolbarButton
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var detailToolbarOverflowMenuContent: some View {
+        if let header = navigation.selectedHeader {
+            #if os(macOS)
+            Button {
+                Task { await refreshVisibleMail() }
+            } label: {
+                Label(String(localized: "Refresh", bundle: .module), systemImage: "arrow.clockwise")
+            }
+            .disabled(visibleRefreshTarget == nil || !canStartRefresh())
+
+            Divider()
+
+            Button {
+                Task { await toggleRead(for: header) }
+            } label: {
+                Label(
+                    MessageCommandPresentation.readToggleTitle(for: header),
+                    systemImage: header.isRead ? "envelope.badge" : "envelope.open"
+                )
+            }
+            .disabled(!canStartCommandMutation())
+
+            Button {
+                Task { await toggleStar(for: header) }
+            } label: {
+                Label(
+                    MessageCommandPresentation.flagToggleTitle(for: header),
+                    systemImage: MessageCommandPresentation.flagToggleSymbolName(for: header)
+                )
+            }
+            .disabled(!canStartCommandMutation())
+            #endif
+
+            if toolbarPlatform == .macOS,
+               !MailRootDetailToolbarPolicy.showsMessageOrganizerActions(
+                   platform: toolbarPlatform,
+                   readerWidth: readerPaneWidth
+               ) {
+                // Workflow actions stay secondary to the core
+                // reader actions.
+                Button {
+                    presentCreateTask(for: header)
+                } label: {
+                    Label(String(localized: "Create Task", bundle: .module), systemImage: "checklist")
+                }
+                .disabled(isMessageWorkBlocked || navigation.presentedSheet != nil)
+
+                Button {
+                    presentFollowUp(for: header)
+                } label: {
+                    Label(String(localized: "Follow Up", bundle: .module), systemImage: "flag")
+                }
+                .disabled(navigation.presentedSheet != nil)
+
+                if !MailRootDetailToolbarPolicy.showsFilingActions(
+                    platform: toolbarPlatform,
+                    readerWidth: readerPaneWidth
+                ) {
+                    Button {
+                        readerToggleSnooze(header: header, sourceID: navigation.selectedSourceID)
+                    } label: {
+                        Label(snoozeMenuTitle(for: header), systemImage: snoozeMenuSymbolName(for: header))
+                    }
+                    .disabled(isMessageWorkBlocked || navigation.presentedSheet != nil)
+
+                    if !folders.isEmpty {
+                        Button {
+                            presentMoveToFolder(for: header)
+                        } label: {
+                            Label(String(localized: "Move", bundle: .module), systemImage: "folder")
+                        }
+                        .disabled(isMessageWorkBlocked)
+                    }
+                }
+
+                let relatedPresentation = RelatedConversationBarPresentation(
+                    controller: relatedConversation
+                )
+                if relatedPresentation.actions.contains(.loadRelatedMail) {
+                    Button {
+                        relatedConversation.loadRelatedMail()
+                    } label: {
+                        Label(
+                            String(localized: "Load related mail", bundle: .module),
+                            systemImage: "arrow.triangle.2.circlepath"
+                        )
+                    }
+                    .disabled(isMessageWorkBlocked)
+                }
+                if relatedPresentation.actions.contains(.includeSpamAndTrash) {
+                    Button {
+                        relatedConversation.includeSpamAndTrash()
+                    } label: {
+                        Label(
+                            String(localized: "Include Spam and Trash", bundle: .module),
+                            systemImage: "tray.full"
+                        )
+                    }
+                    .disabled(isMessageWorkBlocked)
+                }
+            }
+
+            if MailRootSettingsToolbarPolicy.showsSettingsButton(
+                on: .detail,
+                platform: toolbarPlatform
+            ) {
+                Button {
+                    presentSettings()
+                } label: {
+                    Label(String(localized: "Settings", bundle: .module), systemImage: "gearshape")
+                }
+                .disabled(!canPresentSettings())
             }
         }
     }
@@ -4627,6 +5568,7 @@ public struct BrevMailRootView: View {
             return
         }
 
+        workspace?.open(.mail)
         let isSameUnfilteredFolder = navigation.selectedSourceID == route.sourceID
             && navigation.selectedFolderID == route.folderID
             && navigation.selectedCollectionFolderID == nil
@@ -4690,6 +5632,7 @@ public struct BrevMailRootView: View {
         else {
             return
         }
+        workspace?.open(.mail)
         switch route.target {
         case .prefill(let prefill):
             navigation.presentNewMessage(prefill: prefill, sourceID: route.sourceID)
@@ -5070,17 +6013,32 @@ public struct BrevMailRootView: View {
             splitViewVisibility: splitViewVisibility
         )
         #else
-        showsStandaloneBrowser ? nil : MailPaneColumnWidthPolicy.messageList(platform: mailPanePlatform)
+        // Only the side-by-side list owns a horizontal split item.
+        mailSplitColumnCount == 3 ? MailPaneColumnWidthPolicy.messageList(platform: mailPanePlatform) : nil
         #endif
     }
 
     #if os(iOS)
+    // Observe the outgoing layout. By the time the size class becomes compact,
+    // unfoldedDivision already returns nil, even on a folding Duo.
+    private struct WorkspaceLayout: Equatable {
+        let sizeClass: UserInterfaceSizeClass?
+        let usesHingePanes: Bool
+        let usesDrawer: Bool
+    }
+
+    private var workspaceLayout: WorkspaceLayout {
+        WorkspaceLayout(
+            sizeClass: horizontalSizeClass,
+            usesHingePanes: triageSession == nil && unfoldedDivision != nil,
+            usesDrawer: triageSession == nil && unfoldedDivision?.drawerWidth != nil
+        )
+    }
+
     private var unfoldedDivision: MailPaneDivisionGeometry? {
         guard horizontalSizeClass == .regular, !navigation.isAssistantSelected,
               readingPanePresentation == .splitDetailColumn else { return nil }
-        return MailPaneHingeLayoutPolicy.normalizedContainerDivision(
-            in: rootHingeObservation.containerSize, divisionRect: rootHingeObservation.divisionRect
-        )
+        return rootHingeObservation.organizerDivision
     }
 
     private var unfoldedMailboxPane: some View {
@@ -5370,12 +6328,14 @@ public struct BrevMailRootView: View {
         // An empty prefill is still an explicit open-composer request
         // (bare brev://compose from a Shortcut), so present it.
         guard let prefill, canPresentCompose() else { return }
+        workspace?.open(.mail)
         navigation.presentNewMessage(prefill: prefill)
         pendingComposePrefill?.wrappedValue = nil
     }
 
     private func consumePendingNotificationRoute(_ route: NotificationMailRoute?) {
         guard let route else { return }
+        workspace?.open(.mail)
         openNotificationRoute(route)
         pendingNotificationRoute?.wrappedValue = nil
     }
@@ -5384,7 +6344,24 @@ public struct BrevMailRootView: View {
         guard canStartCommandMutation() else { return }
         clearRootStatus()
         folderConfirmation = nil
-        folderNamePrompt = .createSubfolder(MailFolderActionTarget(folder: folder, sourceID: sourceID))
+        folderNamePrompt = .createSubfolder(
+            MailFolderActionTarget(folder: folder, sourceID: sourceID),
+            isLabel: backend(for: sourceID).capabilities.contains(.labels)
+        )
+        folderNameDraft = ""
+    }
+
+    private func presentCreateFolderPrompt(sourceID: MailSourceID?) {
+        guard canStartCommandMutation() else { return }
+        clearRootStatus()
+        folderConfirmation = nil
+        let accountName = sourceID.flatMap { id in sourceSections.first { $0.id == id }?.title }
+            ?? selectedBackend.account.displayName
+        folderNamePrompt = .createFolder(
+            sourceID: sourceID,
+            accountName: accountName,
+            isLabel: backend(for: sourceID).capabilities.contains(.labels)
+        )
         folderNameDraft = ""
     }
 
@@ -5470,29 +6447,37 @@ public struct BrevMailRootView: View {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return }
         switch prompt {
-        case .createSubfolder(let target):
+        case .createSubfolder(let target, _):
             await performFolderMutation(sourceFolderID: target.folder.id) {
                 let created = try await createFolder(
                     name: trimmedName,
                     parentID: target.folder.id,
                     sourceID: target.sourceID
                 )
-                if let sourceID = target.sourceID {
-                    navigation.selectFolder(created.id, in: sourceID)
-                } else {
-                    navigation.selectFolder(created.id, in: nil)
-                    navigation.selectedMessageID = nil
-                    navigation.currentFolderHeaders = []
-                    navigation.endSelection()
-                }
+                selectCreatedFolder(created, sourceID: target.sourceID)
+            }
+        case .createFolder(let sourceID, _, _):
+            await performFolderMutation(sourceFolderID: navigation.selectedFolderID ?? "") {
+                let created = try await createFolder(name: trimmedName, parentID: nil, sourceID: sourceID)
+                selectCreatedFolder(created, sourceID: sourceID)
             }
         case .renameFolder(let target):
             await performFolderMutation(sourceFolderID: target.folder.id) {
-                _ = try await renameFolder(
+                let priorFolders = sourceSections.first { $0.id == target.sourceID }?.folders ?? []
+                let renamed = try await renameFolder(
                     id: target.folder.id,
                     name: trimmedName,
                     sourceID: target.sourceID
                 )
+                if let source = target.sourceID, renamed.id != target.folder.id {
+                    var preferences = FolderAppearancePreferences(data: folderAppearanceData)
+                    preferences.move(
+                        SourceFolderID(sourceID: source, folderID: target.folder.id),
+                        to: renamed.id,
+                        in: priorFolders
+                    )
+                    folderAppearanceData = preferences.data
+                }
             }
         case .setLocalName(let target):
             setFolderLocalName(target, name: trimmedName)
@@ -5507,11 +6492,27 @@ public struct BrevMailRootView: View {
         }
     }
 
+    private func selectCreatedFolder(_ created: Folder, sourceID: MailSourceID?) {
+        if let sourceID {
+            navigation.selectFolder(created.id, in: sourceID)
+        } else {
+            navigation.selectFolder(created.id, in: nil)
+            navigation.selectedMessageID = nil
+            navigation.currentFolderHeaders = []
+            navigation.endSelection()
+        }
+    }
+
     private func runFolderConfirmation(_ confirmation: MailFolderConfirmation) async {
         switch confirmation {
         case .deleteFolder(let target):
             await performFolderMutation(sourceFolderID: target.folder.id) {
                 try await deleteFolder(id: target.folder.id, sourceID: target.sourceID)
+                if let source = target.sourceID {
+                    var preferences = FolderAppearancePreferences(data: folderAppearanceData)
+                    preferences[SourceFolderID(sourceID: source, folderID: target.folder.id)] = FolderAppearance()
+                    folderAppearanceData = preferences.data
+                }
             }
         case .flushFolder(let target):
             await performFolderMutation(sourceFolderID: target.folder.id) {
@@ -5554,17 +6555,25 @@ public struct BrevMailRootView: View {
         let undoLease = undoQueue.beginMutation(navigation: navigation)
         defer { undoQueue.endMutation(undoLease) }
         clearRootStatus()
+        // The selected-folder check in `canApplyCommandMutationResponse` would skip the
+        // sidebar reload after a rename or delete of another folder, or a create.
+        let canApply = {
+            MailRootCommandMutationResponsePolicy.canApplyFolderMutationResponse(
+                request: request,
+                activeRequest: activeCommandMutationRequest
+            )
+        }
         do {
             try await operation()
             undoQueue.discardPendingUndo(lease: undoLease)
-            guard canApplyCommandMutationResponse(request) else {
+            guard canApply() else {
                 finishCommandMutation(request)
                 return
             }
             await reloadFoldersAfterSidebarMutation()
             finishCommandMutation(request)
         } catch {
-            guard canApplyCommandMutationResponse(request) else {
+            guard canApply() else {
                 finishCommandMutation(request)
                 return
             }
@@ -5926,6 +6935,7 @@ public struct BrevMailRootView: View {
                 activeMailboxID: activeMailboxID
             ),
             senderOptions: senderResolution.options,
+            senderSections: senderSections,
             initialSenderOption: senderResolution.initialSender,
             backendForSenderSource: { sourceID in
                 backend(for: sourceID)
@@ -5939,6 +6949,7 @@ public struct BrevMailRootView: View {
             existingDraftAttachments: existingDraftAttachments,
             existingDraftIsServerSourced: existingDraftIsServerSourced,
             aiBackend: aiBackend(for: composeBackend.account),
+            memoryStore: agentMemoryStore,
             signatureContext: signatureContextProvider?(composeBackend.account),
             // Pass ungated S/MIME feature settings so ComposeView can enable
             // the Security menu when the user switches From Gmail -> IMAP,
@@ -5950,6 +6961,11 @@ public struct BrevMailRootView: View {
             driveFeature: driveFeature,
             hostStyle: hostStyle,
             onClose: onClose,
+            onDiscard: {
+                guard navigation.composePresentationID == composePresentationID,
+                      toastState.ephemeralToast?.message == ComposeCompletionPresentation.draftSavedMessage else { return }
+                clearEphemeralToast()
+            },
             onAcceptedSend: { draft, result, sentSourceID, sendBackend in
                 registerAcceptedNoReplyFollowUp(
                     draft: draft,
@@ -5958,13 +6974,13 @@ public struct BrevMailRootView: View {
                     backend: sendBackend
                 )
             },
-            onCompletion: { completion in
+            onCompletion: { completion, sourceID in
                 if hostStyle == .inline {
                     handleDockedReplyCompletion(
                         completion,
                         composePresentationID: composePresentationID,
                         mailboxID: dockMailboxID,
-                        accountID: composeBackend.account.id,
+                        accountID: sourceID?.accountID ?? composeBackend.account.id,
                         sourceID: sourceID
                     )
                 } else {
@@ -5972,7 +6988,7 @@ public struct BrevMailRootView: View {
                         completion,
                         request: completionRequest,
                         composePresentationID: composePresentationID,
-                        accountID: composeBackend.account.id,
+                        accountID: sourceID?.accountID ?? composeBackend.account.id,
                         sourceID: sourceID
                     )
                 }
@@ -7018,7 +8034,7 @@ public struct BrevMailRootView: View {
             return
         }
 
-        if navigation.isSmartViewSelected {
+        if navigation.isSmartViewSelected || navigation.isHomeSelected {
             folders = []
             folderLoadError = nil
             mailboxes = visibleSections.map(\.mailbox)
@@ -7246,6 +8262,7 @@ public struct BrevMailRootView: View {
         if [.reply, .replyAll, .forward].contains(request.command), !canPresentCompose() { return false }
         if [.copyToLocalFolder, .moveToLocalFolder].contains(request.command), localBackend == nil { return false }
         guard prepareDetachedCommandContext(request) else { return false }
+        workspace?.open(.mail)
         performDetachedCommand(request.command, header: request.header,
                                sourceID: request.sourceID ?? navigation.selectedSourceID)
         return true
@@ -7826,8 +8843,7 @@ public struct BrevMailRootView: View {
         )
     }
 
-    private func confirmReaderBlockSender() async {
-        guard let target = pendingReaderBlockSenderTarget else { return }
+    private func confirmReaderBlockSender(target: DetachedReaderActionTarget, afterGrant: Bool) async {
         guard canStartCommandMutation() else {
             rootStatus = MailRootStatus(message: String(
                 localized: "Another mail action is still running. Wait for it to finish and try again.",
@@ -7856,6 +8872,10 @@ public struct BrevMailRootView: View {
             await loadFolders()
         } catch {
             guard canApplyCommandMutationResponse(request) else { return }
+            if !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) {
+                readerBlockSenderRetryTarget = target
+                readerBlockSenderPermission = requirement
+            }
             rootStatus = MessageCommandPresentation.mutationErrorStatus(for: error)
         }
     }
@@ -7961,7 +8981,7 @@ public struct BrevMailRootView: View {
             applySelectedSourceSection(selected)
             return
         }
-        if navigation.isSmartViewSelected {
+        if navigation.isSmartViewSelected || navigation.isHomeSelected {
             folders = []
             folderLoadError = nil
             mailboxes = visibleSections.map(\.mailbox)
@@ -8189,32 +9209,29 @@ public struct BrevMailRootView: View {
             return (false, false)
         }
 
-        let securityDefaults = (composeSecurityDefaultsProvider?(replyBackend.account) ?? .disabled)
-            .gated(by: replyBackend.extendedCapabilities)
-        let securityMode = OutboundMessageSecurityMode(
-            signing: securityDefaults.shouldSignByDefault,
-            encrypting: securityDefaults.shouldEncryptByDefault
-        )
-        let signatureBody = signatureContextProvider?(replyBackend.account).selectedSignature?.body
-
-        guard let draft = NotificationInlineReplyComposer.draft(
-            id: UUID().uuidString,
-            userText: userText,
-            header: reply.header,
-            accountEmail: reply.senderEmail,
-            signatureBody: signatureBody,
-            securityMode: securityMode
+        let identity = quickReplyDraft.draftIdentityForSend(of: reply.draftID)
+        guard var draft = quickReplyDraftValue(
+            id: identity.id, userText: userText, reply: reply, backend: replyBackend
         ) else {
             return (false, false)
         }
+        // A resend replaces the draft a failed send left, through its server copy.
+        draft.remoteID = identity.remoteID
 
         let outcome = await NotificationInlineReplyPipeline.deliver(
             draft: draft, accountID: replyBackend.account.id,
             save: { draft in
-                if let sourceID {
-                    return try await replyBackend.save(draft: draft, sourceID: sourceID)
+                let saved = if let sourceID {
+                    try await replyBackend.save(draft: draft, sourceID: sourceID)
+                } else {
+                    try await replyBackend.save(draft: draft)
                 }
-                return try await replyBackend.save(draft: draft)
+                // A failed send leaves this draft; closing the window then
+                // updates it instead of saving the text a second time.
+                quickReplyDraft.recordSavedDraft(
+                    id: saved.id, remoteID: saved.remoteID, text: userText, for: reply.draftID
+                )
+                return saved
             },
             send: { draft in
                 if let sourceID {
@@ -8226,11 +9243,65 @@ public struct BrevMailRootView: View {
         )
         switch outcome {
         case .sent:
+            quickReplyDraft.forgetSavedDraft(for: reply.draftID)
             return (true, false)
         case .failed(let draftWasSaved):
             return (false, draftWasSaved)
         }
     }
+
+    /// The plain-text reply draft the quick-reply bar sends or saves.
+    private func quickReplyDraftValue(
+        id: String,
+        userText: String,
+        reply: MailRootReplyTarget,
+        backend replyBackend: any MailBackend
+    ) -> Draft? {
+        let securityDefaults = (composeSecurityDefaultsProvider?(replyBackend.account) ?? .disabled)
+            .gated(by: replyBackend.extendedCapabilities)
+        let securityMode = OutboundMessageSecurityMode(
+            signing: securityDefaults.shouldSignByDefault,
+            encrypting: securityDefaults.shouldEncryptByDefault
+        )
+        let signatureBody = signatureContextProvider?(replyBackend.account).selectedSignature?.body
+        return NotificationInlineReplyComposer.draft(
+            id: id,
+            userText: userText,
+            header: reply.header,
+            accountEmail: reply.senderEmail,
+            signatureBody: signatureBody,
+            securityMode: securityMode
+        )
+    }
+
+    #if os(macOS)
+    /// Saves text typed in the quick-reply bar as drafts when the main window
+    /// closes or Brev quits; the bar keeps it only in memory. A pending undo-send
+    /// countdown is stopped and its text saved instead of sent.
+    private func saveQuickRepliesForTeardown() -> Bool {
+        for pending in quickReplyDraft.takeRepliesForTeardown() {
+            let accountID = pending.accountID
+                ?? pending.target.routing.sendingSourceID?.accountID
+                ?? selectedBackend.account.id
+            guard let replyBackend = connectedBackend(forAccountID: accountID),
+                  var draft = quickReplyDraftValue(
+                      id: pending.draftID, userText: pending.text, reply: pending.target, backend: replyBackend
+                  ) else { continue }
+            // IMAP and Gmail replace a draft through its server copy; without
+            // it the save adds a second draft next to the failed send's one.
+            draft.remoteID = pending.remoteID
+            let sourceID = pending.target.routing.sendingSourceID
+            ComposeDismissalSaveTracker.shared.track {
+                if let sourceID {
+                    _ = try? await replyBackend.save(draft: draft, sourceID: sourceID)
+                } else {
+                    _ = try? await replyBackend.save(draft: draft)
+                }
+            }
+        }
+        return true
+    }
+    #endif
 
     /// Persist and send the text entered directly in a new-mail notification.
     ///
@@ -9336,7 +10407,9 @@ public struct BrevMailRootView: View {
         defer { undoQueue.endMutation(undoLease) }
         let rollback = MessageCommandMutationRollback(navigation: navigation)
         clearRootStatus()
-        navigation.removeHeaders(ids: Set(messageIDs))
+        if ownerSourceID == nil || navigation.selectedSourceID == ownerSourceID {
+            navigation.removeHeaders(ids: Set(messageIDs))
+        }
         do {
             let source: MailSourceID
             if let ownerSourceID {
@@ -10064,6 +11137,16 @@ public struct BrevMailRootView: View {
         backend: any MailBackend
     ) async {
         guard !messageIDs.isEmpty else { return }
+        // Alert only for Inbox arrivals; sent mail, drafts, spam and trash
+        // arrive as `.messagesAdded` in their own folders and must stay silent.
+        guard let inboxFolderID = await (try? backend.folders())?
+            .first(where: { $0.role == .inbox })?.id,
+            NewMailNotificationPolicy.isEligibleLiveArrival(
+                folderID: folderID,
+                inboxFolderID: inboxFolderID,
+                preview: nil
+            )
+        else { return }
         let settings = NotificationSettings.load()
         let decision = NewMailNotificationPolicy.decision(
             settings: settings,
@@ -10075,7 +11158,6 @@ public struct BrevMailRootView: View {
         let wantsDropDownPanel = false
         #endif
         guard decision.shouldDeliver || wantsDropDownPanel else { return }
-        guard let messageID = messageIDs.first else { return }
         let folderName = folderDisplayName(folderID: folderID, backend: backend)
         // Populate the preview from the locally cached header. The header
         // cache is warmed by the same refresh that produced this
@@ -10085,14 +11167,25 @@ public struct BrevMailRootView: View {
         // capability-gated extension service (ADR-0028) rather than a
         // concrete backend type.
         let supportsCachedHeaders = backend.extendedCapabilities.contains(.cachedMessageHeaders)
-        let preview: MessageHeader?
-        if supportsCachedHeaders {
-            preview = await backend
-                .extensionService(CachedMessageHeaderProviding.self)?
-                .cachedMessageHeader(messageID: messageID, folderID: folderID)
-        } else {
-            preview = nil
+        let cachedProvider = supportsCachedHeaders
+            ? backend.extensionService(CachedMessageHeaderProviding.self)
+            : nil
+        // Alert for the first message that is still unread, not blindly the first ID.
+        var candidate: (id: String, preview: MessageHeader?)?
+        for id in messageIDs {
+            let header = await cachedProvider?.cachedMessageHeader(messageID: id, folderID: folderID)
+            if NewMailNotificationPolicy.isEligibleLiveArrival(
+                folderID: folderID,
+                inboxFolderID: inboxFolderID,
+                preview: header
+            ) {
+                candidate = (id, header)
+                break
+            }
         }
+        guard let candidate else { return }
+        let messageID = candidate.id
+        let preview = candidate.preview
 
         let mailboxID = await (try? backend.currentMailbox().id) ?? backend.account.id
         let sourceID = MailSourceID(accountID: backend.account.id, mailboxID: mailboxID)
@@ -10105,12 +11198,11 @@ public struct BrevMailRootView: View {
         guard matchesFilter else { return }
 
         if decision.shouldDeliver {
+            // A notification reply sends at once: Undo Send applies to the
+            // compose window and the reader, which can show the Undo control.
             let allowsInlineReply = supportsCachedHeaders
                 && backend.capabilities.contains(.smtpOAuth)
                 && preview != nil
-                && NotificationInlineReplyAvailabilityPolicy.allows(
-                    undoSendDelaySeconds: ComposeUndoSendPolicy.delaySeconds()
-                )
             await notificationCenter.postNewMailNotification(
                 from: preview?.from ?? Correspondent(name: nil, email: ""),
                 subject: preview?.subject ?? "",
@@ -10181,6 +11273,7 @@ public struct BrevMailRootView: View {
     private func consumePendingPanelReplyRouteIfReady() {
         guard canPresentCompose(),
               let route = AppSession.takePendingPanelReplyRoute() else { return }
+        workspace?.open(.mail)
         Task { @MainActor in
             await openReplyComposer(
                 for: route,
@@ -10467,6 +11560,82 @@ struct MailRootEphemeralToast: Equatable, Sendable, Identifiable {
     }
 }
 
+/// Computes the warning/error toast shown after executing a confirmed Quick Sweep batch.
+enum QuickSweepOutcomeToastPolicy {
+    static func toast(
+        movedCount: Int,
+        missingDestinationCount: Int,
+        providerFailureCount: Int,
+        missingUndoCount: Int,
+        firstProviderError: String?
+    ) -> MailRootEphemeralToast? {
+        let failedCount = missingDestinationCount + providerFailureCount
+        if failedCount > 0 {
+            let message: String
+            if movedCount > 0 {
+                if missingUndoCount > 0 {
+                    message = String(
+                        format: String(
+                            localized: "Cleaned up %d messages, but %d could not be moved. Undo is unavailable for %d moved message(s) because the provider did not return an undo receipt.",
+                            bundle: .module
+                        ),
+                        movedCount,
+                        failedCount,
+                        missingUndoCount
+                    )
+                } else {
+                    message = String(
+                        format: String(
+                            localized: "Cleaned up %d messages, but %d could not be moved.",
+                            bundle: .module
+                        ),
+                        movedCount,
+                        failedCount
+                    )
+                }
+            } else if providerFailureCount > 0, missingDestinationCount == 0 {
+                message = String(
+                    format: String(
+                        localized: "Quick sweep failed while moving %d messages: %@",
+                        bundle: .module
+                    ),
+                    providerFailureCount,
+                    firstProviderError ?? String(localized: "Unknown error", bundle: .module)
+                )
+            } else if missingDestinationCount > 0, providerFailureCount == 0 {
+                message = String(
+                    localized: "Quick sweep could not move the selected messages because the destination folder was unavailable.",
+                    bundle: .module
+                )
+            } else {
+                message = String(
+                    format: String(
+                        localized: "Quick sweep could not move %d messages because of unavailable folders and provider errors.",
+                        bundle: .module
+                    ),
+                    failedCount
+                )
+            }
+            return MailRootEphemeralToast(
+                message: message,
+                tone: movedCount > 0 ? .warning : .danger
+            )
+        }
+        if movedCount > 0, missingUndoCount > 0 {
+            let message = String(
+                format: String(
+                    localized: "Cleaned up %d messages, but Undo is unavailable for %d moved message(s) because the provider did not return an undo receipt.",
+                    bundle: .module
+                ),
+                movedCount,
+                missingUndoCount
+            )
+            return MailRootEphemeralToast(message: message, tone: .warning)
+        }
+        return nil
+    }
+}
+
 /// Size of the reply docked under the reader (#302).
 enum MailRootInlineReplyLayout {
     /// Tall enough for the action row, From/To/Subject and a few body lines;
@@ -10474,7 +11643,70 @@ enum MailRootInlineReplyLayout {
     static let height: CGFloat = 360
 }
 
+/// Defers building the reader toolbar overflow menu until opened (#269).
+private struct ReaderToolbarDeferredMenu<Content: View>: View {
+    @ViewBuilder let build: () -> Content
+
+    var body: some View {
+        build()
+    }
+}
+
+/// Observes only the selected message's flag state in its own leaf view so
+/// stepping between unflagged messages never rebuilds the detail toolbar (#269).
+private struct ReaderToolbarFlagButton: View {
+    let navigation: MailNavigationState
+    let isDisabled: Bool
+    let showsSingleKeyHints: Bool
+    let onToggle: (MessageHeader) -> Void
+
+    var body: some View {
+        let isFlagged = navigation.selectedHeaderCommandSummary?.isFlagged ?? false
+        let title = isFlagged
+            ? String(localized: "Unflag", bundle: .module)
+            : String(localized: "Flag", bundle: .module)
+        let symbol = isFlagged ? "flag.slash" : "flag"
+        Button {
+            guard let header = navigation.selectedHeader else { return }
+            onToggle(header)
+        } label: {
+            Image(systemName: symbol)
+        }
+        .disabled(isDisabled)
+        .accessibilityLabel(title)
+        .help(MailSingleKeyShortcut.star.help(title, enabled: showsSingleKeyHints))
+    }
+}
+
 #if os(macOS)
+/// Isolates the reader toolbar's snooze toggle in its own leaf view. When no
+/// messages are snoozed, it avoids observing `navigation.selectedHeader` altogether (#269).
+private struct ReaderToolbarSnoozeButton: View {
+    let navigation: MailNavigationState
+    let hasAnySnoozes: Bool
+    let isDisabled: Bool
+    let showsSingleKeyHints: Bool
+    let isSnoozed: (MessageHeader) -> Bool
+    let onToggle: (MessageHeader) -> Void
+
+    var body: some View {
+        let snoozed = hasAnySnoozes && (navigation.selectedHeader.map(isSnoozed) ?? false)
+        let title = snoozed
+            ? String(localized: "Unsnooze", bundle: .module)
+            : String(localized: "Snooze…", bundle: .module)
+        let symbol = snoozed ? "alarm.waves.left.and.right" : "clock"
+        Button {
+            guard let header = navigation.selectedHeader else { return }
+            onToggle(header)
+        } label: {
+            Image(systemName: symbol)
+        }
+        .disabled(isDisabled)
+        .accessibilityLabel(title)
+        .help(MailSingleKeyShortcut.snooze.help(title, enabled: showsSingleKeyHints))
+    }
+}
+
 /// Leaf view hosting the collapsible macOS list search field so keystroke
 /// mutations to `navigation.searchText` stay isolated from `BrevMailRootView`.
 private struct MacListSearchBarLeaf: View {
@@ -10499,6 +11731,7 @@ private struct MacListSearchBarLeaf: View {
             onBeginEditing: {
                 hasEditedSearch = true
                 isSearchFieldToggledOpen = true
+                navigation.cancelPendingMessageListFocusRequest()
             },
             onEndEditing: {
                 // Initial window focus changes must not dismiss the default field.

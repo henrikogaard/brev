@@ -188,12 +188,13 @@ enum MailRootMessageListTitlePolicy {
     }
 
     /// Account scope and unread count for a compact navigation bar or spoken title.
-    static func subtitle(context: String? = nil, unreadCount: Int?) -> String? {
+    static func subtitle(context: String? = nil, unreadCount: Int?, unreadFirst: Bool = false) -> String? {
         var parts: [String] = []
         if let context, !context.isEmpty { parts.append(context) }
         if let unreadCount, unreadCount > 0 {
             parts.append(String(localized: "\(unreadCount) unread", bundle: .module))
         }
+        if unreadFirst { parts.reverse() }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -368,13 +369,9 @@ enum MailRootSettingsToolbarPolicy {
         ) == .navigationTitleMenu
     }
 
-    /// Whether the Mailboxes screen mounts Apple Mail's bottom status + Compose
-    /// bar on iOS.
-    ///
-    /// On regular-width iPad split views the adjacent message list column
-    /// already mounts Compose in its bottom bar, so the sidebar omits the
-    /// duplicate bar and leaves room for the anchored utility dock (#398).
-    static func showsSidebarBottomBar(
+    /// Compact Mailboxes puts Compose and sync status in the navigation bar.
+    /// On iPad the adjacent inbox already provides these actions.
+    static func showsSidebarActions(
         platform: MailRootToolbarPlatform,
         hasContent: Bool,
         isCompactWidth: Bool = true
@@ -438,6 +435,14 @@ enum MailRootDetailToolbarPolicy {
     /// 107ms and 123ms), so the settle has to outlast the longest stall
     /// without making a released divider drag feel laggy.
     static let readerWidthSettleDuration: Duration = .milliseconds(180)
+
+    /// Whether a settled reader width changes what the toolbar already uses.
+    /// At launch the effective width is the one restored from the last
+    /// session, so the first measurement usually matches it. Committing it
+    /// anyway re-rendered the whole window about a second into launch (#269).
+    static func readerWidthNeedsCommit(measured: CGFloat, effective: CGFloat) -> Bool {
+        measured != effective
+    }
 
     /// Narrowest measured macOS reader that shows the reply and filing
     /// capsules in full (#306): the full cluster plus a minimum-width search

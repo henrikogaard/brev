@@ -27,7 +27,7 @@ import SwiftUI
 public struct CalendarEventEditorView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.calendar) private var calendar
+    @Environment(\.timeZone) private var timeZone
     /// The weekday toggle's circle, scaled with Dynamic Type.
     @ScaledMetric(relativeTo: .callout) private var weekdayCircleSize: CGFloat = 36
 
@@ -198,7 +198,7 @@ public struct CalendarEventEditorView: View {
             .foregroundStyle(theme.textPrimary.color)
             Toggle(
                 String(localized: "All day", bundle: .module),
-                isOn: $draft.isAllDay
+                isOn: Binding(get: { draft.isAllDay }, set: { draft.setAllDay($0, timeZone: timeZone) })
             )
             .toggleStyle(.switch)
         }
@@ -208,20 +208,24 @@ public struct CalendarEventEditorView: View {
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             DatePicker(
                 String(localized: "Starts", bundle: .module),
-                selection: $draft.start,
+                selection: Binding(get: { draft.start }, set: { date in
+                    draft.start = date
+                    if draft.isAllDay, draft.end <= date { draft.lastDay = date }
+                }),
                 displayedComponents: draft.isAllDay
                     ? [.date]
                     : [.date, .hourAndMinute]
             )
             DatePicker(
                 String(localized: "Ends", bundle: .module),
-                selection: $draft.end,
+                selection: draft.isAllDay ? $draft.lastDay : $draft.end,
                 in: draft.start...,
                 displayedComponents: draft.isAllDay
                     ? [.date]
                     : [.date, .hourAndMinute]
             )
         }
+        .environment(\.timeZone, draft.isAllDay ? .gmt : timeZone)
     }
 
     private var timeZoneField: some View {
@@ -291,6 +295,7 @@ public struct CalendarEventEditorView: View {
                         in: draft.start...,
                         displayedComponents: [.date]
                     )
+                    .environment(\.timeZone, draft.isAllDay ? .gmt : timeZone)
                 case .afterCount:
                     Stepper(
                         String(
@@ -342,7 +347,7 @@ public struct CalendarEventEditorView: View {
             .background(
                 Circle().fill(selected ? theme.accent.color : theme.bgSecondary.color)
             )
-            .foregroundStyle(selected ? theme.bgPrimary.color : theme.textPrimary.color)
+            .foregroundStyle(selected ? theme.onAccent.color : theme.textPrimary.color)
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         #else
@@ -352,7 +357,7 @@ public struct CalendarEventEditorView: View {
             .background(
                 Circle().fill(selected ? theme.accent.color : theme.bgSecondary.color)
             )
-            .foregroundStyle(selected ? theme.bgPrimary.color : theme.textPrimary.color)
+            .foregroundStyle(selected ? theme.onAccent.color : theme.textPrimary.color)
         #endif
     }
 

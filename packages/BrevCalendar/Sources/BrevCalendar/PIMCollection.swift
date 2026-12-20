@@ -192,11 +192,13 @@ public actor JSONPIMCollectionStore: PIMCollectionStore {
     private func load(for sourceID: PIMSource.ID) throws -> [PIMCollection] {
         if let cached = cache[sourceID] { return cached }
         let url = fileURL(for: sourceID)
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch where isPIMStoreMissingPathError(error) {
             cache[sourceID] = []
             return []
         }
-        let data = try Data(contentsOf: url)
         guard let records = try? JSONDecoder.pimCollectionStore.decode(
             [PIMCollection].self,
             from: data

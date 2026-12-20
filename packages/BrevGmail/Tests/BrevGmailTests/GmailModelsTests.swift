@@ -56,16 +56,16 @@ struct GmailModelsTests {
         #expect(message.labelIDs == ["INBOX"])
     }
 
-    @Test("decodes attachment endpoint responses without filename metadata")
-    func decodesAttachmentResponse() throws {
+    @Test("decodes an identified attachment descriptor without filename metadata")
+    func decodesAttachmentDescriptor() throws {
         let attachment = try JSONDecoder().decode(
             GmailAttachment.self,
-            from: Data("{\"id\":\"a1\",\"size\":12,\"data\":\"YWJj\"}".utf8)
+            from: Data("{\"id\":\"a1\",\"size\":3,\"data\":\"YWJj\"}".utf8)
         )
 
         #expect(attachment.id == "a1")
         #expect(attachment.filename == nil)
-        #expect(attachment.size == 12)
+        #expect(attachment.size == 3)
     }
 
     @Test("decodes Gmail provider attachment IDs separately from stable cache IDs")

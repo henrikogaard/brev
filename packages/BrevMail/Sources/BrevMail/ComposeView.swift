@@ -62,7 +62,9 @@ private extension View {
 }
 #endif
 
-private struct ComposeAutoSaveFingerprint: Equatable {
+/// Everything an autosave writes. A change to any of it schedules an autosave,
+/// and the Mac close compares it with the opening state (`ComposeCloseBaseline`).
+struct ComposeAutoSaveFingerprint: Equatable {
     let senderID: String
     let identityID: String?
     let to: [String]
@@ -238,6 +240,7 @@ enum ComposeRichTextCommand: CaseIterable {
 public struct ComposeView: View {
     @StateObject private var htmlPreviewWebViewStore = HTMLBodyWebViewStore()
     @Environment(\.brevTheme) private var theme
+    @Environment(\.composeContactLookup) private var composeContactLookup
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dismiss) private var dismiss
@@ -259,6 +262,7 @@ public struct ComposeView: View {
     private let quotedMessageBackend: any MailBackend
     private let quotedMessageSourceID: MailSourceID?
     private let senderOptions: [ComposeSenderOption]
+    private let senderSections: [MailSourceSection]
     private let fallbackSenderOption: ComposeSenderOption
     private let backendForSenderSource: @MainActor (MailSourceID?) -> any MailBackend
     private let replyingTo: MessageHeader?
@@ -278,6 +282,7 @@ public struct ComposeView: View {
     @State private var isDraftRestorationCancelled = false
     @State private var restoredBody: ComposeRestoredBody?
     private let aiBackend: (any AIBackend)?
+    private let memoryStore: AgentMemoryStore?
     private let backendSupportsAIWriter: Bool
     private let defaultSenderOptionID: String
     private let signatureContext: ComposeSignatureContext?
@@ -289,9 +294,15 @@ public struct ComposeView: View {
     /// Drive menu entry (#14).
     private let driveFeature: GoogleDriveFeature?
     private let onClose: (() -> Void)?
+    private let onDiscard: (() -> Void)?
     /// A window or sheet of its own, or docked under the reader (#302).
     private let hostStyle: ComposeHostStyle
-    private let onCompletion: (ComposeCompletion) async -> Void
+    private let onScopedCompletion: (ComposeCompletion, MailSourceID?) async -> Void
+
+    private func onCompletion(_ completion: ComposeCompletion) async {
+        await onScopedCompletion(completion, selectedComposeSourceID)
+    }
+
     private let onAcceptedSend: ((Draft, SendResult, MailSourceID?, any MailBackend) async -> Void)?
     var inspection: ((ComposeView) -> Void)?
 
@@ -301,8 +312,8 @@ public struct ComposeView: View {
     @State private var toInputText = ""
     @State private var ccInputText = ""
     @State private var bccInputText = ""
-    @State private var recipientSuggestions: [ComposeRecipientField: RecipientSuggestionBatch] = [:]
-    @State private var recipientLookupTasks: [ComposeRecipientField: Task<Void, Never>] = [:]
+    @State private var recipientSuggestions: RecipientSuggestionBatch?
+    @State private var indexedRecipientSource: MailSourceID?
     @State private var showCc = false
     @State private var showBcc = false
     @State private var showFrom = false
@@ -366,6 +377,9 @@ public struct ComposeView: View {
     /// What the session opened with, so Cancel can tell an edited draft from
     /// an untouched one. Captured on first appearance.
     @State private var dismissalBaseline: ComposeDismissalContent?
+    /// What the session opened with beyond the visible content (sender,
+    /// formatting, attachments, options), for the Mac close.
+    @State private var closeBaseline: ComposeCloseBaseline?
     #if os(iOS)
     @State private var showsCancelOptions = false
     @State private var showsDiscardConfirmation = false
@@ -394,6 +408,8 @@ public struct ComposeView: View {
     @State private var pendingUndoSendProgress = 0.0
     @State private var pendingUndoSendStartedAt: TimeInterval?
     @State private var pendingUndoSendDuration: TimeInterval = 0
+    /// An Undo Send delay of 0 is starting the send without a countdown.
+    @State private var isStartingImmediateSend = false
 
     /// Reference-backed inline-attachment and autosave session state so `close()`
     /// dismissal saves can serialize behind an in-flight autosave, reuse its
@@ -404,6 +420,7 @@ public struct ComposeView: View {
         var staged: [String: ComposeStagedInlineAttachment] = [:]
         var activeAutoSaveTask: Task<Void, Never>?
         var latestSavedRemoteID: String?
+        var attemptedPersistence = false
     }
 
     /// Synchronously captured editor/draft state at `close()` time so a dismissal
@@ -413,6 +430,7 @@ public struct ComposeView: View {
         let draft: Draft
         let cidSourceHTML: String
         let activeCIDs: Set<String>
+        let pendingAttachments: [PendingAttachment]
     }
 
     // #251 Rich-compose: inline images + link sheet
@@ -463,6 +481,7 @@ public struct ComposeView: View {
         existingDraftAttachments: [MIMEMessageAttachment] = [],
         existingDraftIsServerSourced: Bool = false,
         aiBackend: (any AIBackend)? = nil,
+        memoryStore: AgentMemoryStore? = nil,
         backendSupportsAIWriter: Bool? = nil,
         signatureContext: ComposeSignatureContext? = nil,
         composeSecurityDefaults: ComposeSecurityDefaultState = .disabled,
@@ -487,6 +506,7 @@ public struct ComposeView: View {
             existingDraftAttachments: existingDraftAttachments,
             existingDraftIsServerSourced: existingDraftIsServerSourced,
             aiBackend: aiBackend,
+            memoryStore: memoryStore,
             backendSupportsAIWriter: backendSupportsAIWriter,
             signatureContext: signatureContext,
             composeSecurityDefaults: composeSecurityDefaults,
@@ -513,6 +533,7 @@ public struct ComposeView: View {
         existingDraftAttachments: [MIMEMessageAttachment] = [],
         existingDraftIsServerSourced: Bool = false,
         aiBackend: (any AIBackend)? = nil,
+        memoryStore: AgentMemoryStore? = nil,
         backendSupportsAIWriter: Bool? = nil,
         signatureContext: ComposeSignatureContext? = nil,
         composeSecurityDefaults: ComposeSecurityDefaultState = .disabled,
@@ -540,6 +561,7 @@ public struct ComposeView: View {
             existingDraftAttachments: existingDraftAttachments,
             existingDraftIsServerSourced: existingDraftIsServerSourced,
             aiBackend: aiBackend,
+            memoryStore: memoryStore,
             backendSupportsAIWriter: backendSupportsAIWriter,
             signatureContext: signatureContext,
             composeSecurityDefaults: composeSecurityDefaults,
@@ -549,7 +571,7 @@ public struct ComposeView: View {
             driveFeature: driveFeature,
             onClose: onClose,
             onAcceptedSend: onAcceptedSend,
-            onCompletion: onCompletion
+            onCompletion: { completion, _ in await onCompletion(completion) }
         )
     }
 
@@ -560,6 +582,7 @@ public struct ComposeView: View {
         quotedMessageSourceID: MailSourceID? = nil,
         from: Correspondent,
         senderOptions: [ComposeSenderOption],
+        senderSections: [MailSourceSection] = [],
         initialSenderOption: ComposeSenderOption? = nil,
         backendForSenderSource: (@MainActor (MailSourceID?) -> any MailBackend)? = nil,
         replyingTo: MessageHeader? = nil,
@@ -575,6 +598,7 @@ public struct ComposeView: View {
         existingDraftAttachments: [MIMEMessageAttachment] = [],
         existingDraftIsServerSourced: Bool = false,
         aiBackend: (any AIBackend)? = nil,
+        memoryStore: AgentMemoryStore? = nil,
         backendSupportsAIWriter: Bool? = nil,
         signatureContext: ComposeSignatureContext? = nil,
         composeSecurityDefaults: ComposeSecurityDefaultState = .disabled,
@@ -588,8 +612,9 @@ public struct ComposeView: View {
         /// An AI Writer preview to show at once; snapshot tests use it.
         initialAIPreview: ComposeAIPreviewState? = nil,
         onClose: (() -> Void)? = nil,
+        onDiscard: (() -> Void)? = nil,
         onAcceptedSend: ((Draft, SendResult, MailSourceID?, any MailBackend) async -> Void)? = nil,
-        onCompletion: @escaping (ComposeCompletion) async -> Void = { _ in }
+        onCompletion: @escaping (ComposeCompletion, MailSourceID?) async -> Void = { _, _ in }
     ) {
         self.recoveryDefaults = recoveryDefaults
         self.hostStyle = hostStyle
@@ -611,6 +636,7 @@ public struct ComposeView: View {
             ? quotedMessageSourceID
             : (quotedMessageSourceID ?? sourceID)
         self.senderOptions = resolvedSenderOptions
+        self.senderSections = senderSections
         self.fallbackSenderOption = fallbackSenderOption
         defaultSenderOptionID = selectedSenderOption.id
         self.backendForSenderSource = backendForSenderSource ?? { _ in backend }
@@ -620,6 +646,7 @@ public struct ComposeView: View {
         self.prefill = prefill
         self.recoveredDraft = recoveredDraft
         self.existingDraftIsServerSourced = existingDraftIsServerSourced
+        self.memoryStore = memoryStore
         _restoredDraft = State(initialValue: existingDraft)
         let draftRestorationError = existingDraft.flatMap {
             ComposeDraftRestoration.validationError(draft: $0, attachments: existingDraftAttachments)
@@ -638,7 +665,8 @@ public struct ComposeView: View {
         self.isWorkBlocked = isWorkBlocked
         self.driveFeature = driveFeature
         self.onClose = onClose
-        self.onCompletion = onCompletion
+        self.onDiscard = onDiscard
+        onScopedCompletion = onCompletion
         self.onAcceptedSend = onAcceptedSend
         let initialBodyText: String
         if let replyingTo {
@@ -781,10 +809,16 @@ public struct ComposeView: View {
                                 MacComposeToolbarItemIdentifier.more: AnyView(composeSecondaryActionsMenu)
                             ],
                             theme: theme,
-                            sendAction: isSendButtonDisabled ? nil : performSendButtonAction
+                            sendAction: isSendButtonDisabled ? nil : performSendButtonAction,
+                            windowCloseAction: { handleMacCloseRequest($0) }
                         )
                     }
                     .frame(width: 0, height: 0)
+                } else {
+                    // The docked reply has no window of its own: closing the
+                    // main window or quitting saves it the same way.
+                    MacDockedComposeTeardownBridge { handleMacCloseRequest(.teardown) }
+                        .frame(width: 0, height: 0)
                 }
             }
         #endif
@@ -809,6 +843,21 @@ public struct ComposeView: View {
             }
             .task {
                 await importPrefillAttachmentsIfNeeded()
+            }
+            .task(id: activeComposeSourceID) {
+                await RecentRecipientRecorder.shared.recordCachedHistory(
+                    backend: selectedComposeBackend, source: activeComposeSourceID, sections: senderSections
+                )
+                guard !Task.isCancelled else { return }
+                indexedRecipientSource = activeComposeSourceID
+            }
+            .task(id: recipientSearch) {
+                // SwiftUI can coalesce fast edits into one update. Read the live
+                // field after debouncing so the final keystroke is included.
+                if recipientSearch != nil {
+                    try? await Task.sleep(for: .milliseconds(150))
+                }
+                await updateRecipientSuggestions(recipientSearch)
             }
             .sheet(isPresented: $isScheduleSheetPresented) {
                 ScheduleSendSheet(
@@ -846,11 +895,9 @@ public struct ComposeView: View {
                 cancelDraftRestoration()
                 cancelAutoSaveDraftTask()
                 pendingUndoSendTask?.cancel()
-                for task in recipientLookupTasks.values {
-                    task.cancel()
-                }
             }
             .onChange(of: autoSaveFingerprint) {
+                closeBaseline?.observe(autoSaveFingerprint)
                 scheduleAutoSaveAfterInactivity()
             }
             .modifier(ComposeFileImporter(
@@ -877,7 +924,7 @@ public struct ComposeView: View {
                     title: Text(warning.title),
                     message: Text(warning.message),
                     primaryButton: .default(Text("Send Anyway", bundle: .module)) {
-                        Task { await send(bypassingSendGuard: true) }
+                        startSend(bypassingSendGuard: true)
                     },
                     secondaryButton: .cancel()
                 )
@@ -1060,15 +1107,20 @@ public struct ComposeView: View {
                 }
                 .disabled(isBusy)
             GeometryReader { scrollArea in
+                let scrolls = usesScrollableFieldLayout || recipientSuggestions != nil
                 ScrollView {
                     VStack(spacing: 0) {
-                        fieldPanel.disabled(isBusy)
+                        fieldPanel
+                            .fixedSize(horizontal: false, vertical: recipientSuggestions != nil)
+                            .disabled(isBusy)
                         composeEditorContent
                     }
                     .frame(
                         maxWidth: .infinity,
-                        minHeight: usesScrollableFieldLayout ? nil : scrollArea.size.height,
-                        maxHeight: usesScrollableFieldLayout ? nil : scrollArea.size.height,
+                        minHeight: scrolls ? nil : scrollArea.size.height,
+                        // Suggestions participate in the same scroll view as the fields.
+                        // Never compress their hit targets under Subject or the editor.
+                        maxHeight: scrolls ? nil : scrollArea.size.height,
                         alignment: .topLeading
                     )
                     // A vertical ScrollView measures its content at ideal
@@ -1573,6 +1625,7 @@ public struct ComposeView: View {
                         .brevFont(.headline)
                         .foregroundStyle(theme.textPrimary.color)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .accessibilityAddTraits(.isHeader)
                         .allowsHitTesting(false)
                 }
@@ -1652,8 +1705,8 @@ public struct ComposeView: View {
         toolbarButton(
             label: ComposeToolbarAction.close.accessibilityLabel,
             systemImage: "xmark",
-            isDisabled: isBusy,
-            action: close
+            isDisabled: isBusy || pendingUndoSendTask != nil,
+            action: { handleMacCloseRequest() }
         )
         // Docked in the main window, Esc belongs to the list and search; the
         // reply closes only from its own button (#302).
@@ -1661,12 +1714,11 @@ public struct ComposeView: View {
         #endif
     }
 
-    #if os(iOS)
     private var dismissalState: ComposeDismissalState {
         ComposeDismissalState(
             isDirty: isDirtyForDismissal,
             isBusy: isBusy,
-            isUndoSendPending: pendingUndoSendTask != nil,
+            isUndoSendPending: pendingUndoSendTask != nil || isStartingImmediateSend,
             hasCompletedExplicitOperation: hasCompletedExplicitOperation
         )
     }
@@ -1677,6 +1729,7 @@ public struct ComposeView: View {
         return ComposeDismissalPolicy.isDirty(current: currentDismissalContent, baseline: dismissalBaseline)
     }
 
+    #if os(iOS)
     private func handleCancelRequest(_ decision: ComposeDismissalDecision) {
         switch decision {
         case .closeNow:
@@ -1689,6 +1742,60 @@ public struct ComposeView: View {
         case .ignore:
             break
         }
+    }
+    #endif
+
+    #if os(macOS)
+    /// The toolbar's Close and the window's close button, Command-W and
+    /// File > Close (before the window closes) land here. Edits are saved as a
+    /// draft; an untouched compose closes without leaving one.
+    /// Quitting Brev and closing the main window land here with `.teardown`.
+    /// - Returns: Whether the compose closed.
+    @discardableResult
+    private func handleMacCloseRequest(_ reason: ComposeMacCloseReason = .window) -> Bool {
+        // The editor publishes HTML 50 ms after an edit. Publish it now, so a
+        // formatting change made just before Command-W counts, and let the
+        // baseline adopt the editor's first HTML for the opening text.
+        htmlPublicationFlushBox.performFlush()
+        closeBaseline?.observe(autoSaveFingerprint)
+        var state = dismissalState
+        state.isDirty = isDirtyForMacClose
+        switch ComposeDismissalPolicy.macCloseDecision(
+            for: state,
+            isSendingOrSaving: isSending || isSavingDraft || isStartingImmediateSend,
+            hasWrittenDraftInSession: hasWrittenDraftForMacClose,
+            reason: reason
+        ) {
+        case .ignore:
+            return false
+        case .closeWithoutSaving:
+            // Skip the close-time autosave, as iOS Cancel does on a clean draft.
+            hasCompletedExplicitOperation = true
+            close()
+        case .saveAndClose:
+            close(savingWhileBusy: reason == .teardown)
+        case .cancelCountdownThenSaveAndClose:
+            cancelUndoSend()
+            close(savingWhileBusy: true)
+        }
+        return true
+    }
+
+    /// An autosave or save wrote, or is writing, this compose's draft. A
+    /// recovered message counts too: it is saved on close even when untouched,
+    /// so it keeps a draft after its crash-recovery record is forgotten.
+    private var hasWrittenDraftForMacClose: Bool {
+        hasSavedDraftInSession
+            || inlineAttachmentSession.activeAutoSaveTask != nil
+            || inlineAttachmentSession.latestSavedRemoteID != nil
+            || isRecoverySession
+    }
+
+    /// Visible edits, or a change only the autosave fingerprint sees.
+    private var isDirtyForMacClose: Bool {
+        guard !restorationBlocksWork else { return false }
+        if isDirtyForDismissal { return true }
+        return closeBaseline?.hasChanges(comparedWith: autoSaveFingerprint) ?? false
     }
     #endif
 
@@ -1708,13 +1815,28 @@ public struct ComposeView: View {
     }
 
     /// Records the opening state once. Sessions that exist nowhere on the
-    /// server yet (recovered drafts, `mailto:` prefills) are compared against a
-    /// blank compose so Cancel always offers to save them.
+    /// server yet (recovered drafts; `mailto:` prefills on iOS) are compared
+    /// against a blank compose so Cancel always offers to save them. On Mac an
+    /// untouched prefill closes without a draft. A reply's prefill is text the
+    /// user typed in the quick reply field, so it counts as an edit.
     private func captureDismissalBaselineIfNeeded() {
         guard dismissalBaseline == nil else { return }
-        let isUnsavedSession = recoveredDraft != nil
-            || (prefill != nil && restoredDraft == nil && replyingTo == nil && forwardingFrom == nil)
-        dismissalBaseline = isUnsavedSession ? .blank : currentDismissalContent
+        #if os(macOS)
+        let isMac = true
+        #else
+        let isMac = false
+        #endif
+        let isUnsavedSession = ComposeDismissalPolicy.comparesAgainstBlank(
+            isRecoveredDraft: recoveredDraft != nil,
+            isPrefilledNewMessage: prefill != nil && restoredDraft == nil && replyingTo == nil && forwardingFrom == nil,
+            isMac: isMac
+        )
+        dismissalBaseline = ComposeDismissalPolicy.openingBaseline(
+            for: currentDismissalContent,
+            comparesAgainstBlank: isUnsavedSession,
+            carriesQuickReplyText: replyingTo != nil && restoredDraft == nil && prefill?.bodyText.isEmpty == false
+        )
+        closeBaseline = ComposeCloseBaseline(autoSaveFingerprint)
     }
 
     #if os(iOS)
@@ -2247,6 +2369,8 @@ public struct ComposeView: View {
             isScheduled: scheduledSendDate != nil,
             isEnabled: canPresentScheduleSend,
             hitTargetSize: toolbarMetrics.hitTargetSize,
+            compactDiameter: composeLayoutPlatform == .regularIOS
+                ? nil : ComposeLayoutPolicy.sendButtonVisualDiameter(for: composeLayoutPlatform),
             action: presentScheduleSendSheet
         )
     }
@@ -2277,10 +2401,32 @@ public struct ComposeView: View {
         if pendingUndoSendTask != nil {
             cancelUndoSend()
         } else {
-            beginUndoSend {
-                await send()
-            }
+            startSend(bypassingSendGuard: false)
         }
+    }
+
+    /// Runs the security and send-warning checks before the Undo Send
+    /// countdown, so a warning never follows the countdown (`ComposeSendStart`).
+    private func startSend(bypassingSendGuard: Bool) {
+        if let securityWarning = sendSecurityWarning() {
+            errorMessage = securityWarning
+            return
+        }
+        ComposeSendStart.start(
+            bypassingSendGuard: bypassingSendGuard,
+            snapshot: { currentSendGuardSnapshot() },
+            preferences: ComposeSendGuardPreferences.load(),
+            warn: { pendingSendGuardWarning = $0 },
+            beginCountdown: { beginUndoSend(action: $0) },
+            send: { skipsSendGuard in
+                // Tracked so quitting Brev mid-send waits for it (bounded). Run
+                // in place so `isSending` is set in the same main-actor turn the
+                // countdown ends; a close in between would save a draft of it.
+                await ComposeDismissalSaveTracker.shared.perform {
+                    await send(bypassingSendGuard: skipsSendGuard)
+                }
+            }
+        )
     }
 
     private var sendButton: some View {
@@ -2463,8 +2609,6 @@ public struct ComposeView: View {
                     recipients: $to,
                     inputText: $toInputText,
                     suggestions: suggestions(for: .to),
-                    onInputTextChanged: { query in updateRecipientSuggestions(for: .to, query: query) },
-                    onSuggestionSelected: { _ in clearRecipientSuggestions(for: .to) },
                     focusedField: $focusedField,
                     field: .to,
                     onSubmit: { advanceFocus(from: .to) }
@@ -2478,8 +2622,6 @@ public struct ComposeView: View {
                     recipients: $to,
                     inputText: $toInputText,
                     suggestions: suggestions(for: .to),
-                    onInputTextChanged: { query in updateRecipientSuggestions(for: .to, query: query) },
-                    onSuggestionSelected: { _ in clearRecipientSuggestions(for: .to) },
                     focusedField: $focusedField,
                     field: .to,
                     onSubmit: { advanceFocus(from: .to) }
@@ -2497,8 +2639,6 @@ public struct ComposeView: View {
                     recipients: $cc,
                     inputText: $ccInputText,
                     suggestions: suggestions(for: .cc),
-                    onInputTextChanged: { query in updateRecipientSuggestions(for: .cc, query: query) },
-                    onSuggestionSelected: { _ in clearRecipientSuggestions(for: .cc) },
                     focusedField: $focusedField,
                     field: .cc,
                     onSubmit: { advanceFocus(from: .cc) }
@@ -2515,8 +2655,6 @@ public struct ComposeView: View {
                     recipients: $bcc,
                     inputText: $bccInputText,
                     suggestions: suggestions(for: .bcc),
-                    onInputTextChanged: { query in updateRecipientSuggestions(for: .bcc, query: query) },
-                    onSuggestionSelected: { _ in clearRecipientSuggestions(for: .bcc) },
                     focusedField: $focusedField,
                     field: .bcc,
                     onSubmit: { advanceFocus(from: .bcc) }
@@ -2599,21 +2737,41 @@ public struct ComposeView: View {
         }
         .frame(minHeight: headerRowMinHeight, alignment: .leading)
         #else
-        HStack(alignment: .center, spacing: BrevSpacing.sm) {
+        let layout = isAccessibilityFieldLayout
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: BrevSpacing.xs))
+            : AnyLayout(HStackLayout(spacing: BrevSpacing.sm))
+        layout {
             Button(action: expandOptionalFields) {
-                Text(String(localized: "Cc/Bcc, From: \(currentFromEmail)", bundle: .module))
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                Group {
+                    if isAccessibilityFieldLayout {
+                        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+                            Text("Cc/Bcc", bundle: .module)
+                                .brevFont(.subheadline)
+                                .foregroundStyle(theme.semanticAccent.color)
+                            Text(verbatim: currentFromEmail)
+                                .brevFont(.caption)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
+                        Text(String(localized: "Cc/Bcc, From: \(currentFromEmail)", bundle: .module))
+                            .brevFont(.subheadline)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                .foregroundStyle(theme.textSecondary.color)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: headerRowMinHeight, alignment: .leading)
+                // Include the row's existing divider spacing in the tap target.
+                .padding(.vertical, fieldVerticalPadding)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .padding(.vertical, -fieldVerticalPadding)
             .accessibilityLabel(String(localized: "Cc/Bcc, From: \(currentFromEmail)", bundle: .module))
             if showsSignaturePickerInFoldedRow {
                 fromRowSignaturePicker
-                    .fixedSize()
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         // Rows stack at accessibility sizes, so only their content sets the height.
@@ -2636,100 +2794,71 @@ public struct ComposeView: View {
         !isCcFieldVisible && !isBccFieldVisible && !isFromFieldVisible
     }
 
-    private func suggestions(for field: ComposeRecipientField) -> [RecipientAutocompleteSuggestion] {
-        let input = switch field {
-        case .to: toInputText
-        case .cc: ccInputText
-        case .bcc: bccInputText
-        }
-        return recipientSuggestions[field]?.visible(input: input, sourceID: activeComposeSourceID) ?? []
+    private var recipientSearch: ComposeRecipientSearch? {
+        ComposeRecipientSearch(focus: focusedField, to: toInputText, cc: ccInputText, bcc: bccInputText,
+                               source: activeComposeSourceID, historyLoaded: indexedRecipientSource == activeComposeSourceID)
     }
 
-    private func clearRecipientSuggestions(for field: ComposeRecipientField) {
-        recipientLookupTasks.removeValue(forKey: field)?.cancel()
-        recipientSuggestions[field] = nil
+    private func suggestions(for field: ComposeFocusField) -> [RecipientAutocompleteSuggestion] {
+        guard let search = recipientSearch, search.field == field else { return [] }
+        return recipientSuggestions?.visible(input: search.query.text, sourceID: search.query.sourceID) ?? []
     }
 
-    private func updateRecipientSuggestions(for field: ComposeRecipientField, query: String) {
-        recipientLookupTasks.removeValue(forKey: field)?.cancel()
-        guard let lookupQuery = ComposeRecipientAutocomplete.query(
-            text: query,
-            sourceID: activeComposeSourceID
-        ) else {
-            clearRecipientSuggestions(for: field)
+    private func updateRecipientSuggestions(_ search: ComposeRecipientSearch?) async {
+        guard !Task.isCancelled else { return }
+        guard let search else {
+            recipientSuggestions = nil
             return
         }
+        let lookupQuery = search.query
         let recentRecipientLookup = RecentRecipientLookup.shared
-        let provider = selectedComposeBackend.extensionService(ContactLookupProviding.self)
+        let provider = ComposeRecipientAutocomplete.contactLookup(backend: selectedComposeBackend, session: composeContactLookup)
+        let ownAddresses = Set(([selectedComposeBackend.account.emailAddress, selectedSenderOption.email] +
+                aliases.map(\.email)).map { $0.lowercased() })
         let usesAppleContacts = RecipientSuggestionSettings.load().useAppleContacts
-        recipientLookupTasks[field] = Task { @MainActor in
-            do {
-                try await Task.sleep(nanoseconds: 150_000_000)
-                guard !Task.isCancelled else { return }
+        let recentRecipients = await recentRecipientLookup.recipients(
+            matching: lookupQuery.text,
+            accountID: lookupQuery.sourceID.accountID
+        )
+        guard !Task.isCancelled else { return }
 
-                let recentRecipients = await recentRecipientLookup.recipients(
-                    matching: lookupQuery.text,
-                    accountID: lookupQuery.sourceID.accountID
-                )
-                guard !Task.isCancelled else { return }
-
-                @MainActor func publish(_ candidates: [RecipientAutocompleteCandidate], isFinal: Bool) {
-                    let liveInput = switch field {
-                    case .to: toInputText
-                    case .cc: ccInputText
-                    case .bcc: bccInputText
-                    }
-                    guard !Task.isCancelled, let rows = ComposeRecipientAutocomplete.updatedSuggestions(
-                        for: lookupQuery, input: liveInput, sourceID: activeComposeSourceID,
-                        candidates: candidates, recipients: recipients(for: field), isFinal: isFinal
-                    ) else { return }
-                    recipientSuggestions[field] = RecipientSuggestionBatch(request: lookupQuery, rows: rows)
-                }
-                var candidates = recentRecipients.map { recipient in
-                    RecipientAutocompleteCandidate(
-                        result: ContactLookupResult(
-                            id: "recent-recipient-\(recipient.id)",
-                            displayName: recipient.displayName,
-                            email: recipient.email,
-                            sourceID: lookupQuery.sourceID
-                        ),
-                        source: .recentRecipients
-                    )
-                }
-                publish(candidates, isFinal: !usesAppleContacts && provider == nil)
-                if usesAppleContacts {
-                    let appleContacts = await SystemContactsRecipientLookup.shared.contacts(matching: lookupQuery)
-                    guard !Task.isCancelled else { return }
-                    let contacts = appleContacts.map {
-                        RecipientAutocompleteCandidate(result: $0, source: .appleContacts)
-                    }
-                    candidates.insert(contentsOf: contacts, at: 0)
-                    publish(candidates, isFinal: provider == nil)
-                }
-                if let provider {
-                    let providerCandidates = await ComposeRecipientAutocomplete.providerCandidates {
-                        try await provider.contacts(matching: lookupQuery)
-                    }
-                    guard !Task.isCancelled else { return }
-                    candidates += providerCandidates
-                    publish(candidates, isFinal: true)
-                }
-            } catch {
-                if !Task.isCancelled {
-                    clearRecipientSuggestions(for: field)
-                }
-            }
+        @MainActor func publish(_ candidates: [RecipientAutocompleteCandidate], isFinal: Bool) {
+            guard !Task.isCancelled, recipientSearch == search,
+                  let rows = ComposeRecipientAutocomplete.updatedSuggestions(
+                      for: lookupQuery, input: search.query.text, sourceID: activeComposeSourceID,
+                      candidates: candidates, recipients: to + cc + bcc, isFinal: isFinal
+                  ) else { return }
+            recipientSuggestions = rows.isEmpty ? nil : RecipientSuggestionBatch(request: lookupQuery, rows: rows)
         }
-    }
-
-    private func recipients(for field: ComposeRecipientField) -> [String] {
-        switch field {
-        case .to:
-            return to
-        case .cc:
-            return cc
-        case .bcc:
-            return bcc
+        var candidates = recentRecipients.filter { !ownAddresses.contains($0.email.lowercased()) }.map { recipient in
+            RecipientAutocompleteCandidate(
+                result: ContactLookupResult(
+                    id: "recent-recipient-\(recipient.id)",
+                    displayName: recipient.displayName,
+                    email: recipient.email,
+                    sourceID: lookupQuery.sourceID
+                ),
+                source: .recentRecipients,
+                previouslySentTo: recipient.lastSentAt != nil
+            )
+        }
+        publish(candidates, isFinal: !usesAppleContacts && provider == nil)
+        if usesAppleContacts {
+            let appleContacts = await SystemContactsRecipientLookup.shared.contacts(matching: lookupQuery)
+            guard !Task.isCancelled else { return }
+            let contacts = appleContacts.map {
+                RecipientAutocompleteCandidate(result: $0, source: .appleContacts)
+            }
+            candidates.insert(contentsOf: contacts, at: 0)
+            publish(candidates, isFinal: provider == nil)
+        }
+        if let provider {
+            let providerCandidates = await ComposeRecipientAutocomplete.providerCandidates {
+                try await provider.contacts(matching: lookupQuery)
+            }
+            guard !Task.isCancelled else { return }
+            candidates += providerCandidates
+            publish(candidates, isFinal: true)
         }
     }
 
@@ -2838,7 +2967,7 @@ public struct ComposeView: View {
                         .foregroundStyle(theme.textTertiary.color)
                 }
                 .brevFont(.footnote)
-                .frame(height: ComposeLayout.fieldAccessorySize)
+                .frame(minHeight: ComposeLayout.fieldAccessorySize)
             }
             .menuStyle(.borderlessButton)
             .lineLimit(1)
@@ -3003,7 +3132,7 @@ public struct ComposeView: View {
                     Text(draftRestorationError ?? ComposeDraftBodyRestoration.unsupportedMessage)
                         .foregroundStyle(theme.textSecondary.color)
                 }
-                Button(String(localized: "Close", bundle: .module), action: close)
+                Button(String(localized: "Close", bundle: .module)) { close() }
             }
             .padding(BrevSpacing.lg)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3790,7 +3919,11 @@ public struct ComposeView: View {
     private func beginUndoSend(action: @escaping @MainActor () async -> Void) {
         let delaySeconds = ComposeUndoSendPolicy.delaySeconds()
         guard delaySeconds > 0 else {
+            // Until `send()` sets `isSending`, this keeps a close from
+            // slipping in and abandoning the send.
+            isStartingImmediateSend = true
             Task { @MainActor in
+                defer { isStartingImmediateSend = false }
                 try? await ComposeUndoSendCountdown.run(
                     delaySeconds: delaySeconds,
                     onProgress: { _, _ in },
@@ -3964,9 +4097,67 @@ public struct ComposeView: View {
         await executeAIRequest(preview, backend: backend)
     }
 
+    private func currentVoiceStyleConsentPolicy(for aiBackend: any AIBackend) -> ComposeVoiceStyleContext.ConsentPolicy {
+        let allowVoiceMatching = AIWriterSettings.load(from: .standard).isComposeVoiceMatchingAvailable
+        guard allowVoiceMatching else {
+            return ComposeVoiceStyleContext.ConsentPolicy(
+                allowVoiceMatching: false,
+                allowSentSamples: false,
+                allowMemoryFacts: false
+            )
+        }
+        if aiBackend.capabilities.contains(.externalAgentSession) {
+            let access = AgentAccessSettings.load(from: .standard)
+            let accountConsented = access.isEnabled && access.isAccountEnabled(selectedComposeBackend.account.id)
+            return ComposeVoiceStyleContext.ConsentPolicy(
+                allowVoiceMatching: true,
+                allowSentSamples: accountConsented,
+                allowMemoryFacts: accountConsented && access.canReadAgentMemory
+            )
+        }
+        return ComposeVoiceStyleContext.ConsentPolicy(
+            allowVoiceMatching: true,
+            allowSentSamples: true,
+            allowMemoryFacts: true
+        )
+    }
+
+    private func currentVoiceStyleRecipients() -> [String] {
+        // Match strictly against actual draft recipients (To + Cc, including uncommitted text).
+        // Never append `replyingTo?.from.email` so replacing a recipient or honoring Reply-To
+        // never leaks prior Sent samples for the original sender.
+        ComposeVoiceStyleContext.draftRecipientEmails(
+            to: to,
+            toInputText: toInputText,
+            cc: cc,
+            ccInputText: ccInputText
+        )
+    }
+
+    private func loadLocalVoiceStyleContext(for aiBackend: any AIBackend) async -> ComposeVoiceStyleContext {
+        let startingBackend = selectedComposeBackend
+        return await ComposeVoiceStyleContext.loadLocalForPinnedBackend(
+            startingBackend: startingBackend,
+            currentAccountID: { selectedComposeBackend.account.id },
+            recipientEmails: { currentVoiceStyleRecipients() },
+            consentPolicy: { currentVoiceStyleConsentPolicy(for: aiBackend) },
+            memoryStore: memoryStore
+        )
+    }
+
     private func runAIPromptDraft(_ prompt: String, backend: any AIBackend) async {
-        guard let context = ComposeAIGenerativeContext.promptDraft(prompt: prompt) else { return }
-        guard disabledReasonForPromptEntry() == nil else { return }
+        guard AIWriterSettings.load(from: .standard).isAvailable,
+              disabledReasonForPromptEntry() == nil
+        else { return }
+        let voiceStyle = await loadLocalVoiceStyleContext(for: backend)
+        guard AIWriterSettings.load(from: .standard).isAvailable,
+              disabledReasonForPromptEntry() == nil
+        else { return }
+        guard let context = ComposeAIGenerativeContext.promptDraft(
+            prompt: prompt,
+            voiceStyle: voiceStyle.isEmpty ? nil : voiceStyle
+        ) else { return }
+        let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let request = ComposeAIShortcutRequest(
             action: .improveWriting,
             bodyText: bodyText,
@@ -3977,7 +4168,8 @@ public struct ComposeView: View {
             request: request,
             backend: backend,
             operation: .generateReply(messages: context.messages, instruction: context.instruction),
-            originalText: prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            originalText: trimmedPrompt,
+            promptText: trimmedPrompt
         )
         await executeAIRequest(preview, backend: backend)
     }
@@ -3991,17 +4183,21 @@ public struct ComposeView: View {
         let originalText: String?
         switch action {
         case .draftReply:
+            let voiceStyle = await loadLocalVoiceStyleContext(for: backend)
             context = ComposeAIGenerativeContext.replyDraft(
                 replyingTo: replyingTo,
-                draftBody: bodyText
+                draftBody: bodyText,
+                voiceStyle: voiceStyle.isEmpty ? nil : voiceStyle
             )
             applyTarget = .body
             originalText = context?.messages.map(\.content).joined(separator: "\n\n")
         case .replyStarter(let starter):
+            let voiceStyle = await loadLocalVoiceStyleContext(for: backend)
             context = ComposeAIGenerativeContext.replyDraft(
                 replyingTo: replyingTo,
                 draftBody: bodyText,
-                guidance: starter.guidance
+                guidance: starter.guidance,
+                voiceStyle: voiceStyle.isEmpty ? nil : voiceStyle
             )
             applyTarget = .body
             originalText = context?.messages.map(\.content).joined(separator: "\n\n")
@@ -4016,7 +4212,9 @@ public struct ComposeView: View {
             return
         }
         guard let context else { return }
-        guard canStartAIAction(action) else { return }
+        guard AIWriterSettings.load(from: .standard).isAvailable,
+              canStartAIAction(action)
+        else { return }
         let request = ComposeAIShortcutRequest(
             action: .improveWriting,
             bodyText: bodyText,
@@ -4039,7 +4237,8 @@ public struct ComposeView: View {
         backend: any AIBackend,
         operation: ComposeAIPreviewOperation,
         applyTarget: ComposeAIPreviewApplyTarget = .body,
-        originalText: String? = nil
+        originalText: String? = nil,
+        promptText: String? = nil
     ) -> ComposeAIPreviewState {
         nextAIPreviewID += 1
         let preview = ComposeAIPreviewState(
@@ -4050,7 +4249,8 @@ public struct ComposeView: View {
             phase: .loading,
             operation: operation,
             applyTarget: applyTarget,
-            originalText: originalText
+            originalText: originalText,
+            promptText: promptText
         )
         aiPreview = preview
         return preview
@@ -4190,6 +4390,19 @@ public struct ComposeView: View {
 
     private func retryAIPreview(_ preview: ComposeAIPreviewState) {
         guard let aiBackend else { return }
+        let canStartRetry: () -> Bool = {
+            guard AIWriterSettings.load(from: .standard).isAvailable else {
+                return false
+            }
+            if preview.action == .draftFromPrompt {
+                return disabledReasonForPromptEntry() == nil
+            }
+            return canStartAIAction(preview.action)
+        }
+        guard canStartRetry() else {
+            aiPreview = nil
+            return
+        }
         guard preview.canRetry(
             currentBodyText: bodyText,
             currentSelection: bodySelection,
@@ -4198,19 +4411,48 @@ public struct ComposeView: View {
             aiPreview = preview.failed(with: ComposePresentation.aiShortcutStaleResponseMessage)
             return
         }
+        nextAIPreviewID += 1
         let loadingPreview = ComposeAIPreviewState(
-            id: preview.id,
+            id: nextAIPreviewID,
             action: preview.action,
             request: preview.request,
-            providerLabel: preview.providerLabel,
+            providerLabel: aiBackend.transparencyLabel,
             phase: .loading,
             operation: preview.operation,
             applyTarget: preview.applyTarget,
-            originalText: preview.originalTextOverride
+            originalText: preview.originalTextOverride,
+            promptText: preview.promptText
         )
         aiPreview = loadingPreview
         Task {
-            await executeAIRequest(loadingPreview, backend: aiBackend)
+            guard let rebuilt = await ComposeAIPreviewRetryResolver.rebuildForRetry(
+                preview: loadingPreview,
+                providerLabel: aiBackend.transparencyLabel,
+                currentBodyText: bodyText,
+                currentSelection: bodySelection,
+                currentSubject: subject,
+                replyingTo: replyingTo,
+                loadVoiceStyle: { await loadLocalVoiceStyleContext(for: aiBackend) }
+            ) else {
+                updateAIPreview(loadingPreview) { current in
+                    current.failed(with: ComposePresentation.aiShortcutStaleResponseMessage)
+                }
+                return
+            }
+            guard aiPreview?.id == loadingPreview.id else { return }
+            guard canStartRetry(),
+                  rebuilt.canRetry(
+                      currentBodyText: bodyText,
+                      currentSelection: bodySelection,
+                      currentSubject: subject
+                  ) else {
+                updateAIPreview(loadingPreview) { current in
+                    current.failed(with: ComposePresentation.aiShortcutStaleResponseMessage)
+                }
+                return
+            }
+            aiPreview = rebuilt
+            await executeAIRequest(rebuilt, backend: aiBackend)
         }
     }
 
@@ -4375,14 +4617,13 @@ public struct ComposeView: View {
         guard !didApplyInitialFocus else { return }
         #if os(iOS)
         didApplyInitialFocus = true
-        let field = ComposeFocusPolicy.initialField(
-            hasRecipients: !to.isEmpty,
-            hasSubject: !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        )
         // A focus change made while the sheet is still sliding up is dropped.
         try? await Task.sleep(nanoseconds: 450_000_000)
-        guard !Task.isCancelled else { return }
-        moveFocus(to: field)
+        guard !Task.isCancelled, focusedField == nil, bodyFocusRequest == nil else { return }
+        moveFocus(to: ComposeFocusPolicy.initialField(
+            hasRecipients: !to.isEmpty,
+            hasSubject: !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        ))
         #else
         guard hostStyle == .inline else { return }
         didApplyInitialFocus = true
@@ -4496,7 +4737,7 @@ public struct ComposeView: View {
     /// previously saved/restored draft to delete.
     private var isDiscardDisabled: Bool {
         isInteractionBlocked
-            || (!canSave && savedDraftRemoteID == nil && restoredDraft == nil)
+            || (!canSave && !hasPersistedDraft)
     }
 
     private var isBusy: Bool {
@@ -4529,27 +4770,32 @@ public struct ComposeView: View {
         )
     }
 
+    /// The S/MIME problem that blocks sending, if any: an account that cannot
+    /// sign or encrypt, or a missing trusted identity.
+    private func sendSecurityWarning() -> String? {
+        if let unsupportedWarning = ComposeSecurityPresentation.unsupportedBackendWarning(
+            isSigningEnabled: signMessage,
+            isEncryptionEnabled: encryptMessage,
+            supportsOutboundSMIME: selectedComposeBackend.extendedCapabilities.contains(.outboundSMIME)
+        ) {
+            return unsupportedWarning
+        }
+        return ComposeSecurityPresentation.missingKeyWarning(
+            isSigningEnabled: signMessage,
+            hasTrustedSigningIdentity: hasTrustedSigningIdentity,
+            isEncryptionEnabled: encryptMessage,
+            hasTrustedEncryptionIdentity: hasTrustedEncryptionIdentity
+        )
+    }
+
     func send(bypassingSendGuard: Bool = false) async {
         guard canSend else { return }
         guard !ComposeQuotedBodyUpgradePolicy.blocksSending(
             isUpgradePending: isQuotedBodyUpgradePending
         ) else { return }
         guard canStartComposeOperation(kind: .send) else { return }
-        if let unsupportedWarning = ComposeSecurityPresentation.unsupportedBackendWarning(
-            isSigningEnabled: signMessage,
-            isEncryptionEnabled: encryptMessage,
-            supportsOutboundSMIME: selectedComposeBackend.extendedCapabilities.contains(.outboundSMIME)
-        ) {
-            errorMessage = unsupportedWarning
-            return
-        }
-        if let missingKeyWarning = ComposeSecurityPresentation.missingKeyWarning(
-            isSigningEnabled: signMessage,
-            hasTrustedSigningIdentity: hasTrustedSigningIdentity,
-            isEncryptionEnabled: encryptMessage,
-            hasTrustedEncryptionIdentity: hasTrustedEncryptionIdentity
-        ) {
-            errorMessage = missingKeyWarning
+        if let securityWarning = sendSecurityWarning() {
+            errorMessage = securityWarning
             return
         }
         if !bypassingSendGuard,
@@ -4615,18 +4861,26 @@ public struct ComposeView: View {
     /// Deletes the current draft (locally staged or remotely saved) and
     /// closes without auto-saving. Drafts lists refresh from the backend's
     /// own removal event, so no completion payload is emitted here.
-    private func discardDraft() async {
+    func discardDraft() async {
         guard !isInteractionBlocked else { return }
         cancelAutoSaveDraftTask()
+        isSavingDraft = true
+        defer { isSavingDraft = false }
+        // Cancel the debounce, but let a write already handed to the provider
+        // finish and publish its identity before deciding what to delete.
+        await inlineAttachmentSession.activeAutoSaveTask?.value
         let backend = selectedComposeBackend
         let sourceID = selectedComposeSourceID
         let draft = currentDraft()
-        let pendingOperation = activeComposeOperationRequest
         do {
-            if let sourceID {
-                try await backend.discard(draftID: draft.id, sourceID: sourceID)
-            } else {
-                try await backend.discard(draftID: draft.id)
+            let hasLocalCopy = hasSavedDraftInSession || (restoredDraft != nil && !existingDraftIsServerSourced)
+            if let id = ComposeDraftRestoration.discardID(
+                for: draft, isServerSourced: existingDraftIsServerSourced, hasLocalCopy: hasLocalCopy
+            ) {
+                try await backend.discard(draftID: id, confirmedRemoteID: draft.remoteID, sourceID: sourceID)
+            } else if inlineAttachmentSession.attemptedPersistence {
+                // A failed save or send can stage local data. Never probe the server for a local UUID.
+                try await backend.discard(draftID: draft.id, confirmedRemoteID: nil, sourceID: sourceID)
             }
         } catch {
             errorMessage = String(
@@ -4635,14 +4889,17 @@ public struct ComposeView: View {
             )
             return
         }
-        if let pendingOperation, pendingOperation.kind == .autoSaveDraft {
-            finishComposeOperation(pendingOperation)
-        }
-        ComposeDraftRecoveryStore.clear(matching: draft, accountID: backend.account.id, sourceID: sourceID)
+        ComposeDraftRecoveryStore.clear(
+            matching: draft,
+            accountID: backend.account.id,
+            sourceID: sourceID,
+            defaults: recoveryDefaults
+        )
         savedDraftRemoteID = nil
         inlineAttachmentSession.latestSavedRemoteID = nil
         hasSavedDraftInSession = false
         hasCompletedExplicitOperation = true
+        onDiscard?()
         close()
     }
 
@@ -4748,6 +5005,7 @@ public struct ComposeView: View {
                 let preservedQuoteCIDs = body.preservedQuotedHTML.map(ComposeInlineImageRegistry.contentIDs(inHTML:)) ?? []
                 inlineImageRegistry.setProtectedContentIDs(preservedQuoteCIDs)
                 dismissalBaseline = currentDismissalContent
+                closeBaseline = ComposeCloseBaseline(autoSaveFingerprint)
                 draftRecoveryNotice = recoveredDraft != nil ? .recovered : nil
                 isDraftRestorationPending = false
             } catch is CancellationError {
@@ -4783,16 +5041,13 @@ public struct ComposeView: View {
     /// Reply and forward windows never write one.
     private func forgetNewMessageRecovery(draftID: String, remoteID: String?) {
         guard replyingTo == nil, forwardingFrom == nil else { return }
-        let sources = Set([sourceID, selectedComposeSourceID])
-        for source in sources {
-            ComposeDraftRecoveryStore.clear(
-                draftID: draftID,
-                remoteID: remoteID,
-                accountID: backendForSenderSource(source).account.id,
-                sourceID: source,
-                defaults: recoveryDefaults
-            )
-        }
+        ComposeDraftRecoveryStore.clear(
+            draftID: draftID,
+            remoteID: remoteID,
+            accountID: selectedComposeBackend.account.id,
+            sourceID: selectedComposeSourceID,
+            defaults: recoveryDefaults
+        )
     }
 
     /// Replaces a refused recovery with the state of a fresh New Message.
@@ -4818,6 +5073,7 @@ public struct ComposeView: View {
         errorMessage = nil
         draftRestorationError = nil
         dismissalBaseline = currentDismissalContent
+        closeBaseline = ComposeCloseBaseline(autoSaveFingerprint)
     }
 
     private func cancelDraftRestoration() {
@@ -4826,7 +5082,10 @@ public struct ComposeView: View {
         draftRestorationTask?.cancel()
     }
 
-    func close() {
+    /// Closes the compose, saving unsaved work as a draft.
+    /// - Parameter savingWhileBusy: Save even while AI Writer runs; quitting
+    ///   cannot wait for it.
+    func close(savingWhileBusy: Bool = false) {
         cancelDraftRestoration()
         cancelAutoSaveDraftTask()
         // Flush any debounced rich HTML edits synchronously while the editor is
@@ -4838,17 +5097,19 @@ public struct ComposeView: View {
         if ComposeAutoSavePolicy.shouldAutoSaveOnDismiss(
             canSave: canSave,
             hasPersistedDraft: hasPersistedDraft,
-            isBusy: isBusy,
+            isBusy: isBusy && !savingWhileBusy,
             hasCompletedExplicitOperation: hasCompletedExplicitOperation
         ) {
             let dismissalSnapshot = DismissalSaveSnapshot(
                 draft: currentDraft(),
                 cidSourceHTML: fullInlineCIDSourceHTML,
-                activeCIDs: activeInlineContentIDs
+                activeCIDs: activeInlineContentIDs,
+                pendingAttachments: pendingAttachments
             )
             let inFlightAutoSave = inlineAttachmentSession.activeAutoSaveTask
             inlineAttachmentSession.isDismissalSaveInFlight = true
-            Task { @MainActor in
+            // Tracked so quitting Brev waits for this save (bounded).
+            ComposeDismissalSaveTracker.shared.track { @MainActor in
                 defer {
                     inlineAttachmentSession.isDismissalSaveInFlight = false
                     invalidateComposeOperation()
@@ -4871,20 +5132,21 @@ public struct ComposeView: View {
     }
 
     func autoSaveDraftOnDismiss() async {
-        await autoSaveDraft(requireApplicableResponse: false, dismissalSnapshot: nil)
+        await autoSaveDraft(requireApplicableResponse: false, dismissalSnapshot: nil, isDismissal: true)
     }
 
     private func autoSaveDraftOnDismiss(snapshot: DismissalSaveSnapshot) async {
-        await autoSaveDraft(requireApplicableResponse: false, dismissalSnapshot: snapshot)
+        await autoSaveDraft(requireApplicableResponse: false, dismissalSnapshot: snapshot, isDismissal: true)
     }
 
     func autoSaveDraftAfterInactivity() async {
-        await autoSaveDraft(requireApplicableResponse: true, dismissalSnapshot: nil)
+        await autoSaveDraft(requireApplicableResponse: true, dismissalSnapshot: nil, isDismissal: false)
     }
 
     private func autoSaveDraft(
         requireApplicableResponse: Bool,
-        dismissalSnapshot: DismissalSaveSnapshot?
+        dismissalSnapshot: DismissalSaveSnapshot?,
+        isDismissal: Bool = false
     ) async {
         if dismissalSnapshot != nil {
             guard !isWorkBlocked, !restorationBlocksWork else { return }
@@ -4909,7 +5171,11 @@ public struct ComposeView: View {
                 }
             }
             do {
-                let saved = try await persistDraft(for: request, dismissalSnapshot: dismissalSnapshot)
+                let saved = try await persistDraft(
+                    for: request,
+                    dismissalSnapshot: dismissalSnapshot,
+                    isDismissal: isDismissal
+                )
                 if requireApplicableResponse {
                     guard canApplyComposeOperationResponse(request) else { return }
                 }
@@ -4957,7 +5223,10 @@ public struct ComposeView: View {
     /// `inlineAttachmentSession.staged` for the lifetime of the compose session so
     /// Undo after an autosave still has the image bytes and attachment ID
     /// available; outgoing drafts only include `activeInlineContentIDs`.
-    private func stageInlineImages(cidSourceHTML: String? = nil) async throws {
+    private func stageInlineImages(
+        cidSourceHTML: String? = nil,
+        regularAttachments: [PendingAttachment]? = nil
+    ) async throws {
         if restorationBlocksWork {
             throw MailBackendError
                 .backendSpecific(message: draftRestorationError ?? ComposeDraftRestoration.recoveryUnavailableMessage)
@@ -4969,7 +5238,9 @@ public struct ComposeView: View {
             reconcileRegistry: false
         )
         var remaining = ComposeAttachmentImport.maxAttachmentByteCount
-        let sizes = pendingAttachments.map { ($0.filename, $0.data.count) } + images.map { ($0.filename, $0.data.count) }
+        let effectiveRegularAttachments = regularAttachments ?? pendingAttachments
+        let sizes = effectiveRegularAttachments.map { ($0.filename, $0.data.count) }
+            + images.map { ($0.filename, $0.data.count) }
         for (filename, count) in sizes {
             guard count <= remaining else {
                 throw MailBackendError
@@ -4988,6 +5259,7 @@ public struct ComposeView: View {
                 inlineAttachmentSession.staged[image.contentID],
                 for: stagingSourceID
             ) else { continue }
+            inlineAttachmentSession.attemptedPersistence = true
             let attID: String
             if let sourceID {
                 attID = try await backend.stageInlineAttachment(
@@ -5016,14 +5288,20 @@ public struct ComposeView: View {
 
     private func persistDraft(
         for request: ComposeOperationRequest,
-        dismissalSnapshot: DismissalSaveSnapshot? = nil
+        dismissalSnapshot: DismissalSaveSnapshot? = nil,
+        isDismissal: Bool = false
     ) async throws -> Draft {
+        let effectiveDismissal = isDismissal || dismissalSnapshot != nil
         if dismissalSnapshot == nil {
             htmlPublicationFlushBox.performFlush()
         }
+        var attachmentsToPersist = dismissalSnapshot?.pendingAttachments ?? pendingAttachments
         // Save and autosave must persist CID parts too, not only the send path.
         // The staging method is idempotent for already-known Content-IDs.
-        try await stageInlineImages(cidSourceHTML: dismissalSnapshot?.cidSourceHTML)
+        try await stageInlineImages(
+            cidSourceHTML: dismissalSnapshot?.cidSourceHTML,
+            regularAttachments: attachmentsToPersist
+        )
         let draft: Draft
         if var snapshotDraft = dismissalSnapshot?.draft, let activeCIDs = dismissalSnapshot?.activeCIDs {
             snapshotDraft.remoteID = inlineAttachmentSession.latestSavedRemoteID
@@ -5035,7 +5313,7 @@ public struct ComposeView: View {
                     for: activeComposeSourceID,
                     activeContentIDs: activeCIDs
                 ),
-                regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: pendingAttachments)
+                regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: attachmentsToPersist)
             )
             draft = snapshotDraft
         } else {
@@ -5049,16 +5327,20 @@ public struct ComposeView: View {
         savedDraftRemoteID = saved.remoteID
         inlineAttachmentSession.latestSavedRemoteID = saved.remoteID
         hasSavedDraftInSession = true
-        if dismissalSnapshot == nil {
+        if !effectiveDismissal {
             guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
         }
-        let shouldUploadAttachments = ComposeAttachmentUploadState.shouldUploadAttachments(for: request.kind)
+        let shouldUploadAttachments = ComposeAttachmentUploadState.shouldUploadAttachments(
+            for: request.kind,
+            isDismissal: effectiveDismissal
+        )
         if shouldUploadAttachments,
-           ComposeAttachmentUploadState.unresolvedFailureMessage(for: pendingAttachments) != nil {
+           !effectiveDismissal,
+           ComposeAttachmentUploadState.unresolvedFailureMessage(for: attachmentsToPersist) != nil {
             throw ComposeAttachmentRetryRequiredError()
         }
 
-        for att in shouldUploadAttachments ? ComposeAttachmentUploadState.attachmentsNeedingUpload(pendingAttachments) : [] {
+        for att in shouldUploadAttachments ? ComposeAttachmentUploadState.attachmentsNeedingUpload(attachmentsToPersist) : [] {
             do {
                 let attID = try await uploadAttachment(
                     draftID: saved.remoteID ?? saved.id,
@@ -5066,14 +5348,24 @@ public struct ComposeView: View {
                     filename: att.filename,
                     mimeType: att.mimeType
                 )
-                guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
-                markAttachmentUploaded(id: att.id, remoteID: attID)
+                if let index = attachmentsToPersist.firstIndex(where: { $0.id == att.id }) {
+                    attachmentsToPersist[index] = ComposeAttachmentUploadState.markUploaded(
+                        attachmentsToPersist[index],
+                        remoteID: attID
+                    )
+                }
+                if !effectiveDismissal {
+                    guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
+                    markAttachmentUploaded(id: att.id, remoteID: attID)
+                }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
-                markAttachmentFailed(id: att.id, error: error)
-                throw error
+                if !effectiveDismissal {
+                    guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
+                    markAttachmentFailed(id: att.id, error: error)
+                    throw error
+                }
             }
         }
         if shouldUploadAttachments {
@@ -5081,17 +5373,37 @@ public struct ComposeView: View {
             // carries forward previously-uploaded IDs, so appending would
             // duplicate them.
             let reconciledAttachmentIDs = currentAttachmentIDs
+            let targetAttachmentIDs: [String]
+            if let snapshot = dismissalSnapshot {
+                targetAttachmentIDs = ComposeAttachmentUploadState.mergedAttachmentIDs(
+                    inline: ComposeAttachmentUploadState.inlineAttachmentIDs(
+                        from: inlineAttachmentSession.staged,
+                        for: activeComposeSourceID,
+                        activeContentIDs: snapshot.activeCIDs
+                    ),
+                    regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: attachmentsToPersist)
+                )
+            } else if effectiveDismissal {
+                targetAttachmentIDs = ComposeAttachmentUploadState.mergedAttachmentIDs(
+                    inline: currentInlineAttachmentIDs,
+                    regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: attachmentsToPersist)
+                )
+            } else {
+                targetAttachmentIDs = reconciledAttachmentIDs
+            }
             if ComposeAttachmentUploadState.requiresDraftResave(
                 savedAttachmentIDs: saved.attachmentIDs,
-                reconciledAttachmentIDs: reconciledAttachmentIDs
+                reconciledAttachmentIDs: targetAttachmentIDs
             ) {
-                saved.attachmentIDs = reconciledAttachmentIDs
+                saved.attachmentIDs = targetAttachmentIDs
                 saved = try await save(saved)
                 // As above, record the server id before cancellation checks so
                 // a newer operation supersedes the actual latest remote draft.
                 savedDraftRemoteID = saved.remoteID
                 inlineAttachmentSession.latestSavedRemoteID = saved.remoteID
-                guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
+                if !effectiveDismissal {
+                    guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
+                }
             }
         }
         return saved
@@ -5205,6 +5517,17 @@ public struct ComposeView: View {
         ) else {
             return
         }
+        #if os(macOS)
+        // An untouched reply or prefill must not gain a draft just by staying
+        // open: the editor's first HTML and the quote upgrade change the
+        // fingerprint without any edit.
+        guard ComposeDismissalPolicy.allowsMacInactivityAutoSave(
+            isDirty: isDirtyForMacClose,
+            hasWrittenDraftInSession: hasWrittenDraftForMacClose
+        ) else {
+            return
+        }
+        #endif
         autoSaveDraftTask = Task { @MainActor in
             do {
                 try await Task.sleep(nanoseconds: ComposeAutoSavePolicy.inactivityDelayNanoseconds)
@@ -5243,6 +5566,7 @@ public struct ComposeView: View {
     }
 
     private func save(_ draft: Draft) async throws -> Draft {
+        inlineAttachmentSession.attemptedPersistence = true
         let backend = selectedComposeBackend
         if let sourceID = selectedComposeSourceID {
             return try await backend.save(draft: draft, sourceID: sourceID)
@@ -5279,6 +5603,7 @@ public struct ComposeView: View {
         using backend: any MailBackend,
         sourceID: MailSourceID?
     ) async throws -> SendResult {
+        inlineAttachmentSession.attemptedPersistence = true
         if let sourceID {
             return try await backend.send(draft: draft, sourceID: sourceID)
         }
@@ -5379,7 +5704,15 @@ public struct ComposeView: View {
         guard !didImportPrefillAttachments else { return }
         didImportPrefillAttachments = true
         guard let prefill, !prefill.attachmentFileURLs.isEmpty else { return }
+        let existingIDs = Set(pendingAttachments.map(\.id))
         await importAttachments(from: prefill.attachmentFileURLs)
+        #if os(macOS)
+        // The prefill's files are part of what the window opened with, so an
+        // untouched prefilled window still closes without a draft.
+        let importedIDs = pendingAttachments.map(\.id).filter { !existingIDs.contains($0) }
+        dismissalBaseline?.attachmentCount += importedIDs.count
+        closeBaseline?.includeOpeningAttachments(importedIDs)
+        #endif
     }
 
     /// Attaches files and loose images dropped anywhere on the compose window.
@@ -5447,7 +5780,7 @@ public struct ComposeView: View {
         }
     }
 
-    private func importAttachments(from urls: [URL]) async {
+    func importAttachments(from urls: [URL]) async {
         let imported = await ComposeAttachmentImport.importFiles(
             from: urls,
             existingFilenames: Set(pendingAttachments.map(\.filename)),
@@ -5567,6 +5900,9 @@ public struct ComposeView: View {
         )
 
         guard bodyText == provisionalSignedBody else { return }
+        if upgraded != bodyText {
+            closeBaseline?.expectBodyRewrite(to: upgraded)
+        }
         bodyText = upgraded
         self.provisionalSignedBody = upgraded
         insertedSignatureBody = ComposeSignatureBodyPolicy.managedSignatureBody(
@@ -5613,9 +5949,9 @@ public struct ComposeView: View {
         try await backend.listAliases()
     }
 
-    /// A reopened or recovered Draft must stay in the account and mailbox it was saved in.
+    /// Draft and attachment IDs belong to the mailbox that staged them.
     var locksSenderToOriginalSource: Bool {
-        restoredDraft != nil || isRecoverySession
+        isRecoverySession || hasPersistedDraft || inlineAttachmentSession.attemptedPersistence
     }
 
     func selectSender(_ option: ComposeSenderOption) {
@@ -5625,7 +5961,7 @@ public struct ComposeView: View {
             current: selectedSenderOption,
             isRestored: locksSenderToOriginalSource
         ) else {
-            errorMessage = String(localized: "A reopened draft must stay in its original account and mailbox.", bundle: .module)
+            errorMessage = String(localized: "A saved draft must stay in its original account and mailbox.", bundle: .module)
             return
         }
         guard option.id != selectedSenderID else { return }
@@ -5642,11 +5978,8 @@ public struct ComposeView: View {
         )
         signMessage = updatedMode.requiresSigning
         encryptMessage = updatedMode.requiresEncryption
-        for task in recipientLookupTasks.values {
-            task.cancel()
-        }
-        recipientLookupTasks.removeAll()
-        recipientSuggestions = [:]
+        indexedRecipientSource = nil
+        recipientSuggestions = nil
         currentSignatureContext = nil
         applySignatureSelection(nil)
         Task {
@@ -5695,6 +6028,14 @@ public struct ComposeView: View {
         )
         currentSignatureContext = context
         if recoveredDraft == nil, restoredDraft == nil, let selected = context?.selectedSignature {
+            let signedBody = ComposeSignatureBodyPolicy.body(
+                afterSelecting: selected.body,
+                in: bodyText,
+                replacing: insertedSignatureBody
+            )
+            if signedBody != bodyText {
+                closeBaseline?.expectBodyRewrite(to: signedBody)
+            }
             applySignatureSelection(selected)
         }
     }
@@ -5755,16 +6096,94 @@ private struct ComposeNativeToolbarContentBridge: NSViewRepresentable {
     let items: [NSToolbarItem.Identifier: AnyView]
     let theme: BrevTheme
     let sendAction: (() -> Void)?
+    let windowCloseAction: (ComposeMacCloseReason) -> Bool
 
     func makeNSView(context _: Context) -> ComposeNativeToolbarContentView {
-        ComposeNativeToolbarContentView(items: items, theme: theme, sendAction: sendAction)
+        let view = ComposeNativeToolbarContentView(items: items, theme: theme, sendAction: sendAction)
+        view.windowCloseAction = windowCloseAction
+        return view
     }
 
     func updateNSView(_ view: ComposeNativeToolbarContentView, context: Context) {
         view.items = items
         view.theme = theme
         view.sendAction = sendAction
+        view.windowCloseAction = windowCloseAction
         view.updateToolbar()
+    }
+}
+
+/// Places `MacDockedComposeTeardownView` behind a reply docked in the main
+/// window, or behind the main window's quick-reply bar.
+struct MacDockedComposeTeardownBridge: NSViewRepresentable {
+    let teardownAction: () -> Bool
+
+    func makeNSView(context _: Context) -> MacDockedComposeTeardownView {
+        let view = MacDockedComposeTeardownView()
+        view.teardownAction = teardownAction
+        return view
+    }
+
+    func updateNSView(_ view: MacDockedComposeTeardownView, context _: Context) {
+        view.teardownAction = teardownAction
+    }
+}
+
+/// Runs a reply docked in the main window through its own close when that
+/// window closes or Brev quits, so unsaved text is saved as a draft like a
+/// compose window's. A compose window gets the same from its window delegate.
+@MainActor
+final class MacDockedComposeTeardownView: NSView {
+    private static let liveViews = NSHashTable<MacDockedComposeTeardownView>.weakObjects()
+
+    /// The compose's close for teardown. Returns `false` when the compose
+    /// stays open (a send under way), so a later teardown asks again.
+    var teardownAction: (() -> Bool)?
+    private var hasTornDown = false
+    private var willCloseObserver: NSObjectProtocol?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        Self.liveViews.add(self)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Runs the teardown close of every docked reply. Used when Brev quits.
+    static func runAllTeardowns() {
+        for view in liveViews.allObjects {
+            view.runTeardown()
+        }
+    }
+
+    /// Runs the teardown close once; a refusal keeps it for the next teardown.
+    /// SwiftUI may hand the action back before it removes the closed reply,
+    /// so a finished teardown never runs again.
+    func runTeardown() {
+        guard !hasTornDown, let teardownAction, teardownAction() else { return }
+        hasTornDown = true
+        self.teardownAction = nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let willCloseObserver {
+            NotificationCenter.default.removeObserver(willCloseObserver)
+            self.willCloseObserver = nil
+        }
+        guard let window else { return }
+        willCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.runTeardown()
+            }
+        }
     }
 }
 
@@ -5773,6 +6192,9 @@ final class ComposeNativeToolbarContentView: NSView {
     var items: [NSToolbarItem.Identifier: AnyView]
     var theme: BrevTheme
     var sendAction: (() -> Void)?
+    /// Runs the compose's own close when the window is asked to close and
+    /// returns whether the window may close.
+    var windowCloseAction: ((ComposeMacCloseReason) -> Bool)?
 
     init(
         items: [NSToolbarItem.Identifier: AnyView],
@@ -5790,8 +6212,9 @@ final class ComposeNativeToolbarContentView: NSView {
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow !== window {
-            (window?.toolbar?.delegate as? MacComposeToolbarDelegate)?.sendAction = nil
+        if newWindow !== window, let delegate = window?.toolbar?.delegate as? MacComposeToolbarDelegate {
+            delegate.sendAction = nil
+            delegate.windowCloseAction = nil
         }
         super.viewWillMove(toWindow: newWindow)
     }
@@ -5808,6 +6231,7 @@ final class ComposeNativeToolbarContentView: NSView {
         }
         delegate.updateContentViews(items, theme: theme, in: toolbar)
         delegate.sendAction = sendAction
+        delegate.windowCloseAction = windowCloseAction
     }
 }
 

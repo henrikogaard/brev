@@ -163,6 +163,16 @@ enum MailKeyboardShortcutInventory {
                 isMacOSOnly: true
             ),
             .init(
+                action: String(localized: "Expand Thread", bundle: .module),
+                shortcut: "→",
+                isMacOSOnly: true
+            ),
+            .init(
+                action: String(localized: "Collapse Thread / Go to Parent", bundle: .module),
+                shortcut: "←",
+                isMacOSOnly: true
+            ),
+            .init(
                 action: String(localized: "First Message", bundle: .module),
                 shortcut: "Home",
                 isMacOSOnly: true

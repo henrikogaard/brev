@@ -43,26 +43,29 @@ struct PhoneMessageListSnapshotTests {
         isRead: Bool,
         isChecked: Bool = false,
         isInSelectionMode: Bool = false,
+        expanded: Bool = false,
+        smallest: Bool = false,
         sourceContext: String? = nil
     ) -> some View {
         MessageListRow(
             header: Self.header(isRead: isRead),
-            threadCount: 1,
-            isSelected: false,
+            threadCount: expanded ? 3 : 1,
+            isSelected: expanded,
             isChecked: isChecked,
             isInSelectionMode: isInSelectionMode,
             isPinned: false,
-            isThreadExpanded: false,
+            isThreadExpanded: expanded,
             showAvatar: true,
             previewLineCount: 1,
             isCompactWidth: true,
             fontFamily: .system,
-            textSize: .medium,
-            density: .comfortable,
+            textSize: smallest ? .small : .medium,
+            density: smallest ? .compact : .comfortable,
             showsAbsoluteArrivalTime: true,
             sourceContext: sourceContext,
             isBlockedSender: false,
             hasFollowUp: false,
+            referenceDate: Date(timeIntervalSince1970: 1_780_128_000),
             onActivate: {},
             onToggleCheck: {},
             onToggleThread: {}
@@ -84,6 +87,46 @@ struct PhoneMessageListSnapshotTests {
             of: host(view, width: 390, height: 220, dark: dark),
             as: .image(size: CGSize(width: 390, height: 220), traits: .init(displayScale: 2)),
             named: dark ? "unread-read-dark" : "unread-read-light",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    @Test("Small compact rows keep subject and preview at cover width", arguments: [false, true])
+    func smallestRows(dark: Bool) {
+        let theme = dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight
+        let view = VStack(spacing: 0) {
+            row(isRead: false, smallest: true)
+            row(isRead: true, smallest: true)
+        }
+        .frame(width: 320, height: 160)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, dark ? .dark : .light)
+        .environment(\.locale, Locale(identifier: "en_US"))
+        .environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
+        assertSnapshot(
+            of: host(view, width: 320, height: 160, dark: dark),
+            as: .image(size: CGSize(width: 320, height: 160), traits: .init(displayScale: 2)),
+            named: dark ? "small-compact-dark" : "small-compact-light",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    @Test("Portrait Duo keeps the full inbox and account heading below its controls")
+    func portraitDrawerHeading() {
+        let theme = BrevTheme.graphite
+        let view = VStack(spacing: 0) {
+            MailDrawerHeading(title: "Inbox", subtitle: "Alex Lund (private) · 3,937 unread")
+            row(isRead: false)
+        }
+        .frame(width: 401, height: 200, alignment: .top)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, .dark)
+        assertSnapshot(
+            of: host(view, width: 401, height: 200, dark: true),
+            as: .image(size: CGSize(width: 401, height: 200), traits: .init(displayScale: 2)),
+            named: "inbox",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
@@ -117,6 +160,33 @@ struct PhoneMessageListSnapshotTests {
             of: host(view, width: 390, height: 230, dark: false),
             as: .image(size: CGSize(width: 390, height: 230), traits: .init(displayScale: 2)),
             named: "selection-rows",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
+
+    @Test("Nested selection distinguishes a checked reply from the open parent", arguments: [false, true])
+    func expandedSelection(dark: Bool) {
+        let theme = dark ? BrevTheme.brevMonoDark : BrevTheme.brevMonoLight
+        let reply = Self.header(isRead: false)
+        let view = VStack(spacing: 0) {
+            row(isRead: true, isInSelectionMode: true, expanded: true)
+            ThreadInlineChildRow(
+                header: reply, isSelected: false, position: .init(isFirst: true, isLast: false),
+                isInSelectionMode: true, isChecked: true, onSelect: {}, referenceDate: reply.date
+            )
+            ThreadInlineChildRow(
+                header: Self.header(isRead: true), isSelected: false, position: .init(isFirst: false, isLast: true),
+                isInSelectionMode: true, isChecked: false, onSelect: {}, referenceDate: reply.date
+            )
+        }
+        .frame(width: 320, height: 260)
+        .background(theme.bgPrimary.color)
+        .brevTheme(theme)
+        .environment(\.colorScheme, dark ? .dark : .light)
+        assertSnapshot(
+            of: host(view, width: 320, height: 260, dark: dark),
+            as: .image(size: CGSize(width: 320, height: 260), traits: .init(displayScale: 2)),
+            named: dark ? "nested-selection-dark" : "nested-selection-light",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }

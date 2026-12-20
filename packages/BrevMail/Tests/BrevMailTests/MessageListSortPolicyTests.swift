@@ -18,6 +18,20 @@ import Testing
 
 @Suite("MessageListSortPolicy")
 struct MessageListSortPolicyTests {
+    @Test("already ordered inbox pages retain storage unless a pin or wake time changes priority")
+    func alreadyOrderedPages() {
+        let now = Date(timeIntervalSince1970: 10)
+        let older = now.addingTimeInterval(-1)
+        let headers = [Self.makeHeader(id: "a", date: now), Self.makeHeader(id: "b", date: older)]
+        #expect(MessageListSortPolicy.sorted(headers, by: .newestFirst, pinnedIDs: []).sharesRetainedBuffer(with: headers))
+        let items = [Self.makeItem(id: "a", from: "Ada", date: now), Self.makeItem(id: "b", from: "Bo", date: older)]
+        #expect(MessageListSortPolicy.sortedItems(items, by: .newestFirst, pinnedIDs: []).sharesRetainedBuffer(with: items))
+        #expect(MessageListSortPolicy.sortedItems(items, by: .newestFirst, pinnedIDs: [items[1].pinID]).first == items[1])
+        #expect(MessageListSortPolicy.sorted(
+            headers, by: .newestFirst, pinnedIDs: [], dateOverrides: ["b": now.addingTimeInterval(1)]
+        ).first == headers[1])
+    }
+
     @Test("newestFirst sorts descending by date")
     func newestFirstSortsDescending() {
         let headers = [

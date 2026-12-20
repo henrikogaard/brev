@@ -102,15 +102,16 @@ public actor PIMSourceCoordinator {
     /// Connects a standards-based DAV source: validates the endpoint and
     /// credential, stages the credential in Keychain, then persists the
     /// record as ready. A failed attempt creates no record and stores no
-    /// credential. Background sync stays off — enablement is a separate
-    /// explicit opt-in.
+    /// credential. Pass the sync and editing choices confirmed at setup.
     @discardableResult
     public func connectDAVSource(
         kind: PIMSourceKind,
         endpoint: PIMDAVEndpoint,
         displayName: String,
         credential: CalDAVCredential,
-        linkedAccountID: String? = nil
+        linkedAccountID: String? = nil,
+        syncEnabled: Bool = false,
+        writeEnabled: Bool = false
     ) async throws -> PIMSource {
         // Tasks ride the CalDAV family: a .tasks source connects through
         // the calendar home set and VTODO-capable collections (#12).
@@ -121,6 +122,7 @@ public actor PIMSourceCoordinator {
             credential: credential
         )
 
+        try Task.checkCancellation()
         let timestamp = now()
         var source = PIMSource(
             id: "pim-\(UUID().uuidString.lowercased())",
@@ -131,8 +133,8 @@ public actor PIMSourceCoordinator {
             endpointURL: validation.endpointURL,
             principalURL: validation.principalURL,
             credentialAccount: nil,
-            enabledCapabilities: [.read],
-            syncEnabled: false,
+            enabledCapabilities: writeEnabled ? [.read, .write] : [.read],
+            syncEnabled: syncEnabled,
             status: .ready,
             createdAt: timestamp,
             updatedAt: timestamp
@@ -144,6 +146,7 @@ public actor PIMSourceCoordinator {
         // orphaned secret remains.
         try await credentials.setCredential(credential, for: credentialAccount)
         do {
+            try Task.checkCancellation()
             source.credentialAccount = credentialAccount
             try await store.save(source)
         } catch {
@@ -152,9 +155,7 @@ public actor PIMSourceCoordinator {
         }
         sources?[source.id] = source
         changeBroadcaster.emit()
-        if source.kind == .contacts {
-            NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
-        }
+        Self.postCacheChangeNotification(for: source.kind)
         return source
     }
 
@@ -168,12 +169,14 @@ public actor PIMSourceCoordinator {
     /// can never delete the credential mail still uses. Enablement is
     /// idempotent — a second call for the same account and kind returns the
     /// existing record. The caller authorizes first; this method only
-    /// records the enabled feature.
+    /// records the enabled feature. Pass writeEnabled only with a verified write grant.
     @discardableResult
     public func connectGoogleSource(
         kind: PIMSourceKind,
         accountID: String,
-        displayName: String
+        displayName: String,
+        syncEnabled: Bool = false,
+        writeEnabled: Bool = false
     ) async throws -> PIMSource {
         if let existing = try await googleSource(accountID: accountID, kind: kind) {
             return existing
@@ -186,8 +189,8 @@ public actor PIMSourceCoordinator {
             linkedAccountID: accountID,
             displayName: displayName,
             credentialAccount: nil,
-            enabledCapabilities: [.read],
-            syncEnabled: false,
+            enabledCapabilities: writeEnabled ? [.read, .write] : [.read],
+            syncEnabled: syncEnabled,
             status: .ready,
             createdAt: timestamp,
             updatedAt: timestamp
@@ -195,9 +198,7 @@ public actor PIMSourceCoordinator {
         try await store.save(source)
         sources?[source.id] = source
         changeBroadcaster.emit()
-        if source.kind == .contacts {
-            NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
-        }
+        Self.postCacheChangeNotification(for: source.kind)
         return source
     }
 
@@ -238,8 +239,7 @@ public actor PIMSourceCoordinator {
 
     // MARK: - Status transitions
 
-    /// Explicit background-sync opt-in or pause. Connecting alone never
-    /// enables sync; disabling pauses without disconnecting the source.
+    /// Changes background sync without disconnecting the source.
     @discardableResult
     public func setSyncEnabled(
         _ enabled: Bool,
@@ -325,9 +325,7 @@ public actor PIMSourceCoordinator {
         try await store.deleteSource(id: sourceID)
         sources?[sourceID] = nil
         changeBroadcaster.emit()
-        if source.kind == .contacts {
-            NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
-        }
+        Self.postCacheChangeNotification(for: source.kind)
     }
 
     // MARK: - Internals
@@ -359,10 +357,19 @@ public actor PIMSourceCoordinator {
         try await store.save(source)
         sources?[id] = source
         changeBroadcaster.emit()
-        if source.kind == .contacts {
-            NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
-        }
+        Self.postCacheChangeNotification(for: source.kind)
         return source
+    }
+
+    private static func postCacheChangeNotification(for kind: PIMSourceKind) {
+        switch kind {
+        case .contacts:
+            NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
+        case .calendar:
+            NotificationCenter.default.post(name: .pimEventsCacheDidChange, object: nil)
+        case .tasks:
+            NotificationCenter.default.post(name: .pimTasksCacheDidChange, object: nil)
+        }
     }
 
     /// Keychain account key for a source's credential. Namespaced so a

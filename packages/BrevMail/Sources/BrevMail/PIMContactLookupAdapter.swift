@@ -13,6 +13,11 @@
 import BrevBackend
 import BrevCalendar
 import Foundation
+import SwiftUI
+
+extension EnvironmentValues {
+    @Entry var composeContactLookup: PIMContactLookupAdapter?
+}
 
 /// Bridges the shared PIM contact cache (ADR-0072) to the
 /// ContactLookupProviding protocol so compose autocomplete queries
@@ -65,7 +70,12 @@ public final class PIMContactLookupAdapter: ContactLookupProviding {
             }
         }
         if let fallback {
-            results += try await fallback.contacts(matching: query)
+            do {
+                results += try await fallback.contacts(matching: query)
+            } catch {
+                try Task.checkCancellation()
+                if results.isEmpty { throw error }
+            }
         }
         return results
     }

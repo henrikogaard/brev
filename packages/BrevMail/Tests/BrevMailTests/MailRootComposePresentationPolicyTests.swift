@@ -402,6 +402,15 @@ struct MailRootSettingsToolbarPolicyTests {
         }
     }
 
+    @Test("a measured reader width equal to the restored width is not committed again (#269)")
+    func restoredReaderWidthIsNotCommittedAgain() {
+        // At launch the toolbar already uses the width saved by the last
+        // session. Committing the same value again re-rendered the whole
+        // window about a second into launch.
+        #expect(!MailRootDetailToolbarPolicy.readerWidthNeedsCommit(measured: 812, effective: 812))
+        #expect(MailRootDetailToolbarPolicy.readerWidthNeedsCommit(measured: 640, effective: 812))
+    }
+
     @Test("iOS keeps secondary actions in More at every width")
     func iOSKeepsSecondaryActionsInMore() {
         #expect(!MailRootDetailToolbarPolicy.showsFilingActions(platform: .iOS, readerWidth: 2000))
@@ -538,19 +547,19 @@ struct MailRootSettingsToolbarPolicyTests {
             canManageProfiles: true
         ))
 
-        #expect(MailRootSettingsToolbarPolicy.showsSidebarBottomBar(platform: .iOS, hasContent: true))
-        #expect(MailRootSettingsToolbarPolicy.showsSidebarBottomBar(
+        #expect(MailRootSettingsToolbarPolicy.showsSidebarActions(platform: .iOS, hasContent: true))
+        #expect(MailRootSettingsToolbarPolicy.showsSidebarActions(
             platform: .iOS,
             hasContent: true,
             isCompactWidth: true
         ))
-        #expect(!MailRootSettingsToolbarPolicy.showsSidebarBottomBar(
+        #expect(!MailRootSettingsToolbarPolicy.showsSidebarActions(
             platform: .iOS,
             hasContent: true,
             isCompactWidth: false
         ))
-        #expect(!MailRootSettingsToolbarPolicy.showsSidebarBottomBar(platform: .iOS, hasContent: false))
-        #expect(!MailRootSettingsToolbarPolicy.showsSidebarBottomBar(platform: .macOS, hasContent: true))
+        #expect(!MailRootSettingsToolbarPolicy.showsSidebarActions(platform: .iOS, hasContent: false))
+        #expect(!MailRootSettingsToolbarPolicy.showsSidebarActions(platform: .macOS, hasContent: true))
     }
 }
 

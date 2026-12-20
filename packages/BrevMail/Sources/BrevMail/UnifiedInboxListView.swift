@@ -135,6 +135,9 @@ struct UnifiedInboxListView: View {
     @State private var loadMoreErrorStatus: MessageListFooterStatus?
     @State private var pendingDeleteItemID: UnifiedInboxItem.ID?
     @State private var pendingBlockSenderItemID: UnifiedInboxItem.ID?
+    /// Set when blocking a sender needs an extra account permission (Gmail settings).
+    @State private var blockSenderPermission: AccountPermissionRequiredError?
+    @State private var blockSenderRetryItem: UnifiedInboxItem?
     @State private var isBulkPermanentDeletePresented = false
     /// The row whose phone "More" swipe sheet is open.
     @State private var swipeMoreItem: UnifiedInboxItem?
@@ -434,7 +437,8 @@ struct UnifiedInboxListView: View {
     }
 
     var body: some View {
-        workflowObservedContent
+        // Same stage boundaries as the folder list: short generic types at launch (#269).
+        MailRenderStage { workflowObservedContent }
             .onChange(of: localMessageWorkflowState) {
                 snoozeWakeScheduleRevision += 1
                 reconcileNavigationAfterItemsChanged(selectFirstIfNeeded: navigation.selectedMessageID != nil)
@@ -472,7 +476,7 @@ struct UnifiedInboxListView: View {
         #if os(iOS)
             .toolbar {
                 if isInSelectionMode {
-                    selectionToolbar(visibleItems: presentationSnapshot.visibleItems)
+                    selectionToolbar(visibleIDs: presentationSnapshot.visibleBulkRowIDs(expandedThreadKeys: expandedThreadKeys))
                 }
             }
         #endif
@@ -580,7 +584,8 @@ struct UnifiedInboxListView: View {
                 } else {
                     let signInCodeSettings = signInCodeSettings
                     let accountDotColorsBySourceID = makeAccountDotColorsBySourceID()
-                    Group {
+                    // The stage sits outside the List, so rows keep their structural identity.
+                    MailRenderStage {
                         ScrollViewReader { proxy in
                             List {
                                 if groupByDate {
@@ -635,7 +640,7 @@ struct UnifiedInboxListView: View {
                             #endif
                                 .refreshable { await pullToRefresh() }
                                 .brevIOSSoftScrollEdge()
-                                .brevBottomBarScrollInset()
+                                .brevBottomBarScrollInset(selecting: isInSelectionMode)
                                 // A selection step re-renders the two rows whose flags
                                 // change, not this list (#269).
                                 .modifier(ListRowSelectionTracking(
@@ -664,27 +669,31 @@ struct UnifiedInboxListView: View {
                     .focusSection()
                     .focusable()
                     .focused($listKeyboardFocus)
-                    .mailPaneFocus(listKeyboardFocus, hasSelection: navigation.selectedMessageID != nil)
+                    .mailPaneFocus(listKeyboardFocus, navigation: navigation)
                     .modifier(MailSingleKeyShortcutModifier(focused: listKeyboardFocus, perform: performSingleKeyShortcut))
-                    .onKeyPress(.upArrow) {
+                    .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
                         listKeyboardFocus = true
-                        selectAdjacentItem(forward: false)
+                        selectAdjacentItem(forward: press.key == .downArrow)
                         return .handled
                     }
-                    .onKeyPress(.downArrow) {
-                        listKeyboardFocus = true
-                        selectAdjacentItem(forward: true)
-                        return .handled
+                    .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+                        handleThreadDisclosureKey(press)
                     }
                     .onKeyPress(.return) {
                         listKeyboardFocus = true
                         activateSelectedItemFromKeyboard()
                         return .handled
                     }
-                    .onChange(of: navigation.messageListFocusRequestID) { _, _ in
+                    .onChange(of: navigation.messageListFocusRequestID, initial: true) { _, _ in
                         // Mailbox activation from the sidebar (Return / → on
-                        // a leaf, or a click) hands the keyboard to this list.
-                        listKeyboardFocus = true
+                        // a leaf, or a click) hands the keyboard to this list,
+                        // even when the list mounts or finishes loading after
+                        // the request fired. Guard on `isUnifiedInboxSelected`
+                        // so a tearing-down unified list never consumes a
+                        // focus request meant for a regular folder list.
+                        if navigation.isUnifiedInboxSelected, navigation.consumePendingMessageListFocusRequest() {
+                            listKeyboardFocus = true
+                        }
                     }
                     #endif
                 }
@@ -721,7 +730,7 @@ struct UnifiedInboxListView: View {
         )
         #endif
         .onReceive(navigation.unifiedInboxChange) { applyWindowChange($0) }
-        .onChange(of: navigation.lastLocalReadStateMutation) { _, mutation in
+        .onNavigationChange(of: \.lastLocalReadStateMutation, in: navigation) { mutation in
             applyLocalReadStateMutation(mutation)
         }
         .onDisappear {
@@ -822,22 +831,29 @@ struct UnifiedInboxListView: View {
                         .map { foldersForPermanentDelete(of: $0) } ?? []
                 ))
             }
-            .alert(String(localized: "Block Sender?", bundle: .module), isPresented: isBlockSenderAlertPresented) {
+            .alert(
+                String(localized: "Block Sender?", bundle: .module),
+                isPresented: isBlockSenderAlertPresented,
+                presenting: pendingBlockSenderItem
+            ) { item in
                 Button(String(localized: "blockSender.action", bundle: .module), role: .destructive) {
-                    Task { await confirmBlockSender() }
+                    // Dismissal clears the pending item before an asynchronous action can read it.
+                    performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
+                    Task { await blockSender(for: item) }
                 }
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
                     pendingBlockSenderItemID = nil
                 }
-            } message: {
-                if let item = pendingBlockSenderItem {
-                    Text(
-                        "Block \"\(item.header.from.email)\"? Future messages from this address will be marked as junk.",
-                        bundle: .module
-                    )
-                } else {
-                    Text("Block this sender?", bundle: .module)
-                }
+            } message: { item in
+                Text(
+                    "Block \"\(item.header.from.email)\"? Future messages from this address won't reach your inbox.",
+                    bundle: .module
+                )
+            }
+            .accountPermissionPrompt($blockSenderPermission) {
+                guard let item = blockSenderRetryItem else { return }
+                blockSenderRetryItem = nil
+                await blockSender(for: item, afterGrant: true)
             }
             .sheet(isPresented: isUnifiedSnoozePickerPresented) {
                 if let item = pendingSnoozeItems.first {
@@ -903,26 +919,24 @@ struct UnifiedInboxListView: View {
         #endif
     }
 
-    private func confirmBlockSender() async {
-        guard let item = pendingBlockSenderItem else {
-            pendingBlockSenderItemID = nil
-            return
-        }
-        performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
-        defer { pendingBlockSenderItemID = nil }
-        await blockSender(for: item)
-    }
-
     /// Blocks the item's sender through its own backend (`blockSender` is a
     /// capability, so the menu only surfaces this when advertised). On success
     /// the item leaves the list like a junk move.
-    private func blockSender(for item: UnifiedInboxItem) async {
+    private func blockSender(for item: UnifiedInboxItem, afterGrant: Bool = false) async {
         await performMutation([item], removeFromList: true) { group in
             let sourceID = group.sourceID
             guard let backend = backend(for: sourceID) else {
                 throw MailBackendError.notFound(id: sourceID.accountID)
             }
-            try await backend.blockSender(email: item.header.from.email, sourceID: sourceID)
+            do {
+                try await backend.blockSender(email: item.header.from.email, sourceID: sourceID)
+            } catch {
+                if !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) {
+                    blockSenderRetryItem = item
+                    blockSenderPermission = requirement
+                }
+                throw error
+            }
         } optimisticUpdate: { _ in }
     }
 
@@ -1074,17 +1088,22 @@ struct UnifiedInboxListView: View {
             refinement?.text = ""
             if refinement?.hasAttachments == true { refinement?.hasAttachments = nil }
         }
-        let filtered = categorized
-            .filter { navigation.mailboxFilter.matches($0, now: now, calendar: calendar) }
-            .filter { savedSearchQuery?.matches(
-                $0.header,
-                sourceID: $0.sourceID,
-                folderRole: $0.folder.role,
-                folderIDs: $0.folderMembershipIDs,
-                now: now,
-                calendar: calendar
-            ) ?? true }
-            .filter { item in
+        let filter = navigation.mailboxFilter
+        let filtered: [UnifiedInboxItem]
+        // An explicit empty source set matches nothing, even though isActive is false.
+        if !filter.isActive, filter.sourceIDs == nil, savedSearchQuery == nil {
+            filtered = categorized
+        } else {
+            filtered = categorized.filter { item in
+                guard filter.matches(item, now: now, calendar: calendar) else { return false }
+                guard savedSearchQuery?.matches(
+                    item.header,
+                    sourceID: item.sourceID,
+                    folderRole: item.folder.role,
+                    folderIDs: item.folderMembershipIDs,
+                    now: now,
+                    calendar: calendar
+                ) ?? true else { return false }
                 if let folderIDs {
                     let memberships = item.folderMembershipIDs ?? [item.folder.id]
                     guard let requested = folderIDs[item.sourceID], !requested.isDisjoint(with: memberships)
@@ -1092,6 +1111,7 @@ struct UnifiedInboxListView: View {
                 }
                 return refinement?.matches(item.header) ?? true
             }
+        }
         let threadedSourceIDs = Set(sourceSections.compactMap { section in
             backend(for: section.id)?.groupsMessagesIntoThreads == true ? section.id : nil
         })
@@ -1654,10 +1674,9 @@ struct UnifiedInboxListView: View {
     /// Select All / Cancel in the navigation bar and Mark, Move, Archive and Delete in the
     /// bottom bar while the list is in selection mode (audit L1).
     @ToolbarContentBuilder
-    private func selectionToolbar(visibleItems: [UnifiedInboxItem]) -> some ToolbarContent {
+    private func selectionToolbar(visibleIDs allVisible: Set<UnifiedInboxItem.ID>) -> some ToolbarContent {
         if isInSelectionMode {
             let selected = selectedItems
-            let allVisible = Set(visibleItems.map(\.id))
             let moveSourceID = singleMoveSourceID(for: selected)
             MailSelectionToolbar(
                 selectionCount: selectedItemIDs.count,
@@ -1870,6 +1889,7 @@ struct UnifiedInboxListView: View {
                     position: position,
                     showAvatar: showSenderAvatars,
                     isInSelectionMode: isInSelectionMode,
+                    isChecked: selectedItemIDs.contains(child.id),
                     onSelect: {
                         if !isInSelectionMode {
                             if child.folder.role == .drafts,
@@ -1883,7 +1903,8 @@ struct UnifiedInboxListView: View {
                     },
                     fontFamily: mailboxFontFamily,
                     textSize: mailboxTextSize,
-                    density: mailboxListDensity
+                    density: mailboxListDensity,
+                    quickActions: rowQuickActions(for: child)
                 )
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
@@ -1891,7 +1912,8 @@ struct UnifiedInboxListView: View {
                 #if os(macOS)
                     .contextMenu { messageContextMenu(for: child) }
                     .simultaneousGesture(TapGesture(count: 2).onEnded {
-                        guard !isInSelectionMode, child.folder.role != .drafts else { return }
+                        guard !isInSelectionMode, child.folder.role != .drafts,
+                              MessageRowQuickActionPointer.shared.allowsRowDoubleClick else { return }
                         openInNewWindow(child)
                     })
                 #endif
@@ -1909,17 +1931,65 @@ struct UnifiedInboxListView: View {
         accountDotColor: Color?,
         signInCodeSettings: SignInCodeSettings
     ) -> some View {
+        // Only the row itself reads the selection flag. The list walks every
+        // row's modifiers to collect row traits, so keeping them outside the
+        // reader stops that walk from evaluating every offscreen row (#269).
         ListRowSelectionReader(flag: rowSelection.flag(for: item.id)) { isSelected in
             parentMessageRowContent(
                 for: item,
                 isSelected: isSelected,
-                visibleIndex: visibleIndex,
-                visibleCount: visibleCount,
                 pinnedMessageIDs: pinnedMessageIDs,
                 threadKey: threadKey,
                 threadCount: threadCount,
                 accountDotColor: accountDotColor,
                 signInCodeSettings: signInCodeSettings
+            )
+        }
+        .messageListRowContent()
+        .draggable(item.dragRepresentation)
+        .listRowInsets(EdgeInsets())
+        #if os(macOS)
+            .listRowSeparator(rowSeparatorVisibility)
+        #endif
+        #if os(iOS)
+        .listRowSeparatorTint(theme.separator.color.opacity(MessageListPresentation.iOSRowSeparatorOpacity))
+        #endif
+        .messageListThemedRowBackground()
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            ForEach(
+                MessageCommandPresentation.trailingSwipeActions(
+                    hasArchive: item.archiveFolder != nil,
+                    isCompact: usesCompactMessageRows
+                ),
+                id: \.self
+            ) { action in
+                trailingSwipeButton(action, for: item)
+            }
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            ForEach(
+                MessageCommandPresentation.leadingSwipeActions(isCompact: usesCompactMessageRows),
+                id: \.self
+            ) { action in
+                leadingSwipeButton(action, for: item)
+            }
+        }
+        .contextMenu { messageContextMenu(for: item) }
+        .onAppear {
+            triageViewportTracker.rowAppeared(
+                item.id,
+                onSchedule: isUnifiedProactiveTriageActive ? { scheduleUnifiedProactiveTriageIfEligible() } : nil
+            )
+            guard shouldLoadMore(
+                visibleIndex: visibleIndex,
+                visibleCount: visibleCount
+            ) else { return }
+            Task { await loadMore() }
+        }
+        .onDisappear {
+            triageViewportTracker.rowDisappeared(
+                item.id,
+                onSchedule: isUnifiedProactiveTriageActive ? { scheduleUnifiedProactiveTriageIfEligible() } : nil
             )
         }
     }
@@ -1930,8 +2000,6 @@ struct UnifiedInboxListView: View {
     private func parentMessageRowContent(
         for item: UnifiedInboxItem,
         isSelected: Bool,
-        visibleIndex: Int,
-        visibleCount: Int,
         pinnedMessageIDs: Set<MessageHeader.ID>,
         threadKey: String,
         threadCount: Int,
@@ -2006,52 +2074,13 @@ struct UnifiedInboxListView: View {
                 )
             }
         }
+        .withQuickActions(rowQuickActions(for: item))
         .accessibilityHint(showsRowSourceContext ? item.sourceSubtitle : "")
-        .messageListRowContent()
-        .draggable(item.dragRepresentation)
-        .listRowInsets(EdgeInsets())
-        .listRowSeparator(isSelected ? .hidden : rowSeparatorVisibility)
         #if os(iOS)
-            .listRowSeparatorTint(theme.separator.color.opacity(MessageListPresentation.iOSRowSeparatorOpacity))
+            // iOS hides the separator under the selected row, so this trait stays
+            // with the selection read. macOS never shows row separators.
+            .listRowSeparator(isSelected ? .hidden : rowSeparatorVisibility)
         #endif
-            .messageListThemedRowBackground()
-            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                ForEach(
-                    MessageCommandPresentation.trailingSwipeActions(
-                        hasArchive: item.archiveFolder != nil,
-                        isCompact: usesCompactMessageRows
-                    ),
-                    id: \.self
-                ) { action in
-                    trailingSwipeButton(action, for: item)
-                }
-            }
-            .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                ForEach(
-                    MessageCommandPresentation.leadingSwipeActions(isCompact: usesCompactMessageRows),
-                    id: \.self
-                ) { action in
-                    leadingSwipeButton(action, for: item)
-                }
-            }
-            .contextMenu { messageContextMenu(for: item) }
-            .onAppear {
-                triageViewportTracker.rowAppeared(
-                    item.id,
-                    onSchedule: isUnifiedProactiveTriageActive ? { scheduleUnifiedProactiveTriageIfEligible() } : nil
-                )
-                guard shouldLoadMore(
-                    visibleIndex: visibleIndex,
-                    visibleCount: visibleCount
-                ) else { return }
-                Task { await loadMore() }
-            }
-            .onDisappear {
-                triageViewportTracker.rowDisappeared(
-                    item.id,
-                    onSchedule: isUnifiedProactiveTriageActive ? { scheduleUnifiedProactiveTriageIfEligible() } : nil
-                )
-            }
     }
 
     private func messageContextMenu(for item: UnifiedInboxItem) -> some View {
@@ -2496,6 +2525,46 @@ struct UnifiedInboxListView: View {
             .tint(theme.textSecondary.color)
         default:
             EmptyView()
+        }
+    }
+
+    /// Hover quick-triage actions for a macOS row. iOS rows keep their swipe actions.
+    private func rowQuickActions(for item: UnifiedInboxItem) -> MessageRowQuickActions? {
+        #if os(macOS)
+        MessageRowQuickActions(
+            actions: MessageRowQuickActions.available(
+                canArchive: MessageRowQuickActions.canArchive(folderID: item.folder.id, archiveFolderID: item.archiveFolder?.id)
+            ),
+            isEnabled: !isMutationActionBlocked
+        ) { action in
+            performRowQuickAction(action, for: item)
+        }
+        #else
+        nil
+        #endif
+    }
+
+    /// Runs a quick-triage action through the row's swipe and keyboard paths:
+    /// undo, rollback and the permanent-delete confirmation all apply.
+    private func performRowQuickAction(_ action: MessageRowQuickAction, for item: UnifiedInboxItem) {
+        guard !isMutationActionBlocked else { return }
+        switch action {
+        case .archive:
+            performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .archive))
+            Task { await archive(item) }
+        case .delete:
+            performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
+            if isPermanentDelete(for: item) {
+                pendingDeleteItemID = item.id
+            } else {
+                Task { await delete(item) }
+            }
+        case .toggleFlag:
+            performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .toggleFlag))
+            Task { await setFlagged(!item.header.isFlagged, for: [item]) }
+        case .toggleRead:
+            performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .toggleRead))
+            Task { await setRead(!item.header.isRead, for: [item]) }
         }
     }
 
@@ -3630,6 +3699,9 @@ struct UnifiedInboxListView: View {
             listKeyboardFocus = true
         }
         #endif
+        #if os(iOS)
+        if claimsKeyboardFocus { navigation.didOpenSearchResult() }
+        #endif
         navigation.selectMessage(
             item.header,
             in: item.sourceID,
@@ -3667,9 +3739,11 @@ struct UnifiedInboxListView: View {
         return (snapshot.keyboardOrder(expandedThreadKeys: expandedThreadKeys), row)
     }
 
+    #endif
+
     /// Parents in displayed order with expanded thread children spliced
-    /// in after their parent — the sequence arrow-key selection walks.
-    static func keyboardNavigableSequence(
+    /// in after their parent. Keyboard navigation and Select All share this order.
+    nonisolated static func keyboardNavigableSequence(
         parents: [UnifiedInboxItem],
         itemsByThreadKey: [String: [UnifiedInboxItem]],
         expandedThreadKeys: Set<String>
@@ -3687,6 +3761,7 @@ struct UnifiedInboxListView: View {
         return flattened
     }
 
+    #if os(macOS)
     /// Moves selection to the next/previous row in displayed order —
     /// across sources, matching the merged timeline. The bulk set is
     /// preserved (MessageListView's contract) so Return can keep toggling
@@ -3696,6 +3771,35 @@ struct UnifiedInboxListView: View {
         if let item = selection.order.adjacent(to: selection.row, forward: forward) {
             selectMessage(item, claimsKeyboardFocus: claimsKeyboardFocus, clearsBulkSelection: false)
         }
+    }
+
+    /// → expands the selected thread; ← collapses it, or moves from a reply
+    /// to its parent. A collapsed thread keeps an older selected reply
+    /// selected; its parent row shows it.
+    private func handleThreadDisclosureKey(_ press: KeyPress) -> KeyPress.Result {
+        guard let direction = MessageListKeyboardNavigation.threadDirection(for: press.key, modifiers: press.modifiers)
+        else { return .ignored }
+        let selection = keyboardSelection
+        let action = direction == .expand
+            ? selection.order.model.rightArrowAction(from: selection.row)
+            : selection.order.model.leftArrowAction(from: selection.row)
+        guard let action else { return .ignored }
+        listKeyboardFocus = true
+        switch action {
+        case .select(let id):
+            if let item = selection.order.item(for: id) {
+                selectMessage(item, claimsKeyboardFocus: true, clearsBulkSelection: false)
+            }
+        case .expand(let threadKey):
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                _ = expandedThreadKeys.insert(threadKey)
+            }
+        case .collapse(let threadKey):
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                _ = expandedThreadKeys.remove(threadKey)
+            }
+        }
+        return .handled
     }
 
     /// Single-key mail actions with the list focused (#300).

@@ -22,6 +22,7 @@ struct InboxClassificationResult: Equatable, Sendable {
 
 enum InboxClassificationReason: Equatable, Sendable {
     case manualOverride
+    case providerCategory(String)
     case matchedKeyword(String)
     case directMessage
     case fallback
@@ -84,6 +85,12 @@ enum InboxClassificationPolicy {
             return InboxClassificationResult(category: override, reason: .manualOverride)
         }
 
+        let provider = ProviderInboxCategory.category(in: header)
+        if let provider, provider != .updates, provider != .personal {
+            let category: InboxCategory = provider == .promotions ? .promotions : .updates
+            return InboxClassificationResult(category: category, reason: .providerCategory(provider.rawValue))
+        }
+
         let searchableText = [
             header.subject,
             header.snippet,
@@ -93,19 +100,30 @@ enum InboxClassificationPolicy {
         .joined(separator: " ")
         .lowercased()
 
-        if let keyword = firstMatch(in: searchableText, keywords: transactionKeywords) {
+        let isAutomatedSender = !isLikelyDirectMessage(header)
+        let isHumanReply = !isAutomatedSender && Self.isHumanReplySubject(header.subject)
+
+        if !isHumanReply, let keyword = firstMatch(in: searchableText, keywords: transactionKeywords) {
             return InboxClassificationResult(category: .transactions, reason: .matchedKeyword(keyword))
+        }
+        // Gmail files receipts under Updates because it has no Transactions tab,
+        // so its Updates category decides only after the transaction check.
+        if provider == .updates {
+            return InboxClassificationResult(
+                category: .updates,
+                reason: .providerCategory(ProviderInboxCategory.updates.rawValue)
+            )
         }
         if let keyword = firstMatch(in: searchableText, keywords: promotionKeywords) {
             return InboxClassificationResult(category: .promotions, reason: .matchedKeyword(keyword))
         }
-        if let keyword = firstMatch(in: searchableText, keywords: updateKeywords) {
+        if !isHumanReply, let keyword = firstMatch(in: searchableText, keywords: updateKeywords) {
             return InboxClassificationResult(category: .updates, reason: .matchedKeyword(keyword))
         }
-        if isLikelyDirectMessage(header) {
+        if !isAutomatedSender {
             return InboxClassificationResult(category: .primary, reason: .directMessage)
         }
-        return InboxClassificationResult(category: .other, reason: .fallback)
+        return InboxClassificationResult(category: .updates, reason: .matchedKeyword("automated-sender"))
     }
 
     private static let transactionKeywords = [
@@ -118,7 +136,12 @@ enum InboxClassificationPolicy {
         "delivery",
         "booking",
         "statement",
-        "subscription"
+        "subscription",
+        "faktura",
+        "kvittering",
+        "betaling",
+        "ordrebekreftelse",
+        "abonnement"
     ]
 
     private static let promotionKeywords = [
@@ -129,7 +152,10 @@ enum InboxClassificationPolicy {
         "discount",
         "deal",
         "coupon",
-        "promotion"
+        "promotion",
+        "avmeld",
+        "nyhetsbrev",
+        "tilbud"
     ]
 
     private static let updateKeywords = [
@@ -141,13 +167,31 @@ enum InboxClassificationPolicy {
         "mentioned",
         "noreply",
         "no-reply",
+        "no_reply",
+        "donotreply",
+        "do-not-reply",
         "production deployment",
         "preview deployment",
         "deployment succeeded",
         "deployment failed",
         "build succeeded",
         "build failed",
-        "deployments@"
+        "deployments@",
+        "nye annonser",
+        "has completed processing",
+        "is now available to test",
+        "ready to test",
+        "app store connect",
+        "testflight",
+        "verification code",
+        "verify your",
+        "confirm signing",
+        "sign-in noticed",
+        "bekreftelseskode",
+        "engangskode",
+        "battery status",
+        "appbackup",
+        "database backups"
     ]
 
     private static func firstMatch(
@@ -157,13 +201,44 @@ enum InboxClassificationPolicy {
         keywords.first { text.contains($0) }
     }
 
+    private static func isHumanReplySubject(_ subject: String) -> Bool {
+        let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return trimmed.hasPrefix("re:") || trimmed.hasPrefix("sv:") || trimmed.hasPrefix("aw:")
+    }
+
     private static func isLikelyDirectMessage(_ header: MessageHeader) -> Bool {
         let email = header.from.email.lowercased()
+        let localPart = email.split(separator: "@", maxSplits: 1).first.map(String.init) ?? ""
+        let baseLocalPart = localPart.split(separator: "+", maxSplits: 1).first.map(String.init) ?? localPart
+        if automatedExactLocalParts.contains(baseLocalPart) {
+            return false
+        }
         return !email.contains("noreply")
             && !email.contains("no-reply")
+            && !email.contains("no_reply")
+            && !email.contains("donotreply")
+            && !email.contains("do-not-reply")
+            && !email.contains("mailer-daemon")
             && !email.contains("newsletter")
             && !email.contains("marketing")
     }
+
+    private static let automatedExactLocalParts: Set<String> = [
+        "alerts",
+        "alert",
+        "notifications",
+        "notification",
+        "billing",
+        "receipts",
+        "updates",
+        "notices",
+        "digest",
+        "deployments",
+        "builds",
+        "bot",
+        "automated",
+        "monitoring"
+    ]
 }
 
 enum InboxClassificationVisibilityPolicy {

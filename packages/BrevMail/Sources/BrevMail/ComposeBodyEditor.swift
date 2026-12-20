@@ -16,7 +16,10 @@ import BrevThemes
 import SwiftUI
 import UniformTypeIdentifiers
 
-private func updateAttributedEditorText(_ text: String, storage: NSMutableAttributedString) {
+/// Replaces only the span that differs between the editor storage and `text`,
+/// so untouched runs keep their attributes, quote protection and inline-image
+/// identity. Positions follow UTF-16, matching `NSString`.
+func updateAttributedEditorText(_ text: String, storage: NSMutableAttributedString) {
     let previous = storage.string as NSString
     let incoming = text as NSString
     let prefixLength = zip(storage.string.unicodeScalars, text.unicodeScalars)
@@ -206,6 +209,26 @@ final class ComposeRichTextView: NSTextView, ComposeBodyEditorRichActions {
     /// Tracks the last theme-derived foreground color applied to this editor so
     /// appearance switches update default text without clobbering custom colors.
     fileprivate var lastAppliedTextColor: NSColor?
+    /// A list started on the empty last line, applied to the first text typed there.
+    var pendingList: ComposePendingList? {
+        didSet { needsDisplay = true }
+    }
+
+    /// The characters the edit in progress leaves behind, so `didChangeText`
+    /// can tell whether list numbers below it need a redraw.
+    private var listEditRange: NSRange?
+
+    /// Drops the list waiting on the empty last line without applying it.
+    /// `NSTextView` keeps the list's indent in the typing attributes, so reset
+    /// it too, or new paragraphs would get the indent without the list.
+    func dropPendingList() {
+        guard pendingList != nil else { return }
+        pendingList = nil
+        typingAttributes[.paragraphStyle] = ComposeListMarkers.paragraphStyle(
+            from: typingAttributes[.paragraphStyle] as? NSParagraphStyle,
+            markerFormat: nil
+        )
+    }
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
@@ -215,6 +238,7 @@ final class ComposeRichTextView: NSTextView, ComposeBodyEditorRichActions {
                 layoutManager: layoutManager,
                 container: container
             )
+            drawListMarkers(in: rect)
             if let quoteBarRange, NSMaxRange(quoteBarRange) <= textStorage.length {
                 let glyphRange = layoutManager.glyphRange(
                     forCharacterRange: quoteBarRange,
@@ -231,6 +255,145 @@ final class ComposeRichTextView: NSTextView, ComposeBodyEditorRichActions {
                 NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
             }
         }
+    }
+
+    override func viewWillDraw() {
+        // `NSTextView` draws its background, and the list markers with it,
+        // before it lays out the text it draws, so text drawn for the first
+        // time (a reopened Draft) got no markers until a redraw. Not done by
+        // overriding `draw(_:)`: that starts `NSTextView` on TextKit 1 even
+        // outside a window, where TextKit 1 font fixing drops bold on emoji.
+        if textLayoutManager == nil, let layoutManager, let textContainer {
+            layoutManager.ensureLayout(
+                forBoundingRect: visibleRect.offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y),
+                in: textContainer
+            )
+        }
+        super.viewWillDraw()
+    }
+
+    override func setSelectedRanges(
+        _ ranges: [NSValue],
+        affinity: NSSelectionAffinity,
+        stillSelecting: Bool
+    ) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        if let pendingList, let textStorage {
+            self.pendingList = pendingList.afterSelectionChange(
+                textLength: textStorage.length,
+                selection: selectedRange()
+            )
+        }
+        // The empty last line shows a list marker only while the caret is on it.
+        // Checking `textLayoutManager` first keeps this from forcing TextKit 1 early.
+        if textLayoutManager == nil, let layoutManager, layoutManager.extraLineFragmentRect.height > 0 {
+            setNeedsDisplay(layoutManager.extraLineFragmentRect.offsetBy(
+                dx: textContainerOrigin.x,
+                dy: textContainerOrigin.y
+            ))
+        }
+    }
+
+    override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        let allowed = super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
+        if let pendingList, let textStorage {
+            // Undo and redo restore text; only typing on the empty line takes the list.
+            let isUndoing = undoManager?.isUndoing == true || undoManager?.isRedoing == true
+            let kept = allowed && !isUndoing
+                ? pendingList.beforeEdit(
+                    replacing: affectedCharRange,
+                    with: replacementString,
+                    textLength: textStorage.length
+                )
+                : nil
+            if let kept { self.pendingList = kept } else { dropPendingList() }
+        }
+        if allowed {
+            listEditRange = NSRange(
+                location: affectedCharRange.location,
+                length: replacementString.map { ($0 as NSString).length } ?? affectedCharRange.length
+            )
+        }
+        return allowed
+    }
+
+    override func didChangeText() {
+        // Before the delegate publishes the edit, so the HTML carries the list.
+        if let pendingList, let textStorage {
+            if pendingList.apply(to: textStorage) {
+                // The typing attributes still lack the list (`NSTextView`
+                // drops it), so later keys and Return would leave the list.
+                typingAttributes[.paragraphStyle] = textStorage.attribute(
+                    .paragraphStyle,
+                    at: pendingList.location,
+                    effectiveRange: nil
+                )
+            }
+            self.pendingList = nil
+        }
+        let typingStyle = typingAttributes[.paragraphStyle] as? NSParagraphStyle
+        if ComposeListMarkers.hasListIndentWithoutList(typingStyle) {
+            typingAttributes[.paragraphStyle] = ComposeListMarkers.paragraphStyle(from: typingStyle, markerFormat: nil)
+        }
+        // NSTextView redraws only the changed lines, but the numbers below a
+        // list change move too, also when Undo or Redo makes the change.
+        if let listEditRange, let textStorage,
+           ComposeListMarkers.editTouchesList(in: textStorage, editedRange: listEditRange) {
+            setNeedsDisplay(visibleRect)
+        }
+        listEditRange = nil
+        super.didChangeText()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // The editor runs on TextKit 1 (see `ComposeListMarkers`), and
+        // `NSTextView` leaves TextKit 2 when `layoutManager` is first read.
+        // Left to `drawBackground`, that happened inside the first draw, and a
+        // reopened Draft's body stayed blank until the pointer moved over it.
+        if window != nil, textLayoutManager != nil {
+            _ = layoutManager
+        }
+    }
+
+    override func insertNewline(_ sender: Any?) {
+        if endListOnEmptyItem() { return }
+        super.insertNewline(sender)
+    }
+
+    /// Ends the list when Return is pressed on an empty list item, as Mail and
+    /// TextEdit do, instead of adding another empty item. AppKit's own check
+    /// looks for an item holding only its marker text, and this editor keeps
+    /// markers out of the text (see `ComposeListMarkers`), so it never matches.
+    /// A list just started on the empty last line keeps its own Return
+    /// handling (`ComposePendingList`).
+    ///
+    /// - Returns: `true` when Return ended the list.
+    private func endListOnEmptyItem() -> Bool {
+        guard isRichText, pendingList == nil, let textStorage else { return false }
+        let selection = selectedRange()
+        guard selection.length == 0 else { return false }
+        let string = textStorage.string as NSString
+        if selection.location == string.length,
+           string.length == 0 || string.character(at: string.length - 1) == 0x0A {
+            // The empty last line has no paragraph yet; its list is in the typing attributes.
+            guard let typingStyle = typingAttributes[.paragraphStyle] as? NSParagraphStyle,
+                  !typingStyle.textLists.isEmpty else { return false }
+            typingAttributes[.paragraphStyle] = ComposeListMarkers.paragraphStyle(from: typingStyle, markerFormat: nil)
+            setNeedsDisplay(visibleRect)
+            return true
+        }
+        let paragraph = string.paragraphRange(for: selection)
+        guard paragraph.length == 1, string.character(at: paragraph.location) == 0x0A,
+              let style = textStorage.attribute(.paragraphStyle, at: paragraph.location, effectiveRange: nil)
+              as? NSParagraphStyle,
+              !style.textLists.isEmpty,
+              shouldChangeText(in: paragraph, replacementString: nil) else { return false }
+        let plain = ComposeListMarkers.paragraphStyle(from: style, markerFormat: nil)
+        textStorage.addAttribute(.paragraphStyle, value: plain, range: paragraph)
+        typingAttributes[.paragraphStyle] = plain
+        didChangeText()
+        return true
     }
 
     private func drawCodeBlockBackgrounds(
@@ -1149,6 +1312,7 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
         /// code, heading, table cell, or list formatting.
         private func clearRichFormatting() {
             guard let textView, textView.isRichText, let storage = textView.textStorage else { return }
+            textView.dropPendingList()
             let base = textView.lastAppearanceFont ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
             let selected = textView.selectedRange()
             let range = selected.length > 0 ? selected : editableRange(in: storage)
@@ -1163,6 +1327,12 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
             textView.typingAttributes[ComposeRichTextAttribute.codeBlockID] = nil
             textView.typingAttributes[ComposeRichTextAttribute.headingLevel] = nil
             textView.typingAttributes[ComposeRichTextAttribute.tableCell] = nil
+            // After typing in a list the typing attributes carry it, so Return
+            // would bring the list back on the next line.
+            textView.typingAttributes[.paragraphStyle] = ComposeListMarkers.paragraphStyle(
+                from: textView.typingAttributes[.paragraphStyle] as? NSParagraphStyle,
+                markerFormat: nil
+            )
             guard range.length > 0, textView.shouldChangeText(in: range, replacementString: nil) else { return }
             storage.beginEditing()
             storage.addAttribute(.font, value: base, range: range)
@@ -1555,7 +1725,18 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
             guard allowsEdit(in: selectedRange, storage: textStorage) else { return }
 
             let paragraphRanges = selectedParagraphRanges(in: textStorage, selectedRange: selectedRange)
-            guard !paragraphRanges.isEmpty else { return }
+            guard !paragraphRanges.isEmpty else {
+                // An empty last line has no paragraph to style yet; the next typed text becomes the item.
+                let toggled = ComposeListMarkers.toggleOnEmptyLine(
+                    markerFormat,
+                    pending: textView.pendingList,
+                    typingStyle: textView.typingAttributes[.paragraphStyle] as? NSParagraphStyle,
+                    textLength: textStorage.length
+                )
+                textView.typingAttributes[.paragraphStyle] = toggled.typingStyle
+                textView.pendingList = toggled.pending
+                return
+            }
             let unionRange = paragraphRanges.reduce(paragraphRanges[0]) { NSUnionRange($0, $1) }
             guard allowsEdit(in: unionRange, storage: textStorage) else { return }
 
@@ -1594,11 +1775,13 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
                     let list = NSTextList(markerFormat: markerFormat, options: 0)
                     mutableStyle.textLists = [list]
                     mutableStyle.headIndent = 24
-                    mutableStyle.firstLineHeadIndent = 8
+                    mutableStyle.firstLineHeadIndent = 24
                 }
                 textStorage.addAttribute(.paragraphStyle, value: mutableStyle, range: paraRange)
             }
             textStorage.endEditing()
+            // Markers below the change renumber, so redraw more than the changed lines.
+            textView.needsDisplay = true
 
             // Re-publish so bodyHTML reflects the new list state.
             publishRichHTML(from: textView)
@@ -2017,6 +2200,8 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
         @Binding private var insertionPoint: ComposeBodyInsertionPoint?
         weak var textView: UITextView?
         var imageSelection: NSRange? { textView?.selectedRange }
+        /// A list started on the empty last line, applied to the first text typed there.
+        private var pendingList: ComposePendingList?
         weak var targetBox: ComposeIOSRichTextTargetBox?
         var isUpdatingFromSwiftUI = false
         /// The newest `ComposeBodyFocusRequest.id` already acted on.
@@ -2179,21 +2364,46 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             shouldChangeTextIn range: NSRange,
             replacementText: String
         ) -> Bool {
-            ComposeQuoteEditGuard.allows(
+            let allowed = ComposeQuoteEditGuard.allows(
                 changeRange: range,
                 in: textView.textStorage.mutableString,
                 protection: quoteProtection
             )
+            if let pendingList {
+                // Undo and redo restore text; only typing on the empty line takes the list.
+                let isUndoing = textView.undoManager?.isUndoing == true || textView.undoManager?.isRedoing == true
+                // Unlike AppKit, UITextView keeps the list in the typing
+                // attributes, so Return or a multi-line paste here makes list
+                // items, drawn and saved alike; no indent to reset.
+                self.pendingList = allowed && !isUndoing
+                    ? pendingList.beforeEdit(
+                        replacing: range,
+                        with: replacementText,
+                        textLength: textView.textStorage.length
+                    )
+                    : nil
+            }
+            return allowed
         }
 
         func textViewDidChange(_ textView: UITextView) {
             guard !isUpdatingFromSwiftUI else { return }
+            if let pendingList {
+                pendingList.apply(to: textView.textStorage)
+                self.pendingList = nil
+            }
             text = textView.text
             publishRichHTML(from: textView)
             updateSelection(from: textView)
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
+            if let pendingList {
+                self.pendingList = pendingList.afterSelectionChange(
+                    textLength: textView.textStorage.length,
+                    selection: textView.selectedRange
+                )
+            }
             updateSelection(from: textView)
         }
 
@@ -2685,6 +2895,13 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
         /// indentation. Mirrors macOS Edit > Format > Clear Formatting.
         private func clearRichFormatting() {
             guard let textView else { return }
+            if pendingList != nil {
+                pendingList = nil
+                textView.typingAttributes[.paragraphStyle] = ComposeListMarkers.paragraphStyle(
+                    from: textView.typingAttributes[.paragraphStyle] as? NSParagraphStyle,
+                    markerFormat: nil
+                )
+            }
             let textStorage = textView.textStorage
             let selected = textView.selectedRange
             let range = selected.length > 0 ? selected : editableRange(in: textStorage)
@@ -2907,7 +3124,18 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             let selectedRange = textView.selectedRange
             guard allowsEdit(in: selectedRange, storage: textStorage) else { return }
             let paragraphRanges = selectedParagraphRanges(in: textStorage, selectedRange: selectedRange)
-            guard !paragraphRanges.isEmpty else { return }
+            guard !paragraphRanges.isEmpty else {
+                // An empty last line has no paragraph to style yet; the next typed text becomes the item.
+                let toggled = ComposeListMarkers.toggleOnEmptyLine(
+                    markerFormat,
+                    pending: pendingList,
+                    typingStyle: textView.typingAttributes[.paragraphStyle] as? NSParagraphStyle,
+                    textLength: textStorage.length
+                )
+                textView.typingAttributes[.paragraphStyle] = toggled.typingStyle
+                pendingList = toggled.pending
+                return
+            }
             let unionRange = paragraphRanges.reduce(paragraphRanges[0]) { NSUnionRange($0, $1) }
             guard allowsEdit(in: unionRange, storage: textStorage) else { return }
 
@@ -2940,7 +3168,7 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
                 } else {
                     mutableStyle.textLists = [NSTextList(markerFormat: markerFormat, options: 0)]
                     mutableStyle.headIndent = 24
-                    mutableStyle.firstLineHeadIndent = 8
+                    mutableStyle.firstLineHeadIndent = 24
                 }
                 textStorage.addAttribute(.paragraphStyle, value: mutableStyle, range: paraRange)
             }

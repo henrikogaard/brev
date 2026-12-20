@@ -1031,7 +1031,8 @@ enum ComposeRichHTMLAttributedBuilder {
         let listStyle = NSMutableParagraphStyle()
         listStyle.textLists = [NSTextList(markerFormat: marker, options: 0)]
         listStyle.headIndent = 24
-        listStyle.firstLineHeadIndent = 8
+        // The macOS editor draws the marker in this indent (`ComposeListMarkers`).
+        listStyle.firstLineHeadIndent = 24
 
         for (index, item) in listItems.enumerated() {
             let start = output.length

@@ -634,8 +634,8 @@ struct MailboxChatControllerTests {
         let key = "I couldn't find any recent cached sent messages without a cached reply yet."
         let entry = try #require(strings[key] as? [String: Any])
         let locs = try #require(entry["localizations"] as? [String: Any])
-        #expect(((locs["en"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String != nil)
-        #expect(((locs["nb"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String != nil)
+        #expect(((locs["en"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] is String)
+        #expect(((locs["nb"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] is String)
     }
 
     @Test(
@@ -1392,7 +1392,36 @@ struct MailboxChatControllerTests {
         #expect(await backend.generateReplyCallCount == 0)
     }
 
-    @Test("cancel stops an in-flight answer request")
+    @Test("Cancelling during local search keeps the result off the AI provider", .timeLimit(.minutes(1)))
+    @MainActor
+    func cancelBeforeProviderRequest() async {
+        let backend = RecordingAIBackend(responseText: "Too late")
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let match = header(id: "message-1", subject: "One", snippet: "Two")
+        let controller = MailboxChatController(
+            scope: .sender(email: "ada@example.com"),
+            sourceID: nil,
+            aiBackend: backend,
+            search: { _, _ in
+                signal.yield(())
+                // A cache read can still return a result after cancellation.
+                for await _ in gate {}
+                return [match]
+            }
+        )
+        let task = Task { await controller.send(userText: "What did Ada say?") }
+        for await _ in started {
+            break
+        }
+        controller.cancel()
+        release.finish()
+        await task.value
+        #expect(await backend.generateReplyCallCount == 0)
+        #expect(controller.turns == [MailboxChatTurnKind.user("What did Ada say?")])
+    }
+
+    @Test("cancel stops an in-flight answer request", .timeLimit(.minutes(1)))
     @MainActor
     func cancelStopsAnInFlightAnswerRequest() async throws {
         let backend = SlowAIBackend()
@@ -1408,7 +1437,9 @@ struct MailboxChatControllerTests {
             await controller.send(userText: "What did Ada say?")
         }
 
-        await Task.yield()
+        for await _ in backend.started.stream {
+            break
+        }
         controller.cancel()
         await sendTask.value
 
@@ -1503,6 +1534,7 @@ private actor SlowAIBackend: AIBackend {
     let displayName = "Slow AI"
     let transparencyLabel = "Sent to: Slow AI"
 
+    nonisolated let started = AsyncStream<Void>.makeStream()
     private(set) var wasCancelled = false
 
     func generateReply(
@@ -1513,6 +1545,7 @@ private actor SlowAIBackend: AIBackend {
         _ = instruction
 
         do {
+            started.continuation.yield(())
             try await Task.sleep(for: .seconds(5))
             return AIResponse(text: "Late reply")
         } catch is CancellationError {

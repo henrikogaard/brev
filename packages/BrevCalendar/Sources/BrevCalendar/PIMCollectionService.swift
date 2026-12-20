@@ -114,6 +114,14 @@ public actor PIMCollectionService {
 
     // MARK: - Refresh
 
+    /// Retry a failed first listing before an empty item sync can mark it ready.
+    /// Hidden collections count as a successful listing and stay hidden.
+    public func retryMissingDiscovery(for sourceID: PIMSource.ID) async throws {
+        guard try await coordinator.source(id: sourceID)?.status == .failed,
+              try await store.collections(for: sourceID).isEmpty else { return }
+        try await refreshCollections(for: sourceID)
+    }
+
     /// Re-discovers a source's collections and persists the merged set.
     ///
     /// Visibility choices survive a refresh by provider key; collections
@@ -192,6 +200,14 @@ public actor PIMCollectionService {
         collections[index].isVisible = isVisible
         collections[index].updatedAt = now()
         try await store.saveCollections(collections, for: sourceID)
+        switch collections[index].kind {
+        case .calendar:
+            NotificationCenter.default.post(name: .pimEventsCacheDidChange, object: nil)
+        case .tasks:
+            NotificationCenter.default.post(name: .pimTasksCacheDidChange, object: nil)
+        case .contacts:
+            NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
+        }
     }
 
     // MARK: - Provider dispatch

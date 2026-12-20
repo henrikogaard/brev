@@ -16,6 +16,23 @@ import Testing
 
 @Suite("Gmail API write client")
 struct GmailAPIWriteClientTests {
+    @Test("label create and patch replies without a type are user labels")
+    func labelRepliesWithoutTypeAreUserLabels() async throws {
+        // Gmail's real labels.create and labels.patch replies leave out `type`.
+        let executor = WriteRecordingExecutor(
+            body: #"{"id":"Label_9","name":"Brev QA","labelListVisibility":"labelShow","messageListVisibility":"show"}"#
+        )
+        let client = Self.client(executor: executor)
+
+        let created = try await client.createLabel(GmailLabelWrite(name: "Brev QA"))
+        let patched = try await client.patchLabel(id: "Label_9", with: GmailLabelWrite(name: "Brev QA"))
+
+        #expect(created.type == "user")
+        #expect(patched.type == "user")
+        #expect(created.labelListVisibility == "labelShow")
+        #expect(created.messageListVisibility == "show")
+    }
+
     @Test("modifies labels and sends base64url MIME")
     func modifiesAndSends() async throws {
         let executor = WriteRecordingExecutor(body: #"{"id":"m1","threadId":"t1","labelIds":["STARRED"]}"#)
@@ -33,6 +50,22 @@ struct GmailAPIWriteClientTests {
         let json = try #require(JSONSerialization.jsonObject(with: sendBody) as? [String: Any])
         let raw = try #require(json["raw"] as? String)
         #expect(Self.decodeBase64URL(raw) == "Subject: Test\r\n\r\nHello")
+    }
+
+    @Test("batchDelete posts the ID list and enforces the 1000 limit")
+    func batchDeletesMessages() async throws {
+        let executor = WriteRecordingExecutor(body: "")
+        let client = Self.client(executor: executor)
+        try await client.batchDeleteMessages(messageIDs: ["a", "b"])
+        let request = try #require(await executor.requests().first)
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.path == "/gmail/v1/users/me/messages/batchDelete")
+        let body = try #require(request.httpBody)
+        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(json["ids"] as? [String] == ["a", "b"])
+        await #expect(throws: GmailAPIError.invalidRequest) {
+            try await client.batchDeleteMessages(messageIDs: Array(repeating: "m", count: 1001))
+        }
     }
 
     @Test("batch and label writes validate Gmail limits")

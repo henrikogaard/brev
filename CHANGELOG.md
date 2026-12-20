@@ -5,10 +5,172 @@ All notable changes to Brev are documented here.
 ## [Unreleased]
 
 - The privacy policy identifies Ogard Labs AS (Norwegian organisation number 938 990 948) as Brev’s operator and data controller. Privacy requests go to privacy@brevmail.eu. The notice links to Brev’s connected services and explains possible processing outside the EEA.
+- Fixed: links and quoted metadata in Light-paper Compose Preview and "Original colors" HTML reader views now stay legible when using dark themes such as Graphite, Carbon, Obsidian, and Brev Mono Dark instead of inheriting pale dark-mode link colors (#278).
+- Fixed: closing a Mac compose window (`Cmd-W` or the close button) after attaching files now uploads pending attachments with the saved draft instead of silently dropping them (#278).
+- Fixed: on Mac, opening All Inboxes and pressing the Down arrow with no message selected now selects the first message instead of leaving focus outside the list; holding Up or Down in All Inboxes now repeats like folder lists (#269).
+- Fixed: stepping quickly through rich HTML messages in the reader on a busy Mac no longer falls back prematurely to plain text when a navigation is cancelled or a WebContent process termination overlaps the message switch (#269).
+- Fixed: dragging messages from a folder list to a folder in the sidebar works again on Mac, and dragging messages from All Inboxes now works even when no message is selected or another account's message is selected (#269).
+- On Mac, stepping through messages in the list does less SwiftUI work in the reader pane, toolbar and AI Sidebar sender panel. Over 20 Down-arrow steps in a 10k-message test mailbox, reader and context action callbacks dropped by 59% (3,342 to 1,368) and total SwiftUI updates dropped by 18% (544,952 to 448,026), with no launch regression (#269).
+- On Mac, moving onto an unread message in the message list, with the arrow keys or a click, now rebuilds the list two times instead of four while Brev marks the message read. All Inboxes skips one of those rebuilds too. Over 20 arrow-key steps in a 10k-message test mailbox, SwiftUI updated message rows about half as often (about 4,000 times instead of 8,000) (#269).
+- Fixed: on Mac, moving through the message list or All Inboxes with the arrow keys rebuilt the whole list on every step again, because the list's focus outline read the selection. It now redraws only the rows whose selection changed. Over 20 steps in a 10k-message test mailbox, SwiftUI updated about 7,100 list rows instead of 13,300, and spent about 2.1 s instead of 2.6 s on view updates in total (#269).
+- Loading older messages in large IMAP folders no longer re-reads the whole folder from Brev's local cache for each page.
+- The message list and the unified inbox do a little less work per row when a large folder opens. In a 10k-message test mailbox, the window became ready about 60 ms sooner at launch.
+- The Mac mail window is ready about 0.2 s sooner at launch. In a 10k-message test mailbox it now takes about 1.18 s instead of 1.38 s, and the message list appears about 0.14 s sooner. Brev resolves less view type information while it opens, and it no longer redraws the window when the reader pane's restored width is measured.
+- Fixed: updating an IMAP account's password, or signing in to it again, no longer deletes the account's local data. Cached messages, drafts waiting to be sent and changes queued offline are kept, and the queued changes are sent once the new sign-in works. Brev still clears them if you point the account at a different incoming server, port or login, because they belong to the previous mailbox.
+- Launching Brev and changing offline retention settings no longer re-check every old message in large folders. Retention now only removes downloaded messages that are still stored, so a repeat pass does almost no work.
+- Fixed: when an IMAP server renumbers a folder while Brev is closed (its UIDVALIDITY changes), Brev now notices on the next launch or when you select the folder again. It discards the account's cached messages and loads them again, and changes queued offline for that folder show as conflicts instead of being applied. Before, the old list could stay until the next scheduled mail check, and actions taken in that time could reach the wrong messages.
+
+- On iPhone and iPad, open Home from Mailboxes or the inbox menu. See replies, upcoming events and tasks together, or choose to open Home at launch. Mac’s Today pane shares the new layout.
+- Ask Brev shows which mailbox you’re asking about. Suggested questions can be edited before sending on iPhone, iPad and Mac.
+
+- Large folders and All Inboxes refresh faster, especially when marking messages as read. Expanded conversations show message text while inline images and calendar invitations load.
+
+- CI compiles a smaller macOS Release test module for the demo-mailbox check on the first PR run. Reruns and pushes to `main` still compile the full module.
+
+- On iPhone and iPad, matching messages stay visible as you type. Tap a result to open it or use the filters above the list to narrow the search.
+- Gmail attachments in Inbox and Sent open again. Brev retries empty cached downloads and handles larger files.
+- In Mailbox View, choose Small text and Compact rows for a denser iPhone or iPad inbox. Mailboxes has aligned unread counts, Settings uses less space and you can choose which mailboxes to include while naming your first profile.
+
+- On iPhone, tap the date to change Calendar views. Swipe through Week or tap the calendar icon to see all seven days. Collapse Month to give the day’s schedule more room. On iPad, Calendar, Contacts and Tasks wait until you select an item to open the detail pane.
+- All-day events now stay on the same dates across time zones, from Agenda through editing. Changing dates clears unrelated event actions. Switching All Day on and back off keeps the original times.
+- Narrow Mail toolbars give the mailbox name and unread count more room. On folded iPhone Duo, Search and New stay in place across modes. Contacts puts Copy beside each value. Tasks shows today’s deadlines in your chosen time format and offers one Complete or Reopen action.
+- Fixed: on Mac, a reopened draft showed an empty body until you moved the pointer over it; it now shows its text, and its list bullets and numbers, right away. Pressing Return on an empty item in a bulleted or numbered list now ends the list, as in Mail, instead of adding another empty item that was saved with the draft.
+
+- The Mac mode switcher now fits the mailbox sidebar, with larger icons, equal spacing and a clearer selection. Switching between Mail, Calendar, Contacts and Tasks keeps the controls in place.
+- New Calendar, Contacts and Tasks connections offer editing by default. You can opt for read-only access or enable editing later from an item’s Edit button. Existing choices and server restrictions are preserved.
+- Google contact filters now distinguish groups across accounts. Disconnecting a service also disables edits to its cached items.
+- On an unfolded iPhone Duo, portrait mode opens lists over a full-height reader. Landscape gives the mode switcher more space below message actions.
+- Sign-in codes and links: Settings → Notifications has a new per-account choice for what happens to the email after you copy the code or open the link. Leave unchanged (the default), Mark as read, or Archive (only for accounts that have an Archive folder). Dismissing the panel or letting it time out never changes the message.
+- On Mac, pointing at a message in the list shows Archive, Delete, Flag and Mark as Read or Unread buttons over its date. They stay hidden while you scroll, Archive only appears when the account has an archive folder, and VoiceOver offers the same actions on every row.
+- On Mac, → expands a conversation in the message list and ← collapses it, or moves from a reply back to its conversation. ↑ and ↓ now step through expanded replies in folders and All Inboxes, and Home, End, Page Up and Page Down follow the rows as shown.
+
+- The security documentation has a new "Post-quantum status" section. Apple's networking offers post-quantum key exchange (`X25519MLKEM768`) by default on macOS 26 and iOS 26 and later. On macOS 27, Brev's IMAP and SMTP connections offer it over both SSL/TLS and STARTTLS and use it when the server supports it; iOS is not yet checked. The section lists what is not yet post-quantum, such as S/MIME.
+- Fixed: a STARTTLS connection to a server whose certificate Brev doesn't trust waited forever instead of failing. It now fails after 30 seconds. An SSL/TLS connection with an untrusted certificate still waits up to 30 seconds, but now reports the certificate error instead of a timeout.
+
+- Fixed: on Mac, closing a message window with its close button, Command-W or File > Close, closing the main window, or quitting Brev lost unsaved changes, including a new From address, formatting, attachments and Read Receipt. A reply written under the message, in the reply field or the expanded reply, was lost when you closed the main window or quit. Your changes are now saved as a draft. Closing a reply, a new message or a prefilled message you have not changed no longer leaves a draft behind. Text you typed in the reply field and then expanded into a full reply counts as a change, on Mac and iPhone, so closing that reply keeps it. While a message is sending or counting down to send, its window stays open; quitting Brev or closing the main window during the countdown cancels the send and keeps the message in Drafts.
+
+- Removed the optional closed-app push relay (self-hosted APNs wakes, JMAP WebPush and Gmail push watches), along with its settings and the iOS push entitlement. Brev now talks only to your own mail server to check for new mail. On first launch Brev deletes any relay settings and keys an earlier version saved on the device; a Gmail push watch set up earlier expires on its own within a week. If you used JMAP push or your own relay, delete that push subscription or registration on your server; Brev no longer renews or uses it.
+
+- Fixed: a formatted draft could reopen with its text changed or not reopen at all. This happened when a line started with `>` and had bold, italic or a link in it, when a blank line followed a list, or when the message ended in blank lines. Such drafts now reopen with the same text and formatting; blank lines and spaces at the very end are removed when the draft is saved. A rich reply saved before you type anything also keeps the sender address in its "wrote:" line instead of dropping it.
+
+- Changed: on a new install, Undo Send now waits 5 seconds, so you can take back a message right after sending it. If you already use Brev, your setting stays as it was, including Off. New-mail notifications now always offer Reply; a reply sent from a notification goes out at once, because a notification can't show an Undo button.
+- Fixed: the attachment reminder, the external-recipient warning and S/MIME errors now appear as soon as you press Send, before the Undo Send countdown. Before, they appeared after the countdown, and Send Anyway then sent at once with no chance to undo.
+
+- Fixed: on Mac, Bulleted List and Numbered List in a rich message indented the line but showed no bullet or number, also in reopened drafts. Choosing either list on an empty line, on Mac or iPhone, did nothing; the next text you type now starts the list. Clear Formatting, or deleting a whole list, no longer leaves the next lines indented or brings the list back after Return.
+- Fixed: on Mac, with the reading pane at the bottom and the AI Sidebar on, Brev could crash when you chose another folder while a message was selected. The AI Sidebar now opens and closes without sliding.
+
+- The security documentation now says plainly that Brev detects incoming S/MIME encrypted and signed mail but does not yet decrypt it or verify signatures.
+
+- To, Cc and Bcc now show tappable suggestions below the active field, including saved contacts and recent senders and recipients from cached Inbox and Sent mail.
+- Discard closes a new message without trying to delete an unsaved draft on the server. When autosave is running, Brev waits for it and keeps the draft open if deletion fails.
+
+- Auto-Reply has a subject field where the account supports it, and hides options the account can't store, such as weekday repeats on Gmail. Turning the responder off and saving now says it is disabled.
+
+- Create a top-level folder from an account's context menu in the sidebar; Gmail accounts call it New Label…, and nested ones are New Nested Label…. A message's Labels menu can create and apply a new label in one step.
+- Fixed: the sidebar did not show a new, renamed or deleted folder or label until a later refresh or relaunch, unless that folder was the one open.
+- Fixed: on Gmail accounts the message Labels menu listed internal IDs such as Label_7 instead of label names, and never showed which labels a message had.
+
+- New installations use Graphite in dark mode and Paper in light mode. Carbon, Obsidian, Ash and Plum bring the collection to 45 themes. Saved choices and transparency settings carry over. The theme browser previews both panes, searches by name and lets you try five accent presets without losing a custom color.
+- Mail, Calendar, Contacts and Tasks share a canvas across panes. Selections and initials use quieter colors, with improved text contrast across the collection. Calendar keeps each event’s color on its edge.
+- Contacts uses a continuous list with a jump menu for longer directories. Tasks groups by due date or list. Select a task separately from completing it, and undo the last change.
+- When iPhone Duo lies flat in landscape, messages get more width. Switch between Mail, Calendar, Contacts and Tasks along the right edge on unfolded landscape Duo and wide landscape iPad. On iPhone, tap the magnifying glass to search without keeping a search row above the list.
+- On iPhone, search hides the bottom mode switcher until you close search. On iOS 18 and later, Mail suggestions use your theme across the entire search pane, including on unfolded Duo.
+
+- Choose Chime, Ripple or Tap for new mail in Settings → Notifications → Alert tone. Use Test notification to hear your choice. The default remains the system sound.
+
+- Choose folder icons and colors on Mac, iPhone and iPad. Subfolders inherit each choice independently, with separate overrides and resets. Favorites and Move To show the same choices.
+- The Mac mail window now shrinks with the sender sidebar open, preserves room to read, and brings the sidebar back when space allows. Switching reader layouts keeps your sidebar draft, conversation, search scope and pending confirmations in place.
+- Compact on Mac now uses smaller mailbox headings, sidebar labels, search and message text. Other densities keep their sizes.
+- The optional Mac new-mail alert gives the sender more emphasis and the preview up to two lines. Archive, Mark as Read and Reply share a single action row. Hiding previews shows one generic title.
+
+- Calendar’s agenda aligns start and end times alongside each event. Calendar colors, locations and video meeting indicators make the day easier to scan. With larger accessibility text, times move above the title.
+- Choose System, 24-hour or 12-hour time for Calendar on Mac, iPhone and iPad. Search Settings for “24h” to find Time format. Invitations and the schedule in Today follow the same choice.
+
+- Settings → Appearance now puts the light and dark palettes first. Choose Basalt Shore for a charcoal background with seafoam accents or Carbon Night for near-black with blue accents.
+- Links, buttons and selections share a clearer blue in Mono Grey and Mono Dark. Control accents adjust for contrast across all 39 built-in themes. Your saved colors and transparency preferences stay in place.
+- Calendar, Contacts & Tasks are easier to find in Settings. On iPhone, the Services screen gives long calendar and contact group names room to wrap at larger text sizes.
+
+- Calendar opens Day near the selected or first meeting. Timed events keep their calendar color on a narrow stripe with readable text alongside.
+- Calendar, Contacts and Tasks now share labeled actions that wrap on narrow screens. Mac asks before deleting a task. Contact initials follow the chosen accent on both platforms.
+
+- The four mode buttons stay in place across Mailboxes, the inbox, Calendar, Contacts and Tasks. On Mac the last row stays clear of the buttons. On iPhone the inbox keeps Search and Compose up top. On iPad and unfolded Duo you can browse events, contacts and tasks alongside their details.
+- Calendar uses more of a large Mac window for the grid and shows more events on busy days. Contacts and Tasks place related fields side by side where space permits. Calendar time labels now follow the time zone used to position events.
+- On iPhone and iPad, account setup explains when you can connect Calendar, Contacts and Tasks before you sign in.
+
+- Fixed: new-mail alerts and the macOS drop-down panel now appear only for unread Inbox arrivals; sent mail, drafts, spam and trash no longer alert.
+- Gmail accounts gained several features and fixes:
+  - Create, rename and delete Gmail labels from the sidebar. Renaming a parent label also renames its nested labels.
+  - Empty Trash and Empty Spam, which permanently delete those messages in Gmail.
+  - Auto-Reply, server rules (Gmail filters) and Block Sender. Block Sender adds a Gmail filter that moves the sender's new mail to Trash, because Gmail filters can't file mail into Spam, and moves their current Inbox mail to Spam. Gmail filters have no name or on/off switch, so the rule editor hides those fields. The first time you save one, Brev asks you to grant Google's extra Gmail settings permission.
+  - Gmail's Social, Promotions, Updates and Forums tabs now place mail in Updates. Receipts in Gmail's Updates tab stay in Transactions, and mail in Gmail's Primary tab still follows Brev's own rules.
+  - S/MIME signed and encrypted sending, using the same local certificates as IMAP accounts. Encrypted mail with Bcc recipients is refused for Gmail.
+  - Faster first sync and catch-up: message details are fetched in batches of 25.
+  - Report Junk and Not Junk use Gmail's Spam label directly.
+  - Fixed: Bcc recipients did not receive Gmail messages that were sent without a saved Gmail draft, or that were scheduled.
+  - Fixed: Send Now on a scheduled Gmail message could wait for the next delivery check when another check was already running.
+  - Fixed: Gmail accounts could not send mail, save drafts or load send-as addresses. Each attempt failed with "The Gmail request could not be created."
+  - Fixed: on a Gmail account without filters, server rules, saving a rule and Block Sender failed with "Gmail returned data Brev could not read."
+  - Fixed: deleting a Gmail label left its nested labels behind. They are now deleted with it, as in Gmail and as the confirmation says.
+  - Fixed: Block Sender failed on Gmail with "Gmail rejected the request", because Gmail refuses filters that file into Spam.
+  - Fixed: a Gmail label created in Brev could not get a nested label, be renamed or be deleted until the next full sync.
+  - Fixed: Report Junk on Gmail failed with "Gmail rejected the request (HTTP 400)".
+- Fixed: confirming Block Sender did nothing, in the message list, the unified inbox and the reader.
+
+- On iPhone and iPad, Mailboxes distinguishes accounts, selected folders and unread counts more clearly. Message initials have stronger contrast, conversation text uses more of the reading column, and Quick Reply follows that column on wide screens.
+- New iPad windows show the inbox alongside the reader when space permits. Settings shows the selected category above its detail pane. Account setup, compact compose controls, large-text recipient fields and the Calendar, Contacts and Tasks screens now follow the same visual conventions. The assistant’s attachment and send controls have larger tap targets.
+
+- Switch between Mail, Calendar, Contacts and Tasks in the main window. The four icons have tooltips on Mac and adapt to the available space on iPhone and iPad. The Mac Window menu still opens separate windows.
+- Choose which services to connect after adding a mailbox. New connections sync immediately and follow the mail fetch schedule. Older settings and editing permissions stay unchanged.
+- On iPhone, open Search from the inbox toolbar, see more of each conversation and select individual messages in an expanded thread with aligned checkmarks.
+- Start a new message from the empty reader on iPad and unfolded iPhone Duo. Switching sections on Duo keeps setup and navigation controls clear of the fold.
+
+- Added cache-only Attachment Q&A and offline hybrid on-device semantic search (Slice 8 of the expanded mailbox agent harness):
+  - Extended `LocalAttachmentTextIndexing` (`BrevBackend`), `SQLiteSyncStore` / `InMemorySyncStore` (`BrevSyncEngine`), `IMAPSMTPBackend`, and `GmailAPIBackend` with cache-only attachment text read and search queries (`indexedAttachmentTexts`, `searchIndexedAttachments`), keeping Trash and Spam permanently excluded and never downloading unindexed attachments.
+  - Added `read_attachment_text` across `MailboxToolRuntime`, `MailboxAgentRunner` (wrapped in `<<<UNTRUSTED_EMAIL_CONTENT>>>` with filename citations), and macOS `LocalMCPBroker` (with audit logging, mid-flight consent checks, OTP/link redaction, and a 16 KiB per-attachment cap).
+  - Added offline, zero-network `LocalSemanticSearchIndex` and `LocalHybridSearchRanker` (Reciprocal Rank Fusion, `k = 60`) in `BrevAI` combining locally available Apple `NaturalLanguage` sentence embeddings with deterministic bilingual English/Norwegian concept vectors, wired into `MailboxToolRuntime.searchMessages` while preserving every metadata filter and Trash/Spam exclusion.
+
+- Added smart mailbox and calendar workflows powered by encrypted local memory and cache-only intelligence (Slice 7 of the expanded mailbox agent harness):
+  - Added voice-matched Compose/Reply cues (`ComposeVoiceStyleContext`) injecting local `.identityAndStyle` memory facts plus up to 3 OTP-redacted recent Sent samples to the recipient/domain with zero network calls.
+  - Added `MeetingPrepBriefBuilder` (linking upcoming meetings to attendee threads, open tasks, and conflicts), multilingual English/Norwegian `CommitmentExtractor` (resolving relative deadlines into 1-click `FollowUpReminder`s), `InvoiceRadar` (ranking payment failures, unpaid invoices, and receipts with extracted amounts and non-destructive filing proposals), and calendar-aware thread "Catch Me Up + Next Step" summary context (`ThreadCalendarSummaryContext`).
+  - Added built-in Assistant tools `prepare_meeting_brief`, `extract_commitments`, `scan_invoices_and_receipts`, `propose_mail_rule` (blocking destructive delete/forward rules fail-closed and saving only after user confirmation), and `propose_smart_mailbox`.
+
+- Fixed a race on Mac that could switch an account back to its previous AI provider just after choosing a local agent.
+
+- Added macOS local CLI harness auto-detection, 1-click ACP sign-in, and direct loopback local-server attach (Slice 6 of the expanded mailbox agent harness):
+  - Added `ACPHarnessCatalog`, `LocalACPAgentSettings` (off by default, device-local only), and strictly loopback-only `ACPLocalServerProbe` (`127.0.0.1` for `opencode serve` / `codex app-server` with zero bridge needed).
+  - Added **Settings → Writing → AI Writer → Local CLI agents (ACP)** on macOS (`LocalCLIAgentsSettingsGroup`): 1-line copyable `brev-agent-bridge install` command, live bridge connection status, detected harness list (*OpenCode*, *Mistral Vibe*, *Antigravity*, *Claude Code*, *Codex CLI*, *Gemini CLI*, *Goose*, plus custom ACP command), 1-click **Sign in…** via ACP `authenticate`, **Use in Chat** activation, and a **Prefer Mistral Vibe subscription login** toggle that unsets `MISTRAL_API_KEY` in Vibe's child environment so Le Chat Pro/Team keyring auth is not overridden.
+
+- Added the macOS App-Sandbox-safe local ACP agent bridge and zero-dependency ACP client (Slice 5 of the expanded mailbox agent harness):
+  - Added bundled companion CLI `Contents/Helpers/brev-agent-bridge` (`BrevAgentBridge` target in `apps/macOS/Project.swift`) supporting `install`, `uninstall`, `status`, and `serve` via a user LaunchAgent (`eu.brevmail.agent-bridge`) communicating over a bundle-isolated `0600` `AF_UNIX` socket (`acp-bridge.sock`) with same-UID `getpeereid` verification on both ends and zero TCP/UDP ports or sandbox entitlement changes.
+  - Added zero-dependency `ACPClient`, `ACPAgentBackend`, `ACPBridgeHost`, and `BridgeLocalModelInferenceRuntime` in `BrevAI`: advertises `clientCapabilities: { fs: null, terminal: false }`, spawns ACP agents inside an empty `0700` scratch `cwd`, attaches only `brev-mcp`, propagates `session/cancel`, auto-denies fail-closed any inbound permission/fs/terminal request, and exposes optional offline `llama-cli` execution via `0600` prompt files.
+
+- Added frictionless provider presets, 1-click OAuth sign-in, on-demand model discovery, Agent Memory Settings UI, and chat header engine switcher (Slice 4 of the expanded mailbox agent harness):
+  - Expanded `AIProviderKind` and `AIProviderBackendResolver` with native/preset routing for **OpenRouter** (1-click OAuth PKCE sign-in via `ASWebAuthenticationSession`), **OpenCode (Go / Zen)**, official **ChatGPT OAuth 2.0 + PKCE** (behind build-time `BREV_OPENAI_OAUTH_CLIENT_ID`, failing closed when unset), **Anthropic Messages**, **OpenAI Responses**, **Mistral**, **Google Gemini**, **Ollama**, **LM Studio**, and local **OpenCode Server (`127.0.0.1:4096`)**.
+  - Added goal-first 3-category provider setup in Settings → Writing → AI Writer (`On this device`, `Subscriptions & One-Click Sign-In`, `API Keys & Local Servers`), strictly user-initiated **Load models** discovery (`AIProviderModelDiscovery`), and a 1-click engine switcher menu on the Assistant header transparency pill when multiple providers are enabled.
+  - Added **Settings → Writing → AI Writer → Agent Memory** (`AgentMemorySettingsGroup`) to inspect, search, filter, add, pin, edit, pause, delete, or clear encrypted device-local memory facts, and exposed the separate off-by-default Calendar/Tasks and Agent Memory read-only opt-in toggles in **Settings → Privacy & Security → Agent access**.
+
+- Upgraded Brev's built-in Mailbox Assistant with live streaming, native multi-step tool calling, and inline approval cards (Slice 3 of the expanded mailbox agent harness):
+  - Extended `AIBackend` in `BrevAI` with capability flags (`AICapabilities`: `.streaming`, `.toolCalling`, `.promptCaching`, `.structuredOutput`, `.externalAgentSession`) and `streamTurn(_:)`, and added zero-dependency SSE streaming + native tool-calling adapters for OpenAI-compatible `/v1/chat/completions`, OpenAI Responses `/v1/responses`, Anthropic Messages `/v1/messages` (with ephemeral prompt caching), Google Gemini `:streamGenerateContent` (header-only `x-goog-api-key`), plus macOS/iOS 26+ `AppleIntelligenceAIBackend` token streaming.
+  - Added `MailboxAgentRunner` in `BrevMail` running a bounded 6-round local tool loop over `MailboxToolRuntime` (Mail search/read, Calendar/Tasks conflicts & free slots, shared Agent Memory, Draft proposals, and sender cleanup), anchoring active selection context (`"this sender"` / `"this thread"`), redacting sign-in codes and wrapping email tool outputs in `<<<UNTRUSTED_EMAIL_CONTENT>>>`, enforcing verified grounded citations, and providing deterministic sender spam-cleanup fallback even for non-tool-calling local models.
+  - Added inline streaming status and confirmation cards (`MailboxAgentCleanupReviewCard` for reversible Spam + Block / Trash / Archive via `UndoQueue` or typed `DELETE N` for permanent delete, `MailboxAgentMemoryReviewCard` for prompt-injection-guarded memory updates, and `MailboxAgentDraftReviewCard` for review-before-save drafts) across both the Assistant pane and the right-hand Mail Context chat sidebar with Norwegian Bokmål (`nb`) localization.
+
+- Powered the Today (`I dag`) overview and Assistant welcome screen with zero-network proactive local intelligence (Slice 2 of the expanded mailbox agent harness):
+  - Added `ProactiveAssistantEngine` and `TodayProactiveBriefing` to project today's cached meetings and due/overdue tasks, flag overlapping meetings and cross-calendar duplicate bookings, surface unresolved payment/system/security alerts (automatically folding `Warning` + newer `Resolved` alert pairs), and highlight active pinned memory context.
+  - Improved local `InboxClassificationPolicy` and `PeopleUpdatesClassifier` to keep automated notices (including Norwegian invoices/receipts, search listing alerts, App Store Connect/TestFlight notifications, and sign-in codes) out of **Waiting on you** while keeping real human replies and VIP/memory-recognized contacts prioritized at the top.
+  - Added a reversible **Quick sweep** review sheet on Today for expired sign-in emails (>15 min, unflagged), folded resolved alert pairs, and unread promotions, backed by `UndoQueue` (Archive or Move to Trash), plus a **Today's radar** strip on the Assistant empty screen and an optional zero-network on-device Daily Brief (`ProactiveDailyBriefGenerator`, strictly gated on `proactiveOnDeviceTriageEnabled` and `isOnDeviceZeroNetwork`).
+
+- Added the shared local mailbox agent tool runtime, calendar conflict analysis, and encrypted sandboxed Agent Memory (Slice 1 of the expanded mailbox agent harness):
+  - Added `CalendarConflictAnalyzer` in `BrevCalendar` to detect overlapping meetings, cross-calendar duplicate bookings, and incoming invite collisions alongside working-hours free-slot suggestions.
+  - Added encrypted, device-local `AgentMemoryStore` (`agent-memory.brv1`, `LocalStoreCipher` AES-256-GCM inside Brev's sandbox, excluded from backups and iCloud sync, disabled in mock/demo mode) with secret/OTP/IBAN/payment-card rejection, prompt-injection write guards after untrusted email reads, pause/forget/clear-all controls, expiry, and bounded prompt summaries.
+  - Added shared `MailboxToolRuntime` unifying cache-only Mail, Calendar/Tasks, Agent Memory, and built-in-only staged sender cleanup (with reversible `UndoQueue` spam/trash/archive moves + sender blocking, and `DELETE N` typed confirmation for permanent deletion) across the built-in assistant and macOS `LocalMCPBroker`.
+  - Extended macOS `LocalMCPBroker` with `get_cache_coverage`, `read_thread`, structured `search_messages` filters, and separate off-by-default device-local opt-in read-only scopes for Calendar & Tasks (`list_calendar_events`, `find_scheduling_conflicts`, `find_free_slots`, `list_tasks`) and Agent Memory (`read_user_memory`), keeping them hidden from `tools/list` and fail-closed unless opted in.
+  - Redacted sign-in codes and verification links in `MailboxChatController` message headers and snippets before constructing mailbox chat prompts.
 
 - Search in Mac mail, Find, Move, Settings, attachments and the command palette now shares a field style. Settings keeps the selected category visible during search, avoids repeated names and keeps phone results above the search field.
 - Rules and Signatures have shorter guidance. Adding an account takes less space when only one provider route is available. Smart Views explain how to populate empty lists. Subscriptions and All Attachments use the available width. The Assistant avoids duplicate provider names and uses singular labels for a single message.
 - Reply and Quick Reply now follow a selected message within a conversation. Brev keeps unsent text with its intended recipient and warns if the selected message has no usable reply address. Narrow Mac windows show the inspector over the reader when requested and restore the wider layout when space permits.
+- Fixed a crash when unfolding iPhone Duo to show the mail reader. Browsing folders now stays in Mailboxes through a fold and reopen.
+- Mailboxes on iPhone and iPad shows more folders above Calendar, Contacts and Tasks. Folder colours match Favorites, account dots distinguish mailboxes, and the selected row uses the same highlight as the inbox.
 - On iPhone Duo, Search and Quick Reply keep focus while the keyboard opens and the display folds or rotates. Calendar, Contacts and Tasks keep setup and Done accessible without a connected account. Mailbox rows and disclosure buttons have separate 44 pt touch targets.
 - Preview an attachment from the draft before sending. Use the image button on Mac or the paperclip menu on iPhone to insert an image into rich text. Files can still be attached separately, including the same image.
 - Detached Mac readers now offer Reply at the bottom. Quick Reply, inline editing and compose windows use the paper plane for Send. Schedule Send shows a given time only once.

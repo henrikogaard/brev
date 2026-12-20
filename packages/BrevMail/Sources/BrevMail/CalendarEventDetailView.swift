@@ -149,10 +149,14 @@ public struct CalendarEventDetailView: View {
                 }
                 provenanceFooter
             }
-            .padding(BrevSpacing.xl)
             .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(macOS)
+                .frame(maxWidth: 720)
+                .frame(maxWidth: .infinity)
+            #endif
+                .padding(BrevSpacing.xl)
         }
-        .background(theme.bgPrimary.color)
+        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
         .accessibilityElement(children: .contain)
         .accessibilityLabel(
             String(localized: "Event details", bundle: .module)
@@ -203,69 +207,13 @@ public struct CalendarEventDetailView: View {
 
     // MARK: - Actions
 
-    /// Edit/Delete affordances for writable sources. Both stay plain
-    /// buttons so the row reads as inline text actions, not chrome.
     private var actionRow: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: BrevSpacing.lg) {
-                actionButtons
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: BrevSpacing.lg) {
-                actionButtons
-            }
-        }
-        .accessibilityElement(children: .contain)
-    }
-
-    private var actionButtons: some View {
-        Group {
-            if let onEdit {
-                Button {
-                    onEdit()
-                } label: {
-                    Label(
-                        String(localized: "Edit", bundle: .module),
-                        systemImage: "pencil"
-                    )
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.accent.color)
-                }
-                .buttonStyle(.plain)
-            }
-            if onDelete != nil {
-                Button(role: .destructive) {
-                    showsDeleteConfirmation = true
-                } label: {
-                    Label(
-                        String(localized: "Delete", bundle: .module),
-                        systemImage: "trash"
-                    )
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.danger.color)
-                }
-                .buttonStyle(.plain)
-            }
-            if let deepLinkURL {
-                Button {
-                    PIMDeepLinkCopy.copy(deepLinkURL)
-                } label: {
-                    Label(
-                        String(localized: "Copy Link", bundle: .module),
-                        systemImage: "link"
-                    )
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.accent.color)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(
-                    String(
-                        localized: "Copies a link that reopens this event in Brev",
-                        bundle: .module
-                    )
-                )
-            }
-        }
+        PIMDetailActions(
+            onEdit: onEdit,
+            onDelete: onDelete == nil ? nil : { showsDeleteConfirmation = true },
+            link: deepLinkURL,
+            linkHint: String(localized: "Copies a link that reopens this event in Brev", bundle: .module)
+        )
     }
 
     /// The brev:// link that reopens this cached event (#10).
@@ -312,9 +260,9 @@ public struct CalendarEventDetailView: View {
                     Text(
                         occurrence.map {
                             CalendarEventPresentation
-                                .detailRangeText(for: $0)
+                                .detailRangeText(for: $0, calendar: calendar)
                         } ?? CalendarEventPresentation
-                            .detailRangeText(for: event)
+                            .detailRangeText(for: event, calendar: calendar)
                     )
                     if let timeZoneIdentifier = event.timeZoneIdentifier,
                        !event.isAllDay {
@@ -439,7 +387,7 @@ public struct CalendarEventDetailView: View {
                 RoundedRectangle(cornerRadius: BrevRadius.md)
                     .fill(theme.accent.color)
             )
-            .foregroundStyle(theme.bgPrimary.color)
+            .foregroundStyle(theme.onAccent.color)
         }
         .buttonStyle(.plain)
         .accessibilityHint(
@@ -624,10 +572,11 @@ public struct CalendarEventDetailView: View {
                 Text(source.displayName)
             }
             if let providerUpdatedAt = event.providerUpdatedAt {
+                let style = CalendarGridLayout.displayStyle(.dateTime.month().day().hour().minute(), calendar: calendar)
                 Text(verbatim: "·")
                 Text(String(
                     localized:
-                    "Updated \(providerUpdatedAt.formatted(.dateTime.month().day().hour().minute()))",
+                    "Updated \(providerUpdatedAt.formatted(style))",
                     bundle: .module
                 ))
             }
@@ -679,7 +628,7 @@ public struct CalendarEventDetailView: View {
 
     private var collectionColor: Color {
         guard let hex = collection?.colorHex else {
-            return theme.accent.color
+            return theme.info.color
         }
         return BrevColor(hex).color
     }

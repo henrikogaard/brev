@@ -60,6 +60,9 @@ scripts/test-build-run-env.sh
 echo "── isolated macOS mock profile ──"
 /bin/bash scripts/test-isolated-mock.sh
 
+echo "── BrevMail Release guard scope ──"
+python3 scripts/test-mail-release-guard.py
+
 echo "── local build versioning ──"
 scripts/test-local-build-version.sh
 
@@ -78,8 +81,14 @@ scripts/test-ios-extension-plists.sh
 echo "── live smoke provider flag ──"
 scripts/test-live-smoke-provider-flag.sh
 
+echo "── Gmail live smoke opt-in ──"
+scripts/test-gmail-live-smoke.sh
+
 echo "── synthetic selection profiling harness ──"
 /bin/bash scripts/test-profile-navigation-selection.sh
+
+echo "── mock launch performance harness ──"
+python3 scripts/test-perf-harness.py
 
 echo "── public source markers ──"
 scripts/test-public-source-markers.sh

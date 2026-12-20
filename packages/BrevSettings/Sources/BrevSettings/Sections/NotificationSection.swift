@@ -38,12 +38,13 @@ struct NotificationSection: View {
     /// Whether an account's backend can make a trusted sign-in assessment
     /// (ADR-0088); false hides the consent switches.
     private let signInAssessmentAvailable: (BrevAccount.ID) -> Bool
+    /// Whether an account has an Archive destination, which gates the Archive
+    /// post-use action for sign-in codes.
+    private let signInArchiveAvailable: (BrevAccount.ID) async -> Bool?
     /// Called when per-account sign-in consent changes so the session cancels
     /// pending work and dismisses any visible panel (ADR-0088 §5).
     private let onSignInCodeConsentChanged: (BrevAccount.ID) -> Void
     private let authorizationStatusProvider: () async -> BrevSettingsNotificationAuthStatus
-    private let pushWatchProvider: @MainActor (BrevAccount.ID) -> (any PushWatchManaging)?
-    private let showPushRelaySection: Bool
 
     /// - Parameter authorizationStatus: Reads the system permission; tests inject a fixed status
     ///   because the notification center is unavailable in a test host.
@@ -51,21 +52,19 @@ struct NotificationSection: View {
         settingsStore: SettingsPersistenceStore = .standard,
         accounts: [BrevAccount] = [],
         signInAssessmentAvailable: @escaping (BrevAccount.ID) -> Bool = { _ in false },
+        signInArchiveAvailable: @escaping (BrevAccount.ID) async -> Bool? = { _ in false },
         onSignInCodeConsentChanged: @escaping (BrevAccount.ID) -> Void = { _ in },
         authorizationStatus: @escaping () async -> BrevSettingsNotificationAuthStatus = {
             let systemSettings = await UNUserNotificationCenter.current().notificationSettings()
             return BrevSettingsNotificationAuthStatus.map(systemSettings.authorizationStatus)
-        },
-        pushWatchProvider: @MainActor @escaping (BrevAccount.ID) -> (any PushWatchManaging)? = { _ in nil },
-        showPushRelaySection: Bool = true
+        }
     ) {
         self.settingsStore = settingsStore
         self.accounts = accounts
         self.signInAssessmentAvailable = signInAssessmentAvailable
+        self.signInArchiveAvailable = signInArchiveAvailable
         self.onSignInCodeConsentChanged = onSignInCodeConsentChanged
         authorizationStatusProvider = authorizationStatus
-        self.pushWatchProvider = pushWatchProvider
-        self.showPushRelaySection = showPushRelaySection
         _settings = State(initialValue: settingsStore.notificationSettings())
     }
 
@@ -85,16 +84,10 @@ struct NotificationSection: View {
                     accounts: accounts,
                     settingsStore: settingsStore,
                     isAvailable: signInAssessmentAvailable,
+                    isArchiveAvailable: signInArchiveAvailable,
                     showsVerificationGuidance: true,
                     onChange: onSignInCodeConsentChanged
                 )
-                if showPushRelaySection {
-                    PushRelaySettingsGroup(
-                        settingsStore: settingsStore,
-                        accounts: accounts,
-                        pushWatchProvider: pushWatchProvider
-                    )
-                }
             }
         }
         .task { await refreshAuthorizationStatus() }
@@ -296,6 +289,18 @@ struct NotificationSection: View {
             isEnabled: NotificationPanePresentation
                 .dependentRowsEnabled(notificationsEnabled: settings.notificationsEnabled)
         )
+
+        SettingsPickerRow(
+            symbolName: "waveform",
+            title: String(localized: "Alert tone", bundle: .module),
+            subtitle: String(localized: "Use Test notification to hear the selected tone.", bundle: .module),
+            selection: binding(for: \.newMailSound)
+        ) {
+            ForEach(NewMailSound.allCases, id: \.self) { tone in
+                Text(tone.title).tag(tone)
+            }
+        }
+        .disabled(!settings.notificationsEnabled || !settings.soundEnabled)
 
         SettingsToggleRow(
             symbolName: "text.bubble",
@@ -673,7 +678,7 @@ struct NotificationSection: View {
         let content = UNMutableNotificationContent()
         content.title = String(localized: "Brev test notification", bundle: .module)
         content.body = String(localized: "If you can read this, notifications are working.", bundle: .module)
-        content.sound = .default
+        content.sound = settings.newMailSound.notificationSound(enabled: settings.notificationsEnabled && settings.soundEnabled)
         let request = UNNotificationRequest(
             identifier: "brev.test.\(UUID().uuidString)",
             content: content,

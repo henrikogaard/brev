@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Self-test for the opt-in behaviour of gmail-live-smoke.sh.
+# Requires no credentials and makes no network calls.
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+pass() { echo "PASS: $*"; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# Run a copy of the script in a scratch tree, so a developer's .env.local
+# cannot supply credentials. None of these paths reaches the Swift build.
+SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/brev-test-gmail-live-smoke.XXXXXX")"
+trap 'rm -rf "$SCRATCH"' EXIT
+mkdir -p "$SCRATCH/scripts"
+cp "$ROOT/scripts/gmail-live-smoke.sh" "$SCRATCH/scripts/gmail-live-smoke.sh"
+SCRIPT="$SCRATCH/scripts/gmail-live-smoke.sh"
+
+clean_run() {
+  env -u BREV_LIVE_GMAIL_REFRESH_TOKEN -u BREV_LIVE_GMAIL_CLIENT_ID -u BREV_LIVE_GMAIL_CLIENT_SECRET \
+    "$SCRIPT" "$@"
+}
+
+# No credentials: a clean skip with exit 0.
+status=0
+output="$(clean_run 2>&1)" || status=$?
+[[ $status -eq 0 ]] || fail "no credentials should exit 0, got $status: $output"
+grep -q "skipped" <<<"$output" || fail "no credentials should print a skip line; got: $output"
+pass "no credentials produces a clean skip with exit 0"
+
+# --require-live without credentials: exit 2.
+status=0
+output="$(clean_run --require-live 2>&1)" || status=$?
+[[ $status -eq 2 ]] || fail "--require-live without credentials should exit 2, got $status: $output"
+pass "--require-live without credentials exits 2"
+
+# Only one of the two required values: still a skip.
+status=0
+output="$(env -u BREV_LIVE_GMAIL_CLIENT_ID BREV_LIVE_GMAIL_REFRESH_TOKEN="x" "$SCRIPT" 2>&1)" || status=$?
+[[ $status -eq 0 ]] || fail "a missing client ID should skip with exit 0, got $status: $output"
+grep -q "BREV_LIVE_GMAIL_CLIENT_ID" <<<"$output" || fail "the skip line should name the missing variable; got: $output"
+pass "a missing client ID names the variable and skips"
+
+# --sign-in needs a token file and a client ID.
+status=0
+env -u BREV_LIVE_GMAIL_CLIENT_ID "$SCRIPT" --sign-in >/dev/null 2>&1 || status=$?
+[[ $status -eq 2 ]] || fail "--sign-in without --token-file should exit 2, got $status"
+pass "--sign-in without --token-file exits 2"
+
+status=0
+env -u BREV_LIVE_GMAIL_CLIENT_ID "$SCRIPT" --sign-in --token-file "$SCRATCH/t" >/dev/null 2>&1 || status=$?
+[[ $status -eq 2 ]] || fail "--sign-in without a client ID should exit 2, got $status"
+[[ ! -e "$SCRATCH/t" ]] || fail "--sign-in without a client ID must not write the token file"
+pass "--sign-in without a client ID exits 2"
+
+# Unknown arguments are rejected.
+status=0
+"$SCRIPT" --unknown-flag >/dev/null 2>&1 || status=$?
+[[ $status -eq 2 ]] || fail "an unknown flag should exit 2, got $status"
+pass "an unknown flag exits 2"
+
+echo "test-gmail-live-smoke: all checks passed"

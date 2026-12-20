@@ -31,6 +31,7 @@ final class BoundedHeaderTrackingBackend: MailBackend, BoundedCachedHeaderProvid
     let extendedCapabilities: BackendExtendedCapabilities = [.cachedMessageHeaders]
 
     private let scopedBody: @Sendable (String, MailSourceID) async throws -> MessageBody
+    private let scopedAttachment: @Sendable (BrevBackend.Attachment) async throws -> Data
     private let lock = NSLock()
     private var headersByFolderID: [Folder.ID: [MessageHeader]]
     private var mutations = CachedFolderMutationRevisions()
@@ -73,11 +74,13 @@ final class BoundedHeaderTrackingBackend: MailBackend, BoundedCachedHeaderProvid
     init(
         account: BrevAccount,
         headersByFolderID: [Folder.ID: [MessageHeader]],
+        scopedAttachment: @escaping @Sendable (BrevBackend.Attachment) async throws -> Data = { _ in Data() },
         scopedBody: @escaping @Sendable (String, MailSourceID) async throws -> MessageBody = { messageID, _ in
             MessageBody(messageID: messageID, plainText: "Body")
         }
     ) {
         self.scopedBody = scopedBody
+        self.scopedAttachment = scopedAttachment
         self.account = account
         self.headersByFolderID = headersByFolderID
     }
@@ -169,7 +172,10 @@ final class BoundedHeaderTrackingBackend: MailBackend, BoundedCachedHeaderProvid
 
     func rawSource(for messageID: String, sourceID: MailSourceID) async throws -> String { "" }
     func rawMessageData(for messageID: String, sourceID: MailSourceID) async throws -> Data { Data() }
-    func downloadAttachment(_ attachment: BrevBackend.Attachment, sourceID: MailSourceID) async throws -> Data { Data() }
+    func downloadAttachment(_ attachment: BrevBackend.Attachment, sourceID: MailSourceID) async throws -> Data {
+        try await scopedAttachment(attachment)
+    }
+
     func setRead(_ isRead: Bool, for messageIDs: [String], sourceID: MailSourceID) async throws {}
     func setFlagged(_ isFlagged: Bool, for messageIDs: [String], sourceID: MailSourceID) async throws {}
     func setFlagColor(_ color: FlagColor?, for messageIDs: [String], sourceID: MailSourceID) async throws {}

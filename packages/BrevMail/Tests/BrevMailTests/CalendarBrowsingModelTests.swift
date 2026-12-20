@@ -14,6 +14,11 @@ import BrevCalendar
 @testable import BrevMail
 import Foundation
 import Testing
+#if os(macOS)
+import AppKit
+import BrevThemes
+import SwiftUI
+#endif
 
 /// Browsing-model coverage for the Calendar surface (ADR-0072 #6):
 /// cache-only loading, hidden-collection filtering, local search, day
@@ -233,7 +238,8 @@ struct CalendarBrowsingModelTests {
         collections: [PIMSource.ID: [PIMCollection]] = [:],
         events: [String: [PIMEvent]] = [:],
         failingSourceIDs: Set<PIMSource.ID> = [],
-        retainedSourceIDs: [PIMSource.ID] = []
+        retainedSourceIDs: [PIMSource.ID] = [],
+        timeZone: TimeZone = .gmt
     ) async throws -> CalendarBrowsingModel {
         let sourceStore = SourceStore()
         for source in sources {
@@ -282,11 +288,95 @@ struct CalendarBrowsingModelTests {
             now: { Self.fixedNow },
             calendar: {
                 var calendar = Calendar(identifier: .gregorian)
-                calendar.timeZone = TimeZone(identifier: "UTC")!
+                calendar.timeZone = timeZone
                 return calendar
             }()
         )
     }
+
+    #if os(macOS)
+    @Test("the seven-day grid keeps at least 60% at 1024 pt and above while leaving room for details")
+    func calendarAtSmallDesktopWidth() {
+        for width: CGFloat in [1024, 1280, 1800] {
+            let grid = PIMColumnLayout.calendarGrid.widths(in: width)
+            #expect(grid.minimum >= width * 0.60)
+            #expect(grid.minimum <= grid.ideal)
+            #expect(grid.ideal <= grid.maximum)
+            #expect(grid.maximum <= width - 320)
+        }
+    }
+
+    @Test("Agenda, contacts and tasks share the same list and detail boundary")
+    func organizerListGeometry() {
+        for width: CGFloat in [760, 1024, 1440, 1800] {
+            let agenda = PIMColumnLayout.agenda.widths(in: width)
+            #expect(PIMColumnLayout.contacts.widths(in: width) == agenda)
+            #expect(PIMColumnLayout.tasks.widths(in: width) == agenda)
+            #expect(agenda.ideal <= width - 360)
+            #expect(agenda.minimum <= agenda.ideal)
+            #expect(agenda.ideal <= agenda.maximum)
+            #expect(agenda.ideal <= 480)
+            #expect(agenda.maximum <= 560)
+        }
+    }
+
+    @Test("Switching from agenda to month expands the calendar and leaves event details visible")
+    func calendarWindowLayout() async throws {
+        let events = (0 ..< 16).map { index in
+            Self.event(
+                id: "e\(index)", sourceID: "s", collectionID: "c",
+                summary: index.isMultiple(of: 3) ? "Project review" : "Team meeting",
+                start: Self.fixedNow.addingTimeInterval(Double(index - 8) * 86400)
+            )
+        }
+        let model = try await makeModel(
+            sources: [Self.source(id: "s")],
+            collections: ["s": [Self.collection(id: "c", sourceID: "s")]],
+            events: ["s|c": events]
+        )
+        await model.load()
+        model.selectedOccurrenceID = "e8"
+        let route = BrevWorkspaceRoute()
+        let workspace = BrevWorkspace(route: route, selection: .constant(.calendar)) { _ in AnyView(EmptyView()) }
+        let view = CalendarRootView(model: model)
+            .environment(\.brevWorkspace, workspace)
+            .workspaceDock(selection: workspace.selection, width: MailPaneColumnWidthPolicy.macSidebar.ideal)
+            .brevTheme(.brevMonoDark)
+            .environment(\.colorScheme, .dark)
+        let host = NSHostingController(rootView: view)
+        let window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 1800, height: 900))
+        window.setFrameOrigin(NSPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer { window.close() }
+        func split(in view: NSView) -> NSSplitView? {
+            if let split = view as? NSSplitView { return split }
+            return view.subviews.lazy.compactMap { split(in: $0) }.first
+        }
+        window.layoutIfNeeded()
+        let splitView = try #require(split(in: host.view))
+        let first = try #require(splitView.arrangedSubviews.first)
+        let width = host.view.frame.width
+        let agenda = first.frame.width
+        model.viewMode = .month
+        let timeout = ContinuousClock.now + .seconds(3)
+        repeat {
+            try await Task.sleep(for: .milliseconds(25))
+            window.layoutIfNeeded()
+        } while first.frame.width <= agenda && ContinuousClock.now < timeout
+        #expect(first.frame.width > agenda)
+        #expect(first.frame.width >= width * 0.60)
+        #expect(width - first.frame.width >= 320)
+        #expect(model.selectedOccurrenceID == "e8")
+        window.setContentSize(NSSize(width: 820, height: 560))
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(host.view.frame.width <= 820)
+        #expect(first.frame.width >= 300)
+        #expect(first.frame.width < 510)
+    }
+    #endif
 
     // MARK: - Loading
 
@@ -470,6 +560,76 @@ struct CalendarBrowsingModelTests {
 
     // MARK: - Day bucketing
 
+    @Test("Agenda, grids and deep links share one local date for timed and all-day events",
+          arguments: ["Europe/Oslo", "America/Los_Angeles"])
+    func floatingEventDisplay(zone: String) async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: zone))
+        var utc = calendar
+        utc.timeZone = .gmt
+        let thursday = DateComponents(year: 2026, month: 12, day: 17)
+        let localDay = try #require(calendar.date(from: thursday))
+        let storedDay = try #require(utc.date(from: thursday))
+        var floating = Self.event(id: "all", sourceID: "s", collectionID: "c", start: storedDay, isAllDay: true)
+        floating.end = utc.date(byAdding: .day, value: 1, to: storedDay)
+        let timed = Self.event(id: "timed", sourceID: "s", collectionID: "c", start: localDay.addingTimeInterval(60))
+        let model = try await makeModel(
+            sources: [Self.source(id: "s")], events: ["s|c": [timed, floating]], timeZone: calendar.timeZone
+        )
+
+        await model.revealEvent(id: floating.id)
+        #expect(model.selectedDay == localDay)
+        #expect(model.selectedOccurrence?.start == storedDay)
+        #expect(model.days.map(\.day) == [localDay])
+        #expect(model.days.first?.events.map(\.id) == ["all", "timed"])
+        model.viewMode = .week
+        #expect(model.selectedWeekDays.filter { !model.allDayEvents(onDay: $0).isEmpty } == [localDay])
+        model.viewMode = .month
+        let days = model.selectedMonthWeeks.flatMap { $0 }.map(\.day)
+        #expect(days.filter { !model.allDayEvents(onDay: $0).isEmpty } == [localDay])
+        model.viewMode = .day
+        #expect(model.allDayEvents(onDay: localDay).map(\.id) == ["all"])
+        #expect(model.selectedOccurrence?.id == floating.id)
+        model.goToNext()
+        #expect(model.visibleOccurrences.isEmpty)
+        #expect(model.selectedOccurrence == nil)
+    }
+
+    @Test("Day projection uses local boundaries for timed events and UTC dates for all-day occurrences",
+          arguments: [("Europe/Oslo", 3, 29), ("America/Los_Angeles", 11, 1)])
+    func floatingProjectionEdges(zone: String, month: Int, day: Int) async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: zone))
+        var utc = calendar
+        utc.timeZone = .gmt
+        let components = DateComponents(year: 2026, month: month, day: day)
+        let localDay = try #require(calendar.date(from: components))
+        let tomorrow = try #require(calendar.date(byAdding: .day, value: 1, to: localDay))
+        let storedDay = try #require(utc.date(from: components))
+        let yesterday = try #require(utc.date(byAdding: .day, value: -1, to: storedDay))
+        var series = Self.seriesMaster(id: "series", sourceID: "s", collectionID: "c", start: yesterday)
+        series.isAllDay = true
+        series.end = storedDay
+        series.recurrenceDescriptor = PIMRecurrenceDescriptor(rrules: ["FREQ=DAILY;COUNT=5"], startBasis: .dateOnly)
+        let single = Self.event(id: "single", sourceID: "s", collectionID: "c", start: storedDay, isAllDay: true)
+        let late = Self.event(id: "late", sourceID: "s", collectionID: "c", start: tomorrow.addingTimeInterval(-60))
+        let next = Self.event(id: "next", sourceID: "s", collectionID: "c", start: tomorrow)
+        let model = try await makeModel(
+            sources: [Self.source(id: "s")], events: ["s|c": [series, single, late, next]], timeZone: calendar.timeZone
+        )
+        await model.load()
+        model.viewMode = .day
+        model.selectDay(localDay)
+        #expect(model.projection.interval == DateInterval(start: localDay, end: tomorrow))
+        let rows = model.visibleOccurrences
+        #expect(rows.count == 3)
+        #expect(rows.contains { $0.id == "late" })
+        let allDay = model.allDayEvents(onDay: localDay)
+        #expect(allDay.map(\.start) == [storedDay, storedDay])
+        #expect(allDay.contains { $0.id == "single" })
+        #expect(allDay.contains { $0.occurrenceIndex == 1 && $0.originalStart == storedDay })
+    }
+
     @Test("events bucket by local day; undated events trail last")
     func dayBucketing() async throws {
         var calendar = Calendar(identifier: .gregorian)
@@ -623,6 +783,32 @@ struct CalendarBrowsingModelTests {
     }
 
     // MARK: - Grid navigation
+
+    @Test("A multi-day selection survives the DST weekend up to its exclusive end")
+    func spanningSelection() async throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = .gmt
+        var oslo = utc
+        oslo.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        let start = try #require(utc.date(from: DateComponents(year: 2026, month: 3, day: 28)))
+        var event = Self.event(id: "trip", sourceID: "s", collectionID: "c", start: start, isAllDay: true)
+        event.end = utc.date(byAdding: .day, value: 3, to: start)
+        let model = try await makeModel(
+            sources: [Self.source(id: "s")], events: ["s|c": [event]], timeZone: oslo.timeZone
+        )
+        await model.revealEvent(id: event.id)
+        model.viewMode = .month
+        let sunday = try #require(oslo.date(from: DateComponents(year: 2026, month: 3, day: 29)))
+        model.selectDay(sunday)
+        model.viewMode = .day
+        #expect(model.selectedOccurrence?.event == event)
+        model.goToNext()
+        #expect(oslo.component(.day, from: model.selectedDay) == 30)
+        #expect(model.selectedOccurrence?.id == event.id)
+        model.goToNext()
+        #expect(model.selectedOccurrenceID == nil)
+        #expect(model.events(onDay: model.selectedDay).isEmpty)
+    }
 
     @Test("the anchor starts on today and moves per the active mode")
     func dateNavigation() async throws {
@@ -927,7 +1113,7 @@ extension CalendarBrowsingModelTests {
         #expect(covered.count == 5)
     }
 
-    @Test("selecting a later occurrence keeps identity across navigation")
+    @Test("a later occurrence keeps its identity only while it remains in the navigated period")
     func laterOccurrenceSelection() async throws {
         let eventStore = EventStore()
         let source = Self.source(id: "s1")
@@ -983,11 +1169,26 @@ extension CalendarBrowsingModelTests {
         )
         #expect(model.selectedOccurrence?.event == master)
 
-        // Navigating away keeps the selection via the retained snapshot.
-        model.selectDay(Self.oct16.addingTimeInterval(60 * 86400))
+        model.selectDay(Self.oct16.addingTimeInterval(2 * 86400))
+        model.viewMode = .day
         #expect(model.selectedOccurrence?.id == third.id)
+        model.goToPrevious()
+        #expect(model.selectedOccurrenceID == nil)
+        #expect(model.selectedOccurrence == nil)
+
+        model.goToNext()
+        model.selectedOccurrenceID = third.id
+        model.goToToday()
+        #expect(model.selectedOccurrence == nil)
+
+        model.selectDay(Self.oct16)
+        model.viewMode = .month
+        model.selectedOccurrenceID = third.id
+        model.selectDay(Self.oct16)
+        #expect(model.selectedOccurrence == nil)
 
         // A reload without the record clears the selection.
+        model.selectedOccurrenceID = third.id
         try await eventStore.saveEvents([], for: "s1", collectionID: "c1")
         await model.load()
         #expect(model.selectedOccurrenceID == nil)

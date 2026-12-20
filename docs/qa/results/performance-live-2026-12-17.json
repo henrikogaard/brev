@@ -1,0 +1,720 @@
+{
+  "cached_inbox_usable_ms": 1534,
+  "cached_inbox_query_ms": 1.0,
+  "cached_thread_open_ms": 155.0,
+  "idle_resident_memory_mb": 267.3,
+  "_measurement_notes": {
+    "cached_inbox_usable_ms": "10k process-cold p95 of 20 launches (main 24ca46fb), AX first row via perfdrive (20 ms poll) with a background server refresh. Includes AX/driver overhead: the AX row trails the first ui.list reload log line (median 728 ms) by about 755 ms. 1534 is 34 ms over the 1500 hard limit as measured; that does not establish a real failure. 800 ms target missed as measured. 50k median 1525.5 / p95 3723 ms, 100k median 1991.5 ms (n=10).",
+    "cached_inbox_query_ms": "Summarizer cached_inbox_query_ms p95, 10k, S2 x20 + S6 single-PID window (n=46, pools INBOX and Small). Process-cold first page: median 3.5 / p95 4 / max 4 ms at 10k.",
+    "cached_thread_open_ms": "Summarizer cached_thread_open_ms p95, 10k (n=57: 55 bodyState incl. 40 auto-opens on folder switch, 2 webView). Driven by auto-opens (median 141), not the S6 reopens (median 59, max 69, n=17). 50k summarizer p95 164 ms (n=63).",
+    "idle_resident_memory_mb": "ps rss p95 over 61 x 1 s after settle, 10k warm mailbox, fresh launch, no AX (median 267.2; footprint 151 MB). The after-scroll values 1229 MB (10k) and 1784 MB (50k) are stress diagnostics, not this condition.",
+    "list_scroll_frame_p95_ms": "NOT MEASURED, key deliberately omitted so the gate reports it as missing. Instruments hitch/frame/display tables were empty on this host (A-10k, A-50k); hitch runs skipped elsewhere. AX scroll-bar set latency is not a frame time."
+  },
+  "_provenance": {
+    "issue": "#269",
+    "date": "2026-12-17",
+    "label": "shared host, not a quiet-host result",
+    "commits": {
+      "main": "24ca46fb395df0974274d92e238857fabb3dd9e6",
+      "B_pre_cutover": "e476096e27cb603479e63e92e218d8d48d53543e",
+      "C0": "e0fc3f9ad99a76d1c507bf54e7d87c1f5748933f",
+      "C1_276": "8e7f3e1f08ff3e648b1913618d9f951839fd26bc"
+    },
+    "build": "Release, SWIFT_OPTIMIZATION_LEVEL=-O, ad-hoc signed test identity (Brev Test Perf 2026-12-17); main cdhash e0792dc51a9b00f51ef80ab3d8da0b88df042a22; B 60c0cb39; C0 a6b7fa05; C1 6a98d26c",
+    "toolchain": "Xcode 27.2 (27B52)",
+    "os": "macOS 27.0 (26A425)",
+    "hardware": {
+      "model": "Mac18,5",
+      "chip": "Apple M6",
+      "ram_gb": 16
+    },
+    "display": "1920x1045 @ 60 Hz (3840x2090 backing)",
+    "fixture": {
+      "server": "Dovecot 2.4.5, loopback only, implicit TLS via owned local helper (all sync timings include that hop)",
+      "generator": "bin/gen_mbox.py, random.Random(269000 + N), INTERNALDATE in UTC",
+      "sizes": {
+        "10k": "INBOX 10000, Small 100",
+        "50k": "INBOX 50000, Small 50",
+        "100k": "INBOX 100000, Small 50"
+      },
+      "warm_cache_reached": {
+        "10k": "10000 of 10000 rows",
+        "50k": "21300 of 50000 rows (42.6%)",
+        "100k": "26250 of 100000 rows (26.3%)"
+      },
+      "content": "synthetic, reserved .invalid/.test domains; no real mail"
+    },
+    "methods": {
+      "usable_inbox": "t0 before open -n, end = AX first row (perfdrive wait-rows, 20 ms poll)",
+      "log_only": "log stream, subsystem Performance, per-PID; ui.list / mail.messages.page lines",
+      "input": "AX custom actions (Open, Ulest), AX scroll-bar set; no keyboard or wheel input",
+      "p95": "nearest-rank, only for n >= 20",
+      "iqr": "linear quartiles",
+      "cv": "population SD / mean",
+      "rss": "ps rss KiB/1024, settled = no mail.* lines and CPU < 1% for 30 s"
+    },
+    "load": "foreign build/simulator load and memory pressure varied per block; foreign_cpu helper counts only swift-frontend, xcodebuild and simulator processes, so 'foreign CPU 0' does not prove a quiet host. 1-min load: A-10k 1.1-2.3; A-50k 1.3-5.1 on timed launches (up to 47 during page-through); A-100k 5.9-7.8 on cold launches, up to 10.9 during page-through. Swap 3.8-6.6 GB.",
+    "privacy": "content-free: timings, counts and labels only; no paths, credentials or message content"
+  },
+  "_measurements": [
+    {
+      "block": "A-10k",
+      "metric": "usable_inbox_process_cold_ax_first_row",
+      "size": "10k",
+      "build": "main",
+      "n": "20",
+      "median": 1494,
+      "p95": 1534,
+      "max": 1967,
+      "unit": "ms",
+      "target_limit": "800/1500",
+      "verdict": "target missed; p95 34 ms over the hard limit as measured with AX polling; hard-limit failure not established"
+    },
+    {
+      "block": "A-10k",
+      "metric": "launch_to_first_ui_list_reload_log_only",
+      "size": "10k",
+      "build": "main",
+      "n": "20",
+      "median": 728,
+      "p95": 756,
+      "max": 757,
+      "unit": "ms",
+      "target_limit": "-",
+      "verdict": "cross-check, no AX"
+    },
+    {
+      "block": "A-10k",
+      "metric": "first_page_query_process_cold",
+      "size": "10k",
+      "build": "main",
+      "n": "20",
+      "median": 3.5,
+      "p95": 4,
+      "max": 4,
+      "unit": "ms",
+      "target_limit": "200/400",
+      "verdict": "pass"
+    },
+    {
+      "block": "A-10k",
+      "metric": "ui_list_reload_process_cold",
+      "size": "10k",
+      "build": "main",
+      "n": "20",
+      "median": 35,
+      "p95": 45,
+      "max": 53,
+      "unit": "ms",
+      "target_limit": "-",
+      "verdict": "cross-check"
+    },
+    {
+      "block": "A-10k",
+      "metric": "usable_inbox_server_down_ax_first_row",
+      "size": "10k",
+      "build": "main",
+      "n": "5",
+      "median": 1500,
+      "p95": null,
+      "max": 1536,
+      "unit": "ms",
+      "target_limit": "800/1500",
+      "verdict": "limited_sample; AX overhead applies"
+    },
+    {
+      "block": "A-10k",
+      "metric": "first_page_query_server_down",
+      "size": "10k",
+      "build": "main",
+      "n": "5",
+      "median": 3,
+      "p95": null,
+      "max": 4,
+      "unit": "ms",
+      "target_limit": "200/400",
+      "verdict": "limited_sample"
+    },
+    {
+      "block": "A-10k",
+      "metric": "warm_reselect_first_page_query_S2 (INBOX+Small pooled)",
+      "size": "10k",
+      "build": "main",
+      "n": "42",
+      "median": 1,
+      "p95": 1,
+      "max": 1,
+      "unit": "ms",
+      "target_limit": "200/400",
+      "verdict": "pass"
+    },
+    {
+      "block": "A-10k",
+      "metric": "cached_thread_open_S6_reopen (15 plain, 2 HTML; split not met)",
+      "size": "10k",
+      "build": "main",
+      "n": "17",
+      "median": 59,
+      "p95": null,
+      "max": 69,
+      "unit": "ms",
+      "target_limit": "300/600",
+      "verdict": "limited_sample; max 69"
+    },
+    {
+      "block": "A-10k",
+      "metric": "summarizer cached_inbox_query_ms",
+      "size": "10k",
+      "build": "main",
+      "n": "46",
+      "median": 1,
+      "p95": 1,
+      "max": 1,
+      "unit": "ms",
+      "target_limit": "200/400",
+      "verdict": "pass"
+    },
+    {
+      "block": "A-10k",
+      "metric": "summarizer cached_thread_open_ms (40 auto-opens on folder switch drive p95)",
+      "size": "10k",
+      "build": "main",
+      "n": "57",
+      "median": 141,
+      "p95": 155,
+      "max": null,
+      "unit": "ms",
+      "target_limit": "300/600",
+      "verdict": "pass"
+    },
+    {
+      "block": "A-10k",
+      "metric": "settled_idle_rss_after_launch",
+      "size": "10k",
+      "build": "main",
+      "n": "61",
+      "median": 267.2,
+      "p95": 267.3,
+      "max": 267.3,
+      "unit": "MB",
+      "target_limit": "600/900",
+      "verdict": "pass (budget condition)"
+    },
+    {
+      "block": "A-10k",
+      "metric": "rss_after_full_scroll (diagnostic)",
+      "size": "10k",
+      "build": "main",
+      "n": "61",
+      "median": 1229.2,
+      "p95": 1247.4,
+      "max": 1247.4,
+      "unit": "MB",
+      "target_limit": "600/900",
+      "verdict": "diagnostic, not the gate condition; footprint 417 MB"
+    },
+    {
+      "block": "A-50k",
+      "metric": "usable_inbox_process_cold_ax_first_row (21.3k of 50k rows cached)",
+      "size": "50k",
+      "build": "main",
+      "n": "20",
+      "median": 1525.5,
+      "p95": 3723,
+      "max": 4160,
+      "unit": "ms",
+      "target_limit": "800/1500",
+      "verdict": "median 25.5 ms over limit, inside AX overhead; p95 from 4 launches, cause unattributed"
+    },
+    {
+      "block": "A-50k",
+      "metric": "launch_to_first_ui_list_reload_log_only",
+      "size": "50k",
+      "build": "main",
+      "n": "20",
+      "median": 724.5,
+      "p95": 914,
+      "max": 1442,
+      "unit": "ms",
+      "target_limit": "-",
+      "verdict": "cross-check"
+    },
+    {
+      "block": "A-50k",
+      "metric": "first_page_query_process_cold (21.3k rows cached)",
+      "size": "50k",
+      "build": "main",
+      "n": "20",
+      "median": 5,
+      "p95": 9,
+      "max": 52,
+      "unit": "ms",
+      "target_limit": "200/400",
+      "verdict": "pass at 21.3k cached rows; not a 50k store (see PKG)"
+    },
+    {
+      "block": "A-50k",
+      "metric": "ui_list_reload_process_cold",
+      "size": "50k",
+      "build": "main",
+      "n": "20",
+      "median": 38,
+      "p95": 49,
+      "max": 58,
+      "unit": "ms",
+      "target_limit": "-",
+      "verdict": "cross-check"
+    },
+    {
+      "block": "A-50k",
+      "metric": "usable_inbox_server_down_ax_first_row",
+      "size": "50k",
+      "build": "main",
+      "n": "5",
+      "median": 1528,
+      "p95": null,
+      "max": 3680,
+      "unit": "ms",
+      "target_limit": "800/1500",
+      "verdict": "limited_sample; AX overhead applies"
+    },
+    {
+      "block": "A-50k",
+      "metric": "first_page_query_server_down",
+      "size": "50k",
+      "build": "main",
+      "n": "5",
+      "median": 5,
+      "p95": null,
+      "max": 5,
+      "unit": "ms",
+      "target_limit": "200/400",
+      "verdict": "limited_sample"
+    },
+    {
+      "block": "A-50k",
+      "metric": "warm_reselect_first_page_query_S2",
+      "size": "50k",
+      "build": "main",
+      "n": "42",
+      "median": 1,
+      "p95": 1,
+      "max": 1,
+      "unit": "ms",
+      "target_limit": "200/400",
+      "verdict": "pass"
+    },
+    {
+      "block": "A-50k",
+      "metric": "cached_thread_open_S6_reopen (12 plain, 11 HTML)",
+      "size": "50k",
+      "build": "main",
+      "n": "23",
+      "median": 61,
+      "p95": 76,
+      "max": 77,
+      "unit": "ms",
+      "target_limit": "300/600",
+      "verdict": "pass"
+    },
+    {
+      "block": "A-50k",
+      "metric": "summarizer cached_inbox_query_ms",
+      "size": "50k",
+      "build": "main",
+      "n": "42",
+      "median": null,
+      "p95": 1,
+      "max": null,
+      "unit": "ms",
+      "target_limit": "200/400",
+      "verdict": "pass"
+    },
+    {
+      "block": "A-50k",
+      "metric": "summarizer cached_thread_open_ms (52 bodyState + 11 webView)",
+      "size": "50k",
+      "build": "main",
+      "n": "63",
+      "median": null,
+      "p95": 164,
+      "max": 192,
+      "unit": "ms",
+      "target_limit": "300/600",
+      "verdict": "pass"
+    },
+    {
+      "block": "A-50k",
+      "metric": "settled_idle_rss_after_launch",
+      "size": "50k",
+      "build": "main",
+      "n": "61",
+      "median": 32.5,
+      "p95": 32.6,
+      "max": 49.1,
+      "unit": "MB",
+      "target_limit": "600/900",
+      "verdict": "not measured: RSS unreliable after swap-out; footprint 187 MB within limits"
+    },
+    {
+      "block": "A-50k",
+      "metric": "rss_after_cached_scroll (375 of 426 pages, diagnostic)",
+      "size": "50k",
+      "build": "main",
+      "n": "61",
+      "median": 1784,
+      "p95": 1784,
+      "max": 1784,
+      "unit": "MB",
+      "target_limit": "600/900",
+      "verdict": "diagnostic; footprint 532 MB, peak 2933 MB"
+    },
+    {
+      "block": "A-100k",
+      "metric": "usable_inbox_process_cold_ax_first_row (26.25k of 100k rows cached)",
+      "size": "100k",
+      "build": "main",
+      "n": "10",
+      "median": 1991.5,
+      "p95": null,
+      "max": 4110,
+      "unit": "ms",
+      "target_limit": "800/1500",
+      "verdict": "limited_sample; every launch >= 1523 ms, over the hard limit even after AX overhead"
+    },
+    {
+      "block": "A-100k",
+      "metric": "launch_to_first_ui_list_reload_log_only (foreign load, load1 5.9-7.4)",
+      "size": "100k",
+      "build": "main",
+      "n": "10",
+      "median": 863,
+      "p95": null,
+      "max": 886,
+      "unit": "ms",
+      "target_limit": "-",
+      "verdict": "cross-check"
+    },
+    {
+      "block": "A-100k",
+      "metric": "first_page_query_process_cold (26.25k rows cached)",
+      "size": "100k",
+      "build": "main",
+      "n": "10",
+      "median": 4.5,
+      "p95": null,
+      "max": 10,
+      "unit": "ms",
+      "target_limit": "200/400",
+      "verdict": "limited_sample, pass"
+    },
+    {
+      "block": "A-100k",
+      "metric": "ui_list_reload_process_cold (foreign load, load1 5.9-7.4)",
+      "size": "100k",
+      "build": "main",
+      "n": "10",
+      "median": 62.5,
+      "p95": null,
+      "max": 80,
+      "unit": "ms",
+      "target_limit": "-",
+      "verdict": "cross-check"
+    },
+    {
+      "block": "A-100k",
+      "metric": "settled_idle_rss_after_launch",
+      "size": "100k",
+      "build": "main",
+      "n": "61",
+      "median": 330,
+      "p95": 330,
+      "max": 330,
+      "unit": "MB",
+      "target_limit": "600/900",
+      "verdict": "pass; footprint 178 MB"
+    },
+    {
+      "block": "A-100k",
+      "metric": "settled_idle_rss_after_cached_scroll",
+      "size": "100k",
+      "build": "main",
+      "n": "0",
+      "median": null,
+      "p95": null,
+      "max": null,
+      "unit": "MB",
+      "target_limit": "600/900",
+      "verdict": "not measured: app force-quit from the Dock at the console"
+    },
+    {
+      "block": "PKG",
+      "metric": "store-reopen json_read (testable Release)",
+      "size": "10k",
+      "build": "24ca46fb",
+      "n": "4",
+      "median": 36.46,
+      "p95": null,
+      "max": 39.313,
+      "unit": "ms",
+      "target_limit": "-",
+      "verdict": "limited_sample"
+    },
+    {
+      "block": "PKG",
+      "metric": "store-reopen sqlite_total (testable Release)",
+      "size": "10k",
+      "build": "24ca46fb",
+      "n": "4",
+      "median": 0.686,
+      "p95": null,
+      "max": 2.905,
+      "unit": "ms",
+      "target_limit": "-",
+      "verdict": "limited_sample"
+    },
+    {
+      "block": "PKG",
+      "metric": "store-reopen json_read (testable Release)",
+      "size": "50k",
+      "build": "24ca46fb",
+      "n": "4",
+      "median": 178.157,
+      "p95": null,
+      "max": 183.063,
+      "unit": "ms",
+      "target_limit": "-",
+      "verdict": "limited_sample"
+    },
+    {
+      "block": "PKG",
+      "metric": "store-reopen sqlite_total (testable Release)",
+      "size": "50k",
+      "build": "24ca46fb",
+      "n": "4",
+      "median": 0.801,
+      "p95": null,
+      "max": null,
+      "unit": "ms",
+      "target_limit": "200/400",
+      "verdict": "limited_sample; ADR 50k first-50-row <= 200 ms met at package level, OS cache uncontrolled"
+    },
+    {
+      "block": "PKG",
+      "metric": "flag-persist (stub server only)",
+      "size": "10k",
+      "build": "24ca46fb",
+      "n": "6",
+      "median": 0.086,
+      "p95": null,
+      "max": 1.344,
+      "unit": "ms",
+      "target_limit": "<= 5",
+      "verdict": "package level only, not timed in the app"
+    },
+    {
+      "block": "PKG",
+      "metric": "flag-persist (stub server only)",
+      "size": "50k",
+      "build": "24ca46fb",
+      "n": "6",
+      "median": 0.094,
+      "p95": null,
+      "max": 1.693,
+      "unit": "ms",
+      "target_limit": "-",
+      "verdict": "package level only"
+    }
+  ],
+  "_tier_b": {
+    "label": "B e476096e vs main 24ca46fb, perf10k, matched cache INBOX 2650 + Small 50; 154 first-parent commits apart, difference is cumulative; not row-matched for scroll; main n=5",
+    "rows": [
+      {
+        "metric": "launch_to_first_ui_list_reload_log_only",
+        "B": {
+          "n": 20,
+          "median": 613.5,
+          "p95": 1130,
+          "max": 1227,
+          "label": "moderate foreign load (mem free 35-52%, load1 2.2-5.7)"
+        },
+        "main": {
+          "n": 5,
+          "median": 739,
+          "max": 756,
+          "label": "quiet, limited_sample"
+        }
+      },
+      {
+        "metric": "usable_inbox_ax_first_row",
+        "B": {
+          "n": 20,
+          "median": 1737,
+          "p95": 2533,
+          "max": 4656
+        },
+        "main": {
+          "n": 5,
+          "median": 1506,
+          "max": 1526
+        },
+        "note": "no comparison claimed: AX-to-list gap is about 1.1 s for B and about 755 ms for main"
+      },
+      {
+        "metric": "first_page_query_process_cold",
+        "B": {
+          "n": 20,
+          "median": 1,
+          "p95": 3,
+          "max": 4
+        },
+        "main": {
+          "n": 5,
+          "median": 3,
+          "max": 3
+        }
+      },
+      {
+        "metric": "ui_list_reload_process_cold",
+        "B": {
+          "n": 20,
+          "median": 52.5,
+          "p95": 124,
+          "max": 154
+        },
+        "main": {
+          "n": 5,
+          "median": 49,
+          "max": 52
+        }
+      },
+      {
+        "metric": "idle_rss_after_launch_MB",
+        "B": {
+          "n": 61,
+          "median": 195.7,
+          "max": 197,
+          "note": "not settled, drifted 197 to 173"
+        },
+        "main": {
+          "n": 61,
+          "median": 226.9,
+          "max": 227
+        },
+        "note": "main +31 MB (+16%) RSS, footprint lower (132 vs 159 MB); idle-memory no-regress criterion not met on RSS"
+      },
+      {
+        "metric": "rss_after_bounded_scroll_MB",
+        "B": {
+          "n": 61,
+          "median": 323.4,
+          "rows": 850
+        },
+        "main": {
+          "n": 61,
+          "median": 458.8,
+          "rows": 2650
+        },
+        "note": "not row-matched"
+      }
+    ]
+  },
+  "_tier_c": {
+    "label": "C0 e0fc3f9a vs C1 8e7f3e1f (#276), ABABAB on a matched 901-row state, AX-driven",
+    "rows": [
+      {
+        "metric": "selection_step_service_interval_ms",
+        "C0": {
+          "n": 116,
+          "median": 3036,
+          "p95": 3679,
+          "max": 9728
+        },
+        "C1": {
+          "n": 115,
+          "median": 3033,
+          "p95": 3736,
+          "max": 9903
+        },
+        "note": "includes the helper's AX reads of all 901 rows; grows linearly with loaded rows (C1: 371 ms at 100 rows, 1704 at 597, about 3030 at 901)"
+      },
+      {
+        "metric": "selection_message_open_signpost_ms",
+        "C0": {
+          "n": 110,
+          "median": 653,
+          "p95": 672,
+          "max": 1270
+        },
+        "C1": {
+          "n": 105,
+          "median": 650,
+          "p95": 692,
+          "max": 2997
+        }
+      },
+      {
+        "metric": "selection_body_visible_ms",
+        "C0": {
+          "n": 110,
+          "median": 652.5,
+          "p95": 672,
+          "max": 1270
+        },
+        "C1": {
+          "n": 105,
+          "median": 650,
+          "p95": 691,
+          "max": 2996
+        }
+      },
+      {
+        "metric": "selection_presentation_build_ms",
+        "C0": {
+          "n": 4,
+          "median": 11,
+          "max": 12
+        },
+        "C1": {
+          "n": 8,
+          "median": 11,
+          "max": 12
+        },
+        "note": "limited_sample"
+      },
+      {
+        "metric": "scroll_ax_set_latency_ms",
+        "C0": {
+          "n": 5406,
+          "median": 1.95,
+          "p95": 10.64,
+          "max": 4298.06
+        },
+        "C1": {
+          "n": 5406,
+          "median": 1.72,
+          "p95": 11.82,
+          "max": 4164.14
+        },
+        "note": "AX latency, never a frame time; an orphaned system security prompt partly covered the window"
+      }
+    ]
+  },
+  "_findings": [
+    "UIDVALIDITY change ignored on relaunch and reselect: 10000 stale rows kept, folder_sync_state not reset (check 13c, fail)",
+    "applyRetention runs over the whole folder on every launch: 286k-366k file-system syscalls at 21k rows",
+    "OFFSET paging visits offset+50 rows (21.3K at 50k, 26.2K at 100k); selectIMAPHeaders(.window) visits every folder row per window; wall times on the external-disk copy were I/O-bound and are not reported",
+    "list load-more cost grows with loaded rows (155 ms to 1.3 s at 50k); UI page-through reached 42.6% of 50k in 30 min and 26.3% of 100k before the memory guard stopped it (footprint 5384 MB, system memory free 22%, foreign load present)",
+    "re-auth deletes legacy header JSON before it is imported (B-4)",
+    "the autodiscovery lookup in the C-block re-auth sheet sent DNS lookups for a reserved .test name through the host resolver"
+  ],
+  "_not_measured": [
+    "list_scroll_frame_p95_ms and any hitch/frame data (Instruments tables empty)",
+    "Time Profiler / signpost / SwiftUI instrument runs (disk full, then stopped after a 12 GB swap spike)",
+    "100k idle RSS after scroll (app force-quit at the console)",
+    "OS-cache-purged first page",
+    "in-app flag-persist timing",
+    "first vs reused WebKit (not distinguishable from the log)",
+    "keyboard and wheel input; sidebar resize; search; unified inbox; background CPU (S5, S7-S10)"
+  ]
+}

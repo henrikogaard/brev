@@ -17,6 +17,71 @@ import Testing
 
 @Suite("MailPaneHingeLayoutPolicy")
 struct MailPaneHingeLayoutPolicyTests {
+    @Test("Organizer setup keeps its call to action above or beside a fold and centers on an ordinary iPad")
+    func organizerPlacement() {
+        let landscape = HingeDivisionObservation(
+            containerSize: CGSize(width: 951, height: 669),
+            divisionRect: CGRect(x: 455.5, y: 0, width: 40, height: 669)
+        )
+        let portrait = HingeDivisionObservation(
+            containerSize: CGSize(width: 669, height: 906),
+            divisionRect: CGRect(x: 0, y: 431.5, width: 669, height: 40)
+        )
+        #expect(landscape.organizerDivision?.orientation == .vertical)
+        #expect(portrait.organizerDivision?.orientation == .horizontal)
+        #expect(HingeDivisionObservation.empty.organizerDivision == nil)
+        #expect(landscape.organizerSetupInsets.trailing == 495.5)
+        #expect(landscape.organizerSetupInsets.bottom == 0)
+        #expect(portrait.organizerSetupInsets.bottom == 474.5)
+        #expect(portrait.organizerSetupInsets.trailing == 0)
+        #expect(HingeDivisionObservation.empty.organizerSetupInsets == EdgeInsets())
+    }
+
+    @Test("flat landscape shares the available width without reserving an inactive hinge")
+    func flatLandscapeGivesTheReaderMoreRoom() throws {
+        let safeArea = CGRect(x: 0, y: 0, width: 867, height: 629)
+        let hinge = CGRect(x: 455.5, y: 0, width: 40, height: 669)
+        let flat = MailPaneHingeLayoutPolicy.workspaceObservation(
+            windowSafeArea: safeArea, windowDivisionRect: hinge, isActive: false
+        )
+        let split = try #require(flat.organizerDivision)
+        #expect(split.orientation == .vertical)
+        #expect(split.frame.minX == 390)
+        #expect(split.frame.width == 0)
+        #expect(flat.organizerSetupInsets.trailing == 477)
+        #expect(MailPaneHingeLayoutPolicy.messageListTrailingClearance(
+            containerSize: flat.containerSize, divisionRect: flat.divisionRect
+        ) == 0)
+        let bent = MailPaneHingeLayoutPolicy.workspaceObservation(
+            windowSafeArea: safeArea, windowDivisionRect: hinge, isActive: true
+        )
+        #expect(bent.organizerDivision?.frame.midX == hinge.midX)
+        #expect(bent.organizerDivision?.frame.width == hinge.width)
+    }
+
+    @Test("flat portrait leaves the entire reader available behind the drawer")
+    func flatFoldPreservesOtherLayouts() {
+        let portrait = MailPaneHingeLayoutPolicy.workspaceObservation(
+            windowSafeArea: CGRect(x: 0, y: 24, width: 669, height: 906),
+            windowDivisionRect: CGRect(x: 0, y: 455.5, width: 669, height: 40), isActive: false
+        )
+        #expect(portrait.organizerDivision?.orientation == .horizontal)
+        #expect(portrait.organizerDivision?.frame.minY == 431.5)
+        #expect(portrait.organizerSetupInsets == EdgeInsets())
+        #expect(portrait.organizerDivision?.drawerWidth == 401)
+        let bent = MailPaneHingeLayoutPolicy.workspaceObservation(
+            windowSafeArea: CGRect(x: 0, y: 24, width: 669, height: 906),
+            windowDivisionRect: CGRect(x: 0, y: 455.5, width: 669, height: 40), isActive: true
+        )
+        #expect(bent.organizerDivision?.drawerWidth == nil)
+        #expect(bent.organizerSetupInsets.bottom == 474.5)
+        let narrow = MailPaneHingeLayoutPolicy.workspaceObservation(
+            windowSafeArea: CGRect(x: 84, y: 0, width: 550, height: 629),
+            windowDivisionRect: CGRect(x: 455.5, y: 0, width: 40, height: 669), isActive: false
+        )
+        #expect(narrow.organizerDivision == nil)
+    }
+
     @Test("the keyboard can shrink the reader below 240 points without removing the portrait split")
     func portraitKeyboardKeepsSplit() throws {
         let safeArea = CGRect(x: 0, y: 24, width: 669, height: 906)

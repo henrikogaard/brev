@@ -14,9 +14,18 @@ import Foundation
 
 public enum ComposeUndoSendPolicy {
     public static let delayKey = "compose.undoSendDelay"
+    /// Delay used until the person picks one in Settings. Matches the
+    /// `ComposeSettings.defaults` value in BrevSettings.
+    public static let defaultDelaySeconds = 5
+    /// The choices Settings offers (`ComposeUndoSendDelay` in BrevSettings).
+    static let offeredDelaySeconds: Set<Int> = [0, 5, 10, 30]
 
+    /// The stored delay, or the default when it is unset or not one Settings
+    /// offers, so the delay always matches what Settings shows.
     public static func delaySeconds(defaults: UserDefaults = .standard) -> Int {
-        max(0, defaults.integer(forKey: delayKey))
+        guard defaults.object(forKey: delayKey) != nil else { return defaultDelaySeconds }
+        let stored = defaults.integer(forKey: delayKey)
+        return offeredDelaySeconds.contains(stored) ? stored : defaultDelaySeconds
     }
 
     public static func countdownValues(for delaySeconds: Int) -> [Int] {

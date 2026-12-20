@@ -54,7 +54,9 @@ private struct BrevRootAppearanceModifier: ViewModifier {
 
     private var displayedTheme: BrevTheme {
         _ = systemColorsRevision
-        guard hasAppearanceSettings else { return session.theme }
+        guard hasAppearanceSettings || followsSystem else {
+            return session.theme.withActionAccent.withReadableAccent(increasedContrast: colorSchemeContrast == .increased)
+        }
         return themeSettings.resolvedTheme(
             prefersDark: colorScheme == .dark,
             increasedContrast: colorSchemeContrast == .increased
@@ -66,6 +68,11 @@ private struct BrevRootAppearanceModifier: ViewModifier {
 
         content
             .environment(\.brevTheme, theme)
+            .environment(\.composeContactLookup, session.composeContactLookup)
+            .environment(\.pimEditingAccess, session.pimEditingAccess)
+            .environment(\.accountPermissionGrant, AccountPermissionGrantAction { [session] accountID, kind in
+                try await session.grantAccountPermission(accountID: accountID, kind: kind)
+            })
             .preferredColorScheme(followsSystem ? nil : theme.mode.colorScheme)
             .tint(theme.accent.color)
             .task(id: colorScheme) {

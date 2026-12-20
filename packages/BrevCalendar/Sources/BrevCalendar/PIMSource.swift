@@ -90,8 +90,8 @@ public struct PIMSource: Sendable, Hashable, Codable, Identifiable {
     /// Keychain account key for the stored credential. Never the secret.
     public var credentialAccount: String?
     public var enabledCapabilities: Set<PIMSourceCapability>
-    /// Background-sync opt-in. Stays false until the user explicitly enables
-    /// the source's sync; connecting alone never schedules work.
+
+    /// Background-sync consent, recorded during setup or changed in Settings.
     public var syncEnabled: Bool
     public var status: PIMSourceStatus
     /// Short diagnostic for .failed / .permissionLimited; not localized.
@@ -130,14 +130,35 @@ public struct PIMSource: Sendable, Hashable, Codable, Identifiable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
+
+    /// Whether this connection can change its editing preference in Brev.
+    public var canToggleEditing: Bool {
+        guard [.ready, .syncing, .permissionLimited].contains(status) else { return false }
+        switch provider {
+        case .google: return linkedAccountID != nil
+        case .calDAV: return kind == .calendar || kind == .tasks
+        case .cardDAV: return kind == .contacts
+        }
+    }
+
+    /// Whether editing consent is the only missing permission for this detail.
+    public func canRequestEditing(in collection: PIMCollection?) -> Bool {
+        guard canToggleEditing, enabledCapabilities.contains(.read),
+              !enabledCapabilities.contains(.write), provider == .google || credentialAccount != nil
+        else { return false }
+        // Google contacts are account-wide, so no address book is required.
+        guard let collection else { return provider == .google && kind == .contacts }
+        guard collection.sourceID == id, collection.kind == kind else { return false }
+        // Google system groups restrict membership, not edits to the underlying person.
+        return (provider == .google && kind == .contacts) || !collection.isReadOnly
+    }
 }
 
 /// Google API scopes requested when a PIM feature is enabled on a Google
 /// mail account (ADR-0072 feature-triggered authorization).
 ///
-/// Enablement starts read-only: browsing slices (#6/#8) need only these
-/// grants. Authoring slices (#7/#9) re-ask with wider scopes when the user
-/// enables editing — consent always follows the feature, never ahead of it.
+/// A connection requests the access chosen for this service. A read-only
+/// connection can request the additional scope later when enabling editing.
 public enum GooglePIMScopes {
     /// Read-only Calendar scope for browsing connected calendars.
     public static let calendarReadOnly =

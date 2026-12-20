@@ -207,6 +207,27 @@ struct GmailPIMEnablementTests {
         #expect(token?.refreshToken == "working-refresh")
     }
 
+    @Test("adding Contacts cannot drop the existing Calendar grant")
+    func grantLosingPreviousFeatureIsRejected() async throws {
+        let fixture = Fixture()
+        try await fixture.installAccount(grantedScopes: ["openid", "email", "https://mail.google.com/", Self.calendarScope])
+
+        await #expect(throws: GmailAccountConnectorError.grantScopesMissing) {
+            try await fixture.connector.enablePIMFeature(
+                accountID: Self.accountID,
+                additionalScopes: [Self.contactsScope],
+                authorize: { scopes in
+                    Self.oauthResult(grantedScopes: scopes.subtracting([Self.calendarScope]))
+                }
+            )
+        }
+
+        let token = await fixture.tokens.token(for: Self.accountID)
+        #expect(token?.accessToken == "working-access")
+        let stored = await fixture.configurations.configuration(for: Self.accountID)
+        #expect(stored?.grantedScopes.contains(Self.calendarScope) == true)
+    }
+
     @Test("a grant that loses mail access is never installed")
     func grantLosingMailScopeIsRejected() async throws {
         let fixture = Fixture()

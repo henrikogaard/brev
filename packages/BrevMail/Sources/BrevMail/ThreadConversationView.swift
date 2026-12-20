@@ -13,6 +13,7 @@
 import BrevAI
 import BrevAvatars
 import BrevBackend
+import BrevCalendar
 import BrevDesign
 import BrevSettings
 import BrevThemes
@@ -73,6 +74,15 @@ final class ThreadWebViewStoreRecycler {
     }
 }
 
+/// Defers per-card context menu construction until the user opens the menu (#269).
+private struct DeferredThreadCardContextMenu<MenuContent: View>: View {
+    @ViewBuilder let buildMenu: () -> MenuContent
+
+    var body: some View {
+        buildMenu()
+    }
+}
+
 /// Non-observed memo box so `ThreadConversationView` context menus do not
 /// decode workflow JSON or hit `UserDefaults` on every SwiftUI `body` pass.
 @MainActor
@@ -121,6 +131,7 @@ public struct ThreadConversationView: View {
     private let aiBackend: (any AIBackend)?
     private let triageStore: OnDeviceThreadTriageStore?
     private let initialProactiveTriageInsight: ThreadTriageInsight?
+    private let calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)?
     /// Shared-calendar RSVP reconciliation (#10); nil leaves the
     /// mail-only confirmation unchanged.
     let inviteReconciler: CalendarInviteReconciler?
@@ -176,6 +187,7 @@ public struct ThreadConversationView: View {
         aiBackend: (any AIBackend)? = nil,
         triageStore: OnDeviceThreadTriageStore? = nil,
         initialProactiveTriageInsight: ThreadTriageInsight? = nil,
+        calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)? = nil,
         preloadedBodies: [MessageHeader.ID: RenderedBody] = [:],
         showsAvatars: Bool = true,
         autoScrollsToExpandedMessage: Bool = true,
@@ -194,6 +206,7 @@ public struct ThreadConversationView: View {
         self.aiBackend = aiBackend
         self.triageStore = triageStore
         self.initialProactiveTriageInsight = initialProactiveTriageInsight
+        self.calendarSnapshotProvider = calendarSnapshotProvider
         self.preloadedBodies = preloadedBodies
         self.showsAvatars = showsAvatars
         self.autoScrollsToExpandedMessage = autoScrollsToExpandedMessage
@@ -224,6 +237,7 @@ public struct ThreadConversationView: View {
         aiBackend: (any AIBackend)? = nil,
         triageStore: OnDeviceThreadTriageStore? = nil,
         initialProactiveTriageInsight: ThreadTriageInsight? = nil,
+        calendarSnapshotProvider: (@Sendable () async -> MailboxToolCalendarSnapshot)? = nil,
         preloadedBodies: [MessageHeader.ID: RenderedBody] = [:],
         showsAvatars: Bool = true,
         autoScrollsToExpandedMessage: Bool = true,
@@ -242,6 +256,7 @@ public struct ThreadConversationView: View {
         self.aiBackend = aiBackend
         self.triageStore = triageStore
         self.initialProactiveTriageInsight = initialProactiveTriageInsight
+        self.calendarSnapshotProvider = calendarSnapshotProvider
         self.preloadedBodies = preloadedBodies
         self.showsAvatars = showsAvatars
         self.autoScrollsToExpandedMessage = autoScrollsToExpandedMessage
@@ -304,8 +319,12 @@ public struct ThreadConversationView: View {
                             .foregroundStyle(theme.textPrimary.color)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, BrevSpacing.md)
+                        #if os(iOS)
+                            .padding(.vertical, BrevSpacing.xs)
+                        #else
                             .padding(.top, BrevSpacing.lg)
                             .padding(.bottom, BrevSpacing.sm)
+                        #endif
                             .accessibilityAddTraits(.isHeader)
                         #if os(macOS)
                             .dynamicTypeSize(denseChromeDynamicTypeRange)
@@ -319,7 +338,7 @@ public struct ThreadConversationView: View {
                     participantSummary
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, BrevSpacing.md)
-                        .padding(.bottom, BrevSpacing.sm)
+                        .padding(.bottom, BrevSpacing.xs)
                     #else
                     conversationMetadataRow
                         .dynamicTypeSize(denseChromeDynamicTypeRange)
@@ -376,11 +395,13 @@ public struct ThreadConversationView: View {
                             }
                             .id(header.id)
                             // Per-card parity with the single-message reader:
-                            // the same consolidated, capability-gated
-                            // inventory, dispatched through the detached
-                            // command owner so undo/optimistic UI stay in the
-                            // root view's shared handlers.
-                            .contextMenu { cardMenuButtons(for: header) }
+                            // deferred in a leaf view so each card's consolidated
+                            // menu is only built when opened (#269).
+                            .contextMenu {
+                                DeferredThreadCardContextMenu {
+                                    cardMenuButtons(for: header)
+                                }
+                            }
                         }
                     }
                     if hiddenReadCount > 0 {
@@ -402,15 +423,13 @@ public struct ThreadConversationView: View {
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if let quickReplyFooter {
                         quickReplyFooter
-                        #if os(macOS)
-                        .frame(maxWidth: Self.columnWidth)
-                        .frame(maxWidth: .infinity)
-                        #endif
-                        .padding(.leading, readerHingeInsets.leading)
-                        .padding(.trailing, readerHingeInsets.trailing)
-                        .background {
-                            ReaderQuickReplyBottomFade()
-                        }
+                            .frame(maxWidth: Self.columnWidth)
+                            .frame(maxWidth: .infinity)
+                            .padding(.leading, readerHingeInsets.leading)
+                            .padding(.trailing, readerHingeInsets.trailing)
+                            .background {
+                                ReaderQuickReplyBottomFade()
+                            }
                     } else if let readerFooter {
                         readerFooter
                             .padding(.leading, readerHingeInsets.leading)
@@ -970,6 +989,10 @@ public struct ThreadConversationView: View {
         do {
             var bodies: [MessageHeader.ID: MessageBody] = [:]
             for header in includedHeaders {
+                try Task.checkCancellation()
+                guard aiSummarySession.isActive(request) else {
+                    return
+                }
                 let loaded = try await body(for: header.id)
                 let rendered = await bodyRenderer.render(loaded)
                 bodies[header.id] = MessageBody(
@@ -980,12 +1003,32 @@ public struct ThreadConversationView: View {
                     listUnsubscribe: loaded.listUnsubscribe
                 )
             }
-            guard aiSummarySession.isActive(request) else {
+            guard !Task.isCancelled, aiSummarySession.isActive(request) else {
+                return
+            }
+            guard let calendarContext = await buildThreadCalendarSummaryContext(
+                headers: includedHeaders,
+                bodies: bodies,
+                aiBackend: aiBackend,
+                request: request
+            ) else {
+                return
+            }
+            guard !Task.isCancelled,
+                  aiSummarySession.isActive(request),
+                  aiEnabled,
+                  aiConsentGiven,
+                  AIWriterSettings.load(from: .standard).isAvailable
+            else {
+                if aiSummarySession.isActive(request) {
+                    aiSummarySession.cancelRequest(request)
+                }
                 return
             }
             guard let context = ThreadAISummaryContextBuilder.context(
                 headers: threadHeaders,
                 bodies: bodies,
+                calendarContext: calendarContext.isEmpty ? nil : calendarContext,
                 maxMessages: budget.maxSourceMessages,
                 maxCharacters: budget.maxTotalContextBytes,
                 maxUTF8Bytes: budget.maxTotalContextBytes
@@ -999,6 +1042,7 @@ public struct ThreadConversationView: View {
                 )
                 return
             }
+            try Task.checkCancellation()
             let response = try await aiBackend.generateReply(
                 to: context.messages,
                 instruction: context.instruction
@@ -1022,6 +1066,37 @@ public struct ThreadConversationView: View {
                 )
             )
         }
+    }
+
+    private func buildThreadCalendarSummaryContext(
+        headers: [MessageHeader],
+        bodies: [MessageHeader.ID: MessageBody],
+        aiBackend: any AIBackend,
+        request: ThreadAISummaryRequest
+    ) async -> ThreadCalendarSummaryContext? {
+        let isExternalSession = aiBackend.capabilities.contains(.externalAgentSession)
+        let accountID = backend.account.id
+        return await ThreadCalendarSummaryContext.loadWithConsentRevalidation(
+            headers: headers,
+            bodies: bodies,
+            userEmail: backend.account.emailAddress,
+            isCalendarConsentAllowed: {
+                let aiSettings = AIWriterSettings.load(from: .standard)
+                guard aiSettings.isThreadSummaryCalendarContextAvailable else {
+                    return false
+                }
+                if isExternalSession {
+                    let access = AgentAccessSettings.load(from: .standard)
+                    return access.isEnabled
+                        && access.isAccountEnabled(accountID)
+                        && access.canReadCalendarAndTasks
+                }
+                return true
+            },
+            isRequestStillActive: { aiSummarySession.isActive(request) },
+            snapshotProvider: calendarSnapshotProvider,
+            sourceID: sourceID
+        )
     }
 
     private func body(for messageID: String) async throws -> MessageBody {

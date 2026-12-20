@@ -81,8 +81,35 @@ struct ReaderQuickReplyBottomFade: View {
 @MainActor
 @Observable
 final class ReaderReplyDraft {
-    var isDelivering = false
+    /// Typed quick-reply text to save as a draft because the main window is
+    /// closing or Brev is quitting.
+    struct TeardownReply {
+        let target: MailRootReplyTarget
+        /// The account the bar would have sent from, when the bar knew it.
+        let accountID: String?
+        let text: String
+        /// The draft to write: a draft a failed send already saved, or a new one.
+        let draftID: String
+        /// The server copy of that saved draft, which the save must replace.
+        let remoteID: String?
+    }
+
+    /// The reply whose send is under way, if any.
+    private(set) var deliveringDraftID: String?
+    /// Set once the window's replies were handed out for saving; no reply may
+    /// send after that, so an undo-send countdown ends in Drafts, not Sent.
+    @ObservationIgnored private(set) var isTornDown = false
+
+    /// Whether a quick reply is being sent.
+    var isDelivering: Bool {
+        deliveringDraftID != nil
+    }
+
     private var drafts: [String: String] = [:]
+    /// Written while the bar renders, so not observed.
+    @ObservationIgnored private var targets: [String: (reply: MailRootReplyTarget, accountID: String?)] = [:]
+    @ObservationIgnored private var savedDrafts: [String: (id: String, remoteID: String?, text: String)] = [:]
+
     private struct Conversation: Hashable {
         let owner: MailSourceID?
         let threadID: String
@@ -95,8 +122,20 @@ final class ReaderReplyDraft {
         threadDrafts[Conversation(owner: owner, threadID: anchor.threadID)]?.header
     }
 
-    func binding(to reply: MailRootReplyTarget, isConversation: Bool) -> Binding<String> {
+    /// The text typed for `reply`.
+    /// - Parameter accountID: The account the bar sends from, kept so the text
+    ///   can be saved there if the window closes before it is sent.
+    func binding(
+        to reply: MailRootReplyTarget,
+        isConversation: Bool,
+        accountID: String? = nil
+    ) -> Binding<String> {
         let key = reply.draftID
+        if let accountID {
+            targets[key] = (reply, accountID)
+        } else if targets[key] == nil {
+            targets[key] = (reply, nil)
+        }
         let conversation = Conversation(owner: reply.routing.quotedMessageSourceID, threadID: reply.header.threadID)
         return Binding(
             get: { self.drafts[key] ?? "" },
@@ -110,6 +149,89 @@ final class ReaderReplyDraft {
             }
         )
     }
+
+    /// Marks `key`'s send as under way. Returns `false` when another send is
+    /// running or the window was torn down, so the caller must not send.
+    func beginDelivery(of key: String) -> Bool {
+        guard !isTornDown, deliveringDraftID == nil else { return false }
+        deliveringDraftID = key
+        return true
+    }
+
+    /// Ends the send `beginDelivery(of:)` started.
+    func endDelivery() {
+        deliveringDraftID = nil
+    }
+
+    /// Records the draft a send saved before it failed, so a later teardown
+    /// updates that draft instead of adding a second one.
+    /// - Parameter remoteID: The saved draft's server copy, so the update
+    ///   replaces it on IMAP and Gmail instead of leaving it behind.
+    func recordSavedDraft(id: String, remoteID: String?, text: String, for key: String) {
+        savedDrafts[key] = (id, remoteID, text)
+    }
+
+    /// Forgets the draft recorded for `key`, after its send succeeded.
+    func forgetSavedDraft(for key: String) {
+        savedDrafts[key] = nil
+    }
+
+    /// The draft identity a send of `key` saves under. A resend after a failed
+    /// send reuses the draft that send saved, so the save replaces it and the
+    /// successful send removes it instead of leaving it in Drafts.
+    /// - Parameter newDraftID: Makes the ID for a reply not saved before.
+    func draftIdentityForSend(
+        of key: String,
+        newDraftID: () -> String = { UUID().uuidString }
+    ) -> (id: String, remoteID: String?) {
+        guard let saved = savedDrafts[key] else { return (newDraftID(), nil) }
+        return (saved.id, saved.remoteID)
+    }
+
+    /// Hands out every typed reply not yet in Drafts, once, and stops any
+    /// later send. A reply whose send is under way is left to that send.
+    /// - Parameter newDraftID: Makes the ID for a reply not saved before.
+    func takeRepliesForTeardown(newDraftID: () -> String = { UUID().uuidString }) -> [TeardownReply] {
+        isTornDown = true
+        var replies: [TeardownReply] = []
+        for (key, text) in drafts.sorted(by: { $0.key < $1.key }) {
+            guard key != deliveringDraftID,
+                  let target = targets[key],
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  savedDrafts[key]?.text != text else { continue }
+            let saved = savedDrafts[key]
+            let draftID = saved?.id ?? newDraftID()
+            savedDrafts[key] = (draftID, saved?.remoteID, text)
+            replies.append(TeardownReply(
+                target: target.reply,
+                accountID: target.accountID,
+                text: text,
+                draftID: draftID,
+                remoteID: saved?.remoteID
+            ))
+        }
+        return replies
+    }
+}
+
+/// Tracks the active quick-reply delivery generation without triggering SwiftUI
+/// view invalidations when stepping between messages (#269).
+@MainActor
+final class ReaderQuickReplyDeliveryTracker {
+    private(set) var generation = 0
+
+    /// Advances the active generation so any earlier in-flight delivery ignores
+    /// UI state updates after a target switch or cancellation.
+    @discardableResult
+    func advance() -> Int {
+        generation &+= 1
+        return generation
+    }
+
+    /// Returns `true` while `generation` still owns the bar's transient status.
+    func matches(_ generation: Int) -> Bool {
+        self.generation == generation
+    }
 }
 
 struct ReaderQuickReplyBar: View {
@@ -118,6 +240,7 @@ struct ReaderQuickReplyBar: View {
         case failed
     }
 
+    let targetID: MessageHeader.ID?
     let recipientName: String
     let onSend: (String) async -> Bool
     let onExpand: (String) -> Void
@@ -129,6 +252,7 @@ struct ReaderQuickReplyBar: View {
     @ScaledMetric(relativeTo: .body) private var sendGlyphSize: CGFloat = 17
     @Environment(\.unfoldedMailEditor) private var unfoldedEditor
     @Environment(\.isStackedMailReader) private var isStackedMailReader
+    @Environment(\.isBehindWorkspaceDrawer) private var hiddenByDrawer
     @FocusState private var isReplyFocused: Bool
     #else
     @ScaledMetric(relativeTo: .body) private var sendGlyphSize: CGFloat = 14
@@ -136,12 +260,15 @@ struct ReaderQuickReplyBar: View {
     @Binding private var draftWasSaved: Bool
     @Binding private var draftText: String
     @State private var isSending = false
+    @Environment(\.brevWorkspace) private var workspace
     @State private var remainingSeconds: Int?
     @State private var pendingSendText: String?
     @State private var sendTask: Task<Void, Never>?
     @State private var status: Status?
+    @State private var deliveryTracker = ReaderQuickReplyDeliveryTracker()
 
     init(
+        targetID: MessageHeader.ID? = nil,
         recipientName: String,
         onSend: @escaping (String) async -> Bool,
         onExpand: @escaping (String) -> Void,
@@ -149,6 +276,7 @@ struct ReaderQuickReplyBar: View {
         draftWasSaved: Binding<Bool> = .constant(false),
         draft: Binding<String> = .constant("")
     ) {
+        self.targetID = targetID
         self.recipientName = recipientName
         self.onSend = onSend
         self.onExpand = onExpand
@@ -225,6 +353,9 @@ struct ReaderQuickReplyBar: View {
         )
         #if os(iOS)
         .focused($isReplyFocused)
+        .onChange(of: hiddenByDrawer) { _, hidden in
+            if hidden { isReplyFocused = false }
+        }
         .onChange(of: isReplyFocused) { _, focused in
             if focused {
                 unfoldedEditor?.wrappedValue = .reply
@@ -405,11 +536,35 @@ struct ReaderQuickReplyBar: View {
             if isCountingDown { announce(String(localized: "Sending", bundle: .module)) }
         }
         #endif
+        .onChange(of: targetID) { _, _ in
+            resetTransientStateForTargetChange()
+        }
+        .onChange(of: isSending) { _, sending in
+            workspace?.route.isEditing = sending
+        }
         .onDisappear {
+            if isSending { workspace?.route.isEditing = false }
             if remainingSeconds != nil {
                 sendTask?.cancel()
             }
         }
+    }
+
+    /// Resets transient send/status chrome when stepping to another message
+    /// without destroying and reconstructing the bar's view subtree (#269).
+    private func resetTransientStateForTargetChange() {
+        deliveryTracker.advance()
+        if remainingSeconds != nil {
+            sendTask?.cancel()
+            remainingSeconds = nil
+        }
+        if sendTask != nil { sendTask = nil }
+        if isSending {
+            workspace?.route.isEditing = false
+            isSending = false
+        }
+        if pendingSendText != nil { pendingSendText = nil }
+        if status != nil { status = nil }
     }
 
     #if os(iOS)
@@ -424,6 +579,8 @@ struct ReaderQuickReplyBar: View {
               !isSending,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let send = onSend
+        let draft = $draftText
+        let generation = deliveryTracker.advance()
         status = nil
         draftWasSaved = false
         pendingSendText = text
@@ -431,13 +588,13 @@ struct ReaderQuickReplyBar: View {
 
         let delaySeconds = ComposeUndoSendPolicy.delaySeconds()
         guard delaySeconds > 0 else {
-            sendTask = Task { await deliver(text, using: send) }
+            sendTask = Task { await deliver(text, draft: draft, generation: generation, using: send) }
             return
         }
 
         sendTask = Task {
             for remaining in ComposeUndoSendPolicy.countdownValues(for: delaySeconds) {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, deliveryTracker.matches(generation) else { return }
                 remainingSeconds = remaining
                 do {
                     try await Task.sleep(nanoseconds: 1_000_000_000)
@@ -445,13 +602,14 @@ struct ReaderQuickReplyBar: View {
                     return
                 }
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, deliveryTracker.matches(generation) else { return }
             remainingSeconds = nil
-            await deliver(text, using: send)
+            await deliver(text, draft: draft, generation: generation, using: send)
         }
     }
 
     private func cancelSend() {
+        deliveryTracker.advance()
         sendTask?.cancel()
         sendTask = nil
         remainingSeconds = nil
@@ -465,20 +623,25 @@ struct ReaderQuickReplyBar: View {
 
     private func deliver(
         _ text: String,
+        draft: Binding<String>,
+        generation: Int,
         using send: @escaping (String) async -> Bool
     ) async {
         let sent = await send(text)
+        if sent, draft.wrappedValue == text {
+            draft.wrappedValue = ""
+        }
+        guard deliveryTracker.matches(generation) else { return }
         sendTask = nil
         remainingSeconds = nil
         isSending = false
         pendingSendText = nil
         if sent {
-            if draftText == text { draftText = "" }
             draftWasSaved = false
             status = .sent
             Task {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
-                if status == .sent {
+                if deliveryTracker.matches(generation), status == .sent {
                     status = nil
                 }
             }

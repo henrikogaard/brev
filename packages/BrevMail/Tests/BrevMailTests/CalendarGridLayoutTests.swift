@@ -72,6 +72,19 @@ struct CalendarGridLayoutTests {
         )
     }
 
+    @Test("day view opens one hour before the selection or first event, without losing midnight")
+    func initialHour() {
+        let events = [Self.event(id: "late", start: Self.day(2, 2, hour: 16), end: Self.day(2, 2, hour: 17)),
+                      Self.event(id: "early", start: Self.day(2, 2, hour: 9), end: Self.day(2, 2, hour: 10))]
+        let lanes = CalendarGridLayout.timedLanes(events, onDay: Self.day(2, 2), calendar: Self.utc)
+        #expect(CalendarGridLayout.initialHour(in: lanes, selected: "late") == 15)
+        #expect(CalendarGridLayout.initialHour(in: lanes, selected: nil) == 8)
+        let early = Self.event(id: "overnight", start: Self.day(2, 2), end: Self.day(2, 2, hour: 2))
+        let midnight = CalendarGridLayout.timedLanes([early], onDay: Self.day(2, 2), calendar: Self.utc)
+        #expect(CalendarGridLayout.initialHour(in: midnight, selected: nil) == 0)
+        #expect(CalendarGridLayout.initialHour(in: [], selected: nil) == 0)
+    }
+
     // MARK: - Day coverage
 
     @Test("a timed event covers only the days its interval intersects")
@@ -243,6 +256,32 @@ struct CalendarGridLayoutTests {
     }
 
     // MARK: - Month
+
+    @Test("The first day after the displayed month is a dimmed spillover")
+    func exclusiveMonthEnd() {
+        let days = CalendarGridLayout.monthDays(containing: Self.day(9, 21), calendar: Self.utc)
+        #expect(days.first { $0.day == Self.day(10, 1) }?.inMonth == false)
+    }
+
+    @Test("The wall clock ruler holds across both Oslo clock changes")
+    func localHourGrid() throws {
+        var oslo = Self.utc
+        oslo.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        for date in [Self.day(3, 29, hour: 12), Self.day(10, 25, hour: 12)] {
+            let local = try #require(oslo.date(bySettingHour: 9, minute: 0, second: 0, of: date))
+            let visit = Self.event(id: "visit", start: local, end: local.addingTimeInterval(3600))
+            let lane = try #require(CalendarGridLayout.timedLanes([visit], onDay: date, calendar: oslo).first)
+            #expect(lane.startMinute == 540)
+            #expect(lane.durationMinutes == 60)
+        }
+        let repeated = [0, 1].map { hour in
+            Self.event(id: String(hour), start: Self.day(10, 25, hour: hour, minute: 5),
+                       end: Self.day(10, 25, hour: hour, minute: 30))
+        }
+        let lanes = CalendarGridLayout.timedLanes(repeated, onDay: Self.day(10, 25), calendar: oslo)
+        #expect(lanes.map(\.startMinute) == [125, 125])
+        #expect(lanes.map(\.laneCount) == [2, 2])
+    }
 
     @Test("the month grid covers complete weeks in seven-cell rows")
     func monthGrid() {

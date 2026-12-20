@@ -140,7 +140,7 @@ struct UnifiedInboxPresentationSnapshot {
         unreadItemCount = sourceItems.reduce(into: 0) { count, item in
             count += item.header.isRead ? 0 : 1
         }
-        pinnedItemCount = sourceItems.reduce(into: 0) { count, item in
+        pinnedItemCount = pinnedMessageIDs.isEmpty ? 0 : sourceItems.reduce(into: 0) { count, item in
             count += pinnedMessageIDs.contains(item.pinID) ? 1 : 0
         }
         let eligibleItems = eligibleItems ?? sourceItems
@@ -173,6 +173,18 @@ struct UnifiedInboxPresentationSnapshot {
         )
     }
 
+    func visibleBulkRowIDs(expandedThreadKeys: Set<String>) -> Set<UnifiedInboxItem.ID> {
+        Set(displayedRows(expandedThreadKeys: expandedThreadKeys).lazy.map(\.id))
+    }
+
+    private func displayedRows(expandedThreadKeys: Set<String>) -> [UnifiedInboxItem] {
+        let parents = dateSections.isEmpty ? visibleItems : dateSections.flatMap(\.visibleItems)
+        let expanded = expandedThreadKeys.filter { (threadCounts[$0] ?? 1) > 1 }
+        return UnifiedInboxListView.keyboardNavigableSequence(
+            parents: parents, itemsByThreadKey: itemsByThreadKey, expandedThreadKeys: expanded
+        )
+    }
+
     #if os(macOS)
     // One cache belongs to one immutable presentation. Any new filter,
     // grouping, sort or item buffer creates a new presentation automatically.
@@ -187,10 +199,17 @@ struct UnifiedInboxPresentationSnapshot {
     func keyboardOrder(expandedThreadKeys: Set<String>) -> UnifiedInboxKeyboardOrder {
         if let order = keyboard.order, keyboard.keys == expandedThreadKeys { return order }
         let parents = dateSections.isEmpty ? visibleItems : dateSections.flatMap(\.visibleItems)
-        let expanded = expandedThreadKeys.filter { (threadCounts[$0] ?? 1) > 1 }
-        let order = UnifiedInboxKeyboardOrder(items: UnifiedInboxListView.keyboardNavigableSequence(
-            parents: parents, itemsByThreadKey: itemsByThreadKey, expandedThreadKeys: expanded
-        ))
+        let model = MessageListThreadKeyboardModel<UnifiedInboxItem.ID>.flattened(
+            parents: parents,
+            expandedThreadKeys: expandedThreadKeys,
+            id: \.id,
+            threadKey: { item in
+                let key = UnifiedInboxThreadGrouping.key(for: item)
+                return (threadCounts[key] ?? 1) > 1 ? key : nil
+            },
+            members: { itemsByThreadKey[$0] ?? [] }
+        )
+        let order = UnifiedInboxKeyboardOrder(model: model, items: displayedRows(expandedThreadKeys: expandedThreadKeys))
         keyboard.keys = expandedThreadKeys
         keyboard.order = order
         return order
@@ -238,15 +257,16 @@ struct UnifiedInboxPresentationSnapshot {
         effectiveDateOverrides: [SourceMessageID: Date]
     ) -> [UnifiedInboxDateSection] {
         var groupedItems: [(title: String, items: [UnifiedInboxItem])] = []
-        let pinnedItems = items.filter { pinnedMessageIDs.contains($0.pinID) }
-        if !pinnedItems.isEmpty {
-            groupedItems.append((title: "Pinned", items: pinnedItems))
-        }
+        var pinnedItems: [UnifiedInboxItem] = []
 
         let grouping = MessageListDateGrouping.ReferenceContext(referenceDate: referenceDate, calendar: calendar)
         var currentTitle: String?
         var currentItems: [UnifiedInboxItem] = []
-        for item in items where !pinnedMessageIDs.contains(item.pinID) {
+        for item in items {
+            if !pinnedMessageIDs.isEmpty, pinnedMessageIDs.contains(item.pinID) {
+                pinnedItems.append(item)
+                continue
+            }
             let title = grouping.sectionTitle(
                 for: effectiveDateOverrides[
                     SourceMessageID(sourceID: item.sourceID, messageID: item.header.id)
@@ -261,6 +281,9 @@ struct UnifiedInboxPresentationSnapshot {
             }
         }
         appendGroup(title: currentTitle, items: currentItems, to: &groupedItems)
+        if !pinnedItems.isEmpty {
+            groupedItems.insert((title: "Pinned", items: pinnedItems), at: 0)
+        }
 
         return groupedItems.map { group in
             let isCollapsed = collapsedDateSectionIDs.contains(group.title)
@@ -286,23 +309,21 @@ struct UnifiedInboxPresentationSnapshot {
 #if os(macOS)
 /// Row IDs include the account and mailbox, just like ScrollViewReader.
 final class UnifiedInboxKeyboardOrder {
-    private let items: [UnifiedInboxItem]
-    private let positions: [UnifiedInboxItem.ID: Int]
+    /// Stepping and ←/→ disclosure over the displayed rows.
+    let model: MessageListThreadKeyboardModel<UnifiedInboxItem.ID>
+    private let itemsByID: [UnifiedInboxItem.ID: UnifiedInboxItem]
 
-    init(items: [UnifiedInboxItem]) {
-        self.items = items
-        positions = Dictionary(items.enumerated().map { ($0.element.id, $0.offset) }) { first, _ in first }
+    init(model: MessageListThreadKeyboardModel<UnifiedInboxItem.ID>, items: [UnifiedInboxItem]) {
+        self.model = model
+        itemsByID = Dictionary(items.map { ($0.id, $0) }) { first, _ in first }
     }
 
     func item(for id: UnifiedInboxItem.ID?) -> UnifiedInboxItem? {
-        guard let id, let index = positions[id] else { return nil }
-        return items[index]
+        id.flatMap { itemsByID[$0] }
     }
 
     func adjacent(to id: UnifiedInboxItem.ID?, forward: Bool) -> UnifiedInboxItem? {
-        guard let id, let index = positions[id] else { return forward ? items.first : items.last }
-        let next = index + (forward ? 1 : -1)
-        return items.indices.contains(next) ? items[next] : nil
+        item(for: model.adjacent(to: id, forward: forward))
     }
 }
 #endif

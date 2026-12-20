@@ -139,7 +139,7 @@ public actor PIMContactWriteService {
         source: PIMSource,
         collection: PIMCollection?
     ) -> Bool {
-        guard source.enabledCapabilities.contains(.write),
+        guard source.status != .disconnected, source.enabledCapabilities.contains(.write),
               source.kind == .contacts,
               [PIMSourceProvider.google, .cardDAV].contains(
                   source.provider

@@ -19,12 +19,15 @@ struct ComposeStagedInlineAttachment: Equatable, Sendable {
 }
 
 enum ComposeAttachmentUploadState {
-    static func shouldUploadAttachments(for operationKind: ComposeOperationKind) -> Bool {
+    static func shouldUploadAttachments(
+        for operationKind: ComposeOperationKind,
+        isDismissal: Bool = false
+    ) -> Bool {
         switch operationKind {
         case .send, .saveDraft:
             return true
         case .autoSaveDraft:
-            return false
+            return isDismissal
         }
     }
 

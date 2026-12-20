@@ -94,6 +94,7 @@ struct ContactsBrowsingSnapshotTests {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
         let view = rows
             .frame(width: 360, height: 200)
+            .background(theme.bgPrimary.color)
             .brevTheme(theme)
             .environment(\.colorScheme, theme.mode.colorScheme)
 
@@ -101,8 +102,8 @@ struct ContactsBrowsingSnapshotTests {
         host.view.frame = CGRect(x: 0, y: 0, width: 360, height: 200)
 
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 360, height: 200)),
+            of: organizerImage(of: host, size: CGSize(width: 360, height: 200)),
+            as: .image,
             named: "row-\(mode)",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
@@ -125,14 +126,14 @@ struct ContactsBrowsingSnapshotTests {
         host.view.frame = CGRect(x: 0, y: 0, width: 200, height: 560)
 
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 200, height: 560)),
+            of: organizerImage(of: host, size: CGSize(width: 200, height: 560)),
+            as: .image,
             named: "detail-narrow-actions-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
     }
 
-    @Test("contact detail renders all fields", arguments: ["light", "dark"])
+    @Test("contact detail renders all fields", arguments: ["light", "dark", "wide-dark"])
     func contactDetail(mode: String) {
         var contact = Self.contact(
             id: "c1",
@@ -171,7 +172,8 @@ struct ContactsBrowsingSnapshotTests {
         contact.photoData = Self.onePixelPNG
         contact.providerUpdatedAt = Self.syncedAt
 
-        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        let width: CGFloat = mode == "wide-dark" ? 960 : 420
+        let theme = mode.hasSuffix("dark") ? BrevTheme.brevMonoDark : .brevMonoLight
         let view = ContactDetailView(
             contact: contact,
             collection: PIMCollection(
@@ -180,7 +182,7 @@ struct ContactsBrowsingSnapshotTests {
                 kind: .contacts,
                 displayName: "Address book",
                 colorHex: nil,
-                isReadOnly: false,
+                isReadOnly: true,
                 isPrimary: true,
                 supportsSyncToken: true,
                 providerKey: "c1",
@@ -214,16 +216,16 @@ struct ContactsBrowsingSnapshotTests {
             ],
             onReviewDuplicate: { _ in }
         )
-        .frame(width: 420, height: 780)
+        .frame(width: width, height: 780)
         .brevTheme(theme)
         .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
-        host.view.frame = CGRect(x: 0, y: 0, width: 420, height: 780)
+        host.view.frame = CGRect(x: 0, y: 0, width: width, height: 780)
 
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 420, height: 780)),
+            of: organizerImage(of: host, size: CGSize(width: width, height: 780)),
+            as: .image,
             named: "detail-\(mode)",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
@@ -259,17 +261,20 @@ struct ContactsBrowsingSnapshotTests {
             draft: draft,
             source: nil
         )
+        .tint(theme.semanticAccent.color)
+        .environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
+        .environment(\.colorScheme, theme.mode.colorScheme)
         .frame(width: size.width, height: size.height)
         .environment(\.locale, Locale(identifier: "en_US"))
         .brevTheme(theme)
-        .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: theme.mode == .dark ? .darkAqua : .aqua)
         host.view.frame = CGRect(origin: .zero, size: size)
 
         assertSnapshot(
-            of: host,
-            as: .image(size: size),
+            of: organizerImage(of: host, size: size),
+            as: .image,
             named: "editor-\(mode)",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil

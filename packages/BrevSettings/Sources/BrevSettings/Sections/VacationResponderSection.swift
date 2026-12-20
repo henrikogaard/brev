@@ -167,6 +167,10 @@ private struct VacationResponderPane: View {
     @State private var isSaving = false
     @State private var isResettingCounter = false
     @State private var lastLoadedAccountID: String?
+    @State private var permissionRequirement: AccountPermissionRequiredError?
+    @State private var pendingAction: PendingAction?
+
+    private enum PendingAction { case save, disable }
 
     init(backend: any MailBackend, service: any AutoReplyManaging) {
         self.backend = backend
@@ -199,9 +203,12 @@ private struct VacationResponderPane: View {
                     }
                 } else {
                     toggleRow
-                    scheduleRows
+                    if features.contains(.schedule) || features.contains(.weekdayRecurrence) {
+                        scheduleRows
+                    }
+                    if features.contains(.subject) { subjectRow }
                     messageRow
-                    excludedRecipientsRow
+                    if features.contains(.excludedRecipients) { excludedRecipientsRow }
                 }
 
                 if let loadError {
@@ -261,7 +268,16 @@ private struct VacationResponderPane: View {
             }
         }
         .task(id: backend.account.id) { await load() }
+        .accountPermissionPrompt($permissionRequirement) {
+            switch pendingAction {
+            case .save: await save(afterGrant: true)
+            case .disable: await disable(afterGrant: true)
+            case nil: break
+            }
+        }
     }
+
+    private var features: AutoReplyFeatures { service.autoReplyFeatures }
 
     private var isVacationBusy: Bool {
         isLoading || isSaving || isResettingCounter
@@ -305,30 +321,47 @@ private struct VacationResponderPane: View {
 
     private var scheduleRows: some View {
         SettingsRowStack(spacing: BrevSpacing.sm) {
-            scheduleDateRow(
-                symbolName: "calendar",
-                title: String(localized: "Active from", bundle: .module),
-                selection: startsAtBinding
-            )
-            scheduleDateRow(
-                symbolName: "calendar.badge.checkmark",
-                title: String(localized: "Active until", bundle: .module),
-                selection: endsAtBinding
-            )
-            SettingsToggleRow(
-                symbolName: "calendar.badge.clock",
-                title: String(localized: "Repeats on weekdays", bundle: .module),
-                subtitle: String(localized: "Send the auto-reply only on these weekdays.", bundle: .module),
-                isOn: recurrenceEnabledBinding
-            )
-            if draft.recurrenceEnabled {
-                Picker(String(localized: "Days", bundle: .module), selection: weekdayBinding) {
-                    ForEach(MailWeekday.allCases, id: \.self) { day in
-                        Text(weekdayLabel(day)).tag(day)
-                    }
-                }
-                .pickerStyle(.segmented)
+            if features.contains(.schedule) {
+                scheduleDateRow(
+                    symbolName: "calendar",
+                    title: String(localized: "Active from", bundle: .module),
+                    selection: startsAtBinding
+                )
+                scheduleDateRow(
+                    symbolName: "calendar.badge.checkmark",
+                    title: String(localized: "Active until", bundle: .module),
+                    selection: endsAtBinding
+                )
             }
+            if features.contains(.weekdayRecurrence) {
+                SettingsToggleRow(
+                    symbolName: "calendar.badge.clock",
+                    title: String(localized: "Repeats on weekdays", bundle: .module),
+                    subtitle: String(localized: "Send the auto-reply only on these weekdays.", bundle: .module),
+                    isOn: recurrenceEnabledBinding
+                )
+                if draft.recurrenceEnabled {
+                    Picker(String(localized: "Days", bundle: .module), selection: weekdayBinding) {
+                        ForEach(MailWeekday.allCases, id: \.self) { day in
+                            Text(weekdayLabel(day)).tag(day)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+        }
+    }
+
+    private var subjectRow: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+            Text("Subject", bundle: .module)
+                .brevFont(.subheadline)
+                .foregroundStyle(theme.textPrimary.color)
+            TextField(
+                String(localized: "Subject of the automatic reply", bundle: .module),
+                text: $draft.subject
+            )
+            .textFieldStyle(.roundedBorder)
         }
     }
 
@@ -419,25 +452,30 @@ private struct VacationResponderPane: View {
         }
     }
 
-    private func save() async {
+    private func save(afterGrant: Bool = false) async {
         guard draft.canSave else { return }
         isSaving = true
         defer { isSaving = false }
         do {
-            let payload = draft.makeDraft()
+            let payload = draft.makeDraft(features: features)
             let saved = try await service.saveVacationResponder(payload, sourceID: currentSourceID)
             settings = settings
                 .filter { $0.id != saved.id }
                 + [saved]
             draft = VacationResponderDraftState(settings: saved)
-            saveMessage = String(localized: "Vacation responder saved.", bundle: .module)
+            saveMessage = VacationResponderDraftState.savedMessage(isEnabled: saved.isEnabled)
             loadError = nil
         } catch {
+            if !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) {
+                pendingAction = .save
+                permissionRequirement = requirement
+                return
+            }
             loadError = String(localized: "Couldn't save vacation responder: \(error.localizedDescription)", bundle: .module)
         }
     }
 
-    private func disable() async {
+    private func disable(afterGrant: Bool = false) async {
         guard let id = draft.id else { return }
         do {
             try await service.deleteVacationResponder(id: id, sourceID: currentSourceID)
@@ -445,6 +483,11 @@ private struct VacationResponderPane: View {
             draft = .empty
             saveMessage = String(localized: "Vacation responder disabled.", bundle: .module)
         } catch {
+            if !afterGrant, let requirement = AccountPermissionRetry.requirement(in: error) {
+                pendingAction = .disable
+                permissionRequirement = requirement
+                return
+            }
             loadError = String(localized: "Couldn't disable vacation responder: \(error.localizedDescription)", bundle: .module)
         }
     }
@@ -480,7 +523,7 @@ private struct VacationResponderPane: View {
 
 // MARK: - Vacation responder draft state
 
-private struct VacationResponderDraftState: Equatable {
+struct VacationResponderDraftState: Equatable {
     var id: String?
     var name: String
     var isEnabled: Bool
@@ -490,6 +533,14 @@ private struct VacationResponderDraftState: Equatable {
     var recurrenceEnabled: Bool
     var primaryWeekday: MailWeekday?
     var excludedRecipientsText: String
+    var subject: String
+
+    /// Confirmation shown after a save, which turns the responder off when it is disabled.
+    static func savedMessage(isEnabled: Bool) -> String {
+        isEnabled
+            ? String(localized: "Vacation responder saved.", bundle: .module)
+            : String(localized: "Vacation responder disabled.", bundle: .module)
+    }
 
     static let empty = VacationResponderDraftState(
         id: nil,
@@ -500,7 +551,8 @@ private struct VacationResponderDraftState: Equatable {
         endsAt: nil,
         recurrenceEnabled: false,
         primaryWeekday: nil,
-        excludedRecipientsText: ""
+        excludedRecipientsText: "",
+        subject: ""
     )
 
     init(settings: VacationResponderSettings) {
@@ -519,6 +571,7 @@ private struct VacationResponderDraftState: Equatable {
             primaryWeekday = days.sorted(by: Self.weekdayOrder).first
         }
         excludedRecipientsText = settings.excludedRecipients.joined(separator: ", ")
+        subject = settings.subject ?? ""
     }
 
     init(
@@ -530,7 +583,8 @@ private struct VacationResponderDraftState: Equatable {
         endsAt: Date?,
         recurrenceEnabled: Bool,
         primaryWeekday: MailWeekday?,
-        excludedRecipientsText: String
+        excludedRecipientsText: String,
+        subject: String = ""
     ) {
         self.id = id
         self.name = name
@@ -541,6 +595,7 @@ private struct VacationResponderDraftState: Equatable {
         self.recurrenceEnabled = recurrenceEnabled
         self.primaryWeekday = primaryWeekday
         self.excludedRecipientsText = excludedRecipientsText
+        self.subject = subject
     }
 
     var canSave: Bool {
@@ -557,13 +612,14 @@ private struct VacationResponderDraftState: Equatable {
         return nil
     }
 
-    func makeDraft() -> VacationResponderDraft {
+    /// Builds the draft to save, leaving out fields the provider does not store.
+    func makeDraft(features: AutoReplyFeatures) -> VacationResponderDraft {
         let trimmedExcluded = excludedRecipientsText
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         let recurrence: VacationResponderRecurrence = {
-            guard recurrenceEnabled, let day = primaryWeekday else {
+            guard features.contains(.weekdayRecurrence), recurrenceEnabled, let day = primaryWeekday else {
                 return .none
             }
             return .weekly(days: [day])
@@ -575,11 +631,12 @@ private struct VacationResponderDraftState: Equatable {
                 : name,
             isEnabled: isEnabled,
             message: message,
-            startsAt: startsAt,
-            endsAt: endsAt,
+            startsAt: features.contains(.schedule) ? startsAt : nil,
+            endsAt: features.contains(.schedule) ? endsAt : nil,
             recurrence: recurrence,
-            excludedRecipients: trimmedExcluded,
-            replyFrom: nil
+            excludedRecipients: features.contains(.excludedRecipients) ? trimmedExcluded : [],
+            replyFrom: nil,
+            subject: features.contains(.subject) ? subject.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         )
     }
 

@@ -15,70 +15,88 @@ import BrevDesign
 import BrevThemes
 import SwiftUI
 
-/// The collection-sectioned task list inside the Tasks surface
-/// (ADR-0072 #12).
-///
-/// Renders pre-grouped `ListSection`s — already filtered for
-/// hidden collections, the list filter, completion visibility, and the
-/// local search query — with a completion checkbox, title, and due
-/// date per row.
+/// Filtered tasks grouped by deadline or list, with separate open and completion actions.
 public struct TasksListView: View {
     @Environment(\.brevTheme) private var theme
 
-    /// Collection buckets in display-name order.
     let sections: [TasksBrowsingModel.ListSection]
-    /// Selection shared with the detail pane.
     @Binding var selectedTaskID: PIMTask.ID?
-    /// Completion toggle — nil renders a read-only checkbox.
     let onToggleCompleted: ((PIMTask) -> Void)?
+    let canEdit: (PIMTask) -> Bool
+    let listTitle: (PIMTask) -> String?
+    let now: Date
 
     public init(
         sections: [TasksBrowsingModel.ListSection],
         selectedTaskID: Binding<PIMTask.ID?>,
-        onToggleCompleted: ((PIMTask) -> Void)? = nil
+        onToggleCompleted: ((PIMTask) -> Void)? = nil,
+        canEdit: @escaping (PIMTask) -> Bool = { _ in true },
+        listTitle: @escaping (PIMTask) -> String? = { _ in nil },
+        now: Date = Date()
     ) {
         self.sections = sections
         _selectedTaskID = selectedTaskID
         self.onToggleCompleted = onToggleCompleted
+        self.canEdit = canEdit
+        self.listTitle = listTitle
+        self.now = now
     }
 
     public var body: some View {
-        List(selection: $selectedTaskID) {
-            ForEach(sections) { section in
-                Section {
-                    ForEach(section.tasks) { task in
-                        TaskRowView(
-                            task: task,
-                            onToggleCompleted: onToggleCompleted
-                        )
-                        .tag(task.id)
-                        .listRowBackground(PIMSelectionRowBackground(
-                            isSelected: selectedTaskID == task.id
-                        ))
-                    }
-                } header: {
-                    Text(section.title)
+        ScrollViewReader { proxy in
+            List {
+                ForEach(sections) { section in
+                    Section {
+                        ForEach(section.tasks) { task in
+                            let selected = selectedTaskID == task.id
+                            TaskRowView(
+                                task: task,
+                                onToggleCompleted: canEdit(task) ? onToggleCompleted : nil,
+                                now: now, listTitle: listTitle(task), isSelected: selected,
+                                onSelect: { selectedTaskID = task.id },
+                                section: section
+                            )
+                            .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 16))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(PIMSelectionRowBackground(isSelected: selected))
+                        }
+                    } header: {
+                        HStack {
+                            Text(section.title).fontWeight(.semibold)
+                            #if os(macOS)
+                            Spacer()
+                            #endif
+                            Text(section.tasks.count.formatted()).monospacedDigit()
+                                .foregroundStyle(theme.textSecondary.color)
+                        }
+                        #if os(iOS)
                         .brevFont(.subheadline)
+                        .foregroundStyle(theme.textPrimary.color)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        #else
+                        .brevFont(.caption, desktopSize: 12)
                         .foregroundStyle(theme.textSecondary.color)
+                        #endif
+                        .textCase(nil)
+                        .accessibilityElement(children: .combine)
+                    }
                 }
             }
+            .listStyle(.plain)
+            #if os(iOS)
+                .contentMargins(.top, 0, for: .scrollContent)
+                .listSectionSpacing(.compact)
+            #endif
+                .scrollContentBackground(.hidden)
+                .accessibilityLabel(String(localized: "Tasks", bundle: .module))
+                .modifier(DirectorySelection(selection: $selectedTaskID, proxy: proxy) {
+                    sections.flatMap { $0.tasks.map(\.id) }
+                })
         }
-        .listStyle(.plain)
-        .accessibilityLabel(
-            String(localized: "Tasks", bundle: .module)
-        )
     }
 }
 
-/// One task row — completion checkbox, title, and a secondary line
-/// (due date / notes preview). Extracted so the row renders identically
-/// in the List and in snapshot fixtures.
-///
-/// On iOS VoiceOver sees two elements: the text (title, notes, due date and
-/// "Overdue") and the completion toggle, labelled "Completed" with Yes or No
-/// as its value. Activating the text never toggles completion. The toggle
-/// is a 44 pt target and overdue is spelled out, not only coloured (audit
-/// P4). macOS keeps its merged row.
+/// A task title opens detail. Only the adjacent checkbox changes completion.
 public struct TaskRowView: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.calendar) private var calendar
@@ -87,198 +105,125 @@ public struct TaskRowView: View {
 
     let task: PIMTask
     let onToggleCompleted: ((PIMTask) -> Void)?
-    /// Clock for the overdue state.
     let now: Date
+    let listTitle: String?
+    let isSelected: Bool
+    let onSelect: (() -> Void)?
+    private let visibleListTitle: String?
+    private let showsDateColumn: Bool
 
     public init(
         task: PIMTask,
         onToggleCompleted: ((PIMTask) -> Void)? = nil,
-        now: Date = Date()
+        now: Date = Date(),
+        listTitle: String? = nil,
+        isSelected: Bool = false,
+        onSelect: (() -> Void)? = nil,
+        section: TasksBrowsingModel.ListSection? = nil
     ) {
         self.task = task
         self.onToggleCompleted = onToggleCompleted
         self.now = now
-    }
-
-    public var body: some View {
+        self.listTitle = listTitle
+        self.isSelected = isSelected
+        self.onSelect = onSelect
         #if os(iOS)
-        nativeRow
+        visibleListTitle = listTitle == section?.title ? nil : listTitle
+        showsDateColumn = section.map { TaskRowPresentation.showsDateColumn(for: task, sectionID: $0.id) } ?? true
         #else
-        desktopRow
+        visibleListTitle = listTitle
+        showsDateColumn = true
         #endif
     }
 
-    private var subtitle: String? {
-        let notes = task.notes?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return notes.isEmpty ? nil : notes
-    }
-
-    private var titleText: some View {
-        Text(task.title ?? String(
-            localized: "Untitled task", bundle: .module
-        ))
-        .brevFont(.subheadline)
-        .foregroundStyle(
-            task.isCompleted
-                ? theme.textSecondary.color
-                : theme.textPrimary.color
-        )
-        .strikethrough(task.isCompleted)
-        .lineLimit(stacksDetails ? nil : 1)
-    }
-
-    /// At accessibility text sizes the due date drops under the title
-    /// instead of squeezing it to an ellipsis.
-    private var stacksDetails: Bool {
-        dynamicTypeSize.isAccessibilitySize
-    }
-
-    // MARK: - iOS
-
-    #if os(iOS)
-    private var nativeRow: some View {
-        HStack(spacing: BrevSpacing.xs) {
-            Button {
-                onToggleCompleted?(task)
-            } label: {
-                Image(
-                    systemName: task.isCompleted
-                        ? "checkmark.circle.fill" : "circle"
-                )
-                .font(.system(size: checkboxGlyphSize))
-                .foregroundStyle(
-                    task.isCompleted
-                        ? theme.success.color : theme.textSecondary.color
-                )
-                .frame(
-                    minWidth: TaskRowPresentation.minimumToggleSize,
-                    minHeight: TaskRowPresentation.minimumToggleSize
-                )
-                .contentShape(Rectangle())
+    public var body: some View {
+        HStack(alignment: stacksDetails ? .top : .center, spacing: BrevSpacing.xs) {
+            if let onToggleCompleted {
+                Button { onToggleCompleted(task) } label: {
+                    symbol(task.isCompleted ? "checkmark.circle.fill" : "circle")
+                }
+                .accessibilityLabel(TaskRowPresentation.toggleLabel())
+                .accessibilityValue(TaskRowPresentation.toggleValue(for: task))
+                .accessibilityAddTraits(.isToggle)
+            } else {
+                symbol("lock")
+                    .accessibilityHidden(true)
+                    .help(String(localized: "Read-only", bundle: .module))
             }
-            .buttonStyle(.plain)
-            .disabled(onToggleCompleted == nil)
-            .accessibilityLabel(TaskRowPresentation.toggleLabel())
-            .accessibilityValue(TaskRowPresentation.toggleValue(for: task))
-            .accessibilityAddTraits(.isToggle)
-
-            textColumn
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(
-                    TaskRowPresentation.rowLabel(for: task, now: now, calendar: calendar)
-                )
-                .accessibilityAddTraits(.isButton)
-                .accessibilitySortPriority(1)
+            if let onSelect {
+                Button(action: onSelect) { textColumn }
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilitySortPriority(1)
+            } else {
+                textColumn
+            }
         }
-        .padding(.vertical, BrevSpacing.xxs)
-        .accessibilityElement(children: .contain)
+        .buttonStyle(.plain)
+        #if os(iOS)
+            .padding(.vertical, BrevSpacing.xs)
+        #endif
+            .frame(minHeight: 46)
+            .accessibilityElement(children: .contain)
     }
 
-    @ViewBuilder
+    private func symbol(_ name: String) -> some View {
+        let checked = task.isCompleted && onToggleCompleted != nil
+        return Image(systemName: name)
+        #if os(iOS)
+            .font(.system(size: checkboxGlyphSize))
+            .frame(minWidth: TaskRowPresentation.minimumToggleSize, minHeight: TaskRowPresentation.minimumToggleSize)
+        #else
+            .brevFont(.body, desktopSize: 17)
+            .frame(width: 28, height: 32)
+        #endif
+            .foregroundStyle(checked ? theme.semanticAccent.color : theme.textSecondary.color)
+            .contentShape(Rectangle())
+    }
+
+    private var stacksDetails: Bool { dynamicTypeSize.isAccessibilitySize }
+
     private var textColumn: some View {
-        if stacksDetails {
+        let layout = stacksDetails
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: BrevSpacing.xxs))
+            : AnyLayout(HStackLayout(spacing: BrevSpacing.sm))
+        return layout {
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                detailLines
-                if let due = task.due {
-                    dueLabel(due)
+                Text(task.title ?? String(localized: "Untitled task", bundle: .module))
+                    .brevFont(.subheadline, desktopSize: 13)
+                    .fontWeight(isSelected ? .semibold : .medium)
+                    .foregroundStyle(task.isCompleted ? theme.textSecondary.color : theme.textPrimary.color)
+                    .strikethrough(task.isCompleted)
+                    .lineLimit(stacksDetails ? nil : 2)
+                if let visibleListTitle {
+                    Text(visibleListTitle)
+                        .brevFont(.caption, desktopSize: 12)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .lineLimit(stacksDetails ? nil : 1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            HStack(spacing: BrevSpacing.sm) {
-                VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                    detailLines
-                }
-                Spacer(minLength: BrevSpacing.sm)
-                if let due = task.due {
-                    dueLabel(due)
-                }
-            }
+            if showsDateColumn { dueLabel }
         }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(TaskRowPresentation.rowLabel(
+            for: task, now: now, calendar: calendar, listTitle: listTitle, readOnly: onToggleCompleted == nil
+        ))
     }
 
-    @ViewBuilder
-    private var detailLines: some View {
-        titleText
-        if let subtitle {
-            Text(subtitle)
-                .brevFont(.caption)
-                .foregroundStyle(theme.textSecondary.color)
-                .lineLimit(stacksDetails ? nil : 1)
-        }
-    }
-
-    private func dueLabel(_ due: Date) -> some View {
-        let overdue = TaskRowPresentation.isOverdue(task, now: now)
+    private var dueLabel: some View {
+        let overdue = TaskRowPresentation.isOverdue(task, now: now, calendar: calendar)
         return VStack(alignment: stacksDetails ? .leading : .trailing, spacing: 0) {
             if overdue {
-                Text(TaskRowPresentation.overdueText())
-                    .brevFont(.caption)
-                    .fontWeight(.semibold)
+                Text(TaskRowPresentation.overdueText()).fontWeight(.semibold)
             }
-            Text(due.formatted(date: .abbreviated, time: .omitted))
-                .brevFont(.caption)
+            Text(verbatim: TaskRowPresentation.dateColumn(for: task, now: now, calendar: calendar))
+                .monospacedDigit()
         }
-        .foregroundStyle(
-            overdue ? theme.danger.color : theme.textSecondary.color
-        )
+        .brevFont(.caption, desktopSize: 12)
+        .foregroundStyle(overdue ? theme.danger.color : theme.textSecondary.color)
+        .fixedSize(horizontal: !stacksDetails, vertical: true)
     }
-    #endif
-
-    // MARK: - macOS
-
-    #if os(macOS)
-    private var desktopRow: some View {
-        HStack(spacing: BrevSpacing.md) {
-            Button {
-                onToggleCompleted?(task)
-            } label: {
-                Image(
-                    systemName: task.isCompleted
-                        ? "checkmark.circle.fill" : "circle"
-                )
-                .foregroundStyle(
-                    task.isCompleted
-                        ? theme.success.color : theme.textTertiary.color
-                )
-            }
-            .buttonStyle(.plain)
-            .disabled(onToggleCompleted == nil)
-            .accessibilityLabel(
-                task.isCompleted
-                    ? String(
-                        localized: "Mark as not completed",
-                        bundle: .module
-                    )
-                    : String(
-                        localized: "Mark as completed",
-                        bundle: .module
-                    )
-            )
-
-            VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                titleText
-                if let subtitle {
-                    Text(subtitle)
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textSecondary.color)
-                        .lineLimit(1)
-                }
-            }
-            Spacer(minLength: BrevSpacing.sm)
-            if let due = task.due {
-                Text(due.formatted(date: .abbreviated, time: .omitted))
-                    .brevFont(.caption)
-                    .foregroundStyle(
-                        TaskRowPresentation.isOverdue(task, now: now)
-                            ? theme.danger.color
-                            : theme.textSecondary.color
-                    )
-            }
-        }
-        .padding(.vertical, BrevSpacing.xxs)
-        .accessibilityElement(children: .combine)
-    }
-    #endif
 }

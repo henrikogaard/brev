@@ -15,9 +15,31 @@ import BrevSettings
 import BrevThemes
 import SwiftUI
 
+/// A consistent focal point for unconfigured organizers and an idle reader.
+struct WorkspacePlaceholderIcon: View {
+    @Environment(\.brevTheme) private var theme
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 34, weight: .medium))
+            .symbolRenderingMode(.hierarchical)
+            .foregroundStyle(theme.semanticAccent.color)
+            .frame(width: 76, height: 76)
+            .background(theme.semanticAccent.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 22))
+            .accessibilityHidden(true)
+    }
+}
+
 /// The shared empty state for Calendar, Contacts and Tasks without sources.
 struct PIMNoSourcesView: View {
     @Environment(\.brevTheme) private var theme
+
+    #if os(macOS)
+    @Environment(\.brevWorkspace) private var workspace
+    #else
+    @Environment(\.organizerHinge) private var hinge
+    #endif
 
     let kind: PIMNoSourcesPresentation.Kind
     let symbol: String
@@ -28,11 +50,7 @@ struct PIMNoSourcesView: View {
         let copy = PIMNoSourcesPresentation.copy(for: kind)
         #if os(macOS)
         VStack(spacing: BrevSpacing.xl) {
-            Image(systemName: symbol)
-                .font(.system(size: 48, weight: .regular))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(theme.semanticAccent.color)
-                .accessibilityHidden(true)
+            WorkspacePlaceholderIcon(symbol: symbol)
             VStack(spacing: BrevSpacing.sm) {
                 Text(copy.title)
                     .brevFont(.title, desktopSize: 24)
@@ -43,43 +61,52 @@ struct PIMNoSourcesView: View {
                     .foregroundStyle(theme.textSecondary.color)
             }
             if let onOpenSettings {
-                BrevButton(verbatim: copy.actionTitle) {
+                BrevButton(verbatim: copy.actionTitle, expands: true) {
                     onOpenSettings(PIMNoSourcesPresentation.settingsSection)
                 }
+                .frame(maxWidth: 220)
                 .environment(\.brevTheme, theme.withAccent(theme.semanticAccent))
             }
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: 420)
         .padding(BrevSpacing.xl)
+        .padding(.bottom, workspace == nil ? 0 : BrevSectionSwitcher.desktopHeight)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
         #else
         ContentUnavailableView {
-            Label {
+            VStack(spacing: BrevSpacing.lg) {
+                WorkspacePlaceholderIcon(symbol: symbol)
                 Text(copy.title)
+                    .font(.title2.weight(.semibold))
                     .foregroundStyle(theme.textPrimary.color)
-            } icon: {
-                Image(systemName: symbol)
-                    .foregroundStyle(theme.textSecondary.color)
+                    .accessibilityAddTraits(.isHeader)
             }
         } description: {
             Text(copy.message)
+                .font(.callout)
                 .foregroundStyle(theme.textSecondary.color)
+                .frame(maxWidth: 340)
         } actions: {
             if let onOpenSettings {
-                Button(copy.actionTitle) {
+                Button {
                     onOpenSettings(PIMNoSourcesPresentation.settingsSection)
+                } label: {
+                    Text(copy.actionTitle)
+                        .frame(minWidth: 180, maxWidth: 200)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .frame(minHeight: 44)
-                .tint(theme.accent.color)
-                .foregroundStyle(theme.bgPrimary.color)
+                .tint(theme.semanticAccent.color)
+                .foregroundStyle(theme.semanticAccent.contrastingForeground.color)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.bgPrimary.color)
+        .padding(hinge.organizerSetupInsets)
+        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
         #endif
     }
 }

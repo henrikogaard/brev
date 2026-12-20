@@ -59,10 +59,18 @@ enum ComposeRichTextHTMLSerializer {
             classifyParagraph(range, in: attributedString)
         }
 
+        // Trailing blank or whitespace-only lines are dropped rather than
+        // written as a trailing `<br>`, which would not reopen as the same
+        // text (#278).
+        let lastContentIndex = paragraphs.lastIndex { para in
+            para.isBlockElement || !nsString.substring(with: para.range)
+                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        } ?? -1
+
         var result = ""
         var index = 0
         var lastWasPlain = false
-        while index < paragraphs.count {
+        while index <= lastContentIndex {
             let para = paragraphs[index]
 
             if let cell = para.tableCell {
@@ -116,10 +124,17 @@ enum ComposeRichTextHTMLSerializer {
                 index = groupIndex
                 lastWasPlain = false
             } else {
+                let innerHTML = runHTML(for: para.range, in: attributedString, allowsQuoteLine: true)
+                if innerHTML.isEmpty, index > 0, !lastWasPlain {
+                    // A blank line after a list, heading, code block or table:
+                    // `<br>` there does not reopen, an empty `<div>` does (#278).
+                    result += "<div><br></div>"
+                    index += 1
+                    continue
+                }
                 if lastWasPlain {
                     result += "<br>"
                 }
-                let innerHTML = runHTML(for: para.range, in: attributedString)
                 result += innerHTML
                 // Preserve an explicit empty line sitting directly before a block
                 // element (e.g. `Intro\n\n<h1>Title</h1>`) across round-trips.
@@ -386,10 +401,15 @@ enum ComposeRichTextHTMLSerializer {
     // MARK: - Inline Runs
 
     /// Generates inline HTML for all attribute runs within a paragraph range.
+    ///
+    /// - Parameter allowsQuoteLine: Whether an unformatted paragraph starting
+    ///   with `>` may become a `<blockquote>`. A formatted one keeps its `>` as
+    ///   text, because a block cannot sit inside `<strong>` or beside a split run.
     private static func runHTML(
         for range: NSRange,
         in attributedString: NSAttributedString,
-        suppressBaseBold: Bool = false
+        suppressBaseBold: Bool = false,
+        allowsQuoteLine: Bool = false
     ) -> String {
         guard range.length > 0 else { return "" }
 
@@ -402,13 +422,23 @@ enum ComposeRichTextHTMLSerializer {
         guard effectiveRange.length > 0 else { return "" }
 
         var html = ""
+        var isUnformatted = true
         attributedString.enumerateAttributes(in: effectiveRange) { attributes, runRange, _ in
-            html += wrapping(
+            let fragment = wrapping(
                 for: runRange,
                 in: attributedString,
                 attributes: attributes,
                 suppressBaseBold: suppressBaseBold
             )
+            let plain = ComposeHTMLBodyPolicy.literalHTML(
+                fromEditorText: attributedString.attributedSubstring(from: runRange).string
+            )
+            isUnformatted = isUnformatted && fragment == plain
+            html += fragment
+        }
+        let paragraphText = nsString.substring(with: effectiveRange)
+        if allowsQuoteLine, isUnformatted, paragraphText.hasPrefix(">") {
+            return ComposeHTMLBodyPolicy.html(fromEditorText: paragraphText)
         }
         return html
     }
@@ -434,7 +464,7 @@ enum ComposeRichTextHTMLSerializer {
         let isInlineCode = (attributes[ComposeRichTextAttribute.inlineCode] as? Bool) == true
         let textHTML = isInlineCode
             ? escapedHTMLText(rawText)
-            : ComposeHTMLBodyPolicy.html(fromEditorText: rawText)
+            : ComposeHTMLBodyPolicy.literalHTML(fromEditorText: rawText)
         guard !textHTML.isEmpty else { return "" }
 
         var wrapped = textHTML

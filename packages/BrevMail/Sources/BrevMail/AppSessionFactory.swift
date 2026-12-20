@@ -121,6 +121,11 @@ public enum AppSessionFactory {
         /// Drive actions stay inert.
         public let googleDriveEnablementCoordinator:
             ((BrevAccount.ID) async throws -> Void)?
+        /// Authorizes and installs the Gmail `gmail.settings.basic` grant on a
+        /// Google account when the user confirms the prompt for auto-reply,
+        /// server rules or Block Sender. Absent, those writes stay unavailable.
+        public let googleMailSettingsEnablementCoordinator:
+            (@MainActor (BrevAccount.ID) async throws -> Void)?
         /// Reads the stored Google grant for scope checks (#14).
         /// Absent, the Drive feature is unavailable.
         public let googleDriveConfigurationProvider:
@@ -196,6 +201,8 @@ public enum AppSessionFactory {
             (@Sendable (BrevAccount.ID) async throws -> String)? = nil,
             googleDriveEnablementCoordinator:
             ((BrevAccount.ID) async throws -> Void)? = nil,
+            googleMailSettingsEnablementCoordinator:
+            (@MainActor (BrevAccount.ID) async throws -> Void)? = nil,
             googleDriveConfigurationProvider:
             (@Sendable (BrevAccount.ID) async -> GoogleOAuthAccountConfiguration?)? = nil,
             googleDrivePickerDeveloperKey: String = "",
@@ -226,6 +233,7 @@ public enum AppSessionFactory {
             self.googlePIMEnablementCoordinator = googlePIMEnablementCoordinator
             self.googlePIMAccessTokenProvider = googlePIMAccessTokenProvider
             self.googleDriveEnablementCoordinator = googleDriveEnablementCoordinator
+            self.googleMailSettingsEnablementCoordinator = googleMailSettingsEnablementCoordinator
             self.googleDriveConfigurationProvider = googleDriveConfigurationProvider
             self.googleDrivePickerDeveloperKey = googleDrivePickerDeveloperKey
             self.googleDrivePickerAppID = googleDrivePickerAppID
@@ -287,7 +295,8 @@ public enum AppSessionFactory {
             demoLoginCoordinator: { try await registry.login(makeMock) },
             signOutCoordinator: { account in _ = try await registry.purge(accountID: account.id) },
             aiProviderAssignmentCleanup: { _ in },
-            aiProviderBackendResolver: AIProviderBackendResolver(defaults: themeDefaults, secretStore: secrets)
+            aiProviderBackendResolver: AIProviderBackendResolver(defaults: themeDefaults, secretStore: secrets),
+            agentMemoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
         )
     }
     #endif
@@ -484,7 +493,8 @@ public enum AppSessionFactory {
                 pimOfflineWriteQueue: pimOfflineWriteQueue,
                 pimOfflineWriteReplayer: pimOfflineWriteReplayer,
                 googleDriveFeature: googleDriveFeature,
-                aiProviderAssignmentCleanup: cleanupAIProviderAssignment
+                aiProviderAssignmentCleanup: cleanupAIProviderAssignment,
+                agentMemoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
             )
         }
         #endif
@@ -668,6 +678,7 @@ public enum AppSessionFactory {
             pimOfflineWriteReplayer: pimOfflineWriteReplayer,
             googleDriveFeature: googleDriveFeature,
             googlePIMEnablementCoordinator: configuration.googlePIMEnablementCoordinator,
+            googleMailSettingsEnablementCoordinator: configuration.googleMailSettingsEnablementCoordinator,
             aiProviderAssignmentCleanup: cleanupAIProviderAssignment
         )
     }

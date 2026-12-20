@@ -51,7 +51,16 @@ public struct BrevTheme: Identifiable, Codable, Sendable, Hashable {
     public let textTertiary: BrevColor
 
     // Accents
-    public let accent: BrevColor
+    public private(set) var accent: BrevColor
+    // A neutral system or custom accent is intentional. Keep resolution state out of palette JSON.
+    private(set) var hasExplicitAccent = false
+
+    private enum CodingKeys: CodingKey {
+        case id, name, mode, author, license, bgPrimary, bgSecondary, bgTertiary
+        case textPrimary, textSecondary, textTertiary, accent, accentMuted, success, warning, danger, info
+        case border, separator, selection, avatarPalette
+    }
+
     public let accentMuted: BrevColor
     public let success: BrevColor
     public let warning: BrevColor
@@ -117,36 +126,17 @@ public struct BrevTheme: Identifiable, Codable, Sendable, Hashable {
     /// All other palette roles remain unchanged so a user accent override
     /// does not silently alter surfaces, status colors, or avatar fallbacks.
     public func withAccent(_ accent: BrevColor) -> BrevTheme {
-        BrevTheme(
-            id: id,
-            name: name,
-            mode: mode,
-            author: author,
-            license: license,
-            bgPrimary: bgPrimary,
-            bgSecondary: bgSecondary,
-            bgTertiary: bgTertiary,
-            textPrimary: textPrimary,
-            textSecondary: textSecondary,
-            textTertiary: textTertiary,
-            accent: accent,
-            accentMuted: accentMuted,
-            success: success,
-            warning: warning,
-            danger: danger,
-            info: info,
-            border: border,
-            separator: separator,
-            selection: selection,
-            avatarPalette: avatarPalette
-        )
+        var result = self
+        result.accent = accent
+        result.hasExplicitAccent = true
+        return result
     }
 }
 
 public extension BrevTheme {
-    /// Returns this theme with an accent that is readable on all three surfaces.
+    /// Returns this theme with an accent that is readable on both panes, controls, hover and selection.
     func withReadableAccent(increasedContrast: Bool = false) -> BrevTheme {
-        let surfaces = [bgPrimary, bgSecondary, bgTertiary]
+        let surfaces = [bgPrimary, bgSecondary, bgTertiary, selection]
         let target = increasedContrast ? 7.0 : 4.5
         if surfaces.allSatisfy({ accent.contrastRatio(against: $0) >= target }) {
             return self
@@ -230,11 +220,7 @@ public extension BrevTheme {
 
     /// Foreground color with the strongest contrast against the accent.
     var onAccent: BrevColor {
-        let black = BrevColor("#000000")
-        let white = BrevColor("#FFFFFF")
-        return accent.contrastRatio(against: black) >= accent.contrastRatio(against: white)
-            ? black
-            : white
+        accent.contrastingForeground
     }
 }
 

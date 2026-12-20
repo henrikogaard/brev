@@ -24,7 +24,13 @@ struct PIMSelectionRowBackground: View {
         if isSelected {
             RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous)
                 .fill(BrevSelectionPalette(theme: theme).background.color)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(theme.semanticAccent.color)
+                        .frame(width: 3)
+                        .padding(.vertical, BrevSpacing.sm)
+                }
                 .padding(.horizontal, BrevSpacing.xxs)
+                .allowsHitTesting(false)
         } else {
             Color.clear
         }

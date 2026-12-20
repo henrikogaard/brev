@@ -13,6 +13,7 @@
 import BrevAI
 import BrevBackend
 import BrevDesign
+import BrevSettings
 import BrevThemes
 import SwiftUI
 
@@ -178,6 +179,46 @@ enum MailboxChatComposerPolicy {
     }
 }
 
+/// The inline prompt and the mailbox chat sheet share one per-message opt-in.
+struct AttachmentReadingToggle: View {
+    @Environment(\.brevTheme) private var theme
+    @Binding var isIncluded: Bool
+    let compact: Bool
+
+    var body: some View {
+        Button {
+            isIncluded.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: isIncluded ? "paperclip.circle.fill" : "paperclip")
+                if !compact {
+                    Text("Include indexed attachments", bundle: .module)
+                        .brevFont(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                #if os(macOS)
+                if compact, isIncluded {
+                    Text("Attachments", bundle: .module)
+                        .brevFont(.caption)
+                }
+                #endif
+            }
+            .foregroundStyle(isIncluded ? theme.accent.color : theme.textSecondary.color)
+            .padding(.horizontal, compact && !isIncluded ? 4 : BrevSpacing.xs)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(isIncluded ? theme.accent.color.opacity(0.14) : Color.clear))
+            #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            #endif
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Include indexed attachments for next message", bundle: .module))
+        .accessibilityAddTraits(isIncluded ? .isSelected : [])
+        .help(String(localized: "Include locally indexed attachments for this message only", bundle: .module))
+    }
+}
+
 struct MailboxChatPanel: View {
     @Environment(\.brevTheme) private var theme
 
@@ -189,39 +230,56 @@ struct MailboxChatPanel: View {
     /// Display name of the sender in `scope`, shown on the sender chip.
     let senderDisplayName: String?
     let aiBackend: (any AIBackend)?
+    let aiRouteRevision: Int
     let actionFolders: [Folder]
     let focusedFolder: Folder?
     let focusedFolderDisplayName: String?
     let actionSourceScope: MailboxActionAgentSourceScope
     let actionProviderLabel: String
     let executeAction: MailboxChatActionExecute?
+    let toolRuntime: MailboxToolRuntime?
+    let memoryStore: AgentMemoryStore?
+    let activeContext: MailboxAgentActiveContext?
+    let undoQueue: UndoQueue?
     let search: MailboxChatSearch
     let onOpenCitation: (MailboxChatCitation) -> Void
     /// Absent when the host has no Settings surface to open; the notice's button
     /// disables itself rather than pretending it leads somewhere.
     let onOpenSettings: (() -> Void)?
+    let onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)?
 
-    @State private var draft = ""
+    @State private var localDraft = ""
+    private let sharedDraft: Binding<String>?
+    private var draft: Binding<String> { sharedDraft ?? $localDraft }
     @State private var showAIConsent = false
-    @State private var actionConfirmations: [UUID: String] = [:]
-    @State private var selectedChipKind: MailboxChatScopeChipKind
+    @State private var includeAttachmentsForNextMessage = false
+    @State private var isAttachmentIndexingEnabled = false
+    private var selectedChipKind: MailboxChatScopeChipKind { controller.selectedChip(in: scopeContext) }
     @StateObject private var controller: MailboxChatController
 
     init(
         scope: MailboxChatScope,
+        draft: Binding<String>? = nil,
+        sharedController: MailboxChatController? = nil,
         sourceID: MailSourceID? = nil,
         senderDisplayName: String? = nil,
         aiBackend: (any AIBackend)?,
+        aiRouteRevision: Int = 0,
         actionFolders: [Folder] = [],
         focusedFolder: Folder? = nil,
         focusedFolderDisplayName: String? = nil,
         actionSourceScope: MailboxActionAgentSourceScope = .currentMailbox,
         actionProviderLabel: String = MailboxChatController.localActionProviderLabel,
         executeAction: MailboxChatActionExecute? = nil,
+        toolRuntime: MailboxToolRuntime? = nil,
+        memoryStore: AgentMemoryStore? = nil,
+        activeContext: MailboxAgentActiveContext? = nil,
+        undoQueue: UndoQueue? = nil,
         search: @escaping MailboxChatSearch = { _, _ in [] },
         initialTurns: [MailboxChatTurnKind] = [],
         onOpenCitation: @escaping (MailboxChatCitation) -> Void = { _ in },
-        onOpenSettings: (() -> Void)? = nil
+        onOpenSettings: (() -> Void)? = nil,
+        onScheduleFollowUpReminder: (@MainActor (FollowUpReminder, String) -> Void)? = nil
     ) {
         let context = MailboxMailContextScopeWiring.chatScopeContext(
             mailboxChatScope: scope,
@@ -235,28 +293,40 @@ struct MailboxChatPanel: View {
         let initialScope = context.scope(for: initialChipKind) ?? scope
 
         self.scope = scope
+        sharedDraft = draft
         self.sourceID = sourceID
         self.senderDisplayName = senderDisplayName
         self.aiBackend = aiBackend
+        self.aiRouteRevision = aiRouteRevision
         self.actionFolders = actionFolders
         self.focusedFolder = focusedFolder
         self.focusedFolderDisplayName = focusedFolderDisplayName
         self.actionSourceScope = actionSourceScope
         self.actionProviderLabel = actionProviderLabel
         self.executeAction = executeAction
+        self.toolRuntime = toolRuntime
+        self.memoryStore = memoryStore
+        self.activeContext = activeContext
+        self.undoQueue = undoQueue
         self.search = search
         self.onOpenCitation = onOpenCitation
         self.onOpenSettings = onOpenSettings
-        _selectedChipKind = State(initialValue: initialChipKind)
-        _controller = StateObject(wrappedValue: MailboxChatController(
+        self.onScheduleFollowUpReminder = onScheduleFollowUpReminder
+        _controller = StateObject(wrappedValue: sharedController ?? MailboxChatController(
             scope: initialScope,
             sourceID: sourceID,
             aiBackend: aiBackend,
+            aiRouteRevision: aiRouteRevision,
             actionFolders: actionFolders,
             focusedFolder: focusedFolder,
             actionSourceScope: actionSourceScope,
             actionProviderLabel: actionProviderLabel,
             executeAction: executeAction,
+            toolRuntime: toolRuntime,
+            memoryStore: memoryStore,
+            activeContext: activeContext,
+            undoQueue: undoQueue,
+            onScheduleFollowUpReminder: onScheduleFollowUpReminder,
             turns: initialTurns,
             search: search
         ))
@@ -298,21 +368,37 @@ struct MailboxChatPanel: View {
             aiConsentGiven: $aiConsentGiven
         ))
         .task(id: controllerConfigurationID) {
-            guard let effectiveScope else { return }
+            guard !Task.isCancelled else { return }
             controller.configure(
-                scope: effectiveScope,
+                scope: effectiveScope ?? scope,
                 sourceID: sourceID,
                 aiBackend: aiBackend,
+                aiRouteRevision: aiRouteRevision,
                 actionFolders: actionFolders,
                 focusedFolder: focusedFolder,
                 actionSourceScope: actionSourceScope,
                 actionProviderLabel: actionProviderLabel,
                 executeAction: controllerExecuteAction,
+                toolRuntime: toolRuntime,
+                memoryStore: memoryStore,
+                activeContext: activeContext,
+                undoQueue: undoQueue,
+                onScheduleFollowUpReminder: onScheduleFollowUpReminder,
                 search: controllerSearch
             )
         }
-        .onChange(of: scopeContextIdentity) { _, _ in
-            selectedChipKind = scopeContext.defaultChipKind
+        .onChange(of: selectedChipKind) { _, _ in
+            includeAttachmentsForNextMessage = false
+        }
+        .onChange(of: controllerConfigurationID) { _, _ in
+            includeAttachmentsForNextMessage = false
+        }
+        .task(id: attachmentConsentAccountID) {
+            includeAttachmentsForNextMessage = false
+            refreshAttachmentIndexingAvailability()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AttachmentIndexConsentStore.didChangeNotification)) { _ in
+            refreshAttachmentIndexingAvailability()
         }
     }
 
@@ -378,7 +464,10 @@ struct MailboxChatPanel: View {
     private func scopeChipControl(_ chip: MailboxChatScopeChip) -> some View {
         if chip.isEnabled {
             Button {
-                selectedChipKind = chip.kind
+                if selectedChipKind != chip.kind {
+                    includeAttachmentsForNextMessage = false
+                }
+                controller.selectChip(chip.kind, in: scopeContext)
             } label: {
                 scopeChip(chip)
             }
@@ -406,7 +495,7 @@ struct MailboxChatPanel: View {
 
     @ViewBuilder
     private var transcriptSection: some View {
-        if controller.turns.isEmpty {
+        if !showsCurrentSession || controller.turns.isEmpty {
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                 Text(emptyTranscriptTitle)
                     .brevFont(.subheadline)
@@ -451,27 +540,59 @@ struct MailboxChatPanel: View {
                         .frame(minHeight: 44)
                     #endif
                 } else if disabledReason == nil {
-                    Button {
-                        Task {
-                            await send()
+                    if canIncludeAttachmentsForNextMessage {
+                        HStack(spacing: BrevSpacing.xs) {
+                            AttachmentReadingToggle(isIncluded: $includeAttachmentsForNextMessage, compact: false)
+                                .disabled(isComposerDisabled)
+                            Spacer(minLength: 0)
+                            sendButton
                         }
-                    } label: {
-                        Image(systemName: MailboxChatComposerPolicy.sendSymbolName)
-                            .fontWeight(.semibold)
-                        #if os(iOS)
-                            .frame(width: 44, height: 44)
-                        #else
-                            .frame(width: 22, height: 22)
-                        #endif
+                    } else {
+                        sendButton
                     }
-                    .buttonStyle(.borderedProminent)
-                    .clipShape(Circle())
-                    .tint(theme.accent.color)
-                    .disabled(isSendDisabled)
-                    .accessibilityLabel(String(localized: "Send", bundle: .module))
-                    .help(String(localized: "Send", bundle: .module))
                 }
             }
+        }
+    }
+
+    private var sendButton: some View {
+        Button {
+            Task {
+                await send()
+            }
+        } label: {
+            Image(systemName: MailboxChatComposerPolicy.sendSymbolName)
+                .fontWeight(.semibold)
+            #if os(iOS)
+                .frame(width: 44, height: 44)
+            #else
+                .frame(width: 22, height: 22)
+            #endif
+        }
+        .buttonStyle(.borderedProminent)
+        .clipShape(Circle())
+        .tint(theme.accent.color)
+        .disabled(isSendDisabled)
+        .accessibilityLabel(String(localized: "Send", bundle: .module))
+        .help(String(localized: "Send", bundle: .module))
+    }
+
+    private var attachmentConsentAccountID: String? {
+        sourceID?.accountID ?? activeContext?.accountID
+    }
+
+    private var canIncludeAttachmentsForNextMessage: Bool {
+        isAttachmentIndexingEnabled
+            && MailboxAgentRunner.supportsPerMessageAttachmentReading(for: aiBackend)
+    }
+
+    private func refreshAttachmentIndexingAvailability() {
+        let enabled = attachmentConsentAccountID.map {
+            AttachmentIndexConsentStore.shared.isEnabled(accountID: $0)
+        } ?? false
+        isAttachmentIndexingEnabled = enabled
+        if !enabled {
+            includeAttachmentsForNextMessage = false
         }
     }
 
@@ -487,7 +608,7 @@ struct MailboxChatPanel: View {
                 subject: scopePromptSubject,
                 disabledReason: disabledReason
             ),
-            text: $draft,
+            text: draft,
             axis: .vertical
         )
         .textFieldStyle(.plain)
@@ -594,6 +715,12 @@ struct MailboxChatPanel: View {
                 fill: theme.accent.color.opacity(0.12),
                 border: theme.accent.color.opacity(0.3)
             )
+        case .streaming(let text, let status, let providerLabel):
+            MailboxAgentStreamingTurnView(
+                text: text,
+                status: status,
+                providerLabel: providerLabel
+            )
         case .answer(let text, let citations, let providerLabel):
             transcriptBubble(
                 text: text,
@@ -604,6 +731,97 @@ struct MailboxChatPanel: View {
             )
         case .actionReview(_, let providerLabel):
             actionReviewBubble(for: turn, providerLabel: providerLabel)
+        case .cleanupReview(let plan, let providerLabel):
+            MailboxAgentCleanupReviewCard(
+                plan: plan,
+                providerLabel: providerLabel,
+                isConfirming: controller.confirmingPlanID == plan.id,
+                isDisabled: controller.isSending,
+                onConfirm: { alsoBlock, phrase in
+                    Task {
+                        await controller.confirmCleanup(
+                            plan: plan,
+                            alsoBlockSender: alsoBlock,
+                            confirmationPhrase: phrase
+                        )
+                    }
+                },
+                onCancel: {
+                    controller.cancelCleanup(id: plan.id)
+                }
+            )
+        case .memoryReview(let proposal, let providerLabel):
+            MailboxAgentMemoryReviewCard(
+                proposal: proposal,
+                providerLabel: providerLabel,
+                onApprove: {
+                    Task { await controller.approveMemory(proposal) }
+                },
+                onDismiss: {
+                    controller.dismissMemoryProposal(id: proposal.id)
+                }
+            )
+        case .memorySaved(let entry, let receiptID, _):
+            MailboxAgentMemorySavedPill(entry: entry) {
+                Task { await controller.undoSavedMemory(receiptID: receiptID) }
+            }
+        case .draftReview(let proposal, let providerLabel):
+            MailboxAgentDraftReviewCard(
+                proposal: proposal,
+                providerLabel: providerLabel,
+                isSaving: controller.confirmingPlanID == proposal.id,
+                onSave: {
+                    Task { await controller.saveDraftProposal(proposal) }
+                },
+                onCancel: {
+                    controller.cancelDraftProposal(id: proposal.id)
+                }
+            )
+        case .ruleReview(let proposal, let providerLabel):
+            MailboxAgentRuleReviewCard(
+                proposal: proposal,
+                providerLabel: providerLabel,
+                onConfirm: {
+                    controller.confirmRuleProposal(proposal)
+                },
+                onCancel: {
+                    controller.cancelRuleProposal(id: proposal.id)
+                }
+            )
+        case .smartMailboxReview(let proposal, let providerLabel):
+            MailboxAgentSmartMailboxReviewCard(
+                proposal: proposal,
+                providerLabel: providerLabel,
+                onConfirm: {
+                    controller.confirmSmartMailboxProposal(proposal)
+                },
+                onCancel: {
+                    controller.cancelSmartMailboxProposal(id: proposal.id)
+                }
+            )
+        case .commitmentReminders(let items, let providerLabel):
+            MailboxAgentCommitmentRemindersCard(
+                commitments: items,
+                providerLabel: providerLabel,
+                onRemind: { item in
+                    controller.saveCommitmentReminder(item)
+                },
+                onDismiss: {
+                    controller.dismissCommitmentReminders()
+                }
+            )
+        case .receiptFilingReview(let proposal, let accountID, let providerLabel):
+            MailboxAgentReceiptFilingReviewCard(
+                proposal: proposal,
+                providerLabel: providerLabel,
+                isExecuting: controller.isSending,
+                onConfirm: {
+                    Task { await controller.confirmReceiptFiling(proposal, accountID: accountID) }
+                },
+                onCancel: {
+                    controller.cancelReceiptFiling(proposal)
+                }
+            )
         case .clarification(let text, let providerLabel):
             transcriptBubble(
                 text: text,
@@ -640,7 +858,7 @@ struct MailboxChatPanel: View {
 
             if !citations.isEmpty {
                 VStack(alignment: .leading, spacing: BrevSpacing.xs) {
-                    ForEach(citations) { citation in
+                    ForEach(citations, id: \.presentationID) { citation in
                         Button {
                             onOpenCitation(citation)
                         } label: {
@@ -691,8 +909,8 @@ struct MailboxChatPanel: View {
             let presentation = MailboxActionAgentReviewPresentation.review(for: plan)
             let isConfirmingCurrentPlan = controller.confirmingPlanID == plan.id
             let confirmationBinding = Binding(
-                get: { actionConfirmations[plan.id, default: ""] },
-                set: { actionConfirmations[plan.id] = $0 }
+                get: { controller.actionConfirmations[plan.id, default: ""] },
+                set: { controller.actionConfirmations[plan.id] = $0 }
             )
 
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
@@ -736,7 +954,7 @@ struct MailboxChatPanel: View {
 
                 HStack {
                     Button(presentation.cancelButtonTitle) {
-                        actionConfirmations[plan.id] = ""
+                        controller.actionConfirmations[plan.id] = nil
                     }
                     .disabled(controller.isSending || isConfirmingCurrentPlan)
 
@@ -745,7 +963,7 @@ struct MailboxChatPanel: View {
                     if let confirmButtonTitle = presentation.confirmButtonTitle {
                         Button(confirmButtonTitle, role: presentation.isDestructive ? .destructive : nil) {
                             let phrase = confirmationBinding.wrappedValue
-                            actionConfirmations[plan.id] = ""
+                            controller.actionConfirmations[plan.id] = nil
                             Task {
                                 await controller.confirmAction(planID: plan.id, phrase: phrase)
                             }
@@ -837,14 +1055,21 @@ struct MailboxChatPanel: View {
     }
 
     private var isComposerDisabled: Bool {
-        !MailboxChatComposerPolicy.isComposerInteractive(
+        !showsCurrentSession || !MailboxChatComposerPolicy.isComposerInteractive(
             isSending: controller.isSending,
             disabledReason: disabledReason
         )
     }
 
+    private var showsCurrentSession: Bool {
+        controller.matchesSession(
+            scope: effectiveScope ?? scope, sourceID: sourceID, aiBackend: aiBackend,
+            aiRouteRevision: aiRouteRevision, focusedFolder: focusedFolder
+        )
+    }
+
     private var isSendDisabled: Bool {
-        isComposerDisabled || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        isComposerDisabled || draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var controllerConfigurationID: String {
@@ -853,9 +1078,13 @@ struct MailboxChatPanel: View {
             scopeTitle: effectiveScopeTitle,
             sourceID: sourceID,
             aiBackendIdentifier: aiBackend?.identifier,
+            aiRouteRevision: aiRouteRevision,
             actionFolders: actionFolders,
             focusedFolder: focusedFolder,
-            actionSourceScope: actionSourceScope
+            actionSourceScope: actionSourceScope,
+            selectedMessageID: activeContext?.selectedMessageID,
+            selectedThreadID: activeContext?.selectedThreadID,
+            selectedSenderEmail: activeContext?.selectedSenderEmail
         )
     }
 
@@ -868,18 +1097,6 @@ struct MailboxChatPanel: View {
             actionSourceScope: actionSourceScope,
             senderName: senderDisplayName
         )
-    }
-
-    private var scopeContextIdentity: String {
-        [
-            Self.senderEmail(from: scope) ?? "no-sender",
-            senderDisplayName ?? "no-sender-name",
-            focusedFolder.map { "\($0.id):\(focusedFolderDisplayName ?? $0.name)" } ?? "no-folder",
-            actionSourceScope.accountName ?? "no-account",
-            sourceID?.accountID ?? "no-account",
-            sourceID?.mailboxID ?? "no-mailbox",
-        ]
-        .joined(separator: "|")
     }
 
     private var effectiveScope: MailboxChatScope? {
@@ -945,7 +1162,8 @@ struct MailboxChatPanel: View {
     }
 
     private func send() async {
-        let message = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard showsCurrentSession else { return }
+        let message = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else { return }
         switch MailboxChatComposerPolicy.sendOutcome(disabledReason: disabledReason) {
         case .send:
@@ -956,8 +1174,10 @@ struct MailboxChatPanel: View {
         case .ignore:
             return
         }
-        draft = ""
-        await controller.send(userText: message)
+        let allowAttachments = canIncludeAttachmentsForNextMessage && includeAttachmentsForNextMessage
+        includeAttachmentsForNextMessage = false
+        draft.wrappedValue = ""
+        await controller.send(userText: message, allowAttachmentReading: allowAttachments)
     }
 
     static func controllerConfigurationID(
@@ -965,23 +1185,40 @@ struct MailboxChatPanel: View {
         scopeTitle: String,
         sourceID: MailSourceID?,
         aiBackendIdentifier: String?,
+        aiRouteRevision: Int = 0,
         actionFolders: [Folder],
         focusedFolder: Folder?,
-        actionSourceScope: MailboxActionAgentSourceScope
+        actionSourceScope: MailboxActionAgentSourceScope,
+        selectedMessageID: String? = nil,
+        selectedThreadID: String? = nil,
+        selectedSenderEmail: String? = nil
     ) -> String {
-        return [
+        let accountPart: String = sourceID?.accountID ?? "no-account"
+        let mailboxPart: String = sourceID?.mailboxID ?? "no-mailbox"
+        let backendPart: String = aiBackendIdentifier ?? "no-ai"
+        let messagePart: String = selectedMessageID ?? "no-msg"
+        let threadPart: String = selectedThreadID ?? "no-thread"
+        let senderPart: String = selectedSenderEmail ?? "no-sender"
+        let folderSignature: String = actionFolders
+            .map { "\($0.id):\($0.name):\(String(describing: $0.role))" }
+            .joined(separator: ",")
+        let focusedFolderSignature: String = focusedFolder
+            .map { "\($0.id):\($0.name):\(String(describing: $0.role))" } ?? "no-focused-folder"
+        let parts: [String] = [
             selectedChipKind.rawValue,
             scopeTitle,
-            sourceID?.accountID ?? "no-account",
-            sourceID?.mailboxID ?? "no-mailbox",
-            aiBackendIdentifier ?? "no-ai",
-            actionFolders
-                .map { "\($0.id):\($0.name):\(String(describing: $0.role))" }
-                .joined(separator: ","),
-            focusedFolder.map { "\($0.id):\($0.name):\(String(describing: $0.role))" } ?? "no-focused-folder",
-            sourceScopeIdentity(actionSourceScope)
+            accountPart,
+            mailboxPart,
+            backendPart,
+            String(aiRouteRevision),
+            messagePart,
+            threadPart,
+            senderPart,
+            folderSignature,
+            focusedFolderSignature,
+            sourceScopeIdentity(actionSourceScope),
         ]
-        .joined(separator: "|")
+        return parts.joined(separator: "|")
     }
 
     private static func sourceScopeIdentity(_ scope: MailboxActionAgentSourceScope) -> String {
@@ -993,13 +1230,6 @@ struct MailboxChatPanel: View {
             scope.mailboxAddress ?? "no-mailbox-address"
         ]
         .joined(separator: ":")
-    }
-
-    private static func senderEmail(from scope: MailboxChatScope) -> String? {
-        if case .sender(let email) = scope {
-            return email
-        }
-        return nil
     }
 }
 

@@ -519,6 +519,7 @@ struct PlainReaderBody: View {
     let revision: Int
     let style: MessageBodyStyle
     var compactSpacing = false
+    var messageID: String?
     @Environment(\.brevTheme) private var theme
     @Environment(\.readerFindQuery) private var query
     @State private var cache = PlainReaderCache()
@@ -547,6 +548,9 @@ struct PlainReaderBody: View {
                         prepared = (request, result)
                     }
             }
+        }
+        .onChange(of: messageID) { _, _ in
+            if expanded { expanded = false }
         }
     }
 

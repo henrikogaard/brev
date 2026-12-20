@@ -29,17 +29,14 @@ enum MailRootSidebarTogglePolicy {
         isAssistantSelected || readingPane == .bottomStack ? 2 : 3
     }
 
-    /// Where the split view starts. macOS uses `.all` rather than `.automatic`
-    /// because SwiftUI stores `.automatic` as a flagged `.doubleColumn` and its
-    /// `==` ignores the flag, so `.automatic == .doubleColumn` and the toggle
-    /// could not tell "showing everything" from "mailboxes hidden". On macOS
-    /// `.automatic` shows every column anyway; iOS keeps it for compact widths.
-    static var initialVisibility: NavigationSplitViewVisibility {
-        #if os(macOS)
-        .all
-        #else
-        .automatic
-        #endif
+    /// Use an explicit desktop state so the sidebar toggle does not depend
+    /// on how a particular SwiftUI version compares automatic visibility.
+    static let initialVisibility = NavigationSplitViewVisibility.all
+
+    /// A fresh iPad window should show the inbox beside the empty reader.
+    /// Compact phones and the Duo use their existing system or hinge route.
+    static func initialVisibility(for idiom: MailWindowIdiom) -> NavigationSplitViewVisibility {
+        idiom == .pad ? .doubleColumn : .automatic
     }
 
     /// Whether `visibility` hides the mailbox sidebar. Expects an explicit

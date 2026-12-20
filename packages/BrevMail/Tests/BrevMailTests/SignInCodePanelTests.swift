@@ -10,6 +10,9 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+#if os(macOS)
+import AppKit
+#endif
 import BrevBackend
 @testable import BrevMail
 import BrevSettings
@@ -118,6 +121,107 @@ struct SignInCodePanelTests {
         #expect(controller.handleEscapeKey() == true)
         #expect(controller.activePresentation == nil)
     }
+
+    @Test("only Copy and Open report the message as used; dismiss, Escape and timeout do not")
+    func usedReportedOnlyForCopyAndOpen() async {
+        let controller = SignInCodePanelStateController(
+            pasteboard: MockConcealedPasteboard(),
+            clipboardClearDelay: nil,
+            copiedDismissDelay: .milliseconds(5),
+            isAppActive: { true }
+        )
+        var used: [SignInCodeUsedMessage] = []
+        controller.onUsed = { used.append($0) }
+        func present(_ id: String) {
+            controller.present(SignInCodePresentation(
+                accountID: "acct-1",
+                messageID: id,
+                folderID: "INBOX",
+                sender: "GitHub \(id)",
+                content: .code("482913"),
+                timeout: 60
+            ))
+        }
+        present("dismissed")
+        controller.dismissActive()
+        present("escaped")
+        #expect(controller.handleEscapeKey())
+        #expect(used.isEmpty)
+
+        present("copied")
+        controller.copyActiveCode()
+        await controller.awaitPendingCopyTasksForTesting()
+        #expect(used == [SignInCodeUsedMessage(accountID: "acct-1", messageID: "copied", folderID: "INBOX")])
+
+        present("opened")
+        controller.noteActiveUsed()
+        #expect(used.last == SignInCodeUsedMessage(accountID: "acct-1", messageID: "opened", folderID: "INBOX"))
+        #expect(used.count == 2)
+    }
+
+    #if os(macOS)
+    @Test("Open reports the message as used only when the system opened the link")
+    func openLinkReportsOnlyWhenOpened() {
+        for opened in [true, false] {
+            let controller = SignInCodePanelController(pasteboard: MockConcealedPasteboard())
+            var used: [SignInCodeUsedMessage] = []
+            controller.stateController.onUsed = { used.append($0) }
+            controller.urlOpener = { _ in opened }
+            controller.stateController.present(SignInCodePresentation(
+                accountID: "acct-1",
+                messageID: "msg-1",
+                folderID: "INBOX",
+                sender: "GitHub",
+                content: .link(destination: "https://example.com/in", host: "example.com"),
+                timeout: 60
+            ))
+            controller.openLink(URL(string: "https://example.com/in")!)
+            #expect(used.count == (opened ? 1 : 0))
+            #expect(controller.stateController.activePresentation == nil)
+        }
+    }
+
+    @Test("hosted macOS NSPanel stays non-activating, keeps host first responder, and hides on timeout")
+    func hostedNonActivatingPanelAndTimeoutDismissal() async throws {
+        _ = NSApplication.shared
+        let hostWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 140))
+        hostWindow.contentView = editor
+        hostWindow.makeFirstResponder(editor)
+        defer { hostWindow.orderOut(nil) }
+
+        let controller = SignInCodePanelController(pasteboard: MockConcealedPasteboard())
+        defer { controller.dismiss(accountID: "acct-1") }
+
+        controller.present(SignInCodePresentation(
+            accountID: "acct-1",
+            messageID: "msg-timeout",
+            folderID: "INBOX",
+            sender: "GitHub",
+            content: .code("482913"),
+            timeout: 1
+        ))
+
+        let panel = try #require(controller.panelForTesting)
+        #expect(panel.styleMask.contains(.nonactivatingPanel))
+        #expect(panel.level == .floating)
+        #expect(panel.hidesOnDeactivate == false)
+        #expect(panel.isKeyWindow == false)
+        #expect(hostWindow.firstResponder === editor)
+
+        // Wait up to 3 s for the 1 s timeout + 150 ms auto-hide watcher to dismiss and hide the panel.
+        for _ in 0 ..< 60 where controller.stateController.activePresentation != nil || panel.isVisible {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(controller.stateController.activePresentation == nil)
+        #expect(panel.isVisible == false)
+    }
+    #endif
 
     @Test("newer code from the same account and sender replaces older instead of stacking")
     func sameSenderReplacesOlder() {

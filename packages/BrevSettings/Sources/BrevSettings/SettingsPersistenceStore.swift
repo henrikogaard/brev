@@ -142,14 +142,6 @@ public struct SettingsPersistenceStore: Equatable {
         settings.save(to: defaults)
     }
 
-    public func pushRelaySettings() -> PushRelaySettings {
-        PushRelaySettings.load(from: defaults)
-    }
-
-    public func save(_ settings: PushRelaySettings) {
-        settings.save(to: defaults)
-    }
-
     public func updateSettings() -> UpdateSettings {
         UpdateSettings.load(from: defaults)
     }
@@ -332,6 +324,8 @@ public struct SettingsPersistenceStore: Equatable {
         settings.save(to: defaults)
     }
 
+    /// Removes local account state together with its recipient history.
+    @MainActor
     public func removeAccountScopedState(accountID: String) {
         RecentRecipientStore(defaults: defaults).removeAccount(accountID)
         RelatedConversationConsentStore(defaults: defaults).revokeConsent(accountID: accountID)
@@ -346,6 +340,5 @@ public struct SettingsPersistenceStore: Equatable {
             NotificationCenter.default.post(name: .brevFollowUpDidChange, object: nil)
         }
         AgentAccessSettings.removeAccount(accountID, from: defaults)
-        PushRelaySettings.removeAccount(accountID, from: defaults)
     }
 }

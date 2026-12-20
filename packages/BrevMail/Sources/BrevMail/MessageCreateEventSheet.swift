@@ -67,6 +67,7 @@ struct MessageCreateEventSheet: View {
                     .background(theme.bgPrimary.color)
             }
         }
+        .modifier(CalendarClockModifier())
         .task { await resolve() }
     }
 

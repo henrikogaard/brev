@@ -48,6 +48,8 @@ public final class AppSession {
     /// provider identifier stays the same.
     public private(set) var aiBackendsGeneration = 0
     public var aiBackend: (any AIBackend)?
+    /// Currently enabled local AI provider profiles surfaced to the chat header engine switcher (zero network).
+    public private(set) var availableAIProviders: [AIProviderConfiguration] = []
     /// Session-owned local cache and scheduler for opt-in proactive zero-network on-device triage.
     public let onDeviceThreadTriageStore = OnDeviceThreadTriageStore()
     public var theme: BrevTheme {
@@ -67,6 +69,10 @@ public final class AppSession {
     /// an explicit Microsoft IMAP/XOAUTH2 retry through the injected fallback coordinator.
     public private(set) var canUseMicrosoftIMAPFallback = false
     public private(set) var pendingInitialMailboxSelectionAccountID: BrevAccount.ID?
+    private(set) var pendingSourceSetup: AccountSourceSetup?
+    /// The optional source step must finish before the privacy walkthrough starts.
+    public var pendingSourceSetupAccountID: BrevAccount.ID? { pendingSourceSetup?.id }
+
     /// Set to the email address of an IMAP/SMTP account that failed to restore
     /// due to an authentication error. Used by `LoginView` to surface an
     /// "Update password" affordance pre-filled with the account's email.
@@ -92,31 +98,24 @@ public final class AppSession {
     private var backgroundIndexingPowerObserver: NSObjectProtocol?
     private var backgroundIndexingSyncObserver: NSObjectProtocol?
     private var backgroundIndexingInvalidationObserver: NSObjectProtocol?
-    /// Handles opaque incoming wakes from an opted-in self-hosted push relay
-    /// or JMAP WebPush subscription (#11). Ignores wakes when disabled.
-    public let pushWakeCoordinator: PushWakeCoordinator
     /// Session-owned coordinator delivering scene-less new-mail alerts,
     /// cross-device notification dismissals, and background badge updates.
     public let notificationCoordinator: NewMailNotificationCoordinator
-    private struct PendingJMAPVerificationChallenge {
-        let subscriptionID: String
-        let verificationCode: String
-        let receivedAt: Date
-    }
-
-    private static let maxBufferedJMAPChallenges = 8
-    private static let bufferedJMAPChallengeTTL: TimeInterval = 5 * 60
-    private var bufferedJMAPVerificationChallenges: [String: PendingJMAPVerificationChallenge] = [:]
-    private var pushRelaySettingsStore: SettingsPersistenceStore = .standard
-    private var pushRelaySecretStore: any PushRelaySecretStore = PushRelayKeychainSecretStore()
-    private var pushRelayClient = PushRelayClient()
-    private var pushRelayNow: () -> Date = { Date() }
-    private var pushRelayObservedDefaults: UserDefaults = .standard
-    private var pushRelaySettingsObserverToken: AppSessionNotificationObserverToken?
     /// Session-owned executor for Mark-as-read and Archive notification
     /// actions (#307, ADR-0075). Works even when no mail window is open.
     public let notificationActionExecutor: NotificationActionExecutor
     #if os(macOS)
+    /// App-sandbox-safe reverse-mux Unix domain socket host for `brev-agent-bridge` (Slice 5).
+    /// Inert until explicitly started by the user's Local CLI Agents workflow.
+    public private(set) var acpBridgeHost = ACPBridgeHost()
+    private var activeACPClient: ACPClient?
+    private var activeACPSessionID: String?
+    private var activeACPHarnessID: String?
+    private var activeACPBackend: ACPAgentBackend?
+    private var activeACPBridgeConnectionGeneration: UInt64?
+    private var acpBridgeHandlersRegistered = false
+    private var lastObservedAgentAccessSettings: AgentAccessSettings?
+
     /// Sweeps unlocked/abandoned private local-AI prompt temp directories on macOS launch (#304).
     public static func cleanupAbandonedLocalAIPromptFiles() {
         DefaultLocalModelInferenceRuntime.cleanupAbandonedPromptDirectories()
@@ -166,6 +165,12 @@ public final class AppSession {
     public let mcpApprovalCoordinator = MCPApprovalCoordinator(canDisplayUI: false)
     /// Session-owned local MCP broker operating strictly on opted-in accounts (#305, ADR-0095).
     public private(set) var localMCPBroker: LocalMCPBroker?
+    /// Session-owned encrypted sandboxed persistent agent memory store.
+    public let agentMemoryStore: AgentMemoryStore
+    /// Session-owned shared Mail + Calendar + Tasks + Cleanup + Memory tool runtime.
+    public private(set) var mailboxToolRuntime: MailboxToolRuntime?
+    /// Session-owned optional zero-network on-device Daily Brief generator.
+    public let proactiveDailyBriefGenerator = ProactiveDailyBriefGenerator()
     #if os(macOS)
     private var localMCPServer: LocalMCPUnixSocketServer?
     private var agentAccessSettingsObserver: NSObjectProtocol?
@@ -194,6 +199,7 @@ public final class AppSession {
     /// calls `start(interval:)` with the configured fetch interval.
     public let pimSyncScheduler: PIMSyncScheduler
     private let themeDefaults: UserDefaults
+    private let aiSettingsDefaults: UserDefaults
 
     public struct LoginResult {
         public let backend: any MailBackend
@@ -283,6 +289,7 @@ public final class AppSession {
     private let restoreCoordinator: RestoreCoordinator?
     private let demoLoginCoordinator: DemoLoginCoordinator?
     private let googlePIMEnablementCoordinator: GooglePIMEnablementCoordinator?
+    private let googleMailSettingsEnablementCoordinator: (@MainActor (BrevAccount.ID) async throws -> Void)?
     private let cardDAVContactSyncStarter: CardDAVContactSyncStarter
     private let signOutCoordinator: SignOutCoordinator
     private let accountDataCleanup: AccountDataCleanup
@@ -337,6 +344,14 @@ public final class AppSession {
     public var canStartGoogleSignIn: Bool {
         guard googleOAuthIsConfigured != false else { return false }
         return googleOAuthLoginCoordinator != nil || imapOAuthBrowserCoordinator != nil
+    }
+
+    /// Advertise all three services only when an available sign-in route can offer them.
+    var offersOrganizerSetup: Bool {
+        guard pimSourceCoordinator != nil, pimCollectionService != nil,
+              pimEventSyncService != nil, pimContactSyncService != nil, pimTaskSyncService != nil else { return false }
+        return canUseIMAPAccountSetup || canUseJMAPAccountSetup
+            || (canStartNativeGoogleSignIn && googlePIMEnablementCoordinator != nil)
     }
 
     /// Whether Google sign-in will provision the native Gmail API backend
@@ -416,6 +431,8 @@ public final class AppSession {
     /// Owns contact sync and the cached contact set per contacts source
     /// (ADR-0072). Nil in sessions built without PIM support.
     public let pimContactSyncService: PIMContactSyncService?
+    /// Composer-only cache lookup for mail providers without a contact service.
+    let composeContactLookup: PIMContactLookupAdapter?
 
     /// Owns task sync and the cached task set per tasks source
     /// (ADR-0072 #12). Nil in sessions built without PIM support.
@@ -525,18 +542,33 @@ public final class AppSession {
         pimOfflineWriteReplayer: PIMOfflineWriteReplayer? = nil,
         googleDriveFeature: GoogleDriveFeature? = nil,
         googlePIMEnablementCoordinator: GooglePIMEnablementCoordinator? = nil,
+        googleMailSettingsEnablementCoordinator: (@MainActor (BrevAccount.ID) async throws -> Void)? = nil,
         aiProviderAssignmentCleanup: @escaping AIProviderAssignmentCleanup = { accountID in
             try? AIProviderAccountAssignmentStore().removeAccount(accountID)
         },
         aiProviderBackendResolver: AIProviderBackendResolver = AIProviderBackendResolver(),
         pendingMutationCleanup: @escaping PendingMutationCleanup = { _ in },
         backgroundIndexing backgroundIndexingCoordinator: BackgroundRecentIndexingCoordinator? = nil,
-        spotlightIndexer: CoreSpotlightIndexer = CoreSpotlightIndexer()
+        spotlightIndexer: CoreSpotlightIndexer = CoreSpotlightIndexer(),
+        agentMemoryStore: AgentMemoryStore? = nil,
+        aiSettingsDefaults: UserDefaults = .standard
     ) {
+        self.aiSettingsDefaults = aiSettingsDefaults
+        let useIsolatedMemory = ProcessInfo.processInfo.environment["BREV_USE_MOCK"] == "1"
+        self.agentMemoryStore = agentMemoryStore ?? (
+            useIsolatedMemory
+                ? AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+                : .shared
+        )
         self.pimSourceCoordinator = pimSourceCoordinator
         self.pimCollectionService = pimCollectionService
         self.pimEventSyncService = pimEventSyncService
         self.pimContactSyncService = pimContactSyncService
+        if let pimSourceCoordinator, let pimContactSyncService {
+            composeContactLookup = PIMContactLookupAdapter(coordinator: pimSourceCoordinator, syncService: pimContactSyncService)
+        } else {
+            composeContactLookup = nil
+        }
         self.pimTaskSyncService = pimTaskSyncService
         self.pimEventWriteService = pimEventWriteService
         self.pimContactWriteService = pimContactWriteService
@@ -545,6 +577,7 @@ public final class AppSession {
         self.pimOfflineWriteReplayer = pimOfflineWriteReplayer
         self.googleDriveFeature = googleDriveFeature
         self.googlePIMEnablementCoordinator = googlePIMEnablementCoordinator
+        self.googleMailSettingsEnablementCoordinator = googleMailSettingsEnablementCoordinator
         self.themeDefaults = themeDefaults
         self.notificationCenter = notificationCenter
         self.theme = theme ?? ThemePreferences.load(defaults: themeDefaults)
@@ -575,7 +608,6 @@ public final class AppSession {
         self.localBackend = localBackend
         backgroundMail = BackgroundMailCoordinator()
         backgroundIndexing = backgroundIndexingCoordinator ?? BackgroundRecentIndexingCoordinator()
-        pushWakeCoordinator = PushWakeCoordinator()
         notificationCoordinator = NewMailNotificationCoordinator()
         notificationActionExecutor = NotificationActionExecutor()
         let panelController = SignInCodePanelController()
@@ -604,6 +636,17 @@ public final class AppSession {
             }
         }
         panelController.themeProvider = { [weak self] in self?.theme ?? .brevMonoLight }
+        let afterUse = SignInCodeAfterUseDispatcher(
+            settings: { SignInCodeSettings.load(from: .standard) },
+            executor: notificationActionExecutor
+        )
+        panelController.stateController.onUsed = { message in
+            Task { await afterUse.apply(to: message) }
+        }
+        // Awaited by the iOS action handler, so the move or flag finishes before completion.
+        notificationPresenter.onUsed = { message in
+            await afterUse.apply(to: message)
+        }
         notificationPresenter.backgroundReextractor = { [weak self] route in
             await self?.reextractSignInCodeForNotificationAction(route: route)
         }
@@ -658,32 +701,32 @@ public final class AppSession {
                 backgroundIndexing.invalidateAttachmentProgress(accountID: accountID)
             }
         }
-        pushWakeCoordinator.backendsProvider = { [weak self] in self?.visibleBackends ?? [] }
-        pushWakeCoordinator.ensureAccountsRestored = { [weak self] in
-            await self?.ensureAccountsRestored()
-        }
-        pushWakeCoordinator.onJMAPVerificationChallenge = { [weak self] subscriptionID, verificationCode in
-            guard let self else { return }
-            await handleJMAPVerificationChallenge(
-                subscriptionID: subscriptionID,
-                verificationCode: verificationCode
-            )
-        }
-        installPushRelaySettingsObserver()
         notificationActionExecutor.backendsProvider = { [weak self] in self?.visibleBackends ?? [] }
         notificationActionExecutor.prepareBackends = { [weak self] in
             await self?.ensureAccountsRestored()
         }
+        let calendarSnapshotProvider: @Sendable () async -> MailboxToolCalendarSnapshot = { [weak self] in
+            await self?.cachedCalendarSnapshot() ?? .empty
+        }
+        mailboxToolRuntime = MailboxToolRuntime(
+            backendsProvider: { [weak self] in self?.visibleBackends ?? [] },
+            calendarProvider: calendarSnapshotProvider,
+            memoryStore: self.agentMemoryStore,
+            semanticSearchIndex: MailSearchExecution.sharedSemanticSearchIndex
+        )
         let broker = LocalMCPBroker(
             backendsProvider: { [weak self] in self?.visibleBackends ?? [] },
-            settingsProvider: { AgentAccessSettings.load(from: .standard) },
+            settingsProvider: { [aiSettingsDefaults] in AgentAccessSettings.load(from: aiSettingsDefaults) },
             auditStore: .shared,
-            approvalCoordinator: mcpApprovalCoordinator
+            approvalCoordinator: mcpApprovalCoordinator,
+            calendarProvider: calendarSnapshotProvider,
+            memoryStore: self.agentMemoryStore,
+            semanticSearchIndex: MailSearchExecution.sharedSemanticSearchIndex
         )
         localMCPBroker = broker
         #if os(macOS)
         localMCPServer = LocalMCPUnixSocketServer(broker: broker)
-        agentAccessSettingsObserver = NotificationCenter.default.addObserver(
+        agentAccessSettingsObserver = notificationCenter.addObserver(
             forName: .brevAgentAccessSettingsDidChange,
             object: nil,
             queue: .main
@@ -713,6 +756,17 @@ public final class AppSession {
             backends[localBackend.account.id] = localBackend
         }
         refreshLocalFolders()
+    }
+
+    /// Reads already-cached local calendar events and tasks across connected PIM sources with zero network calls.
+    public func cachedCalendarSnapshot() async -> MailboxToolCalendarSnapshot {
+        await MailboxToolCalendarSnapshot.loadCached(
+            coordinator: pimSourceCoordinator,
+            collectionService: pimCollectionService,
+            eventSyncService: pimEventSyncService,
+            taskSyncService: pimTaskSyncService,
+            userEmails: Set(visibleBackends.map(\.account.emailAddress))
+        )
     }
 
     /// Installs session-owned async Mark-as-read and Archive handlers on the
@@ -782,7 +836,8 @@ public final class AppSession {
             folderID: route.folderID,
             sender: sender,
             content: content,
-            timeout: SignInCodeSettings.panelTimeout
+            timeout: SignInCodeSettings.panelTimeout,
+            sourceID: route.sourceID
         )
     }
 
@@ -820,188 +875,6 @@ public final class AppSession {
             await backend.replayOfflineMutations()
         }
         await pimOfflineWriteReplayer?.replayAllPendingWrites()
-    }
-
-    /// Reconfigures the push relay verification dependencies and `.brevPushRelaySettingsDidChange`
-    /// observer target for isolated unit tests (#11).
-    func configurePushRelayVerificationForTesting(
-        defaults: UserDefaults,
-        secretStore: any PushRelaySecretStore,
-        client: PushRelayClient,
-        now: @escaping () -> Date = { Date() }
-    ) {
-        pushRelaySettingsStore = SettingsPersistenceStore(defaults: defaults)
-        pushRelaySecretStore = secretStore
-        pushRelayClient = client
-        pushRelayNow = now
-        pushRelayObservedDefaults = defaults
-        installPushRelaySettingsObserver()
-    }
-
-    private func installPushRelaySettingsObserver() {
-        let pushRelayObserver = NotificationCenter.default.addObserver(
-            forName: .brevPushRelaySettingsDidChange,
-            object: pushRelayObservedDefaults,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                await self?.consumeBufferedJMAPVerificationChallengeIfNeeded()
-            }
-        }
-        pushRelaySettingsObserverToken = AppSessionNotificationObserverToken(pushRelayObserver)
-    }
-
-    /// Completes an incoming RFC 8620 §7.2.2 JMAP `PushVerification` challenge when it
-    /// matches this device's active `.pendingVerification` JMAP subscription, or briefly
-    /// buffers early challenges (bounded count/TTL, cleared on disable) until registration
-    /// persists the new subscription (#11).
-    func handleJMAPVerificationChallenge(
-        subscriptionID: String,
-        verificationCode: String,
-        settingsStore: SettingsPersistenceStore? = nil,
-        secretStore: (any PushRelaySecretStore)? = nil,
-        client: PushRelayClient? = nil,
-        now: (() -> Date)? = nil
-    ) async {
-        let resolvedStore = settingsStore ?? pushRelaySettingsStore
-        let resolvedSecretStore = secretStore ?? pushRelaySecretStore
-        let resolvedClient = client ?? pushRelayClient
-        let resolvedNow = now ?? pushRelayNow
-
-        let currentTime = resolvedNow()
-        pruneExpiredJMAPVerificationChallenges(now: currentTime)
-
-        let settings = resolvedStore.pushRelaySettings()
-        guard settings.isEnabled else {
-            bufferedJMAPVerificationChallenges.removeAll()
-            return
-        }
-
-        guard let active = settings.activeRegistration,
-              active.mode == .jmapWebPush,
-              active.state == .pendingVerification,
-              active.subscriptionID == subscriptionID
-        else {
-            // Buffer early unmatched challenge in case the JMAP server delivered
-            // PushVerification before `register()` finished persisting `sub-new`.
-            bufferJMAPVerificationChallenge(
-                subscriptionID: subscriptionID,
-                verificationCode: verificationCode,
-                receivedAt: currentTime
-            )
-            return
-        }
-
-        bufferedJMAPVerificationChallenges.removeValue(forKey: subscriptionID)
-        do {
-            let bearerToken = try active.endpointOrigin.flatMap {
-                try resolvedSecretStore.bearerToken(forOrigin: $0)
-            }
-            let verified = try await resolvedClient.verifyJMAPSubscription(
-                endpointURLString: active.endpointURLString,
-                subscriptionID: active.subscriptionID,
-                verificationCode: verificationCode,
-                bearerToken: bearerToken
-            )
-            // Re-read persisted settings after awaiting network so a concurrent
-            // disable or target switch is never overwritten.
-            var latest = resolvedStore.pushRelaySettings()
-            guard latest.isEnabled,
-                  var latestActive = latest.activeRegistration,
-                  latestActive.mode == .jmapWebPush,
-                  latestActive.subscriptionID == subscriptionID
-            else {
-                return
-            }
-            latestActive.state = verified.state
-            latestActive.registeredAt = resolvedNow()
-            latest.activeRegistration = latestActive
-            latest.lastRegistrationError = nil
-            resolvedStore.save(latest)
-        } catch {
-            var latest = resolvedStore.pushRelaySettings()
-            guard latest.activeRegistration?.subscriptionID == subscriptionID else { return }
-            latest.lastRegistrationError = error.localizedDescription
-            resolvedStore.save(latest)
-        }
-    }
-
-    /// Consumes any buffered RFC 8620 §7.2.2 JMAP `PushVerification` challenge matching
-    /// the newly persisted `.pendingVerification` subscription, or clears the buffer if
-    /// closed-app push has been turned off.
-    func consumeBufferedJMAPVerificationChallengeIfNeeded(
-        settingsStore: SettingsPersistenceStore? = nil,
-        secretStore: (any PushRelaySecretStore)? = nil,
-        client: PushRelayClient? = nil,
-        now: (() -> Date)? = nil
-    ) async {
-        let resolvedStore = settingsStore ?? pushRelaySettingsStore
-        let resolvedSecretStore = secretStore ?? pushRelaySecretStore
-        let resolvedClient = client ?? pushRelayClient
-        let resolvedNow = now ?? pushRelayNow
-
-        let currentTime = resolvedNow()
-        pruneExpiredJMAPVerificationChallenges(now: currentTime)
-
-        let settings = resolvedStore.pushRelaySettings()
-        guard settings.isEnabled else {
-            bufferedJMAPVerificationChallenges.removeAll()
-            return
-        }
-        guard let active = settings.activeRegistration,
-              active.mode == .jmapWebPush,
-              active.state == .pendingVerification,
-              let buffered = bufferedJMAPVerificationChallenges.removeValue(forKey: active.subscriptionID)
-        else {
-            return
-        }
-        await handleJMAPVerificationChallenge(
-            subscriptionID: buffered.subscriptionID,
-            verificationCode: buffered.verificationCode,
-            settingsStore: resolvedStore,
-            secretStore: resolvedSecretStore,
-            client: resolvedClient,
-            now: resolvedNow
-        )
-    }
-
-    private func pruneExpiredJMAPVerificationChallenges(now: Date) {
-        let cutoff = now.addingTimeInterval(-Self.bufferedJMAPChallengeTTL)
-        bufferedJMAPVerificationChallenges = bufferedJMAPVerificationChallenges.filter {
-            $0.value.receivedAt >= cutoff
-        }
-    }
-
-    private func bufferJMAPVerificationChallenge(
-        subscriptionID: String,
-        verificationCode: String,
-        receivedAt: Date
-    ) {
-        bufferedJMAPVerificationChallenges[subscriptionID] = PendingJMAPVerificationChallenge(
-            subscriptionID: subscriptionID,
-            verificationCode: verificationCode,
-            receivedAt: receivedAt
-        )
-        while bufferedJMAPVerificationChallenges.count > Self.maxBufferedJMAPChallenges {
-            guard let oldestKey = bufferedJMAPVerificationChallenges
-                .min(by: { $0.value.receivedAt < $1.value.receivedAt })?.key
-            else {
-                break
-            }
-            bufferedJMAPVerificationChallenges.removeValue(forKey: oldestKey)
-        }
-    }
-
-    private final class AppSessionNotificationObserverToken: @unchecked Sendable {
-        private let token: NSObjectProtocol
-
-        init(_ token: NSObjectProtocol) {
-            self.token = token
-        }
-
-        deinit {
-            NotificationCenter.default.removeObserver(token)
-        }
     }
 
     /// Attaches session-scoped reconnect mutation replay and background indexing
@@ -1207,15 +1080,34 @@ public final class AppSession {
         backend: any MailBackend
     ) async {
         let settings = NotificationSettings.load()
-        guard settings.newMailPanelEnabled, let messageID = messageIDs.first else { return }
-        let preview: MessageHeader?
-        if backend.extendedCapabilities.contains(.cachedMessageHeaders) {
-            preview = await backend
-                .extensionService(CachedMessageHeaderProviding.self)?
-                .cachedMessageHeader(messageID: messageID, folderID: folderID)
-        } else {
-            preview = nil
+        guard settings.newMailPanelEnabled, !messageIDs.isEmpty else { return }
+        // Same gate as alerts: only unread Inbox arrivals, never sent mail,
+        // drafts, spam or trash.
+        let folders = await (try? backend.folders()) ?? []
+        let inboxFolderID = folders.first(where: { $0.role == .inbox })?.id
+        guard NewMailNotificationPolicy.isEligibleLiveArrival(
+            folderID: folderID,
+            inboxFolderID: inboxFolderID,
+            preview: nil
+        ) else { return }
+        let cachedProvider = backend.extendedCapabilities.contains(.cachedMessageHeaders)
+            ? backend.extensionService(CachedMessageHeaderProviding.self)
+            : nil
+        var candidate: (id: String, preview: MessageHeader?)?
+        for id in messageIDs {
+            let header = await cachedProvider?.cachedMessageHeader(messageID: id, folderID: folderID)
+            if NewMailNotificationPolicy.isEligibleLiveArrival(
+                folderID: folderID,
+                inboxFolderID: inboxFolderID,
+                preview: header
+            ) {
+                candidate = (id, header)
+                break
+            }
         }
+        guard let candidate else { return }
+        let messageID = candidate.id
+        let preview = candidate.preview
         let route = NotificationMailRoute(
             accountID: backend.account.id,
             folderID: folderID,
@@ -1230,12 +1122,7 @@ public final class AppSession {
             receivedAt: preview?.date ?? Date()
         ) else { return }
 
-        let canArchive: Bool
-        if let folders = try? await backend.folders() {
-            canArchive = NotificationActionExecutor.archiveDestinationFolder(in: folders) != nil
-        } else {
-            canArchive = false
-        }
+        let canArchive = NotificationActionExecutor.archiveDestinationFolder(in: folders) != nil
         let executor = notificationActionExecutor
         newMailPanelController.present(
             payload: payload,
@@ -1269,6 +1156,10 @@ public final class AppSession {
         // remote state so optimistic local changes commit cleanly first.
         _ = await pimOfflineWriteReplayer?.replayPendingWrites(for: source.id)
         do {
+            if source.status == .failed {
+                try await pimCollectionService?.retryMissingDiscovery(for: source.id)
+                guard try await pimSourceCoordinator?.source(id: source.id)?.syncEnabled == true else { return nil }
+            }
             switch source.kind {
             case .calendar:
                 guard let pimEventSyncService else { return nil }
@@ -1312,13 +1203,469 @@ public final class AppSession {
     /// route never contacts an AI endpoint; endpoints are contacted only by an
     /// explicit compose, summary, or mailbox-chat action.
     public func reloadConfiguredAIBackends() async {
-        aiBackends = await aiProviderBackendResolver.backends(
+        availableAIProviders = await aiProviderBackendResolver.availableEnabledProviders()
+        var resolved = await aiProviderBackendResolver.backends(
             forAccountIDs: Array(backends.keys),
             builtInBackends: builtInAIBackends
         )
+        #if os(macOS)
+        if !acpBridgeHandlersRegistered {
+            acpBridgeHandlersRegistered = true
+            let connectionChanged: @Sendable () async -> Void = { [weak self] in
+                await self?.acpBridgeConnectionDidChange()
+            }
+            await acpBridgeHost.setConnectionHandlers(onConnected: connectionChanged, onDisconnected: connectionChanged)
+        }
+        if LocalACPAgentSettings.load(from: aiSettingsDefaults).isBridgeListenerEnabled {
+            // Restore bridge listener automatically on app startup without requiring Settings to open first.
+            try? await acpBridgeHost.start()
+        }
+        // Starting the listener can suspend while Settings activates a new agent.
+        let localACPSettings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
+        if localACPSettings.isBridgeListenerEnabled {
+            if let persistedHarnessID = localACPSettings.activeHarnessID,
+               !persistedHarnessID.isEmpty {
+                let participatingAccountIDs = backends.keys.filter {
+                    localACPSettings.includes(accountID: $0)
+                }
+                let currentBridgeGeneration = await acpBridgeHost.activeBridgeConnectionGeneration
+                let bridgeConnected = await acpBridgeHost.isBridgeConnected && currentBridgeGeneration != nil
+                if !backends.isEmpty, participatingAccountIDs.isEmpty {
+                    if activeACPClient != nil || activeACPBackend != nil {
+                        await teardownActiveACPSession(clearPersistedSelection: false)
+                    }
+                } else {
+                    let isLiveReusable: Bool
+                    if bridgeConnected,
+                       let currentBridgeGeneration,
+                       let liveBackend = activeACPBackend,
+                       activeACPHarnessID == persistedHarnessID,
+                       activeACPBridgeConnectionGeneration == currentBridgeGeneration {
+                        isLiveReusable = await liveBackend.isHealthy()
+                    } else {
+                        isLiveReusable = false
+                    }
+
+                    if isLiveReusable, let liveBackend = activeACPBackend {
+                        for accountID in participatingAccountIDs {
+                            resolved[accountID] = liveBackend
+                        }
+                    } else if bridgeConnected,
+                              let rehydrated = try? await spawnAndStoreACPHarness(
+                                  persistedHarnessID,
+                                  settings: localACPSettings
+                              ) {
+                        for accountID in participatingAccountIDs {
+                            resolved[accountID] = rehydrated
+                        }
+                    } else if activeACPClient != nil || activeACPBackend != nil {
+                        await teardownActiveACPSession(clearPersistedSelection: false)
+                    }
+                }
+            } else if activeACPClient != nil || activeACPBackend != nil {
+                await teardownActiveACPSession(clearPersistedSelection: false)
+            }
+        } else if activeACPClient != nil || activeACPBackend != nil {
+            await teardownActiveACPSession(clearPersistedSelection: false)
+        }
+        #endif
+        aiBackends = resolved
         aiBackend = backend.flatMap { aiBackends[$0.account.id] }
         onDeviceThreadTriageStore.clearAll()
     }
+
+    /// Switches the active AI provider for `accountID` (or the active account) locally in one click.
+    public func selectActiveAIProvider(_ providerID: AIProviderID, forAccountID accountID: String? = nil) async {
+        guard let selectedBackend = await aiProviderBackendResolver.backend(for: providerID) else { return }
+        if let targetAccountID = accountID ?? backend?.account.id {
+            let assignmentStore = AIProviderAccountAssignmentStore(defaults: aiSettingsDefaults)
+            var assignments = (try? assignmentStore.load()) ?? AIProviderAccountAssignments()
+            assignments.assign(providerID: providerID, toAccountID: targetAccountID)
+            try? assignmentStore.save(assignments)
+
+            #if os(macOS)
+            var acpSettings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
+            if acpSettings.activeHarnessID != nil {
+                let othersStillParticipate = acpSettings.exclude(
+                    accountID: targetAccountID,
+                    knownAccountIDs: backends.keys
+                )
+                acpSettings.save(to: aiSettingsDefaults)
+                if !othersStillParticipate {
+                    if activeACPClient != nil || activeACPBackend != nil {
+                        await teardownActiveACPSession(clearPersistedSelection: true)
+                    }
+                } else {
+                    await activeACPBackend?.invalidateSessions(forAccountID: targetAccountID)
+                    await localMCPBroker?.revokeSessionScopes(forAccountID: targetAccountID)
+                }
+            } else if activeACPClient != nil || activeACPBackend != nil {
+                await teardownActiveACPSession(clearPersistedSelection: true)
+            }
+            #endif
+            var updated = aiBackends
+            #if os(macOS)
+            if activeACPBackend == nil {
+                // Rebuild routes for all accounts so no sibling account keeps pointing at a closed ACP backend.
+                let fresh = await aiProviderBackendResolver.backends(
+                    forAccountIDs: Array(backends.keys),
+                    builtInBackends: builtInAIBackends
+                )
+                for (acctID, existing) in updated where existing.capabilities.contains(.externalAgentSession) {
+                    updated[acctID] = fresh[acctID]
+                }
+            }
+            #endif
+            updated[targetAccountID] = selectedBackend
+            aiBackends = updated
+            if backend?.account.id == targetAccountID {
+                aiBackend = selectedBackend
+            }
+        } else {
+            #if os(macOS)
+            await teardownActiveACPSession(clearPersistedSelection: true)
+            #endif
+            var rebuilt = await aiProviderBackendResolver.backends(
+                forAccountIDs: Array(backends.keys),
+                builtInBackends: builtInAIBackends
+            )
+            for accountID in backends.keys {
+                rebuilt[accountID] = selectedBackend
+            }
+            aiBackends = rebuilt
+            aiBackend = selectedBackend
+        }
+    }
+
+    #if os(macOS)
+    func acpBridgeConnectionDidChange() async {
+        // A first connection can race with manual activation. Only restore a saved agent
+        // or retire a live one when its underlying connection actually changed.
+        let generation = await acpBridgeHost.activeBridgeConnectionGeneration
+        guard generation != activeACPBridgeConnectionGeneration,
+              activeACPBackend != nil || LocalACPAgentSettings.load(from: aiSettingsDefaults).activeHarnessID != nil
+        else { return }
+        await reloadConfiguredAIBackends()
+    }
+
+    /// Builds the macOS Settings controller bridging `ACPBridgeHost`, detected local CLI harnesses,
+    /// ACP authentication (`authenticate`), and direct loopback server attach (`127.0.0.1`).
+    public func localCLIAgentsController() -> LocalCLIAgentsSettingsController {
+        LocalCLIAgentsSettingsController(
+            load: { [weak self] in
+                guard let self else {
+                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
+                }
+                return await buildLocalCLIAgentsSnapshot(probeServers: false)
+            },
+            setBridgeListenerEnabled: { [weak self] enabled in
+                guard let self else {
+                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
+                }
+                var settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
+                settings.isBridgeListenerEnabled = enabled
+                if !enabled {
+                    settings.activeHarnessID = nil
+                    settings.participatingAccountIDs = nil
+                }
+                settings.save(to: aiSettingsDefaults)
+                if enabled {
+                    try await acpBridgeHost.start()
+                } else {
+                    await teardownActiveACPSession(clearPersistedSelection: false)
+                    await acpBridgeHost.stop()
+                    await reloadConfiguredAIBackends()
+                }
+                return await buildLocalCLIAgentsSnapshot(probeServers: false)
+            },
+            refreshAgents: { [weak self] in
+                guard let self else {
+                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
+                }
+                return await buildLocalCLIAgentsSnapshot(probeServers: false)
+            },
+            probeLocalServers: { [weak self] in
+                guard let self else {
+                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
+                }
+                return await buildLocalCLIAgentsSnapshot(probeServers: true)
+            },
+            activateHarness: { [weak self] harnessID in
+                guard let self else {
+                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false)
+                }
+                return try await activateLocalACPHarness(harnessID)
+            },
+            authenticateHarness: { [weak self] harnessID in
+                guard let self else { throw ACPError.bridgeNotConnected }
+                return try await authenticateLocalACPHarness(harnessID)
+            },
+            updateSettings: { [weak self] updated in
+                guard let self else {
+                    return LocalCLIAgentsSettingsSnapshot(isBridgeConnected: false, settings: updated)
+                }
+                // Merge ONLY Settings-editable preference fields into freshly loaded routing settings
+                // so a stale Settings snapshot can never overwrite concurrent per-account route changes
+                // (`participatingAccountIDs`), `activeHarnessID`, or `isBridgeListenerEnabled`.
+                var current = LocalACPAgentSettings.load(from: aiSettingsDefaults)
+                current.customCommand = updated.customCommand
+                current.customArguments = updated.customArguments
+                current.mistralVibePreferSubscriptionAuth = updated.mistralVibePreferSubscriptionAuth
+                current.save(to: aiSettingsDefaults)
+                return await buildLocalCLIAgentsSnapshot(probeServers: false)
+            },
+            attachLocalServer: { [weak self] server in
+                guard let self else { throw ACPError.bridgeNotConnected }
+                return try await attachDirectLoopbackServer(server)
+            }
+        )
+    }
+
+    private func buildLocalCLIAgentsSnapshot(probeServers: Bool) async -> LocalCLIAgentsSettingsSnapshot {
+        let settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
+        if settings.isBridgeListenerEnabled {
+            try? await acpBridgeHost.start()
+        }
+        let connected = await acpBridgeHost.isBridgeConnected
+        let hello = await acpBridgeHost.connectedBridgeHello
+        let detected = await connected ? ((try? acpBridgeHost.detectAgents()) ?? []) : []
+        let localServers = probeServers ? await ACPLocalServerProbe.probeKnownLocalServers() : []
+        let socketPath = await acpBridgeHost.socketURL.path
+        return LocalCLIAgentsSettingsSnapshot(
+            isBridgeConnected: connected,
+            bridgePID: hello?.bridgePID,
+            installCommand: ACPBridgeSocketConfiguration.installCommand(
+                socketPath: socketPath
+            ),
+            uninstallCommand: ACPBridgeSocketConfiguration.uninstallCommand(),
+            detectedAgents: detected,
+            localServers: localServers,
+            settings: settings
+        )
+    }
+
+    private func teardownActiveACPSession(clearPersistedSelection: Bool) async {
+        let client = activeACPClient
+        let sessionID = activeACPSessionID
+        let backendToInvalidate = activeACPBackend
+        activeACPClient = nil
+        activeACPSessionID = nil
+        activeACPHarnessID = nil
+        activeACPBackend = nil
+        activeACPBridgeConnectionGeneration = nil
+        await localMCPBroker?.revokeAllSessionScopes()
+        await backendToInvalidate?.invalidateAllSessions()
+        if let client {
+            await client.close()
+        }
+        if let sessionID {
+            await acpBridgeHost.stopAgent(sessionID: sessionID)
+        }
+        if clearPersistedSelection {
+            var settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
+            if settings.activeHarnessID != nil || settings.participatingAccountIDs != nil {
+                settings.activeHarnessID = nil
+                settings.participatingAccountIDs = nil
+                settings.save(to: aiSettingsDefaults)
+            }
+        }
+    }
+
+    private func spawnAndStoreACPHarness(
+        _ harnessID: String,
+        settings: LocalACPAgentSettings
+    ) async throws -> ACPAgentBackend {
+        // Validate and spawn the replacement harness BEFORE tearing down any working
+        // active ACP session so a failed spawn leaves existing routes and active state intact.
+        let detected = await (try? acpBridgeHost.detectAgents()) ?? []
+        let match = detected.first { $0.id == harnessID }
+        let sessionID = "chat-\(UUID().uuidString.prefix(8))"
+        guard let spec = ACPHarnessCatalog.spawnSpec(
+            sessionID: sessionID,
+            harnessID: harnessID,
+            detectedAgent: match,
+            settings: settings
+        ) else {
+            throw ACPError.invalidJSONRPC("Harness '\(harnessID)' is not configured or installed.")
+        }
+        guard let bridgeGeneration = await acpBridgeHost.activeBridgeConnectionGeneration else {
+            throw ACPError.bridgeNotConnected
+        }
+        let (transport, scratchCWD) = try await acpBridgeHost.spawnAgent(spec)
+        guard await acpBridgeHost.activeBridgeConnectionGeneration == bridgeGeneration else {
+            throw ACPError.transportClosed
+        }
+        let client = ACPClient(transport: transport)
+        let displayName = match?.displayName
+            ?? ACPHarnessCatalog.descriptor(for: harnessID)?.displayName
+            ?? spec.command
+        let helperPath = AgentAccessSocketConfiguration.defaultHelperPath()
+        let socketPath = AgentAccessSocketConfiguration.defaultSocketURL().path
+        let fallbackMCPSpec = ACPMCPServerSpec.brevMCP(
+            helperPath: helperPath,
+            socketPath: socketPath
+        )
+        let broker = localMCPBroker
+        let sessionMCPServerProvider: @Sendable (String?) async -> ACPMCPServerSpec = { accountID in
+            guard let broker else { return fallbackMCPSpec }
+            // Session-scoped account allow-list (empty set fails closed when no account is bound).
+            let allowed: Set<String> = accountID.map { [$0] } ?? []
+            let token = await broker.registerSessionScope(allowedAccountIDs: allowed)
+            return ACPMCPServerSpec.brevMCP(
+                helperPath: helperPath,
+                socketPath: socketPath,
+                sessionToken: token
+            )
+        }
+        let acpBackend = ACPAgentBackend(
+            identifier: "acp-\(harnessID)",
+            displayName: displayName,
+            client: client,
+            sessionCWD: scratchCWD,
+            brevMCPServer: fallbackMCPSpec,
+            sessionMCPServerProvider: sessionMCPServerProvider
+        )
+
+        let previousClient = activeACPClient
+        let previousSessionID = activeACPSessionID
+        let previousBackend = activeACPBackend
+        let previousBridgeGeneration = activeACPBridgeConnectionGeneration
+        activeACPClient = client
+        activeACPSessionID = sessionID
+        activeACPHarnessID = harnessID
+        activeACPBackend = acpBackend
+        activeACPBridgeConnectionGeneration = bridgeGeneration
+
+        // Tear down the replaced session only after the replacement is live and stored.
+        if previousClient != nil || previousSessionID != nil || previousBackend != nil {
+            await localMCPBroker?.revokeAllSessionScopes()
+            await previousBackend?.invalidateAllSessions()
+            if let previousClient {
+                await previousClient.close()
+            }
+            if let previousSessionID, previousBridgeGeneration == bridgeGeneration {
+                await acpBridgeHost.stopAgent(sessionID: previousSessionID)
+            }
+        }
+        return acpBackend
+    }
+
+    private func activateLocalACPHarness(_ harnessID: String) async throws -> LocalCLIAgentsSettingsSnapshot {
+        var settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
+        let acpBackend = try await spawnAndStoreACPHarness(harnessID, settings: settings)
+        settings.activeHarnessID = harnessID
+        settings.participatingAccountIDs = backends.isEmpty ? nil : Set(backends.keys)
+        settings.save(to: aiSettingsDefaults)
+
+        var updated = aiBackends
+        for accountID in backends.keys {
+            updated[accountID] = acpBackend
+        }
+        aiBackends = updated
+        aiBackend = backend.flatMap { aiBackends[$0.account.id] }
+        return await buildLocalCLIAgentsSnapshot(probeServers: false)
+    }
+
+    private func authenticateLocalACPHarness(_ harnessID: String) async throws -> String {
+        let settings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
+        let detected = await (try? acpBridgeHost.detectAgents()) ?? []
+        let match = detected.first { $0.id == harnessID }
+        let sessionID = "auth-\(UUID().uuidString.prefix(8))"
+        guard let spec = ACPHarnessCatalog.spawnSpec(
+            sessionID: sessionID,
+            harnessID: harnessID,
+            detectedAgent: match,
+            settings: settings
+        ) else {
+            throw ACPError.invalidJSONRPC("Harness '\(harnessID)' is not installed.")
+        }
+        let (transport, _) = try await acpBridgeHost.spawnAgent(spec)
+        let client = ACPClient(transport: transport)
+        defer { Task { await client.close() } }
+
+        let initResult = try await client.initialize()
+        guard let firstMethod = initResult.authMethods.first else {
+            return String(
+                localized: "This CLI agent is already authenticated or manages sign-in in Terminal.",
+                bundle: .module
+            )
+        }
+        try await client.authenticate(methodID: firstMethod.id)
+        return String(
+            localized: "Authenticated via \(firstMethod.name).",
+            bundle: .module
+        )
+    }
+
+    private func attachDirectLoopbackServer(_ server: ACPLocalServerDetection) async throws -> String {
+        let providerKind: AIProviderKind = switch server.id {
+        case "ollama": .ollamaLocal
+        case "lm-studio": .lmStudio
+        default: .customOpenAICompatible
+        }
+        let discoveredModelID: String?
+        let preloaded = server.modelIDs
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+        if let preloaded {
+            discoveredModelID = preloaded
+        } else {
+            discoveredModelID = await (try? AIProviderModelDiscovery.fetchModels(
+                kind: providerKind,
+                baseURL: server.baseURL,
+                apiKey: nil
+            ).map { $0.id.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty })
+        }
+        guard let modelID = discoveredModelID, !modelID.isEmpty else {
+            throw ACPError.invalidJSONRPC(
+                String(
+                    localized: "No compatible models were advertised by \(server.displayName) at \(server.baseURL.absoluteString).",
+                    bundle: .module
+                )
+            )
+        }
+        let id = AIProviderID("local-server-\(server.id)")
+        guard let config = AIProviderConfiguration(
+            id: id,
+            kind: providerKind,
+            displayName: server.displayName,
+            endpointURL: server.baseURL,
+            modelID: modelID,
+            isEnabled: true,
+            isDefault: true,
+            assignedAccountID: nil
+        ) else {
+            throw ACPError.invalidJSONRPC("Invalid loopback server URL.")
+        }
+
+        let store = AIProviderConfigurationStore(defaults: aiSettingsDefaults)
+        var configs = (try? store.load()) ?? []
+        configs.removeAll { $0.id == id }
+        configs = configs.map { item in
+            var copy = item
+            copy.isDefault = false
+            return copy
+        }
+        configs.append(config)
+        try store.save(configs)
+
+        // Update explicit account assignments so accounts with prior overrides or
+        // built-in AI backends switch immediately to the attached local server.
+        let assignmentStore = AIProviderAccountAssignmentStore(defaults: aiSettingsDefaults)
+        var assignments = (try? assignmentStore.load()) ?? AIProviderAccountAssignments()
+        for accountID in backends.keys {
+            assignments.assign(providerID: id, toAccountID: accountID)
+        }
+        try assignmentStore.save(assignments)
+
+        await teardownActiveACPSession(clearPersistedSelection: true)
+        await reloadConfiguredAIBackends()
+        return String(
+            localized: "Attached \(server.displayName) directly on \(server.baseURL.absoluteString).",
+            bundle: .module
+        )
+    }
+    #endif
 
     public func signIn(requestInitialMailboxSelection: Bool = true) async {
         guard let loginCoordinator,
@@ -1880,11 +2227,18 @@ public final class AppSession {
         MailboxSourcePreferencesStorage.removeAccount(account.id)
         FolderVisibilityPreferencesStorage.removeAccount(account.id)
         FolderAliasPreferencesStorage.removeAccount(account.id)
+        FolderAppearancePreferences.removeAccount(account.id)
         LocalMessageWorkflowStateStorage.removeAccount(account.id)
         SettingsPersistenceStore.standard.removeAccountScopedState(accountID: account.id)
         await spotlightIndexer.purgeAccount(accountID: account.id)
+        await MailSearchExecution.sharedSemanticSearchIndex.clear(accountID: account.id)
+        await mailboxToolRuntime?.clearSemanticIndex(accountID: account.id)
+        await localMCPBroker?.clearSemanticIndex(accountID: account.id)
         await pendingMutationCleanup(account.id)
         await aiProviderAssignmentCleanup(account.id)
+        #if os(macOS)
+        await cleanupACPAndBrokerState(forRemovedAccountID: account.id)
+        #endif
     }
 
     public func signOut() async {
@@ -1913,14 +2267,84 @@ public final class AppSession {
 
     #if os(macOS)
     /// Starts or stops the user-private Unix domain socket server to match
-    /// `AgentAccessSettings.isEnabled` (off by default, ADR-0095 §1).
+    /// `AgentAccessSettings.isEnabled` (off by default, ADR-0095 §1), and
+    /// revokes/invalidates external ACP sessions whenever consent changes.
     public func reconcileLocalMCPServer() {
-        let settings = AgentAccessSettings.load(from: .standard)
+        let settings = AgentAccessSettings.load(from: aiSettingsDefaults)
+        let previous = lastObservedAgentAccessSettings
+        lastObservedAgentAccessSettings = settings
         if settings.isEnabled {
             try? localMCPServer?.start()
         } else {
             localMCPServer?.stop()
         }
+        if let previous, previous != settings {
+            Task { @MainActor [weak self] in
+                await self?.invalidateExternalAgentSessionsForConsentChange(
+                    previous: previous,
+                    current: settings
+                )
+            }
+        }
+    }
+
+    /// Reconciles local MCP state and awaits ACP session/token invalidation immediately.
+    func reconcileLocalMCPServerAndSessions() async {
+        let settings = AgentAccessSettings.load(from: aiSettingsDefaults)
+        let previous = lastObservedAgentAccessSettings
+        lastObservedAgentAccessSettings = settings
+        if settings.isEnabled {
+            try? localMCPServer?.start()
+        } else {
+            localMCPServer?.stop()
+        }
+        if let previous, previous != settings {
+            await invalidateExternalAgentSessionsForConsentChange(
+                previous: previous,
+                current: settings
+            )
+        }
+    }
+
+    private func invalidateExternalAgentSessionsForConsentChange(
+        previous: AgentAccessSettings,
+        current: AgentAccessSettings
+    ) async {
+        let globalPermissionsChanged =
+            !current.isEnabled
+                || previous.isEnabled != current.isEnabled
+                || previous.allowCalendarAndTasksRead != current.allowCalendarAndTasksRead
+                || previous.allowAgentMemoryRead != current.allowAgentMemoryRead
+        if globalPermissionsChanged {
+            await localMCPBroker?.revokeAllSessionScopes()
+            await activeACPBackend?.invalidateAllSessions()
+            return
+        }
+        let changedAccounts = previous.enabledAccountIDs.symmetricDifference(current.enabledAccountIDs)
+        for accountID in changedAccounts {
+            await localMCPBroker?.revokeSessionScopes(forAccountID: accountID)
+            await activeACPBackend?.invalidateSessions(forAccountID: accountID)
+        }
+    }
+
+    private func cleanupACPAndBrokerState(forRemovedAccountID accountID: String) async {
+        var acpSettings = LocalACPAgentSettings.load(from: aiSettingsDefaults)
+        if acpSettings.activeHarnessID != nil {
+            let remaining = acpSettings.exclude(accountID: accountID, knownAccountIDs: backends.keys)
+            acpSettings.save(to: aiSettingsDefaults)
+            if !remaining, activeACPClient != nil || activeACPBackend != nil {
+                await teardownActiveACPSession(clearPersistedSelection: true)
+                return
+            }
+        }
+        await activeACPBackend?.invalidateSessions(forAccountID: accountID)
+        await localMCPBroker?.revokeSessionScopes(forAccountID: accountID)
+    }
+
+    /// Replaces the bridge host instance for isolated unit testing.
+    func setACPBridgeHostForTesting(_ host: ACPBridgeHost) {
+        acpBridgeHost = host
+        acpBridgeHandlersRegistered = false
     }
     #endif
 
@@ -2066,7 +2490,8 @@ public final class AppSession {
     @discardableResult
     public func enableGooglePIMFeature(
         accountID: BrevAccount.ID,
-        kind: PIMSourceKind
+        kind: PIMSourceKind,
+        allowEditing: Bool
     ) async throws -> PIMSource {
         guard let pimSourceCoordinator else {
             throw MailBackendError.backendSpecific(
@@ -2084,7 +2509,8 @@ public final class AppSession {
                 message: String(localized: "Google PIM authorization is unavailable in this session.", bundle: .module)
             )
         }
-        try await googlePIMEnablementCoordinator(accountID, kind, false)
+        try await googlePIMEnablementCoordinator(accountID, kind, allowEditing)
+        try Task.checkCancellation()
         let storedEmailAddress = await accountStore.accounts.first { $0.id == accountID }?.emailAddress
         let displayName = backends[accountID]?.account.emailAddress
             ?? storedEmailAddress
@@ -2092,8 +2518,16 @@ public final class AppSession {
         return try await pimSourceCoordinator.connectGoogleSource(
             kind: kind,
             accountID: accountID,
-            displayName: displayName
+            displayName: displayName,
+            syncEnabled: true,
+            writeEnabled: allowEditing
         )
+    }
+
+    /// Shared by Settings and the in-place Edit prompt on all three detail panes.
+    var pimEditingAccess: PIMEditingAccess? {
+        guard let pimSourceCoordinator else { return nil }
+        return PIMEditingAccess(coordinator: pimSourceCoordinator, authorizeGoogle: googlePIMEnablementCoordinator)
     }
 
     /// Grants editing on an already-connected Google PIM source (#7).
@@ -2108,29 +2542,34 @@ public final class AppSession {
         accountID: BrevAccount.ID,
         kind: PIMSourceKind
     ) async throws -> PIMSource {
-        guard let pimSourceCoordinator else {
-            throw MailBackendError.backendSpecific(
-                message: String(localized: "PIM sources are unavailable in this session.", bundle: .module)
-            )
-        }
-        guard let source = try await pimSourceCoordinator.googleSource(
-            accountID: accountID,
-            kind: kind
-        ) else {
+        guard let access = pimEditingAccess,
+              let source = try await access.coordinator.googleSource(accountID: accountID, kind: kind) else {
             throw MailBackendError.backendSpecific(
                 message: String(localized: "Connect the source before enabling editing.", bundle: .module)
             )
         }
-        guard let googlePIMEnablementCoordinator else {
-            throw MailBackendError.backendSpecific(
-                message: String(localized: "Google PIM authorization is unavailable in this session.", bundle: .module)
-            )
+        return try await access.enable(source)
+    }
+
+    /// Grants an additional account permission after the user confirmed the
+    /// prompt that `AccountPermissionRequiredError` triggered.
+    ///
+    /// Runs the provider's incremental-consent flow, which swaps the stored
+    /// token and scopes; the live backend reads both per request, so the
+    /// caller can retry the action right after this returns.
+    public func grantAccountPermission(
+        accountID: BrevAccount.ID,
+        kind: AccountPermissionRequiredError.Kind
+    ) async throws {
+        switch kind {
+        case .mailSettings:
+            guard let googleMailSettingsEnablementCoordinator else {
+                throw MailBackendError.backendSpecific(
+                    message: String(localized: "Mail settings authorization is unavailable in this session.", bundle: .module)
+                )
+            }
+            try await googleMailSettingsEnablementCoordinator(accountID)
         }
-        try await googlePIMEnablementCoordinator(accountID, kind, true)
-        return try await pimSourceCoordinator.setWriteEnabled(
-            true,
-            for: source.id
-        )
     }
 
     /// Re-authorizes an already-connected Google PIM source (#7).
@@ -2248,6 +2687,7 @@ public final class AppSession {
             aiBackend = nil
         }
         finishInitialMailboxSelection(for: account.id)
+        finishSourceSetup(for: account.id)
         if shouldRunSignOutCoordinator {
             do {
                 try await signOutCoordinator(account)
@@ -2269,11 +2709,18 @@ public final class AppSession {
         MailboxSourcePreferencesStorage.removeAccount(account.id)
         FolderVisibilityPreferencesStorage.removeAccount(account.id)
         FolderAliasPreferencesStorage.removeAccount(account.id)
+        FolderAppearancePreferences.removeAccount(account.id)
         LocalMessageWorkflowStateStorage.removeAccount(account.id)
         SettingsPersistenceStore.standard.removeAccountScopedState(accountID: account.id)
         await spotlightIndexer.purgeAccount(accountID: account.id)
+        await MailSearchExecution.sharedSemanticSearchIndex.clear(accountID: account.id)
+        await mailboxToolRuntime?.clearSemanticIndex(accountID: account.id)
+        await localMCPBroker?.clearSemanticIndex(accountID: account.id)
         await pendingMutationCleanup(account.id)
         await aiProviderAssignmentCleanup(account.id)
+        #if os(macOS)
+        await cleanupACPAndBrokerState(forRemovedAccountID: account.id)
+        #endif
         await removeLinkedPIMSources(
             for: account.id,
             deleteCachedContent: deleteLinkedSourceCache
@@ -2302,6 +2749,18 @@ public final class AppSession {
     public func finishInitialMailboxSelection(for accountID: BrevAccount.ID) {
         guard pendingInitialMailboxSelectionAccountID == accountID else { return }
         pendingInitialMailboxSelectionAccountID = nil
+        guard let account = backends[accountID]?.account else { return }
+        pendingSourceSetup = AccountSourceSetup(
+            session: self,
+            account: account,
+            canAuthorizeGoogle: googlePIMEnablementCoordinator != nil
+        )
+    }
+
+    /// Finishes or skips source setup without changing any source preferences.
+    public func finishSourceSetup(for accountID: BrevAccount.ID) {
+        guard pendingSourceSetupAccountID == accountID else { return }
+        pendingSourceSetup = nil
     }
 
     private func install(_ result: LoginResult, makeCurrent: Bool = true) async {

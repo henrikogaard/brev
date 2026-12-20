@@ -8,37 +8,42 @@
 
 /* Begin PBXBuildFile section */
 		01EA5C72AB5521FAA7B21CD1 /* BrevWidgets in Frameworks */ = {isa = PBXBuildFile; productRef = 9B59BBFCB0AE3438679DF4E6 /* BrevWidgets */; };
+		08C6491EB67678271D7427F6 /* BrevChime.wav in Resources */ = {isa = PBXBuildFile; fileRef = AFAB4D7566A23231E490E9B8 /* BrevChime.wav */; };
 		09999122328B4AE0E441276E /* TuistAssets+BrevMacOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3784797F461CA8C6E729A41 /* TuistAssets+BrevMacOS.swift */; };
 		0D3484B7C1F55760BE6D7720 /* BrevAppMain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 772458985CDF19647CF4CD37 /* BrevAppMain.swift */; };
-		1B227327213BA6AF141B6E18 /* BrevSettings in Frameworks */ = {isa = PBXBuildFile; productRef = 134F1A1E81E465A7DF2439EC /* BrevSettings */; };
+		1B227327213BA6AF141B6E18 /* BrevPlugins in Frameworks */ = {isa = PBXBuildFile; productRef = 76EA438ABFA5C3B669374D15 /* BrevPlugins */; };
 		1CC15A1FC98AB1E104EE86F2 /* BrevAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7BC6E48FA4543B47D64BFD8 /* BrevAppIntents.swift */; };
 		24F14ED373419E0FF50DF302 /* Sparkle.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 88F5CCF3B6AF123315A0D124 /* Sparkle.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		27C20E84CA628996395CD380 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = D9435FFF6A851B273DEF59F8 /* AppIcon.icon */; };
 		2BC90DA3635FF0B50788CE3C /* MacUpdateController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F1A98A883F9A00B2588885A /* MacUpdateController.swift */; };
-		3FD5CFB5286B4BA789CF4EA7 /* BrevThemes in Frameworks */ = {isa = PBXBuildFile; productRef = CEC74C5E12C0DEA5F70E1017 /* BrevThemes */; };
+		3FD5CFB5286B4BA789CF4EA7 /* BrevSyncEngine in Frameworks */ = {isa = PBXBuildFile; productRef = F61A35820977C972940969BA /* BrevSyncEngine */; };
 		478912C8FED56E0F50125FCA /* AppIcon-Nightly.icon in Resources */ = {isa = PBXBuildFile; fileRef = F957C96F80FD0E473635BB67 /* AppIcon-Nightly.icon */; };
 		4AAAD0E6F607E20AD6AD3163 /* WindowFrameAutosave.swift in Sources */ = {isa = PBXBuildFile; fileRef = 270DF896BE4F01BB8A26FF28 /* WindowFrameAutosave.swift */; };
-		4D6FF4F7571CE6CA005C3B9D /* BrevCalendar in Frameworks */ = {isa = PBXBuildFile; productRef = AEF78576AEDFCC3ADE96428F /* BrevCalendar */; };
-		4F0C5E84C946181DA3ED6B55 /* BrevMicrosoftGraph in Frameworks */ = {isa = PBXBuildFile; productRef = C2C28E337A1247B7AD962E4C /* BrevMicrosoftGraph */; };
+		4D6FF4F7571CE6CA005C3B9D /* BrevBackend in Frameworks */ = {isa = PBXBuildFile; productRef = D0DEAC0B8A9AEA36F5863F77 /* BrevBackend */; };
+		4F0C5E84C946181DA3ED6B55 /* BrevJMAP in Frameworks */ = {isa = PBXBuildFile; productRef = F0FF5DD0D7EFF1444284E11D /* BrevJMAP */; };
+		567D414478A018B1D47A2956 /* BrevThemes in Frameworks */ = {isa = PBXBuildFile; productRef = CEC74C5E12C0DEA5F70E1017 /* BrevThemes */; };
 		5FC0E6D86CE8A90470BB18B6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 78A6A7876826C01FD6F25FDF /* Assets.xcassets */; };
 		615723232987A180870B438D /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 0C6B7B666EAEC4DCB890FF57 /* InfoPlist.xcstrings */; };
-		65A4228E9E05953C1D49B649 /* BrevJMAP in Frameworks */ = {isa = PBXBuildFile; productRef = F0FF5DD0D7EFF1444284E11D /* BrevJMAP */; };
+		65A4228E9E05953C1D49B649 /* BrevGmail in Frameworks */ = {isa = PBXBuildFile; productRef = 7D9EE985FC1B34764F6DE39D /* BrevGmail */; };
+		68F742A1D86DD1CA8AA16D33 /* BrevRipple.wav in Resources */ = {isa = PBXBuildFile; fileRef = 9F58850A079F6B6B067A9975 /* BrevRipple.wav */; };
 		85FA9F8CC7644215F7D5A75A /* BrevMacWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5F10040F8AF74B8133E19027 /* BrevMacWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		9BDE032E05E012C1AB5A5487 /* BrevDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 9243890DFD2667F527EA637A /* BrevDesign */; };
+		9BDE032E05E012C1AB5A5487 /* BrevMicrosoftGraph in Frameworks */ = {isa = PBXBuildFile; productRef = C2C28E337A1247B7AD962E4C /* BrevMicrosoftGraph */; };
+		9D44E21BABD0C8AF17AB8E53 /* BrevTap.wav in Resources */ = {isa = PBXBuildFile; fileRef = 4182F8D5E5C4FD29609C3556 /* BrevTap.wav */; };
 		A9B5225F27410DBC80BF62FA /* BrevMacWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 552AB18C50933DCA7B40853D /* BrevMacWidgetsBundle.swift */; };
 		AA95D3410F47800B1378A07E /* TuistBundle+BrevMacOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = 505266410123068B84035C98 /* TuistBundle+BrevMacOS.swift */; };
 		AD7C348FAF228A3E7929C885 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 47392CB2535DD31B7D211A8B /* Localizable.xcstrings */; };
-		C1365DAA95CF04013130BBC0 /* BrevGmail in Frameworks */ = {isa = PBXBuildFile; productRef = 7D9EE985FC1B34764F6DE39D /* BrevGmail */; };
+		C1365DAA95CF04013130BBC0 /* BrevCalendar in Frameworks */ = {isa = PBXBuildFile; productRef = AEF78576AEDFCC3ADE96428F /* BrevCalendar */; };
 		C187D766B582B6BE54F2B4CF /* Sparkle.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 88F5CCF3B6AF123315A0D124 /* Sparkle.xcframework */; };
 		D24E52D25AE576239CC2C9C3 /* BrevApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A04559043094C5DC20D223D5 /* BrevApp.swift */; };
 		D4ED5E558940BD608BFDD172 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = A250682F805F5F1BC5897EA5 /* main.swift */; };
 		D65183A5C51272DFA4651F88 /* BrevMailCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 560B23745A8AF4A38B3E9DFF /* BrevMailCommands.swift */; };
-		DD1DFA80923FE666E13AA925 /* BrevBackend in Frameworks */ = {isa = PBXBuildFile; productRef = D0DEAC0B8A9AEA36F5863F77 /* BrevBackend */; };
-		E267889F4079600177FB115C /* BrevSyncEngine in Frameworks */ = {isa = PBXBuildFile; productRef = F61A35820977C972940969BA /* BrevSyncEngine */; };
-		E83BC8122D5CC52046808DBF /* BrevMail in Frameworks */ = {isa = PBXBuildFile; productRef = B06627585BF8DA4D0D415790 /* BrevMail */; };
-		EF6F6F2342412F39DE52AAD0 /* BrevPlugins in Frameworks */ = {isa = PBXBuildFile; productRef = 76EA438ABFA5C3B669374D15 /* BrevPlugins */; };
-		FBB4623C42067EE45CE63E5F /* BrevExamplePlugin in Frameworks */ = {isa = PBXBuildFile; productRef = 017CABF7F13091F5BEBEEA69 /* BrevExamplePlugin */; };
+		DD1DFA80923FE666E13AA925 /* BrevAI in Frameworks */ = {isa = PBXBuildFile; productRef = 9170A0A7B9329B741167702A /* BrevAI */; };
+		E267889F4079600177FB115C /* BrevSettings in Frameworks */ = {isa = PBXBuildFile; productRef = 134F1A1E81E465A7DF2439EC /* BrevSettings */; };
+		E83BC8122D5CC52046808DBF /* BrevExamplePlugin in Frameworks */ = {isa = PBXBuildFile; productRef = 017CABF7F13091F5BEBEEA69 /* BrevExamplePlugin */; };
+		EF6F6F2342412F39DE52AAD0 /* BrevMail in Frameworks */ = {isa = PBXBuildFile; productRef = B06627585BF8DA4D0D415790 /* BrevMail */; };
+		FBB4623C42067EE45CE63E5F /* BrevDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 9243890DFD2667F527EA637A /* BrevDesign */; };
 		FC54ACA1146BC15CD092299F /* MailFilePanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87C638BA4D5498459078A85E /* MailFilePanels.swift */; };
+		FD8EE8D67C236E4347CF36E5 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A04651032516587AE38E13B /* main.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -55,6 +60,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 2A4B38E7244CD99CD3B8CE51;
 			remoteInfo = BrevMacWidgets;
+		};
+		EECB3F25FEAFBC1103492A6A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C9EA854B01782EB856613733 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B6B3FF447E4D2DC2AE659CCA;
+			remoteInfo = BrevAgentBridge;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -100,6 +112,16 @@
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		EFA412092559911849433D19 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
@@ -107,12 +129,15 @@
 		15CE7648E45AC7BBA088CFBC /* BrevSettings */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevSettings; path = ../../packages/BrevSettings; sourceTree = "<group>"; };
 		16FD9C8D32351B257F998344 /* BrevPlugins */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevPlugins; path = ../../packages/BrevPlugins; sourceTree = "<group>"; };
 		1B09FBEE27AB5177A5CCBA8A /* BrevMicrosoftGraph */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevMicrosoftGraph; path = ../../packages/BrevMicrosoftGraph; sourceTree = "<group>"; };
+		1D724C74053993A0F521B542 /* brev-agent-bridge */ = {isa = PBXFileReference; includeInIndex = 0; path = "brev-agent-bridge"; sourceTree = BUILT_PRODUCTS_DIR; };
 		22EFFBC5EF10C89BC2C586DE /* brev-mcp */ = {isa = PBXFileReference; includeInIndex = 0; path = "brev-mcp"; sourceTree = BUILT_PRODUCTS_DIR; };
 		270DF896BE4F01BB8A26FF28 /* WindowFrameAutosave.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowFrameAutosave.swift; sourceTree = "<group>"; };
+		2A04651032516587AE38E13B /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		2DDED1033D03103D8010F046 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		31A6013F9115B9BD90946109 /* BrevWidgets */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevWidgets; path = ../../packages/BrevWidgets; sourceTree = "<group>"; };
 		392B84125F564F1E481F4A80 /* BrevExamplePlugin */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevExamplePlugin; path = ../../Plugins/BrevExamplePlugin; sourceTree = "<group>"; };
 		3F1A98A883F9A00B2588885A /* MacUpdateController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacUpdateController.swift; sourceTree = "<group>"; };
+		4182F8D5E5C4FD29609C3556 /* BrevTap.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = BrevTap.wav; sourceTree = "<group>"; };
 		47392CB2535DD31B7D211A8B /* Localizable.xcstrings */ = {isa = PBXFileReference; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		505266410123068B84035C98 /* TuistBundle+BrevMacOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TuistBundle+BrevMacOS.swift"; sourceTree = "<group>"; };
 		537DA255C9F9E17941C5AF46 /* BrevMacOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BrevMacOS.entitlements; sourceTree = "<group>"; };
@@ -130,9 +155,12 @@
 		87C638BA4D5498459078A85E /* MailFilePanels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailFilePanels.swift; sourceTree = "<group>"; };
 		8828EDA9FD01EE6220BBDBDB /* BrevSyncEngine */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevSyncEngine; path = ../../packages/BrevSyncEngine; sourceTree = "<group>"; };
 		88F5CCF3B6AF123315A0D124 /* Sparkle.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Sparkle.xcframework; sourceTree = "<group>"; };
+		9F58850A079F6B6B067A9975 /* BrevRipple.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = BrevRipple.wav; sourceTree = "<group>"; };
 		A04559043094C5DC20D223D5 /* BrevApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrevApp.swift; sourceTree = "<group>"; };
 		A250682F805F5F1BC5897EA5 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		AFAB4D7566A23231E490E9B8 /* BrevChime.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = BrevChime.wav; sourceTree = "<group>"; };
 		B3784797F461CA8C6E729A41 /* TuistAssets+BrevMacOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TuistAssets+BrevMacOS.swift"; sourceTree = "<group>"; };
+		B8F8A1B1905E9AB1A2735FC7 /* BrevAgentBridge-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "BrevAgentBridge-Info.plist"; sourceTree = "<group>"; };
 		C0E3161C0A69C95AA60ADA4B /* Brev.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Brev.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C7BC6E48FA4543B47D64BFD8 /* BrevAppIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrevAppIntents.swift; sourceTree = "<group>"; };
 		D9435FFF6A851B273DEF59F8 /* AppIcon.icon */ = {isa = PBXFileReference; path = AppIcon.icon; sourceTree = "<group>"; };
@@ -140,6 +168,7 @@
 		F775C0D8CA2AFD45D5294B51 /* BrevCalendar */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevCalendar; path = ../../packages/BrevCalendar; sourceTree = "<group>"; };
 		F851B0803FAF89EA84A79547 /* BrevBackend */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevBackend; path = ../../packages/BrevBackend; sourceTree = "<group>"; };
 		F957C96F80FD0E473635BB67 /* AppIcon-Nightly.icon */ = {isa = PBXFileReference; path = "AppIcon-Nightly.icon"; sourceTree = "<group>"; };
+		FBE3B97ACBFF0084EF2CC50F /* BrevAI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevAI; path = ../../packages/BrevAI; sourceTree = "<group>"; };
 		FF973611FA4CB1002CB82C8C /* BrevMail */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevMail; path = ../../packages/BrevMail; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -157,18 +186,26 @@
 			buildActionMask = 2147483647;
 			files = (
 				C187D766B582B6BE54F2B4CF /* Sparkle.xcframework in Frameworks */,
-				DD1DFA80923FE666E13AA925 /* BrevBackend in Frameworks */,
-				4D6FF4F7571CE6CA005C3B9D /* BrevCalendar in Frameworks */,
-				C1365DAA95CF04013130BBC0 /* BrevGmail in Frameworks */,
-				65A4228E9E05953C1D49B649 /* BrevJMAP in Frameworks */,
-				4F0C5E84C946181DA3ED6B55 /* BrevMicrosoftGraph in Frameworks */,
-				9BDE032E05E012C1AB5A5487 /* BrevDesign in Frameworks */,
-				FBB4623C42067EE45CE63E5F /* BrevExamplePlugin in Frameworks */,
-				E83BC8122D5CC52046808DBF /* BrevMail in Frameworks */,
-				EF6F6F2342412F39DE52AAD0 /* BrevPlugins in Frameworks */,
-				1B227327213BA6AF141B6E18 /* BrevSettings in Frameworks */,
-				E267889F4079600177FB115C /* BrevSyncEngine in Frameworks */,
-				3FD5CFB5286B4BA789CF4EA7 /* BrevThemes in Frameworks */,
+				DD1DFA80923FE666E13AA925 /* BrevAI in Frameworks */,
+				4D6FF4F7571CE6CA005C3B9D /* BrevBackend in Frameworks */,
+				C1365DAA95CF04013130BBC0 /* BrevCalendar in Frameworks */,
+				65A4228E9E05953C1D49B649 /* BrevGmail in Frameworks */,
+				4F0C5E84C946181DA3ED6B55 /* BrevJMAP in Frameworks */,
+				9BDE032E05E012C1AB5A5487 /* BrevMicrosoftGraph in Frameworks */,
+				FBB4623C42067EE45CE63E5F /* BrevDesign in Frameworks */,
+				E83BC8122D5CC52046808DBF /* BrevExamplePlugin in Frameworks */,
+				EF6F6F2342412F39DE52AAD0 /* BrevMail in Frameworks */,
+				1B227327213BA6AF141B6E18 /* BrevPlugins in Frameworks */,
+				E267889F4079600177FB115C /* BrevSettings in Frameworks */,
+				3FD5CFB5286B4BA789CF4EA7 /* BrevSyncEngine in Frameworks */,
+				567D414478A018B1D47A2956 /* BrevThemes in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AAC6FBC69F88DB407C46A0A6 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -182,6 +219,16 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		2313EF0A162E0CF24B9DCAAE /* Sounds */ = {
+			isa = PBXGroup;
+			children = (
+				AFAB4D7566A23231E490E9B8 /* BrevChime.wav */,
+				9F58850A079F6B6B067A9975 /* BrevRipple.wav */,
+				4182F8D5E5C4FD29609C3556 /* BrevTap.wav */,
+			);
+			path = Sounds;
+			sourceTree = "<group>";
+		};
 		4462BECAD898A929DF1CE641 /* Sources */ = {
 			isa = PBXGroup;
 			children = (
@@ -189,6 +236,14 @@
 				505266410123068B84035C98 /* TuistBundle+BrevMacOS.swift */,
 			);
 			path = Sources;
+			sourceTree = "<group>";
+		};
+		4E469A11D60FC1FEF2B08D7A /* BrevAgentBridge */ = {
+			isa = PBXGroup;
+			children = (
+				2A04651032516587AE38E13B /* main.swift */,
+			);
+			path = BrevAgentBridge;
 			sourceTree = "<group>";
 		};
 		592D05E0A6832766CECE5894 = {
@@ -233,6 +288,7 @@
 		8EFDB789BDBCCE152989E8EC /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				1D724C74053993A0F521B542 /* brev-agent-bridge */,
 				22EFFBC5EF10C89BC2C586DE /* brev-mcp */,
 				C0E3161C0A69C95AA60ADA4B /* Brev.app */,
 				5F10040F8AF74B8133E19027 /* BrevMacWidgets.appex */,
@@ -265,6 +321,7 @@
 		BBC1B315F3D258D51E45EA7D /* Packages */ = {
 			isa = PBXGroup;
 			children = (
+				FBE3B97ACBFF0084EF2CC50F /* BrevAI */,
 				F851B0803FAF89EA84A79547 /* BrevBackend */,
 				F775C0D8CA2AFD45D5294B51 /* BrevCalendar */,
 				59D8F2F8140B9B5EB742F9EC /* BrevDesign */,
@@ -319,14 +376,25 @@
 		DF36EC3034E5AD319257891C /* Project */ = {
 			isa = PBXGroup;
 			children = (
+				4E469A11D60FC1FEF2B08D7A /* BrevAgentBridge */,
 				F399B1A1DCAFA5A9F814E6E9 /* BrevMacWidgets */,
 				C9FBFF8E366514540BDD837A /* BrevMCPHelper */,
 				CC041DD2D26911B748CCFCB8 /* Derived */,
 				84129ED75C477D44362D4856 /* Resources */,
+				DFD6559F8B176677D9AD28C9 /* Shared */,
 				8F3CDF5821ED4B36195E998B /* Sources */,
 				CB8528E3E29169F17D77C7E3 /* Tuist */,
 			);
 			name = Project;
+			sourceTree = "<group>";
+		};
+		DFD6559F8B176677D9AD28C9 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				2313EF0A162E0CF24B9DCAAE /* Sounds */,
+			);
+			name = Shared;
+			path = ../Shared;
 			sourceTree = "<group>";
 		};
 		F399B1A1DCAFA5A9F814E6E9 /* BrevMacWidgets */ = {
@@ -342,6 +410,7 @@
 		F6B2EEAA830EFB0C0FA02469 /* InfoPlists */ = {
 			isa = PBXGroup;
 			children = (
+				B8F8A1B1905E9AB1A2735FC7 /* BrevAgentBridge-Info.plist */,
 				635829213C034F3A3ECE42D2 /* BrevMCPHelper-Info.plist */,
 			);
 			path = InfoPlists;
@@ -381,15 +450,18 @@
 				9F7F308D7041A59C9C2D7654 /* Frameworks */,
 				14EFFDDB9E5B7EB21C7A89FA /* Embed Frameworks */,
 				80C298AEED27919CD01D16B3 /* Embed brev-mcp helper */,
+				0D1FD84EE30417C99211CBDC /* Embed brev-agent-bridge helper */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				419029834235E413480B5A94 /* PBXTargetDependency */,
 				B6E3F75160EF90761E06DF83 /* PBXTargetDependency */,
 				866500E1D1693BD5FC0DAA95 /* PBXTargetDependency */,
 			);
 			name = BrevMacOS;
 			packageProductDependencies = (
+				9170A0A7B9329B741167702A /* BrevAI */,
 				D0DEAC0B8A9AEA36F5863F77 /* BrevBackend */,
 				AEF78576AEDFCC3ADE96428F /* BrevCalendar */,
 				7D9EE985FC1B34764F6DE39D /* BrevGmail */,
@@ -406,6 +478,26 @@
 			productName = Brev;
 			productReference = C0E3161C0A69C95AA60ADA4B /* Brev.app */;
 			productType = "com.apple.product-type.application";
+		};
+		B6B3FF447E4D2DC2AE659CCA /* BrevAgentBridge */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 67F0590ACBCF7FFAEB59702F /* Build configuration list for PBXNativeTarget "BrevAgentBridge" */;
+			buildPhases = (
+				A654923ABBE2149FBE85D2C8 /* Sources */,
+				948A6F1116E219280B9DA7E2 /* Resources */,
+				AAC6FBC69F88DB407C46A0A6 /* Frameworks */,
+				EFA412092559911849433D19 /* Embed Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BrevAgentBridge;
+			packageProductDependencies = (
+			);
+			productName = "brev-agent-bridge";
+			productReference = 1D724C74053993A0F521B542 /* brev-agent-bridge */;
+			productType = "com.apple.product-type.tool";
 		};
 		D29CC5CF84F63B82E59B1F70 /* BrevMCPHelper */ = {
 			isa = PBXNativeTarget;
@@ -450,6 +542,7 @@
 			mainGroup = 592D05E0A6832766CECE5894;
 			packageReferences = (
 				236028AE9BB4D6F745557408 /* XCLocalSwiftPackageReference "../../Plugins/BrevExamplePlugin" */,
+				63381C571A68087C073F222E /* XCLocalSwiftPackageReference "../../packages/BrevAI" */,
 				F694E543100192344B1C728D /* XCLocalSwiftPackageReference "../../packages/BrevBackend" */,
 				9DDF74FAA6F1B4EC8753F2B8 /* XCLocalSwiftPackageReference "../../packages/BrevCalendar" */,
 				C034841C1E5D4091612117EA /* XCLocalSwiftPackageReference "../../packages/BrevDesign" */,
@@ -467,6 +560,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				B6B3FF447E4D2DC2AE659CCA /* BrevAgentBridge */,
 				D29CC5CF84F63B82E59B1F70 /* BrevMCPHelper */,
 				8AD226FBE5683CD167B0D31B /* BrevMacOS */,
 				2A4B38E7244CD99CD3B8CE51 /* BrevMacWidgets */,
@@ -479,11 +573,21 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				08C6491EB67678271D7427F6 /* BrevChime.wav in Resources */,
+				68F742A1D86DD1CA8AA16D33 /* BrevRipple.wav in Resources */,
+				9D44E21BABD0C8AF17AB8E53 /* BrevTap.wav in Resources */,
 				478912C8FED56E0F50125FCA /* AppIcon-Nightly.icon in Resources */,
 				27C20E84CA628996395CD380 /* AppIcon.icon in Resources */,
 				5FC0E6D86CE8A90470BB18B6 /* Assets.xcassets in Resources */,
 				615723232987A180870B438D /* InfoPlist.xcstrings in Resources */,
 				AD7C348FAF228A3E7929C885 /* Localizable.xcstrings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		948A6F1116E219280B9DA7E2 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -504,6 +608,26 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		0D1FD84EE30417C99211CBDC /* Embed brev-agent-bridge helper */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/brev-agent-bridge",
+			);
+			name = "Embed brev-agent-bridge helper";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/brev-agent-bridge",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "mkdir -p \"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers\"\ncp -f \"${BUILT_PRODUCTS_DIR}/brev-agent-bridge\" \"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/brev-agent-bridge\"";
+		};
 		80C298AEED27919CD01D16B3 /* Embed brev-mcp helper */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -559,9 +683,23 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A654923ABBE2149FBE85D2C8 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FD8EE8D67C236E4347CF36E5 /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		419029834235E413480B5A94 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = BrevAgentBridge;
+			target = B6B3FF447E4D2DC2AE659CCA /* BrevAgentBridge */;
+			targetProxy = EECB3F25FEAFBC1103492A6A /* PBXContainerItemProxy */;
+		};
 		866500E1D1693BD5FC0DAA95 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			name = BrevMacWidgets;
@@ -587,6 +725,7 @@
 				BREV_GOOGLE_OAUTH_MACOS_CLIENT_ID = "";
 				BREV_GOOGLE_OAUTH_MACOS_REDIRECT_URI = "http://127.0.0.1";
 				BREV_MICROSOFT_OAUTH_CLIENT_ID = "";
+				BREV_OPENAI_OAUTH_CLIENT_ID = "";
 				BREV_RELEASE_RING = stable;
 				BREV_SPARKLE_FEED_URL = "https://henrikogaard.github.io/brev/appcast.xml";
 				BREV_SPARKLE_PUBLIC_ED_KEY = BREV_SPARKLE_PUBLIC_ED_KEY_PLACEHOLDER;
@@ -709,6 +848,25 @@
 			};
 			name = Debug;
 		};
+		908BFB9107348F938535A0F5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BREV_APP_BUNDLE_ID = eu.brevmail.brev;
+				CODE_SIGN_IDENTITY = "Developer ID Application";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = 45AD7E7G5G;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "Derived/InfoPlists/BrevAgentBridge-Info.plist";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BREV_APP_BUNDLE_ID).agent-bridge";
+				PRODUCT_NAME = "brev-agent-bridge";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
 		9423963A882CA93D84245FFC /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -719,6 +877,7 @@
 				BREV_GOOGLE_OAUTH_MACOS_CLIENT_ID = "";
 				BREV_GOOGLE_OAUTH_MACOS_REDIRECT_URI = "http://127.0.0.1";
 				BREV_MICROSOFT_OAUTH_CLIENT_ID = "";
+				BREV_OPENAI_OAUTH_CLIENT_ID = "";
 				BREV_RELEASE_RING = stable;
 				BREV_SPARKLE_FEED_URL = "https://henrikogaard.github.io/brev/appcast.xml";
 				BREV_SPARKLE_PUBLIC_ED_KEY = BREV_SPARKLE_PUBLIC_ED_KEY_PLACEHOLDER;
@@ -883,9 +1042,39 @@
 			};
 			name = Release;
 		};
+		F4CA7C05D96AADBDF7541E09 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BREV_APP_BUNDLE_ID = eu.brevmail.brev;
+				CODE_SIGN_IDENTITY = "-";
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "Derived/InfoPlists/BrevAgentBridge-Info.plist";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BREV_APP_BUNDLE_ID).agent-bridge";
+				PRODUCT_NAME = "brev-agent-bridge";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = (
+					"$(inherited)",
+					DEBUG,
+				);
+				SWIFT_COMPILATION_MODE = singlefile;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		67F0590ACBCF7FFAEB59702F /* Build configuration list for PBXNativeTarget "BrevAgentBridge" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F4CA7C05D96AADBDF7541E09 /* Debug */,
+				908BFB9107348F938535A0F5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		6E0C198C3F70B2F1A8B4DD14 /* Build configuration list for PBXNativeTarget "BrevMacWidgets" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -928,6 +1117,10 @@
 		236028AE9BB4D6F745557408 /* XCLocalSwiftPackageReference "../../Plugins/BrevExamplePlugin" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ../../Plugins/BrevExamplePlugin;
+		};
+		63381C571A68087C073F222E /* XCLocalSwiftPackageReference "../../packages/BrevAI" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../../packages/BrevAI;
 		};
 		7BA8A2052B3A21D7AE4D8FB0 /* XCLocalSwiftPackageReference "../../packages/BrevSyncEngine" */ = {
 			isa = XCLocalSwiftPackageReference;
@@ -995,6 +1188,10 @@
 		7D9EE985FC1B34764F6DE39D /* BrevGmail */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = BrevGmail;
+		};
+		9170A0A7B9329B741167702A /* BrevAI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = BrevAI;
 		};
 		9243890DFD2667F527EA637A /* BrevDesign */ = {
 			isa = XCSwiftPackageProductDependency;

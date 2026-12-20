@@ -137,3 +137,38 @@ enum ComposeSendGuardPolicy {
         return domain.isEmpty ? nil : domain
     }
 }
+
+/// Orders a Send press: the send warnings come first, then the Undo Send
+/// countdown, so the countdown is the last step before the message leaves.
+/// Checking only after the countdown showed the warning once the wait was
+/// over, and its Send Anyway then sent at once with no undo window.
+enum ComposeSendStart {
+    /// Checks the send warnings, then starts the countdown.
+    /// - Parameters:
+    ///   - bypassingSendGuard: true once the person confirmed a warning.
+    ///   - snapshot: reads the draft's current recipients, text and attachments.
+    ///   - preferences: the person's send-warning settings.
+    ///   - warn: shows a warning instead of starting the countdown.
+    ///   - beginCountdown: runs the Undo Send countdown, then calls its argument.
+    ///   - send: sends the message. Its argument is true when the draft is
+    ///     unchanged since the check, so the warnings need not run again.
+    @MainActor
+    static func start(
+        bypassingSendGuard: Bool,
+        snapshot: @escaping @MainActor () -> ComposeSendGuardSnapshot,
+        preferences: ComposeSendGuardPreferences,
+        warn: @MainActor (ComposeSendGuardWarning) -> Void,
+        beginCountdown: @MainActor (_ send: @escaping @MainActor () async -> Void) -> Void,
+        send: @escaping @MainActor (_ skipsSendGuard: Bool) async -> Void
+    ) {
+        let checked = snapshot()
+        if !bypassingSendGuard,
+           let warning = ComposeSendGuardPolicy.warning(for: checked, preferences: preferences) {
+            warn(warning)
+            return
+        }
+        beginCountdown {
+            await send(snapshot() == checked)
+        }
+    }
+}

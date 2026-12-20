@@ -13,6 +13,33 @@
 import BrevBackend
 import Foundation
 
+/// A suggestions list can cover the mailbox only until the first searchable word or token.
+enum MailSearchSuggestionPlacement: Equatable {
+    case native
+    case panel
+    case inline
+    case hidden
+
+    init(hasQuery: Bool, usesPane: Bool, isEditing: Bool) {
+        if !isEditing {
+            self = .hidden
+        } else if hasQuery {
+            self = .inline
+        } else {
+            self = usesPane ? .panel : .native
+        }
+    }
+}
+
+extension MailNavigationState {
+    /// A field narrows the typed text. A sender or filter supplies its own search phrase.
+    func acceptSearchSuggestion(_ token: MailSearchToken) {
+        MailSearchTokens.add(token, to: &searchTokens)
+        if case .field = token { return }
+        searchFreeText = ""
+    }
+}
+
 /// Recent search text kept on this device only, shown as suggestions when the field is empty.
 enum MailRecentSearches {
     static let limit = 8

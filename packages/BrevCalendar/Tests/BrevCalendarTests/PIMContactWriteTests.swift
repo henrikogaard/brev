@@ -506,6 +506,9 @@ struct PIMContactWriteTests {
     @Test("canWrite gates on kind, capability, provider, and read-only")
     func canWriteGating() async throws {
         let service = try await makeService(source: Self.source())
+        var disconnected = Self.source()
+        disconnected.status = .disconnected
+        #expect(!service.canWrite(source: disconnected, collection: Self.collection()))
         #expect(
             service.canWrite(
                 source: Self.source(),

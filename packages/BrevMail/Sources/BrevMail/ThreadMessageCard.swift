@@ -202,9 +202,6 @@ struct ThreadMessageCard: View {
     #else
     private var headerLayoutAlignment: VerticalAlignment { .threadCardHeaderMetadata }
     private var headerLayoutSpacing: CGFloat { 0 }
-    private var bodyLeadingInset: CGFloat {
-        showsAvatar && !dynamicTypeSize.isAccessibilitySize ? 32 + 2 * BrevSpacing.sm : BrevSpacing.sm
-    }
 
     private var showsOverflowMenu: Bool {
         showsPerCardDisplayMenu && isExpanded && renderedBody?.html?.isEmpty == false
@@ -264,10 +261,15 @@ struct ThreadMessageCard: View {
 
             if isExpanded {
                 cardBody
-                    .padding(.leading, bodyLeadingInset)
-                    .padding(.trailing, BrevSpacing.lg)
-                    .padding(.bottom, interfaceDensity.desktopSpacing(BrevSpacing.lg))
-                    .padding(.top, BrevSpacing.xxs)
+                #if os(iOS)
+                // The avatar belongs to the header. Keep the whole column for the message.
+                .padding(.horizontal, BrevSpacing.xs)
+                #else
+                .padding(.leading, bodyLeadingInset)
+                .padding(.trailing, BrevSpacing.lg)
+                #endif
+                .padding(.bottom, interfaceDensity.desktopSpacing(BrevSpacing.lg))
+                .padding(.top, BrevSpacing.xxs)
             }
         }
         .overlay(alignment: .top) {
@@ -427,7 +429,7 @@ struct ThreadMessageCard: View {
         .frame(minHeight: 44, alignment: .topLeading)
         .padding(.leading, BrevSpacing.sm)
         .padding(.trailing, showsOverflowMenu ? BrevSpacing.xxs : BrevSpacing.sm)
-        .padding(.vertical, BrevSpacing.sm)
+        .padding(.vertical, BrevSpacing.xs)
     }
 
     private var phoneChevronIndicator: some View {
@@ -854,15 +856,14 @@ struct ThreadMessageCard: View {
             try Task.checkCancellation()
             let rendered = await bodyRenderer.render(raw)
             try Task.checkCancellation()
-            let resolved = await resolvingInlineCIDImages(in: rendered)
-            try Task.checkCancellation()
             guard nativeHTMLImportGeneration == loadGeneration, header.id == messageID else { return }
-            renderedBody = resolved
+            // Show the processed body before a slow inline image or invite download.
+            // The same enrichment path also handles preloaded and re-expanded cards.
+            renderedBody = rendered
             renderedBodyRevision &+= 1
-            inlineCIDResolvedMessageID = messageID
-            onBodyLoaded?(messageID, resolved)
+            onBodyLoaded?(messageID, rendered)
             await updateDerivedBodyState()
-            while nativeHTMLImportRefreshPending {
+            while nativeHTMLImportRefreshPending, !Task.isCancelled, bodyLoadID == requestID {
                 nativeHTMLImportRefreshPending = false
                 await updateDerivedBodyState()
             }
@@ -898,11 +899,13 @@ struct ThreadMessageCard: View {
     private func updateDerivedBodyState() async {
         let request = nextNativeHTMLImportRequest()
         if inlineCIDResolvedMessageID != header.id,
-           let currentBody = renderedBody {
+           let currentBody = renderedBody, !currentBody.referencedInlineContentIDs.isEmpty {
             let resolved = await resolvingInlineCIDImages(in: currentBody)
             guard canApplyNativeHTMLImport(request), renderedBody?.html == currentBody.html else { return }
-            renderedBody = resolved
-            renderedBodyRevision &+= 1
+            if resolved.html != currentBody.html {
+                renderedBody = resolved
+                renderedBodyRevision &+= 1
+            }
             inlineCIDResolvedMessageID = header.id
         }
         guard canApplyNativeHTMLImport(request) else { return }
@@ -936,7 +939,7 @@ struct ThreadMessageCard: View {
     }
 
     private func canApplyNativeHTMLImport(_ request: MessageHTMLImportRequest) -> Bool {
-        request.matchesCurrent(
+        !Task.isCancelled && request.matchesCurrent(
             generation: nativeHTMLImportGeneration,
             messageKey: String(describing: header.id),
             stripTrackingPixels: stripTrackingPixels
@@ -1219,6 +1222,7 @@ private struct ThreadMessageBodyLoadTimeoutError: LocalizedError {
 }
 
 private struct ThreadCalendarInviteCard: View {
+    var calendarClock = CalendarDisplayClock()
     @Environment(\.brevTheme) private var theme
     @Environment(\.openURL) private var openURL
 
@@ -1261,7 +1265,7 @@ private struct ThreadCalendarInviteCard: View {
 
             inviteDetailRow(
                 symbolName: "clock",
-                text: Self.formatEventRange(
+                text: formatEventRange(
                     start: event.start,
                     end: event.end,
                     isAllDay: event.isAllDay
@@ -1365,8 +1369,10 @@ private struct ThreadCalendarInviteCard: View {
         }
     }
 
-    private static func formatEventRange(start: Date, end: Date?, isAllDay: Bool) -> String {
-        CalendarEventRangeFormatter.string(start: start, end: end, isAllDay: isAllDay, separator: "-")
+    private func formatEventRange(start: Date, end: Date?, isAllDay: Bool) -> String {
+        CalendarEventRangeFormatter.string(
+            start: start, end: end, isAllDay: isAllDay, separator: "-", calendar: calendarClock.displayCalendar
+        )
     }
 
     private static func inlineStatusTone(for tone: MailRootStatus.Tone) -> BrevInlineStatusTone {

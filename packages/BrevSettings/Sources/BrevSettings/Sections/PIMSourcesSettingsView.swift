@@ -74,7 +74,7 @@ struct PIMSourceRowPresentation: Sendable, Hashable, Identifiable {
         syncEnabled = source.syncEnabled
 
         let connected: Set<PIMSourceStatus> = [.ready, .syncing, .permissionLimited]
-        canToggleSync = connected.contains(source.status)
+        canToggleSync = connected.contains(source.status) || (source.status == .failed && source.syncEnabled)
         canDisconnect = connected.contains(source.status)
         canReconnect = [.disconnected, .authenticationRequired, .failed].contains(source.status)
         canRemove = source.status != .connecting
@@ -101,7 +101,7 @@ struct PIMSourceRowPresentation: Sendable, Hashable, Identifiable {
 
 // MARK: - Sources group
 
-/// The connected-source list inside Calendar & Contacts settings.
+/// The connected-source list for calendars, contacts and tasks.
 ///
 /// Rows report state through the shared presenter and offer the lifecycle
 /// actions valid for that state: sync opt-in, disconnect, reconnect, and
@@ -110,6 +110,7 @@ struct PIMSourceRowPresentation: Sendable, Hashable, Identifiable {
 /// ships — never labeled ready.
 struct PIMSourcesSettingsView: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     let model: PIMSourceSettingsModel
     /// Google mail accounts eligible for feature enablement. Empty in
@@ -132,11 +133,18 @@ struct PIMSourcesSettingsView: View {
         #endif
     }
 
+    private var groupTitle: String {
+        #if os(iOS)
+        if horizontalSizeClass == .compact { return SettingsSection.calendarContacts.title }
+        #endif
+        return String(localized: "Sources", bundle: .module)
+    }
+
     var body: some View {
         SettingsGroup(
-            title: String(localized: "Sources", bundle: .module),
+            title: groupTitle,
             subtitle: String(
-                localized: "Optional Google and DAV connections that power calendar and contacts features.",
+                localized: "Connect calendars, contacts and task lists from Google or DAV.",
                 bundle: .module
             ),
             symbolName: "person.crop.rectangle.stack"
@@ -234,8 +242,8 @@ struct PIMSourcesSettingsView: View {
 
     private func connectForm(isPushed: Bool) -> some View {
         PIMSourceConnectSheet(
-            title: String(localized: "addDavSource.action", bundle: .module),
-            submitTitle: String(localized: "Connect", bundle: .module),
+            title: PIMSourceSetupCopy.davTitle,
+            submitTitle: PIMSourceSetupCopy.connectAndSync,
             showsEndpointFields: true,
             isSubmitting: model.isConnecting,
             connectError: model.lastError,
@@ -278,9 +286,12 @@ struct PIMSourcesSettingsView: View {
                 SettingsSymbol(symbolName: row.statusSymbolName, color: statusColor(for: row))
                 #else
                 Image(systemName: row.statusSymbolName)
+                    .resizable()
                     .symbolRenderingMode(.hierarchical)
+                    .scaledToFit()
                     .foregroundStyle(statusColor(for: row).color)
-                    .frame(width: Self.statusGlyphWidth)
+                    .frame(width: Self.statusGlyphWidth, height: Self.statusGlyphWidth)
+                    .accessibilityHidden(true)
                 #endif
                 VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
                     Text(row.displayName)
@@ -303,14 +314,13 @@ struct PIMSourcesSettingsView: View {
                 }
                 sourceMenu(row)
             }
-            // Controls sit under the title text, not the status glyph, and
-            // every switch shares one trailing edge.
+            // Give large text the full row width while keeping every switch aligned.
             VStack(alignment: .leading, spacing: Self.controlSpacing) {
                 sourceSyncToggle(row)
                 sourceEditingToggle(row)
                 collectionList(for: row)
             }
-            .padding(.leading, Self.statusGlyphWidth + BrevSpacing.sm)
+            .padding(.leading, typeSize.isAccessibilitySize ? 0 : Self.statusGlyphWidth + BrevSpacing.sm)
         }
         .padding(.vertical, BrevSpacing.xxs)
     }
@@ -348,6 +358,8 @@ struct PIMSourcesSettingsView: View {
             Text(title)
                 .brevFont(.footnote)
                 .foregroundStyle(theme.textPrimary.color)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .settingsSwitchStyle()
@@ -426,18 +438,23 @@ struct PIMSourcesSettingsView: View {
                 .fill(collectionColor(for: collection))
                 .frame(width: 7, height: 7)
                 .accessibilityHidden(true)
-            // One line per collection: name, then the primary and
-            // read-only markers inline, so long group lists stay scannable.
-            Text(collection.displayName)
-                .brevFont(.footnote)
-                .foregroundStyle(theme.textPrimary.color)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(collection.displayName)
-            if collection.isPrimary {
-                Text(String(localized: "Primary", bundle: .module))
-                    .brevFont(.caption)
-                    .foregroundStyle(theme.textSecondary.color)
+            let labels = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: BrevSpacing.xxs))
+                : AnyLayout(HStackLayout(spacing: BrevSpacing.xs))
+            labels {
+                Text(collection.displayName)
+                    .brevFont(.footnote)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .truncationMode(.middle)
+                    .help(collection.displayName)
+                if collection.isPrimary {
+                    Text(String(localized: "Primary", bundle: .module))
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if collection.isReadOnly {
                 Image(systemName: "lock")
@@ -543,10 +560,7 @@ struct PIMSourcesSettingsView: View {
         .disabled(model.pendingSourceID == row.id)
     }
 
-    /// Google enablement rows. When the session wires reauthorization,
-    /// each Google account offers a button per PIM kind not yet enabled;
-    /// otherwise the feature is listed as not available yet — never
-    /// labeled ready (ADR-0072).
+    /// Offer setup only where a connected account can request the additional scope.
     @ViewBuilder
     private var googleRows: some View {
         if model.canEnableGoogleFeatures, !googleAccounts.isEmpty {
@@ -581,17 +595,24 @@ struct PIMSourcesSettingsView: View {
                         Text(String(localized: "Google", bundle: .module))
                             .brevFont(.caption)
                             .foregroundStyle(theme.textSecondary.color)
-                        HStack(spacing: BrevSpacing.xs) {
+                        Text(verbatim: PIMSourceSetupCopy.syncConsent)
+                            .brevFont(.callout)
+                            .foregroundStyle(theme.textSecondary.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                        SettingsButtonRow {
                             ForEach(missingKinds, id: \.self) { kind in
-                                SettingsButton(googleKindButtonTitle(kind)) {
+                                PIMGoogleConnectionButton(kind: kind, connect: { editing in
                                     Task {
                                         await model.enableGoogleFeature(
                                             accountID: account.id,
-                                            kind: kind
+                                            kind: kind,
+                                            allowEditing: editing
                                         )
                                     }
+                                }) { action in
+                                    SettingsButton(googleKindButtonTitle(kind), action: action)
                                 }
-                                .disabled(model.pendingGoogleAccountID == account.id)
+                                .disabled(model.pendingGoogleAccountID != nil || model.isLoading)
                             }
                             if model.pendingGoogleAccountID == account.id {
                                 ProgressView()
@@ -617,31 +638,21 @@ struct PIMSourcesSettingsView: View {
         }
     }
 
-    /// Shown when no Google reauthorization path exists in this session —
-    /// the feature is listed as unavailable rather than hidden so the
-    /// surface never implies the option does not exist.
+    /// Distinguish a missing account from an unavailable authorization flow.
     private var googlePlaceholderRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: SettingsLayout.symbolSpacing) {
             SettingsSymbol(symbolName: "g.circle", color: theme.textTertiary)
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                HStack(spacing: BrevSpacing.xs) {
-                    Text(String(localized: "Google Calendar & Contacts", bundle: .module))
-                        .brevFont(.body)
-                        .foregroundStyle(theme.textTertiary.color)
-                    Text(String(localized: "Not available yet", bundle: .module))
-                        .brevFont(.caption)
-                        .foregroundStyle(theme.textTertiary.color)
-                        .padding(.horizontal, BrevSpacing.xxs)
-                        .padding(.vertical, 1)
-                        .settingsInlineSurface(cornerRadius: BrevRadius.sm)
-                }
-                Text(String(
-                    localized: "Enable PIM features on a connected Google account with feature-triggered authorization.",
-                    bundle: .module
-                ))
-                .brevFont(.caption)
-                .foregroundStyle(theme.textTertiary.color)
-                .fixedSize(horizontal: false, vertical: true)
+                Text(String(localized: "Google Calendar, Contacts & Tasks", bundle: .module))
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(googleAccounts.isEmpty
+                    ? String(localized: "Add a Google account to choose which services to sync.", bundle: .module)
+                    : String(localized: "Not available yet", bundle: .module))
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.textTertiary.color)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.vertical, BrevSpacing.xxs)
@@ -705,8 +716,10 @@ struct PIMSourceConnectSheet: View {
     /// Returns true when the action succeeded and the sheet should close.
     let onSubmit: (PIMDAVConnectForm) async -> Bool
 
-    @State private var form = PIMDAVConnectForm()
+    private let hasPresetKind: Bool
+    @State private var form: PIMDAVConnectForm
     @State private var didAttemptSubmit = false
+    @State private var submission: Task<Void, Never>?
 
     init(
         title: String,
@@ -715,6 +728,7 @@ struct PIMSourceConnectSheet: View {
         isSubmitting: Bool,
         connectError: String?,
         isPushed: Bool = false,
+        initialForm: PIMDAVConnectForm? = nil,
         /// Seeds the post-submit state; only tests and previews pass true.
         didAttemptSubmit: Bool = false,
         onSubmit: @escaping (PIMDAVConnectForm) async -> Bool
@@ -726,6 +740,8 @@ struct PIMSourceConnectSheet: View {
         self.connectError = connectError
         self.isPushed = isPushed
         self.onSubmit = onSubmit
+        hasPresetKind = initialForm != nil
+        _form = State(initialValue: initialForm ?? PIMDAVConnectForm())
         _didAttemptSubmit = State(initialValue: didAttemptSubmit)
     }
 
@@ -742,9 +758,21 @@ struct PIMSourceConnectSheet: View {
 
     private var formContent: some View {
         SwiftUI.Form(content: {
+            issueCallouts
             if showsEndpointFields {
-                Section(String(localized: "Source", bundle: .module)) {
-                    kindPicker
+                Section {
+                    if !hasPresetKind { kindPicker }
+                    Toggle(PIMSourceRowPresentation.editingToggleTitle, isOn: $form.allowEditing)
+                    Text(verbatim: PIMSourceSetupCopy.editingConsent)
+                        .brevFont(.callout)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: PIMSourceSetupCopy.syncConsent)
+                        .brevFont(.callout)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                } header: {
+                    Text("Source", bundle: .module)
                 }
                 Section(
                     header: Text(String(localized: "Server", bundle: .module)),
@@ -769,12 +797,12 @@ struct PIMSourceConnectSheet: View {
                     displayNameField
                 }
             }
-            issueCallouts
         })
         #if os(macOS)
         .formStyle(.grouped)
         #endif
         .navigationTitle(title)
+        .onDisappear { submission?.cancel() }
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -789,8 +817,9 @@ struct PIMSourceConnectSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(submitTitle) {
                         didAttemptSubmit = true
-                        Task {
-                            if await onSubmit(form) {
+                        submission = Task {
+                            defer { submission = nil }
+                            if await onSubmit(form), !Task.isCancelled {
                                 dismiss()
                             }
                         }
@@ -801,7 +830,7 @@ struct PIMSourceConnectSheet: View {
     }
 
     private var canSubmit: Bool {
-        guard !isSubmitting else { return false }
+        guard !isSubmitting, submission == nil else { return false }
         return showsEndpointFields ? form.isValid : form.resolvedCredential() != nil
     }
 
@@ -928,7 +957,10 @@ struct PIMSourceConnectSheet: View {
     }
 
     private var visibleIssues: [PIMDAVConnectForm.Issue] {
-        guard didAttemptSubmit || hasAnyInput else { return [] }
+        // A preset account already supplies an address. Show validation as
+        // soon as a credential is entered, even if Connect is still disabled.
+        guard didAttemptSubmit || (hasPresetKind ? !form.password.isEmpty || !form.bearerToken.isEmpty : hasAnyInput)
+        else { return [] }
         return showsEndpointFields
             ? form.issues
             : form.issues.filter {

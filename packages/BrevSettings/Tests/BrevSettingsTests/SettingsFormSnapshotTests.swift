@@ -20,9 +20,8 @@ import SwiftUI
 import Testing
 import UIKit
 
-/// iPhone Settings panes render as inset-grouped forms: root list, Accounts,
-/// Notifications and Appearance in light, dark and accessibility-3 text.
-@Suite("Settings forms on iPhone", .serialized)
+/// Compact Settings uses grouped forms. Regular width keeps the category list beside the pane.
+@Suite("Settings forms on iOS", .serialized)
 @MainActor
 struct SettingsFormSnapshotTests {
     enum Variant: String, CaseIterable {
@@ -57,7 +56,13 @@ struct SettingsFormSnapshotTests {
         func cleanUp() { defaults.removePersistentDomain(forName: suite) }
     }
 
-    private func snapshot(_ name: String, variant: Variant, _ content: (Fixture) -> some View) throws {
+    private func snapshot(
+        _ name: String,
+        variant: Variant,
+        sizeClass: UIUserInterfaceSizeClass = .compact,
+        height: CGFloat? = nil,
+        _ content: (Fixture) -> some View
+    ) throws {
         let fixture = try Fixture(variant: variant)
         defer { fixture.cleanUp() }
         let theme = fixture.theme
@@ -67,14 +72,15 @@ struct SettingsFormSnapshotTests {
             .environment(\.colorScheme, variant.isDark ? .dark : .light)
             .environment(\.dynamicTypeSize, variant == .ax3 ? .accessibility3 : .large)
         let host = UIHostingController(rootView: view)
+        let width: CGFloat = sizeClass == .regular ? 1024 : 375
         let traits = UITraitCollection(traitsFrom: [
             UITraitCollection(displayScale: 2),
-            UITraitCollection(horizontalSizeClass: .compact),
+            UITraitCollection(horizontalSizeClass: sizeClass),
             UITraitCollection(userInterfaceStyle: variant.isDark ? .dark : .light)
         ])
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 375, height: variant.height), traits: traits),
+            as: .image(size: CGSize(width: width, height: height ?? variant.height), traits: traits),
             named: "\(name)-\(variant.rawValue)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil,
             testName: "forms"
@@ -85,6 +91,19 @@ struct SettingsFormSnapshotTests {
     func root(variant: Variant) throws {
         try snapshot("root", variant: variant) { fixture in
             SettingsRootHost(accountStore: fixture.accountStore, settingsStore: fixture.store)
+        }
+    }
+
+    @Test("regular width shows the selected category alongside its pane")
+    func splitRoot() throws {
+        try snapshot("split-root", variant: .dark, sizeClass: .regular, height: 640) { fixture in
+            SettingsView(
+                accountStore: fixture.accountStore,
+                activeTheme: .constant(fixture.theme),
+                initialAccounts: [fixture.account],
+                initialCurrentAccountID: fixture.account.id,
+                settingsStore: fixture.store
+            )
         }
     }
 
@@ -113,8 +132,7 @@ struct SettingsFormSnapshotTests {
                 NotificationSection(
                     settingsStore: fixture.store,
                     accounts: [fixture.account],
-                    authorizationStatus: { .denied },
-                    showPushRelaySection: false
+                    authorizationStatus: { .denied }
                 )
                 .navigationTitle("Notifications")
             }
@@ -123,7 +141,9 @@ struct SettingsFormSnapshotTests {
 
     @Test("sign-in code consent shows switches only for assessed accounts", arguments: Variant.allCases)
     func signInCodes(variant: Variant) throws {
-        try snapshot("signin-codes", variant: variant) { fixture in
+        // The after-use picker row (#239) makes the AX3 form taller than the
+        // shared 1800 pt canvas, which would cut off the footer.
+        try snapshot("signin-codes", variant: variant, height: variant == .ax3 ? 2000 : nil) { fixture in
             let other = BrevAccount(id: "imap", displayName: "Work IMAP", emailAddress: "work@ogard.example")
             return NavigationStack {
                 Form {
@@ -151,15 +171,37 @@ struct SettingsFormSnapshotTests {
         }
     }
 
-    @Test("calendar & contacts sources list one line per collection", arguments: Variant.allCases)
+    @Test("the dark picker previews both terminal palettes", arguments: Variant.allCases)
+    func themePicker(variant: Variant) throws {
+        var settings = AppearanceThemeSettings.defaults
+        settings.selectTheme(.basaltShore)
+        try snapshot("themes", variant: variant) { _ in
+            ThemePickerSheet(themeSettings: .constant(settings), initialMode: .dark, onSettingsChanged: {})
+        }
+    }
+
+    @Test("mail setup offers optional sync for DAV services", arguments: Variant.allCases)
+    func sourceSetup(variant: Variant) async throws {
+        let model = try await PIMSourcesFixture.model()
+        try snapshot("source-setup", variant: variant) { _ in
+            PIMSourceOnboardingView(
+                account: BrevAccount(id: "new", displayName: "Work", emailAddress: "work@example.org"),
+                model: model,
+                kinds: PIMSourceKind.allCases,
+                onFinish: {}
+            )
+        }
+    }
+
+    @Test("source switches align and collection names wrap at accessibility sizes", arguments: Variant.allCases)
     func pimSources(variant: Variant) async throws {
         let model = try await PIMSourcesFixture.model()
-        try snapshot("pim-sources", variant: variant) { _ in
+        try snapshot("pim-sources", variant: variant) { fixture in
             NavigationStack {
-                Form {
-                    PIMSourcesSettingsView(model: model, googleAccounts: [])
-                }
-                .navigationTitle("Calendar & Contacts")
+                CalendarContactsSection(model: model)
+                    .defaultAppStorage(fixture.defaults)
+                    .navigationTitle(SettingsSection.calendarContacts.compactTitle)
+                    .navigationBarTitleDisplayMode(.inline)
             }
         }
     }

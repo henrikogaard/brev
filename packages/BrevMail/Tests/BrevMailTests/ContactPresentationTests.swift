@@ -103,6 +103,33 @@ struct ContactPresentationTests {
         #expect(ContactPresentation.subtitle(for: Self.contact()) == nil)
     }
 
+    @Test("the subtitle skips empty fields and repeated names")
+    func cleanSubtitle() {
+        var contact = Self.contact(
+            organization: " Ada Lovelace ", jobTitle: " \n",
+            emails: [.init(value: " "), .init(value: " ada@example.com ")],
+            phones: [.init(value: " +47 999 ")]
+        )
+        #expect(ContactPresentation.subtitle(for: contact) == "ada@example.com")
+        contact.displayName = "ADA@example.com"
+        contact.organization = nil
+        #expect(ContactPresentation.subtitle(for: contact) == "+47 999")
+        contact.phones = []
+        #expect(ContactPresentation.subtitle(for: contact) == nil)
+        contact.jobTitle = " Engineer "
+        contact.organization = "Engineer"
+        #expect(ContactPresentation.subtitle(for: contact) == "Engineer")
+    }
+
+    @Test("Contact detail leaves contact methods in their own sections")
+    func detailSubtitle() {
+        var contact = Self.contact(emails: [.init(value: "ada@example.com")], phones: [.init(value: "+47 999")])
+        #expect(ContactPresentation.subtitle(for: contact, includesContactMethods: false) == nil)
+        #expect(ContactPresentation.subtitle(for: contact) == "ada@example.com")
+        contact.organization = "Studio North"
+        #expect(ContactPresentation.subtitle(for: contact, includesContactMethods: false) == "Studio North")
+    }
+
     // MARK: - Field labels
 
     @Test("standard vCard-style labels use localized field types")
@@ -156,6 +183,8 @@ struct ContactPresentationTests {
 
     @Test("section key is the uppercased first letter, or #")
     func sectionKey() {
+        #expect(ContactPresentation.sectionKey(for: Self.contact(displayName: "  åse")) == "Å")
+        #expect(ContactPresentation.sectionKey(for: Self.contact(displayName: "Øyvind")) == "Ø")
         #expect(
             ContactPresentation.sectionKey(
                 for: Self.contact(displayName: "ada")

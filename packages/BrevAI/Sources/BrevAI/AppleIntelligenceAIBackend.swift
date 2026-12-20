@@ -246,6 +246,16 @@ public struct AppleIntelligenceAIBackend: AIBackend {
     public let contextBudget: AIBackendContextBudget?
     public let isOnDeviceZeroNetwork = true
 
+    /// Advertises `.streaming` on OS 26+ where `FoundationModels` supports streaming responses.
+    public var capabilities: AICapabilities {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, iOS 26.0, *) {
+            return [.streaming]
+        }
+        #endif
+        return []
+    }
+
     private let effectiveBudget: AIBackendContextBudget
     private let availability: @Sendable () -> AppleIntelligenceAvailability
     private let generator: any AppleIntelligenceTextGenerating
@@ -316,6 +326,95 @@ public struct AppleIntelligenceAIBackend: AIBackend {
         let prompt = Self.formatPrompt(from: bounded.messages)
         let result = try await generator.respond(instructions: instructions, prompt: prompt)
         return AIResponse(text: result)
+    }
+
+    public func streamTurn(
+        _ request: AIAgentTurnRequest
+    ) -> AsyncThrowingStream<AIStreamEvent, Error> {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, iOS 26.0, *), generator is SystemAppleIntelligenceGenerator {
+            return AsyncThrowingStream { continuation in
+                let task = Task {
+                    do {
+                        let status = availability()
+                        guard status.isSelectable else {
+                            throw AIBackendError.unavailable(status.settingsStatusMessage)
+                        }
+                        var instructionsParts = [AISafetyPolicy.untrustedMailSystemInstruction]
+                        var chatMessages: [AIMessage] = []
+                        for msg in request.messages {
+                            switch msg {
+                            case .system(let text):
+                                if !text.isEmpty { instructionsParts.append(text) }
+                            case .user(let text):
+                                chatMessages.append(AIMessage(role: .user, content: text))
+                            case .assistant(let text, _):
+                                if !text.isEmpty { chatMessages.append(AIMessage(role: .assistant, content: text)) }
+                            case .toolResult(let result):
+                                chatMessages.append(AIMessage(role: .user, content: "Tool \(result.name):\n\(result.content)"))
+                            }
+                        }
+                        let bounded = try AISafetyPolicy.validatedMessages(
+                            chatMessages.isEmpty ? [AIMessage(role: .user, content: "")] : chatMessages,
+                            budget: effectiveBudget
+                        )
+                        let session = LanguageModelSession(
+                            model: SystemLanguageModel.default,
+                            instructions: instructionsParts.joined(separator: "\n\n")
+                        )
+                        let prompt = Self.formatPrompt(from: bounded.messages)
+                        var emittedPrefixCount = 0
+                        for try await snapshot in session.streamResponse(to: prompt) {
+                            let full = snapshot.content
+                            if full.count > emittedPrefixCount {
+                                let startIdx = full.index(full.startIndex, offsetBy: emittedPrefixCount)
+                                let delta = String(full[startIdx...])
+                                emittedPrefixCount = full.count
+                                if !delta.isEmpty {
+                                    continuation.yield(.textDelta(delta))
+                                }
+                            }
+                        }
+                        continuation.yield(.completed(usage: nil))
+                        continuation.finish()
+                    } catch {
+                        continuation.finish(throwing: error)
+                    }
+                }
+                continuation.onTermination = { _ in task.cancel() }
+            }
+        }
+        #endif
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let systemParts = request.messages.compactMap { msg -> String? in
+                        if case .system(let text) = msg { return text }
+                        return nil
+                    }
+                    let aiMessages: [AIMessage] = request.messages.compactMap { msg in
+                        switch msg {
+                        case .system: return nil
+                        case .user(let text): return AIMessage(role: .user, content: text)
+                        case .assistant(let text, _): return text.isEmpty ? nil : AIMessage(role: .assistant, content: text)
+                        case .toolResult(let result): return AIMessage(role: .user, content: result.content)
+                        }
+                    }
+                    let response = try await generateReply(
+                        to: aiMessages.isEmpty ? [AIMessage(role: .user, content: "")] : aiMessages,
+                        instruction: systemParts.isEmpty ? nil : systemParts.joined(separator: "\n\n")
+                    )
+                    if !response.text.isEmpty {
+                        continuation.yield(.textDelta(response.text))
+                    }
+                    continuation.yield(.completed(usage: nil))
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 
     private static func formatPrompt(from messages: [AIMessage]) -> String {

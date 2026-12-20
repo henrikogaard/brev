@@ -413,6 +413,7 @@ struct BackupTests {
         let sourceStore = try makeStore("source")
         var sourceNotifications = sourceStore.notificationSettings()
         sourceNotifications.notificationsEnabled = true
+        sourceNotifications.newMailSound = .chime
         sourceStore.save(sourceNotifications)
         let url = try await writeBackup(to: directory, settings: SettingsBackupCodec.export(from: sourceStore))
 
@@ -423,11 +424,13 @@ struct BackupTests {
         let json = try #require(String(data: data, encoding: .utf8))
         #expect(!json.contains("backgroundMailEnabled"))
         #expect(!json.contains("launchAtLoginRequested"))
+        #expect(!json.contains("newMailSound"))
 
         let targetStore = try makeStore("target")
         var targetNotifications = targetStore.notificationSettings()
         targetNotifications.backgroundMailEnabled = true
         targetNotifications.launchAtLoginRequested = true
+        targetNotifications.newMailSound = .tap
         targetStore.save(targetNotifications)
 
         let preview = try BackupReader.validate(url: url)
@@ -437,6 +440,7 @@ struct BackupTests {
         #expect(restored.notificationsEnabled == true)
         #expect(restored.backgroundMailEnabled == true)
         #expect(restored.launchAtLoginRequested == true)
+        #expect(restored.newMailSound == .tap)
     }
 
     @Test("CalDAV credential pointer is stripped and the local one survives")
@@ -496,8 +500,7 @@ struct BackupTests {
             "aiWriterSettings": "may reference AI provider API keys",
             "aiProviderConfigurations": "contains provider API keys",
             "aiProviderAssignments": "references provider API keys",
-            "securityKeyMaterialSettings": "key material never leaves the device",
-            "pushRelaySettings": "device-local push relay config and device client ID never leave the device"
+            "securityKeyMaterialSettings": "key material never leaves the device"
         ]
         // The static accessor inventory of SettingsPersistenceStore.
         let allAccessors: Set<String> = included.union(excluded.keys)
@@ -508,8 +511,8 @@ struct BackupTests {
             .subtracting(["relatedMailAutoLoadAccountIDs"])
         #expect(payloadFields.count == 25)
         #expect(included.count == 25)
-        #expect(allAccessors.count == 31)
-        #expect(excluded.count == 6)
+        #expect(allAccessors.count == 30)
+        #expect(excluded.count == 5)
     }
 
     @Test("Related-mail consent exports only enabled accounts")

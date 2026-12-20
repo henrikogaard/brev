@@ -45,6 +45,7 @@ struct NewMailNotificationPolicyTests {
     @Test("account override can suppress notifications and sound")
     func accountOverrideControlsNotificationsAndSound() {
         var settings = Self.settings()
+        settings.newMailSound = .ripple
         settings.setAccountOverride(
             accountID: "muted",
             notificationsEnabled: false,
@@ -219,6 +220,61 @@ struct NewMailNotificationPolicyTests {
         #expect(payload.userInfo["snippet"] == nil)
         #expect(payload.userInfo["date"] == nil)
         #expect(!payload.playSound)
+    }
+
+    @Test("live arrival is eligible for an unread Inbox message")
+    func liveArrivalEligibleForUnreadInbox() {
+        let header = Self.liveHeader(folderID: "INBOX", isRead: false)
+        #expect(NewMailNotificationPolicy.isEligibleLiveArrival(
+            folderID: "INBOX", inboxFolderID: "INBOX", preview: header
+        ))
+    }
+
+    @Test("live arrival is not eligible outside the Inbox")
+    func liveArrivalNotEligibleOutsideInbox() {
+        for folderID in ["SENT", "DRAFT", "SPAM", "TRASH"] {
+            let header = Self.liveHeader(folderID: folderID, isRead: false)
+            #expect(!NewMailNotificationPolicy.isEligibleLiveArrival(
+                folderID: folderID, inboxFolderID: "INBOX", preview: header
+            ))
+        }
+    }
+
+    @Test("live arrival is not eligible when already read")
+    func liveArrivalNotEligibleWhenRead() {
+        let header = Self.liveHeader(folderID: "INBOX", isRead: true)
+        #expect(!NewMailNotificationPolicy.isEligibleLiveArrival(
+            folderID: "INBOX", inboxFolderID: "INBOX", preview: header
+        ))
+    }
+
+    @Test("live arrival is not eligible without a known Inbox")
+    func liveArrivalNotEligibleWithoutInbox() {
+        #expect(!NewMailNotificationPolicy.isEligibleLiveArrival(
+            folderID: "INBOX", inboxFolderID: nil, preview: nil
+        ))
+    }
+
+    @Test("live arrival with no cached header in the Inbox is eligible")
+    func liveArrivalEligibleWithoutPreview() {
+        #expect(NewMailNotificationPolicy.isEligibleLiveArrival(
+            folderID: "INBOX", inboxFolderID: "INBOX", preview: nil
+        ))
+    }
+
+    private static func liveHeader(folderID: String, isRead: Bool) -> MessageHeader {
+        MessageHeader(
+            id: "\(folderID):1",
+            threadID: "<1@example.org>",
+            folderID: folderID,
+            from: Correspondent(name: "A", email: "a@example.org"),
+            to: [Correspondent(email: "henrik@example.org")],
+            subject: "Hi",
+            snippet: "",
+            date: date(hour: 11),
+            isRead: isRead,
+            isFlagged: false
+        )
     }
 
     @Test("message preview uses matching visible header")

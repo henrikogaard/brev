@@ -758,6 +758,7 @@ struct GmailAPIBackendTests {
         #expect(await transport.fullMessageRequestCount() == 0)
         #expect(await transport.maximumConcurrentRequests() > 1)
         #expect(await transport.maximumConcurrentRequests() <= 4)
+        #expect(await transport.batchCallSizes == [8])
     }
 
     @Test("cached folder rows remain readable when the remote listing fails")
@@ -813,6 +814,22 @@ struct GmailAPIBackendTests {
         #expect(mailBackend.capabilities.contains(.labels))
         #expect(mailBackend.capabilities.contains(.historyDeltaSync))
         #expect(try await mailBackend.currentMailbox().displayName == "Henrik Workspace")
+    }
+
+    @Test("message headers carry Gmail inbox category labels")
+    func headersCarryInboxCategoryLabels() async throws {
+        let message = Self.message(id: "m-cat", threadID: "t-cat", labels: ["INBOX", "CATEGORY_PROMOTIONS"])
+        let transport = StubGmailTransport(
+            labels: [GmailLabel(id: "INBOX", name: "Inbox", type: "system")],
+            pages: [GmailMessagePage(messages: [GmailMessageReference(id: "m-cat", threadID: "t-cat")])],
+            messages: [message]
+        )
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: InMemoryGmailAccountStore())
+        let mailBackend: any MailBackend = backend
+        try await mailBackend.connect()
+        let folder = try #require(try await mailBackend.folders().first)
+        let page = try await mailBackend.messages(in: folder, pageToken: nil)
+        #expect(page.headers[0].labels.contains("\\CATEGORY_PROMOTIONS"))
     }
 
     @Test("lists each account-wide Gmail message once and preserves thread identity")
@@ -1141,6 +1158,10 @@ struct GmailAPIBackendTests {
         let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
         let local = try await backend.search(SearchQuery(folderID: "ALL_MAIL", execution: .cacheOnly))
         #expect(local.map(\.id) == ["kept"])
+        let allFolders = try await backend.search(SearchQuery(execution: .cacheOnly))
+        #expect(allFolders.map(\.id) == ["kept"])
+        let explicit = try await backend.search(SearchQuery(folderID: "TRASH", execution: .cacheOnly))
+        #expect(explicit.map(\.id) == ["trash"])
         try await backend.connect()
         defer { Task { await backend.disconnect() } }
         let online = try await backend.search(SearchQuery(folderID: "ALL_MAIL", execution: .serverOnly))
@@ -1260,6 +1281,44 @@ struct GmailAPIBackendTests {
         let results = try await backend.search(SearchQuery(folderID: "projects", execution: .cacheOnly))
         #expect(results.map(\.id) == ["both"])
         #expect(results.first?.folderID == "projects")
+    }
+
+    @Test("cachedFolders works disconnected with canonical Trash/Spam roles and fails closed when cache is empty")
+    func cachedFoldersWorksDisconnectedAndFailsClosedWhenEmpty() async throws {
+        // 1. Disconnected with cached labels -> succeeds without calling folders(), includes TRASH & SPAM roles.
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(Self.snapshot(messages: [Self.message(
+            id: "m-inbox",
+            threadID: "t1",
+            labels: ["INBOX"]
+        )]))
+        let disconnectedWithCache = GmailAPIBackend(
+            account: Self.account,
+            transport: StubGmailTransport(),
+            store: store
+        )
+        await #expect(throws: MailBackendError.self) {
+            _ = try await disconnectedWithCache.folders()
+        }
+        let cached = try await disconnectedWithCache.cachedFolders()
+        #expect(cached.contains(where: { $0.id == "INBOX" && $0.role == .inbox }))
+        #expect(cached.contains(where: { $0.role == .trash }))
+        #expect(cached.contains(where: { $0.role == .spam }))
+
+        let sourceID = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+        let scopedCached = try await disconnectedWithCache.cachedFolders(in: sourceID)
+        #expect(scopedCached.contains(where: { $0.id == "INBOX" }))
+
+        // 2. Disconnected with empty/unsynced store -> throws MailBackendError.notConnected (fail closed).
+        let emptyStore = InMemoryGmailAccountStore()
+        let disconnectedEmpty = GmailAPIBackend(
+            account: Self.account,
+            transport: StubGmailTransport(),
+            store: emptyStore
+        )
+        await #expect(throws: MailBackendError.self) {
+            _ = try await disconnectedEmpty.cachedFolders()
+        }
     }
 
     @Test("Gmail search returns a match beyond the former five-thousand cap")
@@ -1792,6 +1851,20 @@ private actor StubGmailTransport: GmailAPITransporting {
     ) async throws -> GmailMessagePage {
         self.includeSpamTrash = includeSpamTrash
         return try await listMessages(labelID: labelID, query: query, pageToken: pageToken, maxResults: maxResults)
+    }
+
+    private(set) var batchCallSizes: [Int] = []
+
+    func getMessages(
+        messageIDs: [String],
+        format: GmailMessageFormat,
+        metadataHeaders: [String],
+        maxConcurrentRequests: Int
+    ) async throws -> [String: Result<GmailMessage, GmailAPIError>] {
+        batchCallSizes.append(messageIDs.count)
+        return try await gmailFetchIndividually(ids: messageIDs, maxConcurrent: maxConcurrentRequests) { id in
+            try await self.getMessage(messageID: id, format: format)
+        }
     }
 
     func getMessage(messageID: String, format: GmailMessageFormat) async throws -> GmailMessage {

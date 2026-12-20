@@ -459,8 +459,8 @@ struct IMAPSMTPBackendTests {
         #expect(await draftStore.conflictDraftIDs.isEmpty)
     }
 
-    @Test("opening a message cancels pending stale cache refreshes")
-    func openingMessageCancelsPendingStaleCacheRefreshes() async throws {
+    @Test("opening a message defers pending stale cache refreshes until the read ends")
+    func openingMessageDefersPendingStaleCacheRefreshes() async throws {
         let header = MessageHeader(
             id: "Archive:1",
             threadID: "Archive:1",
@@ -477,6 +477,7 @@ struct IMAPSMTPBackendTests {
             ],
         ])
         let listingRecorder = MessageListingRecorder(messages: [])
+        let listingBarrier = CancellableBarrier()
         let bodyRecorder = MessageBodyRecorder()
         let backend = IMAPSMTPBackend(
             account: Self.account,
@@ -492,7 +493,8 @@ struct IMAPSMTPBackendTests {
                 ),
             ] },
             listMessages: { configuration, credential, folderID, pageToken, limit in
-                try await listingRecorder.listMessages(
+                try await listingBarrier.pass()
+                return try await listingRecorder.listMessages(
                     configuration: configuration,
                     credential: credential,
                     folderID: folderID,
@@ -514,11 +516,104 @@ struct IMAPSMTPBackendTests {
 
         try await backend.connect()
         _ = try await backend.messages(in: archive, pageToken: nil)
+        // Listings wait at the barrier, so a refresh that outlives its grace
+        // period on a slow runner still cannot list before the read cancels it.
         _ = try await backend.body(for: "INBOX:1")
-        try await Task.sleep(nanoseconds: 300_000_000)
 
+        // The read cancelled the refresh rather than waiting behind it…
         #expect(await bodyRecorder.callCount == 1)
         #expect(await listingRecorder.callCount == 0)
+        await listingBarrier.open()
+        // …and the refresh runs once afterwards, so a changed UIDVALIDITY is
+        // still noticed on a cached relaunch (#269).
+        let deadline = ContinuousClock.now + .seconds(5)
+        while await listingRecorder.callCount == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await listingRecorder.callCount == 1)
+    }
+
+    @Test("a refresh that completes during a message open is not repeated after it")
+    func refreshCompletedDuringMessageOpenIsNotRepeated() async throws {
+        let header = MessageHeader(
+            id: "Archive:1",
+            threadID: "Archive:1",
+            folderID: "Archive",
+            from: Correspondent(email: "person@example.org"),
+            to: [Correspondent(email: "recipient@example.org")],
+            subject: "Cached",
+            snippet: "Cached message",
+            date: Date(timeIntervalSince1970: 1)
+        )
+        let headerCache = InMemoryIMAPMailboxHeaderCache(snapshotsByFolderByAccount: [
+            Self.account.id: [
+                "Archive": IMAPMailboxHeaderCacheSnapshot(headers: [header]),
+            ],
+        ])
+        let listingRecorder = MessageListingRecorder(messages: [])
+        let listingBarrier = CancellableBarrier()
+        let bodyRecorder = MessageBodyRecorder()
+        let bodyGate = AsyncGate()
+        let backend = IMAPSMTPBackend(
+            account: Self.account,
+            configuration: Self.configuration,
+            credential: Self.credential,
+            listFolders: { _, _ in [
+                IMAPFolderListing(
+                    path: "INBOX",
+                    displayName: "Inbox",
+                    delimiter: "/",
+                    flags: [],
+                    role: .inbox
+                ),
+            ] },
+            listMessages: { configuration, credential, folderID, pageToken, limit in
+                try await listingBarrier.pass()
+                return try await listingRecorder.listMessages(
+                    configuration: configuration,
+                    credential: credential,
+                    folderID: folderID,
+                    pageToken: pageToken,
+                    limit: limit
+                )
+            },
+            fetchMessageBody: { configuration, credential, folderID, uid in
+                await bodyGate.enterAndWait()
+                return await bodyRecorder.recordFetch(
+                    configuration: configuration,
+                    credential: credential,
+                    folderID: folderID,
+                    uid: uid
+                )
+            },
+            headerCache: headerCache
+        )
+        let archive = Folder(id: "Archive", name: "Archive", role: .archive)
+
+        try await backend.connect()
+        _ = try await backend.messages(in: archive, pageToken: nil)
+        // A slow message open cancels that refresh and remembers the folder.
+        // Listings wait at the barrier until then, so the cancelled refresh
+        // never lists even if it outlived its grace period on a slow runner.
+        let read = Task { try await backend.body(for: "INBOX:1") }
+        try await bodyGate.waitUntilEntered()
+        await listingBarrier.open()
+        // A second cached listing during the open schedules a newer refresh,
+        // which runs to completion while the open is still in progress.
+        _ = try await backend.messages(in: archive, pageToken: nil)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while await listingRecorder.callCount == 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(await listingRecorder.callCount == 1)
+        try await Task.sleep(for: .milliseconds(200))
+
+        await bodyGate.release()
+        _ = try await read.value
+        // Past the 200 ms grace: the cancelled refresh was not re-queued.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(await listingRecorder.callCount == 1)
     }
 
     @Test("sync health does not wait for a slow cache size scan")
@@ -2306,6 +2401,45 @@ struct IMAPSMTPBackendTests {
         #expect(await sourceCache.source(accountID: Self.account.id, messageID: "INBOX:2") == nil)
         let snapshot = await headerCache.snapshot(accountID: Self.account.id, folderID: "INBOX")
         #expect(snapshot?.headers.map(\.id) == ["INBOX:1", "INBOX:2"])
+    }
+
+    @Test("applyRetention removes only cached old sources, and a repeated sweep removes none")
+    func applyRetentionRemovesOnlyCachedOldSources() async throws {
+        let headerCache = InMemoryIMAPMailboxHeaderCache()
+        let sourceCache = RemovalCountingIMAPMessageSourceCache()
+        let now = Date()
+        let headers = (1 ... 100).map { uid in
+            Self.retentionHeader(id: "INBOX:\(uid)", date: now.addingTimeInterval(-60 * 86400 - Double(uid) * 60))
+        }
+        await headerCache.setSnapshot(
+            IMAPMailboxHeaderCacheSnapshot(headers: headers, nextPageToken: nil),
+            accountID: Self.account.id,
+            folderID: "INBOX"
+        )
+        let cached = ["INBOX:10", "INBOX:20", "INBOX:30"]
+        for id in cached {
+            await sourceCache.setSource(
+                IMAPMessageSource(uid: 1, rawMessage: "old body"),
+                accountID: Self.account.id,
+                messageID: id
+            )
+        }
+        let backend = IMAPSMTPBackend(
+            account: Self.account,
+            configuration: Self.configuration,
+            credential: Self.credential,
+            listFolders: { _, _ in [] },
+            headerCache: headerCache,
+            sourceCache: sourceCache
+        )
+
+        await backend.applyRetention(folderID: "INBOX", retentionDays: 30, keepsBodies: true)
+        #expect(await Set(sourceCache.removedMessageIDs) == Set(cached))
+        #expect(await sourceCache.removedMessageIDs.count == cached.count)
+        #expect(await sourceCache.cachedMessageIDs(accountID: Self.account.id, folderID: "INBOX").isEmpty)
+
+        await backend.applyRetention(folderID: "INBOX", retentionDays: 30, keepsBodies: true)
+        #expect(await sourceCache.removedMessageIDs.count == cached.count)
     }
 
     @Test("applyRetention never evicts a kept-offline (pinned) body in the age-window mode")
@@ -8722,31 +8856,32 @@ struct IMAPSMTPBackendTests {
         let stream = backend.subscribeToChanges()
 
         // Default focus is INBOX until another folder becomes active.
-        try await idle.waitUntilSubscribed("INBOX")
+        let firstInbox = try await idle.waitForOnlySubscription(to: "INBOX")
 
         let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
         let archive = Folder(id: "Archive", name: "Archive", role: .archive)
         _ = try await backend.messages(in: inbox, pageToken: nil)
         _ = try await backend.messages(in: archive, pageToken: nil)
-        try await idle.waitUntilSubscribed("Archive")
+        _ = try await idle.waitForOnlySubscription(to: "Archive")
+        guard case .terminated = firstInbox.yield(.exists(count: 2)) else {
+            Issue.record("The old INBOX watcher still accepted events while Archive was selected")
+            return
+        }
 
-        // Single-watcher policy: while Archive is selected, INBOX events are not
-        // observed until focus returns to INBOX.
+        // The foreground fetch can itself publish messagesAdded. Introduce the
+        // new message only after it returns and the new INBOX stream is ready.
+        _ = try await backend.messages(in: inbox, pageToken: nil)
+        let secondInbox = try await idle.waitForOnlySubscription(to: "INBOX")
         await recorder.setMessages([
             Self.messageListing(uid: 2, subject: "New inbox"),
             Self.messageListing(uid: 1, subject: "Existing inbox"),
         ])
-        await idle.emit(.exists(count: 2), to: "INBOX")
-        try await Task.sleep(nanoseconds: 50_000_000)
-
-        // Returning focus to INBOX restarts the single watcher there.
-        _ = try await backend.messages(in: inbox, pageToken: nil)
-        try await idle.waitUntilSubscribed("INBOX")
-        await idle.emit(.exists(count: 2), to: "INBOX")
+        secondInbox.yield(.exists(count: 2))
 
         let event = try await nextIMAPEvent(from: stream)
         #expect(event == .messagesAdded(folderID: "INBOX", messageIDs: ["INBOX:2"]))
-        await idle.finishAll()
+        #expect(await recorder.requestedFolderIDs == ["INBOX", "Archive", "INBOX", "INBOX"])
+        secondInbox.finish()
     }
 
     @Test("paginating offline after a cached first page ends gracefully")
@@ -9820,6 +9955,94 @@ struct IMAPSMTPBackendTests {
         #expect(oldBody.plainText?.trimmingCharacters(in: .whitespacesAndNewlines) == "Old body.")
         #expect(newBody.plainText?.trimmingCharacters(in: .whitespacesAndNewlines) == "New body.")
         #expect(await sourceRecorder.callCount == 2)
+    }
+
+    @Test("UIDVALIDITY changes invalidate cached IMAP attachment parts")
+    func uidValidityChangesInvalidateCachedIMAPPartData() async throws {
+        actor PartFetchRecorder {
+            var responses: [Data]
+            private(set) var callCount = 0
+
+            init(responses: [Data]) {
+                self.responses = responses
+            }
+
+            func next() -> Data {
+                callCount += 1
+                if !responses.isEmpty {
+                    return responses.removeFirst()
+                }
+                return Data()
+            }
+        }
+
+        let listingRecorder = MessageListingRecorder(page: IMAPMessageListingPage(
+            messages: [Self.messageListing(uid: 43, subject: "Original")],
+            uidValidity: 100,
+            nextPageToken: nil
+        ))
+        let partRecorder = PartFetchRecorder(responses: [
+            Data("Old part bytes".utf8),
+            Data("New part bytes".utf8),
+        ])
+        let part = IMAPMessagePartReference(
+            messageID: "INBOX:43",
+            section: "2",
+            transferEncoding: "base64"
+        )
+        let attachment = Attachment(
+            id: "INBOX:43:attachment:1",
+            name: "invite.ics",
+            mimeType: "text/calendar",
+            sizeBytes: 14,
+            resource: part.resource
+        )
+        let backend = IMAPSMTPBackend(
+            account: Self.account,
+            configuration: Self.configuration,
+            credential: Self.credential,
+            listFolders: { _, _ in [
+                IMAPFolderListing(
+                    path: "INBOX",
+                    displayName: "Inbox",
+                    delimiter: "/",
+                    flags: [],
+                    role: .inbox
+                ),
+            ] },
+            listMessages: { configuration, credential, folderID, pageToken, limit in
+                try await listingRecorder.listMessages(
+                    configuration: configuration,
+                    credential: credential,
+                    folderID: folderID,
+                    pageToken: pageToken,
+                    limit: limit
+                )
+            },
+            fetchMessagePart: { _, _, _, _, _, _ in
+                await partRecorder.next()
+            }
+        )
+        try await backend.connect()
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+
+        _ = try await backend.messages(in: inbox, pageToken: nil)
+        let oldData = try await backend.downloadAttachment(attachment)
+        #expect(oldData == Data("Old part bytes".utf8))
+        #expect(await backend.cachedAttachmentData(attachment, sourceID: nil) == Data("Old part bytes".utf8))
+        #expect(await partRecorder.callCount == 1)
+
+        await listingRecorder.setPage(IMAPMessageListingPage(
+            messages: [Self.messageListing(uid: 43, subject: "Reused UID")],
+            uidValidity: 200,
+            nextPageToken: nil
+        ))
+        _ = try await backend.messages(in: inbox, pageToken: nil)
+
+        #expect(await backend.cachedAttachmentData(attachment, sourceID: nil) == nil)
+        let newData = try await backend.downloadAttachment(attachment)
+        #expect(newData == Data("New part bytes".utf8))
+        #expect(await partRecorder.callCount == 2)
     }
 
     @Test("persisted UIDVALIDITY changes invalidate restored IMAP caches")
@@ -11069,6 +11292,23 @@ private enum IMAPEventTimeout: Error {
     case timedOut
 }
 
+/// Holds callers until opened. A caller whose task is cancelled throws
+/// instead of passing, like an IMAP command that never reached the server.
+private actor CancellableBarrier {
+    private var isOpen = false
+
+    func open() {
+        isOpen = true
+    }
+
+    func pass() async throws {
+        while !isOpen {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        try Task.checkCancellation()
+    }
+}
+
 private actor AsyncGate {
     private var entered = false
     private var released = false
@@ -11472,6 +11712,11 @@ private actor MessageSourceByUIDRecorder {
 }
 
 private actor IMAPIdleEventRecorder {
+    /// A deadline, not a delay: the same budget `nextIMAPEvent` gives an
+    /// event. One second was too short on a loaded CI runner, where the
+    /// backend's resubscribe after a dropped stream can take longer.
+    private static let subscriptionTimeoutNanoseconds: UInt64 = 5_000_000_000
+
     private var continuation: AsyncThrowingStream<IMAPIdleEvent, any Error>.Continuation?
     private var subscriptionWaiter: CheckedContinuation<Void, Never>?
     private var subscriptions = 0
@@ -11491,7 +11736,7 @@ private actor IMAPIdleEventRecorder {
                 }
             }
             group.addTask {
-                try await Task.sleep(nanoseconds: 1_000_000_000)
+                try await Task.sleep(nanoseconds: Self.subscriptionTimeoutNanoseconds)
                 throw IMAPEventTimeout.timedOut
             }
             try await group.next()
@@ -11501,8 +11746,9 @@ private actor IMAPIdleEventRecorder {
 
     func waitUntilSubscriptionCount(_ count: Int) async throws {
         let startedAt = Date()
+        let timeout = Double(Self.subscriptionTimeoutNanoseconds) / 1_000_000_000
         while subscriptions < count {
-            guard Date().timeIntervalSince(startedAt) < 1 else {
+            guard Date().timeIntervalSince(startedAt) < timeout else {
                 throw IMAPEventTimeout.timedOut
             }
             try await Task.sleep(nanoseconds: 10_000_000)
@@ -11559,46 +11805,33 @@ private actor IMAPIdleFolderSubscriptionRecorder {
     }
 }
 
-/// IDLE event recorder that keeps a separate continuation per folder, so a test
-/// can drive INBOX and the active folder independently (the shared
-/// `IMAPIdleEventRecorder` keeps only the most recent continuation).
+/// Track live streams so returning to INBOX cannot reuse its cancelled subscription.
 private actor PerFolderIdleEventRecorder {
-    private var continuations: [String: AsyncThrowingStream<IMAPIdleEvent, any Error>.Continuation] = [:]
+    typealias Stream = AsyncThrowingStream<IMAPIdleEvent, any Error>
+    private var continuations: [String: Stream.Continuation] = [:]
 
-    func stream(for folderID: String) -> AsyncThrowingStream<IMAPIdleEvent, any Error> {
-        AsyncThrowingStream { continuation in
-            install(folderID: folderID, continuation: continuation)
+    func stream(for folderID: String) -> Stream {
+        let (stream, continuation) = Stream.makeStream()
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeSubscription(for: folderID) }
         }
-    }
-
-    func emit(_ event: IMAPIdleEvent, to folderID: String) {
-        continuations[folderID]?.yield(event)
-    }
-
-    func waitUntilSubscribed(
-        _ folderID: String,
-        timeoutNanoseconds: UInt64 = 1_000_000_000
-    ) async throws {
-        let startedAt = Date()
-        while continuations[folderID] == nil {
-            guard Date().timeIntervalSince(startedAt) < Double(timeoutNanoseconds) / 1_000_000_000 else {
-                throw IMAPEventTimeout.timedOut
-            }
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
-    }
-
-    func finishAll() {
-        for continuation in continuations.values {
-            continuation.finish()
-        }
-    }
-
-    private func install(
-        folderID: String,
-        continuation: AsyncThrowingStream<IMAPIdleEvent, any Error>.Continuation
-    ) {
         continuations[folderID] = continuation
+        return stream
+    }
+
+    private func removeSubscription(for folderID: String) {
+        continuations[folderID] = nil
+    }
+
+    func waitForOnlySubscription(to folderID: String) async throws -> Stream.Continuation {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            if continuations.count == 1, let continuation = continuations[folderID] {
+                return continuation
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw IMAPEventTimeout.timedOut
     }
 }
 
@@ -12631,6 +12864,49 @@ struct OfflineMutationReplayGuardTests {
         await state.endReplay()
         #expect(await state.beginReplayIfIdle())
         await state.endReplay()
+    }
+}
+
+/// In-memory source cache that records each per-message removal a retention sweep makes.
+private actor RemovalCountingIMAPMessageSourceCache: IMAPMessageSourceCache {
+    private let inner = InMemoryIMAPMessageSourceCache()
+    private(set) var removedMessageIDs: [MessageHeader.ID] = []
+
+    func cachedMessageIDs(accountID: BrevAccount.ID, folderID: Folder.ID) async -> Set<MessageHeader.ID> {
+        await inner.cachedMessageIDs(accountID: accountID, folderID: folderID)
+    }
+
+    func cachedMessageIDs(accountID: BrevAccount.ID, matching candidates: Set<MessageHeader.ID>) async -> Set<MessageHeader.ID> {
+        await inner.cachedMessageIDs(accountID: accountID, matching: candidates)
+    }
+
+    func source(accountID: BrevAccount.ID, messageID: MessageHeader.ID) async -> IMAPMessageSource? {
+        await inner.source(accountID: accountID, messageID: messageID)
+    }
+
+    func setSource(_ source: IMAPMessageSource, accountID: BrevAccount.ID, messageID: MessageHeader.ID) async {
+        await inner.setSource(source, accountID: accountID, messageID: messageID)
+    }
+
+    func removeSource(accountID: BrevAccount.ID, messageID: MessageHeader.ID) async {
+        removedMessageIDs.append(messageID)
+        await inner.removeSource(accountID: accountID, messageID: messageID)
+    }
+
+    func removeSources(inFolder folderID: Folder.ID, accountID: BrevAccount.ID) async {
+        await inner.removeSources(inFolder: folderID, accountID: accountID)
+    }
+
+    func removeSources(inFolder folderID: Folder.ID, accountID: BrevAccount.ID, exceptMessageIDs: Set<MessageHeader.ID>) async {
+        await inner.removeSources(inFolder: folderID, accountID: accountID, exceptMessageIDs: exceptMessageIDs)
+    }
+
+    func sizeBytes(accountID: BrevAccount.ID) async -> Int {
+        await inner.sizeBytes(accountID: accountID)
+    }
+
+    func clear(accountID: BrevAccount.ID) async {
+        await inner.clear(accountID: accountID)
     }
 }
 

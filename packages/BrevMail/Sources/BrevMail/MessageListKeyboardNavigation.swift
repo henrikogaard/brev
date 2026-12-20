@@ -25,6 +25,14 @@ enum MessageListKeyCommand: Equatable {
     case pageDown
 }
 
+/// A bare ← or → on the focused message list.
+enum MessageListThreadKeyDirection: Equatable {
+    /// →: expand the selected thread.
+    case expand
+    /// ←: collapse the selected thread, or move from a reply to its parent.
+    case collapse
+}
+
 /// Pure key-to-command mapping and selection-index math for the message
 /// list's keyboard handling, kept out of the view so it can be tested.
 enum MessageListKeyboardNavigation {
@@ -47,6 +55,17 @@ enum MessageListKeyboardNavigation {
         case .end: return .moveToEnd
         case .pageUp: return .pageUp
         case .pageDown: return .pageDown
+        default: return nil
+        }
+    }
+
+    /// Maps a bare ← or → to thread disclosure. Modified arrows (⌘←, ⇧→)
+    /// return nil so text and menu shortcuts keep their own meaning.
+    static func threadDirection(for key: KeyEquivalent, modifiers: EventModifiers) -> MessageListThreadKeyDirection? {
+        guard modifiers.subtracting(ignoredModifiers).isEmpty else { return nil }
+        switch key {
+        case .rightArrow: return .expand
+        case .leftArrow: return .collapse
         default: return nil
         }
     }

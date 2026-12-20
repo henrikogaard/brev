@@ -700,7 +700,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         account: BrevAccount,
         messageIDs: [MessageHeader.ID]
     ) async -> [MessageHeader.ID: String] {
-        await localSearchIndex?.matchedAttachmentNames(
+        guard attachmentIndexConsent?.isEnabled(accountID: account.id) == true else {
+            return [:]
+        }
+        return await localSearchIndex?.matchedAttachmentNames(
             matching: query, account: account, messageIDs: messageIDs
         ) ?? [:]
     }
@@ -825,6 +828,21 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     public func folders(in sourceID: MailSourceID) async throws -> [Folder] {
         try validateSourceID(sourceID)
         return try await folders()
+    }
+
+    public func cachedFolders() async throws -> [Folder] {
+        if let connected = try? await state.requireConnectedFolders(), !connected.isEmpty {
+            return connected
+        }
+        if let cached = await folderCache?.snapshot(accountID: account.id)?.folders, !cached.isEmpty {
+            return cached
+        }
+        throw MailBackendError.notConnected
+    }
+
+    public func cachedFolders(in sourceID: MailSourceID) async throws -> [Folder] {
+        try validateSourceID(sourceID)
+        return try await cachedFolders()
     }
 
     public func refresh(folder: Folder) async throws {
@@ -1506,12 +1524,27 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     /// in-flight one (N rapid reloads → 1 fetch) and `disconnect()` can cancel
     /// them all rather than leaving fetches running against a closed session.
     private let backgroundRefreshLock = NSLock()
-    private var backgroundRefreshTasks: [Folder.ID: Task<Void, Never>] = [:]
+    private var backgroundRefreshTasks: [Folder.ID: BackgroundFirstPageRefresh] = [:]
+    /// Folders whose first-page refresh a foreground read cancelled, re-queued
+    /// after the final foreground read so the refresh still runs. Guarded by
+    /// `backgroundRefreshLock`, like the task map, so cancelling, completing
+    /// and disconnecting update both together.
+    private var foregroundCancelledRefreshFolders: [Folder.ID: Folder] = [:]
+
+    private struct BackgroundFirstPageRefresh {
+        let id: UUID
+        let folder: Folder
+        let task: Task<Void, Never>
+    }
 
     private func scheduleFirstPageRefreshAfterCachedReturn(_ folder: Folder) {
         guard listMessagesOperation != nil else { return }
+        let id = UUID()
         let task = Task(priority: .utility) { [weak self] in
             guard let self else { return }
+            // Drop the finished entry so a later foreground read re-queues
+            // only refreshes it actually cancelled.
+            defer { finishBackgroundRefresh(folderID: folder.id, id: id) }
             do {
                 try await Task.sleep(nanoseconds: IMAPBackgroundRefreshPolicy.graceNanoseconds)
                 try Task.checkCancellation()
@@ -1526,18 +1559,38 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             }
         }
         let previous: Task<Void, Never>? = backgroundRefreshLock.withLock {
-            let existing = backgroundRefreshTasks[folder.id]
-            backgroundRefreshTasks[folder.id] = task
+            let existing = backgroundRefreshTasks[folder.id]?.task
+            backgroundRefreshTasks[folder.id] = BackgroundFirstPageRefresh(id: id, folder: folder, task: task)
             return existing
         }
         previous?.cancel()
     }
 
-    private func cancelBackgroundRefreshTasks() {
-        let tasks = backgroundRefreshLock.withLock {
-            let snapshot = Array(backgroundRefreshTasks.values)
+    private func finishBackgroundRefresh(folderID: Folder.ID, id: UUID) {
+        backgroundRefreshLock.withLock {
+            guard backgroundRefreshTasks[folderID]?.id == id else { return }
+            backgroundRefreshTasks[folderID] = nil
+            // This refresh ran after any earlier one a foreground read
+            // cancelled, so that one need not be re-queued.
+            foregroundCancelledRefreshFolders[folderID] = nil
+        }
+    }
+
+    /// Cancels pending first-page refreshes. A foreground read remembers
+    /// their folders for `endForegroundIMAPRead`; otherwise (`disconnect()`)
+    /// remembered folders are dropped too.
+    private func cancelBackgroundRefreshTasks(rememberingFolders: Bool = false) {
+        let tasks = backgroundRefreshLock.withLock { () -> [Task<Void, Never>] in
+            let refreshes = Array(backgroundRefreshTasks.values)
             backgroundRefreshTasks.removeAll()
-            return snapshot
+            if rememberingFolders {
+                for refresh in refreshes {
+                    foregroundCancelledRefreshFolders[refresh.folder.id] = refresh.folder
+                }
+            } else {
+                foregroundCancelledRefreshFolders.removeAll()
+            }
+            return refreshes.map(\.task)
         }
         for task in tasks {
             task.cancel()
@@ -1545,10 +1598,11 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     }
 
     /// Lets foreground body reads take the IMAP command session before stale
-    /// refreshes and draft discovery. Draft discovery resumes after the final
-    /// concurrent foreground read rather than being dropped for this connection.
+    /// refreshes and draft discovery. Both resume after the final concurrent
+    /// foreground read rather than being dropped for this connection: the
+    /// cached-page refresh is what notices a changed UIDVALIDITY on relaunch.
     private func beginForegroundIMAPRead() {
-        cancelBackgroundRefreshTasks()
+        cancelBackgroundRefreshTasks(rememberingFolders: true)
         let task = remoteDraftDiscoveryLock.withLock { () -> Task<Void, Never>? in
             foregroundIMAPReadCount += 1
             guard let remoteDraftDiscoveryTask else { return nil }
@@ -1560,13 +1614,25 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     }
 
     private func endForegroundIMAPRead() {
-        let shouldResume = remoteDraftDiscoveryLock.withLock { () -> Bool in
+        let (isLastRead, shouldResume) = remoteDraftDiscoveryLock.withLock { () -> (Bool, Bool) in
             foregroundIMAPReadCount = max(0, foregroundIMAPReadCount - 1)
-            guard foregroundIMAPReadCount == 0, hasPendingRemoteDraftDiscoveryRetry else {
-                return false
-            }
+            guard foregroundIMAPReadCount == 0 else { return (false, false) }
+            let shouldResume = hasPendingRemoteDraftDiscoveryRetry
             hasPendingRemoteDraftDiscoveryRetry = false
-            return true
+            return (true, shouldResume)
+        }
+        if isLastRead {
+            // A cached listing during the read may already have scheduled a
+            // newer refresh for the folder; keep that one instead of
+            // restarting it.
+            let refreshFolders = backgroundRefreshLock.withLock { () -> [Folder] in
+                let folders = foregroundCancelledRefreshFolders.values.filter { backgroundRefreshTasks[$0.id] == nil }
+                foregroundCancelledRefreshFolders.removeAll()
+                return folders
+            }
+            for folder in refreshFolders {
+                scheduleFirstPageRefreshAfterCachedReturn(folder)
+            }
         }
         if shouldResume {
             scheduleRemoteDraftDiscovery()
@@ -1767,18 +1833,28 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     public func downloadAttachment(_ attachment: Attachment) async throws -> Data {
         if let resource = attachment.resource,
            resource.hasPrefix("imap-part:") {
+            if let cached = await state.cachedPartData(forKey: resource) {
+                return cached
+            }
             let part = try IMAPMessagePartReference(resource: resource)
             let messageReference = try Self.messageReference(from: part.messageID)
             guard fetchMessagePartOperation != nil else {
                 throw MailBackendError.notFound(id: attachment.id)
             }
             try await state.requireConnected()
-            return try await fetchMessagePartWithAuthenticatedOAuthRetry(
+            let cacheResetRevision = await state.currentCacheResetRevision()
+            let data = try await fetchMessagePartWithAuthenticatedOAuthRetry(
                 folderID: messageReference.folderID,
                 uid: messageReference.uid,
                 section: part.section,
                 transferEncoding: part.transferEncoding
             )
+            await state.storeCachedPartData(
+                data,
+                forKey: resource,
+                expectedResetRevision: cacheResetRevision
+            )
+            return data
         }
         let reference = try Self.attachmentReference(from: attachment)
         let source = try await loadMessageSource(
@@ -2363,8 +2439,11 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     }
 
     public func discard(draftID: String) async throws {
-        try await state.requireConnected()
-        try await deleteRemoteDraft(draftID)
+        if let remoteID = await remoteDraftID(for: draftID),
+           (try? Self.messageReference(from: remoteID)) != nil {
+            try await state.requireConnected()
+            try await deleteRemoteDraft(remoteID)
+        }
         await state.discardDraft(draftID: draftID)
         await draftStagingStore?.removeDraft(accountID: account.id, draftID: draftID)
     }
@@ -4144,8 +4223,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 let cutoff = Date().addingTimeInterval(-Double(retentionDays) * 86400)
                 let old = try await indexed.index.selectIMAPHeaders(.olderThan(cutoff), folderID: folderID, account: account)
                 let ids = old.map(\.id).filter { !keepingMessageIDs.contains($0) }
-                await sourceCache?.removeSources(messageIDs: ids, accountID: account.id)
-                await bodyCache?.removeBodies(messageIDs: ids, accountID: account.id)
+                await removeCachedPayloads(messageIDs: ids)
                 await indexed.index.deleteRawMessages(ids, account: account)
             } catch { return }
             return
@@ -4167,10 +4245,33 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         }
 
         guard !evictIDs.isEmpty else { return }
-        await sourceCache?.removeSources(messageIDs: evictIDs, accountID: account.id)
-        await bodyCache?.removeBodies(messageIDs: evictIDs, accountID: account.id)
+        await removeCachedPayloads(messageIDs: evictIDs)
         if keepsBodies || !keepingMessageIDs.isEmpty {
             await localSearchIndex?.deleteRawMessages(evictIDs, account: account)
+        }
+    }
+
+    /// Evicts cached raw sources and parsed bodies for `messageIDs`, touching
+    /// only the IDs each cache still holds.
+    ///
+    /// Retention re-sweeps every old message on each launch and settings
+    /// change, yet almost none of them still have a cached payload. One key
+    /// listing per cache replaces a stat and remove per message, while a body
+    /// opened since the last sweep is still found and evicted.
+    private func removeCachedPayloads(messageIDs: [MessageHeader.ID]) async {
+        guard !messageIDs.isEmpty else { return }
+        let candidates = Set(messageIDs)
+        if let sourceCache {
+            let cached = await sourceCache.cachedMessageIDs(accountID: account.id, matching: candidates)
+            if !cached.isEmpty {
+                await sourceCache.removeSources(messageIDs: messageIDs.filter(cached.contains), accountID: account.id)
+            }
+        }
+        if let bodyCache {
+            let cached = await bodyCache.cachedMessageIDs(accountID: account.id, matching: candidates)
+            if !cached.isEmpty {
+                await bodyCache.removeBodies(messageIDs: messageIDs.filter(cached.contains), accountID: account.id)
+            }
         }
     }
 
@@ -5705,6 +5806,16 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             do {
                 for try await event in stream {
                     guard !Task.isCancelled else { return }
+                    if case .selected(let uidValidity) = event {
+                        // Every IDLE session starts with a SELECT. Its
+                        // UIDVALIDITY catches a mailbox renumbered while the
+                        // app was closed. It is not a mailbox change, so it
+                        // neither resets backoff nor the OAuth refresh guard.
+                        if await reconcileUIDValidity(uidValidity, folderID: folder.id) {
+                            try await refreshConnectedFolderFirstPage(folder)
+                        }
+                        continue
+                    }
                     receivedEvent = true
                     // The refreshed credential has proven usable. Permit a
                     // later expiry to perform one more bounded refresh.
@@ -5714,6 +5825,8 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                         try await refreshConnectedFolderFirstPage(folder)
                     case .expunged, .flagsChanged:
                         try await refreshConnectedFolderFirstPage(folder)
+                    case .selected:
+                        break // Handled above.
                     }
                 }
             } catch let imapError as IMAPClientError {
@@ -6598,6 +6711,31 @@ extension IMAPSMTPBackend: CachedMessageBodyProviding {
         await bodyCache?.setBody(body, accountID: account.id, messageID: messageID)
         return body
     }
+
+    public func cachedAttachmentData(_ attachment: Attachment, sourceID: MailSourceID?) async -> Data? {
+        if let sourceID, (try? validateSourceID(sourceID)) == nil {
+            return nil
+        }
+        if let resource = attachment.resource, resource.hasPrefix("imap-part:") {
+            if let cached = await state.cachedPartData(forKey: resource) {
+                return cached
+            }
+            if let part = try? IMAPMessagePartReference(resource: resource),
+               let source = await cachedMessageSource(messageID: part.messageID) {
+                return IMAPMessageBodyParser().attachmentData(matching: attachment, rawMessage: source.rawMessage)
+            }
+            return nil
+        }
+        guard let reference = try? Self.attachmentReference(from: attachment),
+              let source = await cachedMessageSource(messageID: reference.messageID)
+        else {
+            return nil
+        }
+        return IMAPMessageBodyParser().attachmentData(
+            attachmentIndex: reference.attachmentIndex,
+            rawMessage: source.rawMessage
+        )
+    }
 }
 
 extension IMAPSMTPBackend: CachedListUnsubscribeProviding {
@@ -6666,6 +6804,78 @@ extension IMAPSMTPBackend: LocalAttachmentTextIndexing {
 
     public func indexedAttachmentIDs() async -> [MessageHeader.ID: Set<String>] {
         await localSearchIndex?.indexedAttachmentIDs(accountID: account.id) ?? [:]
+    }
+
+    public var isAttachmentTextReadingEnabled: Bool {
+        attachmentIndexConsent?.isEnabled(accountID: account.id) == true
+    }
+
+    public func indexedAttachmentTexts(for messageID: MessageHeader.ID) async -> [LocalIndexedAttachmentText] {
+        guard isAttachmentTextReadingEnabled else {
+            return []
+        }
+        let rows = await localSearchIndex?.indexedAttachmentTexts(accountID: account.id, messageID: messageID) ?? []
+        guard isAttachmentTextReadingEnabled else {
+            return []
+        }
+        return rows
+    }
+
+    public func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        await searchIndexedAttachments(
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            allowedFolderID: nil,
+            allowedMessageIDs: nil,
+            limit: limit
+        )
+    }
+
+    public func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        await searchIndexedAttachments(
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: [],
+            allowedFolderID: allowedFolderID,
+            allowedMessageIDs: allowedMessageIDs,
+            limit: limit
+        )
+    }
+
+    public func searchIndexedAttachments(
+        query: String,
+        excludedFolderIDs: Set<Folder.ID>,
+        excludedMessageIDs: Set<MessageHeader.ID>,
+        allowedFolderID: Folder.ID?,
+        allowedMessageIDs: Set<MessageHeader.ID>?,
+        limit: Int
+    ) async -> [LocalIndexedAttachmentText] {
+        guard isAttachmentTextReadingEnabled else {
+            return []
+        }
+        let rows = await localSearchIndex?.searchIndexedAttachments(
+            accountID: account.id,
+            query: query,
+            excludedFolderIDs: excludedFolderIDs,
+            excludedMessageIDs: excludedMessageIDs,
+            allowedFolderID: allowedFolderID,
+            allowedMessageIDs: allowedMessageIDs,
+            limit: limit
+        ) ?? []
+        guard isAttachmentTextReadingEnabled else {
+            return []
+        }
+        return rows
     }
 }
 

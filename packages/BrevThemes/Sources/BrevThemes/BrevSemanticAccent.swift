@@ -24,10 +24,23 @@ public extension BrevColor {
 }
 
 public extension BrevTheme {
-    /// The colour of text and glyphs you can act on. Monochrome themes have a
-    /// grey `accent` that reads as plain text, so they use their blue `info`
-    /// token instead; every other theme keeps its accent (#398, #405).
+    /// Resolve the action color once at the app boundary so native and themed controls agree.
+    var withActionAccent: BrevTheme {
+        guard !hasExplicitAccent else { return self }
+        // Give the two dark Mono palettes a clearer blue than their muted status tint.
+        if id == Self.brevMonoGrey.id || id == Self.brevMonoDark.id {
+            return withAccent(BrevColor("#89BEFF"))
+        }
+        return semanticAccent == accent ? self : withAccent(semanticAccent)
+    }
+
+    /// Only the original Mono themes use their blue info token for actions.
+    /// Neutral accents in other themes and custom overrides are intentional.
     var semanticAccent: BrevColor {
-        accent.isAchromatic && !info.isAchromatic ? info : accent
+        guard !hasExplicitAccent else { return accent }
+        switch id {
+        case "brev-mono-light", "brev-mono-grey", "brev-mono-dark": return info
+        default: return accent
+        }
     }
 }

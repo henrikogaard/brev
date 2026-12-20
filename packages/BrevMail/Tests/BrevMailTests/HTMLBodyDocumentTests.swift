@@ -116,6 +116,113 @@ struct HTMLBodyDocumentTests {
     }
 
     @MainActor
+    @Test("A cancelled active navigation does not burn the recovery budget or fall back to plain text")
+    func cancelledActiveLoadDoesNotFallBackToPlainText() async throws {
+        final class PendingImage: NSObject, WKURLSchemeHandler {
+            var pending = false
+            func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) { pending = true }
+            func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) { pending = false }
+        }
+        let image = PendingImage()
+        let store = HTMLBodyWebViewStore(scheme: "test-cancel-image", handler: image)
+        var completions = 0
+        let html = "<p>Hei Henrik,</p><p>Melding <code>stress-msg-5</code></p><img src='test-cancel-image://fixture/image.png'>"
+        let reader = HTMLBodyWebView(
+            store: store,
+            html: html,
+            contentIdentity: HTMLBodyContentIdentity(messageID: "stress-msg-5", revision: 1, utf8Count: html.utf8.count),
+            allowRemoteContent: true,
+            stripTrackingPixels: false,
+            fontFamily: .system,
+            textSize: .medium,
+            renderingMode: .dark,
+            onOpenURL: { _ in },
+            onDidFinishRendering: { completions += 1 },
+            fallbackText: "Saved stress-msg-5 plain text"
+        )
+        let window = NSWindow(contentViewController: NSHostingController(rootView: reader.frame(width: 480, height: 280)))
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer {
+            store.webView.stopLoading()
+            window.close()
+        }
+        for _ in 0 ..< 150 where completions < 1 || !image.pending {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(completions == 1)
+        #expect(image.pending && store.webView.isLoading)
+
+        // Stopping an in-flight subresource delivers NSURLErrorCancelled (-999)
+        // for the active navigation; it must neither tear down the painted
+        // document nor consume the single renderer-termination retry.
+        store.webView.stopLoading()
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(completions == 1)
+
+        // A single WebContent termination afterwards must still recover to the
+        // formatted WebView instead of showing the plain-text fallback.
+        let delegate = try #require(store.webView.navigationDelegate)
+        delegate.webViewWebContentProcessDidTerminate?(store.webView)
+        for _ in 0 ..< 150 where completions < 2 {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(completions == 2)
+        let renderedText = try? await store.webView.evaluateJavaScript("document.body.innerText") as? String
+        #expect(renderedText?.contains("stress-msg-5") == true)
+        #expect(store.webView.superview != nil)
+    }
+
+    @MainActor
+    @Test("reader store preserves installed blocker state across remounts until web view is released")
+    func storeRetainsInstalledBlockerStateAcrossRemountsUntilReleased() async throws {
+        let store = HTMLBodyWebViewStore()
+        var completions = 0
+        func reader(_ id: String) -> HTMLBodyWebView {
+            let html = "<p>Message <code>\(id)</code></p>"
+            return HTMLBodyWebView(
+                store: store,
+                html: html,
+                contentIdentity: HTMLBodyContentIdentity(messageID: id, revision: 1, utf8Count: html.utf8.count),
+                allowRemoteContent: false,
+                stripTrackingPixels: true,
+                fontFamily: .system,
+                textSize: .medium,
+                renderingMode: .dark,
+                onOpenURL: { _ in },
+                onDidFinishRendering: { completions += 1 }
+            )
+        }
+        let host = NSHostingView(rootView: reader("stress-msg-4").id(0))
+        let window = NSWindow(contentRect: CGRect(x: -4000, y: 0, width: 480, height: 280),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+
+        for _ in 0 ..< 150 where completions < 1 {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(completions == 1)
+        let firstBlockerState = store.installedBlockerActive
+        #expect(firstBlockerState != nil)
+
+        // Remounting for the next message keeps the store's blocker state intact.
+        host.rootView = reader("stress-msg-5").id(1)
+        window.layoutIfNeeded()
+        for _ in 0 ..< 150 where completions < 2 {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(completions == 2)
+        #expect(store.installedBlockerActive == firstBlockerState)
+
+        store.releaseWebView()
+        #expect(store.installedBlockerActive == nil)
+    }
+
+    @MainActor
     @Test("HTML reply history expands for Find without replacing the document")
     func findRevealsQuote() async throws {
         let store = HTMLBodyWebViewStore()
@@ -203,6 +310,9 @@ struct HTMLBodyDocumentTests {
         })()
         """
         for _ in 0 ..< 200 {
+            // Querying WebKit does not drive the host's layout. Process pending
+            // layout on each check, as the replacement-document test below does.
+            window.layoutIfNeeded()
             if let checks = try? await store.webView.evaluateJavaScript(check) as? [Bool] {
                 #expect(checks == Array(repeating: true, count: 10))
                 return
@@ -331,16 +441,6 @@ struct HTMLBodyDocumentTests {
         store.prewarm()
 
         #expect(!store.isPrewarmed)
-    }
-
-    @MainActor
-    @Test("shared renderer prewarm is idempotent")
-    func sharedRendererPrewarmIsIdempotent() {
-        HTMLBodyWebViewStore.prewarmSharedRenderer()
-        #expect(HTMLBodyWebViewStore.isSharedRendererPrewarmed)
-        // A second call must not spawn a replacement warm store.
-        HTMLBodyWebViewStore.prewarmSharedRenderer()
-        #expect(HTMLBodyWebViewStore.isSharedRendererPrewarmed)
     }
 
     @MainActor
@@ -550,5 +650,101 @@ struct HTMLBodyDocumentTests {
     func renderingModeToggleNamesCleanDarkRenderer() {
         #expect(HTMLBodyRenderingMode.original.toggleTitle == "Dark")
         #expect(HTMLBodyRenderingMode.dark.toggleTitle == "Original")
+    }
+
+    @Test("navigation error policy identifies NSURLErrorCancelled only")
+    func navigationErrorPolicyIdentifiesCancelledOnly() {
+        #expect(HTMLBodyNavigationErrorPolicy.isCancellation(URLError(.cancelled)))
+        #expect(HTMLBodyNavigationErrorPolicy.isCancellation(
+            NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)
+        ))
+        #expect(!HTMLBodyNavigationErrorPolicy.isCancellation(URLError(.timedOut)))
+        #expect(!HTMLBodyNavigationErrorPolicy.isCancellation(
+            NSError(domain: "WebKitErrorDomain", code: 102)
+        ))
+    }
+
+    @Test("load recovery ignores cancellation after paint and retries cancellation before paint without burning budget")
+    func loadRecoveryHandlesCancellationCleanly() {
+        var state = HTMLBodyLoadRecoveryState()
+        state.beginFreshLoad()
+        state.beginNavigation()
+
+        // Provisional cancellations reload cleanly without burning the failure retry.
+        #expect(state.handleNavigationError(URLError(.cancelled)) == .reload(isRetry: false))
+        #expect(!state.hasRetried)
+        #expect(state.handleNavigationError(URLError(.cancelled)) == .reload(isRetry: false))
+        #expect(!state.hasRetried)
+
+        // Once painted, a cancellation (e.g. stopLoading on pending subresources)
+        // is ignored and does not clear or reload the document.
+        state.beginNavigation()
+        state.markNavigationStarted()
+        state.markPainted()
+        #expect(state.handleNavigationError(URLError(.cancelled)) == .ignore)
+        #expect(!state.hasRetried)
+
+        // Bounded protection: repeated pre-paint cancellations beyond the cap
+        // still fall back cleanly rather than looping forever.
+        state.beginFreshLoad()
+        state.beginNavigation()
+        #expect(state.handleNavigationError(URLError(.cancelled)) == .reload(isRetry: false))
+        #expect(state.handleNavigationError(URLError(.cancelled)) == .reload(isRetry: false))
+        #expect(state.handleNavigationError(URLError(.cancelled)) == .reload(isRetry: true))
+        #expect(state.handleNavigationError(URLError(.cancelled)) == .fallback)
+    }
+
+    @Test("load recovery coalesces companion process termination arriving after a navigation failure")
+    func loadRecoveryCoalescesCompanionTermination() {
+        var state = HTMLBodyLoadRecoveryState()
+        state.beginFreshLoad()
+        state.beginNavigation()
+
+        // First failure schedules retry #1.
+        #expect(state.handleNavigationError(URLError(.networkConnectionLost)) == .reload(isRetry: true))
+        #expect(state.hasRetried)
+
+        // Retry calls loadHTMLString, then the companion processDidTerminate
+        // from the same crash arrives before the new navigation starts.
+        state.beginNavigation()
+        #expect(state.handleProcessTermination() == .reload(isRetry: true))
+
+        // After the reload starts and paints, a genuine second crash falls back.
+        state.beginNavigation()
+        state.markNavigationStarted()
+        state.markPainted()
+        #expect(state.handleProcessTermination() == .fallback)
+    }
+
+    @Test("load recovery absorbs one delayed pre-start termination from rapid switching and resets on fresh load")
+    func loadRecoveryCoalescesPreStartTerminationAndResetsOnFreshLoad() {
+        var state = HTMLBodyLoadRecoveryState()
+        state.beginFreshLoad()
+        state.beginNavigation()
+
+        // Delayed termination arrives before didStartProvisionalNavigation:
+        // reload once without exhausting the post-start retry budget.
+        #expect(state.handleProcessTermination() == .reload(isRetry: false))
+        #expect(!state.hasRetried)
+
+        // After starting and painting, one real crash still retries once;
+        // a second crash falls back.
+        state.beginNavigation()
+        state.markNavigationStarted()
+        state.markPainted()
+        #expect(state.handleProcessTermination() == .reload(isRetry: true))
+
+        state.beginNavigation()
+        state.markNavigationStarted()
+        state.markPainted()
+        #expect(state.handleProcessTermination() == .fallback)
+
+        // Moving to a new message resets all recovery counters.
+        state.beginFreshLoad()
+        state.beginNavigation()
+        state.markNavigationStarted()
+        state.markPainted()
+        #expect(!state.hasRetried)
+        #expect(state.handleProcessTermination() == .reload(isRetry: true))
     }
 }

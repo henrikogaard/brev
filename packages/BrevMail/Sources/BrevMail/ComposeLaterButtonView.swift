@@ -23,6 +23,7 @@ struct ComposeLaterButtonView: View {
     let isEnabled: Bool
     let hitTargetSize: CGFloat
     var usesToolbarStyle = false
+    var compactDiameter: CGFloat?
     let action: () -> Void
 
     private static let selectedTintOpacity = 0.18
@@ -30,7 +31,22 @@ struct ComposeLaterButtonView: View {
     var body: some View {
         let usesGlass = !usesToolbarStyle && ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
         return Group {
-            if usesGlass {
+            if let compactDiameter {
+                Button(action: action) {
+                    Image(systemName: isScheduled ? "clock.fill" : "clock")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(glassForegroundColor)
+                        .frame(width: compactDiameter, height: compactDiameter)
+                        .background(Circle().fill(isScheduled
+                                ? theme.accent.color.opacity(Self.selectedTintOpacity)
+                                : theme.bgSecondary.color.opacity(usesGlass ? 0.48 : 1)))
+                        .overlay(Circle().strokeBorder(theme.border.color.opacity(0.45), lineWidth: 0.75))
+                        .composeGlassCircle(interactive: isEnabled, clear: isScheduled)
+                        .frame(minWidth: hitTargetSize, minHeight: hitTargetSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else if usesGlass {
                 glassPillButton
             } else {
                 Button(action: action) {

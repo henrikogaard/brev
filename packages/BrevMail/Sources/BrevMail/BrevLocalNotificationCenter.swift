@@ -308,7 +308,7 @@ public final class BrevLocalNotificationCenter {
         content.threadIdentifier = payload.threadIdentifier
         content.categoryIdentifier = payload.categoryIdentifier
         content.userInfo = payload.userInfo
-        content.sound = payload.playSound ? .default : nil
+        content.sound = NewMailSound.load(from: userDefaults).notificationSound(enabled: payload.playSound)
 
         let request = UNNotificationRequest(
             identifier: Self.newMailNotificationIdentifier(accountID: accountID, messageID: messageID),

@@ -25,7 +25,11 @@ rules.
 | `list_scroll_frame_p95_ms` | 16 | 32 | ms | 95th percentile frame time while scrolling a warm list |
 | `idle_resident_memory_mb` | 600 | 900 | MB | Resident memory after 60s idle with warm 10k-header mailbox |
 
-Normative constants live in `MailPerformanceBudgetTable` inside `BrevBackend`.
+The hard limits are enforced by `scripts/performance-budget-gate.sh`.
+
+### Sign-off
+
+- **Signed off 2026-12-19 (Henrik):** Confirmed the targets and hard limits above as written (`800/1500 ms` usable inbox, `200/400 ms` query, `300/600 ms` thread open, `16/32 ms` scroll frame p95, `600/900 MB` idle RSS) against the latest 10k Release `-O` Dovecot measurements (`cached_inbox_usable_ms` p95 `1,429 ms` on 2026-12-19, `cached_inbox_query_ms` `1–3 ms`, `cached_thread_open_ms` p95 `155 ms`, `idle_resident_memory_mb` p95 `267.3 MB`; `list_scroll_frame_p95_ms` remains unmeasured on the headless mini, with scroll busy-run proxy p95 `19 ms`). The follow-up 10k/50k/100k Dovecot run on `main` `f8a984c7` (`docs/qa/results/performance-live-2026-12-19-dovecot.json`) subsequently measured 10k S1 p95 `1,262 ms`, S2 query p95 `1.0 ms`, S6 thread open p95 `157.0 ms`, and S9 idle RSS p95 `210.4 MB`.
 
 ## Running the Gate
 
@@ -35,7 +39,10 @@ Normative constants live in `MailPerformanceBudgetTable` inside `BrevBackend`.
 scripts/performance-budget-gate.sh --self-test
 ```
 
-Runs the budget-table unit tests and validates the gate script itself.
+The `performance-budget` job runs this policy check on Linux with Bash and
+Python. It checks synthetic values, including missing and invalid measurements.
+The Swift performance fixtures run separately in the macOS `BrevBackend` and
+`BrevSyncEngine` jobs. Live app measurements require the procedure below.
 
 ### Live measurement pass
 

@@ -38,6 +38,8 @@
 	<string>$(BREV_GOOGLE_APP_ID)</string>
 	<key>BREVMicrosoftOAuthClientID</key>
 	<string>$(BREV_MICROSOFT_OAUTH_CLIENT_ID)</string>
+	<key>BREV_OPENAI_OAUTH_CLIENT_ID</key>
+	<string>$(BREV_OPENAI_OAUTH_CLIENT_ID)</string>
 	<key>CFBundleIcons</key>
 	<dict>
 		<key>CFBundlePrimaryIcon</key>
@@ -103,7 +105,6 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
-		<string>remote-notification</string>
 	</array>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 Henrik Øgård. Licensed under MIT.</string>

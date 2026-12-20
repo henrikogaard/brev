@@ -240,13 +240,11 @@ public struct BrevAvatarView: View {
     private var initialsLayer: some View {
         let initials = InitialsAvatar.initials(displayName: displayName, email: email)
         let swatch = avatarSwatch
-        let foregroundStyle = InitialsAvatar.foregroundStyle(forBackgroundHex: swatch.hex)
-        let foreground = switch (foregroundStyle, theme.mode) {
-        case (.dark, .light), (.light, .dark):
-            theme.textPrimary.color
-        case (.dark, .dark), (.light, .light):
-            theme.bgPrimary.color
-        }
+        #if os(iOS)
+        let foreground = swatch.contrastingForeground.color
+        #else
+        let foreground = theme.avatarForeground(on: swatch).color
+        #endif
         Circle()
             .fill(swatch.color)
             .overlay(

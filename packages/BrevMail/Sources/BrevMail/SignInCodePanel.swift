@@ -115,6 +115,9 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
 
     public private(set) var activePresentation: SignInCodePresentation?
     public private(set) var didCopyActiveCode = false
+    /// Called with the message's identifiers after the person copies the code
+    /// or opens the link; never on dismiss, Escape or timeout.
+    public var onUsed: (@MainActor (SignInCodeUsedMessage) -> Void)?
     private var queue: [SignInCodePresentation] = []
     private let pasteboard: any SignInCodePasteboardWriting
     private let clipboardClearDelay: Duration?
@@ -210,6 +213,7 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
               case .code(let rawCode) = active.content else { return }
         let changeCount = pasteboard.writeConcealed(rawCode)
         didCopyActiveCode = true
+        noteActiveUsed()
 
         if let clearDelay = clipboardClearDelay {
             clipboardClearTask?.cancel()
@@ -227,6 +231,17 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
             guard let self, !Task.isCancelled else { return }
             dismissActive()
         }
+    }
+
+    /// Reports the active message as used (Copy or Open) so the after-use action can run.
+    public func noteActiveUsed() {
+        guard let active = activePresentation else { return }
+        onUsed?(SignInCodeUsedMessage(
+            accountID: active.accountID,
+            messageID: active.messageID,
+            folderID: active.folderID,
+            sourceID: active.sourceID
+        ))
     }
 
     /// Waits for any in-flight post-copy dismiss and clipboard-clear tasks to
@@ -408,6 +423,10 @@ public final class SignInCodePanelController: SignInCodePresenting {
     private var panel: NSPanel?
     private var localKeyMonitor: Any?
     private var watchTask: Task<Void, Never>?
+    /// Opens a link and reports whether the system accepted it; tests inject a fake.
+    var urlOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    /// Exposes the underlying `NSPanel` for hosted macOS non-activating focus and lifecycle tests.
+    var panelForTesting: NSPanel? { panel }
     #endif
 
     public init(
@@ -433,6 +452,15 @@ public final class SignInCodePanelController: SignInCodePresenting {
     }
 
     #if os(macOS)
+    /// Opens `url` and reports the message as used only when the system opened it.
+    func openLink(_ url: URL) {
+        if urlOpener(url) {
+            stateController.noteActiveUsed()
+        }
+        stateController.dismissActive()
+        renderCurrentPanel()
+    }
+
     private func renderCurrentPanel() {
         guard let active = stateController.activePresentation else {
             hidePanel()
@@ -441,11 +469,7 @@ public final class SignInCodePanelController: SignInCodePresenting {
         let theme = themeProvider()
         let rootView = SignInCodePanelHostView(
             stateController: stateController,
-            onOpenLink: { [weak self] url in
-                NSWorkspace.shared.open(url)
-                self?.stateController.dismissActive()
-                self?.renderCurrentPanel()
-            }
+            onOpenLink: { [weak self] url in self?.openLink(url) }
         )
         .brevSheetAppearance(theme)
 

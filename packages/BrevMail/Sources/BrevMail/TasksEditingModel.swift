@@ -344,6 +344,17 @@ public final class TasksEditingModel {
     /// routes through the cross-collection move path.
     @discardableResult
     public func update(_ draft: TaskDraft, for task: PIMTask) async throws -> PIMTask {
+        var updated = task
+        updated.title = draft.title
+        updated.notes = draft.notes.isEmpty ? nil : draft.notes
+        updated.due = draft.due
+        updated.dueIsDateOnly = draft.resolvedDueIsDateOnly
+        updated.status = draft.status
+        updated.completedAt = draft.status == .completed ? (task.completedAt ?? now()) : nil
+        return try await save(updated, targetID: draft.targetID)
+    }
+
+    private func save(_ task: PIMTask, targetID: String?) async throws -> PIMTask {
         isSaving = true
         lastError = nil
         defer { isSaving = false }
@@ -359,26 +370,17 @@ public final class TasksEditingModel {
             else {
                 throw PIMTaskWriteService.WriteError.notWritable
             }
-            var updated = task
-            updated.title = draft.title
-            updated.notes = draft.notes.isEmpty ? nil : draft.notes
-            updated.due = draft.due
-            updated.status = draft.status
-            updated.completedAt = draft.status == .completed
-                ? (task.completedAt ?? now())
-                : nil
             let result: PIMTask
-            if draft.targetID != task.collectionID,
-               let target = target(for: draft.targetID) {
+            if targetID != task.collectionID, let target = target(for: targetID) {
                 result = try await writeService.move(
-                    updated,
+                    task,
                     to: target.collection,
                     in: collection,
                     source: source
                 )
             } else {
                 result = try await writeService.update(
-                    updated,
+                    task,
                     in: collection,
                     source: source
                 )
@@ -426,8 +428,18 @@ public final class TasksEditingModel {
     /// Completing stamps completedAt; reopening clears it.
     @discardableResult
     public func toggleCompleted(_ task: PIMTask) async throws -> PIMTask {
-        var draft = TaskDraft(task: task)
-        draft.status = task.isCompleted ? .needsAction : .completed
-        return try await update(draft, for: task)
+        var updated = task
+        updated.status = task.isCompleted ? .needsAction : .completed
+        updated.completedAt = task.isCompleted ? nil : now()
+        return try await save(updated, targetID: task.collectionID)
+    }
+
+    /// Reverse only completion, preserving the current record and its write precondition.
+    func undoCompletion(of task: PIMTask, restoring previous: PIMTask) async throws -> PIMTask {
+        guard task.id == previous.id, canEdit(task) else { throw PIMTaskWriteService.WriteError.notWritable }
+        var updated = task
+        updated.status = previous.status
+        updated.completedAt = previous.completedAt
+        return try await save(updated, targetID: task.collectionID)
     }
 }

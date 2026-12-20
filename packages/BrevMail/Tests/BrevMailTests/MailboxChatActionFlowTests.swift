@@ -217,6 +217,60 @@ struct MailboxChatActionFlowTests {
         ])
     }
 
+    @Test(
+        "R4-M3: superseding send retires actionReview and cancel() during in-flight confirmAction never permits duplicate execution"
+    )
+    @MainActor
+    func supersedingSendRetiresActionReviewAndCancelDoesNotUnlockConfirmAction() async throws {
+        let recorder = SearchRecorder(results: [
+            Self.header(id: "message-1", from: "ada@example.com", folderID: "inbox", subject: "Invoice")
+        ])
+        let executionSpy = SlowActionExecutionSpy()
+        let controller = MailboxChatController(
+            scope: .sender(email: "ada@example.com"),
+            sourceID: sourceID,
+            aiBackend: nil,
+            actionFolders: [inbox],
+            focusedFolder: nil,
+            actionSourceScope: sourceScope,
+            executeAction: { plan in
+                try await executionSpy.execute(plan)
+            },
+            search: makeSearch(recorder)
+        )
+
+        await controller.send(userText: "delete all mail from ada@example.com")
+        let supersededPlan = try #require(actionReviewPlan(in: controller.turns))
+
+        // Sending a newer message retires the superseded .actionReview card so stale confirmation is ignored.
+        await controller.send(userText: "delete all mail from ada@example.com")
+        #expect(actionReviewPlan(in: controller.turns)?.id != supersededPlan.id)
+        await controller.confirmAction(
+            planID: supersededPlan.id,
+            phrase: supersededPlan.confirmationChallenge.requiredPhrase
+        )
+        #expect(await executionSpy.callCount == 0)
+
+        // Cancelling chat while confirmAction is in-flight must neither clear the lock nor permit duplicate runs.
+        let activePlan = try #require(actionReviewPlan(in: controller.turns))
+        let firstConfirm = Task {
+            await controller.confirmAction(
+                planID: activePlan.id,
+                phrase: activePlan.confirmationChallenge.requiredPhrase
+            )
+        }
+        await executionSpy.waitForFirstCall()
+        controller.cancel()
+        await controller.confirmAction(
+            planID: activePlan.id,
+            phrase: activePlan.confirmationChallenge.requiredPhrase
+        )
+        await executionSpy.finishFirstCall()
+        await firstConfirm.value
+        #expect(await executionSpy.callCount == 1)
+        #expect(actionReviewPlan(in: controller.turns) == nil)
+    }
+
     private func actionReviewPlan(
         in turns: [MailboxChatTurnKind]
     ) -> MailboxActionAgentPlan? {

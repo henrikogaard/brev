@@ -1,72 +1,115 @@
-# Brev
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/app-icon/dark/full_masked.png">
+    <img src="assets/app-icon/light/full_masked.png" alt="" width="84" height="84">
+  </picture>
+</p>
 
-Modern, open-source mail client for macOS and iOS.
-Local-first, standards-friendly, and free of telemetry.
+<h1 align="center">Brev</h1>
 
-**Status:** Early release (`v0.3.0`). Active development toward v1.
+<p align="center"><strong>Mail, Calendar, Contacts and Tasks for Mac, iPhone and iPad.</strong></p>
 
-## Screenshots
+<p align="center">
+  <a href="https://github.com/henrikogaard/brev/releases/tag/nightly">Mac nightly</a> ·
+  <a href="#building">Build from source</a> ·
+  <a href="docs/screenshots/README.md">Screenshots</a> ·
+  <a href="PRIVACY.md">Privacy</a> ·
+  <a href="LICENSE">MIT license</a>
+</p>
 
-### macOS
+Brev is a native, open-source mail client. Search across accounts, reply to one
+message in a long conversation, then check your week without leaving the window.
+Brev connects directly to your mail provider, keeps a local cache and collects
+no telemetry.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/macos-mail-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/macos-mail-light.png">
-  <img alt="Brev for macOS — three-column mail window with message reader" src="docs/screenshots/macos-mail-light.png">
+  <img src="docs/screenshots/macos-mail-light.png" alt="Brev on Mac with folders, a threaded inbox and a conversation about a weekend in Hemsedal">
 </picture>
 
-### iOS
+**Early release · 0.3.0** · macOS 14+ · iOS and iPadOS 17+
+
+The [Mac nightly](https://github.com/henrikogaard/brev/releases/tag/nightly)
+is a pre-release build. You can also [build both apps](#building) and explore
+Brev with [sample mail](#running-the-macos-app-locally) before connecting an account.
+
+## Connect your accounts
+
+| Service | How it connects |
+| --- | --- |
+| Gmail | Native Gmail API for threads, labels and search, with IMAP/SMTP also available |
+| Microsoft 365 and Exchange Online | Microsoft Graph or IMAP/SMTP with OAuth where available |
+| Other mail providers | IMAP/SMTP with automatic discovery or manual setup, and JMAP for compatible servers such as Fastmail |
+| Calendar, Contacts and Tasks | Connect Google services individually, or use CalDAV for events and tasks and CardDAV for contacts |
+
+Choose **Mail only** during setup or add the services you use. Each new service
+syncs when you connect it. New connections offer editing by default where
+the provider allows it. You can also choose read-only access.
+See [provider setup](docs/design/providers.md) and [Google configuration](docs/qa/google-integration-setup.md).
+
+## Screenshots
+
+### From inbox to weekend plans
+
+Expand a thread in the list and pick the message you want to answer.
+Quick Reply follows that message. When you start a new conversation,
+[recipient suggestions](docs/screenshots/ios-compose-light.png) include synced
+contacts and recent correspondents. Open the full composer to format your reply,
+preview an attachment or insert a photo in the text. Switch to Calendar to
+check a date without leaving Brev.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ios-inbox-dark.png">
+    <img src="docs/screenshots/ios-inbox-light.png" width="31%" alt="iPhone inbox with grouped conversations">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ios-reader-dark.png">
+    <img src="docs/screenshots/ios-reader-light.png" width="31%" alt="A conversation and Quick Reply on iPhone">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ios-calendar-dark.png">
+    <img src="docs/screenshots/ios-calendar-light.png" width="31%" alt="A day-by-day agenda with color-coded calendars on iPhone">
+  </picture>
+</p>
+
+### See the week on a bigger screen
+
+Choose Agenda, Day, Week or Month. In Settings, search for **24h** to set the
+calendar clock independently of the system. The time zone of each event stays
+the same.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ios-inbox-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/ios-inbox-light.png">
-  <img alt="Brev for iOS — inbox message list" src="docs/screenshots/ios-inbox-light.png" width="320">
-</picture>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ios-reader-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/ios-reader-light.png">
-  <img alt="Brev for iOS — message reader" src="docs/screenshots/ios-reader-light.png" width="320">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/macos-calendar-dark.png">
+  <img src="docs/screenshots/macos-calendar-light.png" alt="A week on the Mac calendar with the Winter collection meeting selected and its notes open">
 </picture>
 
-## What this is
+On an unfolded iPhone Duo, [open the inbox over the reader](docs/screenshots/duo-drawer-light.png)
+in portrait or [use two panes side by side](docs/screenshots/duo-mail-dark.png) in landscape.
+On iPad, [read a thread beside the inbox](docs/screenshots/ipad-mail-dark.png) or
+[see an event beside your agenda](docs/screenshots/ipad-calendar-light.png).
+[Browse the gallery and download original PNGs](docs/screenshots/README.md).
+All screenshots use fictional data.
 
-Brev is an open-source mail client for macOS and iOS. The current
-app is built as a standalone Brev-owned product for both platforms,
-with:
+## Make Brev yours
 
-- A real Mac app (not iPad-on-Mac via Catalyst): three-column layout,
-  menu bar, keyboard shortcuts, hover states, translucent sidebar.
-- An iOS app rebuilt with modern SwiftUI.
-- Thirty-seven built-in themes out of the box (Nord, Nordic, Gruvbox, Solarized,
-  Catppuccin, Tokyo Night, Rosé Pine, Brev's own Paper / Forest /
-  Slate, and a developer-tool theme pack), plus user themes via JSON.
-- Sender avatars with a cascading resolution chain: Contacts →
-  Gravatar → BIMI → favicon → generated initials.
-- Zero telemetry. No analytics, no crash reporting. Verifiable.
-- MIT licensed.
+- **Organize mail.** Keep work and personal accounts in separate profiles or use
+  All Inboxes. Pin favorites and create Smart Views for recurring searches.
+- **Style your folders.** Right-click a folder on Mac or touch and hold it on
+  iPhone or iPad. Choose **Customize Folder**. Subfolders inherit the icon and
+  color independently, so a child can keep the family color and use its own icon.
+- **Adjust the layout.** Choose from [45 themes](docs/screenshots/ios-picker-dark.png). Brev starts
+  with Paper and Graphite. Preview an accent independently, then apply your
+  choices. On Mac, adjust window transparency and text density too.
+- **Choose a sound.** Go to **Settings → Notifications → Alert tone** and try
+  [Chime](apps/Shared/Sounds/BrevChime.wav), [Ripple](apps/Shared/Sounds/BrevRipple.wav)
+  or [Tap](apps/Shared/Sounds/BrevTap.wav). The system sound remains the default.
+- **Control what leaves your device.** Remote images are blocked by default.
+  External avatar lookups, AI features and iCloud preference sync are optional.
+  [Read the privacy policy](PRIVACY.md) for details.
 
-## What this is not
-
-- **Not finished.** v1 ships when Henrik can use it as a daily
-  driver on both platforms for 30 days.
-- **Not release-proven across providers yet.** The launch backend is
-  standards-first IMAP/SMTP with built-in profiles, autodiscovery,
-  manual setup, and OAuth/XOAUTH2 where provider credentials are
-  configured. Real-provider QA is still in progress before v1.
-- **Not a system-calendar replacement.** Brev browses and edits
-  calendar, contact, and task data on connected Google and DAV
-  sources. Device calendars are not browsable inside Brev; the
-  one-off "create event from message" handoff to the system calendar
-  stays the only EventKit path.
-- **Not an AI product.** The optional AI Writer exists but is off by
-  default and limited to compose assistance.
-
-## Features
-
-Brev is in active development toward v1 (current release: `v0.3.0`). The list below reflects what's actually wired up
-in the current `main`. Things marked _partial_ work in the common
-path but still have known gaps tracked on the GitHub project board.
-Anything not listed is roadmap, not release-blocker.
+<details>
+<summary><strong>Feature details and provider support</strong></summary>
 
 ### Platforms
 
@@ -74,16 +117,25 @@ Anything not listed is roadmap, not release-blocker.
   and `NSToolbar`, keyboard shortcuts on every common action, hover
   states, translucent sidebar, drag-and-drop, Quick Look on
   attachments.
-- iOS app, modern SwiftUI: phone and iPad layouts, compact-width
-  reading pane stacked below the message list, iOS alternate app
-  icons.
+- iOS app, modern SwiftUI: a dedicated reader on narrow screens, split
+  views on wider screens and alternate app icons.
 - Shared `BrevDesign` package (cards, toasts/snackbars, tooltips,
   skeletons, inline status banners) used by both targets.
 
 ### Mail — read, organize, compose
 
-- Folder sidebar with capability-gated right-click actions: create
-  subfolder, rename, delete, empty trash/junk, refresh.
+- Open **Mailboxes → Home** on iPhone or iPad to see who needs a reply, who
+  you’re waiting on and what’s coming up today. Tap a conversation to read it.
+  To start there each time, choose **… → Open Home at launch**. On Mac the
+  same overview appears in the reader when no message is selected.
+- **Ask Brev** can find attachments, summarize recent threads and help you
+  follow up. Choose a question, edit it and press Send. Home works with AI off.
+
+- On Mac, reorder Favorites above your accounts and navigate folders with the
+  keyboard. On iPhone, tap Edit next to Favorites to change the list.
+- Mailbox folders support creation, renaming and deletion where the provider
+  allows it. Folder appearance and alert tone are device-local. Test a sound
+  with **Test notification**. Incoming mail respects quiet hours and account mute.
 - Smart Views with all/any conditions for sender, recipients, subject/preview,
   date, message status, mailbox, and folder. Searches use cached mail from the
   active profile; Sent and Trash inclusion is explicit. Manage visibility and
@@ -98,6 +150,8 @@ Anything not listed is roadmap, not release-blocker.
 - Mailbox search on a 250 ms debounce, with progressive IMAP and Gmail results in folder
   and unified lists. Shared status shows cached coverage, server completion,
   partial failures and retry; the open reader stays stable while pages arrive.
+  On iPhone and iPad, open a matching message while typing or tap a sender,
+  From or Subject above the results to refine the search.
 - Reading pane: lazy body load, automatic mark-as-read, attachment
   preview via Quick Look, RSVP banner for calendar invites,
   Previous / Next message keyboard navigation (`⌘↑` / `⌘↓`).
@@ -105,19 +159,17 @@ Anything not listed is roadmap, not release-blocker.
   `WKContentRuleList`-blocked subresources by default, and an
   explicit "load remote images" override per message or per
   sender/domain.
-- Threaded conversation view (Gmail / Apple Mail style) for backends
-  that advertise `serverSideThreading`. Newest message auto-expands;
-  HTML bodies render through the shared safe-body pipeline. ADR-0074's cross-folder
-  conversation foundation includes source-owned domain models, indexed Gmail
-  cache lookup and an IMAP reply-identifier cache index. References ingestion,
-  reader integration and consented remote discovery remain pending.
-- Compose: chip-style recipient fields with separate Cc/Bcc rows, recipient
-  autocomplete from local Apple Contacts (read-only), a separate removable
-  recent-recipient list, and available CardDAV sources; attachment picker with
-  multipart upload, Reply / Reply All /
-  Forward with quoted-text placement preference, signature
-  selection per account (with explicit "No signature" persistence),
-  Save Draft, single-flight send/save, AI preview before apply.
+- Threaded conversations support inline expansion and per-message actions.
+  Related messages across folders use the local cache first. You can choose
+  whether to fetch more from the provider.
+- Compose suggests addresses in To, Cc and Bcc after two characters. Search
+  synced Google and CardDAV contacts, optional read-only Apple Contacts, and
+  recent senders and recipients from the sending account. Remove individual
+  addresses or clear history in Settings → Compose.
+- Attach files, reply, reply all or forward with a choice of quote placement.
+  Pick a signature per account, including “No signature”. Save or discard
+  drafts, preview AI changes before applying them, and send once even if
+  you tap twice.
 - Drag-and-drop messages onto sidebar folders.
 - Gmail Send Later keeps a durable local queue with frozen message content.
   Outbox shows schedules for the selected account and supports time changes,
@@ -136,48 +188,68 @@ Anything not listed is roadmap, not release-blocker.
 
 ### Calendar, Contacts, and Tasks
 
-- Dedicated Calendar, Contacts, and Tasks windows on macOS and
-  full-screen surfaces on iOS, backed by connected Google and DAV
-  sources. Browsing works read-only; editing needs a source that
-  reports write capability.
-- Events: day/week/month browsing, event detail with attendee state,
-  and create/edit/delete including recurring-edit scopes for the whole
-  series or this-and-future occurrences. Single-occurrence edits are
-  not supported yet.
+- On Mac, switch between Mail, Calendar, Contacts and Tasks at the
+  bottom left of the window, even with the sidebar hidden. Hover over
+  an icon to see its name. The Window menu also opens each service in a
+  separate window. On iPhone and iPad, the same four buttons sit below the
+  current view or along the side in wide landscape layouts. On a flat
+  iPhone Duo in portrait, tap the sidebar button to reveal the list over
+  the reader. Choose a row or tap outside the list to return to the reader.
+  A bent Duo keeps each pane on its own side of the hinge.
+- After adding a mail account, choose Mail only or connect individual
+  services with Google or a compatible DAV server. Each new connection
+  syncs immediately and follows the mail fetch schedule. Existing choices
+  stay in place. Open Calendar, Contacts & Tasks in Settings (under Accounts on Mac) and turn on
+  Background sync for an older paused source. New connections offer editing
+  by default. You can choose read-only access instead. To enable editing
+  later, choose **Edit** on an event, contact or task and confirm access
+  for that service. Google may ask you to authorize the change. Server
+  restrictions still apply.
+- Search Settings for **24h** and open **Time format** to choose a
+  24-hour or 12-hour calendar clock. **System** follows your device.
+  This changes how Brev displays times on this device. Event times and
+  time zones stay the same.
+- On iPhone, tap the date at the top of Calendar to switch views. Swipe
+  across Week to move by a day or tap the calendar icon beside the dates
+  to see the whole week. In Month, tap the chevron beside the selected
+  date to expand the schedule. Timed tasks also use the calendar clock.
+- Events: agenda/day/week/month browsing, event detail with attendee state,
+  and create/edit/delete for a single occurrence, this and future
+  occurrences, or the whole series.
 - Contacts: people browsing with names, addresses, organizations, and
   groups; create/edit/delete with group memberships on CardDAV books
   and Google groups. New contact groups cannot be created from Brev,
   and duplicate contacts are not merged.
-- Tasks: task lists grouped by collection with completion state, plus
-  create, complete, edit, and delete. Writes go straight to the
-  provider with no offline queue, so a failed write surfaces as an
-  error instead of being retried later.
+- Group tasks by due date or list. Create, edit, complete, reopen or delete a task.
+  When offline, Brev queues supported changes to events, contacts and tasks
+  for the next sync. [How offline writes work](docs/design/calendar-contacts-tasks.md#offline-pim-write-queue).
 
 ### Avatars
 
-- Cascading resolution chain: Contacts → in-memory cache → Gravatar
-  → BIMI → favicon → generated initials with the active theme
-  palette.
+- Brev checks its avatar cache, then enabled sources in order (Contacts, BIMI,
+  Gravatar and favicon). Initials use the current theme.
 - Every external lookup is gated by an opt-in privacy toggle, and
   toggling any source re-resolves visible avatars immediately.
 - BIMI SVG payloads that embed remote image or style references are
   rejected before render so an opt-in logo fetch can't trigger
   hidden follow-up loads.
 
-Desktop mailbox navigation puts editable Favourites above collapsible accounts,
-using the same shortcut model as iPhone with compact, keyboard-navigable rows.
-
 ### Theming & appearance
 
-- 37 built-in themes: Nord, Nordic, Gruvbox Light/Dark, Solarized
+- 45 built-in themes (11 light, 34 dark) including Nord, Nordic, Gruvbox Light/Dark, Solarized
   Light/Dark, Catppuccin Latte/Mocha, Tokyo Night, Rosé Pine, Brev
   Mono Light / Mono Grey / Mono Dark / Paper / Forest / Slate, plus the developer-tool and
   terminal-classic packs (One Dark Pro, Tomorrow Day/Night,
-  Synthwave Dusk, Cobalt Night, Amber Terminal, and others).
+  Synthwave Dusk, Cobalt Night, Amber Terminal, Basalt Shore, Carbon Night and others).
 - Light/dark pairing modes: follow system, always light, always
   dark — with independent light and dark theme choices.
-- Brev Mono Light and the softer Brev Mono Grey are the default light/dark
-  pair; saved theme selections and custom accents are preserved.
+- New installations follow the system with Paper in light mode and Graphite
+  in dark mode. Carbon, Obsidian, Ash and Plum offer four more dark options.
+  Carbon Night and Brev Paper remain separate choices.
+- In Settings → Appearance, open either theme to search the collection,
+  compare both panes and reset either slot. Apply saves both choices.
+  Choose the theme accent, the system accent, Stone, Sand, Clay, Iris,
+  Sage or a custom color. Switching to a preset preserves your custom color.
 - User themes via JSON files in `themes/`.
 - Desktop window transparency: Off, Sidebars only, or Full windows.
   Sidebars only affects Mail and Settings sidebars; Full windows also covers
@@ -188,7 +260,11 @@ using the same shortcut model as iPhone with compact, keyboard-navigable rows.
 - A paper-plane app icon that follows light and dark mode on macOS and iOS
   (artwork in [`assets/app-icon/`](assets/app-icon/README.md)).
 
-### AI Writer (opt-in)
+### Optional AI
+
+- [AI features](docs/design/ai-and-agents.md) include writing assistance,
+  conversation summaries and opt-in on-device triage. Availability depends on
+  your device and selected provider.
 
 - `AIBackend` protocol with eight shortcut actions (shorten,
   expand, formal, casual, …) plus subject suggestions and reply
@@ -204,7 +280,7 @@ using the same shortcut model as iPhone with compact, keyboard-navigable rows.
   Brev never proxies prompts, sells credits, or selects a different provider
   on the user's behalf.
 
-### Privacy
+### Privacy controls
 
 - Zero telemetry. Matomo, Sentry, Firebase, Mixpanel, and Amplitude are
   banned imports.
@@ -244,7 +320,8 @@ using the same shortcut model as iPhone with compact, keyboard-navigable rows.
   operations, source-aware paged loading, partial source-load
   warnings, safe source-scoped drag/drop, and ordered local
   Profiles that filter visible mailboxes without disconnecting
-  accounts.
+  accounts. On iOS, tap the Mailboxes title, choose Manage Profiles, enter
+  a name and select the mailboxes to include. Tap Done to save.
 - Mailbox switching is single-flight across sidebar, in-window
   Settings, and root paths; pending sign-out and pending mailbox
   states are surfaced inline.
@@ -260,13 +337,14 @@ using the same shortcut model as iPhone with compact, keyboard-navigable rows.
 - `GmailAPIBackend` (macOS and iOS): Gmail-native message and thread identity,
   labels, history synchronization, search, drafts, send-as identities, and
   provider errors behind the same `MailBackend` interface.
+- Microsoft Graph supports Microsoft 365 and Exchange Online mail,
+  including server search, delta sync, attachments, drafts and sending.
 - `JMAPBackend` (`BrevJMAP`, macOS and iOS): native RFC 8620 / RFC 8621 JMAP
   adapter for Fastmail, Stalwart, Cyrus, and other standards-compliant JMAP
   servers, with HTTPS session discovery (`/.well-known/jmap` or explicit
   session URL), Keychain-backed Bearer/API token or OAuth 2.0 auth, batched
   queries and server search, delta sync (`Mailbox/changes` + `Email/changes`),
-  `EventSource` SSE updates, drafts/attachments/sending, and opt-in WebPush
-  delivery bridge support.
+  `EventSource` SSE updates, and drafts/attachments/sending.
 - `MockBackend`: two preview mailboxes with distinct folder/message
   stores, mailbox-change events, draft persistence with attachment
   bytes, demo calendar invite, useful Trash/Sent semantics. App demo and
@@ -276,7 +354,7 @@ using the same shortcut model as iPhone with compact, keyboard-navigable rows.
 ### Distribution & updates
 
 - Direct download macOS builds ship an in-app Updates surface with
-  Sparkle 2 integration, stable/beta appcasts, manual update
+  Sparkle 2 integration, Stable and Nightly appcasts, manual update
   checks, release-machine public-key injection, and a release
   preflight script.
 
@@ -285,103 +363,29 @@ using the same shortcut model as iPhone with compact, keyboard-navigable rows.
 - Tuist + SPM project generation, `mise`-pinned toolchain,
   custom SwiftLint rules enforcing Brev's theme and privacy invariants,
   and automated privacy audit checks.
-- Snapshot tests for every BrevDesign primitive and BrevMail
-  surface across every built-in theme; Swift Testing for behavior;
+- Snapshot tests for shared components and mail views across themes,
+  layouts and text sizes, Swift Testing for behavior;
   `scripts/desktop-smoke-mock.sh` and `scripts/privacy-audit.sh`
   for working-app validation without OAuth.
 - `script/build_and_run.sh` with `--mock` / `--live` / `--verify` /
   `--logs` / `--telemetry` / `--debug` / `--setup-env` /
   `--preflight` / `--print-config` for fast desktop iteration. Normal runs
-  produce an isolated `Brev Test (YYYY-MM-DD).app`; only explicit
-  `--release-main --live` from clean current main can replace `Brev.app`.
+  produce a dated `Brev Test (YYYY-MM-DD).app`. Use `--isolated-mock` for
+  a separate sandbox. Replacing `Brev.app` requires `--release-main --live`
+  and a clean checkout of current main.
+
+</details>
 
 ## Roadmap
 
-The roadmap is governed by Brev's living design documents in
-[docs/design/README.md](docs/design/README.md) (starting with
-[architecture.md](docs/design/architecture.md) and
-[providers.md](docs/design/providers.md)).
-The lists below are the user-facing shape of those designs, not
-commitments to dates.
+Brev is in active development. Before v1, the goal is 30 days of daily use on
+both Mac and iPhone without switching clients. Current priorities include
+real-account testing, large mailbox performance, recovery of formatted drafts
+and accessibility on physical devices.
 
-### Toward v1 release
-
-v1 ships when Henrik can use Brev as a daily driver on macOS and
-iOS for 30 days each without falling back to another client.
-The current focus is closing the remaining gaps:
-
-- Real-provider QA under realistic mailbox volumes, including Gmail API,
-  Gmail IMAP fallback, Fastmail/profile autodiscovery, and generic IMAP/SMTP.
-- Full-mail download/indexing, server-side search, and local storage
-  visibility QA with redacted live-provider evidence.
-- Real-device QA on iOS (compact reading pane and
-  local/background notifications) — currently driven by snapshot and unit
-  coverage.
-- macOS notarization, Sparkle release-machine hardening, and the
-  first signed beta (`docs/release.md`).
-- App Store submission for iOS; macOS App Store is a v1.1 concern.
-
-See `docs/github/issue-drafts.md` for the working list.
-
-### Provider support status
-
-Current:
-
-- Standards-first IMAP/SMTP account setup with built-in provider
-  profiles, DNS SRV probing, provider-local autoconfig, manual setup,
-  Keychain-backed credentials, STARTTLS/implicit TLS, IMAP IDLE, SMTP
-  send, and capability-driven UI.
-- OAuth/XOAUTH2 for Gmail and Microsoft accounts when the app build is
-  generated with the required provider client IDs.
-- Microsoft 365 and Exchange Online use Microsoft Graph by default, with
-  OAuth over IMAP/SMTP as an explicit fallback.
-- Native Gmail API support alongside the standards-first IMAP/SMTP path.
-- Native JMAP support (`BrevJMAP`) for Fastmail, Stalwart, Cyrus, and other
-  standards-compliant JMAP servers.
-
-Live-QA pending before v1:
-
-- End-to-end onboarding for Gmail, Fastmail, and generic IMAP/SMTP accounts.
-- Server-side search, Download all mail / local index rebuild, storage
-  accounting, retention, reset, and restart/offline behavior against
-  real or disposable provider accounts.
-
-Future/deferred:
-
-- On-premises Exchange via EWS and enterprise/admin policy controls.
-- Calendar/contact result groups inside mail search, Meet creation,
-  Drive picking, and Notes.
-- Single-occurrence edits of recurring events. The editor currently
-  scopes changes to the whole series or this-and-future occurrences.
-- Contact-group creation and duplicate merging across sources.
-- Offline queues for calendar, contact, and task writes.
-
-### v3+ — recorded, not architected
-
-These appear in ADR-0028 so v1 and v2 decisions don't foreclose
-them. They are not committed.
-
-- Privacy-proxy infrastructure on `brevmail.eu` so optional
-  avatar / favicon / BIMI lookups go through Brev instead of
-  directly to third parties.
-- End-to-end-encrypted backend for cross-device settings sync, if
-  it ever becomes desirable.
-- Read-side AI features (summarize, triage) gated on local-LLM-only
-  paths and separate consent.
-
-### Calendar and Contacts status
-
-Calendar, Contacts, and Tasks browsing and authoring ship under
-[docs/design/calendar-contacts-tasks.md](docs/design/calendar-contacts-tasks.md)
-for connected Google and DAV sources; availability still depends on the source
-reporting write capability, and the roadmap slices that remain open are listed
-under Future/deferred above.
-
-### Permanent non-goals
-
-- Windows or Linux ports.
-- Brev-operated cloud mail proxies or hosted AI proxies.
-- Telemetry of any kind, even "anonymous" or "crash-only".
+See [open issues](https://github.com/henrikogaard/brev/issues), the
+[provider overview](docs/design/providers.md) and the
+[Calendar, Contacts and Tasks test matrix](docs/qa/pim-parity-matrix.md).
 
 ## Architecture
 
@@ -395,8 +399,7 @@ documents. Start with:
 
 ## Building
 
-Brev builds with Xcode 16.2+ on Apple Silicon Macs. Tool versions are
-pinned via [mise](https://mise.jdx.dev/).
+Use Xcode on an Apple Silicon Mac. Brev pins the supporting tools with [mise](https://mise.jdx.dev/).
 
 ```sh
 # One-time setup
@@ -410,7 +413,7 @@ scripts/prepare-xcode-workspace.sh # resolves deps, overlays, and generates Brev
 open Brev.xcworkspace
 ```
 
-Direct builds without Xcode:
+Build from the command line with Xcode installed.
 
 ```sh
 scripts/prepare-xcode-workspace.sh
@@ -645,8 +648,8 @@ for bundled third-party notices.
 
 ## Privacy
 
-Brev collects no data. See [`PRIVACY.md`](PRIVACY.md) for the
-specifics.
+Brev collects no app telemetry. See [`PRIVACY.md`](PRIVACY.md) for details
+on local storage, provider connections and optional services.
 
 ## Author
 

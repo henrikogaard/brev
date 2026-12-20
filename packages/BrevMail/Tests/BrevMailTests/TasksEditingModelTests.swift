@@ -431,6 +431,47 @@ struct TasksEditingModelTests {
         #expect(reopened.completedAt == nil)
     }
 
+    @Test("undo restores the previous status and timestamp with the latest provider version")
+    func undoCompletion() async throws {
+        let (model, _) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "list1", sourceID: "s1")]]
+        )
+        await model.load()
+        for status in [PIMTaskStatus.inProcess, .completed, .cancelled] {
+            var original = Self.task(status: status)
+            original.completedAt = status == .completed ? Self.fixedNow.addingTimeInterval(-3600) : nil
+            var current = try await model.toggleCompleted(original)
+            current.providerVersion = "new"
+            current.notes = "Keep this change"
+            let restored = try await model.undoCompletion(of: current, restoring: original)
+            #expect(restored.status == original.status)
+            #expect(restored.completedAt == original.completedAt)
+            #expect(restored.providerVersion == "new")
+            #expect(restored.notes == "Keep this change")
+        }
+    }
+
+    @Test("undo cannot apply a previous status to a different or read-only task")
+    func undoRequiresWritableOriginal() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [
+                Self.collection(id: "list1", sourceID: "s1"),
+                Self.collection(id: "locked", sourceID: "s1", isReadOnly: true)
+            ]]
+        )
+        await model.load()
+        let readOnly = Self.task(collectionID: "locked")
+        await #expect(throws: PIMTaskWriteService.WriteError.notWritable) {
+            try await model.undoCompletion(of: readOnly, restoring: readOnly)
+        }
+        await #expect(throws: PIMTaskWriteService.WriteError.notWritable) {
+            try await model.undoCompletion(of: Self.task(), restoring: Self.task(id: "other"))
+        }
+        #expect(writer.calls.isEmpty)
+    }
+
     // MARK: - Errors
 
     @Test("create without a writable target surfaces notWritable")
@@ -529,5 +570,349 @@ struct TasksEditingModelTests {
         await model.discardConflict(model.conflicts[0])
         #expect(model.conflicts.isEmpty)
         #expect(!model.hasConflicts)
+    }
+
+    @Test("editing a floating task's deadline clears dueIsDateOnly while title-only edits preserve floating status")
+    func updateAppliesDraftResolvedDueIsDateOnly() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: [
+                "s1": [Self.collection(id: "list1", sourceID: "s1")],
+            ]
+        )
+        await model.load()
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12UTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0)))
+        var la = Calendar(identifier: .gregorian)
+        la.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let dec12At1700PST = try #require(la.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 17)))
+
+        let floatingICS = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        BEGIN:VTODO
+        UID:float-edit-1
+        SUMMARY:Tax filing
+        DUE;VALUE=DATE:20261212
+        STATUS:NEEDS-ACTION
+        END:VTODO
+        END:VCALENDAR
+        """
+        let floatingTask = PIMTask(
+            id: "list1|k-float",
+            sourceID: "s1",
+            collectionID: "list1",
+            providerItemKey: "k-float",
+            uid: "float-edit-1",
+            title: "Tax filing",
+            due: dec12UTC,
+            dueIsDateOnly: true,
+            status: .needsAction,
+            rawPayload: floatingICS
+        )
+
+        // Changing deadline from floating Dec 12 to Dec 12 17:00 PST (= 2026-12-13 01:00 UTC) must clear dueIsDateOnly.
+        var deadlineDraft = TaskDraft(task: floatingTask)
+        deadlineDraft.due = dec12At1700PST
+        _ = try await model.update(deadlineDraft, for: floatingTask)
+
+        guard case .update(let timedUpdate) = writer.calls.first else {
+            Issue.record("expected timed update call")
+            return
+        }
+        #expect(timedUpdate.due == dec12At1700PST)
+        #expect(timedUpdate.dueIsDateOnly == false)
+        #expect(timedUpdate.isDueDateOnly == false)
+        let timedICS = PIMTaskICSWriter.vcalendar(for: timedUpdate, dtstamp: Self.fixedNow)
+        #expect(timedICS.contains("DUE:20261213T010000Z"))
+        #expect(!timedICS.contains("DUE;VALUE=DATE:"))
+
+        // Renaming a legacy floating task (dueIsDateOnly == false, rawPayload has VALUE=DATE) without editing due preserves
+        // floating status.
+        let legacyFloatingTask = PIMTask(
+            id: "list1|k-legacy",
+            sourceID: "s1",
+            collectionID: "list1",
+            providerItemKey: "k-legacy",
+            uid: "float-edit-1",
+            title: "Tax filing",
+            due: dec12UTC,
+            dueIsDateOnly: false,
+            status: .needsAction,
+            rawPayload: floatingICS
+        )
+        var renameDraft = TaskDraft(task: legacyFloatingTask)
+        renameDraft.title = "Tax filing (final)"
+        _ = try await model.update(renameDraft, for: legacyFloatingTask)
+
+        guard writer.calls.count == 2, case .update(let renamedUpdate) = writer.calls[1] else {
+            Issue.record("expected rename update call")
+            return
+        }
+        #expect(renamedUpdate.due == dec12UTC)
+        #expect(renamedUpdate.dueIsDateOnly == true)
+        #expect(renamedUpdate.isDueDateOnly == true)
+        let renamedICS = PIMTaskICSWriter.vcalendar(for: renamedUpdate, dtstamp: Self.fixedNow)
+        #expect(renamedICS.contains("DUE;VALUE=DATE:20261212"))
+    }
+
+    private actor MemoryTaskStore: PIMTaskStore {
+        var byCollection: [PIMCollection.ID: [PIMTask]] = [:]
+
+        func tasks(for _: PIMSource.ID, collectionID: PIMCollection.ID) async throws -> [PIMTask] {
+            byCollection[collectionID] ?? []
+        }
+
+        func tasks(for _: PIMSource.ID) async throws -> [PIMTask] {
+            byCollection.values.flatMap { $0 }
+        }
+
+        func saveTasks(_ tasks: [PIMTask], for _: PIMSource.ID, collectionID: PIMCollection.ID) async throws {
+            byCollection[collectionID] = tasks
+        }
+
+        func deleteTasks(for _: PIMSource.ID, collectionID: PIMCollection.ID) async throws {
+            byCollection[collectionID] = nil
+        }
+    }
+
+    @Test("Google insert via TasksEditingModel normalizes canonical midnight-UTC due and is not overdue at 15:00 Oslo")
+    func googleInsertThroughEditingModelNotOverdueInOslo() async throws {
+        let sourceStore = SourceStore()
+        let collectionStore = CollectionStore()
+        let taskStore = MemoryTaskStore()
+        var source = Self.source(id: "g-src", provider: .google)
+        source.linkedAccountID = "acct-google"
+        let collection = Self.collection(id: "g-list", sourceID: "g-src")
+        try await sourceStore.save(source)
+        try await collectionStore.saveCollections([collection], for: source.id)
+
+        let coordinator = PIMSourceCoordinator(
+            store: sourceStore,
+            credentials: CredentialStore(),
+            localData: LocalDataStore(),
+            now: { Self.fixedNow }
+        )
+        let collectionService = PIMCollectionService(
+            coordinator: coordinator,
+            store: collectionStore,
+            credentials: CredentialStore(),
+            now: { Self.fixedNow }
+        )
+        let googleWriter = GoogleTaskWriter { request in
+            let body = Data(
+                #"{"id":"g-oslo-1","etag":"\"v1\"","title":"File expense report","due":"2026-12-12T00:00:00.000Z","position":"0001"}"#
+                    .utf8
+            )
+            let url = try #require(request.url)
+            let response = try #require(
+                HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+            )
+            return (body, response)
+        }
+        let writeService = PIMTaskWriteService(
+            coordinator: coordinator,
+            collectionStore: collectionStore,
+            taskStore: taskStore,
+            credentials: CredentialStore(),
+            googleWriter: googleWriter,
+            googleAccessToken: { _ in "token" },
+            now: { Self.fixedNow }
+        )
+        let model = TasksEditingModel(
+            writeService: writeService,
+            coordinator: coordinator,
+            collectionService: collectionService,
+            now: { Self.fixedNow }
+        )
+        await model.load()
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12NoonUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 12)))
+        let dec12MidnightUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0)))
+
+        var draft = TaskDraft()
+        draft.title = "File expense report"
+        draft.due = dec12NoonUTC
+        draft.targetID = collection.id
+
+        let saved = try await model.create(draft)
+        #expect(saved.due == dec12MidnightUTC)
+        #expect(saved.dueIsDateOnly == true)
+
+        var oslo = Calendar(identifier: .gregorian)
+        oslo.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        let oslo1500 = try #require(oslo.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 15, minute: 0)))
+        let cachedTasks = try await taskStore.tasks(for: source.id, collectionID: collection.id)
+        let briefing = ProactiveAssistantEngine.buildBriefing(
+            inbox: [],
+            calendarSnapshot: MailboxToolCalendarSnapshot(
+                events: [],
+                tasks: cachedTasks,
+                calendarNamesByCollectionID: [:],
+                taskListNamesByCollectionID: [collection.id: "Google Tasks"],
+                userEmails: ["henrik@ogard.no"]
+            ),
+            memoryEntries: [],
+            vipSenders: [],
+            myAddresses: ["henrik@ogard.no"],
+            now: oslo1500,
+            calendar: oslo,
+            classify: { _, _ in .primary }
+        )
+        #expect(briefing.schedule.dueTasks.count == 1)
+        #expect(briefing.schedule.dueTasks.first?.id == saved.id)
+        #expect(briefing.schedule.dueTasks.first?.dueIsDateOnly == true)
+        #expect(briefing.schedule.dueTasks.first?.isOverdue == false)
+    }
+
+    @Test(
+        "TaskDraft picker initializer maps floating due onto its local calendar day west of UTC while preserving untouched draft semantics"
+    )
+    func pickerDueDateMapsFloatingDayInLosAngeles() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12MidnightUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0)))
+
+        var la = Calendar(identifier: .gregorian)
+        la.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+
+        let floatingTask = PIMTask(
+            id: "list1|float-la",
+            sourceID: "s1",
+            collectionID: "list1",
+            providerItemKey: "float-la",
+            title: "Submit report",
+            due: dec12MidnightUTC,
+            dueIsDateOnly: true,
+            status: .needsAction
+        )
+
+        let initialPicker = TaskDraft.initialPickerDueDate(for: floatingTask, calendar: la)
+        let pickerDay = la.dateComponents([.year, .month, .day, .hour, .minute], from: initialPicker)
+        #expect(pickerDay.year == 2026)
+        #expect(pickerDay.month == 12)
+        #expect(pickerDay.day == 12)
+        #expect(pickerDay.hour == 0)
+        #expect(pickerDay.minute == 0)
+
+        // Leaving picker untouched (or toggling due off then back on at initial picker value) keeps floating Dec 12.
+        var untouchedDraft = TaskDraft(task: floatingTask)
+        untouchedDraft.title = "Submit report (edited)"
+        #expect(untouchedDraft.due == dec12MidnightUTC)
+        #expect(untouchedDraft.resolvedDueIsDateOnly == true)
+
+        untouchedDraft.setDueEnabled(false, pickerDate: initialPicker, initialPickerDate: initialPicker)
+        #expect(untouchedDraft.due == nil)
+        untouchedDraft.setDueEnabled(true, pickerDate: initialPicker, initialPickerDate: initialPicker)
+        #expect(untouchedDraft.due == dec12MidnightUTC)
+        #expect(untouchedDraft.resolvedDueIsDateOnly == true)
+
+        // Changing only the hour on the picker to 17:00 saves Dec 12 at 17:00 PST (not Dec 11 at 17:00 PST).
+        let changedHour = try #require(la.date(bySettingHour: 17, minute: 0, second: 0, of: initialPicker))
+        let changedParts = la.dateComponents([.year, .month, .day, .hour], from: changedHour)
+        #expect(changedParts.year == 2026)
+        #expect(changedParts.month == 12)
+        #expect(changedParts.day == 12)
+        #expect(changedParts.hour == 17)
+
+        var timedDraft = TaskDraft(task: floatingTask)
+        timedDraft.due = changedHour
+        #expect(timedDraft.resolvedDueIsDateOnly == false)
+
+        // Timed tasks initialize the picker to their exact instant.
+        let timedTask = PIMTask(
+            id: "list1|timed-la",
+            sourceID: "s1",
+            collectionID: "list1",
+            providerItemKey: "timed-la",
+            title: "Call",
+            due: changedHour,
+            dueIsDateOnly: false,
+            status: .needsAction
+        )
+        #expect(TaskDraft.initialPickerDueDate(for: timedTask, calendar: la) == changedHour)
+    }
+
+    @Test(
+        "explicit picker edits matching the original UTC instant (01:00 Oslo and Dec 11 16:00 LA) serialize as timed, not VALUE=DATE"
+    )
+    func explicitPickerEditAtOriginalUTCInstantPreservesSelectedTime() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: [
+                "s1": [Self.collection(id: "list1", sourceID: "s1")],
+            ]
+        )
+        await model.load()
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dec12MidnightUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 0)))
+
+        var oslo = Calendar(identifier: .gregorian)
+        oslo.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        let osloDec12_0100 = try #require(oslo.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 1)))
+        #expect(osloDec12_0100 == dec12MidnightUTC)
+
+        var la = Calendar(identifier: .gregorian)
+        la.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let laDec11_1600 = try #require(la.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 16)))
+        #expect(laDec11_1600 == dec12MidnightUTC)
+
+        let floatingICS = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        BEGIN:VTODO
+        UID:utc-collision-1
+        SUMMARY:Submit filing
+        DUE;VALUE=DATE:20261212
+        STATUS:NEEDS-ACTION
+        END:VTODO
+        END:VCALENDAR
+        """
+        let floatingTask = PIMTask(
+            id: "list1|utc-collision-1",
+            sourceID: "s1",
+            collectionID: "list1",
+            providerItemKey: "utc-collision-1",
+            uid: "utc-collision-1",
+            title: "Submit filing",
+            due: dec12MidnightUTC,
+            dueIsDateOnly: true,
+            status: .needsAction,
+            rawPayload: floatingICS
+        )
+
+        for (index, chosenInstant) in [osloDec12_0100, laDec11_1600].enumerated() {
+            var draft = TaskDraft(task: floatingTask)
+            draft.setDueFromPicker(chosenInstant)
+            #expect(draft.resolvedDueIsDateOnly == false)
+
+            _ = try await model.update(draft, for: floatingTask)
+            guard writer.calls.count == index + 1, case .update(let saved) = writer.calls[index] else {
+                Issue.record("expected update call \(index)")
+                return
+            }
+            #expect(saved.due == chosenInstant)
+            #expect(saved.dueIsDateOnly == false)
+            #expect(saved.isDueDateOnly == false)
+
+            let ics = PIMTaskICSWriter.vcalendar(for: saved, dtstamp: Self.fixedNow)
+            #expect(ics.contains("DUE:20261212T000000Z"))
+            #expect(!ics.contains("DUE;VALUE=DATE:"))
+
+            // Surviving Codable round-trip (e.g. offline queue / JSON cache) must also keep timed status.
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            let roundTripped = try decoder.decode(PIMTask.self, from: encoder.encode(saved))
+            #expect(roundTripped.dueIsDateOnly == false)
+            #expect(roundTripped.isDueDateOnly == false)
+        }
     }
 }

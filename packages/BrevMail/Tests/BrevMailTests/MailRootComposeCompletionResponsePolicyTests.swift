@@ -44,15 +44,18 @@ struct MailRootComposeCompletionResponsePolicyTests {
         #expect(handler.contains("isCurrentPresentation: canApplyResponse"))
 
         let compose = try String(contentsOf: sources.appendingPathComponent("ComposeView.swift"), encoding: .utf8)
-        let discardStart = try #require(compose.range(of: "private func discardDraft()"))
+        let discardStart = try #require(compose.range(of: "func discardDraft()"))
         let discardEnd = try #require(compose.range(of: "private func canStartComposeOperation("))
-        let discard = String(compose[discardStart.lowerBound ..< discardEnd.lowerBound])
-        let returnOnError = try #require(discard.range(of: "return\n        }"))
-        let clear = try #require(discard.range(of: "ComposeDraftRecoveryStore.clear(matching: draft"))
-        let finishAutosave = try #require(discard.range(of: "finishComposeOperation(pendingOperation)"))
+        let discard = compose[discardStart.lowerBound ..< discardEnd.lowerBound]
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let returnOnError = try #require(discard.range(of: "return } ComposeDraftRecoveryStore.clear("))
+        let clear = try #require(discard.range(of: "matching: draft"))
+        let wait = try #require(discard.range(of: "await inlineAttachmentSession.activeAutoSaveTask?.value"))
+        let draft = try #require(discard.range(of: "let draft = currentDraft()"))
+        let delete = try #require(discard.range(of: "try await backend.discard("))
+        #expect(wait.lowerBound < draft.lowerBound && draft.lowerBound < delete.lowerBound)
         #expect(returnOnError.lowerBound < clear.lowerBound)
-        #expect(returnOnError.lowerBound < finishAutosave.lowerBound && finishAutosave.lowerBound < clear.lowerBound)
-        #expect(discard.contains("pendingOperation.kind == .autoSaveDraft"))
+        #expect(delete.lowerBound < clear.lowerBound)
         #expect(discard.contains("accountID: backend.account.id, sourceID: sourceID"))
     }
 

@@ -1,6 +1,695 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Prepare for my next meeting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prepare for my next meeting"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forbered neste møte"
+          }
+        }
+      }
+    },
+    "Prepare me for my next meeting. Find related emails and open tasks.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prepare me for my next meeting. Find related emails and open tasks."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forbered meg til neste møte. Finn relevante e-poster og åpne oppgaver."
+          }
+        }
+      }
+    },
+    "Open Home at launch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Home at launch"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne Hjem ved oppstart"
+          }
+        }
+      }
+    },
+    "Home options": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Home options"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Valg for Hjem"
+          }
+        }
+      }
+    },
+    "Ask Brev": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask Brev"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spør Brev"
+          }
+        }
+      }
+    },
+    "AI settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI settings"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KI-innstillinger"
+          }
+        }
+      }
+    },
+    "You’re all caught up. New mail and upcoming plans will appear here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You’re all caught up. New mail and upcoming plans will appear here."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du er à jour. Ny e-post og kommende planer vises her."
+          }
+        }
+      }
+    },
+    "Inbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inbox"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innboks"
+          }
+        }
+      }
+    },
+    "Allow editing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow editing"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat redigering"
+          }
+        }
+      }
+    },
+    "Allow event editing?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow event editing?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat redigering av hendelser?"
+          }
+        }
+      }
+    },
+    "Allow contact editing?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow contact editing?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat redigering av kontakter?"
+          }
+        }
+      }
+    },
+    "Allow task editing?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow task editing?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat redigering av oppgaver?"
+          }
+        }
+      }
+    },
+    "You’ll be able to create, change and delete items in “%@”. You can turn editing off in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You’ll be able to create, change and delete items in “%@”. You can turn editing off in Settings."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du kan opprette, endre og slette elementer i «%@». Du kan slå av redigering i Innstillinger."
+          }
+        }
+      }
+    },
+    "Couldn’t allow editing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t allow editing"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke slå på redigering"
+          }
+        }
+      }
+    },
+    "Editing is unavailable for this source.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Editing is unavailable for this source."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redigering er ikke tilgjengelig for denne kilden."
+          }
+        }
+      }
+    },
+    "Jump to letter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jump to letter"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gå til bokstav"
+          }
+        }
+      }
+    },
+    "Today & overdue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today & overdue"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I dag og forfalt"
+          }
+        }
+      }
+    },
+    "Upcoming": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upcoming"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kommende"
+          }
+        }
+      }
+    },
+    "No date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No date"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen dato"
+          }
+        }
+      }
+    },
+    "Group by": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Group by"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grupper etter"
+          }
+        }
+      }
+    },
+    "Read-only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read-only"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skrivebeskyttet"
+          }
+        }
+      }
+    },
+    "Complete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Complete"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fullfør"
+          }
+        }
+      }
+    },
+    "Reopen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reopen"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne på nytt"
+          }
+        }
+      }
+    },
+    "Completed task “%@”": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Completed task “%@”"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fullførte oppgaven «%@»"
+          }
+        }
+      }
+    },
+    "Reopened task “%@”": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reopened task “%@”"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpnet oppgaven «%@» på nytt"
+          }
+        }
+      }
+    },
+    "Customize Folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilpass mappe"
+          }
+        }
+      }
+    },
+    "Icon": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Symbol"
+          }
+        }
+      }
+    },
+    "Color": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Farge"
+          }
+        }
+      }
+    },
+    "Use parent": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruk overordnet"
+          }
+        }
+      }
+    },
+    "Use default": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruk standard"
+          }
+        }
+      }
+    },
+    "Subfolders inherit each choice until you change it there. Only on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undermapper arver valgene til du endrer dem der. Gjelder bare denne enheten."
+          }
+        }
+      }
+    },
+    "Tray": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innboks"
+          }
+        }
+      }
+    },
+    "Tag": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Etikett"
+          }
+        }
+      }
+    },
+    "Star": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stjerne"
+          }
+        }
+      }
+    },
+    "Heart": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hjerte"
+          }
+        }
+      }
+    },
+    "Briefcase": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koffert"
+          }
+        }
+      }
+    },
+    "Document": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dokument"
+          }
+        }
+      }
+    },
+    "Bank": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bank"
+          }
+        }
+      }
+    },
+    "Shopping cart": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handlekurv"
+          }
+        }
+      }
+    },
+    "Airplane": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fly"
+          }
+        }
+      }
+    },
+    "Car": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bil"
+          }
+        }
+      }
+    },
+    "Blue": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blå"
+          }
+        }
+      }
+    },
+    "Teal": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turkis"
+          }
+        }
+      }
+    },
+    "Green": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grønn"
+          }
+        }
+      }
+    },
+    "Yellow": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gul"
+          }
+        }
+      }
+    },
+    "Orange": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oransje"
+          }
+        }
+      }
+    },
+    "Red": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rød"
+          }
+        }
+      }
+    },
+    "Pink": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rosa"
+          }
+        }
+      }
+    },
+    "Purple": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lilla"
+          }
+        }
+      }
+    },
     "Move 1 message": {
       "extractionState": "manual",
       "localizations": {
@@ -228,6 +917,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Velg e-postleverandør for å komme i gang."
+          }
+        }
+      }
+    },
+    "Set up mail first. Then choose whether to connect Calendar, Contacts and Tasks.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sett opp e-post først. Deretter kan du velge om du vil koble til Kalender, Kontakter og Oppgaver."
           }
         }
       }
@@ -507,6 +1207,17 @@
         }
       }
     },
+    "%@, Show all %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@, vis alle %2$lld"
+          }
+        }
+      }
+    },
     "%@, and %lld more hosts": {
       "extractionState": "manual",
       "localizations": {
@@ -663,7 +1374,40 @@
         }
       }
     },
-    "%lld conversations from people need you.": {
+    "%lld cached messages from %@ (%@).": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld lokale meldinger fra %@ (%@)."
+          }
+        }
+      }
+    },
+    "%lld cached messages from %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld lokale meldinger fra %@."
+          }
+        }
+      }
+    },
+    "%lld calendar conflicts today": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld kalenderkonflikter i dag"
+          }
+        }
+      }
+    },
+    "%lld conversations need a reply.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -672,13 +1416,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld conversation from people needs you."
+                  "value": "%lld conversation needs a reply."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld conversations from people need you."
+                  "value": "%lld conversations need a reply."
                 }
               }
             }
@@ -690,13 +1434,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld samtale fra folk trenger deg."
+                  "value": "%lld samtale venter på svar."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld samtaler fra folk trenger deg."
+                  "value": "%lld samtaler venter på svar."
                 }
               }
             }
@@ -823,6 +1567,17 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "%lld expired sign-in": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld utløpte innloggingskoder"
           }
         }
       }
@@ -1468,6 +2223,33 @@
         }
       }
     },
+    "%lld resolved alerts": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld løste varsler"
+          }
+        }
+      }
+    },
+    "%lld results": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld results"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld treff"
+          }
+        }
+      }
+    },
     "%lld scheduled messages remain in Outbox. Waiting mail is checked when Brev is next opened; messages needing review will not retry automatically.": {
       "extractionState": "manual",
       "localizations": {
@@ -1758,6 +2540,17 @@
         }
       }
     },
+    "%lld unread promos": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld uleste kampanjer"
+          }
+        }
+      }
+    },
     "%lld updates are unread.": {
       "extractionState": "manual",
       "localizations": {
@@ -1947,6 +2740,17 @@
         }
       }
     },
+    "1 calendar conflict today": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 kalenderkonflikt i dag"
+          }
+        }
+      }
+    },
     "1 day before": {
       "extractionState": "manual",
       "localizations": {
@@ -2052,6 +2856,22 @@
         }
       }
     },
+    "1 result": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 result"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 treff"
+          }
+        }
+      }
+    },
     "1 scheduled message remains in Outbox. Waiting mail is checked when Brev is next opened; messages needing review will not retry automatically.": {
       "extractionState": "manual",
       "localizations": {
@@ -2107,13 +2927,13 @@
         }
       }
     },
-    "A reopened draft must stay in its original account and mailbox.": {
+    "A saved draft must stay in its original account and mailbox.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Et gjenåpnet utkast må beholdes i den opprinnelige kontoen og postkassen."
+            "value": "Et lagret utkast må beholdes i den opprinnelige kontoen og postkassen."
           }
         }
       }
@@ -2217,6 +3037,54 @@
         }
       }
     },
+    "AI features are off": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI features are off"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KI-funksjoner er av"
+          }
+        }
+      }
+    },
+    "AI features are turned off.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI features are turned off."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KI-funksjoner er slått av."
+          }
+        }
+      }
+    },
+    "AI features need consent before sending message text.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI features need consent before sending message text."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KI-funksjoner trenger samtykke før meldingstekst sendes."
+          }
+        }
+      }
+    },
     "AOL requires an app password — not your login password. Generate one in AOL → Account Security → Generate app password.": {
       "extractionState": "manual",
       "localizations": {
@@ -2289,6 +3157,17 @@
         }
       }
     },
+    "Account: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konto: %@"
+          }
+        }
+      }
+    },
     "Accounts": {
       "extractionState": "manual",
       "localizations": {
@@ -2307,6 +3186,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kontoer uten autentisering støttes ikke."
+          }
+        }
+      }
+    },
+    "Actions": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handlinger"
           }
         }
       }
@@ -2790,6 +3680,17 @@
         }
       }
     },
+    "Always allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat alltid"
+          }
+        }
+      }
+    },
     "Always allow %@": {
       "extractionState": "manual",
       "localizations": {
@@ -2956,6 +3857,17 @@
         }
       }
     },
+    "Approve memory update?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Godkjenn minneoppdatering?"
+          }
+        }
+      }
+    },
     "Apps": {
       "extractionState": "manual",
       "localizations": {
@@ -2974,6 +3886,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Arkiver"
+          }
+        }
+      }
+    },
+    "Archive %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arkiver %lld"
           }
         }
       }
@@ -3438,13 +4361,13 @@
         }
       }
     },
-    "Block \"%@\"? Future messages from this address will be marked as junk.": {
+    "Block \"%@\"? Future messages from this address won't reach your inbox.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Blokker «%@»? Fremtidige meldinger fra denne adressen merkes som søppelpost."
+            "value": "Blokker «%@»? Fremtidige meldinger fra denne adressen havner ikke i innboksen."
           }
         }
       }
@@ -3471,13 +4394,24 @@
         }
       }
     },
-    "Block this sender?": {
+    "Block future mail from %@": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Blokker denne avsenderen?"
+            "value": "Blokker fremtidig e-post fra %@"
+          }
+        }
+      }
+    },
+    "Blocked %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blokkerte %@."
           }
         }
       }
@@ -4220,6 +5154,17 @@
         }
       }
     },
+    "Checking calendar…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sjekker kalender…"
+          }
+        }
+      }
+    },
     "Checking for mail…": {
       "extractionState": "manual",
       "localizations": {
@@ -4227,6 +5172,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ser etter e-post …"
+          }
+        }
+      }
+    },
+    "Checking local data…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sjekker lokale data…"
+          }
+        }
+      }
+    },
+    "Checking messages from sender…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sjekker meldinger fra avsender…"
+          }
+        }
+      }
+    },
+    "Checking tasks…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sjekker oppgaver…"
           }
         }
       }
@@ -4447,6 +5425,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Velg hvor disse meldingene skal importeres."
+          }
+        }
+      }
+    },
+    "Choose which low-priority messages to clean up. You can undo right after.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg hvilke lavprioritetsmeldinger som skal ryddes opp. Du kan angre rett etterpå."
           }
         }
       }
@@ -4794,6 +5783,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Skriving er ikke tilgjengelig."
+          }
+        }
+      }
+    },
+    "Confirm permanent deletion": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bekreft permanent sletting"
           }
         }
       }
@@ -6304,6 +7304,17 @@
         }
       }
     },
+    "Delete %lld permanently": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett %lld permanent"
+          }
+        }
+      }
+    },
     "Delete Contact": {
       "extractionState": "manual",
       "localizations": {
@@ -6976,6 +7987,17 @@
         }
       }
     },
+    "Duplicate booking: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duplikatbooking: %@"
+          }
+        }
+      }
+    },
     "EML export failed: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -7085,17 +8107,6 @@
         }
       }
     },
-    "Editing is turned off for this source. Turn on “Allow editing” in Settings to change or delete it.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Redigering er slått av for denne kilden. Slå på «Tillat redigering» i Innstillinger for å endre eller slette den."
-          }
-        }
-      }
-    },
     "Editor Appearance": {
       "extractionState": "manual",
       "localizations": {
@@ -7169,6 +8180,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Aktiver AI-assistent"
+          }
+        }
+      }
+    },
+    "Enable AI Features": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable AI Features"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slå på KI-funksjoner"
           }
         }
       }
@@ -7268,6 +8295,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Skriv inn en fullstendig e-postadresse, for eksempel navn@example.com."
+          }
+        }
+      }
+    },
+    "Enter a profile name.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriv inn et profilnavn."
           }
         }
       }
@@ -7510,6 +8548,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Utvidet melding"
+          }
+        }
+      }
+    },
+    "Expired sign-in codes": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utløpte innloggingskoder"
           }
         }
       }
@@ -7833,6 +8882,28 @@
         }
       }
     },
+    "First seen": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Først sett"
+          }
+        }
+      }
+    },
+    "First seen %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Først sett %@"
+          }
+        }
+      }
+    },
     "Fix spelling & grammar": {
       "extractionState": "manual",
       "localizations": {
@@ -7912,6 +8983,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Flaggede meldinger vises her."
+          }
+        }
+      }
+    },
+    "Focus on selected days": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fokuser på valgte dager"
           }
         }
       }
@@ -8258,6 +9340,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gmail API-tilgang er ikke tilgjengelig for denne kontoen. Du kan fortsette med Google IMAP/SMTP via XOAUTH2."
+          }
+        }
+      }
+    },
+    "Gmail, Google Workspace, Microsoft 365, JMAP, and standard IMAP accounts in one place.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gmail, Google Workspace, Microsoft 365, JMAP og vanlige IMAP-kontoer samlet på ett sted."
           }
         }
       }
@@ -8661,6 +9754,17 @@
         }
       }
     },
+    "Help me review and clean up %@ in my inbox.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hjelp meg med å gjennomgå og rydde opp i %@ i innboksen min."
+          }
+        }
+      }
+    },
     "Hidden": {
       "extractionState": "manual",
       "localizations": {
@@ -8690,6 +9794,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Skjul AI-sidepanel"
+          }
+        }
+      }
+    },
+    "Hide Sidebar": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skjul sidepanel"
           }
         }
       }
@@ -8816,6 +9931,17 @@
         }
       }
     },
+    "I couldn't find enough local context to answer that yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fant ikke nok lokal kontekst til å svare på dette ennå."
+          }
+        }
+      }
+    },
     "IMAP / SMTP": {
       "extractionState": "manual",
       "localizations": {
@@ -8862,74 +9988,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hvis forrige levering var usikker, sjekk Sendt før du prøver igjen for å unngå duplikat. Å fjerne en planlagt sending henter ikke tilbake levert e-post."
-          }
-        }
-      }
-    },
-    "Ignored malformed push wake payload.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ignored malformed push wake payload."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ignorerte ugyldig push-vekkesignal."
-          }
-        }
-      }
-    },
-    "Ignored push wake because closed-app push is disabled.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ignored push wake because closed-app push is disabled."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ignorerte push-vekking fordi push når appen er lukket er deaktivert."
-          }
-        }
-      }
-    },
-    "Ignored push wake because the account is not connected.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ignored push wake because the account is not connected."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ignorerte push-vekking fordi kontoen ikke er tilkoblet."
-          }
-        }
-      }
-    },
-    "Ignored push wake because the account is not opted in.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ignored push wake because the account is not opted in."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ignorerte push-vekking fordi kontoen ikke er valgt."
           }
         }
       }
@@ -9504,6 +10562,28 @@
         }
       }
     },
+    "Last seen": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sist sett"
+          }
+        }
+      }
+    },
+    "Last seen %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sist sett %@"
+          }
+        }
+      }
+    },
     "Last updated %@": {
       "extractionState": "manual",
       "localizations": {
@@ -9858,6 +10938,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "E-postprotokoll"
+          }
+        }
+      }
+    },
+    "Mail": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-post"
           }
         }
       }
@@ -10588,6 +11679,39 @@
         }
       }
     },
+    "Move %lld to Spam": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytt %lld til søppelpost"
+          }
+        }
+      }
+    },
+    "Move %lld to Spam & Block": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytt %lld til søppelpost og blokker"
+          }
+        }
+      }
+    },
+    "Move %lld to Trash": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytt %lld til papirkurven"
+          }
+        }
+      }
+    },
     "Move To": {
       "extractionState": "manual",
       "localizations": {
@@ -10832,6 +11956,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ny hendelse"
+          }
+        }
+      }
+    },
+    "New Folder…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny mappe …"
+          }
+        }
+      }
+    },
+    "New Label…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny etikett …"
+          }
+        }
+      }
+    },
+    "New Nested Label…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny underetikett …"
           }
         }
       }
@@ -11166,6 +12323,17 @@
         }
       }
     },
+    "No backend is available for the current selection.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen e-posttjener er tilgjengelig for gjeldende valg."
+          }
+        }
+      }
+    },
     "No body content.": {
       "extractionState": "manual",
       "localizations": {
@@ -11474,6 +12642,22 @@
         }
       }
     },
+    "No results": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No results"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen treff"
+          }
+        }
+      }
+    },
     "No results for \"%@\".": {
       "extractionState": "manual",
       "localizations": {
@@ -11672,13 +12856,13 @@
         }
       }
     },
-    "Nothing from people needs you.": {
+    "No replies waiting.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ingenting fra folk trenger deg."
+            "value": "Ingen venter på svar."
           }
         }
       }
@@ -11893,6 +13077,17 @@
         }
       }
     },
+    "Open Calendar": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne Kalender"
+          }
+        }
+      }
+    },
     "Open Contact": {
       "extractionState": "manual",
       "localizations": {
@@ -12065,6 +13260,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Åpne avmeldingssiden"
+          }
+        }
+      }
+    },
+    "Opens Mailbox chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpner postkassechat"
           }
         }
       }
@@ -12256,6 +13462,17 @@
         }
       }
     },
+    "Overlap: %@ & %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overlapp: %@ og %@"
+          }
+        }
+      }
+    },
     "PDF": {
       "extractionState": "manual",
       "localizations": {
@@ -12350,6 +13567,17 @@
         }
       }
     },
+    "Parent label: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overordnet etikett: %@"
+          }
+        }
+      }
+    },
     "Parent folder: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -12405,6 +13633,17 @@
         }
       }
     },
+    "Payment issue": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Betalingsfeil"
+          }
+        }
+      }
+    },
     "Pending sync": {
       "extractionState": "manual",
       "localizations": {
@@ -12429,6 +13668,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Personer"
+          }
+        }
+      }
+    },
+    "Permanent deletion cannot be undone. Type %@ to confirm.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permanent sletting kan ikke angres. Skriv %@ for å bekrefte."
           }
         }
       }
@@ -12543,13 +13793,13 @@
         }
       }
     },
-    "Pick an event from the agenda.": {
+    "Select an event to see its details.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Velg en hendelse fra agendaen."
+            "value": "Velg en hendelse for å se detaljer."
           }
         }
       }
@@ -12638,6 +13888,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Predikater"
+          }
+        }
+      }
+    },
+    "Preparing cleanup review…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forbereder oppryddingsoversikt…"
+          }
+        }
+      }
+    },
+    "Preparing draft preview…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forbereder utkastforhåndsvisning…"
           }
         }
       }
@@ -12840,23 +14112,6 @@
         }
       }
     },
-    "Push wake sync failed: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Push wake sync failed: %@"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Synkronisering etter push-vekking mislyktes: %@"
-          }
-        }
-      }
-    },
     "Query": {
       "extractionState": "manual",
       "localizations": {
@@ -12875,6 +14130,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "Spørsmål sender treffende lokale meldingssammendrag til din konfigurerte AI-leverandør."
+          }
+        }
+      }
+    },
+    "Quick sweep": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hurtigopprydding"
+          }
+        }
+      }
+    },
+    "Quick sweep archived": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hurtigopprydding arkivert"
+          }
+        }
+      }
+    },
+    "Quick sweep available": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hurtigopprydding tilgjengelig"
+          }
+        }
+      }
+    },
+    "Quick sweep moved to Trash": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hurtigopprydding flyttet til papirkurven"
           }
         }
       }
@@ -12951,6 +14250,17 @@
         }
       }
     },
+    "Reading cached conversation…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leser lokal samtale…"
+          }
+        }
+      }
+    },
     "Ready to send": {
       "extractionState": "manual",
       "localizations": {
@@ -12962,23 +14272,6 @@
         }
       }
     },
-    "Received JMAP push verification challenge.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Received JMAP push verification challenge."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mottok JMAP-bekreftelsesutfordring for push."
-          }
-        }
-      }
-    },
     "Recent": {
       "extractionState": "manual",
       "localizations": {
@@ -12986,6 +14279,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nylige"
+          }
+        }
+      }
+    },
+    "Recent mail": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nylig e-post"
           }
         }
       }
@@ -13480,6 +14784,17 @@
         }
       }
     },
+    "Resolved system alerts": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Løste systemvarsler"
+          }
+        }
+      }
+    },
     "Responded": {
       "extractionState": "manual",
       "localizations": {
@@ -13651,6 +14966,17 @@
         }
       }
     },
+    "Review archive": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gjennomgå arkivering"
+          }
+        }
+      }
+    },
     "Review details": {
       "extractionState": "manual",
       "localizations": {
@@ -13662,6 +14988,39 @@
         }
       }
     },
+    "Review draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gjennomgå utkast"
+          }
+        }
+      }
+    },
+    "Review move to Trash": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gjennomgå flytting til papirkurv"
+          }
+        }
+      }
+    },
+    "Review my scheduling conflicts and duplicate bookings today and suggest how to resolve them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gjennomgå kalenderkonfliktene og duplikatbookingene mine i dag og foreslå hvordan jeg bør løse dem."
+          }
+        }
+      }
+    },
     "Review scheduled message": {
       "extractionState": "manual",
       "localizations": {
@@ -13669,6 +15028,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Se gjennom planlagt melding"
+          }
+        }
+      }
+    },
+    "Review spam cleanup": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gjennomgå søppelpostopprydding"
+          }
+        }
+      }
+    },
+    "Review sweep…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gjennomgå opprydding…"
           }
         }
       }
@@ -13915,6 +15296,17 @@
         }
       }
     },
+    "Save to Memory": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagre i minnet"
+          }
+        }
+      }
+    },
     "Saved %lld attachments": {
       "extractionState": "manual",
       "localizations": {
@@ -13970,6 +15362,17 @@
         }
       }
     },
+    "Saved draft “%@” to Drafts for your review.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagret utkastet «%@» i Utkast for gjennomgang."
+          }
+        }
+      }
+    },
     "Saved to Google Drive": {
       "extractionState": "manual",
       "localizations": {
@@ -13981,6 +15384,17 @@
         }
       }
     },
+    "Saved to Memory": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagret i minnet"
+          }
+        }
+      }
+    },
     "Saves the note body to local message workflow state": {
       "extractionState": "manual",
       "localizations": {
@@ -13988,6 +15402,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lagrer notat­teksten i lokal meldings­arbeidsflyt"
+          }
+        }
+      }
+    },
+    "Saves to Drafts for your review — never sends automatically.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagres i Utkast for gjennomgang – sendes aldri automatisk."
           }
         }
       }
@@ -14087,6 +15512,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Planlagt sendes %@."
+          }
+        }
+      }
+    },
+    "Scheduling conflict": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kalenderkonflikt"
           }
         }
       }
@@ -14449,6 +15885,17 @@
         }
       }
     },
+    "Security notice": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sikkerhetsvarsel"
+          }
+        }
+      }
+    },
     "See your inbox in one calm place, with your credentials kept on this device.": {
       "extractionState": "manual",
       "localizations": {
@@ -14500,6 +15947,33 @@
           "stringUnit": {
             "state": "translated",
             "value": "Velg en melding for å søke på avsenderen."
+          }
+        }
+      }
+    },
+    "Select a message to see sender details.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a message to see sender details."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg en melding for å se avsenderdetaljer."
+          }
+        }
+      }
+    },
+    "Select at least one mailbox.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg minst én postkasse."
           }
         }
       }
@@ -14883,6 +16357,28 @@
         }
       }
     },
+    "Show full month": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis hele måneden"
+          }
+        }
+      }
+    },
+    "Show full week": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis hele uken"
+          }
+        }
+      }
+    },
     "Show Headers": {
       "extractionState": "manual",
       "localizations": {
@@ -14894,6 +16390,28 @@
         }
       }
     },
+    "Show selected week": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis valgt uke"
+          }
+        }
+      }
+    },
+    "Show Sidebar": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis sidepanel"
+          }
+        }
+      }
+    },
     "Show Sidebar Icons": {
       "extractionState": "manual",
       "localizations": {
@@ -14901,17 +16419,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vis sidepanelikoner"
-          }
-        }
-      }
-    },
-    "%@, Show all %lld": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@, vis alle %2$lld"
           }
         }
       }
@@ -15160,6 +16667,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Viser en datovelger for et egendefinert utsettelsestidspunkt"
+          }
+        }
+      }
+    },
+    "Shows only this account’s mailboxes": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Viser bare postkassene for denne kontoen"
           }
         }
       }
@@ -16098,23 +17616,6 @@
         }
       }
     },
-    "Synced account after closed-app push wake.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Synced account after closed-app push wake."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Synkroniserte konto etter push-vekking."
-          }
-        }
-      }
-    },
     "Synced contacts will appear here. Use Sync Now to refresh the cache.": {
       "extractionState": "manual",
       "localizations": {
@@ -16155,6 +17656,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Synkroniserer %lld av %lld"
+          }
+        }
+      }
+    },
+    "System alert": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Systemvarsel"
           }
         }
       }
@@ -16656,6 +18168,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tema"
+          }
+        }
+      }
+    },
+    "These mailboxes appear in the sidebar and Unified Inbox. You can always switch back to All Mailboxes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disse postkassene vises i sidepanelet og i samlet innboks. Du kan alltid bytte tilbake til Alle postkasser."
           }
         }
       }
@@ -17163,6 +18686,28 @@
         }
       }
     },
+    "Today's radar": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dagens radar"
+          }
+        }
+      }
+    },
+    "Today's schedule": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dagens kalender"
+          }
+        }
+      }
+    },
     "Toggle Read / Unread": {
       "extractionState": "manual",
       "localizations": {
@@ -17526,6 +19071,17 @@
         }
       }
     },
+    "Unread promotions": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uleste kampanjer"
+          }
+        }
+      }
+    },
     "Unsnooze": {
       "extractionState": "manual",
       "localizations": {
@@ -17577,6 +19133,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Avmelding tilgjengelig"
+          }
+        }
+      }
+    },
+    "Untitled event": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hendelse uten tittel"
           }
         }
       }
@@ -17671,6 +19238,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Oppdatert %@"
+          }
+        }
+      }
+    },
+    "Updated %lld messages.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oppdaterte %lld meldinger."
           }
         }
       }
@@ -17924,6 +19502,23 @@
         }
       }
     },
+    "profiles.visibleMailboxes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visible mailboxes"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Synlige postkasser"
+          }
+        }
+      }
+    },
     "Waiting": {
       "extractionState": "manual",
       "localizations": {
@@ -18064,6 +19659,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Arbeid"
+          }
+        }
+      }
+    },
+    "Working…": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jobber…"
           }
         }
       }
@@ -19020,6 +20626,57 @@
         }
       }
     },
+    "newFolder.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Folder"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny mappe"
+          }
+        }
+      }
+    },
+    "newLabel.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Label"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny etikett"
+          }
+        }
+      }
+    },
+    "newNestedLabel.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Nested Label"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ny underetikett"
+          }
+        }
+      }
+    },
     "newSubfolder.action": {
       "extractionState": "manual",
       "localizations": {
@@ -19395,273 +21052,46 @@
         }
       }
     },
-    "First seen": {
+    "Mail settings authorization is unavailable in this session.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Først sett"
+            "value": "Autorisering for e-postinnstillinger er ikke tilgjengelig i denne økten."
           }
         }
       }
     },
-    "Last seen": {
+    "Expand Thread": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sist sett"
+            "value": "Utvid tråd"
           }
         }
       }
     },
-    "Recent mail": {
+    "Collapse Thread / Go to Parent": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nylig e-post"
+            "value": "Skjul tråd / gå til hovedmeldingen"
           }
         }
       }
     },
-    "Actions": {
+    "Collapse Thread": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Handlinger"
-          }
-        }
-      }
-    },
-    "No backend is available for the current selection.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ingen e-posttjener er tilgjengelig for gjeldende valg."
-          }
-        }
-      }
-    },
-    "Always allow": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tillat alltid"
-          }
-        }
-      }
-    },
-    "Gmail, Google Workspace, Microsoft 365, JMAP, and standard IMAP accounts in one place.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gmail, Google Workspace, Microsoft 365, JMAP og vanlige IMAP-kontoer samlet på ett sted."
-          }
-        }
-      }
-    },
-    "Select a message to see sender details.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Select a message to see sender details."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Velg en melding for å se avsenderdetaljer."
-          }
-        }
-      }
-    },
-    "AI features are turned off.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI features are turned off."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "KI-funksjoner er slått av."
-          }
-        }
-      }
-    },
-    "AI features need consent before sending message text.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI features need consent before sending message text."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "KI-funksjoner trenger samtykke før meldingstekst sendes."
-          }
-        }
-      }
-    },
-    "Enable AI Features": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enable AI Features"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Slå på KI-funksjoner"
-          }
-        }
-      }
-    },
-    "AI features are off": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI features are off"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "KI-funksjoner er av"
-          }
-        }
-      }
-    },
-    "No results": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No results"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ingen treff"
-          }
-        }
-      }
-    },
-    "1 result": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 result"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1 treff"
-          }
-        }
-      }
-    },
-    "%lld results": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld results"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld treff"
-          }
-        }
-      }
-    },
-    "Shows only this account’s mailboxes": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Viser bare postkassene for denne kontoen"
-          }
-        }
-      }
-    },
-    "First seen %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Først sett %@"
-          }
-        }
-      }
-    },
-    "Last seen %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sist sett %@"
-          }
-        }
-      }
-    },
-    "Show Sidebar": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vis sidepanel"
-          }
-        }
-      }
-    },
-    "Hide Sidebar": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skjul sidepanel"
-          }
-        }
-      }
-    },
-    "Opens Mailbox chat": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Åpner postkassechat"
+            "value": "Skjul tråd"
           }
         }
       }

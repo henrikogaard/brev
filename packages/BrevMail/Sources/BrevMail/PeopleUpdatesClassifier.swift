@@ -18,10 +18,11 @@ import SwiftUI
 /// Groups People/Updates observers into a dedicated modifier so `MessageListView`
 /// stays well within SwiftUI's expression type-check budget (#295).
 struct PeopleUpdatesObserverModifier: ViewModifier {
+    var isActive = true
     let activeTab: InboxSplitTab
     let signalRefreshKey: String
-    /// Read in this modifier's body, not passed in, so opening a message does
-    /// not re-run the list that applies it (#269).
+    /// Read in a child observer only while People/Updates split is active, so
+    /// selection steps in standard folders never wake this modifier (#269).
     let navigation: MailNavigationState
     let onOverridesChanged: () -> Void
     let onTabChanged: () -> Void
@@ -36,13 +37,32 @@ struct PeopleUpdatesObserverModifier: ViewModifier {
             .onChange(of: activeTab) { _, _ in
                 onTabChanged()
             }
-            .onChange(of: navigation.selectedMessageID) { _, openedID in
-                if let openedID {
-                    onMessageOpened(openedID)
+            .background {
+                if isActive {
+                    PeopleUpdatesSelectionObserver(
+                        navigation: navigation,
+                        onMessageOpened: onMessageOpened
+                    )
                 }
             }
             .task(id: signalRefreshKey) {
                 await onRefreshSignals()
+            }
+    }
+}
+
+private struct PeopleUpdatesSelectionObserver: View {
+    let navigation: MailNavigationState
+    let onMessageOpened: (MessageHeader.ID) -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onChange(of: navigation.selectedMessageID) { _, openedID in
+                if let openedID {
+                    onMessageOpened(openedID)
+                }
             }
     }
 }
@@ -67,6 +87,7 @@ struct PeopleUpdatesHeaderSignals: Equatable, Sendable {
 /// Explainable reason why a message was placed in People or Updates.
 enum PeopleUpdatesSignal: Equatable, Sendable {
     case senderOverride(PeopleUpdatesBucket)
+    case providerCategory(String)
     case listUnsubscribeHeader
     case bulkPrecedence
     case automatedSenderAddress
@@ -256,6 +277,7 @@ enum PeopleUpdatesClassifier {
     private static let automatedLocalPartSubstrings = [
         "noreply",
         "no-reply",
+        "no_reply",
         "donotreply",
         "do-not-reply",
         "mailer-daemon",
@@ -318,6 +340,17 @@ enum PeopleUpdatesClassifier {
         "pipeline succeeded",
         "pipeline failed",
         "workflow run",
+        "faktura",
+        "kvittering",
+        "nye annonser",
+        "has completed processing",
+        "is now available to test",
+        "app store connect",
+        "testflight",
+        "confirm signing",
+        "sign-in noticed",
+        "bekreftelseskode",
+        "engangskode",
     ]
 
     private static func isAutomatedSenderEmail(_ senderEmail: String) -> Bool {
@@ -377,6 +410,15 @@ enum PeopleUpdatesClassifier {
             return PeopleUpdatesClassificationResult(
                 bucket: override,
                 signal: .senderOverride(override)
+            )
+        }
+
+        // Gmail's own tab wins over heuristics; Primary adds no signal so
+        // no-reply and keyword rules still apply to Primary mail.
+        if let category = ProviderInboxCategory.category(in: header), category != .personal {
+            return PeopleUpdatesClassificationResult(
+                bucket: .updates,
+                signal: .providerCategory(category.rawValue)
             )
         }
 

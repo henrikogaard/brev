@@ -41,7 +41,15 @@ struct ComposeCopyLocalizationTests {
         "Cell 1",
         "Cell 2",
         "Only PNG, JPEG, GIF, and WebP images can be inserted inline.",
-        "That image exceeds the inline image size limit."
+        "That image exceeds the inline image size limit.",
+        // Draft restoration refusals and status (#278).
+        "Restoring draft…",
+        "Draft recovered from a previous session.",
+        "This draft cannot be restored safely from local storage. Close this window to leave the original unchanged.",
+        "This draft's formatting cannot be restored safely in the current editor mode. "
+            + "Close this window to leave the original unchanged.",
+        "This draft contains inline images that cannot be restored safely yet. The draft was left unchanged.",
+        "Attachments for this draft are not available locally. The draft was left unchanged."
     ]
 
     @Test("compose copy has a Norwegian translation", arguments: keys)

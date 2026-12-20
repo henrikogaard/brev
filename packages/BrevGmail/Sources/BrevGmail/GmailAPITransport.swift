@@ -88,6 +88,14 @@ public protocol GmailAPITransporting: Sendable {
     /// Loads one account-wide Gmail message, requesting only the listed
     /// headers when `format` is `.metadata`.
     func getMessage(messageID: String, format: GmailMessageFormat, metadataHeaders: [String]) async throws -> GmailMessage
+    /// Loads many messages, returning per-ID results. Implementations may batch
+    /// requests; the default fetches each ID with `getMessage`.
+    func getMessages(
+        messageIDs: [String],
+        format: GmailMessageFormat,
+        metadataHeaders: [String],
+        maxConcurrentRequests: Int
+    ) async throws -> [String: Result<GmailMessage, GmailAPIError>]
     /// Loads one thread in metadata format, returning only the requested
     /// headers (ADR-0074 related-header discovery). Implementations must not
     /// upgrade to a body/full format — discovery is metadata-only.
@@ -134,30 +142,16 @@ public extension GmailAPITransporting {
         try await getMessage(messageID: messageID, format: format)
     }
 
-    func getThread(threadID: String, metadataHeaders: [String] = []) async throws -> GmailThread {
-        throw GmailAPIError.invalidRequest
+    func getMessages(
+        messageIDs: [String],
+        format: GmailMessageFormat,
+        metadataHeaders: [String],
+        maxConcurrentRequests: Int
+    ) async throws -> [String: Result<GmailMessage, GmailAPIError>] {
+        try await gmailFetchIndividually(ids: messageIDs, maxConcurrent: maxConcurrentRequests) { id in
+            try await getMessage(messageID: id, format: format, metadataHeaders: metadataHeaders)
+        }
     }
-
-    func createDraft(rawMIME: String, threadID: String? = nil) async throws -> GmailDraft {
-        throw GmailAPIError.invalidRequest
-    }
-
-    func updateDraft(id: String, rawMIME: String, threadID: String? = nil) async throws -> GmailDraft {
-        throw GmailAPIError.invalidRequest
-    }
-
-    func listDrafts(maxResults: Int, pageToken: String?) async throws -> GmailDraftPage {
-        throw GmailAPIError.invalidRequest
-    }
-
-    func deleteDraft(id: String) async throws { throw GmailAPIError.invalidRequest }
-    func sendDraft(id: String) async throws -> GmailMessage { throw GmailAPIError.invalidRequest }
-
-    func sendMessage(rawMIME: String, threadID: String? = nil) async throws -> GmailMessage {
-        throw GmailAPIError.invalidRequest
-    }
-
-    func listSendAs() async throws -> [GmailSendAs] { throw GmailAPIError.invalidRequest }
 }
 
 /// The HTTP verb and path/query used by a Gmail API request.
@@ -202,8 +196,10 @@ public struct GmailAPIRequest: Sendable, Equatable {
 public struct GmailAPITransportConfiguration: Sendable, Equatable {
     /// Gmail's REST API root for user-scoped requests.
     public var baseURL: URL
-    /// Maximum response body accepted by the transport.
+    /// Maximum size of ordinary responses and error bodies.
     public var maxResponseBytes: Int
+    /// Allows a 25 MiB attachment plus base64 expansion and the surrounding JSON.
+    public var maxAttachmentResponseBytes: Int
     /// Maximum number of attempts for idempotent transient failures.
     public var maxRetryAttempts: Int
     /// Initial exponential backoff delay in seconds.
@@ -214,13 +210,16 @@ public struct GmailAPITransportConfiguration: Sendable, Equatable {
     /// Creates transport configuration.
     public init(
         baseURL: URL = URL(string: "https://gmail.googleapis.com/gmail/v1")!,
-        maxResponseBytes: Int = 4 * 1024 * 1024,
+        maxResponseBytes: Int? = nil,
+        maxAttachmentResponseBytes: Int? = nil,
         maxRetryAttempts: Int = 3,
         retryBaseDelay: TimeInterval = 0.5,
         retryMaxDelay: TimeInterval = 30
     ) {
         self.baseURL = baseURL
-        self.maxResponseBytes = max(1, maxResponseBytes)
+        self.maxResponseBytes = max(1, maxResponseBytes ?? 4 * 1024 * 1024)
+        // An explicit global limit continues to constrain attachments unless overridden.
+        self.maxAttachmentResponseBytes = max(1, maxAttachmentResponseBytes ?? maxResponseBytes ?? 36 * 1024 * 1024)
         self.maxRetryAttempts = max(1, maxRetryAttempts)
         self.retryBaseDelay = max(0, retryBaseDelay)
         self.retryMaxDelay = max(0, retryMaxDelay)
@@ -463,6 +462,23 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
     ) async throws -> Response {
         let data = try await perform(request)
         guard !data.isEmpty else { throw GmailAPIError.malformedResponse }
+        return try Self.decode(type, from: data)
+    }
+
+    /// Sends `request` and decodes its JSON response, or returns `empty` when Gmail
+    /// answers with no body. Some list endpoints answer an empty list with
+    /// `204 No Content` instead of `{}`; filters do (seen live on 2026-12-15).
+    func send<Response: Decodable>(
+        _ request: GmailAPIRequest,
+        decoding type: Response.Type,
+        ifEmpty empty: Response
+    ) async throws -> Response {
+        let data = try await perform(request)
+        guard !data.isEmpty else { return empty }
+        return try Self.decode(type, from: data)
+    }
+
+    private static func decode<Response: Decodable>(_ type: Response.Type, from data: Data) throws -> Response {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch {
@@ -496,7 +512,68 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
         }
     }
 
-    private func perform(_ request: GmailAPIRequest) async throws -> Data {
+    /// Sends one multipart request to Gmail's HTTP batch endpoint (the REST
+    /// base path prefixed with `/batch`, same host). It makes a single attempt
+    /// and does not retry: callers fall back to single requests, which carry
+    /// retry and re-authentication handling. A paused account sends nothing.
+    func sendBatch(body: Data, boundary: String) async throws -> (data: Data, boundary: String) {
+        if let pause = activePause { throw pause.error }
+        guard var components = URLComponents(url: configuration.baseURL, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "https" else { throw GmailAPIError.invalidRequest }
+        components.percentEncodedPath = "/batch" + components.percentEncodedPath
+        guard let url = components.url else { throw GmailAPIError.invalidRequest }
+        let token: String
+        do {
+            token = try await accessTokenProvider.accessToken()
+        } catch let error as GmailAPIError {
+            throw error
+        } catch {
+            throw GmailAPIError.missingAccessToken
+        }
+        guard !token.isEmpty else { throw GmailAPIError.missingAccessToken }
+        var urlRequest = URLRequest(url: url)
+        urlRequest.httpMethod = GmailAPIRequest.Method.post.rawValue
+        urlRequest.httpBody = body
+        urlRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        urlRequest.setValue("multipart/mixed; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        try Task.checkCancellation()
+        let result: (Data, URLResponse)
+        do {
+            result = try await httpExecutor.data(for: urlRequest)
+        } catch {
+            throw GmailAPIError.transportFailure
+        }
+        guard let response = result.1 as? HTTPURLResponse else { throw GmailAPIError.invalidResponse }
+        guard result.0.count <= configuration.maxResponseBytes else {
+            throw GmailAPIError.responseTooLarge(limit: configuration.maxResponseBytes)
+        }
+        guard (200 ..< 300).contains(response.statusCode) else {
+            let error = classify(response: response, body: result.0)
+            let providerDelay = error.retryAfter ?? 0
+            let limited = response.statusCode == 429 || (response.statusCode == 403 && error.isRetryable)
+            deferRequests(for: providerDelay > 0 ? providerDelay : (limited ? 30 : 0), error: error)
+            throw error
+        }
+        guard let responseBoundary = GmailBatchMultipart.boundary(
+            fromContentType: response.value(forHTTPHeaderField: "Content-Type")
+        ) else { throw GmailAPIError.malformedResponse }
+        return (result.0, responseBoundary)
+    }
+
+    /// Builds the origin-form request target (path and query) for a GET sent inside a batch part.
+    func batchRequestTarget(for request: GmailAPIRequest) throws -> String {
+        guard let components = try URLComponents(url: url(for: request), resolvingAgainstBaseURL: false) else {
+            throw GmailAPIError.invalidRequest
+        }
+        return components.percentEncodedPath + (components.percentEncodedQuery.map { "?" + $0 } ?? "")
+    }
+
+    func attachmentBody(for request: GmailAPIRequest) async throws -> GmailMessageBody {
+        let data = try await perform(request, isAttachment: true)
+        return try Self.decode(GmailMessageBody.self, from: data)
+    }
+
+    private func perform(_ request: GmailAPIRequest, isAttachment: Bool = false) async throws -> Data {
         if let pause = activePause { throw pause.error }
         let token: String
         do {
@@ -538,11 +615,10 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
             guard let response = result.1 as? HTTPURLResponse else {
                 throw GmailAPIError.invalidResponse
             }
-            guard result.0.count <= configuration.maxResponseBytes else {
-                throw GmailAPIError.responseTooLarge(limit: configuration.maxResponseBytes)
-            }
-
-            guard !(200 ..< 300).contains(response.statusCode) else { return result.0 }
+            let success = (200 ..< 300).contains(response.statusCode)
+            let limit = isAttachment && success ? configuration.maxAttachmentResponseBytes : configuration.maxResponseBytes
+            guard result.0.count <= limit else { throw GmailAPIError.responseTooLarge(limit: limit) }
+            if success { return result.0 }
             let error = classify(response: response, body: result.0)
             let providerDelay = error.retryAfter ?? 0
             if case .quotaExceeded(.dailyLimitExceeded, _) = error {
@@ -676,17 +752,7 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
     }
 
     public func getAttachment(messageID: String, attachmentID: String) async throws -> GmailAttachment {
-        guard !messageID.isEmpty, !attachmentID.isEmpty,
-              messageID != ".", messageID != "..",
-              attachmentID != ".", attachmentID != ".."
-        else { throw GmailAPIError.invalidRequest }
-        return try await send(
-            GmailAPIRequest(
-                method: .get,
-                path: "/users/me/messages/\(Self.pathComponent(messageID))/attachments/\(Self.pathComponent(attachmentID))"
-            ),
-            decoding: GmailAttachment.self
-        )
+        try await GmailAPIClient(transport: self).getAttachment(messageID: messageID, attachmentID: attachmentID)
     }
 
     /// Builds an authenticated request. The access token is intentionally kept
@@ -777,6 +843,47 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
         case .get, .put, .delete: return true
         case .post, .patch: return false
         }
+    }
+}
+
+// The connector gives the backend this transport, and the backend saves drafts,
+// sends mail and reads send-as aliases through it. Without these members the
+// protocol's defaults answered every one of those calls with `invalidRequest`.
+// The typed client already builds the requests, so the transport delegates to it.
+public extension GmailAPITransport {
+    /// Creates a Gmail draft from raw MIME source.
+    func createDraft(rawMIME: String, threadID: String? = nil) async throws -> GmailDraft {
+        try await GmailAPIClient(transport: self).createDraft(rawMIME: rawMIME, threadID: threadID)
+    }
+
+    /// Replaces a Gmail draft's raw MIME source.
+    func updateDraft(id: String, rawMIME: String, threadID: String? = nil) async throws -> GmailDraft {
+        try await GmailAPIClient(transport: self).updateDraft(id: id, rawMIME: rawMIME, threadID: threadID)
+    }
+
+    /// Lists Gmail drafts with their message identifiers.
+    func listDrafts(maxResults: Int, pageToken: String?) async throws -> GmailDraftPage {
+        try await GmailAPIClient(transport: self).listDrafts(maxResults: maxResults, pageToken: pageToken)
+    }
+
+    /// Deletes a Gmail draft.
+    func deleteDraft(id: String) async throws {
+        try await GmailAPIClient(transport: self).deleteDraft(id: id)
+    }
+
+    /// Sends an existing Gmail draft.
+    func sendDraft(id: String) async throws -> GmailMessage {
+        try await GmailAPIClient(transport: self).sendDraft(id: id)
+    }
+
+    /// Sends raw MIME through Gmail.
+    func sendMessage(rawMIME: String, threadID: String? = nil) async throws -> GmailMessage {
+        try await GmailAPIClient(transport: self).sendMessage(rawMIME: rawMIME, threadID: threadID)
+    }
+
+    /// Lists send-as aliases and signatures.
+    func listSendAs() async throws -> [GmailSendAs] {
+        try await GmailAPIClient(transport: self).listSendAs()
     }
 }
 

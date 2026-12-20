@@ -41,16 +41,27 @@ struct SenderContactDetailSheet: View {
 
     var body: some View {
         NavigationStack {
-            ContactDetailView(
-                contact: contact,
-                collection: collection,
+            PIMDetailEditor(
                 source: source,
-                groupNames: groupNames,
-                onEdit: actions.canEdit(contact) ? { isEditing = true } : nil,
-                onDelete: actions.canEdit(contact)
-                    ? { Task { await delete() } }
-                    : nil
-            )
+                collection: collection,
+                canAuthor: actions.editing?.canAuthor == true,
+                canEdit: actions.canEdit(contact),
+                openEditor: {
+                    await actions.editing?.load()
+                    guard !Task.isCancelled, actions.canEdit(contact) else { return }
+                    await loadProvenance()
+                    if !Task.isCancelled { isEditing = true }
+                }
+            ) { onEdit in
+                ContactDetailView(
+                    contact: contact,
+                    collection: collection,
+                    source: source,
+                    groupNames: groupNames,
+                    onEdit: onEdit,
+                    onDelete: actions.canEdit(contact) ? { Task { await delete() } } : nil
+                )
+            }
             .navigationTitle(
                 String(localized: "Contact", bundle: .module)
             )

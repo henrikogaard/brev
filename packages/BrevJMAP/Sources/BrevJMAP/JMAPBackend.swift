@@ -17,8 +17,8 @@ import Foundation
 ///
 /// Uses single-round-trip batched JMAP calls (`#resultRef`), persistent SQLite caching
 /// (`SQLiteJMAPAccountStore`), state-token delta sync (`Mailbox/changes`, `Email/changes`),
-/// RFC 8621 server-side delayed submission (`sendAt`), RFC 8620 §7.3 `EventSource` SSE live
-/// updates, and RFC 8620 §7.2 `PushSubscription/set` WebPush integration.
+/// RFC 8621 server-side delayed submission (`sendAt`), and RFC 8620 §7.3 `EventSource` SSE live
+/// updates.
 public final class JMAPBackend: MailBackend,
     MailboxBackgroundRefreshing,
     CachedMessageHeaderProviding,
@@ -333,6 +333,15 @@ public final class JMAPBackend: MailBackend,
     }
 
     // MARK: - Folders
+
+    /// Read the local mailbox catalog without issuing Mailbox/get on a cold cache.
+    public func cachedFolders(in sourceID: MailSourceID) async throws -> [Folder] {
+        try validateSource(sourceID)
+        guard sourceID.mailboxID == account.id else { throw MailBackendError.notFound(id: sourceID.mailboxID) }
+        await ensureHydratedFromStore()
+        let cached = lock.withLock { Array(mailboxesByID.values) }
+        return Self.sortedFolders(from: cached)
+    }
 
     /// Returns all JMAP mailboxes mapped to `Folder`, hydrating cached folders offline on cold start.
     public func folders() async throws -> [Folder] {
@@ -1323,7 +1332,6 @@ public final class JMAPBackend: MailBackend,
 
     /// Destroys a remote JMAP draft (resolving restored local draft IDs to their canonical server ID) and clears staging.
     public func discard(draftID: String) async throws {
-        let (session, accountId) = try requireConnectedSession()
         enum DiscardTarget {
             case remote(remoteID: String, localID: String?)
             case localOnly(localID: String)
@@ -1356,6 +1364,7 @@ public final class JMAPBackend: MailBackend,
             }
             return
         case .remote(let remoteID, let localID):
+            let (session, accountId) = try requireConnectedSession()
             do {
                 _ = try await client.setEmails(
                     session: session,
@@ -1914,7 +1923,7 @@ public final class JMAPBackend: MailBackend,
     /// No-op: RFC 8621 delayed sends are delivered directly by the JMAP server at `sendAt`.
     public func deliverDueScheduledSends() async {}
 
-    /// Runs a bounded incremental sync for background refresh and closed-app push wakes (`PushWakeCoordinator`).
+    /// Runs a bounded incremental sync for background refresh.
     public func refreshMailbox(for _: MailSourceID) async throws {
         await ensureHydratedFromStore()
         _ = try requireConnectedSession()
@@ -1974,76 +1983,6 @@ public final class JMAPBackend: MailBackend,
             continuation.onTermination = { [weak self] _ in
                 self?.removeSubscriber(token)
             }
-        }
-    }
-
-    // MARK: - JMAP WebPush (RFC 8620 §7.2)
-
-    /// Registers an RFC 8620 §7.2 `PushSubscription` on the connected JMAP session using `JMAPWebPushSubscriptionSpec`.
-    public func registerWebPushSubscription(
-        spec: JMAPWebPushSubscriptionSpec
-    ) async throws -> PushRelayRegistrationResponse {
-        let (session, _) = try requireConnectedSession()
-        let requestData = try spec.encodedSetCreateRequestData(clientCreationID: "brev-push-sub", callID: "p0")
-        let response = try await client.sendPushSubscriptionRequest(session: session, requestData: requestData)
-        let invocation = try response.response(forCallID: "p0")
-        let setResponse = try invocation.decodeArguments(JMAPSetResponse.self)
-        if let notCreated = setResponse.notCreated?.values.first {
-            throw JMAPError.methodError(type: notCreated.type, description: notCreated.description)
-        }
-        guard let created = setResponse.created?["brev-push-sub"],
-              let subscriptionID = created["id"]?.stringValue,
-              !subscriptionID.isEmpty
-        else {
-            throw JMAPError.invalidResponse
-        }
-        let expires = created["expires"]?.stringValue.flatMap(JMAPDateCoding.parse)
-        let verificationCode = created["verificationCode"]?.stringValue
-        return PushRelayRegistrationResponse(
-            subscriptionID: subscriptionID,
-            expiresAt: expires,
-            verificationCode: verificationCode,
-            state: .pendingVerification
-        )
-    }
-
-    /// Completes an RFC 8620 §7.2.2 `PushVerification` challenge for an active pending subscription.
-    public func verifyWebPushSubscription(
-        subscriptionID: String,
-        verificationCode: String
-    ) async throws -> PushRelayRegistrationResponse {
-        let (session, _) = try requireConnectedSession()
-        let requestData = try JMAPWebPushSubscriptionSpec.encodedSetVerifyRequestData(
-            subscriptionID: subscriptionID,
-            verificationCode: verificationCode,
-            callID: "pv0"
-        )
-        let response = try await client.sendPushSubscriptionRequest(session: session, requestData: requestData)
-        let invocation = try response.response(forCallID: "pv0")
-        let setResponse = try invocation.decodeArguments(JMAPSetResponse.self)
-        if let notUpdated = setResponse.notUpdated?.values.first {
-            throw JMAPError.methodError(type: notUpdated.type, description: notUpdated.description)
-        }
-        return PushRelayRegistrationResponse(
-            subscriptionID: subscriptionID,
-            expiresAt: nil,
-            verificationCode: nil,
-            state: .active
-        )
-    }
-
-    /// Destroys a registered RFC 8620 §7.2 `PushSubscription` on the connected JMAP server.
-    public func unregisterWebPushSubscription(subscriptionID: String) async throws {
-        let (session, _) = try requireConnectedSession()
-        let requestData = try JMAPWebPushSubscriptionSpec.encodedSetDestroyRequestData(
-            subscriptionID: subscriptionID,
-            callID: "pd0"
-        )
-        let response = try await client.sendPushSubscriptionRequest(session: session, requestData: requestData)
-        let invocation = try response.response(forCallID: "pd0")
-        let setResponse = try invocation.decodeArguments(JMAPSetResponse.self)
-        if let notDestroyed = setResponse.notDestroyed?.values.first, notDestroyed.type != "notFound" {
-            throw JMAPError.methodError(type: notDestroyed.type, description: notDestroyed.description)
         }
     }
 

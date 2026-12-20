@@ -1005,4 +1005,98 @@ struct PIMTaskSyncTests {
         let source = try await coordinator.source(id: "pim-test")
         #expect(source?.status == .ready)
     }
+
+    @Test("Date-only VTODO and Google tasks preserve dueIsDateOnly across ICS, JSON cache, and legacy payloads")
+    func dateOnlyTaskPreservationAndLegacyFallback() throws {
+        let dateOnlyICS = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        BEGIN:VTODO
+        UID:date-only-1
+        SUMMARY:File quarterly return
+        DUE;VALUE=DATE:20261213
+        STATUS:NEEDS-ACTION
+        END:VTODO
+        END:VCALENDAR
+        """
+        let timedICS = """
+        BEGIN:VCALENDAR
+        VERSION:2.0
+        BEGIN:VTODO
+        UID:timed-1
+        SUMMARY:Evening deploy
+        DUE:20261213T000000Z
+        STATUS:NEEDS-ACTION
+        END:VTODO
+        END:VCALENDAR
+        """
+        let parsedDateOnly = try #require(ICSParser.parseTasks(from: dateOnlyICS).first)
+        let parsedTimed = try #require(ICSParser.parseTasks(from: timedICS).first)
+        #expect(parsedDateOnly.dueIsDateOnly == true)
+        #expect(parsedTimed.dueIsDateOnly == false)
+        #expect(parsedDateOnly.due == parsedTimed.due)
+
+        let task = PIMTask(
+            id: "c1|date-only-1",
+            sourceID: "s1",
+            collectionID: "c1",
+            providerItemKey: "date-only-1",
+            uid: "date-only-1",
+            title: "File quarterly return",
+            due: parsedDateOnly.due,
+            dueIsDateOnly: parsedDateOnly.dueIsDateOnly
+        )
+        let emittedICS = PIMTaskICSWriter.vcalendar(for: task, dtstamp: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(emittedICS.contains("DUE;VALUE=DATE:20261213"))
+        let reparsed = try #require(ICSParser.parseTasks(from: emittedICS).first)
+        #expect(reparsed.dueIsDateOnly == true)
+        #expect(reparsed.due == parsedDateOnly.due)
+
+        // Legacy JSON cache missing the `dueIsDateOnly` key decodes cleanly and falls back to rawPayload.
+        let legacyJSON = try """
+        {
+          "collectionID": "c1",
+          "due": "2026-12-13T00:00:00Z",
+          "id": "c1|legacy-dav",
+          "links": [],
+          "providerItemKey": "legacy-dav",
+          "rawPayload": \(String(data: JSONEncoder().encode(dateOnlyICS), encoding: .utf8)!),
+          "sourceID": "s1",
+          "status": "needsAction",
+          "syncedAt": "2026-12-12T00:00:00Z",
+          "title": "Legacy date-only task",
+          "uid": "date-only-1"
+        }
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decodedLegacy = try decoder.decode(PIMTask.self, from: Data(legacyJSON.utf8))
+        #expect(decodedLegacy.dueIsDateOnly == false)
+        #expect(decodedLegacy.isDueDateOnly == true)
+
+        let googleLegacy = PIMTask(
+            id: "c1|legacy-google",
+            sourceID: "s1",
+            collectionID: "c1",
+            providerItemKey: "legacy-google",
+            title: "Google date-only task",
+            due: parsedDateOnly.due,
+            dueIsDateOnly: false,
+            rawPayload: #"{"id":"legacy-google","title":"Google date-only task","due":"2026-12-13T00:00:00.000Z"}"#
+        )
+        #expect(googleLegacy.isDueDateOnly == true)
+
+        let timedTask = PIMTask(
+            id: "c1|timed-1",
+            sourceID: "s1",
+            collectionID: "c1",
+            providerItemKey: "timed-1",
+            uid: "timed-1",
+            title: "Evening deploy",
+            due: parsedTimed.due,
+            dueIsDateOnly: false,
+            rawPayload: timedICS
+        )
+        #expect(timedTask.isDueDateOnly == false)
+    }
 }

@@ -23,8 +23,44 @@ public struct SignInCodeSettings: Equatable, Sendable {
         public let codesEnabled: Bool
         /// Whether the user consented to sign-in link presentation.
         public let linksEnabled: Bool
+        /// What happens to the source message after the person uses a code or link.
+        public let afterUse: AfterUseAction
         /// Stable identity for this account's consent record.
         public var id: String { accountID }
+
+        /// Creates an account record; the post-use action defaults to leaving the message unchanged.
+        public init(
+            accountID: String,
+            codesEnabled: Bool,
+            linksEnabled: Bool,
+            afterUse: AfterUseAction = .leaveUnchanged
+        ) {
+            self.accountID = accountID
+            self.codesEnabled = codesEnabled
+            self.linksEnabled = linksEnabled
+            self.afterUse = afterUse
+        }
+
+        /// Decodes a record; a missing, unknown or malformed `afterUse` means leave unchanged
+        /// so records written before the setting existed keep their consent.
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            accountID = try container.decode(String.self, forKey: .accountID)
+            codesEnabled = try container.decode(Bool.self, forKey: .codesEnabled)
+            linksEnabled = try container.decode(Bool.self, forKey: .linksEnabled)
+            afterUse = (try? container.decodeIfPresent(AfterUseAction.self, forKey: .afterUse)) ?? .leaveUnchanged
+        }
+    }
+
+    /// What Brev does to the source message after the person copies a code or opens a link
+    /// from the panel or notification (ADR-0088). Dismissing or letting it time out never acts.
+    public enum AfterUseAction: String, Codable, CaseIterable, Sendable {
+        /// The default: the message stays exactly as it arrived.
+        case leaveUnchanged
+        /// Marks the message read.
+        case markRead
+        /// Moves the message to the account's Archive.
+        case archive
     }
 
     enum Key {
@@ -33,8 +69,6 @@ public struct SignInCodeSettings: Equatable, Sendable {
 
     /// No account inherits consent from a global enable switch.
     public static let defaults = SignInCodeSettings()
-    /// Initial post-use behavior never modifies the source message.
-    public static let leavesMessageUnchanged = true
     /// Fixed initial panel timeout in seconds; no panel is wired yet.
     public static let panelTimeout: TimeInterval = 60
     /// Explicit account records only; missing accounts have both opt-ins off.
@@ -84,7 +118,7 @@ public struct SignInCodeSettings: Equatable, Sendable {
         return decoded
     }
 
-    /// Persists only consent flags and account IDs to the supplied local defaults.
+    /// Persists only consent flags, post-use actions and account IDs to the supplied local defaults.
     public func save(to defaults: UserDefaults) {
         if !accountOverrides.isEmpty,
            let data = try? JSONEncoder().encode(accountOverrides) {
@@ -111,10 +145,19 @@ public struct SignInCodeSettings: Equatable, Sendable {
     }
 
     /// Changes independent opt-ins for a stable account ID; call save to persist.
-    public mutating func setAccountOverride(accountID: String, codesEnabled: Bool, linksEnabled: Bool) {
+    /// Passing `nil` for `afterUse` keeps the account's current post-use action.
+    public mutating func setAccountOverride(
+        accountID: String,
+        codesEnabled: Bool,
+        linksEnabled: Bool,
+        afterUse: AfterUseAction? = nil
+    ) {
         guard Self.validAccountID(accountID) else { return }
         accountOverrides[accountID] = AccountOverride(
-            accountID: accountID, codesEnabled: codesEnabled, linksEnabled: linksEnabled
+            accountID: accountID,
+            codesEnabled: codesEnabled,
+            linksEnabled: linksEnabled,
+            afterUse: afterUse ?? accountOverrides[accountID]?.afterUse ?? .leaveUnchanged
         )
     }
 

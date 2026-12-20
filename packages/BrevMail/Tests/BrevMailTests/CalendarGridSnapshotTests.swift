@@ -20,6 +20,25 @@ import SnapshotTesting
 import SwiftUI
 import Testing
 
+/// Keep the organizer references at one pixel per point on both Retina
+/// desktops and headless CI runners, regardless of the current main screen.
+@MainActor
+func organizerImage(of host: NSViewController, size: CGSize) -> NSImage {
+    let view = host.view
+    view.frame.size = size
+    view.layoutSubtreeIfNeeded()
+    let pixels = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height),
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+        colorSpaceName: .deviceRGB, bitmapFormat: .alphaFirst, bytesPerRow: 0, bitsPerPixel: 0
+    )!
+    pixels.size = size
+    view.cacheDisplay(in: view.bounds, to: pixels)
+    let image = NSImage(size: size)
+    image.addRepresentation(pixels)
+    return image
+}
+
 /// Snapshot coverage for the Calendar grid layouts (ADR-0072 #6).
 /// Set RECORD_SNAPSHOTS=YES to record or refresh the baselines.
 @Suite("Calendar grid snapshots")
@@ -33,7 +52,7 @@ struct CalendarGridSnapshotTests {
     }
 
     /// 2026-09-21 is a Monday — a clean anchor for week/month fixtures.
-    private static let monday = Date(timeIntervalSince1970: 1_790_265_600)
+    private static let monday = Date(timeIntervalSince1970: 1_789_992_000)
 
     private static func event(
         id: String,
@@ -125,8 +144,8 @@ struct CalendarGridSnapshotTests {
         host.view.frame = CGRect(x: 0, y: 0, width: 420, height: 960)
 
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 420, height: 960)),
+            of: organizerImage(of: host, size: CGSize(width: 420, height: 960)),
+            as: .image,
             named: "dayColumn-\(mode)",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
@@ -134,7 +153,7 @@ struct CalendarGridSnapshotTests {
     }
 
     @Test("the month grid renders day cells with chips and overflow",
-          arguments: ["light", "dark"])
+          arguments: ["light", "dark", "tall-dark"])
     func monthGrid(mode: String) {
         let weeks = CalendarGridLayout.monthWeeks(
             containing: Self.monday,
@@ -147,7 +166,8 @@ struct CalendarGridSnapshotTests {
             Self.event(id: "e4", summary: "Extra", hour: 14),
         ]
 
-        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        let size = mode == "tall-dark" ? CGSize(width: 1120, height: 960) : CGSize(width: 720, height: 560)
+        let theme = mode.hasSuffix("dark") ? BrevTheme.brevMonoDark : .brevMonoLight
         let view = CalendarMonthView(
             weeks: weeks,
             eventsFor: { day in
@@ -162,17 +182,18 @@ struct CalendarGridSnapshotTests {
             onSelectDay: { _ in },
             now: Self.monday
         )
-        .frame(width: 720, height: 560)
+        .frame(width: size.width, height: size.height)
+        .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .environment(\.colorScheme, theme.mode.colorScheme)
         .environment(\.calendar, Self.utc)
 
         let host = NSHostingController(rootView: view)
-        host.view.frame = CGRect(x: 0, y: 0, width: 720, height: 560)
+        host.view.frame = CGRect(origin: .zero, size: size)
 
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 720, height: 560)),
+            of: organizerImage(of: host, size: size),
+            as: .image,
             named: "month-\(mode)",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil

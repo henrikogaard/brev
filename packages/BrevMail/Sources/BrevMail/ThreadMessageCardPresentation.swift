@@ -69,7 +69,7 @@ enum ThreadMessageBodyPresentation: Equatable {
     }
 
     static func resolve(_ context: Context) -> ThreadMessageBodyPresentation {
-        if context.isLoading { return .loading }
+        if context.isLoading, context.renderedBody == nil { return .loading }
         if let errorMessage = context.errorMessage { return .error(errorMessage) }
         guard let renderedBody = context.renderedBody else { return .waiting }
 

@@ -18,22 +18,31 @@ import Foundation
 /// Pure functions over `PIMEvent` so the agenda and detail surfaces share
 /// one formatting contract and stay testable without rendering a view.
 /// All-day events carry a floating `VALUE=DATE` that the sync layer pins to
-/// midnight UTC; every helper that renders an all-day value therefore works
-/// in UTC so a viewer west of UTC never sees the date a day early.
+/// midnight UTC. Match its calendar date to the viewer's local day boundary.
 public enum CalendarEventPresentation {
+    /// Carry a date between storage and display without converting it as an instant.
+    static func floatingDay(_ date: Date, from source: TimeZone, to destination: TimeZone) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = source
+        let day = calendar.dateComponents([.year, .month, .day], from: date)
+        calendar.timeZone = destination
+        return calendar.date(from: day) ?? calendar.startOfDay(for: date)
+    }
+
+    private static func dayStart(_ start: Date?, isAllDay: Bool, calendar: Calendar) -> Date? {
+        guard let start else { return nil }
+        return isAllDay
+            ? floatingDay(start, from: .gmt, to: calendar.timeZone)
+            : calendar.startOfDay(for: start)
+    }
+
     /// The day an event buckets under in the agenda — the viewer's local
     /// day for timed events, the literal UTC date for all-day events.
     public static func dayStart(
         for event: PIMEvent,
         calendar: Calendar
     ) -> Date? {
-        guard let start = event.start else { return nil }
-        if event.isAllDay {
-            var utc = calendar
-            utc.timeZone = TimeZone(identifier: "UTC") ?? utc.timeZone
-            return utc.startOfDay(for: start)
-        }
-        return calendar.startOfDay(for: start)
+        dayStart(event.start, isAllDay: event.isAllDay, calendar: calendar)
     }
 
     /// The day an occurrence buckets under — same rule as the
@@ -43,13 +52,7 @@ public enum CalendarEventPresentation {
         for occurrence: PIMEventOccurrence,
         calendar: Calendar
     ) -> Date? {
-        guard let start = occurrence.start else { return nil }
-        if occurrence.event.isAllDay {
-            var utc = calendar
-            utc.timeZone = TimeZone(identifier: "UTC") ?? utc.timeZone
-            return utc.startOfDay(for: start)
-        }
-        return calendar.startOfDay(for: start)
+        dayStart(occurrence.start, isAllDay: occurrence.event.isAllDay, calendar: calendar)
     }
 
     /// Compact row text for an occurrence row: "All day",
@@ -59,19 +62,25 @@ public enum CalendarEventPresentation {
         for occurrence: PIMEventOccurrence,
         calendar: Calendar
     ) -> String {
+        let times = agendaTimes(for: occurrence, calendar: calendar)
+        guard let end = times.end else { return times.start }
+        return "\(times.start) – \(end)"
+    }
+
+    /// Keep the two labels separate so the row never has to split a localized range.
+    static func agendaTimes(
+        for occurrence: PIMEventOccurrence,
+        calendar: Calendar
+    ) -> (start: String, end: String?) {
         if occurrence.event.isAllDay {
-            return String(localized: "All day", bundle: .module)
+            return (String(localized: "All day", bundle: .module), nil)
         }
         guard let start = occurrence.start else {
-            return String(localized: "No time", bundle: .module)
+            return (String(localized: "No time", bundle: .module), nil)
         }
-        let startText = start.formatted(.dateTime.hour().minute())
-        guard let end = occurrence.end,
-              calendar.isDate(start, inSameDayAs: end)
-        else {
-            return startText
-        }
-        return "\(startText) – \(end.formatted(.dateTime.hour().minute()))"
+        let style = CalendarGridLayout.displayStyle(.dateTime.hour().minute(), calendar: calendar)
+        let end = occurrence.end.flatMap { calendar.isDate(start, inSameDayAs: $0) ? $0.formatted(style) : nil }
+        return (start.formatted(style), end)
     }
 
     /// VoiceOver label for a grid occurrence block or chip: title, time
@@ -104,13 +113,13 @@ public enum CalendarEventPresentation {
            calendar.isDate(day, inSameDayAs: tomorrow) {
             return String(localized: "Tomorrow", bundle: .module)
         }
-        return day.formatted(.dateTime.weekday(.wide).month().day())
+        return day.formatted(CalendarGridLayout.displayStyle(.dateTime.weekday(.wide).month().day(), calendar: calendar))
     }
 
     /// Long-form range for the detail header, e.g.
     /// "Tuesday, September 22, 2026, 9:00 AM – 10:30 AM" or the all-day
     /// date. Multi-day timed events render start and end in full.
-    public static func detailRangeText(for event: PIMEvent) -> String {
+    public static func detailRangeText(for event: PIMEvent, calendar: Calendar = .current) -> String {
         guard let start = event.start else {
             return String(localized: "No scheduled time", bundle: .module)
         }
@@ -118,14 +127,16 @@ public enum CalendarEventPresentation {
             start: start,
             end: event.end,
             isAllDay: event.isAllDay,
-            separator: "–"
+            separator: "–",
+            calendar: calendar
         )
     }
 
     /// Long-form range for the detail header of an occurrence row —
     /// the projected bounds, not the master's stored ones (ADR-0089).
     public static func detailRangeText(
-        for occurrence: PIMEventOccurrence
+        for occurrence: PIMEventOccurrence,
+        calendar: Calendar = .current
     ) -> String {
         guard let start = occurrence.start else {
             return String(
@@ -137,7 +148,8 @@ public enum CalendarEventPresentation {
             start: start,
             end: occurrence.end,
             isAllDay: occurrence.event.isAllDay,
-            separator: "–"
+            separator: "–",
+            calendar: calendar
         )
     }
 

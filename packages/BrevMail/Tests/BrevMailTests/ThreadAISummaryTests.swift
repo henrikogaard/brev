@@ -240,6 +240,28 @@ struct ThreadAISummaryTests {
         session.cancelInFlightRequest()
         #expect(session.activeRequest == nil)
         #expect(session.state == nil)
+
+        // Switching A -> B -> A and restarting a summary for the same thread/messages
+        // mints a distinct request identity so cancellation/completion of the superseded
+        // request never clears or overwrites the replacement request.
+        #expect(session.switchConversation(to: idA) == true)
+        let requestA1 = ThreadAISummaryRequest(threadID: "thread-1", messageIDs: ["m-a"])
+        session.beginRequest(requestA1, providerLabel: "On this Mac")
+        #expect(session.switchConversation(to: idB) == true)
+        #expect(session.switchConversation(to: idA) == true)
+        let requestA2 = ThreadAISummaryRequest(threadID: "thread-1", messageIDs: ["m-a"])
+        #expect(requestA1 != requestA2)
+        session.beginRequest(requestA2, providerLabel: "On this Mac")
+        #expect(!session.isActive(requestA1))
+        #expect(session.isActive(requestA2))
+
+        session.cancelRequest(requestA1)
+        #expect(session.isActive(requestA2))
+        #expect(session.state == .loading(providerLabel: "On this Mac"))
+
+        session.finishRequest(requestA1, state: .success(presentationA))
+        #expect(session.isActive(requestA2))
+        #expect(session.state == .loading(providerLabel: "On this Mac"))
     }
 
     private func header(

@@ -138,7 +138,7 @@ check_has_match \
 
 check_has_match \
   "PRIVACY.md documents BYOK/local AI" \
-  'BYOK / custom endpoints \(OpenAI-compatible and Ollama/local\)' \
+  'BYOK, subscriptions & local servers \(.*Ollama' \
   PRIVACY.md
 
 check_has_match \
@@ -173,7 +173,7 @@ check_has_match \
 
 check_has_match \
   "Privacy design doc lists BYOK/local AI as off by default" \
-  'BYOK/local AI endpoint \(v2\) .* On AI Writer use, once configured .* \*\*Off\*\*' \
+  'BYOK/local AI endpoint .* On .*AI Writer.*once configured .* \*\*Off\*\*' \
   docs/design/privacy-and-security.md
 
 check_has_match \
@@ -211,10 +211,37 @@ check_has_match \
   'isEnabled: false,' \
   packages/BrevAI/Sources/BrevAI/AIWriterSettings.swift
 
-check_has_match \
-  "Closed-app push relay stays off by default" \
-  'isEnabled: false,' \
-  packages/BrevSettings/Sources/BrevSettings/PushRelaySettings.swift
+# The closed-app push relay was retired (#428): Brev checks for new mail only
+# by talking to the user's own mail server. These guards fail if relay code,
+# its settings UI, APNs registration, JMAP WebPush, or Gmail users.watch return.
+# `RetiredPushRelayCleanup` (local upgrade cleanup) is allowed by the `\b`.
+check_no_matches \
+  "Closed-app push relay code and settings UI stay retired" \
+  '\b(PushRelay|PushWake|PushWatch|PushDeviceToken)|brevPushRelay|Closed-App Push|closed-app push|JMAPWebPush|PushSubscription/set' \
+  apps packages --glob '*.swift'
+
+check_no_matches \
+  "No APNs registration or remote-notification handling" \
+  'registerForRemoteNotifications|didRegisterForRemoteNotificationsWithDeviceToken|didReceiveRemoteNotification' \
+  apps packages --glob '*.swift'
+
+check_no_matches \
+  "Gmail users.watch wiring stays retired" \
+  'users\.watch|/watch"|/stop"|watchMailbox|stopWatch|GmailWatch|GmailPubSubTopic' \
+  apps packages --glob '*.swift'
+
+check_no_matches \
+  "Apps carry no APNs entitlement or remote-notification background mode" \
+  'aps-environment|remote-notification' \
+  apps --glob '*.entitlements' --glob '*.plist' --glob 'Project.swift' --glob '*.pbxproj'
+
+echo "==> Push relay reference tooling stays removed"
+if [[ -e tools/push-wake-relay ]]; then
+  echo "    tools/push-wake-relay must not exist" >&2
+  failures=$((failures + 1))
+else
+  echo "    OK"
+fi
 
 check_has_match \
   "AI Writer storage key remains stable" \

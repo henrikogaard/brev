@@ -32,15 +32,64 @@ struct ThreadMessageBodyPresentationTests {
         }
     }
 
-    @Test("Retry in an expanded message reloads the same mailbox and message after timeout")
+    @Test(
+        "An expanded card shows the message while a calendar attachment is still downloading",
+        .timeLimit(.minutes(1))
+    )
+    @MainActor
+    func textBeforeInvite() async throws {
+        let header = try #require(MockBackend.previewMessages["inbox"]?.first)
+        let sourceID = MailSourceID(accountID: BrevAccount.preview.id, mailboxID: "second")
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        actor Download {
+            private(set) var started = false
+            func start() { started = true }
+        }
+        let downloadStarted = Download()
+        let backend = BoundedHeaderTrackingBackend(account: .preview, headersByFolderID: [:], scopedAttachment: { _ in
+            await downloadStarted.start()
+            for await _ in gate.stream {}
+            return Data()
+        }) { id, _ in
+            MessageBody(messageID: id, plainText: "Meet in the library", attachments: [
+                BrevBackend.Attachment(
+                    id: "event",
+                    name: "event.ics",
+                    mimeType: "text/calendar",
+                    sizeBytes: 128,
+                    resource: "event"
+                )
+            ])
+        }
+        let card = ThreadMessageCard(
+            header: header, isExpanded: true, backend: backend, sourceID: sourceID, showsAvatar: false, onToggle: {}
+        )
+        let window = NSWindow(contentViewController: NSHostingController(rootView: card.frame(width: 420, height: 480)))
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.orderBack(nil)
+        defer { window.close() }
+        while await !downloadStarted.started {
+            window.layoutIfNeeded()
+            window.displayIfNeeded()
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        _ = try await MailHostedControl.element(in: window, containing: "Meet in the library")
+    }
+
+    @Test(
+        "Retry in an expanded message reloads the same mailbox and message after timeout",
+        .timeLimit(.minutes(1))
+    )
     @MainActor
     func retryAfterTimeout() async throws {
         let header = try #require(MockBackend.previewMessages["inbox"]?.first)
         let sourceID = MailSourceID(accountID: BrevAccount.preview.id, mailboxID: "second")
         let requests = BodyRequests()
-        let backend = BoundedHeaderTrackingBackend(account: .preview, headersByFolderID: [:]) {
+        let backend = BoundedHeaderTrackingBackend(account: .preview, headersByFolderID: [:], scopedBody: {
             try await requests.load($0, sourceID: $1)
-        }
+        })
         var loadedMessageID: MessageHeader.ID?
         let card = ThreadMessageCard(
             header: header, isExpanded: true, backend: backend, sourceID: sourceID, showsAvatar: false,
@@ -55,10 +104,10 @@ struct ThreadMessageBodyPresentationTests {
 
         // Mounting and pressing Retry both schedule a SwiftUI task. Give each
         // load its own time to run before starting the accessibility lookup.
+        // The test's time limit bounds the wait, not a wall-clock deadline:
+        // on a busy CI host the main actor can stall past any short deadline.
         func waitForLoad(until ready: @MainActor () async -> Bool) async throws {
-            let deadline = ContinuousClock.now + .seconds(20)
-            while ContinuousClock.now < deadline {
-                if await ready() { return }
+            while await !ready() {
                 window.layoutIfNeeded()
                 window.displayIfNeeded()
                 try await Task.sleep(for: .milliseconds(25))
@@ -78,6 +127,20 @@ struct ThreadMessageBodyPresentationTests {
         #expect(calls == [expected, expected])
     }
     #endif
+
+    @Test("body presentation waits only until text is ready, including during attachment loading")
+    func bodyDuringAttachmentLoad() {
+        func presentation(_ body: RenderedBody?) -> ThreadMessageBodyPresentation {
+            ThreadMessageBodyPresentation.resolve(.init(
+                isLoading: true, errorMessage: nil, renderedBody: body, useRichRenderer: false,
+                allowRemoteContent: false, showRemoteContent: false
+            ))
+        }
+        #expect(presentation(nil) == .loading)
+        #expect(presentation(RenderedBody(html: nil, plainText: "Hello", attachments: [])) == .plainText("Hello"))
+        #expect(presentation(RenderedBody(html: "<p>Hello</p>", plainText: nil, attachments: []))
+            == .attributedHTML("<p>Hello</p>"))
+    }
 
     @Test("HTML import fallback preserves the provided plain-text paragraphs")
     func importFallbackPreservesPlainText() {

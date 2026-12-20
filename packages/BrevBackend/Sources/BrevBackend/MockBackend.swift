@@ -32,9 +32,6 @@ public final class MockBackend: MailBackend, AutoReplyManaging, ServerRuleManagi
     /// Test/preview hook for suspending or failing cache-only header reads.
     public var cachedMessageHeadersHandler:
         (@Sendable (Folder, MailSourceID) async throws -> [MessageHeader])?
-    /// Test/preview hook for live paged message fetches (`messages(in:pageToken:)`).
-    public var messagesHandler:
-        (@Sendable (Folder, String?) async throws -> (headers: [MessageHeader], nextPageToken: String?))?
     /// Test/preview hook for provider fresh-delivery message IDs since a timestamp.
     public var freshDeliveryMessageIDsHandler: (@Sendable (Date) async -> Set<MessageHeader.ID>)?
     /// Test/preview hook for consented remote related-header loading.
@@ -272,9 +269,6 @@ public final class MockBackend: MailBackend, AutoReplyManaging, ServerRuleManagi
 
     public func messages(in folder: Folder, pageToken: String?) async throws
         -> (headers: [MessageHeader], nextPageToken: String?) {
-        if let messagesHandler {
-            return try await messagesHandler(folder, pageToken)
-        }
         let all = try await store.messages(in: folder.id)
         return (all, nil)
     }
@@ -765,6 +759,10 @@ public final class MockBackend: MailBackend, AutoReplyManaging, ServerRuleManagi
 
     public func importMessages(_ messages: [ImportedMessage], into folder: Folder) async throws -> MailImportSummary {
         try await store.importMessages(messages, into: folder.id)
+    }
+
+    public var autoReplyFeatures: AutoReplyFeatures {
+        [.subject, .schedule, .weekdayRecurrence, .excludedRecipients]
     }
 
     public func vacationResponderSettings(
@@ -3431,7 +3429,8 @@ private actor Store {
                 recurrence: draft.recurrence
             ),
             excludedRecipients: draft.excludedRecipients,
-            replyFrom: draft.replyFrom
+            replyFrom: draft.replyFrom,
+            subject: draft.subject
         )
         try updateData(mailboxID: mailboxID) { data in
             data.vacationResponders.removeAll { $0.id == responder.id }
@@ -4171,5 +4170,12 @@ extension MockBackend: CachedMessageBodyProviding {
             return try? await body(for: messageID, sourceID: sourceID)
         }
         return try? await body(for: messageID)
+    }
+
+    public func cachedAttachmentData(_ attachment: Attachment, sourceID: MailSourceID?) async -> Data? {
+        if let sourceID {
+            return try? await downloadAttachment(attachment, sourceID: sourceID)
+        }
+        return try? await downloadAttachment(attachment)
     }
 }

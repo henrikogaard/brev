@@ -15,7 +15,7 @@ import BrevThemes
 import Foundation
 
 public enum ThemePreferences {
-    public static let themeIDKey = "appearance.themeID"
+    public static let themeIDKey = AppearanceThemeSettings.legacyThemeIDKey
 
     public static func load(
         defaults: UserDefaults = .standard,
@@ -42,7 +42,7 @@ public enum ThemePreferences {
     ) -> BrevTheme {
         if !AppearanceThemeSettings.hasSavedValue(in: defaults),
            hasSavedTheme(defaults: defaults) {
-            return load(defaults: defaults, builtIns: builtIns)
+            return load(defaults: defaults, builtIns: builtIns).withActionAccent.withReadableAccent()
         }
 
         return AppearanceThemeSettings.load(from: defaults).resolvedTheme(

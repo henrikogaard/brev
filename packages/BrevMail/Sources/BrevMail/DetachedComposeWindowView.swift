@@ -119,10 +119,10 @@ public struct DetachedComposeWindowView: View {
 
         let quote = DetachedComposeInputs.quoteContext(for: payload.kind, header: resolvedHeader)
 
-        let onCompletion: (ComposeCompletion) async -> Void = { completion in
+        let onCompletion: (ComposeCompletion, MailSourceID?) async -> Void = { completion, sourceID in
             updateComposeDraftRecovery(
                 for: completion,
-                accountID: account.id,
+                accountID: sourceID?.accountID ?? account.id,
                 sourceID: sourceID
             )
             // Mirror the sheet path: a sent message closes the compose surface.
@@ -137,6 +137,7 @@ public struct DetachedComposeWindowView: View {
             from: senderResolution.initialSender?.correspondent
                 ?? Correspondent(name: account.displayName, email: account.emailAddress),
             senderOptions: senderResolution.options,
+            senderSections: senderSections,
             initialSenderOption: senderResolution.initialSender,
             backendForSenderSource: { [backends] source in
                 DetachedWindowResolver.resolveBackend(sourceID: source, in: backends) ?? backend

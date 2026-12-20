@@ -79,12 +79,44 @@ public enum AppearanceThemeMode: String, CaseIterable, Identifiable, Sendable, C
     }
 }
 
+/// Each preset preserves its hue across the independently selected light and dark themes.
+enum AppearanceAccentPreset: String, CaseIterable, Identifiable, Codable, Sendable {
+    case stone, sand, clay, iris, sage
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .stone: String(localized: "Stone", bundle: .module)
+        case .sand: String(localized: "Sand", bundle: .module)
+        case .clay: String(localized: "Clay", bundle: .module)
+        case .iris: String(localized: "Iris", bundle: .module)
+        case .sage: String(localized: "Sage", bundle: .module)
+        }
+    }
+
+    func color(for mode: BrevThemeMode) -> BrevColor {
+        let dark = mode == .dark
+        switch self {
+        case .stone: return BrevColor(dark ? "#BDB8B1" : "#515154")
+        case .sand: return BrevColor(dark ? "#DEC395" : "#73512B")
+        case .clay: return BrevColor(dark ? "#E9AB93" : "#864432")
+        case .iris: return BrevColor(dark ? "#C6B8E7" : "#644A8D")
+        case .sage: return BrevColor(dark ? "#B7C9B4" : "#3A5F46")
+        }
+    }
+}
+
 public struct AppearanceThemeSettings: Equatable, Sendable, Codable {
+    /// Before independent slots Brev persisted a single pinned theme.
+    public static let legacyThemeIDKey = "appearance.themeID"
+
     enum Key {
         static let mode = "appearance.themeMode"
         static let lightThemeID = "appearance.lightThemeID"
         static let darkThemeID = "appearance.darkThemeID"
         static let accentHex = "appearance.accentHex"
+        static let accentPreset = "appearance.accentPreset"
         static let accentSource = "appearance.accentSource"
     }
 
@@ -93,6 +125,7 @@ public struct AppearanceThemeSettings: Equatable, Sendable, Codable {
     var darkThemeID: String
     var accentHex: String?
     var accentSource: AppearanceAccentSource
+    var accentPreset: AppearanceAccentPreset?
 
     private enum CodingKeys: String, CodingKey {
         case mode
@@ -100,6 +133,7 @@ public struct AppearanceThemeSettings: Equatable, Sendable, Codable {
         case darkThemeID
         case accentHex
         case accentSource
+        case accentPreset
     }
 
     init(
@@ -134,6 +168,7 @@ public struct AppearanceThemeSettings: Equatable, Sendable, Codable {
             accentHex: accentHex,
             accentSource: source
         )
+        accentPreset = try? container.decode(AppearanceAccentPreset.self, forKey: .accentPreset)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -143,12 +178,13 @@ public struct AppearanceThemeSettings: Equatable, Sendable, Codable {
         try container.encode(darkThemeID, forKey: .darkThemeID)
         try container.encodeIfPresent(Self.normalizedAccentHex(accentHex), forKey: .accentHex)
         try container.encode(accentSource, forKey: .accentSource)
+        try container.encodeIfPresent(accentPreset, forKey: .accentPreset)
     }
 
     public static let defaults = AppearanceThemeSettings(
         mode: .followSystem,
-        lightThemeID: "brev-mono-light",
-        darkThemeID: "brev-mono-grey",
+        lightThemeID: BrevTheme.paper.id,
+        darkThemeID: BrevTheme.graphite.id,
         accentHex: nil,
         accentSource: .theme
     )
@@ -160,8 +196,15 @@ public struct AppearanceThemeSettings: Equatable, Sendable, Codable {
     }
 
     public static func load(from defaults: UserDefaults = .standard) -> AppearanceThemeSettings {
+        if let id = defaults.string(forKey: legacyThemeIDKey), !hasSavedValue(in: defaults),
+           let legacy = BrevTheme.brevBuiltIns.first(where: { $0.id == id }) {
+            var settings = Self.defaults
+            settings.mode = legacy.mode == .dark ? .alwaysDark : .alwaysLight
+            settings.selectTheme(legacy)
+            return settings
+        }
         let accentHex = normalizedAccentHex(defaults.string(forKey: Key.accentHex))
-        return AppearanceThemeSettings(
+        var settings = AppearanceThemeSettings(
             mode: enumValue(
                 AppearanceThemeMode.self,
                 for: Key.mode,
@@ -184,6 +227,8 @@ public struct AppearanceThemeSettings: Equatable, Sendable, Codable {
                 accentHex: accentHex
             )
         )
+        settings.accentPreset = defaults.string(forKey: Key.accentPreset).flatMap(AppearanceAccentPreset.init(rawValue:))
+        return settings
     }
 
     public static func hasSavedValue(in defaults: UserDefaults = .standard) -> Bool {
@@ -192,6 +237,7 @@ public struct AppearanceThemeSettings: Equatable, Sendable, Codable {
             || defaults.object(forKey: Key.darkThemeID) != nil
             || defaults.object(forKey: Key.accentHex) != nil
             || defaults.object(forKey: Key.accentSource) != nil
+            || defaults.object(forKey: Key.accentPreset) != nil
     }
 
     public func save(to defaults: UserDefaults = .standard) {
@@ -203,6 +249,7 @@ public struct AppearanceThemeSettings: Equatable, Sendable, Codable {
         } else {
             defaults.removeObject(forKey: Key.accentHex)
         }
+        defaults.set(accentPreset?.rawValue, forKey: Key.accentPreset)
         defaults.set(accentSource.rawValue, forKey: Key.accentSource)
         NotificationCenter.default.post(name: .brevAppearanceThemeSettingsDidChange, object: nil)
     }
@@ -232,7 +279,7 @@ public struct AppearanceThemeSettings: Equatable, Sendable, Codable {
         case .theme:
             requestedAccent = nil
         case .custom:
-            requestedAccent = Self.normalizedAccentHex(accentHex).map(BrevColor.init)
+            requestedAccent = accentPreset?.color(for: expectedMode) ?? Self.normalizedAccentHex(accentHex).map(BrevColor.init)
         case .system:
             #if os(macOS)
             requestedAccent = systemAccent
@@ -242,12 +289,8 @@ public struct AppearanceThemeSettings: Equatable, Sendable, Codable {
             #endif
         }
 
-        guard let requestedAccent else {
-            return theme
-        }
-        return theme
-            .withAccent(requestedAccent)
-            .withReadableAccent(increasedContrast: increasedContrast)
+        let resolved = requestedAccent.map(theme.withAccent) ?? theme.withActionAccent
+        return resolved.withReadableAccent(increasedContrast: increasedContrast)
     }
 
     mutating func selectTheme(_ theme: BrevTheme) {
@@ -286,7 +329,7 @@ public struct AppearanceThemeSettings: Equatable, Sendable, Codable {
         let defaultID = mode == .dark ? Self.defaults.darkThemeID : Self.defaults.lightThemeID
         return Self.theme(withID: defaultID, expectedMode: mode, in: builtIns)
             ?? builtIns.first { $0.mode == mode }
-            ?? .brevMonoLight
+            ?? (mode == .dark ? .graphite : .paper)
     }
 
     private static func theme(

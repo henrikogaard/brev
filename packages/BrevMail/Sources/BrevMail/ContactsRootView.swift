@@ -18,7 +18,7 @@ import SwiftUI
 
 /// The Contacts browsing surface (ADR-0072, issue #8).
 ///
-/// A two-column split: the alphabetically-sectioned contact list
+/// A two-column split: the alphabetical contact list
 /// (searchable, group-filterable) on the leading side and the read-only
 /// contact detail on the trailing side. On iOS the split collapses into
 /// push navigation. All content comes from the local sync cache — the
@@ -31,7 +31,8 @@ public struct ContactsRootView: View {
 
     @State private var model: ContactsBrowsingModel
     /// Contact authoring; nil keeps the surface read-only.
-    private let editing: ContactsEditingModel?
+    @State private var editing: ContactsEditingModel?
+    @Environment(\.brevWorkspace) private var workspace
     /// Dismisses the hosting surface (iOS presents the view in a full-screen
     /// cover); nil hides the Done affordance.
     private let onDismiss: (() -> Void)?
@@ -39,7 +40,7 @@ public struct ContactsRootView: View {
     /// nil (default) shows no button.
     private let onOpenSettings: ((SettingsSection) -> Void)?
     @State private var columnVisibility = NavigationSplitViewVisibility
-        .automatic
+        .doubleColumn
     /// Drives iOS push navigation onto the detail column on selection.
     @State private var preferredCompactColumn = NavigationSplitViewColumn
         .sidebar
@@ -74,7 +75,7 @@ public struct ContactsRootView: View {
         onOpenSettings: ((SettingsSection) -> Void)? = nil
     ) {
         _model = State(initialValue: model)
-        self.editing = editing
+        _editing = State(initialValue: editing)
         self.onDismiss = onDismiss
         self.onOpenSettings = onOpenSettings
     }
@@ -83,8 +84,12 @@ public struct ContactsRootView: View {
         PIMNavigation(
             columnVisibility: $columnVisibility,
             preferredCompactColumn: $preferredCompactColumn,
+            layout: .contacts,
             hasSources: model.hasSources,
-            onDismiss: onDismiss
+            searchText: Bindable(model).searchText,
+            searchPrompt: String(localized: "Search contacts", bundle: .module),
+            onDismiss: onDismiss,
+            selection: Bindable(model).selectedContactID
         ) {
             listColumn
                 .navigationTitle(
@@ -99,52 +104,29 @@ public struct ContactsRootView: View {
         // the screen pushes the nav bar offscreen-left.
         .frame(minWidth: 760, minHeight: 480)
         #endif
-        .modifier(PIMSearchableModifier(
-            text: Bindable(model).searchText,
-            prompt: String(
-                localized: "Search contacts",
-                bundle: .module
-            ),
-            isEnabled: showsSearch
-        ))
         .task { await model.load() }
-        #if os(macOS)
-            .onChange(of: shouldShowNoSourcesInDetail, initial: true) { _, shouldShow in
-                columnVisibility = shouldShow ? .detailOnly : .doubleColumn
+        .task { await editing?.load() }
+        .task { await model.observeSourceChanges() }
+        .task { await editing?.observeSourceChanges() }
+        .task {
+            await editing?.observeOfflineQueueChanges {
+                await model.load()
             }
-        #endif
-            .task { await editing?.load() }
-            .task { await model.observeSourceChanges() }
-            .task { await editing?.observeSourceChanges() }
-            .task {
-                await editing?.observeOfflineQueueChanges {
-                    await model.load()
-                }
+        }
+        .onChange(of: model.selectedContactID, initial: true) { _, newValue in
+            if newValue != nil {
+                preferredCompactColumn = .detail
             }
-            .onChange(of: model.selectedContactID) { _, newValue in
-                if newValue != nil {
-                    preferredCompactColumn = .detail
-                }
+        }
+        .onChange(of: editorRequest != nil) { _, editing in
+            workspace?.route.isEditing = editing
+        }
+        .sheet(item: $editorRequest) { request in
+            if let editing {
+                editorSheet(for: request, editing: editing)
+                    .pimEditorSheetAppearance(theme)
             }
-            .sheet(item: $editorRequest) { request in
-                if let editing {
-                    editorSheet(for: request, editing: editing)
-                        .pimEditorSheetAppearance(theme)
-                }
-            }
-    }
-
-    /// Search is available only while a source can provide contacts.
-    private var showsSearch: Bool {
-        model.hasSources
-    }
-
-    private var shouldShowNoSourcesInDetail: Bool {
-        #if os(macOS)
-        !model.isLoading && !model.hasSources
-        #else
-        false
-        #endif
+        }
     }
 
     // MARK: - List column
@@ -190,20 +172,20 @@ public struct ContactsRootView: View {
             content
         }
         .toolbar {
-            #if os(iOS)
             if model.hasSources { toolbarContent }
-            #else
-            toolbarContent
+            #if os(macOS)
+            if let onDismiss {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Done", bundle: .module), action: onDismiss)
+                }
+            }
             #endif
         }
-        // The sidebar renders ~90pt wide in a small aux window on macOS,
-        // which wraps empty-state copy mid-word. Give the column a floor
-        // wide enough for the copy and the source list.
-        .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 360)
     }
 
     @ViewBuilder
     private var content: some View {
+        let sections = model.sections
         if model.isLoading, model.contacts.isEmpty {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -211,16 +193,12 @@ public struct ContactsRootView: View {
                     String(localized: "Loading contacts", bundle: .module)
                 )
         } else if !model.hasSources {
-            #if os(macOS)
-            EmptyView()
-            #else
             PIMNoSourcesView(
                 kind: .contacts,
                 symbol: "person.crop.circle.badge.plus",
                 onOpenSettings: onOpenSettings
             )
-            #endif
-        } else if model.sections.isEmpty {
+        } else if sections.isEmpty {
             emptyState(
                 symbol: "person.crop.circle",
                 title: String(
@@ -240,8 +218,8 @@ public struct ContactsRootView: View {
             )
         } else {
             ContactsListView(
-                sections: model.sections,
-                selectedContactID: Bindable(model).selectedContactID
+                sections: sections,
+                selectedContactID: Bindable(model).selectedContactID.showingPIMDetail(in: $preferredCompactColumn)
             )
         }
     }
@@ -250,29 +228,34 @@ public struct ContactsRootView: View {
 
     @ViewBuilder
     private var detailColumn: some View {
-        if shouldShowNoSourcesInDetail {
-            PIMNoSourcesView(
-                kind: .contacts,
-                symbol: "person.crop.circle.badge.plus",
-                onOpenSettings: onOpenSettings
-            )
-        } else if let contact = model.contact(id: model.selectedContactID) {
-            ContactDetailView(
-                contact: contact,
-                collection: model.collection(for: contact),
-                source: model.source(for: contact),
-                groupNames: groupNames(for: contact),
-                onEdit: editAction(for: contact),
-                onDelete: deleteAction(for: contact),
-                duplicates: ContactDuplicateSuggestions.candidates(
-                    for: contact,
-                    in: model.contacts
-                ),
-                onReviewDuplicate: { candidate in
-                    model.selectedContactID = candidate.id
-                },
-                isPendingSync: editing?.isPendingSync(contact.id) ?? false
-            )
+        if let contact = model.contact(id: model.selectedContactID) {
+            let source = model.source(for: contact)
+            let collection = model.collection(for: contact)
+            PIMDetailEditor(
+                source: source,
+                collection: collection,
+                canAuthor: editing?.canAuthor == true,
+                canEdit: editing?.canEdit(contact) == true,
+                openEditor: { await presentEditor(for: contact) }
+            ) { onEdit in
+                ContactDetailView(
+                    contact: contact,
+                    collection: collection,
+                    source: source,
+                    groupNames: groupNames(for: contact),
+                    onEdit: onEdit,
+                    onDelete: deleteAction(for: contact),
+                    duplicates: ContactDuplicateSuggestions.candidates(
+                        for: contact,
+                        in: model.contacts
+                    ),
+                    onReviewDuplicate: { candidate in
+                        model.selectedContactID = candidate.id
+                    },
+                    isPendingSync: editing?.isPendingSync(contact.id) ?? false
+                )
+            }
+            .id(contact.id)
         } else {
             ContentUnavailableView(
                 String(localized: "No contact selected", bundle: .module),
@@ -284,7 +267,7 @@ public struct ContactsRootView: View {
             )
             .foregroundStyle(theme.textSecondary.color)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(theme.bgPrimary.color)
+            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
         }
     }
 
@@ -299,16 +282,7 @@ public struct ContactsRootView: View {
         }
     }
 
-    /// The Edit action for the detail pane — present only while the
-    /// contact's source is writable.
-    private func editAction(for contact: PIMContact) -> (() -> Void)? {
-        guard let editing, editing.canEdit(contact) else { return nil }
-        return {
-            Task { await presentEditor(for: contact) }
-        }
-    }
-
-    /// The Delete action for the detail pane — same writability gate.
+    /// Delete requires an existing grant, even when Edit can request one.
     private func deleteAction(for contact: PIMContact) -> (() -> Void)? {
         guard let editing, editing.canEdit(contact) else { return nil }
         return {
@@ -320,7 +294,9 @@ public struct ContactsRootView: View {
     /// offers a stale (or misses a newly enabled) address book.
     private func presentEditor(for contact: PIMContact) async {
         await editing?.load()
-        editorRequest = .edit(contact)
+        guard !Task.isCancelled, let current = model.contact(id: model.selectedContactID),
+              current.id == contact.id, editing?.canEdit(current) == true else { return }
+        editorRequest = .edit(current)
     }
 
     private func presentNewContact() async {
@@ -430,13 +406,8 @@ public struct ContactsRootView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        #if os(macOS)
-        if let onDismiss {
-            ToolbarItem(placement: .cancellationAction) {
-                Button(String(localized: "Done", bundle: .module), action: onDismiss)
-            }
-        }
-        #endif
+        // Share the system More menu with Jump to Letter, leaving room for the
+        // directory title between Search and New Contact in a narrow split.
         if !model.allCollections.isEmpty {
             ToolbarItem(placement: .secondaryAction) {
                 Menu {
@@ -473,10 +444,12 @@ public struct ContactsRootView: View {
                         }
                     }
                 } label: {
-                    Label(
-                        String(localized: "Filter", bundle: .module),
-                        systemImage: "line.3.horizontal.decrease.circle"
-                    )
+                    #if os(iOS)
+                    let title = String(localized: "Filter by group", bundle: .module)
+                    #else
+                    let title = String(localized: "Filter", bundle: .module)
+                    #endif
+                    Label(title, systemImage: "line.3.horizontal.decrease.circle")
                 }
                 .accessibilityLabel(
                     String(
@@ -505,27 +478,14 @@ public struct ContactsRootView: View {
                 )
             }
         }
-        ToolbarItem(placement: .primaryAction) {
-            Button {
-                Task {
-                    await editing?.replayPendingWrites()
-                    await model.syncAll()
-                }
-            } label: {
-                if model.syncingSourceIDs.isEmpty {
-                    Label(
-                        String(localized: "Sync Now", bundle: .module),
-                        systemImage: "arrow.triangle.2.circlepath"
-                    )
-                } else {
-                    ProgressView()
-                        .controlSize(.small)
-                }
+        PIMSyncItem {
+            PIMSyncButton(
+                label: String(localized: "Sync contacts now", bundle: .module),
+                canSync: model.canSyncAny, syncing: !model.syncingSourceIDs.isEmpty
+            ) {
+                await editing?.replayPendingWrites()
+                await model.syncAll()
             }
-            .disabled(!model.canSyncAny)
-            .accessibilityLabel(
-                String(localized: "Sync contacts now", bundle: .module)
-            )
         }
     }
 }

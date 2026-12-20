@@ -36,6 +36,8 @@ struct TaskDetailSnapshotTests {
             providerItemKey: "t1",
             title: "Ship the release",
             notes: "Coordinate the cutover.",
+            due: now,
+            dueIsDateOnly: true,
             status: .needsAction,
             position: nil,
             syncedAt: now
@@ -55,14 +57,14 @@ struct TaskDetailSnapshotTests {
         )
     }
 
-    private static func collection() -> PIMCollection {
+    private static func collection(isReadOnly: Bool = false) -> PIMCollection {
         PIMCollection(
             id: "c1",
             sourceID: "s1",
             kind: .tasks,
             displayName: "Work",
             colorHex: nil,
-            isReadOnly: false,
+            isReadOnly: isReadOnly,
             isPrimary: true,
             supportsSyncToken: true,
             providerKey: "c1",
@@ -72,12 +74,38 @@ struct TaskDetailSnapshotTests {
         )
     }
 
+    @Test("The desktop task row keeps the date legible beside the title")
+    func taskRow() {
+        let view = TaskRowView(task: Self.task(), now: Self.now)
+            .padding(.horizontal, 12)
+            .frame(width: 480, height: 64)
+            .background(BrevTheme.brevMonoDark.bgPrimary.color)
+            .brevTheme(.brevMonoDark)
+            .environment(\.colorScheme, .dark)
+        let host = NSHostingController(rootView: view)
+        assertSnapshot(of: organizerImage(of: host, size: CGSize(width: 480, height: 64)), as: .image,
+                       named: "task-row",
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
+    @Test("writable tasks use the same actions as events and contacts", arguments: [BrevTheme.brevMonoLight, .brevMonoDark])
+    func writableTask(theme: BrevTheme) {
+        let view = TaskDetailView(task: Self.task(), collection: Self.collection(), onEdit: {}, onDelete: {})
+            .frame(width: 350, height: 420)
+            .brevTheme(theme)
+            .environment(\.colorScheme, theme.mode.colorScheme)
+        let host = NSHostingController(rootView: view)
+        assertSnapshot(of: organizerImage(of: host, size: CGSize(width: 350, height: 420)), as: .image,
+                       named: theme.id,
+                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+    }
+
     @Test("task detail explains why editing is hidden", arguments: ["light", "dark"])
     func taskDetailReadOnlyHint(mode: String) {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
         let view = TaskDetailView(
             task: Self.task(),
-            collection: Self.collection(),
+            collection: Self.collection(isReadOnly: true),
             source: Self.source()
         )
         .frame(width: 420, height: 400)
@@ -88,8 +116,8 @@ struct TaskDetailSnapshotTests {
         host.view.frame = CGRect(x: 0, y: 0, width: 420, height: 400)
 
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 420, height: 400)),
+            of: organizerImage(of: host, size: CGSize(width: 420, height: 400)),
+            as: .image,
             named: "detail-readonly-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

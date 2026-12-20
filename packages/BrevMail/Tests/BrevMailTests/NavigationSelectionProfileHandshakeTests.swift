@@ -23,6 +23,21 @@ struct NavigationSelectionProfileHandshakeTests {
         }
     }
 
+    @Test("rejects a missing or invalid tracer startup budget", arguments: [nil, "", "no", "0", "-1"] as [String?])
+    func requiresStartupBudget(_ seconds: String?) async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        var environment = [
+            "BREV_PROFILE_HANDSHAKE_DIR": directory,
+            "BREV_PROFILE_TRACING_NOTIFICATION": "eu.brevmail.brev.profile.test.\(UUID().uuidString)"
+        ]
+        environment["BREV_PROFILE_TRACER_START_SECONDS"] = seconds
+        await #expect(throws: NavigationSelectionProfileHandshake.Failure.missingConfiguration) {
+            try await NavigationSelectionProfileHandshake.awaitTracer(environment: environment)
+        }
+        #expect(!FileManager.default.fileExists(atPath: directory + "/workload.pid"))
+    }
+
     @Test("publishes its PID before waiting and proceeds once tracing starts")
     func publishesPIDThenWaitsForTracer() async throws {
         let directory = try makeDirectory()
@@ -31,9 +46,11 @@ struct NavigationSelectionProfileHandshakeTests {
         // Returns as soon as the notification arrives; the generous timeout only
         // covers late resumption under a loaded parallel test run.
         let waiter = Task {
-            try await NavigationSelectionProfileHandshake.awaitTracer(
-                directory: directory, notification: notification, timeout: .seconds(30)
-            )
+            try await NavigationSelectionProfileHandshake.awaitTracer(environment: [
+                "BREV_PROFILE_HANDSHAKE_DIR": directory,
+                "BREV_PROFILE_TRACING_NOTIFICATION": notification,
+                "BREV_PROFILE_TRACER_START_SECONDS": "30"
+            ])
         }
         defer { waiter.cancel() }
         let pidURL = URL(fileURLWithPath: directory).appendingPathComponent("workload.pid")
@@ -63,7 +80,7 @@ struct NavigationSelectionProfileHandshakeTests {
                 directory: directory, notification: notification, timeout: .milliseconds(300)
             )
         }
-        // Proves the 300 ms budget is used, not the 120 s default. Wall-clock
+        // Proves the 300 ms budget is used under load. Wall-clock
         // time is not tight: while the whole BrevMail suite runs in parallel on
         // CI, the 100 ms polls resume late, and 3.2–5.4 s was measured against
         // the old 3 s bound.

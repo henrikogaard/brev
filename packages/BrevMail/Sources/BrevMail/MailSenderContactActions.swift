@@ -44,6 +44,8 @@ public final class MailSenderContactActions {
     /// The email the state belongs to; stale resolutions are dropped.
     public private(set) var resolvedEmail: String?
 
+    @ObservationIgnored private var pendingResolveEmail: String?
+
     private let coordinator: PIMSourceCoordinator?
     private let contactSyncService: PIMContactSyncService?
     private let collectionService: PIMCollectionService?
@@ -75,35 +77,47 @@ public final class MailSenderContactActions {
     public func resolve(email: String) async {
         let needle = email.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else {
-            resolvedEmail = nil
-            state = .unavailable
+            pendingResolveEmail = nil
+            if resolvedEmail != nil { resolvedEmail = nil }
+            if state != .unavailable { state = .unavailable }
             return
         }
-        resolvedEmail = needle
-        state = .resolving
+        pendingResolveEmail = needle
         guard let coordinator, let contactSyncService else {
-            state = .unavailable
+            if resolvedEmail != needle { resolvedEmail = needle }
+            if state != .unavailable { state = .unavailable }
             return
         }
-        await editing?.load()
         do {
             let sources = try await coordinator.allSources()
                 .filter { $0.kind == .contacts }
+            guard pendingResolveEmail == needle else { return }
+            if sources.isEmpty {
+                if resolvedEmail != needle { resolvedEmail = needle }
+                if state != .missing { state = .missing }
+                return
+            }
+            if resolvedEmail != needle { resolvedEmail = needle }
+            if state != .resolving { state = .resolving }
+            await editing?.load()
+            guard pendingResolveEmail == needle else { return }
             for source in sources {
                 if let match = try await contactSyncService.contact(
                     matchingEmail: needle,
                     for: source.id
                 ) {
-                    guard resolvedEmail == needle else { return }
-                    state = .existing(match)
+                    guard pendingResolveEmail == needle else { return }
+                    let resolved = SenderContactActionState.existing(match)
+                    if state != resolved { state = resolved }
                     return
                 }
             }
-            guard resolvedEmail == needle else { return }
-            state = .missing
+            guard pendingResolveEmail == needle else { return }
+            if state != .missing { state = .missing }
         } catch {
-            guard resolvedEmail == needle else { return }
-            state = .missing
+            guard pendingResolveEmail == needle else { return }
+            if resolvedEmail != needle { resolvedEmail = needle }
+            if state != .missing { state = .missing }
         }
     }
 

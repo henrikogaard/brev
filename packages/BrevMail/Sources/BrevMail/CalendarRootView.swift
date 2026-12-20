@@ -31,10 +31,12 @@ import SwiftUI
 /// through CalendarEditingModel.
 public struct CalendarRootView: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.calendar) private var calendar
 
     @State private var model: CalendarBrowsingModel
     /// Event authoring; nil keeps the surface read-only.
-    private let editing: CalendarEditingModel?
+    @State private var editing: CalendarEditingModel?
+    @Environment(\.brevWorkspace) private var workspace
     /// Dismisses the hosting surface (iOS presents the view in a full-screen
     /// cover); nil hides the Done affordance.
     private let onDismiss: (() -> Void)?
@@ -102,7 +104,7 @@ public struct CalendarRootView: View {
         onOpenSettings: ((SettingsSection) -> Void)? = nil
     ) {
         _model = State(initialValue: model)
-        self.editing = editing
+        _editing = State(initialValue: editing)
         self.onDismiss = onDismiss
         self.onOpenSettings = onOpenSettings
     }
@@ -111,8 +113,12 @@ public struct CalendarRootView: View {
         PIMNavigation(
             columnVisibility: $columnVisibility,
             preferredCompactColumn: $preferredCompactColumn,
+            layout: model.viewMode == .agenda ? .agenda : .calendarGrid,
             hasSources: model.hasSources,
-            onDismiss: onDismiss
+            searchText: Bindable(model).searchText,
+            searchPrompt: String(localized: "Search events", bundle: .module),
+            onDismiss: onDismiss,
+            selection: Binding(get: { model.selectedOccurrence?.id }, set: { model.selectedOccurrenceID = $0 })
         ) {
             leadingColumn
             #if os(macOS)
@@ -129,103 +135,79 @@ public struct CalendarRootView: View {
         // the screen pushes the nav bar offscreen-left.
         .frame(minWidth: 760, minHeight: 480)
         #endif
-        .modifier(PIMSearchableModifier(
-            text: Bindable(model).searchText,
-            prompt: String(
-                localized: "Search events",
-                bundle: .module
-            ),
-            isEnabled: showsSearch
-        ))
         .task { await model.load() }
-        #if os(macOS)
-            .onChange(of: shouldShowNoSourcesInDetail, initial: true) { _, shouldShow in
-                columnVisibility = shouldShow ? .detailOnly : .doubleColumn
+        .task { await editing?.load() }
+        .task { await model.observeSourceChanges() }
+        .task { await editing?.observeSourceChanges() }
+        .task {
+            await editing?.observeOfflineQueueChanges {
+                await model.load()
             }
-        #endif
-            .task { await editing?.load() }
-            .task { await model.observeSourceChanges() }
-            .task { await editing?.observeSourceChanges() }
-            .task {
-                await editing?.observeOfflineQueueChanges {
-                    await model.load()
-                }
+        }
+        .task(id: driveSaveEligibilityInput) {
+            await resolveDriveSaveTargets()
+        }
+        .onChange(of: model.selectedOccurrenceID, initial: true) { _, newValue in
+            preferredCompactColumn = newValue == nil ? .sidebar : .detail
+            if let eventSaveRequest,
+               model.selectedOccurrence?.event.id
+               != eventSaveRequest.eventID {
+                self.eventSaveRequest = nil
             }
-            .task(id: driveSaveEligibilityInput) {
-                await resolveDriveSaveTargets()
+        }
+        .onChange(
+            of: driveSaveEligibilityInput
+        ) { _, _ in
+            guard let request = eventSaveRequest,
+                  isCurrent(request)
+            else {
+                eventSaveRequest = nil
+                return
             }
-            .onChange(of: model.selectedOccurrenceID) { _, newValue in
-                if newValue != nil {
-                    preferredCompactColumn = .detail
-                }
-                if let eventSaveRequest,
-                   model.selectedOccurrence?.event.id
-                   != eventSaveRequest.eventID {
-                    self.eventSaveRequest = nil
-                }
+        }
+        .onChange(of: editorRequest != nil || eventSaveRequest != nil) { _, editing in
+            workspace?.route.isEditing = editing
+        }
+        .sheet(item: $editorRequest) { request in
+            if let editing {
+                editorSheet(for: request, editing: editing)
+                    .pimEditorSheetAppearance(theme)
             }
-            .onChange(
-                of: driveSaveEligibilityInput
-            ) { _, _ in
-                guard let request = eventSaveRequest,
-                      isCurrent(request)
-                else {
-                    eventSaveRequest = nil
-                    return
-                }
-            }
-            .sheet(item: $editorRequest) { request in
-                if let editing {
-                    editorSheet(for: request, editing: editing)
-                        .pimEditorSheetAppearance(theme)
-                }
-            }
-            .sheet(item: $eventSaveRequest) { request in
-                let browsingModel = model
-                GoogleDriveEventSaveSheet(
-                    attachment: request.attachment,
-                    accountID: request.accountID,
-                    feature: request.feature,
-                    sourceIsValid: {
-                        guard let currentEvent = browsingModel.event(
-                            id: request.eventID
+        }
+        .sheet(item: $eventSaveRequest) { request in
+            let browsingModel = model
+            GoogleDriveEventSaveSheet(
+                attachment: request.attachment,
+                accountID: request.accountID,
+                feature: request.feature,
+                sourceIsValid: {
+                    guard let currentEvent = browsingModel.event(
+                        id: request.eventID
+                    ),
+                        browsingModel.selectedOccurrence?.event.id
+                        == request.eventID,
+                        let currentCollection = browsingModel.collection(
+                            for: currentEvent
                         ),
-                            browsingModel.selectedOccurrence?.event.id
-                            == request.eventID,
-                            let currentCollection = browsingModel.collection(
-                                for: currentEvent
-                            ),
-                            let currentSource = browsingModel.source(for: currentEvent)
-                        else { return false }
-                        return request.resolved.isCurrent(CalendarDriveSaveState(
-                            event: currentEvent,
-                            collection: currentCollection,
-                            source: currentSource
-                        )) && currentCollection.sourceID == currentSource.id
-                            && currentCollection.id == request.resolved.collectionID
-                            && currentSource.id == request.sourceID
-                            && currentSource.linkedAccountID == request.accountID
-                            && currentEvent.sourceID == request.resolved.sourceID
-                            && currentEvent.collectionID
-                            == request.resolved.collectionID
-                            && currentEvent.attachments.contains(request.attachment)
-                    }
-                )
-                .pimEditorSheetAppearance(theme)
-            }
-    }
-
-    /// Search is available only while a source can provide events.
-    private var showsSearch: Bool {
-        model.hasSources
-    }
-
-    private var shouldShowNoSourcesInDetail: Bool {
-        #if os(macOS)
-        !model.isLoading && !model.hasSources
-        #else
-        false
-        #endif
+                        let currentSource = browsingModel.source(for: currentEvent)
+                    else { return false }
+                    return request.resolved.isCurrent(CalendarDriveSaveState(
+                        event: currentEvent,
+                        collection: currentCollection,
+                        source: currentSource
+                    )) && currentCollection.sourceID == currentSource.id
+                        && currentCollection.id == request.resolved.collectionID
+                        && currentSource.id == request.sourceID
+                        && currentSource.linkedAccountID == request.accountID
+                        && currentEvent.sourceID == request.resolved.sourceID
+                        && currentEvent.collectionID
+                        == request.resolved.collectionID
+                        && currentEvent.attachments.contains(request.attachment)
+                }
+            )
+            .pimEditorSheetAppearance(theme)
+        }
+        .modifier(CalendarClockModifier())
     }
 
     // MARK: - Leading column
@@ -274,16 +256,21 @@ public struct CalendarRootView: View {
             }
             #endif
             content
+            #if os(iOS)
+            if model.hasSources, model.showsDateNavigation {
+                dateControls
+            }
+            #endif
         }
         #if os(iOS)
         .navigationTitle(iOSNavigationTitle)
-        .navigationBarTitleDisplayMode(.inline)
+        .centerCalendarTitle()
         #endif
         .toolbar { toolbarContent }
-        // The calendar grid lives in this column — it needs real width on
-        // macOS or day/week/month cells collapse to chips. iOS compact
-        // ignores the width and stacks columns as before.
-        .navigationSplitViewColumnWidth(min: 300, ideal: 460, max: 760)
+    }
+
+    private var occurrenceSelection: Binding<PIMEventOccurrence.ID?> {
+        Bindable(model).selectedOccurrenceID.showingPIMDetail(in: $preferredCompactColumn)
     }
 
     @ViewBuilder
@@ -295,15 +282,11 @@ public struct CalendarRootView: View {
                     String(localized: "Loading events", bundle: .module)
                 )
         } else if !model.hasSources {
-            #if os(macOS)
-            EmptyView()
-            #else
             PIMNoSourcesView(
                 kind: .calendar,
                 symbol: "calendar.badge.plus",
                 onOpenSettings: onOpenSettings
             )
-            #endif
         } else if model.days.isEmpty, model.viewMode == .agenda {
             noEvents
         } else {
@@ -312,8 +295,7 @@ public struct CalendarRootView: View {
                 CalendarAgendaView(
                     days: model.days,
                     collectionFor: { model.collection(for: $0) },
-                    selectedOccurrenceID: Bindable(model)
-                        .selectedOccurrenceID
+                    selectedOccurrenceID: occurrenceSelection
                 )
             case .day:
                 CalendarDayView(
@@ -323,8 +305,7 @@ public struct CalendarRootView: View {
                     ),
                     placements: model.timedLanes(onDay: model.selectedDay),
                     collectionFor: { model.collection(for: $0) },
-                    selectedOccurrenceID: Bindable(model)
-                        .selectedOccurrenceID
+                    selectedOccurrenceID: occurrenceSelection
                 )
             case .week:
                 CalendarWeekView(
@@ -332,24 +313,28 @@ public struct CalendarRootView: View {
                     allDayFor: { model.allDayEvents(onDay: $0) },
                     lanesFor: { model.timedLanes(onDay: $0) },
                     collectionFor: { model.collection(for: $0) },
-                    selectedOccurrenceID: Bindable(model)
-                        .selectedOccurrenceID,
+                    selectedOccurrenceID: occurrenceSelection,
                     onSelectDay: { day in
                         model.selectDay(day)
                         model.viewMode = .day
-                    }
+                    },
+                    selectedDay: model.selectedDay,
+                    onFocusDay: model.selectDay
                 )
             case .month:
                 CalendarMonthView(
                     weeks: model.selectedMonthWeeks,
                     eventsFor: { model.events(onDay: $0) },
                     collectionFor: { model.collection(for: $0) },
-                    selectedOccurrenceID: Bindable(model)
-                        .selectedOccurrenceID,
+                    selectedOccurrenceID: occurrenceSelection,
                     onSelectDay: { day in
                         model.selectDay(day)
+                        #if os(macOS)
                         model.viewMode = .day
-                    }
+                        #endif
+                    },
+                    selectedDay: model.selectedDay,
+                    onShowDay: { model.viewMode = .day }
                 )
             }
         }
@@ -359,59 +344,64 @@ public struct CalendarRootView: View {
 
     @ViewBuilder
     private var detailColumn: some View {
-        if shouldShowNoSourcesInDetail {
-            PIMNoSourcesView(
-                kind: .calendar,
-                symbol: "calendar.badge.plus",
-                onOpenSettings: onOpenSettings
-            )
-        } else if let occurrence = model.selectedOccurrence {
+        if let occurrence = model.selectedOccurrence {
             let event = occurrence.event
-            CalendarEventDetailView(
-                event: event,
-                occurrence: occurrence,
-                collection: model.collection(for: event),
-                source: model.source(for: event),
-                onEdit: editAction(for: occurrence),
-                onDelete: deleteAction(for: occurrence),
-                onSaveAttachment: saveAction(for: event),
-                eligibleSaveAttachments: Set(
-                    resolvedDriveSaveTargets
-                        .filter { $0.eventID == event.id }
-                        .map(\.attachment)
-                ),
-                isRecurring: editing?.needsScopeChoice(for: event)
-                    ?? false,
-                laterOccurrenceReadOnly: false,
-                seriesCoverageLimited: model.incompleteSeriesReason(
-                    for: event
-                ) != nil,
-                isPendingSync: editing?.isPendingSync(event.id) ?? false,
-                recurringDeleteScopes: editing?.availableScopes(for: event)
-                    ?? CalendarRecurringEditScope.allCases
-            )
+            let source = model.source(for: event)
+            let collection = model.collection(for: event)
+            PIMDetailEditor(
+                source: source,
+                collection: collection,
+                canAuthor: editing?.canAuthor == true,
+                canEdit: editing?.canEdit(event) == true,
+                openEditor: { await presentEditor(for: occurrence) }
+            ) { onEdit in
+                CalendarEventDetailView(
+                    event: event,
+                    occurrence: occurrence,
+                    collection: collection,
+                    source: source,
+                    onEdit: onEdit,
+                    onDelete: deleteAction(for: occurrence),
+                    onSaveAttachment: saveAction(for: event),
+                    eligibleSaveAttachments: Set(
+                        resolvedDriveSaveTargets
+                            .filter { $0.eventID == event.id }
+                            .map(\.attachment)
+                    ),
+                    isRecurring: editing?.needsScopeChoice(for: event)
+                        ?? false,
+                    laterOccurrenceReadOnly: false,
+                    seriesCoverageLimited: model.incompleteSeriesReason(
+                        for: event
+                    ) != nil,
+                    isPendingSync: editing?.isPendingSync(event.id) ?? false,
+                    recurringDeleteScopes: editing?.availableScopes(for: event)
+                        ?? CalendarRecurringEditScope.allCases
+                )
+            }
+            .id(occurrence.id)
         } else if hasSelectableEvents {
             ContentUnavailableView(
                 String(localized: "No event selected", bundle: .module),
                 systemImage: "calendar",
                 description: Text(String(
-                    localized: "Pick an event from the agenda.",
+                    localized: "Select an event to see its details.",
                     bundle: .module
                 ))
             )
             .foregroundStyle(theme.textSecondary.color)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(theme.bgPrimary.color)
+            .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
         } else {
             #if os(iOS)
             // The agenda can be entirely hidden on the inner display.
             noEvents.toolbar {
                 if columnVisibility == .detailOnly {
-                    ToolbarItem(placement: .bottomBar) { syncButton }
+                    ToolbarItem(placement: .primaryAction) { syncButton }
                 }
             }
             #else
-            theme.bgPrimary.color.ignoresSafeArea()
+            BrevWindowSurfaceBackground(role: .content).ignoresSafeArea()
             #endif
         }
     }
@@ -609,21 +599,10 @@ public struct CalendarRootView: View {
         )
         .foregroundStyle(theme.textSecondary.color)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.bgPrimary.color)
+        .background(BrevWindowSurfaceBackground(role: .content).ignoresSafeArea())
     }
 
-    /// The Edit action for the detail pane — present only while the
-    /// event's collection is writable.
-    private func editAction(
-        for occurrence: PIMEventOccurrence
-    ) -> (() -> Void)? {
-        guard let editing, editing.canEdit(occurrence.event) else { return nil }
-        return {
-            Task { await presentEditor(for: occurrence) }
-        }
-    }
-
-    /// The Delete action for the detail pane — same writability gate.
+    /// Delete requires an existing grant, even when Edit can request one.
     private func deleteAction(
         for occurrence: PIMEventOccurrence
     ) -> ((CalendarRecurringEditScope?) -> Void)? {
@@ -637,7 +616,9 @@ public struct CalendarRootView: View {
     /// offers a stale (or misses a newly enabled) calendar.
     private func presentEditor(for occurrence: PIMEventOccurrence) async {
         await editing?.load()
-        editorRequest = .edit(occurrence)
+        guard !Task.isCancelled, let current = model.selectedOccurrence,
+              current.id == occurrence.id, editing?.canEdit(current.event) == true else { return }
+        editorRequest = .edit(current)
     }
 
     private func presentNewEvent() async {
@@ -700,11 +681,22 @@ public struct CalendarRootView: View {
         await model.syncAll()
     }
 
+    private var syncButton: some View {
+        PIMSyncButton(
+            label: String(localized: "Sync calendars now", bundle: .module),
+            canSync: model.canSyncAny, syncing: !model.syncingSourceIDs.isEmpty,
+            action: syncNowWithReplay
+        )
+    }
+
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         #if os(iOS)
         iOSToolbarContent
         #else
+        if model.hasSources, usesAgendaToolbar {
+            ToolbarItemGroup(placement: .primaryAction) { calendarActions }
+        }
         if let onDismiss {
             ToolbarItem(placement: .cancellationAction) {
                 Button(String(localized: "Done", bundle: .module), action: onDismiss)
@@ -724,31 +716,39 @@ public struct CalendarRootView: View {
             : String(localized: "Calendar", bundle: .module)
     }
 
+    private var compactRangeTitle: String {
+        switch model.viewMode {
+        case .week:
+            let days = model.selectedWeekDays
+            guard let start = days.first, let end = days.last else { return model.rangeTitle }
+            var style = Date.IntervalFormatStyle().month(.abbreviated).day()
+            style.timeZone = calendar.timeZone
+            style.calendar = calendar
+            style.locale = calendar.locale ?? .current
+            return (start ..< end).formatted(style)
+        case .day:
+            return model.selectedDay.formatted(CalendarGridLayout.displayStyle(
+                .dateTime.weekday(.abbreviated).day().month(.abbreviated), calendar: calendar
+            ))
+        case .month:
+            return model.selectedDay.formatted(CalendarGridLayout.displayStyle(
+                .dateTime.month(.abbreviated).year(), calendar: calendar
+            ))
+        case .agenda:
+            return model.rangeTitle.replacingOccurrences(of: " – ", with: "–")
+        }
+    }
+
     private var showsAddEvent: Bool {
         guard let editing else { return false }
         return editing.canAuthor && editing.defaultTarget != nil
     }
 
-    /// Layout menu and range title up top, Today / previous / next / sync in
-    /// the bottom bar and + trailing, as in iOS Calendar (audit P2).
+    /// Keep sync beside the add action, as in Contacts and Tasks.
     @ToolbarContentBuilder
     private var iOSToolbarContent: some ToolbarContent {
         if model.hasSources {
-            ToolbarItem(placement: .topBarLeading) {
-                layoutMenu
-            }
-            if model.showsDateNavigation {
-                ToolbarItem(placement: .principal) {
-                    Text(model.rangeTitle)
-                        .brevFont(.headline)
-                        .foregroundStyle(theme.textPrimary.color)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.7)
-                        .multilineTextAlignment(.center)
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                        .accessibilityAddTraits(.isHeader)
-                }
-            }
+            ToolbarItem(placement: .principal) { layoutMenu }
         }
         if model.hasSources, showsAddEvent {
             ToolbarItem(placement: .topBarTrailing) {
@@ -768,30 +768,36 @@ public struct CalendarRootView: View {
             }
         }
         if model.hasSources {
-            ToolbarItemGroup(placement: .bottomBar) {
-                if model.showsDateNavigation {
-                    Button {
-                        model.goToToday()
-                    } label: {
-                        Text("Today", bundle: .module)
-                            .frame(minHeight: CalendarNavigationPresentation.minimumControlSize)
-                    }
-                    Spacer()
-                    stepButton(
-                        systemName: "chevron.left",
-                        label: CalendarNavigationPresentation.previousLabel(for: model.viewMode),
-                        action: model.goToPrevious
-                    )
-                    stepButton(
-                        systemName: "chevron.right",
-                        label: CalendarNavigationPresentation.nextLabel(for: model.viewMode),
-                        action: model.goToNext
-                    )
-                }
-                Spacer()
-                syncButton
-            }
+            PIMSyncItem(prominent: true) { syncButton }
         }
+    }
+
+    /// A floating bottom toolbar can obscure an event just above the mode switcher.
+    private var dateControls: some View {
+        HStack(spacing: BrevSpacing.sm) {
+            Button {
+                model.goToToday()
+            } label: {
+                Text("Today", bundle: .module)
+                    .frame(minHeight: CalendarNavigationPresentation.minimumControlSize)
+                    .padding(.horizontal, BrevSpacing.sm)
+                    .contentShape(Rectangle())
+            }
+            Spacer()
+            stepButton(
+                systemName: "chevron.left",
+                label: CalendarNavigationPresentation.previousLabel(for: model.viewMode),
+                action: model.goToPrevious
+            )
+            stepButton(
+                systemName: "chevron.right",
+                label: CalendarNavigationPresentation.nextLabel(for: model.viewMode),
+                action: model.goToNext
+            )
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .padding(.horizontal, BrevSpacing.md)
+        .background(BrevWindowSurfaceBackground(role: .content))
     }
 
     /// The Day / Week / Month / Agenda picker, shown as a menu so it keeps
@@ -807,14 +813,31 @@ public struct CalendarRootView: View {
                 }
             }
         } label: {
-            Text(model.viewMode.title)
-                .frame(minHeight: CalendarNavigationPresentation.minimumControlSize)
+            VStack(spacing: 0) {
+                Text(compactRangeTitle)
+                    .brevFont(.headline)
+                    .foregroundStyle(theme.textPrimary.color)
+                    .minimumScaleFactor(0.72)
+                HStack(spacing: BrevSpacing.xs) {
+                    Text(model.viewMode.title)
+                    Image(systemName: "chevron.down").imageScale(.small)
+                }
+                .brevFont(.caption)
+                .foregroundStyle(theme.textSecondary.color)
+            }
+            .fontWeight(.semibold)
+            .lineLimit(1)
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .frame(minHeight: CalendarNavigationPresentation.minimumControlSize)
+            .fixedSize(horizontal: false, vertical: true)
+            .contentShape(Rectangle())
         }
-        .menuIndicator(.visible)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .accessibilityLabel(
             String(localized: "Calendar layout", bundle: .module)
         )
-        .accessibilityValue(model.viewMode.title)
+        .accessibilityValue("\(model.viewMode.title), \(model.rangeTitle)")
     }
 
     private func stepButton(
@@ -833,125 +856,130 @@ public struct CalendarRootView: View {
         .accessibilityLabel(label)
     }
 
-    private var syncButton: some View {
-        Button {
-            Task { await syncNowWithReplay() }
-        } label: {
-            Group {
-                if model.syncingSourceIDs.isEmpty {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                } else {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-            }
-            .frame(
-                minWidth: CalendarNavigationPresentation.minimumControlSize,
-                minHeight: CalendarNavigationPresentation.minimumControlSize
-            )
-            .contentShape(Rectangle())
-        }
-        .disabled(!model.canSyncAny)
-        .accessibilityLabel(
-            String(localized: "Sync calendars now", bundle: .module)
-        )
-    }
     #endif
 
     // MARK: - Navigation header (macOS)
 
     #if os(macOS)
 
-    /// In-view replacement for `.principal`/`.primaryAction` toolbar items:
-    /// on macOS sidebar toolbars only propagate to the window titlebar when
-    /// the column content is a `List`, so grid modes (ScrollView) dropped
-    /// every toolbar item and the mode picker became unreachable. Rendering
-    /// the controls inline keeps them visible in every mode and layout on
-    /// both platforms.
+    /// macOS only forwards sidebar toolbar items to the title bar for a List.
+    /// Keep actions inline on grids and empty agendas so they stay reachable.
+    private var usesAgendaToolbar: Bool {
+        model.viewMode == .agenda && !model.days.isEmpty
+    }
+
     private var navigationHeader: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Picker(
-                String(localized: "Layout", bundle: .module),
-                selection: Bindable(model).viewMode
-            ) {
-                ForEach(
-                    CalendarBrowsingModel.ViewMode.allCases,
-                    id: \.self
-                ) { mode in
-                    Text(mode.title).tag(mode)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: BrevSpacing.md) {
+                layoutPicker.pickerStyle(.segmented).fixedSize()
+                if model.showsDateNavigation {
+                    dateControls
+                    rangeTitle.fixedSize()
                 }
+                Spacer(minLength: 0)
+                if !usesAgendaToolbar { calendarActions }
             }
-            // Menu style stays compact at any column width — the segmented
-            // variant needs ~320pt the sidebar cannot guarantee. fixedSize
-            // keeps the selected-mode label ("Month") on one line where
-            // narrow columns would otherwise wrap it mid-word.
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .fixedSize()
-            .accessibilityLabel(
-                String(localized: "Calendar layout", bundle: .module)
-            )
-
-            if model.showsDateNavigation {
-                HStack(spacing: BrevSpacing.xxs) {
-                    Button {
-                        model.goToPrevious()
-                    } label: {
-                        Image(systemName: "chevron.left")
+            VStack(alignment: .leading, spacing: BrevSpacing.sm) {
+                HStack(spacing: BrevSpacing.sm) {
+                    layoutPicker.pickerStyle(.menu).fixedSize()
+                    Spacer(minLength: 0)
+                    if !usesAgendaToolbar { calendarActions }
+                }
+                if model.showsDateNavigation {
+                    HStack(spacing: BrevSpacing.sm) {
+                        dateControls
+                        rangeTitle
                     }
-                    .accessibilityLabel(
-                        String(localized: "Previous", bundle: .module)
-                    )
-                    Button {
-                        model.goToToday()
-                    } label: {
-                        Text(String(localized: "Today", bundle: .module))
-                    }
-                    Button {
-                        model.goToNext()
-                    } label: {
-                        Image(systemName: "chevron.right")
-                    }
-                    .accessibilityLabel(
-                        String(localized: "Next", bundle: .module)
-                    )
-                }
-                Text(model.rangeTitle)
-                    .brevFont(.subheadline)
-                    .foregroundStyle(theme.textSecondary.color)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 0)
-
-            if let editing,
-               editing.canAuthor, editing.defaultTarget != nil {
-                Button {
-                    Task { await presentNewEvent() }
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .accessibilityLabel(
-                    String(localized: "newEvent.lower", bundle: .module)
-                )
-            }
-            Button {
-                Task { await syncNowWithReplay() }
-            } label: {
-                if model.syncingSourceIDs.isEmpty {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                } else {
-                    ProgressView()
-                        .controlSize(.small)
                 }
             }
-            .disabled(!model.canSyncAny)
-            .accessibilityLabel(
-                String(localized: "Sync calendars now", bundle: .module)
-            )
         }
         .padding(.horizontal, BrevSpacing.md)
-        .padding(.vertical, BrevSpacing.xs)
+        .padding(.vertical, BrevSpacing.sm)
+    }
+
+    private var rangeTitle: some View {
+        Text(model.rangeTitle)
+            .brevFont(.subheadline, desktopSize: 15)
+            .fontWeight(.semibold)
+            .foregroundStyle(theme.textPrimary.color)
+            .lineLimit(2)
+    }
+
+    private var dateControls: some View {
+        HStack(spacing: BrevSpacing.xxs) {
+            Button {
+                model.goToPrevious()
+            } label: {
+                Image(systemName: "chevron.left")
+            }
+            .accessibilityLabel(
+                String(localized: "Previous", bundle: .module)
+            )
+            Button {
+                model.goToToday()
+            } label: {
+                Text(String(localized: "Today", bundle: .module))
+            }
+            Button {
+                model.goToNext()
+            } label: {
+                Image(systemName: "chevron.right")
+            }
+            .accessibilityLabel(
+                String(localized: "Next", bundle: .module)
+            )
+        }
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private var calendarActions: some View {
+        if let editing,
+           editing.canAuthor, editing.defaultTarget != nil {
+            Button {
+                Task { await presentNewEvent() }
+            } label: {
+                Image(systemName: "plus")
+            }
+            .accessibilityLabel(
+                String(localized: "newEvent.lower", bundle: .module)
+            )
+        }
+        syncButton.labelStyle(.iconOnly)
+    }
+
+    private var layoutPicker: some View {
+        Picker(
+            String(localized: "Layout", bundle: .module),
+            selection: Bindable(model).viewMode
+        ) {
+            ForEach(
+                CalendarBrowsingModel.ViewMode.allCases,
+                id: \.self
+            ) { mode in
+                Text(mode.title).tag(mode)
+            }
+        }
+        .labelsHidden()
+        .accessibilityLabel(String(localized: "Calendar layout", bundle: .module))
     }
     #endif
 }
+
+#if os(iOS)
+private extension View {
+    /// Keep the range in the same place when a longer month or Dynamic Type would move it beside Search.
+    @ViewBuilder
+    func centerCalendarTitle() -> some View {
+        #if compiler(>=6.4.2)
+        if #available(iOS 27.2, *) {
+            toolbarTitleAlignment(.center)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}
+#endif

@@ -76,7 +76,7 @@ struct MessageBodyStyle: Equatable, Sendable {
     ) -> MessageBodyStyle {
         let bodyPointSize = max(1, (textSize.bodyPointSize * max(bodyScale, 0.5)).rounded())
         let textHex = cssColor(theme.textPrimary.hex)
-        let linkHex = resolvedLinkColorHex(for: theme)
+        let linkHex = cssColor(theme.semanticAccent.hex)
         let borderHex = cssColor(theme.border.hex)
         let mutedHex = cssColor(theme.textSecondary.hex)
         let metadataTextHex = cssColor(theme.textTertiary.hex)
@@ -105,17 +105,32 @@ struct MessageBodyStyle: Equatable, Sendable {
             )
         case .original:
             let forcesLightCanvas = isLightColor(textHex)
+            let resolvedLinkHex = (forcesLightCanvas && isLightColor(linkHex))
+                ? cssColor(BrevTheme.brevMonoLight.semanticAccent.hex)
+                : linkHex
+            let resolvedMutedHex = (forcesLightCanvas && isLightColor(mutedHex))
+                ? cssColor(BrevTheme.brevMonoLight.textSecondary.hex)
+                : mutedHex
+            let resolvedBorderHex = (forcesLightCanvas && isLightColor(borderHex))
+                ? cssColor(BrevTheme.brevMonoLight.border.hex)
+                : borderHex
+            let resolvedMetadataBackground = forcesLightCanvas
+                ? cssColor(BrevTheme.brevMonoLight.bgTertiary.hex)
+                : metadataBackground
+            let resolvedMetadataTextHex = (forcesLightCanvas && isLightColor(metadataTextHex))
+                ? cssColor(BrevTheme.brevMonoLight.textTertiary.hex)
+                : metadataTextHex
             return MessageBodyStyle(
                 fontFamily: fontFamily,
                 textSize: textSize,
                 bodyPointSize: bodyPointSize,
                 textColorHex: forcesLightCanvas ? cssColor(theme.textPrimary.hex) : textHex,
-                linkColorHex: linkHex,
+                linkColorHex: resolvedLinkHex,
                 backgroundColorHex: forcesLightCanvas ? "#FFFFFF" : nil,
-                mutedTextColorCSS: mutedHex,
-                borderColorCSS: borderHex,
-                metadataBackgroundCSS: metadataBackground,
-                metadataTextColorCSS: metadataTextHex,
+                mutedTextColorCSS: resolvedMutedHex,
+                borderColorCSS: resolvedBorderHex,
+                metadataBackgroundCSS: resolvedMetadataBackground,
+                metadataTextColorCSS: resolvedMetadataTextHex,
                 codeBackgroundCSS: "transparent",
                 bodyInsetPoints: bodyInsetPoints,
                 lineHeight: defaultLineHeight,
@@ -245,26 +260,6 @@ struct MessageBodyStyle: Equatable, Sendable {
         h3{font-size:1.15em;margin:.5em 0 .25em}\
         \(darkOverrides)
         """
-    }
-
-    /// Resolves link color for message HTML: chromatic themes use `theme.accent`,
-    /// while monochrome themes (where `accent` is near-achromatic grey matching
-    /// body text) fall back to the theme's curated `info` token so links and CTA
-    /// buttons stay clearly distinguishable from surrounding copy.
-    private static func resolvedLinkColorHex(for theme: BrevTheme) -> String {
-        let accentHex = cssColor(theme.accent.hex)
-        guard isAchromatic(accentHex) else { return accentHex }
-        return cssColor(theme.info.hex)
-    }
-
-    private static func isAchromatic(_ hex: String) -> Bool {
-        let stripped = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
-        guard stripped.count == 6, let value = UInt32(stripped, radix: 16) else { return false }
-        let red = Int((value >> 16) & 0xFF)
-        let green = Int((value >> 8) & 0xFF)
-        let blue = Int(value & 0xFF)
-        let spread = max(red, green, blue) - min(red, green, blue)
-        return spread <= 6
     }
 
     var swiftUIBodyFont: Font {

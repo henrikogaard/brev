@@ -55,6 +55,41 @@ struct GmailAPITransportTests {
         #expect(String(describing: transport).contains(secret) == false)
     }
 
+    /// The connector hands the backend this transport, and the backend saves drafts,
+    /// sends mail and reads send-as aliases through it. Each call must reach Gmail
+    /// rather than fall through to the protocol's throwing default.
+    @Test("sends draft, send and send-as calls to Gmail")
+    func sendsDraftAndSendCalls() async throws {
+        let executor = RecordingHTTPExecutor(response: .json(
+            #"{"id":"r1","labelIds":[],"message":{"id":"m1","labelIds":[]},"drafts":[],"sendAs":[]}"#
+        ))
+        let transport: any GmailAPITransporting = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: executor
+        )
+        let raw = "Subject: Brev\r\n\r\nBody"
+        let calls: [(String, String, @Sendable () async throws -> Void)] = [
+            ("POST", "/gmail/v1/users/me/drafts", { _ = try await transport.createDraft(rawMIME: raw, threadID: nil) }),
+            (
+                "PUT",
+                "/gmail/v1/users/me/drafts/r1",
+                { _ = try await transport.updateDraft(id: "r1", rawMIME: raw, threadID: nil) }
+            ),
+            ("GET", "/gmail/v1/users/me/drafts", { _ = try await transport.listDrafts(maxResults: 10, pageToken: nil) }),
+            ("POST", "/gmail/v1/users/me/drafts/send", { _ = try await transport.sendDraft(id: "r1") }),
+            ("DELETE", "/gmail/v1/users/me/drafts/r1", { try await transport.deleteDraft(id: "r1") }),
+            ("POST", "/gmail/v1/users/me/messages/send", { _ = try await transport.sendMessage(rawMIME: raw, threadID: nil) }),
+            ("GET", "/gmail/v1/users/me/settings/sendAs", { _ = try await transport.listSendAs() })
+        ]
+
+        for (method, path, call) in calls {
+            try await call()
+            let request = try #require(await executor.lastRequest())
+            #expect(request.httpMethod == method, "\(path)")
+            #expect(request.url?.path == path)
+        }
+    }
+
     @Test("classifies 401 as reauthentication and redacts the provider body")
     func classifiesUnauthorized() async {
         let body = "{\"error\":{\"code\":401,\"message\":\"Bearer token-that-must-not-leak expired\"}}"
@@ -349,12 +384,13 @@ struct GmailAPITransportTests {
         #expect(messageRequest.url?.absoluteString.contains("/messages/m%2F1") == true)
         #expect(messageRequest.url?.query == "format=full")
 
-        let attachmentExecutor = RecordingHTTPExecutor(response: .json("{\"id\":\"a/1\"}"))
+        let attachmentExecutor = RecordingHTTPExecutor(response: .json(#"{"size":2,"data":"-_8"}"#))
         let attachmentTransport = GmailAPITransport(
             accessTokenProvider: StaticAccessTokenProvider(token: "token"),
             httpExecutor: attachmentExecutor
         )
-        _ = try await attachmentTransport.getAttachment(messageID: "m/1", attachmentID: "a/1")
+        let attachment = try await attachmentTransport.getAttachment(messageID: "m/1", attachmentID: "a/1")
+        #expect(attachment == GmailAttachment(id: "a/1", messageID: "m/1", size: 2, data: "-_8"))
         let attachmentRequest = try #require(await attachmentExecutor.lastRequest())
         #expect(attachmentRequest.url?.absoluteString.contains("/messages/m%2F1/attachments/a%2F1") == true)
 
@@ -372,6 +408,87 @@ struct GmailAPITransportTests {
         #expect(threadRequest.url?.query?.contains("format=metadata") == true)
         #expect(threadRequest.url?.query?.contains("metadataHeaders=Subject") == true)
         #expect(threadRequest.url?.query?.contains("metadataHeaders=References") == true)
+    }
+
+    @Test("The attachment envelope can exceed the ordinary JSON limit without raising it for mail")
+    func attachmentResponseSize() async throws {
+        let size = 3 * 1024 * 1024
+        let encoded = String(repeating: "A", count: size / 3 * 4)
+        let executor = RecordingHTTPExecutor(response: .json(#"{"size":\#(size),"data":"\#(encoded)"}"#))
+        let transport = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: executor
+        )
+        let attachment = try await transport.getAttachment(messageID: "m", attachmentID: "a")
+        #expect(attachment.data?.count == encoded.count)
+        await #expect(throws: GmailAPIError.responseTooLarge(limit: 4 * 1024 * 1024)) {
+            _ = try await transport.getMessage(messageID: "m", format: .full)
+        }
+    }
+
+    @Test("Inbox and Sent attachments download by provider ID and reopen from cache", arguments: ["INBOX", "SENT"])
+    func downloadsGmailAttachment(label: String) async throws {
+        let sent = label == "SENT"
+        let part = GmailMessagePart(
+            partID: "1",
+            mimeType: sent ? "image/png" : "application/pdf",
+            filename: sent ? "PastedGraphic-1.png" : "report.pdf",
+            body: .init(size: sent ? nil : 2, data: sent ? "" : nil, attachmentID: "provider-id")
+        )
+        let message = GmailMessage(id: "m1", labelIDs: [label], payload: GmailMessagePart(parts: [part]))
+        let invalid = sent ? #"{"size":2,"data":"*"}"# : #"{"data":"YQ=="}"#
+        let executor = try SequenceHTTPExecutor(responses: [
+            .response(statusCode: 200, body: Data(#"{"emailAddress":"sample@example.com"}"#.utf8)),
+            .response(statusCode: 200, body: Data(#"{"labels":[]}"#.utf8)),
+            .response(statusCode: 200, body: JSONEncoder().encode(message)),
+            .response(statusCode: 200, body: Data(invalid.utf8)),
+            .response(statusCode: 200, body: Data(#"{"size":2,"data":"-_8"}"#.utf8))
+        ])
+        let transport = GmailAPITransport(accessTokenProvider: StaticAccessTokenProvider(token: "token"), httpExecutor: executor)
+        let account = BrevAccount(
+            id: "gmail-api:attachments", displayName: "Example", emailAddress: "sample@example.com",
+            backendIdentifier: "gmail-api", backendDisplayName: "Gmail"
+        )
+        let store = InMemoryGmailAccountStore()
+        let backend = GmailAPIBackend(account: account, transport: transport, store: store)
+        let source = MailSourceID(accountID: account.id, mailboxID: account.id)
+        try await backend.connect()
+        let body = try await backend.body(for: message.id)
+        let attachment = try #require(body.attachments.first)
+        #expect(attachment.id == "gmail-attachment:m1:1")
+        #expect(attachment.resource == "m1|provider-id")
+        #expect(try await store.cachedAttachment(accountID: account.id, attachmentID: attachment.id) == nil)
+        if sent {
+            // Older readers cached Gmail's empty inline placeholder as the file.
+            try await store.storeAttachment(Data(), accountID: account.id, attachmentID: attachment.id)
+        }
+        #expect(await backend.cachedAttachmentData(attachment, sourceID: source) == nil)
+        await #expect(throws: GmailAPIError.malformedResponse) {
+            _ = try await backend.downloadAttachment(attachment, sourceID: source)
+        }
+        #expect(await backend.cachedAttachmentData(attachment, sourceID: source) == nil)
+        let expected = Data([0xFB, 0xFF])
+        #expect(try await backend.downloadAttachment(attachment, sourceID: source) == expected)
+        #expect(await executor.lastPath == "/gmail/v1/users/me/messages/m1/attachments/provider-id")
+        let cached = try #require(await backend.cachedBody(for: message.id, sourceID: source)?.attachments.first)
+        #expect(await backend.cachedAttachmentData(cached, sourceID: source) == expected)
+        #expect(try await backend.downloadAttachment(cached, sourceID: source) == expected)
+        #expect(await executor.requestCount == 5)
+    }
+
+    @Test("Gmail attachment requests reject missing bytes and invalid IDs")
+    func validatesAttachmentRequests() async throws {
+        let executor = RecordingHTTPExecutor(response: .json(#"{"size":2}"#))
+        let transport = GmailAPITransport(accessTokenProvider: StaticAccessTokenProvider(token: "token"), httpExecutor: executor)
+        let client = GmailAPIClient(transport: transport, userID: "other")
+        await #expect(throws: GmailAPIError.invalidRequest) {
+            _ = try await transport.getAttachment(messageID: "m", attachmentID: "..")
+        }
+        #expect(await executor.lastRequest() == nil)
+        await #expect(throws: GmailAPIError.malformedResponse) {
+            _ = try await client.getAttachment(messageID: "m", attachmentID: "a")
+        }
+        #expect(await executor.lastRequest()?.url?.path == "/gmail/v1/users/other/messages/m/attachments/a")
     }
 
     @Test("strictly percent-encodes every path component delimiter")
@@ -556,11 +673,13 @@ private actor SequenceHTTPExecutor: GmailAPIHTTPExecutor {
 
     private var responses: [Result]
     private(set) var requestCount = 0
+    private(set) var lastPath: String?
 
     init(responses: [Result]) { self.responses = responses }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         requestCount += 1
+        lastPath = request.url?.path
         let result = responses.isEmpty ? .response(statusCode: 500, body: Data()) : responses.removeFirst()
         guard let url = request.url,
               let response = HTTPURLResponse(

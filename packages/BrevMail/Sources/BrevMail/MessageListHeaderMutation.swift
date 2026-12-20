@@ -21,7 +21,9 @@ enum MessageListHeaderMutation {
         guard !ids.isEmpty else { return headers }
         var updated = headers
         for index in updated.indices where ids.contains(updated[index].id) {
-            mutate(&updated[index])
+            var header = updated[index]
+            mutate(&header)
+            if header != updated[index] { updated[index] = header }
         }
         return updated
     }

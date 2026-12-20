@@ -66,6 +66,13 @@ extension SettingsSection {
     var searchableControlTitles: [String] {
         #if os(macOS)
         switch self {
+        case .calendarContacts:
+            let summary = CalendarContactsScopePresentation.summary
+            return baseSearchableControlTitles + [
+                String(localized: "What works with your sources", bundle: .module),
+                String(localized: "Available now", bundle: .module),
+                String(localized: "Not available yet", bundle: .module)
+            ] + (summary.currentCapabilities + summary.unavailableCapabilities).map(\.title)
         case .appearance:
             return baseSearchableControlTitles + [
                 String(localized: "Text and spacing", bundle: .module),
@@ -80,7 +87,8 @@ extension SettingsSection {
         default: return baseSearchableControlTitles
         }
         #else
-        return SettingsSearchPlatformAdjustment.iOSTitles(from: baseSearchableControlTitles)
+        let titles = SettingsSearchPlatformAdjustment.iOSTitles(from: baseSearchableControlTitles)
+        return self == .calendarContacts ? titles + [compactTitle] : titles
         #endif
     }
 
@@ -231,27 +239,13 @@ extension SettingsSection {
                 String(localized: "Reset", bundle: .module),
             ]
         case .calendarContacts: return [
-                String(localized: "Calendar & Contacts", bundle: .module),
+                CalendarClockFormat.settingTitle,
+                String(localized: "Calendar, Contacts & Tasks", bundle: .module),
                 String(localized: "Sources", bundle: .module),
                 String(localized: "Add DAV Source…", bundle: .module),
                 String(localized: "Enable Calendar", bundle: .module),
                 String(localized: "Enable Contacts", bundle: .module),
                 String(localized: "Enable Tasks", bundle: .module),
-                String(localized: "Google Calendar & Contacts", bundle: .module),
-                String(localized: "Calendar invites", bundle: .module),
-                String(localized: "Invite responses", bundle: .module),
-                String(localized: "Compose contact suggestions", bundle: .module),
-                String(localized: "DAV source connections", bundle: .module),
-                String(localized: "Calendar browsing", bundle: .module),
-                String(localized: "Contacts browsing", bundle: .module),
-                String(localized: "Tasks browsing", bundle: .module),
-                String(localized: "Event editing", bundle: .module),
-                String(localized: "Contact editing", bundle: .module),
-                String(localized: "Task editing", bundle: .module),
-                String(localized: "Calendar/contact search results", bundle: .module),
-                String(localized: "What works with your sources", bundle: .module),
-                String(localized: "Available now", bundle: .module),
-                String(localized: "Not available yet", bundle: .module),
             ]
         case .importExport: return [
                 String(localized: "Import / Export", bundle: .module),
@@ -315,6 +309,7 @@ extension SettingsSection {
                 String(localized: "Show dock badge", bundle: .module),
                 String(localized: "Badge counts", bundle: .module),
                 String(localized: "Notification sound", bundle: .module),
+                String(localized: "Alert tone", bundle: .module),
                 String(localized: "Show message previews", bundle: .module),
                 String(localized: "Accounts", bundle: .module),
                 String(localized: "Badge", bundle: .module),
@@ -327,10 +322,6 @@ extension SettingsSection {
                 String(localized: "Enable quiet hours", bundle: .module),
                 String(localized: "Starts at", bundle: .module),
                 String(localized: "Ends at", bundle: .module),
-                String(localized: "Closed-App Push (Self-Hosted)", bundle: .module),
-                String(localized: "Enable self-hosted closed-app push", bundle: .module),
-                String(localized: "Push relay URL", bundle: .module),
-                String(localized: "JMAP WebPush", bundle: .module),
             ]
         case .updates: return [
                 String(localized: "Updates", bundle: .module),
@@ -358,6 +349,11 @@ extension SettingsSection {
     }
 
     func searchScrollTarget(for controlTitle: String) -> String {
+        #if os(iOS)
+        if self == .appearance, controlTitle == String(localized: "Accent color", bundle: .module) {
+            return String(localized: "Accent source", bundle: .module)
+        }
+        #endif
         if self == .rules {
             if controlTitle == String(localized: "Account support", bundle: .module) {
                 return String(localized: "Server rules", bundle: .module)
@@ -372,14 +368,7 @@ extension SettingsSection {
         if controlTitle == String(localized: "Open Brev at login", bundle: .module) {
             return String(localized: "Keep checking mail in the background", bundle: .module)
         }
-        let pushRelayGroupTitle = String(localized: "Closed-App Push (Self-Hosted)", bundle: .module)
-        let pushRelayAliases: Set<String> = [
-            pushRelayGroupTitle,
-            String(localized: "Enable self-hosted closed-app push", bundle: .module),
-            String(localized: "Push relay URL", bundle: .module),
-            String(localized: "JMAP WebPush", bundle: .module)
-        ]
-        return pushRelayAliases.contains(controlTitle) ? pushRelayGroupTitle : controlTitle
+        return controlTitle
     }
 }
 
@@ -388,8 +377,10 @@ extension SettingsSearchResult {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return [] }
         return sections.flatMap { section in
-            let controls = section.searchableControlTitles.filter {
-                $0.localizedStandardContains(query)
+            let controls = section.searchableControlTitles.filter { title in
+                title.localizedStandardContains(query)
+                    || (section == .calendarContacts && title == CalendarClockFormat.settingTitle
+                        && CalendarClockFormat.searchTerms.contains { $0.localizedStandardContains(query) })
             }
             if !controls.isEmpty {
                 return controls.map {

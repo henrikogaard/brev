@@ -2467,10 +2467,12 @@ struct IMAPSessionClientTests {
         )
         var iterator = stream.makeAsyncIterator()
 
+        let selected = try await iterator.next()
         let first = try await iterator.next()
         let second = try await iterator.next()
         let end = try await iterator.next()
 
+        #expect(selected == .selected(uidValidity: nil))
         #expect(first == .exists(count: 24))
         #expect(second == .expunged(sequenceNumber: 2))
         #expect(end == nil)
@@ -2480,6 +2482,79 @@ struct IMAPSessionClientTests {
             "A0003 IDLE",
             "DONE",
         ])
+    }
+
+    @Test("IDLE reports the selected UIDVALIDITY first and does not count it toward the event bound")
+    func idleReportsSelectedUIDValidityBeforeMailboxEvents() async throws {
+        let transport = ScriptedIMAPTransport(lines: [
+            "* OK [CAPABILITY IMAP4rev1 CONDSTORE] IMAP4rev1 ready",
+            "A0001 OK LOGIN completed",
+            "* 23 EXISTS",
+            "* OK [UIDVALIDITY 778] UIDs valid",
+            "A0002 OK [READ-WRITE] SELECT completed",
+            "+ idling",
+            "* 24 EXISTS",
+            "A0003 OK IDLE completed",
+        ])
+        let client = IMAPSessionClient(transport: transport)
+
+        let stream = await client.loginAndIdleEvents(
+            configuration: Self.configuration(),
+            credential: Self.credential(),
+            folderPath: "INBOX",
+            stopAfterEventCount: 1
+        )
+        var events: [IMAPIdleEvent] = []
+        for try await event in stream {
+            events.append(event)
+        }
+
+        #expect(events == [.selected(uidValidity: 778), .exists(count: 24)])
+        #expect(await transport.sentLines == [
+            "A0001 LOGIN \"person@example.org\" \"secret\"",
+            "A0002 SELECT \"INBOX\" (CONDSTORE)",
+            "A0003 IDLE",
+            "DONE",
+        ])
+    }
+
+    @Test("IDLE on a reusable session re-SELECTs instead of trusting cached mailbox state")
+    func idleOnReusableSessionSendsSelect() async throws {
+        let transport = ScriptedIMAPTransport(lines: [
+            "* OK [CAPABILITY IMAP4rev1 CONDSTORE] IMAP4rev1 ready",
+            "A0001 OK LOGIN completed",
+            "* OK [UIDVALIDITY 777] UIDs valid",
+            "A0002 OK [READ-WRITE] SELECT completed",
+            "* OK [CAPABILITY IMAP4rev1 CONDSTORE] IMAP4rev1 ready",
+            "A0001 OK LOGIN completed",
+            "* OK [UIDVALIDITY 778] UIDs valid",
+            "A0002 OK [READ-WRITE] SELECT completed",
+            "+ idling",
+            "* 24 EXISTS",
+            "A0003 OK IDLE completed",
+        ])
+        let client = IMAPSessionClient(transport: transport, reusesAuthenticatedSession: true)
+        let cached = try await client.loginAndCONDSTORESync(
+            configuration: Self.configuration(),
+            credential: Self.credential(),
+            folderPath: "INBOX",
+            since: nil
+        )
+        #expect(cached.uidValidity == 777)
+
+        let stream = await client.loginAndIdleEvents(
+            configuration: Self.configuration(),
+            credential: Self.credential(),
+            folderPath: "INBOX",
+            stopAfterEventCount: 1
+        )
+        var events: [IMAPIdleEvent] = []
+        for try await event in stream {
+            events.append(event)
+        }
+
+        #expect(events == [.selected(uidValidity: 778), .exists(count: 24)])
+        #expect(await transport.sentLines.filter { $0.hasSuffix("SELECT \"INBOX\" (CONDSTORE)") }.count == 2)
     }
 
     @Test("IDLE lifetime timeout closes the transport before the reader can leak")
@@ -2507,6 +2582,7 @@ struct IMAPSessionClientTests {
         )
         var iterator = stream.makeAsyncIterator()
 
+        #expect(try await iterator.next() == .selected(uidValidity: nil))
         await #expect(throws: IMAPClientError.transport("Timed out waiting for IMAP IDLE response.")) {
             _ = try await iterator.next()
         }

@@ -51,6 +51,8 @@ public struct VacationResponderSettings: Sendable, Hashable, Identifiable, Codab
     public let schedule: VacationResponderSchedule
     public let excludedRecipients: [String]
     public let replyFrom: Correspondent?
+    /// Subject of the automatic reply, or nil when the provider has none.
+    public let subject: String?
 
     public init(
         id: String,
@@ -59,7 +61,8 @@ public struct VacationResponderSettings: Sendable, Hashable, Identifiable, Codab
         message: String,
         schedule: VacationResponderSchedule = VacationResponderSchedule(),
         excludedRecipients: [String] = [],
-        replyFrom: Correspondent? = nil
+        replyFrom: Correspondent? = nil,
+        subject: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -68,6 +71,7 @@ public struct VacationResponderSettings: Sendable, Hashable, Identifiable, Codab
         self.schedule = schedule
         self.excludedRecipients = excludedRecipients
         self.replyFrom = replyFrom
+        self.subject = subject
     }
 }
 
@@ -81,6 +85,8 @@ public struct VacationResponderDraft: Sendable, Hashable, Codable {
     public let recurrence: VacationResponderRecurrence
     public let excludedRecipients: [String]
     public let replyFrom: Correspondent?
+    /// Subject to store; nil keeps whatever the provider already has, empty clears it.
+    public let subject: String?
 
     public init(
         id: String? = nil,
@@ -91,7 +97,8 @@ public struct VacationResponderDraft: Sendable, Hashable, Codable {
         endsAt: Date? = nil,
         recurrence: VacationResponderRecurrence = .none,
         excludedRecipients: [String] = [],
-        replyFrom: Correspondent? = nil
+        replyFrom: Correspondent? = nil,
+        subject: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -102,6 +109,7 @@ public struct VacationResponderDraft: Sendable, Hashable, Codable {
         self.recurrence = recurrence
         self.excludedRecipients = excludedRecipients
         self.replyFrom = replyFrom
+        self.subject = subject
     }
 
     public var validationErrors: Set<VacationResponderValidationError> {

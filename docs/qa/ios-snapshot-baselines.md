@@ -15,8 +15,40 @@ with `TEST_RUNNER_` so they reach the test process; compare again without them.
 
 ## Required iOS 27 lane
 
+The Home pass uses Xcode 27.2 and the iPhone 17 Pro simulator on iOS 27.2 in English (US). Check the new Home row above Favorites, including large text and the iPad sidebar. On this runtime the compact setup block sits four points higher in the native list. Two captures matched, and correcting for that offset left the block pixel-identical. The dock and toolbar stay fixed.
+
+The December 17 inbox pass uses Xcode 27.2 (27B52), iPhone 17 Pro with iOS 27.2, English (US). Check the result rows under the sender refinements, the 320 pt Small and Compact list, both profile forms, account headings, unboxed counts and the selected Settings category. The dark split fixture keeps the title and picker on the detail background.
+
+The December 17 pass uses Xcode 27.2 (27B52) and iOS 27.2 on iPhone 17 Pro in English (US). Reviewed the adaptive calendar grids, contact directory and task changes in light, dark and accessibility 3 where applicable. The directory fixtures cover both Duo postures and iPad. The second pass checks the single row of Week headings, the hour ruler, the collapsed Month at accessibility sizes, the selected iPad contact and task deadlines in the fixture’s UTC time zone.
+
+The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro simulator in English (US). The day grid starts near the first event, with the provider stripe and themed text. The dark month marker uses contrasting text. Task detail checks a long title with wrapping actions in light, dark and accessibility 3.
+
 | Test | Reference | Verification |
 | --- | --- | --- |
+| `PhoneMailboxSnapshotTests/home(dark:)` | `PhoneMailboxSnapshotTests/home-dark.*.png` | Graphite and Paper at 340 pt with a meeting, a task, an unread reply and shortcuts to Ask Brev and Inbox. |
+| `PhoneMailboxSnapshotTests/askBrev()` | `PhoneMailboxSnapshotTests/askBrev.graphite.png` | The mailbox, provider, four prompt shortcuts and composer fit a narrow phone. |
+| `PhoneMailboxSnapshotTests/liveSearchResults(dark:)` | `PhoneMailboxSnapshotTests/liveSearchResults-dark.*.png` | Graphite and Paper show two messages below one row of filters. |
+| `PhoneMailboxSnapshotTests/profiles(editing:)` | `PhoneMailboxSnapshotTests/profiles-editing.*.png` | First profile in dark mode and editing a saved profile in light mode. |
+| `PhoneMessageListSnapshotTests/smallestRows(dark:)` | `PhoneMessageListSnapshotTests/smallestRows-dark.*.png` | Read and unread messages in Compact with Small text and a one-line preview. |
+| `SettingsFormSnapshotTests/splitRoot()` | `SettingsFormSnapshotTests/forms.split-root-dark.png` | Regular width with Accounts selected alongside its pane. |
+| `PhoneMailboxSnapshotTests/searchPanel(dark:)` | `PhoneMailboxSnapshotTests/searchPanel-dark.*.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US. Field filters, sender suggestions and the space below them share the Graphite or Paper canvas. |
+| `PhoneMailboxSnapshotTests/folderAppearance(accessibility:)` | `PhoneMailboxSnapshotTests/folderAppearance-accessibility.*.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US. Four-column folder picker with an explicit airplane icon and inherited teal, in dark mode and at accessibility 3 in light mode. |
+| `PIMNativeChromeSnapshotTests/directory(hinge:)` | `PIMNativeChromeSnapshotTests/directory-hinge.*.png` | Same simulator. Duo uses the search button. Landscape iPad keeps the field visible and reserves room beside the detail for the switcher. |
+| `PIMNativeChromeSnapshotTests/flatDirectory()` | `PIMNativeChromeSnapshotTests/flatDirectory.flat.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US. Simulated flat Duo safe area, 390 pt directory, trailing switcher and full-height contact detail. |
+| `PIMNativeChromeSnapshotTests/portraitDirectory()` | `PIMNativeChromeSnapshotTests/portraitDirectory.drawer.png` | Same environment. Flat portrait Duo with a leading directory drawer, dimmed contact detail and bottom switcher. |
+| `PIMNativeChromeSnapshotTests/agenda(variant:)` | `PIMNativeChromeSnapshotTests/agenda-variant.agenda-*.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US. System clock in light, explicit 24-hour clock in dark, stacked times and location at accessibility 3. |
+| `PIMNativeChromeSnapshotTests/dayGrid(variant:)` | `PIMNativeChromeSnapshotTests/dayGrid-variant.day-*.png` | Event titles, hours and provider colors from the first appointment. |
+| `PIMNativeChromeSnapshotTests/weekGrid(variant:)` | `PIMNativeChromeSnapshotTests/weekGrid-variant.week-*.png` | Seven-day navigation above three columns, narrowing to one at accessibility sizes. |
+| `PIMNativeChromeSnapshotTests/monthGrid(variant:)` | `PIMNativeChromeSnapshotTests/monthGrid-variant.month-*.png` | Selected date and daily agenda below the grid. |
+| `PIMNativeChromeSnapshotTests/contactRow(variant:)` | `PIMNativeChromeSnapshotTests/contactRow-variant.contact-row-*.png` | Name and subtitle hierarchy with the new row spacing. |
+| `PIMNativeChromeSnapshotTests/taskRows(variant:)` | `PIMNativeChromeSnapshotTests/taskRows-variant.task-rows-*.png` | Due dates and separate checkboxes without repeated group names. |
+| `PIMNativeChromeSnapshotTests/taskDetail(variant:)` | `PIMNativeChromeSnapshotTests/taskDetail-variant.task-detail-*.png` | Long title with wrapping actions and no duplicate completion control. |
+| `PhoneMessageListSnapshotTests/portraitDrawerHeading()` | `PhoneMessageListSnapshotTests/portraitDrawerHeading.inbox.png` | Same environment. A 401 pt inbox drawer with the account name and a four-digit unread count below the toolbar. |
+| `SettingsFormSnapshotTests/sourceSetup(variant:)` | `SettingsFormSnapshotTests/forms.source-setup-*.png` | Same environment. DAV service choices and sync disclosure in light, dark and accessibility 3. |
+| `BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError()` | `BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError.submission-error.png` | Same environment. Editing enabled for a new connection, permission disclosure and server error. |
+| `SettingsFormSnapshotTests/pimSources(variant:)` | `SettingsFormSnapshotTests/forms.pim-sources-*.png` | Same environment. Time format above the source list in light, dark and accessibility 3. |
+| `SettingsFormSnapshotTests/signInCodes(variant:)` | `SettingsFormSnapshotTests/forms.signin-codes-*.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US (2026-12-16, #239). The new "After using a code or link" picker sits under the two switches for the eligible account. Accessibility 3 uses a 2000 pt canvas so the footer stays in view. |
+| `BrevMailRootViewSnapshotTests/rootViewCompactLayout()` | `BrevMailRootViewSnapshotTests/rootViewCompactLayout.root-compact.png` | Compact Mailboxes uses the full phone viewport. The initial sync message, Check Again, Compose and all four workspace buttons remain visible. |
 | `BrevMailRootViewSnapshotTests/rootViewWideLayout()` | `BrevMailRootViewSnapshotTests/rootViewWideLayout.root-wide.png` | #53: corrected the phone-cropped capture to the actual 960×600 initial empty-reader surface. Does not prove a loaded three-column layout. |
 | `MessageDetailViewSnapshotTests/bodyLoadErrorState()` | `MessageDetailViewSnapshotTests/bodyLoadErrorState.body-load-error.png` | #53: reviewed theme contrast refresh; error state/copy preserved. |
 | `BrevMailSnapshotTests/threadMessageCardCollapsedRenders()` | `BrevMailSnapshotTests/threadMessageCardCollapsedRenders.collapsed-brev-paper.png` | #53: explicit Brev Paper, fixed 12:00 timestamp and 480×80 capture; Sigrid Moen fixture preserved. |
@@ -30,7 +62,7 @@ with `TEST_RUNNER_` so they reach the test process; compare again without them.
 | `PhoneMessageListSnapshotTests` | `PhoneMessageListSnapshotTests/*.png` (7 references) | iOS list slice: unread and read rows (light, dark), compact All Inboxes row, selection circles (ticked/unticked), row at accessibility 5, plain date heading next to the collapsible one, system empty state. Reviewed: accent dot only on unread, semibold sender only on unread, no account line on the compact row. |
 | `PhoneMessageListSnapshotTests` `searchFootnoteFailed`, `searchFootnoteServerStage` | `PhoneMessageListSnapshotTests/searchFootnote*.png` (2 new references) | iOS search slice: the status band is now a footnote (no fill) under the results; failed search with Retry, and cached matches while the server searches (dark, plus accessibility 3). `PhoneMailboxSnapshotTests/inbox(dark:)` references were re-recorded without the old search capsule, which the system search field replaced. |
 | `PhoneMailboxSnapshotTests` `expandedInbox` and `inbox` | `PhoneMailboxSnapshotTests/expandedInbox-accessibility.*.png`, `inbox-dark.{light,dark}.png` | iOS list slice: rows now show the accent unread dot instead of the thin bar; thread count and sender metadata unchanged. Re-recorded only these four; the other `PhoneMailboxSnapshotTests` references already fail to compare on this host and were not touched. |
-| `SettingsFormSnapshotTests` (root, accounts, notifications, appearance × light, dark, accessibility 3) | `SettingsFormSnapshotTests/forms.<pane>-<variant>.png` | Settings panes as inset-grouped forms (iOS slice 7). Notifications renders the denied state with the Open Settings row. Reviewed in light, dark and AX3; no card-in-card surfaces. |
+| `SettingsFormSnapshotTests` (root, accounts, notifications, appearance, themes, sign-in codes, source setup and services × light, dark, accessibility 3) | `SettingsFormSnapshotTests/forms.<pane>-<variant>.png` | Settings panes as inset-grouped forms (iOS slice 7). Notifications shows the denied state, Open Settings row and Alert tone picker. The theme picker previews both terminal palettes. The Services screen checks that source labels and switches fit at AX3. |
 
 Pushed-reader slice (iOS UX audit slice 1, 2026-10-09). Refreshed after
 visual review of each diff, all tied to the reader changes: the 44 pt sender
@@ -79,7 +111,6 @@ from) the required lane.
 | --- | --- | --- |
 | `BrevMailSnapshotTests` | Remaining folder/theme cases still have fixture text/order differences from older references (English folder names versus the older Norwegian reference). | Resolve the intended fixture semantics before refreshing the remaining cases. |
 | `BrevMailViewSnapshotTests` | UIKit tests have no committed references; first-run recording is not platform drift evidence. | Review and record deterministic iOS 27 references as a dedicated baseline change. |
-| `BrevMailRootViewSnapshotTests/rootViewCompactLayout()` | Current compact fixture/layout differs from the committed reference. | Reconcile the intended compact surface before any re-record. |
 | `MessageNoteSheetSnapshotTests` | Existing references show semantic/layout differences on the current branch. | Review product intent before recording. |
 | `AllAttachmentsViewSnapshotTests`, `ImportProgressBannerSnapshotTests`, `SavedSearchEditorViewSnapshotTests`, `MessageRawSourceSheetSnapshotTests` | No committed UIKit references. | Add reviewed references in separate focused changes. |
 
@@ -241,3 +272,122 @@ search field now has its own surface and the signature pane drops repeated
 instructions. Reviewed on iOS 27.2 with Xcode 27.2, en / en_US. Both phone
 categories also passed in the integrated mail run. The reference iOS 27.0
 runtime was unavailable.
+
+### Duo Mailboxes and reader (2026-12-13)
+
+Reviewed twelve phone references on iPhone 18 Pro, iOS 27.2, Xcode 27.2,
+en / en_US. The eight sidebar cases show tighter section spacing, theme
+colours, selection, account markers and the separate utility dock. The
+single-account fixture selects the actual mock inbox and includes all three
+utility actions. Checked the native toolbar and dock in the Duo simulator.
+
+The Favorites editor uses the same folder colours. Its en_US title, drag
+handles, Drafts symbol, footer wrapping and opt-in account inboxes already
+differed from the old image before this change. The fixture enables All
+Inboxes and Personal Drafts. Both conversation sizes now show “1 message”,
+the current disclosure control and inset, and no leading rule. The detached
+reader keeps the action bar and shows the current margins and initials.
+Before recolouring Favorites, all four renders matched the earlier
+1d8f42b1 captures byte for byte on this runtime. The full phone suite
+passed without recording. The iOS 27.0 reference runtime was unavailable.
+
+### Adaptive Mail, Settings and organizer screens (2026-12-14)
+
+Reviewed 46 updated images against the same fixtures on `df24f8c5` and
+six new images using Xcode 27.2 (27B52), iPhone 18 Pro, iOS 27.2, en / en_US.
+The new cases cover the email-only account picker in two appearances,
+contact rows in light, dark and AX3, and both attachment controls at
+320 pt with the opt-in on and off. Recompared without recording.
+
+- Mailboxes shows account initials, highlighted folder symbols and unread
+  counts. Inbox, thread, detached reader and sender fixtures use contrasting
+  initials. Expanded messages reclaim the space below the avatar.
+- Compose keeps the clock and send actions together, with a stacked sender
+  and signature at accessibility sizes. Settings uses category colours.
+- Calendar, Contacts and Tasks use inline titles for disconnected panes and
+  an accent setup action. Long task rows align the check control at the top.
+
+Light-only hosts explicitly request light UIKit chrome so a prior dark-mode
+walkthrough cannot recolour them. Both system appearances were exercised.
+The iOS 27.0 CI runtime was unavailable. Kept 24 Mail and 12 Settings
+references unchanged where the 27.2 output also differed on the base and
+matched it byte for byte. See the [simulator results](results/2026-12-14-ios-adaptive-polish.md).
+
+### Inbox space, workspace navigation and source setup (2026-12-14)
+
+Reviewed 12 updated and eight new images on iPhone 18 Pro with Xcode
+27.2 (27B52), iOS 27.2 and en / en_US. Recompared without recording.
+
+- Reader cards and conversations use tighter spacing. Expanded child
+  selection uses a check column shared with the parent. The two new nested
+  selection references cover light and dark mode.
+- Three switcher and three setup references cover light, dark and AX3.
+  The DAV error reference includes the on-device and sync disclosure and
+  the full Connect and sync action.
+- Kept the unrelated Quick Reply bar (two appearances) and undo toast
+  references unchanged. These three iOS 27.2 renders match the earlier
+  control images byte for byte. The pinned iOS 27.0 runtime was unavailable.
+
+### Section switcher, empty panes and account setup (2026-12-14)
+
+Reviewed and compared 22 references without recording on the iPhone 18 Pro
+simulator with Xcode 27.2 (27B52), iOS 27.2 and en / en_US.
+
+- Three switcher images include the labelled and toolbar layouts. Light,
+  dark and AX3 cover the selected section and the icon-only fallback.
+- Three no-source images and six compact and wide organizer covers show
+  the new icon treatment, the connection action and Done where applicable.
+  Two idle reader images retain the reading hint. On a running iPad with a
+  connected demo mailbox, New Message opened the existing composer.
+- Three onboarding images show read-only sync consent above the service
+  rows and provider guidance below them. The DAV submission error also
+  runs in the Settings comparison lane.
+- Five stale references matched earlier control renders byte for byte.
+  The accessibility row uses the semantic unread dot and current subject
+  weight. The two date headings keep their different disclosure behavior.
+  Quick Reply uses the paper plane from 42e805ee in both appearances.
+  Native glass on Quick Reply and Undo is not captured by the offscreen
+  renderer on 27.2. The tests still compare the full controls and text
+  without a tolerance change. The iOS 27.0 runtime was unavailable.
+
+The Duo simulator check used both orientations and both screens. With an
+open search, the query survived folding and reopening. The portrait setup
+action stayed above the fold and the landscape switcher remained in the
+first pane when switching between sections.
+
+### Stable workspace switcher and service setup (2026-12-14)
+
+Compared on an iPhone 17 Pro simulator with Xcode 27.2, iOS 27.2 and
+English (US). Four fixed iPhone 13 Pro viewports show the same bottom
+edge for Mailboxes, Calendar, Contacts and Tasks. The selected label
+keeps the same font weight, and the Mailboxes title bar carries Compose
+and sync status. The provider picker explains the optional setup step.
+The existing source setup references still match in light, dark and AX3.
+The day grid prints times in the fixture’s UTC calendar so the labels
+agree with the hour ruler.
+
+### Inbox and organizer alignment (2026-12-15)
+
+Recorded on iPhone 17 Pro with Xcode 27.2, iOS 27.2 and English (US).
+Three switcher references compare Mail and Calendar at identical widths
+in light, dark and AX3. Three organizer position references include the
+full-width background behind the shared dock. The Mailboxes reference
+stayed unchanged. Three setup references and six compact and wide covers
+align the connection buttons while allowing accessibility labels to wrap.
+The root suite now includes the compact Mailboxes reference in CI. The
+old empty folder state predated the initial account check. The fixture
+mounts the window switcher and uses the phone’s safe area instead of a
+fixed height. In the 960 × 600 empty reader the obsolete bottom toolbar
+is gone and the prompt centers in the available height. The running app
+check covers Search and Compose with a populated inbox.
+
+### Sheet accents and navigation bars (2026-12-15)
+
+Xcode 27.2, iOS 27.2, iPhone 17 Pro, en_US. Compared the three suites
+against 15e80c33 on the same simulator. The nine NativeUtilitySheets
+references reflect the new action tint, including Move To. Seven Compose
+and three Snooze differences were also present on the control build.
+The Compose fixture now applies the action accent and pins UTC and
+appearance. Snooze sets the detached controller's style to match the
+theme so its navigation title stays legible in dark mode. Reviewed the
+eight Compose and three Snooze images and reran the required Mail lane.
