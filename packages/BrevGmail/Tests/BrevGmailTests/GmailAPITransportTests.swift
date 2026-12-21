@@ -472,6 +472,13 @@ struct GmailAPITransportTests {
         #expect(await executor.lastPath == "/gmail/v1/users/me/messages/m1/attachments/provider-id")
         let cached = try #require(await backend.cachedBody(for: message.id, sourceID: source)?.attachments.first)
         #expect(await backend.cachedAttachmentData(cached, sourceID: source) == expected)
+        #expect(await backend.cachedBody(for: message.id, sourceID: nil)?.messageID == message.id)
+        #expect(await backend.cachedAttachmentData(cached, sourceID: nil) == expected)
+        for other in [MailSourceID(accountID: "other", mailboxID: account.id),
+                      MailSourceID(accountID: account.id, mailboxID: "other")] {
+            #expect(await backend.cachedBody(for: message.id, sourceID: other) == nil)
+            #expect(await backend.cachedAttachmentData(cached, sourceID: other) == nil)
+        }
         #expect(try await backend.downloadAttachment(cached, sourceID: source) == expected)
         #expect(await executor.requestCount == 5)
     }

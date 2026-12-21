@@ -22,7 +22,8 @@ struct GmailAPIMutationTests {
         let opt = ListUnsubscribeOptions.parse(listUnsubscribe: "<mailto:leave@example.org>", listUnsubscribePost: nil)
         let message = GmailMessage(id: "raw", threadID: "raw", labelIDs: ["INBOX"],
                                    payload: GmailMessagePart(headers: [
-                                       GmailMessageHeader(name: "List-Unsubscribe", value: "<mailto:leave@example.org>")
+                                       GmailMessageHeader(name: "List-Unsubscribe", value: "<mailto:leave@example.org>"),
+                                       GmailMessageHeader(name: "Precedence", value: "bulk")
                                    ]))
         let client = MutationClient(messages: [message])
         let store = CountingAcceleratedGmailStore(base: InMemoryGmailAccountStore())
@@ -38,6 +39,14 @@ struct GmailAPIMutationTests {
         let options = await backend.cachedListUnsubscribe(for: ids,
                                                           sourceID: .init(accountID: Self.account.id, mailboxID: Self.account.id))
         #expect(options == ["raw": opt, "parsed": opt])
+        let owner = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+        #expect(await backend.cachedIsBulkPrecedence(for: "raw", sourceID: owner))
+        for source in [MailSourceID(accountID: "other", mailboxID: owner.mailboxID),
+                       MailSourceID(accountID: owner.accountID, mailboxID: "other")] {
+            #expect(await backend.cachedListUnsubscribe(for: ids, sourceID: source).isEmpty)
+            #expect(await backend.cachedListUnsubscribe(for: "parsed", sourceID: source) == nil)
+            #expect(await backend.cachedIsBulkPrecedence(for: "raw", sourceID: source) == false)
+        }
         #expect(await store.cachedBodiesCallCount == 3)
     }
 
@@ -436,6 +445,30 @@ struct GmailAPIMutationTests {
         )
         try await labels.deleteLabel(id: "label-work", sourceID: source)
         #expect(await client.createdLabelNames() == ["Parent/Child"])
+    }
+
+    @Test("Gmail labels prefer an ID or full path and reject ambiguous short names")
+    func exactLabelSelection() async throws {
+        let client = MutationClient(messages: [Self.message(labels: ["INBOX"])], extraLabels: [
+            GmailLabel(id: "label-top", name: "Work", type: "user"),
+            GmailLabel(id: "WorkID", name: "Left/Project", type: "user"),
+            GmailLabel(id: "label-right", name: "Right/Project", type: "user"),
+            GmailLabel(id: "Label_101", name: "Label_102", type: "user"),
+            GmailLabel(id: "Label_102", name: "Different", type: "user")
+        ])
+        let store = InMemoryGmailAccountStore()
+        let backend = try await Self.backend(client: client, store: store)
+        let source = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+        try await backend.setLabels(["Work", "Label_102", "Right/Project"], isEnabled: true, for: ["m1"], sourceID: source)
+        await #expect(throws: MailBackendError.self) {
+            try await backend.setLabels(["Project"], isEnabled: true, for: ["m1"], sourceID: source)
+        }
+        let foreign = MailSourceID(accountID: Self.account.id, mailboxID: "other")
+        await #expect(throws: MailBackendError.self) {
+            try await backend.setLabels(["Work"], isEnabled: false, for: ["m1"], sourceID: foreign)
+        }
+        let actual = try await store.messageLabelIDs(accountID: Self.account.id, messageID: "m1")
+        #expect(Set(actual) == ["INBOX", "label-top", "Label_102", "label-right"])
     }
 
     @Test("bulk label mutation commits every message in one store delta")

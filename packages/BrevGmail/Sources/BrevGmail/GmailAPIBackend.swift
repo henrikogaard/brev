@@ -828,7 +828,6 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     public func cachedFolders(in sourceID: MailSourceID) async throws -> [Folder] {
         try validateSource(sourceID)
-        guard sourceID.mailboxID == account.id else { throw MailBackendError.notFound(id: sourceID.mailboxID) }
         return try await cachedFolders()
     }
 
@@ -873,7 +872,6 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         policies: [Folder.ID: FolderBodyRetention], sourceID: MailSourceID, keepingMessageIDs: Set<MessageHeader.ID>
     ) async throws {
         try validateSource(sourceID)
-        guard sourceID.mailboxID == account.id else { throw MailBackendError.notFound(id: sourceID.mailboxID) }
         let active = policies.filter { !$0.value.keepsBodies || $0.value.days != nil }
         guard !active.isEmpty, let cache = readCache else { return }
         let now = Date().timeIntervalSince1970
@@ -1259,7 +1257,6 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     /// Restricts original source access to this Gmail account's own mailbox.
     public func rawMessageData(for messageID: String, sourceID: MailSourceID) async throws -> Data {
         try validateSource(sourceID)
-        guard sourceID.mailboxID == account.id else { throw MailBackendError.notFound(id: sourceID.mailboxID) }
         return try await rawMessageData(for: messageID)
     }
 
@@ -1306,7 +1303,6 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         since: Date?
     ) async throws -> [MessageHeader] {
         try validateSource(sourceID)
-        guard sourceID.mailboxID == account.id else { throw MailBackendError.notFound(id: sourceID.mailboxID) }
         guard limit > 0 else { return [] }
         try Task.checkCancellation()
         let labels = try await store.labels(accountID: account.id)
@@ -1329,8 +1325,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     /// Finds cached members across label memberships without connecting or fetching message content.
     public func cachedConversation(around anchor: ConversationMember,
                                    includeSpamAndTrash: Bool) async throws -> ConversationSnapshot {
-        try validateSource(anchor.sourceID)
-        guard anchor.sourceID.mailboxID == account.id else { throw ConversationLookupError.foreignSource }
+        guard anchor.sourceID == mailboxSourceID else { throw ConversationLookupError.foreignSource }
         let generation = lock.withLock { connectionGeneration }
         try checkSearch(generation)
         let labels = try await store.labels(accountID: account.id)
@@ -1388,8 +1383,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         continuation: String?,
         onUpdate: @escaping @Sendable (ConversationSnapshot) async -> Void
     ) async throws -> ConversationSnapshot {
-        try validateSource(anchor.sourceID)
-        guard anchor.sourceID.mailboxID == account.id else { throw ConversationLookupError.foreignSource }
+        guard anchor.sourceID == mailboxSourceID else { throw ConversationLookupError.foreignSource }
         guard relatedConversationConsent != nil else { throw unsupported() }
         guard await relatedConversationConsent?.isRelatedConversationConsented(accountID: account.id) == true else {
             throw ConversationLookupError.consentRequired
@@ -1482,7 +1476,6 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         onUpdate: @escaping MailSearchProgressHandler
     ) async throws -> [MessageHeader] {
         try validateSource(sourceID)
-        if let sourceID, sourceID.mailboxID != account.id { throw MailBackendError.notFound(id: sourceID.mailboxID) }
         return try await performSearch(query, onUpdate: onUpdate)
     }
 
@@ -3046,7 +3039,6 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     public func moveWithUndo(messageIDs: [MessageHeader.ID], from sourceFolder: Folder, to destination: Folder,
                              sourceID: MailSourceID) async throws -> MailMoveUndo? {
         try validateSource(sourceID)
-        guard sourceID.mailboxID == account.id else { throw MailBackendError.notFound(id: sourceID.mailboxID) }
         guard !messageIDs.isEmpty, sourceFolder.id != destination.id else { return nil }
         var originals: [String: Set<String>] = [:]
         for id in messageIDs {
@@ -3263,7 +3255,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         if let parentID, (try? label(id: parentID))?.type != "user" {
             throw MailBackendError.notSupported(.folderCreate)
         }
-        let label = try await createLabel(name: name, parentID: parentID, sourceID: labelSourceID)
+        let label = try await createLabel(name: name, parentID: parentID, sourceID: mailboxSourceID)
         return try folder(forLabelID: label.id)
     }
 
@@ -3279,7 +3271,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         guard current.type == "user" else { throw MailBackendError.notSupported(.folderRename) }
         let oldPrefix = current.name + "/"
         let children = lock.withLock { labelCatalog.filter { $0.type == "user" && $0.name.hasPrefix(oldPrefix) } }
-        let renamed = try await renameLabel(id: id, name: name, sourceID: labelSourceID)
+        let renamed = try await renameLabel(id: id, name: name, sourceID: mailboxSourceID)
         // Gmail does not cascade renames, so nested labels are re-prefixed here.
         let newPrefix = Self.label(id: id, in: lock.withLock { labelCatalog })?.name ?? renamed.name
         // One failed child must not strand the rest; report the first failure afterwards.
@@ -3316,9 +3308,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         let nested = lock.withLock { labelCatalog.filter { $0.type == "user" && $0.name.hasPrefix(prefix) } }
             .sorted { $0.name.split(separator: "/").count > $1.name.split(separator: "/").count }
         for child in nested {
-            try await deleteLabel(id: child.id, sourceID: labelSourceID)
+            try await deleteLabel(id: child.id, sourceID: mailboxSourceID)
         }
-        try await deleteLabel(id: id, sourceID: labelSourceID)
+        try await deleteLabel(id: id, sourceID: mailboxSourceID)
     }
 
     public func deleteFolder(id: Folder.ID, sourceID: MailSourceID) async throws {
@@ -3364,7 +3356,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         try await flushFolder(id: id)
     }
 
-    private var labelSourceID: MailSourceID {
+    private var mailboxSourceID: MailSourceID {
         MailSourceID(accountID: account.id, mailboxID: account.id)
     }
 
@@ -3665,7 +3657,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     public func replayConflicts(for sourceID: MailSourceID) async -> [ReplayConflict] {
-        guard sourceID.accountID == account.id else { return [] }
+        guard sourceID == mailboxSourceID else { return [] }
         let conflicts = await (try? offlineMutationConflictStore?.conflicts()) ?? []
         return conflicts.map {
             ReplayConflict(
@@ -3679,12 +3671,12 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     public func dismissConflict(id: UUID, sourceID: MailSourceID) async {
-        guard sourceID.accountID == account.id else { return }
+        guard sourceID == mailboxSourceID else { return }
         try? await offlineMutationConflictStore?.remove(id: id)
     }
 
     public func dismissAllConflicts(for sourceID: MailSourceID) async {
-        guard sourceID.accountID == account.id else { return }
+        guard sourceID == mailboxSourceID else { return }
         try? await offlineMutationConflictStore?.removeAll()
     }
 
@@ -3836,9 +3828,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     public func apply(_ mutation: PendingMutation) async throws {
-        guard mutation.sourceID?.accountID == nil || mutation.sourceID?.accountID == account.id else {
-            throw MailBackendError.notFound(id: account.id)
-        }
+        try validateSource(mutation.sourceID)
         switch mutation.kind {
         case .setRead(let value):
             try await applyLabelMutation(
@@ -3862,8 +3852,11 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 add: value ? ["SPAM"] : ["INBOX"],
                 remove: value ? ["INBOX"] : ["SPAM"]
             )
-        case .setLabels(let labels, let isEnabled):
-            let ids = try labels.map(resolveLabelID)
+        case .setLabels(let ids, let isEnabled):
+            // The queue holds provider IDs. A deleted ID must never resolve to a different label's display name.
+            for id in ids {
+                _ = try label(id: id)
+            }
             try await applyLabelMutation(messageIDs: mutation.messageIDs, add: isEnabled ? ids : [], remove: isEnabled ? [] : ids)
         case .delete:
             guard let client else { throw unsupported() }
@@ -4134,9 +4127,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private func unsupported() -> MailBackendError { .notSupported(capabilities) }
 
     private func validateSource(_ sourceID: MailSourceID?) throws {
-        guard sourceID == nil || sourceID?.accountID == account.id else {
-            throw MailBackendError.notFound(id: sourceID?.accountID ?? account.id)
-        }
+        guard let sourceID else { return }
+        guard sourceID.accountID == account.id else { throw MailBackendError.notFound(id: sourceID.accountID) }
+        guard sourceID.mailboxID == account.id else { throw MailBackendError.notFound(id: sourceID.mailboxID) }
     }
 
     private func mutationClient() throws -> any GmailAPIClientProtocol {
@@ -4210,13 +4203,11 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     private func resolveLabelID(_ value: String) throws -> String {
         let labels = lock.withLock { labelCatalog }
-        guard let label = labels.first(where: {
-            $0.id == value
-                || $0.name == value
-                || $0.name.split(separator: "/").last.map(String.init) == value
-        }) else {
-            throw MailBackendError.notFound(id: value)
+        if let exact = labels.first(where: { $0.id == value }) ?? labels.first(where: { $0.name == value }) {
+            return exact.id
         }
+        let matches = labels.filter { $0.name.split(separator: "/").last == Substring(value) }
+        guard matches.count == 1, let label = matches.first else { throw MailBackendError.notFound(id: value) }
         return label.id
     }
 
@@ -5033,8 +5024,9 @@ extension GmailAPIBackend: CachedMessageBodyProviding {
     /// Returns the locally cached Gmail body for `messageID` without network fetches.
     /// - Parameters:
     ///   - messageID: Gmail message identifier.
-    ///   - sourceID: Ignored because each `GmailAPIBackend` instance owns one mailbox.
-    public func cachedBody(for messageID: MessageHeader.ID, sourceID _: MailSourceID?) async -> MessageBody? {
+    ///   - sourceID: The owning Gmail mailbox, or nil to use this backend's only mailbox.
+    public func cachedBody(for messageID: MessageHeader.ID, sourceID: MailSourceID?) async -> MessageBody? {
+        guard sourceID == nil || sourceID == mailboxSourceID else { return nil }
         if let cached = try? await readCache?.cachedBody(accountID: account.id, messageID: messageID),
            Self.hasBodyContent(cached) {
             return cached
@@ -5048,7 +5040,8 @@ extension GmailAPIBackend: CachedMessageBodyProviding {
     }
 
     /// Returns locally cached Gmail attachment bytes or inline cached payload bytes without network fetches.
-    public func cachedAttachmentData(_ attachment: Attachment, sourceID _: MailSourceID?) async -> Data? {
+    public func cachedAttachmentData(_ attachment: Attachment, sourceID: MailSourceID?) async -> Data? {
+        guard sourceID == nil || sourceID == mailboxSourceID else { return nil }
         if let cached = try? await cachedAttachmentBytes(attachment) { return cached }
         guard let resource = attachment.resource,
               let separator = resource.firstIndex(of: "|")
@@ -5071,6 +5064,7 @@ extension GmailAPIBackend: CachedListUnsubscribeProviding {
     public func cachedListUnsubscribe(
         for messageIDs: Set<MessageHeader.ID>, sourceID: MailSourceID
     ) async -> [MessageHeader.ID: ListUnsubscribeOptions] {
+        guard sourceID == mailboxSourceID else { return [:] }
         guard let cache = store as? any GmailStoreAcceleratedRead else {
             return await cachedListUnsubscribeIndividually(for: messageIDs, sourceID: sourceID)
         }
@@ -5101,8 +5095,9 @@ extension GmailAPIBackend: CachedListUnsubscribeProviding {
 
     public func cachedListUnsubscribe(
         for messageID: MessageHeader.ID,
-        sourceID _: MailSourceID
+        sourceID: MailSourceID
     ) async -> ListUnsubscribeOptions? {
+        guard sourceID == mailboxSourceID else { return nil }
         if let options = try? await readCache?.cachedBody(accountID: account.id, messageID: messageID)?.listUnsubscribe,
            !options.methods.isEmpty {
             return options
@@ -5125,8 +5120,9 @@ extension GmailAPIBackend: CachedListUnsubscribeProviding {
 
     public func cachedIsBulkPrecedence(
         for messageID: MessageHeader.ID,
-        sourceID _: MailSourceID
+        sourceID: MailSourceID
     ) async -> Bool {
+        guard sourceID == mailboxSourceID else { return false }
         if let body = try? await readCache?.cachedBody(accountID: account.id, messageID: messageID),
            body.isBulkPrecedence {
             return true
