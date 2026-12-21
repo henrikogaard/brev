@@ -171,10 +171,8 @@ public struct CalendarEventEditorView: View {
         .frame(minWidth: 460, minHeight: 560)
         #endif
         .onAppear {
-            // A create draft picks the default target; an edit whose
-            // collection lost write access falls back to it too.
-            if draft.targetCollectionID == nil
-                || editing.target(for: draft.targetCollectionID) == nil {
+            // Never move an edit to a different calendar by default.
+            if !draft.isEditing, editing.target(for: draft.targetCollectionID) == nil {
                 draft.targetCollectionID = editing.defaultTarget?
                     .collection.id
             }

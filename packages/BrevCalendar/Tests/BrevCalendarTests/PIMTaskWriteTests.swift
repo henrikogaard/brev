@@ -1089,6 +1089,46 @@ struct PIMTaskWriteTests {
         #expect(transport.requests[1].httpMethod == "DELETE")
     }
 
+    @Test("A foreign task list is rejected before provider access, including during replay")
+    func rejectForeignTaskList() async throws {
+        let sourceStore = InMemorySourceStore()
+        let source = Self.source(provider: .google)
+        try await sourceStore.save(source)
+        let origin = Self.collection(providerKey: "list-a")
+        let foreign = Self.collection(sourceID: "foreign", providerKey: "list-b")
+        let task = Self.task(collectionID: origin.id)
+        let transport = ScriptedTransport(steps: [])
+        let service = Self.makeService(
+            sourceStore: sourceStore,
+            collectionStore: InMemoryCollectionStore(),
+            taskStore: InMemoryTaskStore(),
+            credentials: InMemoryCredentialStore(),
+            googleTransport: transport,
+            davTransport: transport,
+            googleAccessToken: { _ in "token" }
+        )
+        #expect(!service.canWrite(source: source, collection: foreign))
+        await #expect(throws: PIMTaskWriteService.WriteError.notWritable) {
+            try await service.move(task, to: foreign, in: origin, source: source)
+        }
+        await #expect(throws: PIMTaskWriteService.WriteError.notWritable) {
+            try await service.update(Self.task(collectionID: "wrong"), in: origin, source: source)
+        }
+        let operation = PIMOfflineWriteOperation(
+            sourceID: source.id,
+            payload: .moveTaskCollection(task: task, to: foreign, from: origin),
+            localItemID: "pending",
+            originLocalItemID: task.id,
+            itemTitle: "Synthetic"
+        )
+        let outcome = await service.replayOperation(operation, context: PIMOfflineWriteReplayContext())
+        guard case .conflicted(.rejectedByServer, _) = outcome else {
+            Issue.record("Expected rejected replay")
+            return
+        }
+        #expect(transport.requests.isEmpty)
+    }
+
     @Test("Cross-collection move into a read-only list refuses")
     func serviceCrossCollectionMoveReadOnly() async throws {
         let sourceStore = InMemorySourceStore()

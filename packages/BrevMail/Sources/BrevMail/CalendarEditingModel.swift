@@ -322,10 +322,8 @@ public final class CalendarEditingModel {
                     try? collectionService?.collections(for: source.id)
                 ) ?? []
                 for collection in collections
-                    where writeService.canWrite(
-                        source: source,
-                        collection: collection
-                    ) {
+                    where collection.sourceID == source.id && collection.kind == .calendar
+                    && writeService.canWrite(source: source, collection: collection) {
                     resolved.append(
                         CalendarWriteTarget(
                             collection: collection,
@@ -371,7 +369,14 @@ public final class CalendarEditingModel {
     /// Whether a cached event can be edited: its source+collection pair
     /// is writable right now.
     public func canEdit(_ event: PIMEvent) -> Bool {
-        target(for: event.collectionID) != nil
+        originalTarget(for: event) != nil
+    }
+
+    private func originalTarget(for event: PIMEvent) -> CalendarWriteTarget? {
+        guard let target = target(for: event.collectionID),
+              target.source.id == event.sourceID,
+              target.collection.sourceID == event.sourceID else { return nil }
+        return target
     }
 
     /// Whether the event is part of a repeating series — master or
@@ -462,7 +467,7 @@ public final class CalendarEditingModel {
             guard let writeService else {
                 throw PIMEventWriteService.WriteError.unsupportedProvider
             }
-            guard let target = target(for: event.collectionID) else {
+            guard let target = originalTarget(for: event) else {
                 throw PIMEventWriteService.WriteError.notWritable
             }
             if scope == .thisOccurrence {
@@ -536,19 +541,22 @@ public final class CalendarEditingModel {
                 source: target.source
             )
         }
+        // Validate the origin before any create, update or series split.
+        guard let original = draft.originalEvent, let origin = originalTarget(for: original) else {
+            throw PIMEventWriteService.WriteError.notWritable
+        }
         if scope == .thisOccurrence {
-            return try await saveSingleOccurrence(draft, target: target)
+            return try await saveSingleOccurrence(draft, master: original, from: origin, target: target)
         }
         if scope == .future {
-            return try await saveFutureScope(draft, target: target)
+            return try await saveFutureScope(draft, from: origin, target: target)
         }
         var effectiveDraft = draft
         // When editing a later projected occurrence with `.series` ("All
         // Events"), preserve the series' original DTSTART anchor and apply any
         // wall-clock/duration shift made in the editor.
         if scope == .series,
-           let originalMaster = draft.originalEvent,
-           let masterStart = originalMaster.start,
+           let masterStart = original.start,
            let occStart = draft.occurrenceOriginalStart,
            occStart != masterStart {
             let delta = draft.start.timeIntervalSince(occStart)
@@ -563,11 +571,10 @@ public final class CalendarEditingModel {
         // first — carrying the same UID so the event keeps its
         // identity — and the old one is removed only after the create
         // succeeds.
-        let moved = effectiveDraft.originalCollectionID != nil
-            && effectiveDraft.originalCollectionID != target.collection.id
-        if moved {
+        if origin.id != target.id {
             return try await move(
                 effectiveDraft,
+                from: origin,
                 to: target,
                 writeService: writeService
             )
@@ -585,6 +592,8 @@ public final class CalendarEditingModel {
     /// Saves edits to a single occurrence of a repeating series.
     private func saveSingleOccurrence(
         _ draft: CalendarEventDraft,
+        master: PIMEvent,
+        from originalTarget: CalendarWriteTarget,
         target: CalendarWriteTarget
     ) async throws -> PIMEvent {
         guard let writeService else {
@@ -592,19 +601,12 @@ public final class CalendarEditingModel {
         }
         let originalStart = draft.occurrenceOriginalStart
             ?? draft.recurrenceID
-            ?? draft.originalEvent?.start
+            ?? master.start
             ?? draft.start
-        let master = draft.originalEvent
-            ?? draft.makeEvent(
-                sourceID: target.source.id,
-                collectionID: target.collection.id
-            )
         // Moving a single occurrence to another calendar becomes a standalone
         // create in the target followed by deleting this occurrence from the
         // original series.
-        if let originalID = draft.originalCollectionID,
-           originalID != target.collection.id,
-           let originalTarget = self.target(for: originalID) {
+        if originalTarget.id != target.id {
             var standalone = draft
             standalone.uid = nil
             standalone.providerItemKey = nil
@@ -654,14 +656,10 @@ public final class CalendarEditingModel {
     /// reconciles, which is safer than losing it.
     private func move(
         _ draft: CalendarEventDraft,
+        from originalTarget: CalendarWriteTarget,
         to target: CalendarWriteTarget,
         writeService: any CalendarEventWriting
     ) async throws -> PIMEvent {
-        guard let originalID = draft.originalCollectionID,
-              let originalTarget = self.target(for: originalID)
-        else {
-            throw PIMEventWriteService.WriteError.notWritable
-        }
         var moved = draft
         // Fresh provider identity in the new collection; the UID stays
         // so the event remains the same logical event.
@@ -706,15 +704,11 @@ public final class CalendarEditingModel {
     /// UID keeps the two series distinct on every provider.
     private func saveFutureScope(
         _ draft: CalendarEventDraft,
+        from originalTarget: CalendarWriteTarget,
         target: CalendarWriteTarget
     ) async throws -> PIMEvent {
         guard let writeService else {
             throw PIMEventWriteService.WriteError.unsupportedProvider
-        }
-        guard let originalID = draft.originalCollectionID,
-              let originalTarget = self.target(for: originalID)
-        else {
-            throw PIMEventWriteService.WriteError.notWritable
         }
         guard var master = draft.originalEvent,
               let originalStart = master.start,

@@ -149,9 +149,14 @@ public actor PIMTaskWriteService {
         source: PIMSource,
         collection: PIMCollection
     ) -> Bool {
-        source.status != .disconnected && source.enabledCapabilities.contains(.write)
+        source.kind == .tasks && collection.kind == .tasks && collection.sourceID == source.id
+            && source.status != .disconnected && source.enabledCapabilities.contains(.write)
             && !collection.isReadOnly
             && [PIMSourceProvider.google, .calDAV].contains(source.provider)
+    }
+
+    private func canWrite(_ task: PIMTask, in collection: PIMCollection, source: PIMSource) -> Bool {
+        task.sourceID == source.id && task.collectionID == collection.id && canWrite(source: source, collection: collection)
     }
 
     /// The writable collections on a source — the editor's target list.
@@ -179,7 +184,7 @@ public actor PIMTaskWriteService {
         in collection: PIMCollection,
         source: PIMSource
     ) async throws -> PIMTask {
-        guard canWrite(source: source, collection: collection) else {
+        guard canWrite(task, in: collection, source: source) else {
             throw WriteError.notWritable
         }
         do {
@@ -346,7 +351,7 @@ public actor PIMTaskWriteService {
         in collection: PIMCollection,
         source: PIMSource
     ) async throws -> PIMTask {
-        guard canWrite(source: source, collection: collection) else {
+        guard canWrite(task, in: collection, source: source) else {
             throw WriteError.notWritable
         }
         var target = task
@@ -510,7 +515,7 @@ public actor PIMTaskWriteService {
         parent: String?,
         previous: String?
     ) async throws -> PIMTask {
-        guard canWrite(source: source, collection: collection) else {
+        guard canWrite(task, in: collection, source: source) else {
             throw WriteError.notWritable
         }
         var target = task
@@ -675,7 +680,7 @@ public actor PIMTaskWriteService {
         in collection: PIMCollection,
         source: PIMSource
     ) async throws -> PIMTask {
-        guard canWrite(source: source, collection: collection),
+        guard canWrite(task, in: collection, source: source),
               canWrite(source: source, collection: target)
         else {
             throw WriteError.notWritable
@@ -848,7 +853,7 @@ public actor PIMTaskWriteService {
         in collection: PIMCollection,
         source: PIMSource
     ) async throws {
-        guard canWrite(source: source, collection: collection) else {
+        guard canWrite(task, in: collection, source: source) else {
             throw WriteError.notWritable
         }
         // Same staleness contract as update: the remote delete and its
@@ -1009,7 +1014,7 @@ public actor PIMTaskWriteService {
             }
             switch operation.payload {
             case .createTask(let task, let collection):
-                guard canWrite(source: source, collection: collection) else {
+                guard canWrite(task, in: collection, source: source) else {
                     throw WriteError.notWritable
                 }
                 let created = try await performCreate(
@@ -1025,7 +1030,7 @@ public actor PIMTaskWriteService {
                 )
 
             case .updateTask(var task, let collection):
-                guard canWrite(source: source, collection: collection) else {
+                guard canWrite(task, in: collection, source: source) else {
                     throw WriteError.notWritable
                 }
                 var staleID: PIMTask.ID? = task.id
@@ -1063,7 +1068,7 @@ public actor PIMTaskWriteService {
                 )
 
             case .moveTask(var task, let parent, let previous, let collection):
-                guard canWrite(source: source, collection: collection) else {
+                guard canWrite(task, in: collection, source: source) else {
                     throw WriteError.notWritable
                 }
                 var staleID: PIMTask.ID? = task.id
@@ -1101,7 +1106,7 @@ public actor PIMTaskWriteService {
                 )
 
             case .moveTaskCollection(var task, let target, let origin):
-                guard canWrite(source: source, collection: origin),
+                guard canWrite(task, in: origin, source: source),
                       canWrite(source: source, collection: target)
                 else {
                     throw WriteError.notWritable
@@ -1143,7 +1148,7 @@ public actor PIMTaskWriteService {
                 )
 
             case .deleteTask(var task, let collection):
-                guard canWrite(source: source, collection: collection) else {
+                guard canWrite(task, in: collection, source: source) else {
                     throw WriteError.notWritable
                 }
                 var extraIDs = [operation.localItemID, task.id]

@@ -77,9 +77,13 @@ public struct TaskEditorView: View {
         #endif
     }
 
+    private var availableTargets: [TaskWriteTarget] {
+        model.availableTargets(for: editing)
+    }
+
     /// Whether the draft can be saved right now.
     private var canSave: Bool {
-        !model.isSaving && draft.isSaveEnabled && draft.targetID != nil
+        !model.isSaving && draft.isSaveEnabled && availableTargets.contains { $0.id == draft.targetID }
     }
 
     // MARK: - iOS
@@ -105,7 +109,7 @@ public struct TaskEditorView: View {
                     .brevFont(.body)
                     .accessibilityLabel(Text("Title", bundle: .module))
                     Picker(selection: $draft.targetID) {
-                        ForEach(model.targets) { target in
+                        ForEach(availableTargets) { target in
                             Text(target.title).tag(target.id as String?)
                         }
                     } label: {
@@ -250,7 +254,7 @@ public struct TaskEditorView: View {
                         String(localized: "List", bundle: .module),
                         selection: $draft.targetID
                     ) {
-                        ForEach(model.targets) { target in
+                        ForEach(availableTargets) { target in
                             Text(target.title).tag(target.id as String?)
                         }
                     }
