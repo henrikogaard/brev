@@ -67,10 +67,10 @@ status=0
 pass "an unknown flag exits 2"
 
 # Folder mutations cascade by name. Live label cleanup must use individual IDs.
-if grep -Eq 'backend\.(renameFolder|deleteFolder|flushFolder)\(|batchDelete|gmailRaw\("DELETE", "/labels/' "$SCRIPT"; then
-  fail "Gmail smoke must not cascade label mutations or empty a mailbox"
+if grep -Eq 'backend\.(renameFolder|deleteFolder|flushFolder|blockSender)\(|batchDelete|gmailRaw\("DELETE", "/labels/' "$SCRIPT"; then
+  fail "Gmail smoke must not mutate whole folders or every message matching a sender"
 fi
-pass "no folder-wide Gmail mutation paths"
+pass "no folder-wide or sender-wide Gmail mutations"
 
 cp "$ROOT/scripts/LiveSmokeScope.swift" "$SCRATCH/check.swift"
 cat >>"$SCRATCH/check.swift" <<'EOF'

@@ -27,12 +27,12 @@ Optional:
 
 Steps: folders and labels, send-as list, nested label create/rename/individual
 delete, send to self, draft save/delete, report junk and not junk, move to
-Trash, server rules (filters), Block Sender, and a read of the vacation
+Trash, server rules (including a sender filter), and a read of the vacation
 responder (never written). Server rules need the gmail.settings.basic scope;
 without it those steps print SKIP, or FAIL with --require-settings.
 The run uses a unique "Brev Smoke" tag. Cleanup only targets confirmed IDs.
 Unverified objects are left alone. The sent message ends in Trash on success.
-Empty Trash, Empty Spam and cascading label deletion are tested offline only.
+Empty Trash, Empty Spam, Block Sender and cascading label deletion stay offline.
 
 --sign-in runs a loopback OAuth flow (PKCE, offline access, consent prompt) in
 your browser and writes BREV_LIVE_GMAIL_REFRESH_TOKEN=... to --token-file with
@@ -628,12 +628,12 @@ func run() async -> Int32 {
         }
     }
 
-    // 8 and 9. Server rules and Block Sender.
+    // 8 and 9. Exercise the sender filter without moving existing mail to Spam.
     let rules = backend.extensionService(ServerRuleManaging.self)
     var pendingRuleIDs = Set<String>()
     let ruleStepNames = [
         "rules: list", "rules: create filter and list it", "rules: delete filter",
-        "block sender: filter is listed", "block sender: delete filter"
+        "sender filter: create and list", "sender filter: delete"
     ]
     if !grantedScopes.contains(settingsScope) {
         for name in ruleStepNames {
@@ -679,20 +679,29 @@ func run() async -> Int32 {
             reporter.skip("rules: delete filter", "no filter was created")
         }
         var blockRuleID: String?
-        await step("block sender: filter is listed") {
+        await step("sender filter: create and list") {
             let before = try await Set(rules.serverRules(for: source).map(\.id))
-            try await backend.blockSender(email: blockAddress)
+            let newID = UUID().uuidString
+            guard !before.contains(newID) else { throw SmokeScopeError.unverifiedTarget }
+            let saved = try await rules.saveServerRule(
+                ServerRule(
+                    id: newID, name: tag, isEnabled: true,
+                    conditions: [.senderContains(blockAddress)], actions: [.archive, .delete]
+                ),
+                sourceID: source
+            )
             let matching = try await rules.serverRules(for: source).filter {
                 $0.conditions == [.senderContains(blockAddress)] && $0.actions == [.archive, .delete]
             }.map(\.id)
             let id = try GmailSmokeScope.newBlockID(existing: before, matching: matching)
+            guard id == saved.id else { throw SmokeScopeError.unverifiedTarget }
             pendingRuleIDs.insert(id)
             blockRuleID = id
         }
         if let blockRuleID {
-            await step("block sender: delete filter") { try await deleteRule(blockRuleID) }
+            await step("sender filter: delete") { try await deleteRule(blockRuleID) }
         } else {
-            reporter.skip("block sender: delete filter", "no block filter was created")
+            reporter.skip("sender filter: delete", "no sender filter was confirmed")
         }
     } else {
         reporter.fail("rules: list", "the backend offers no server rule service")
