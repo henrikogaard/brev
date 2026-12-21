@@ -10,9 +10,13 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+#if os(macOS)
+import AppKit
+#endif
 import BrevBackend
 @testable import BrevMail
 import BrevSettings
+import BrevThemes
 import Foundation
 import Testing
 
@@ -184,15 +188,22 @@ struct SignInCodeArrivalControllerTests {
         #expect(backend.bodyReads.isEmpty)
     }
 
-    @Test("spam, untrusted and stale messages never reach the body read")
+    @Test("Spam, Trash, backfill, stale and untrusted messages never reach the body read")
     func gatesFailClosed() async {
         let (backend, box) = makeBackend()
-        backend.assessments["m2"] = .unavailable(.stale)
-        backend.bodies["m2"] = backend.bodies["m1"]
+        backend.folderList.append(Folder(id: "trash", name: "Trash", role: .trash))
+        backend.assessments["old"] = .unavailable(.stale)
+        backend.assessments["backfill"] = .unavailable(.notFreshDelivery)
+        backend.assessments["failed"] = .unavailable(.dmarcNotPass)
+        let rejected = ["old", "backfill", "failed", "unverified"]
+        for id in rejected {
+            backend.bodies[id] = backend.bodies["m1"]
+        }
         let presenter = SpyPresenter()
         let controller = SignInCodeArrivalController(settings: { box.settings }, presenter: presenter)
         controller.handle(.messagesAdded(folderID: "spam", messageIDs: ["m1"]), from: backend)
-        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: ["m2", "m3"]), from: backend)
+        controller.handle(.messagesAdded(folderID: "trash", messageIDs: ["m1"]), from: backend)
+        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: rejected), from: backend)
         await controller.settle()
         #expect(presenter.presented.isEmpty)
         #expect(backend.bodyReads.isEmpty)
@@ -454,6 +465,86 @@ struct SignInCodeArrivalControllerTests {
     }
 
     #if os(macOS)
+    @Test("a trusted arrival shows the sender and grouped code, confirms Copy once and hides the panel")
+    func hostedCodeArrival() async throws {
+        _ = NSApplication.shared
+        let (backend, box) = makeBackend()
+        let pasteboard = SignInCodePanelTests.MockConcealedPasteboard()
+        let state = SignInCodePanelStateController(pasteboard: pasteboard, clipboardClearDelay: nil)
+        let presenter = SignInCodePanelController(themeProvider: { .brevMonoLight }, stateController: state)
+        var used: [SignInCodeUsedMessage] = []
+        state.onUsed = { used.append($0) }
+        let controller = SignInCodeArrivalController(settings: { box.settings }, presenter: presenter)
+        defer { controller.cancel(accountID: backend.account.id) }
+
+        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: ["m1"]), from: backend)
+        await controller.settle()
+        let panel = try #require(presenter.panelForTesting)
+        try #require(panel.isVisible)
+        _ = try await MailHostedControl.element(in: panel, containing: "Example Login")
+        #expect(MailHostedControl.find(in: panel.contentView, containing: "482-913") != nil)
+        let copy = try await MailHostedControl.element(
+            in: panel, containing: String(localized: "Copy", bundle: .module), role: .button
+        )
+        let copied = String(localized: "Copied", bundle: .module)
+        #expect(MailHostedControl.find(in: panel.contentView, containing: copied, role: .button) == nil)
+        #expect(pasteboard.storedString == nil)
+        #expect(used.isEmpty)
+        try #require(copy.press())
+        let confirmation = try await MailHostedControl.element(in: panel, containing: copied, role: .button)
+        #expect(panel.isVisible)
+        #expect(pasteboard.storedString == Self.code)
+        #expect(pasteboard.wasConcealed)
+        _ = confirmation.press()
+        try await expectDismissal(of: panel, presenter: presenter)
+        #expect(used == [SignInCodeUsedMessage(accountID: "acct", messageID: "m1", folderID: "inbox")])
+    }
+
+    @Test("Open hands off the exact detected URL, dismisses and reports only a successful handoff", arguments: [true, false])
+    func hostedLinkArrival(opened: Bool) async throws {
+        _ = NSApplication.shared
+        let (backend, box) = makeBackend(consentedCode: false)
+        let destination = "https://login.example.test/session/Example%2FPath?name=A%2BB&mode=test#step"
+        backend.bodies["m1"] = "Sign in to login.example.test: \(destination)"
+        box.mutate { $0.setAccountOverride(accountID: "acct", codesEnabled: false, linksEnabled: true) }
+        let pasteboard = SignInCodePanelTests.MockConcealedPasteboard()
+        let presenter = SignInCodePanelController(pasteboard: pasteboard)
+        var requests: [String] = []
+        presenter.urlOpener = { url in
+            requests.append(url.absoluteString)
+            return opened
+        }
+        var used: [SignInCodeUsedMessage] = []
+        presenter.stateController.onUsed = { used.append($0) }
+        let controller = SignInCodeArrivalController(settings: { box.settings }, presenter: presenter)
+        defer { controller.cancel(accountID: backend.account.id) }
+
+        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: ["m1"]), from: backend)
+        await controller.settle()
+        let panel = try #require(presenter.panelForTesting)
+        try #require(panel.isVisible)
+        _ = try await MailHostedControl.element(in: panel, containing: "login.example.test")
+        let open = try await MailHostedControl.element(
+            in: panel, containing: String(localized: "Open", bundle: .module), role: .button
+        )
+        #expect(requests.isEmpty)
+        #expect(used.isEmpty)
+        try #require(open.press())
+        try await expectDismissal(of: panel, presenter: presenter)
+        #expect(requests == [destination])
+        #expect(pasteboard.storedString == nil)
+        let message = SignInCodeUsedMessage(accountID: "acct", messageID: "m1", folderID: "inbox")
+        #expect(used == (opened ? [message] : []))
+    }
+
+    private func expectDismissal(of panel: NSPanel, presenter: SignInCodePanelController) async throws {
+        for _ in 0 ..< 60 where panel.isVisible {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(presenter.stateController.activePresentation == nil)
+        #expect(!panel.isVisible)
+    }
+
     private actor StubTokenStore: TokenStore {
         private var tokens: [String: Token] = [:]
         func token(for accountID: String) -> Token? { tokens[accountID] }

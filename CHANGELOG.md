@@ -48,6 +48,7 @@ All notable changes to Brev are documented here.
 - Google contact filters now distinguish groups across accounts. Disconnecting a service also disables edits to its cached items.
 - On an unfolded iPhone Duo, portrait mode opens lists over a full-height reader. Landscape gives the mode switcher more space below message actions.
 - Sign-in codes and links: Settings → Notifications has a new per-account choice for what happens to the email after you copy the code or open the link. Leave unchanged (the default), Mark as read, or Archive (only for accounts that have an Archive folder). Dismissing the panel or letting it time out never changes the message.
+- On Mac, clicking Copy again while the sign-in panel shows “Copied” no longer overwrites a newer clipboard entry or repeats the message action (#239).
 - On Mac, pointing at a message in the list shows Archive, Delete, Flag and Mark as Read or Unread buttons over its date. They stay hidden while you scroll, Archive only appears when the account has an archive folder, and VoiceOver offers the same actions on every row.
 - On Mac, → expands a conversation in the message list and ← collapses it, or moves from a reply back to its conversation. ↑ and ↓ now step through expanded replies in folders and All Inboxes, and Home, End, Page Up and Page Down follow the rows as shown.
 
