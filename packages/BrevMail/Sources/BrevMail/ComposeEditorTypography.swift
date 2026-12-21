@@ -57,39 +57,8 @@ enum ComposeEditorTypography {
         NSFont.monospacedSystemFont(ofSize: pointSize(for: textSize), weight: .regular)
     }
 
-    /// Replaces every run's font with `base`, preserving bold/italic traits,
-    /// heading scale (`h1`–`h3`), monospaced code runs, and inline image attachments.
-    static func applyBaseFont(_ base: NSFont, to storage: NSTextStorage) {
-        let range = NSRange(location: 0, length: storage.length)
-        guard range.length > 0 else { return }
-        let mono = NSFont.monospacedSystemFont(ofSize: base.pointSize, weight: .regular)
-        storage.beginEditing()
-        storage.enumerateAttributes(in: range) { attributes, run, _ in
-            if attributes[ComposeInlineImageAttribute.contentID] != nil || attributes[.attachment] != nil {
-                return
-            }
-            let currentFont = attributes[.font] as? NSFont
-            var emphasis = (currentFont?.fontDescriptor.symbolicTraits ?? []).intersection(emphasisTraits)
-            if (attributes[ComposeRichTextAttribute.inlineCode] as? Bool) == true
-                || attributes[ComposeRichTextAttribute.codeBlockID] != nil {
-                storage.addAttribute(.font, value: font(mono, emphasis: emphasis) ?? mono, range: run)
-                return
-            }
-            if let level = attributes[ComposeRichTextAttribute.headingLevel] as? Int, (1 ... 3).contains(level) {
-                emphasis.insert(.bold)
-                let scaledSize = base.pointSize * headingScale(for: level)
-                let scaledBase = NSFont(descriptor: base.fontDescriptor, size: scaledSize) ?? base
-                storage.addAttribute(.font, value: font(scaledBase, emphasis: emphasis) ?? scaledBase, range: run)
-                return
-            }
-            if let cell = attributes[ComposeRichTextAttribute.tableCell] as? ComposeTableCellMetadata,
-               cell.isHeader {
-                emphasis.insert(.bold)
-            }
-            storage.addAttribute(.font, value: font(base, emphasis: emphasis) ?? currentFont ?? base, range: run)
-        }
-        storage.endEditing()
-    }
+    typealias EditorFont = NSFont
+    private static let boldTrait = NSFontDescriptor.SymbolicTraits.bold
 
     /// `font` with exactly the bold/italic `emphasis`, or the system font of the
     /// same size when the family lacks it (SF Rounded has no italic). Nil when
@@ -140,46 +109,61 @@ enum ComposeEditorTypography {
         return UIFontMetrics(forTextStyle: .body).scaledFont(for: base, compatibleWith: traitCollection)
     }
 
-    /// Replaces every run's font with `base` on iOS while keeping bold/italic traits,
-    /// heading scale, monospaced code runs, and inline image attachments intact.
-    static func applyBaseFont(_ base: UIFont, to storage: NSTextStorage) {
-        let range = NSRange(location: 0, length: storage.length)
-        guard range.length > 0 else { return }
-        let mono = UIFont.monospacedSystemFont(ofSize: base.pointSize, weight: .regular)
-        storage.beginEditing()
-        storage.enumerateAttributes(in: range) { attributes, run, _ in
-            if attributes[ComposeInlineImageAttribute.contentID] != nil || attributes[.attachment] != nil {
-                return
+    typealias EditorFont = UIFont
+    private static let boldTrait = UIFontDescriptor.SymbolicTraits.traitBold
+    private static let emphasisTraits: UIFontDescriptor.SymbolicTraits = [.traitBold, .traitItalic]
+
+    /// A design without italics must not turn emphasized text into plain text.
+    static func font(_ font: UIFont, emphasis: UIFontDescriptor.SymbolicTraits) -> UIFont? {
+        let wanted = emphasis.intersection(emphasisTraits)
+        for candidate in [font, UIFont.systemFont(ofSize: font.pointSize)] {
+            let traits = candidate.fontDescriptor.symbolicTraits.subtracting(emphasisTraits).union(wanted)
+            guard let descriptor = candidate.fontDescriptor.withSymbolicTraits(traits) else { continue }
+            let resolved = UIFont(descriptor: descriptor, size: font.pointSize)
+            if resolved.fontDescriptor.symbolicTraits.intersection(emphasisTraits) == wanted {
+                return resolved
             }
-            let currentFont = attributes[.font] as? UIFont
-            var traits = (currentFont?.fontDescriptor.symbolicTraits ?? []).intersection([.traitBold, .traitItalic])
-            if (attributes[ComposeRichTextAttribute.inlineCode] as? Bool) == true
-                || attributes[ComposeRichTextAttribute.codeBlockID] != nil {
-                let target = mono.fontDescriptor.withSymbolicTraits(traits).map {
-                    UIFont(descriptor: $0, size: mono.pointSize)
-                } ?? mono
-                storage.addAttribute(.font, value: target, range: run)
-                return
-            }
-            if let level = attributes[ComposeRichTextAttribute.headingLevel] as? Int, (1 ... 3).contains(level) {
-                traits.insert(.traitBold)
-                let scaled = base.withSize(base.pointSize * headingScale(for: level))
-                let target = scaled.fontDescriptor.withSymbolicTraits(traits).map {
-                    UIFont(descriptor: $0, size: scaled.pointSize)
-                } ?? scaled
-                storage.addAttribute(.font, value: target, range: run)
-                return
-            }
+        }
+        return nil
+    }
+    #endif
+
+    /// Resolve both stored runs and the insertion point from the same semantic attributes.
+    static func displayFont(_ base: EditorFont, attributes: [NSAttributedString.Key: Any]) -> EditorFont {
+        let current = attributes[.font] as? EditorFont
+        var emphasis = (current?.fontDescriptor.symbolicTraits ?? []).intersection(emphasisTraits)
+        let target: EditorFont
+        if (attributes[ComposeRichTextAttribute.inlineCode] as? Bool) == true
+            || attributes[ComposeRichTextAttribute.codeBlockID] != nil {
+            target = .monospacedSystemFont(ofSize: base.pointSize, weight: .regular)
+        } else if let level = attributes[ComposeRichTextAttribute.headingLevel] as? Int, (1 ... 3).contains(level) {
+            emphasis.insert(boldTrait)
+            let size = base.pointSize * headingScale(for: level)
+            #if canImport(AppKit)
+            target = NSFont(descriptor: base.fontDescriptor, size: size) ?? base
+            #else
+            target = base.withSize(size)
+            #endif
+        } else {
             if let cell = attributes[ComposeRichTextAttribute.tableCell] as? ComposeTableCellMetadata,
                cell.isHeader {
-                traits.insert(.traitBold)
+                emphasis.insert(boldTrait)
             }
-            let target = base.fontDescriptor.withSymbolicTraits(traits).map {
-                UIFont(descriptor: $0, size: base.pointSize)
-            } ?? base
-            storage.addAttribute(.font, value: target, range: run)
+            target = base
+        }
+        if emphasis.isEmpty { return target }
+        return font(target, emphasis: emphasis) ?? current ?? target
+    }
+
+    /// Update the display font in place, leaving attachments and non-font attributes intact.
+    static func applyBaseFont(_ base: EditorFont, to storage: NSTextStorage) {
+        let range = NSRange(location: 0, length: storage.length)
+        guard range.length > 0 else { return }
+        storage.beginEditing()
+        storage.enumerateAttributes(in: range) { attributes, run, _ in
+            guard attributes[ComposeInlineImageAttribute.contentID] == nil, attributes[.attachment] == nil else { return }
+            storage.addAttribute(.font, value: displayFont(base, attributes: attributes), range: run)
         }
         storage.endEditing()
     }
-    #endif
 }

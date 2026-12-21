@@ -27,6 +27,9 @@ enum MessagePrintExportRenderer {
     static func presentPrintPanel(messages: [PrintableMessage]) {
         let view = printableView(messages: messages)
         let operation = NSPrintOperation(view: view)
+        operation.printInfo.horizontalPagination = .fit
+        operation.printInfo.verticalPagination = .automatic
+        operation.printInfo.isVerticallyCentered = false
         operation.printPanel.options.insert(.showsPaperSize)
         operation.printPanel.options.insert(.showsOrientation)
         operation.run()
@@ -37,12 +40,14 @@ enum MessagePrintExportRenderer {
     }
 
     static func exportPDF(messages: [PrintableMessage], to url: URL) throws {
-        let view = printableView(messages: messages)
+        let view = printableView(messages: messages, minimumHeight: 792)
         let data = view.dataWithPDF(inside: view.bounds)
         try data.write(to: url)
     }
 
-    private static func printableView(messages: [PrintableMessage]) -> NSView {
+    // PDF export keeps its Letter canvas. A print operation adds its own paper
+    // margins, so giving it a full sheet of empty space can create another page.
+    static func printableView(messages: [PrintableMessage], minimumHeight: CGFloat = 0) -> NSView {
         let pageWidth: CGFloat = 612
         let contentInset: CGFloat = 44
         let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: pageWidth, height: 200))
@@ -63,7 +68,7 @@ enum MessagePrintExportRenderer {
             x: 0,
             y: 0,
             width: pageWidth,
-            height: max(usedRect.height + (contentInset * 2), 792)
+            height: max(ceil(usedRect.maxY) + (contentInset * 2), minimumHeight)
         )
         return textView
     }

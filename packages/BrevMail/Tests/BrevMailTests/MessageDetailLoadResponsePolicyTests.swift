@@ -30,9 +30,27 @@ struct MessageDetailLoadResponsePolicyTests {
         let reader = MessageDetailView(
             backend: MockBackend(), header: header, navigation: navigation, allFolders: [folder]
         )
+        let fixed = MessageDetailView(
+            backend: MockBackend(), header: header, navigation: navigation, allFolders: [folder],
+            preloadedBody: MessageBody(messageID: header.id, plainText: "Fixed")
+        )
+        let sibling = MessageHeader(
+            id: "other", threadID: "thread", folderID: folder.id,
+            from: header.from, subject: header.subject, snippet: header.snippet, date: header.date
+        )
+        let thread = ThreadConversationView(
+            threadHeaders: [header, sibling], backend: MockBackend(), navigation: navigation, allFolders: [folder]
+        )
         let original = reader.reloadKey
+        let preload = fixed.reloadKey
+        let originalCard = thread.cardID(for: header)
+        #expect(originalCard != thread.cardID(for: sibling))
+        navigation.requestReload()
         navigation.requestReload()
         #expect((reader.reloadKey != original) == (role == .drafts))
+        #expect(fixed.reloadKey == preload)
+        #expect((thread.cardID(for: header) != originalCard) == (role == .drafts))
+        #expect(thread.cardID(for: header) != thread.cardID(for: sibling))
     }
 
     @Test("a late response from the first visit to a message cannot finish the return visit")
@@ -94,34 +112,6 @@ struct MessageDetailLoadResponsePolicyTests {
             request: MessageDetailLoadRequest(messageID: "message-2"),
             activeRequest: MessageDetailLoadRequest(messageID: "message-1"),
             isBlocked: false
-        ))
-    }
-
-    @Test("pending detail reload resumes when root work unblocks")
-    func pendingDetailReloadResumesWhenRootWorkUnblocks() {
-        #expect(MessageDetailWorkResumePolicy.shouldReloadMessage(
-            wasBlocked: true,
-            isBlocked: false,
-            hasPendingReload: true
-        ))
-    }
-
-    @Test("detail reload does not resume without a pending blocked start")
-    func detailReloadDoesNotResumeWithoutPendingBlockedStart() {
-        #expect(!MessageDetailWorkResumePolicy.shouldReloadMessage(
-            wasBlocked: true,
-            isBlocked: false,
-            hasPendingReload: false
-        ))
-        #expect(!MessageDetailWorkResumePolicy.shouldReloadMessage(
-            wasBlocked: true,
-            isBlocked: true,
-            hasPendingReload: true
-        ))
-        #expect(!MessageDetailWorkResumePolicy.shouldReloadMessage(
-            wasBlocked: false,
-            isBlocked: false,
-            hasPendingReload: true
         ))
     }
 

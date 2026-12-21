@@ -335,7 +335,7 @@ struct ComposeDraftPreservationIOSTests {
     }
 
     @Test(
-        "refused recovery on iOS opens a blank message and forgets only the pointer",
+        "refused recovery on iOS opens a blank message and preserves the hint",
         arguments: ["stale", "missing", "list", "unowned"]
     )
     func refusedRecoveryFallsBack(kind: String) async throws {
@@ -357,11 +357,11 @@ struct ComposeDraftPreservationIOSTests {
         if kind == "stale" { snapshotSource.subject = "Unsaved newer subject" }
         let harness = try Harness(backend: backend, original: snapshotSource, recovery: true)
         defer { harness.dispose() }
-        #expect(harness.storedRecovery != nil)
+        let before = try #require(harness.storedRecovery)
         try await harness.prepare()
         await harness.render { harness.editor != nil }
         #expect(harness.editor?.text == "")
-        #expect(harness.storedRecovery == nil)
+        #expect(harness.storedRecovery == before)
         await harness.mounted?.autoSaveDraftAfterInactivity()
         #expect(harness.completions.isEmpty)
         #expect(try await backend.draft(for: hint.remoteID ?? hint.id) == original)

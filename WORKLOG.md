@@ -1,5 +1,11 @@
 # Worklog
 
+## 2026-12-21 — Draft dismissal and display preferences (#278)
+
+- A window closing before restoration succeeds cannot authorize a save or removal of its recovery hint. On refusal, keep the hint and give the blank editor a separate identity. This permits retry after local data becomes available. Until a new save replaces the hint, another New Message may show the same notice.
+- Coalesce the Drafts reload on dismissal with backend events. Folder metadata changes the source revision, so load the list and selected body after that update. Live thread cards also need to invalidate a cached draft when the ID stays the same.
+- Apply display preferences to rich runs and pending typing with the same font resolver. Keep PDF export's minimum Letter height separate from the content height passed to macOS print pagination.
+
 ## 2026-12-21 — Formatted draft recovery, reader refresh and print preview (#278)
 
 - Keep the active compose request through inactivity saves so the latest canonical draft can update the recovery hint. Send or dismissal ends the request. Defer the folder metadata refresh until dismissal to avoid blocking the next edit. Existing source, mailbox and presentation checks still apply.

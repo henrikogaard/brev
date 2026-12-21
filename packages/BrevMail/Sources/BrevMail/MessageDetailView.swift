@@ -430,7 +430,10 @@ public struct MessageDetailView: View {
                 placeholder
             }
         }
-        .task(id: reloadKey) { await reload() }
+        .task(id: reloadKey) { [reloadKey] in
+            guard !Task.isCancelled, reloadKey == self.reloadKey else { return }
+            await reload()
+        }
         .onAppear {
             syncRemoteContentPolicyFromDefaults()
             followUpSettingsRevision &+= 1
@@ -468,12 +471,10 @@ public struct MessageDetailView: View {
         .onChange(of: trustedSenderEvaluator) { _, _ in
             refreshRenderedHTMLForCurrentTrackingPreference()
         }
-        .onChange(of: isWorkBlocked) { oldValue, newValue in
-            guard MessageDetailWorkResumePolicy.shouldReloadMessage(
-                wasBlocked: oldValue,
-                isBlocked: newValue,
-                hasPendingReload: needsReloadAfterWorkUnblocks
-            ) else { return }
+        .onChange(of: MessageReloadReadiness.canResume(
+            isBlocked: isWorkBlocked, hasPendingReload: needsReloadAfterWorkUnblocks
+        )) { _, ready in
+            guard ready else { return }
             needsReloadAfterWorkUnblocks = false
             reloadAttempt &+= 1
         }

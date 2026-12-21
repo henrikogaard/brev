@@ -4,7 +4,10 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
-- Fixed: the Drafts reader now shows saved edits without having to select a different message first (#278).
+- Fixed: the Drafts list and reader refresh together after saving, including when an edit keeps the same message ID. The reader now shows the saved formatting and attachments (#278).
+- Fixed: changes to the reading and composing font or text size apply to the open editor while preserving links, formatting and the emphasis selected for the next character (#278).
+- Fixed: closing a draft while Brev is still restoring it keeps the recovery information for the next attempt. An unsuccessful recovery leaves both the saved draft and its recovery information intact (#278).
+- Fixed: short messages and conversations no longer get an extra blank page in macOS print preview (#278).
 - Fixed: after a crash, Brev can reopen the latest autosaved version of a formatted draft even when the editor saved it several times (#278).
 - Fixed: Print now opens the macOS print dialog for messages and conversations (#278).
 - Fixed: on iPhone at accessibility text sizes (`AX3`/`AX5`), localized compact navigation titles such as Norwegian `Innboks` now scale cleanly within the inline toolbar instead of truncating to `Innb...` (#281).

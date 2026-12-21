@@ -393,7 +393,7 @@ public struct ThreadConversationView: View {
                                     }
                                 }
                             }
-                            .id(header.id)
+                            .id(cardID(for: header))
                             // Per-card parity with the single-message reader:
                             // deferred in a leaf view so each card's consolidated
                             // menu is only built when opened (#269).
@@ -463,7 +463,7 @@ public struct ThreadConversationView: View {
                     if shouldAutoScrollToExpandedMessage, let defaultID {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                             animate {
-                                proxy.scrollTo(defaultID, anchor: .top)
+                                scrollToMessage(defaultID, in: proxy)
                             }
                         }
                     }
@@ -502,7 +502,7 @@ public struct ThreadConversationView: View {
                     }
                     if shouldAutoScrollToExpandedMessage, let defaultID {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                            animate { proxy.scrollTo(defaultID, anchor: .top) }
+                            animate { scrollToMessage(defaultID, in: proxy) }
                         }
                     }
                 }
@@ -530,7 +530,7 @@ public struct ThreadConversationView: View {
                             expandedMessageIDs.insert(expandedID)
                         }
                         if shouldAutoScrollToExpandedMessage {
-                            proxy.scrollTo(expandedID, anchor: .top)
+                            scrollToMessage(expandedID, in: proxy)
                         }
                     }
                 }
@@ -1340,6 +1340,24 @@ public struct ThreadConversationView: View {
             consentGiven: aiConsentGiven,
             proactiveOnDeviceTriageEnabled: proactiveOnDeviceTriageEnabled
         )
+    }
+
+    // A saved draft can change in place. Always include the message ID so
+    // siblings in the lazy stack never share a cached body or scroll target.
+    struct CardID: Hashable {
+        let messageID: MessageHeader.ID
+        let draftRevision: Int?
+    }
+
+    func cardID(for header: MessageHeader) -> CardID {
+        let isLiveDraft = preloadedBodies[header.id] == nil
+            && allFolders.first(where: { $0.id == header.folderID })?.role == .drafts
+        return CardID(messageID: header.id, draftRevision: isLiveDraft ? navigation.reloadRequestID : nil)
+    }
+
+    private func scrollToMessage(_ id: MessageHeader.ID, in proxy: ScrollViewProxy) {
+        guard let header = visibleHeaders.first(where: { $0.id == id }) else { return }
+        proxy.scrollTo(cardID(for: header), anchor: .top)
     }
 
     private var proactiveThreadTriageTaskID: String {
