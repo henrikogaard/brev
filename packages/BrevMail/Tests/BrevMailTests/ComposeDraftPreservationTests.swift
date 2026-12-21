@@ -658,6 +658,9 @@ struct ComposeDraftPreservationTests {
         default:
             task.cancel()
         }
+        // Close marks a dismissal save synchronously. Check this composer
+        // before yielding, even if another window is still saving.
+        #expect(!mounted.isDismissalSaveInFlight)
         await backend.releaseLookup()
         await task.value
         harness.host?.layoutSubtreeIfNeeded()
@@ -668,7 +671,6 @@ struct ComposeDraftPreservationTests {
         await mounted.send(bypassingSendGuard: true)
         #expect(await backend.writeCount == 0)
         #expect(await backend.bodyReadCount == 0)
-        #expect(await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(2)))
         #expect(harness.storedRecovery == hint)
     }
 
@@ -1038,6 +1040,7 @@ struct ComposeDraftPreservationTests {
         harness.host?.layoutSubtreeIfNeeded()
 
         mounted.close()
+        #expect(mounted.isDismissalSaveInFlight)
         await harness.render { !harness.completions.isEmpty }
         #expect(!harness.completions.isEmpty)
 
