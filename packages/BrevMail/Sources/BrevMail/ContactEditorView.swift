@@ -667,9 +667,9 @@ public struct ContactEditorView: View {
     /// source exposes no editable groups.
     @ViewBuilder
     private var groupsSection: some View {
-        let source = draft.targetID == nil ? self.source : editing.target(for: draft.targetID)?.source
-        if let source, source.provider == .google {
-            let groups = editing.editableGroups(for: source.id)
+        let groupSource = draft.targetID == nil ? source : editing.target(for: draft.targetID)?.source
+        if let groupSource, groupSource.provider == .google {
+            let groups = editing.editableGroups(for: groupSource.id)
             if !groups.isEmpty {
                 VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                     Label(
@@ -687,7 +687,7 @@ public struct ContactEditorView: View {
                     }
                 }
             }
-        } else if let source, source.provider == .cardDAV {
+        } else if groupSource?.provider == .cardDAV {
             LabeledContent(
                 String(localized: "Groups", bundle: .module)
             ) {
