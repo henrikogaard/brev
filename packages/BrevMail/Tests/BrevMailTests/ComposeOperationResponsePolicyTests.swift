@@ -156,6 +156,16 @@ struct ComposeOperationResponsePolicyTests {
         ))
     }
 
+    @Test("A Unicode-only change rejects a stale autosave response")
+    func unicodeEditRejectsStaleAutosave() {
+        let request = ComposeOperationRequest(
+            id: 1, kind: .autoSaveDraft, snapshot: Self.snapshot(subject: "Draft", body: "Cafe\u{301}")
+        )
+        #expect(!ComposeOperationResponsePolicy.canApplyResponse(
+            request: request, activeRequest: request, currentSnapshot: Self.snapshot(subject: "Draft", body: "Caf\u{E9}")
+        ))
+    }
+
     @Test("changed attachment rows reject stale autosave response")
     func changedAttachmentRowsRejectStaleAutosaveResponse() {
         let snapshot = Self.snapshot(subject: "Hello")
@@ -271,7 +281,8 @@ struct ComposeOperationResponsePolicyTests {
 
     private static func snapshot(
         subject: String,
-        senderID: String? = nil
+        senderID: String? = nil,
+        body: String = "Body"
     ) -> ComposeOperationSnapshot {
         ComposeOperationSnapshot(
             senderID: senderID,
@@ -279,7 +290,7 @@ struct ComposeOperationResponsePolicyTests {
             cc: [],
             bcc: [],
             subject: subject,
-            bodyText: "Body",
+            bodyText: body,
             attachmentIDs: [attachmentID]
         )
     }

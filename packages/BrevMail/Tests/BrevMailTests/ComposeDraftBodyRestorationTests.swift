@@ -136,6 +136,24 @@ struct ComposeDraftBodyRestorationTests {
         #expect(restored.preservedQuotedHTML == html)
     }
 
+    @Test("A Unicode-only edit changes the literal HTML above an untouched quote")
+    func unicodeReassembly() async throws {
+        let quote = "<blockquote type=\"cite\">Cafe\u{301}</blockquote>"
+        let html = "<strong>Cafe\u{301}</strong><br><br>\(quote)"
+        let restored = try await prepare(html, format: .richTextHTML)
+        let unchanged = try #require(restored.htmlBodyForSave(
+            currentBodyText: restored.attributedText.string,
+            currentBodyHTML: restored.initialEditorHTML,
+            editedTopHTML: restored.initialEditorHTML
+        ))
+        #expect(unchanged.utf8.elementsEqual(html.utf8))
+        let edited = "<strong>Caf\u{E9}</strong>"
+        let saved = try #require(restored.htmlBodyForSave(
+            currentBodyText: "Caf\u{E9}", currentBodyHTML: edited, editedTopHTML: edited
+        ))
+        #expect(saved.utf8.elementsEqual("\(edited)<br><br>\(quote)".utf8))
+    }
+
     @Test("reassembly keeps originalHTML byte-for-byte on no-edit and preserves quote tail byte-for-byte on edit")
     func reassemblyBehavior() async throws {
         let quoteTail = "<blockquote type=\"cite\" style=\"border-left:2px solid #ccc\">Outer<blockquote>Inner</blockquote></blockquote>"

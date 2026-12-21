@@ -112,7 +112,7 @@ enum ComposeMacCloseDecision: Equatable {
     case ignore
 }
 
-/// The opening autosave fingerprint of a compose, so a Mac close can tell
+/// The opening autosave fingerprint of a compose, so a close or swipe can tell
 /// whether it would drop a change that the visible-content check misses:
 /// sender or alias, formatting, swapped attachments, inline images, Read
 /// Receipt or Remind Me. Body text is left to `ComposeDismissalPolicy.isDirty`,
@@ -132,12 +132,12 @@ struct ComposeCloseBaseline: Equatable {
     /// Any other HTML change is the user's: a formatting edit counts even when
     /// the text around it changes too.
     mutating func observe(_ current: ComposeAutoSaveFingerprint) {
-        guard let html = current.bodyHTML, html != opening.bodyHTML,
+        guard let html = current.body.html, opening.body.html?.utf16.elementsEqual(html.utf16) != true,
               current.bodyFormat == opening.bodyFormat else { return }
-        let isFirstEditorHTML = opening.bodyHTML == nil && current.bodyText == opening.bodyText
-        let isBrevRewrite = brevRewrittenBodyText == current.bodyText
+        let isFirstEditorHTML = opening.body.html == nil && current.body.text.utf16.elementsEqual(opening.body.text.utf16)
+        let isBrevRewrite = brevRewrittenBodyText?.utf16.elementsEqual(current.body.text.utf16) == true
         guard isFirstEditorHTML || isBrevRewrite else { return }
-        opening = opening.replacingBody(text: current.bodyText, html: html)
+        opening = opening.replacingBody(text: current.body.text, html: html)
         if isBrevRewrite {
             brevRewrittenBodyText = nil
         }
@@ -165,13 +165,13 @@ struct ComposeCloseBaseline: Equatable {
 
 private extension ComposeAutoSaveFingerprint {
     func replacingBodyText(with text: String) -> Self {
-        replacingBody(text: text, html: bodyHTML)
+        replacingBody(text: text, html: body.html)
     }
 
     func replacingAttachmentIDs(with ids: [UUID]) -> Self {
         Self(
             senderID: senderID, identityID: identityID, to: to, cc: cc, bcc: bcc, subject: subject,
-            bodyText: bodyText, bodyHTML: bodyHTML, bodyFormat: bodyFormat, attachmentIDs: ids,
+            body: body, bodyFormat: bodyFormat, attachmentIDs: ids,
             inlineImageCIDs: inlineImageCIDs, requestReadReceipt: requestReadReceipt, remindIfNoReply: remindIfNoReply
         )
     }
@@ -179,7 +179,7 @@ private extension ComposeAutoSaveFingerprint {
     func replacingBody(text: String, html: String?) -> Self {
         Self(
             senderID: senderID, identityID: identityID, to: to, cc: cc, bcc: bcc, subject: subject,
-            bodyText: text, bodyHTML: html, bodyFormat: bodyFormat, attachmentIDs: attachmentIDs,
+            body: ComposeEditorBody(text: text, html: html), bodyFormat: bodyFormat, attachmentIDs: attachmentIDs,
             inlineImageCIDs: inlineImageCIDs, requestReadReceipt: requestReadReceipt, remindIfNoReply: remindIfNoReply
         )
     }
@@ -190,7 +190,9 @@ private extension ComposeAutoSaveFingerprint {
 enum ComposeDismissalPolicy {
     /// Whether `current` differs from the state the session opened with.
     static func isDirty(current: ComposeDismissalContent, baseline: ComposeDismissalContent) -> Bool {
-        current.normalized != baseline.normalized
+        let lhs = current.normalized
+        let rhs = baseline.normalized
+        return lhs != rhs || !lhs.userBody.utf16.elementsEqual(rhs.userBody.utf16)
     }
 
     /// The outcome of tapping Cancel.
@@ -205,10 +207,9 @@ enum ComposeDismissalPolicy {
         decision(for: state) != .closeNow
     }
 
-    /// The outcome of a swipe-down that `interactiveDismissDisabled` blocked.
-    /// It routes to the same choice as Cancel.
+    /// A refused swipe can ask about unsaved work. Never override another delegate's veto by closing programmatically.
     static func decision(forAttemptedSwipeWith state: ComposeDismissalState) -> ComposeDismissalDecision {
-        decision(for: state)
+        decision(for: state) == .askDeleteOrSave ? .askDeleteOrSave : .ignore
     }
 
     /// The outcome of closing a compose on Mac. An untouched compose (an

@@ -3662,7 +3662,7 @@ private actor Store {
                 guard let index = records.firstIndex(where: { $0.recordID == canceled.recordID }) else {
                     throw ScheduledSendEditingError.notFound
                 }
-                if records[index].draft != saved || records[index].draftProjectionDate == nil {
+                if !records[index].matchesDraft(saved) || records[index].draftProjectionDate == nil {
                     records[index].draftProjectionDate = now()
                 }
                 records[index].draft = saved

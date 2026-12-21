@@ -12,6 +12,21 @@
 
 import Foundation
 
+/// Storage changes matter even for canonically equivalent text. The native editor uses UTF-16 ranges.
+struct ComposeEditorBody: Equatable {
+    var text: String
+    var html: String?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        guard lhs.text.utf16.elementsEqual(rhs.text.utf16) else { return false }
+        switch (lhs.html, rhs.html) {
+        case (nil, nil): return true
+        case (.some(let left), .some(let right)): return left.utf16.elementsEqual(right.utf16)
+        default: return false
+        }
+    }
+}
+
 /// Bounds rich-editor HTML publication so selection and typing updates can
 /// coalesce without delaying the editor's visible text or selection state.
 enum ComposeHTMLPublicationPolicy {
@@ -129,7 +144,7 @@ final class ComposeHTMLPublicationController<Value> {
     /// Skips redundant binding writes when serialization produced the exact
     /// HTML that is already published.
     private func publishIfChanged(_ serialized: String) {
-        guard serialized != lastPublished else { return }
+        guard lastPublished?.utf16.elementsEqual(serialized.utf16) != true else { return }
         lastPublished = serialized
         publish(serialized)
     }

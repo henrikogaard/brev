@@ -95,6 +95,20 @@ struct ComposeHTMLPublicationTests {
         #expect(published == ["html:body"])
     }
 
+    @Test("Publication preserves a literal change between equivalent Unicode spellings")
+    @MainActor
+    func unicodePublication() {
+        var published: [String] = []
+        let controller = ComposeHTMLPublicationController<String>(
+            delayNanoseconds: .max, serialize: { $0 }, publish: { published.append($0) }
+        )
+        for text in ["Cafe\u{301}", "Caf\u{E9}", "Caf\u{E9}"] {
+            controller.schedule(text)
+            controller.flush()
+        }
+        #expect(published.map { Array($0.utf16) } == [Array("Cafe\u{301}".utf16), Array("Caf\u{E9}".utf16)])
+    }
+
     @Test("cancel clears the last-published marker so re-entry republishes")
     @MainActor
     func cancelClearsLastPublishedMarker() {

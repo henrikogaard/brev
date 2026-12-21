@@ -63,7 +63,7 @@ private extension View {
 #endif
 
 /// Everything an autosave writes. A change to any of it schedules an autosave,
-/// and the Mac close compares it with the opening state (`ComposeCloseBaseline`).
+/// and closing compares it with the opening state (`ComposeCloseBaseline`).
 struct ComposeAutoSaveFingerprint: Equatable {
     let senderID: String
     let identityID: String?
@@ -71,8 +71,7 @@ struct ComposeAutoSaveFingerprint: Equatable {
     let cc: [String]
     let bcc: [String]
     let subject: String
-    let bodyText: String
-    let bodyHTML: String?
+    let body: ComposeEditorBody
     let bodyFormat: ComposeBodyFormat
     let attachmentIDs: [UUID]
     let inlineImageCIDs: [String]
@@ -318,8 +317,17 @@ public struct ComposeView: View {
     @State private var showBcc = false
     @State private var showFrom = false
     @State private var subject = ""
-    @State private var bodyText = ""
-    @State private var bodyHTML: String?
+    @State private var editorBody = ComposeEditorBody(text: "", html: nil)
+    private var bodyText: String {
+        get { editorBody.text }
+        nonmutating set { editorBody.text = newValue }
+    }
+
+    private var bodyHTML: String? {
+        get { editorBody.html }
+        nonmutating set { editorBody.html = newValue }
+    }
+
     @State private var bodySelection: ComposeBodyTextSelection?
     @State private var bodyInsertionPoint: ComposeBodyInsertionPoint?
     @State private var isSending = false
@@ -732,7 +740,7 @@ public struct ComposeView: View {
             in: initialBodyText,
             replacing: nil
         )
-        _bodyText = State(initialValue: signedInitialBody)
+        _editorBody = State(initialValue: ComposeEditorBody(text: signedInitialBody, html: nil))
         _selectedSignatureID = State(initialValue: initialSignature?.id)
         _insertedSignatureBody = State(initialValue: ComposeSignatureBodyPolicy.managedSignatureBody(
             from: initialSignature?.body
@@ -948,11 +956,16 @@ public struct ComposeView: View {
             // choice as Cancel.
             .interactiveDismissDisabled(ComposeDismissalPolicy.blocksInteractiveDismissal(for: dismissalState))
             .background(
-                ComposeDismissAttemptObserver {
-                    handleCancelRequest(
-                        ComposeDismissalPolicy.decision(forAttemptedSwipeWith: dismissalState)
-                    )
-                }
+                ComposeDismissAttemptObserver(
+                    shouldDismiss: {
+                        !ComposeDismissalPolicy.blocksInteractiveDismissal(for: flushedDismissalState())
+                    },
+                    onAttempt: {
+                        handleCancelRequest(
+                            ComposeDismissalPolicy.decision(forAttemptedSwipeWith: flushedDismissalState())
+                        )
+                    }
+                )
             )
             .fullScreenCover(isPresented: $isCameraPresented) {
                 ComposeCameraPicker { data in
@@ -1658,7 +1671,7 @@ public struct ComposeView: View {
         let usesGlass = ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
         let circleDiameter = ComposeLayoutPolicy.sendButtonVisualDiameter(for: composeLayoutPlatform)
         return Button {
-            handleCancelRequest(ComposeDismissalPolicy.decision(for: dismissalState))
+            handleCancelRequest(ComposeDismissalPolicy.decision(for: flushedDismissalState()))
         } label: {
             if usesGlass {
                 Image(systemName: "xmark")
@@ -1729,7 +1742,18 @@ public struct ComposeView: View {
     private var isDirtyForDismissal: Bool {
         guard !restorationBlocksWork else { return false }
         guard let dismissalBaseline else { return false }
-        return ComposeDismissalPolicy.isDirty(current: currentDismissalContent, baseline: dismissalBaseline)
+        if ComposeDismissalPolicy.isDirty(current: currentDismissalContent, baseline: dismissalBaseline) { return true }
+        #if os(iOS)
+        guard canSave || hasPersistedDraft else { return false }
+        #endif
+        return closeBaseline?.hasChanges(comparedWith: autoSaveFingerprint) ?? false
+    }
+
+    /// Flush before deciding to close. Formatting may still be waiting for the editor's next HTML publication.
+    func flushedDismissalState() -> ComposeDismissalState {
+        htmlPublicationFlushBox.performFlush()
+        closeBaseline?.observe(autoSaveFingerprint)
+        return dismissalState
     }
 
     #if os(iOS)
@@ -1756,15 +1780,8 @@ public struct ComposeView: View {
     /// - Returns: Whether the compose closed.
     @discardableResult
     private func handleMacCloseRequest(_ reason: ComposeMacCloseReason = .window) -> Bool {
-        // The editor publishes HTML 50 ms after an edit. Publish it now, so a
-        // formatting change made just before Command-W counts, and let the
-        // baseline adopt the editor's first HTML for the opening text.
-        htmlPublicationFlushBox.performFlush()
-        closeBaseline?.observe(autoSaveFingerprint)
-        var state = dismissalState
-        state.isDirty = isDirtyForMacClose
         switch ComposeDismissalPolicy.macCloseDecision(
-            for: state,
+            for: flushedDismissalState(),
             isSendingOrSaving: isSending || isSavingDraft || isStartingImmediateSend,
             hasWrittenDraftInSession: hasWrittenDraftForMacClose,
             reason: reason
@@ -1792,13 +1809,6 @@ public struct ComposeView: View {
             || inlineAttachmentSession.activeAutoSaveTask != nil
             || inlineAttachmentSession.latestSavedRemoteID != nil
             || isRecoverySession
-    }
-
-    /// Visible edits, or a change only the autosave fingerprint sees.
-    private var isDirtyForMacClose: Bool {
-        guard !restorationBlocksWork else { return false }
-        if isDirtyForDismissal { return true }
-        return closeBaseline?.hasChanges(comparedWith: autoSaveFingerprint) ?? false
     }
     #endif
 
@@ -3209,8 +3219,8 @@ public struct ComposeView: View {
 
     private var composeBodyEditor: some View {
         ComposeBodyEditor(
-            text: $bodyText,
-            richHTML: $bodyHTML,
+            text: $editorBody.text,
+            richHTML: $editorBody.html,
             selection: $bodySelection,
             insertionPoint: $bodyInsertionPoint,
             bodyFormat: composeBodyFormat,
@@ -5323,7 +5333,8 @@ public struct ComposeView: View {
                     for: activeComposeSourceID,
                     activeContentIDs: activeCIDs
                 ),
-                regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: attachmentsToPersist)
+                regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: attachmentsToPersist),
+                preserving: snapshotDraft.attachmentIDs
             )
             draft = snapshotDraft
         } else {
@@ -5391,12 +5402,14 @@ public struct ComposeView: View {
                         for: activeComposeSourceID,
                         activeContentIDs: snapshot.activeCIDs
                     ),
-                    regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: attachmentsToPersist)
+                    regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: attachmentsToPersist),
+                    preserving: snapshot.draft.attachmentIDs
                 )
             } else if effectiveDismissal {
                 targetAttachmentIDs = ComposeAttachmentUploadState.mergedAttachmentIDs(
                     inline: currentInlineAttachmentIDs,
-                    regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: attachmentsToPersist)
+                    regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: attachmentsToPersist),
+                    preserving: restoredDraft?.attachmentIDs ?? []
                 )
             } else {
                 targetAttachmentIDs = reconciledAttachmentIDs
@@ -5430,7 +5443,8 @@ public struct ComposeView: View {
     private var currentAttachmentIDs: [String] {
         ComposeAttachmentUploadState.mergedAttachmentIDs(
             inline: currentInlineAttachmentIDs,
-            regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: pendingAttachments)
+            regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: pendingAttachments),
+            preserving: restoredDraft?.attachmentIDs ?? []
         )
     }
 
@@ -5507,8 +5521,7 @@ public struct ComposeView: View {
             cc: cc + [ccInputText],
             bcc: bcc + [bccInputText],
             subject: subject,
-            bodyText: bodyText,
-            bodyHTML: composeBodyFormat == .richTextHTML ? bodyHTML : nil,
+            body: ComposeEditorBody(text: bodyText, html: composeBodyFormat == .richTextHTML ? bodyHTML : nil),
             bodyFormat: composeBodyFormat,
             attachmentIDs: pendingAttachments.map(\.id),
             inlineImageCIDs: inlineImageRegistry.staged.map(\.contentID),
@@ -5532,7 +5545,7 @@ public struct ComposeView: View {
         // open: the editor's first HTML and the quote upgrade change the
         // fingerprint without any edit.
         guard ComposeDismissalPolicy.allowsMacInactivityAutoSave(
-            isDirty: isDirtyForMacClose,
+            isDirty: isDirtyForDismissal,
             hasWrittenDraftInSession: hasWrittenDraftForMacClose
         ) else {
             return
@@ -5867,7 +5880,7 @@ public struct ComposeView: View {
     /// Replaces the provisional listing-snippet quote with CTE-decoded body
     /// text once the full message is available. Skips if the user already edited.
     private func upgradeQuotedOriginalBodyIfNeeded() async {
-        guard let provisionalSignedBody, bodyText == provisionalSignedBody else { return }
+        guard let provisionalSignedBody, bodyText.utf16.elementsEqual(provisionalSignedBody.utf16) else { return }
 
         let header: MessageHeader
         let placement = ComposeReplyQuotePlacement.load()
@@ -5909,8 +5922,8 @@ public struct ComposeView: View {
             replacing: insertedSignatureBody
         )
 
-        guard bodyText == provisionalSignedBody else { return }
-        if upgraded != bodyText {
+        guard bodyText.utf16.elementsEqual(provisionalSignedBody.utf16) else { return }
+        if !upgraded.utf16.elementsEqual(bodyText.utf16) {
             closeBaseline?.expectBodyRewrite(to: upgraded)
         }
         bodyText = upgraded
