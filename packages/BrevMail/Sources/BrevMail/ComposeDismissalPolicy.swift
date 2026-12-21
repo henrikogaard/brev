@@ -115,7 +115,8 @@ enum ComposeMacCloseDecision: Equatable {
 /// The opening autosave fingerprint of a compose, so a close or swipe can tell
 /// whether it would drop a change that the visible-content check misses:
 /// sender or alias, formatting, swapped attachments, inline images, Read
-/// Receipt or Remind Me. Body text is left to `ComposeDismissalPolicy.isDirty`,
+/// Receipt, Remind Me, Send Later or signing and encryption choices.
+/// Body text is left to `ComposeDismissalPolicy.isDirty`,
 /// which ignores the managed signature and the quoted original.
 struct ComposeCloseBaseline: Equatable {
     private var opening: ComposeAutoSaveFingerprint
@@ -137,7 +138,7 @@ struct ComposeCloseBaseline: Equatable {
         let isFirstEditorHTML = opening.body.html == nil && current.body.text.utf16.elementsEqual(opening.body.text.utf16)
         let isBrevRewrite = brevRewrittenBodyText?.utf16.elementsEqual(current.body.text.utf16) == true
         guard isFirstEditorHTML || isBrevRewrite else { return }
-        opening = opening.replacingBody(text: current.body.text, html: html)
+        opening.body = current.body
         if isBrevRewrite {
             brevRewrittenBodyText = nil
         }
@@ -154,7 +155,7 @@ struct ComposeCloseBaseline: Equatable {
     /// Counts files a prefill attaches after the compose opened (`mailto:`,
     /// App Intents) as part of the opening state.
     mutating func includeOpeningAttachments(_ ids: [UUID]) {
-        opening = opening.replacingAttachmentIDs(with: opening.attachmentIDs + ids)
+        opening.attachmentIDs.append(contentsOf: ids)
     }
 
     /// Whether `current` differs from the opening state outside the body text.
@@ -165,23 +166,9 @@ struct ComposeCloseBaseline: Equatable {
 
 private extension ComposeAutoSaveFingerprint {
     func replacingBodyText(with text: String) -> Self {
-        replacingBody(text: text, html: body.html)
-    }
-
-    func replacingAttachmentIDs(with ids: [UUID]) -> Self {
-        Self(
-            senderID: senderID, identityID: identityID, to: to, cc: cc, bcc: bcc, subject: subject,
-            body: body, bodyFormat: bodyFormat, attachmentIDs: ids,
-            inlineImageCIDs: inlineImageCIDs, requestReadReceipt: requestReadReceipt, remindIfNoReply: remindIfNoReply
-        )
-    }
-
-    func replacingBody(text: String, html: String?) -> Self {
-        Self(
-            senderID: senderID, identityID: identityID, to: to, cc: cc, bcc: bcc, subject: subject,
-            body: ComposeEditorBody(text: text, html: html), bodyFormat: bodyFormat, attachmentIDs: attachmentIDs,
-            inlineImageCIDs: inlineImageCIDs, requestReadReceipt: requestReadReceipt, remindIfNoReply: remindIfNoReply
-        )
+        var copy = self
+        copy.body.text = text
+        return copy
     }
 }
 

@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 @testable import BrevMail
 import Foundation
 import Testing
@@ -286,7 +287,9 @@ struct ComposeDismissalPolicyTests {
         attachmentIDs: [UUID] = [],
         inlineImageCIDs: [String] = [],
         requestReadReceipt: Bool = false,
-        remindIfNoReply: Bool = false
+        remindIfNoReply: Bool = false,
+        scheduledFor: Date? = nil,
+        securityMode: OutboundMessageSecurityMode = .none
     ) -> ComposeAutoSaveFingerprint {
         ComposeAutoSaveFingerprint(
             senderID: "account",
@@ -300,8 +303,28 @@ struct ComposeDismissalPolicyTests {
             attachmentIDs: attachmentIDs,
             inlineImageCIDs: inlineImageCIDs,
             requestReadReceipt: requestReadReceipt,
-            remindIfNoReply: remindIfNoReply
+            remindIfNoReply: remindIfNoReply,
+            scheduledFor: scheduledFor,
+            securityMode: securityMode
         )
+    }
+
+    @Test("Send Later and message protection edits survive opening HTML and attachment callbacks")
+    func deliveryOptions() {
+        let date = Date(timeIntervalSince1970: 2_100_000_000)
+        let file = UUID()
+        var baseline = ComposeCloseBaseline(autoSaveSnapshot(scheduledFor: date, securityMode: .signAndEncrypt))
+        baseline.observe(autoSaveSnapshot(bodyHTML: "<p>Hello</p>"))
+        baseline.includeOpeningAttachments([file])
+        func snapshot(_ scheduledFor: Date?, _ mode: OutboundMessageSecurityMode) -> ComposeAutoSaveFingerprint {
+            autoSaveSnapshot(bodyHTML: "<p>Hello</p>", attachmentIDs: [file], scheduledFor: scheduledFor, securityMode: mode)
+        }
+        #expect(baseline.hasChanges(comparedWith: snapshot(nil, .signAndEncrypt)))
+        #expect(baseline.hasChanges(comparedWith: snapshot(date.addingTimeInterval(60), .signAndEncrypt)))
+        #expect(baseline.hasChanges(comparedWith: snapshot(date, .encrypt)))
+        #expect(baseline.hasChanges(comparedWith: snapshot(date, .sign)))
+        #expect(!baseline.hasChanges(comparedWith: snapshot(date, .signAndEncrypt)))
+        #expect(ComposeCloseBaseline(autoSaveSnapshot()).hasChanges(comparedWith: autoSaveSnapshot(scheduledFor: date)))
     }
 
     @Test("A literal Unicode edit makes a draft dirty and retriggers autosave")
