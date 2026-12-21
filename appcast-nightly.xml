@@ -1,5 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261219</title><pubDate>Sun, 20 Dec 2026 00:16:51 GMT</pubDate><sparkle:version>2026121923</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261219</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at bf3aa8dfb8a9ffa96f87cc39d886f8ed0b0f8532.
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261220</title><pubDate>Mon, 21 Dec 2026 00:23:24 GMT</pubDate><sparkle:version>2026122023</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261220</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at c257bd0852f6d8b9e9aed11c337e03188fde3276.
+
+- fix(mail): fix dark-theme light-paper link contrast and record round 2 QA (#401, #278, #281, #239) (#496) (c257bd08)
+- test(mail): backlog QA closeout for #278, #401, #281 and #427 (#495) (d564e0bd)
+- Merge pull request #494 from henrikogaard/fix/269-followups (73ef107c)
+- review: address Codex findings and guard list focus hand-off (#494) (d95c22a6)
+- docs: update changelog, worklog and budget cross-reference (#269) (91201dac)
+- perf(mail): isolate reader and context column invalidation on selection steps (#269) (c39625b2)
+- docs(qa): record Dovecot 10k/50k/100k follow-up measurements on main f8a984c7 (#269) (e9036d99)
+- fix(mail): fix message drag-to-folder payloads and source-folder routing (#269) (69b87e01)
+- fix(mail): prevent spurious plain-text fallback during fast reader steps (#269) (9e38112d)
+- fix(mail): claim pending list focus on mount so Down selects first row in All Inboxes (#269) (278dc433)
+- docs(qa): record maintainer sign-off on performance budgets (#269) (16ceb051)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261220.dmg" length="46947292" type="application/octet-stream" sparkle:edSignature="UtEJgMS4dGrD0elNQE3uQAzZSOhfZw0ylZPv8LWJ4NwQoj/PQcaAB6GjYJpeKt6X5aMMwvOXnmymgg8boGnWAA==" /></item><item><title>0.3.0-nightly.20261219</title><pubDate>Sun, 20 Dec 2026 00:16:51 GMT</pubDate><sparkle:version>2026121923</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261219</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at bf3aa8dfb8a9ffa96f87cc39d886f8ed0b0f8532.
 
 - Merge pull request #493 from henrikogaard/docs/269-plan-closeout (bf3aa8df)
 - docs(#269): keep the unsettled scroll maximum in the plan outcome (8850d0da)
@@ -9,7 +21,7 @@
 - docs(#269): record the selection-step follow-ups, Q-4 and the phase 5 attempt (e3d94d1c)
 - docs(qa): scroll frame time on a virtual display (#269) (d1da46f4)
 - refactor(mail): remove the unreachable shared renderer prewarm (#269) (74a05c37)
-- perf(mail): stop read changes from re-running the message list body (#269) (6a90b21d)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261219.dmg" length="46847326" type="application/octet-stream" sparkle:edSignature="sgTpzB1CzENqiTSYnM6xV5YB27Yf8p/AvUFlNoSgP3S1Y+Al5fMf1OL3nKhbXBX8PGLBam1zU+81iWt3KHrGAQ==" /></item><item><title>0.3.0-nightly.20261218</title><pubDate>Sat, 19 Dec 2026 00:11:06 GMT</pubDate><sparkle:version>2026121823</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261218</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 3ece7f785498fb4d52922e9d9323ad092777fbfd.
+- perf(mail): stop read changes from re-running the message list body (#269) (6a90b21d)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261219.dmg" length="46847326" type="application/octet-stream" sparkle:edSignature="sgTpzB1CzENqiTSYnM6xV5YB27Yf8p/AvUFlNoSgP3S1Y+Al5fMf1OL3nKhbXBX8PGLBam1zU+81iWt3KHrGAQ==" /></item><item><title>0.3.0-nightly.20261218</title><pubDate>Sat, 19 Dec 2026 00:11:06 GMT</pubDate><sparkle:version>2026121823</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261218</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 3ece7f785498fb4d52922e9d9323ad092777fbfd.
 
 - Merge pull request #491 from henrikogaard/perf/launch-observation-churn (3ece7f78)
 - fix(mail): keep arrow-key selection steps from rebuilding the message list (#269) (8f0d88cb)
@@ -497,6 +509,4 @@
 - fix(mail): open Today conversations once after sheet dismissal (041d217e)
 - fix(mail): stabilize mailbox navigation, reading and attachment handling (e6168974)
 - perf(mail): streamline search, compose and mailbox navigation (c6cd894f)
-- feat(mail): simplify the macOS inbox and improve message readability (468cedd9)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261212.dmg" length="42018241" type="application/octet-stream" sparkle:edSignature="4sDD3vN2kTwb8p1yi7u0fDJhFRZ3sVqtneRMv2MZ9GCse2uyNIJlhDy+RE4GVKeWHHrxQD+nMQpaOxMVFihqCw==" /></item><item><title>0.3.0-nightly.20261211</title><pubDate>Fri, 11 Dec 2026 16:57:49 GMT</pubDate><sparkle:version>2026121116</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261211</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at e29968fa860bca485ccf53ab51a433fd95ba9702.
-
-- Fix mail reader, scrolling, and background sync performance (#430) (e29968fa)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261211.dmg" length="41308843" type="application/octet-stream" sparkle:edSignature="OD1hdb0TYgT3TCP6SVDvqDrsOTV9Mu99/zQQNQLPz0IC2MrGcyEfKmKjthaBklelAIya+S+EILxJb1S5YqqOAQ==" /></item></channel></rss>
+- feat(mail): simplify the macOS inbox and improve message readability (468cedd9)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261212.dmg" length="42018241" type="application/octet-stream" sparkle:edSignature="4sDD3vN2kTwb8p1yi7u0fDJhFRZ3sVqtneRMv2MZ9GCse2uyNIJlhDy+RE4GVKeWHHrxQD+nMQpaOxMVFihqCw==" /></item></channel></rss>
