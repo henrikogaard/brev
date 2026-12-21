@@ -4203,7 +4203,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     private func resolveLabelID(_ value: String) throws -> String {
         let labels = lock.withLock { labelCatalog }
-        if let exact = labels.first(where: { $0.id == value }) ?? labels.first(where: { $0.name == value }) {
+        // Live menus send full display names, which may themselves look like provider IDs.
+        if let exact = labels.first(where: { $0.name == value }) ?? labels.first(where: { $0.id == value }) {
             return exact.id
         }
         let matches = labels.filter { $0.name.split(separator: "/").last == Substring(value) }

@@ -68,7 +68,9 @@ struct GmailOfflineReplayTests {
         let foreign = PendingMutation(kind: .setLabels(["STARRED"], isEnabled: true), sourceID: other, messageIDs: ["m1"])
         try await queue.enqueue(missing)
         try await queue.enqueue(foreign)
-        try await queue.enqueue(PendingMutation(kind: .setLabels(["Label_456"], isEnabled: true), sourceID: owner, messageIDs: ["m1"]))
+        try await queue.enqueue(PendingMutation(
+            kind: .setLabels(["Label_456"], isEnabled: true), sourceID: owner, messageIDs: ["m1"]
+        ))
 
         await backend.replayOfflineMutations()
 

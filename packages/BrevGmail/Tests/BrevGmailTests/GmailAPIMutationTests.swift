@@ -447,7 +447,7 @@ struct GmailAPIMutationTests {
         #expect(await client.createdLabelNames() == ["Parent/Child"])
     }
 
-    @Test("Gmail labels prefer an ID or full path and reject ambiguous short names")
+    @Test("Gmail menu labels prefer full names to IDs and reject ambiguous short names")
     func exactLabelSelection() async throws {
         let client = MutationClient(messages: [Self.message(labels: ["INBOX"])], extraLabels: [
             GmailLabel(id: "label-top", name: "Work", type: "user"),
@@ -459,7 +459,9 @@ struct GmailAPIMutationTests {
         let store = InMemoryGmailAccountStore()
         let backend = try await Self.backend(client: client, store: store)
         let source = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
-        try await backend.setLabels(["Work", "Label_102", "Right/Project"], isEnabled: true, for: ["m1"], sourceID: source)
+        try await backend.setLabels(
+            ["Work", "Label_102", "Right/Project", "label-parent"], isEnabled: true, for: ["m1"], sourceID: source
+        )
         await #expect(throws: MailBackendError.self) {
             try await backend.setLabels(["Project"], isEnabled: true, for: ["m1"], sourceID: source)
         }
@@ -468,7 +470,7 @@ struct GmailAPIMutationTests {
             try await backend.setLabels(["Work"], isEnabled: false, for: ["m1"], sourceID: foreign)
         }
         let actual = try await store.messageLabelIDs(accountID: Self.account.id, messageID: "m1")
-        #expect(Set(actual) == ["INBOX", "label-top", "Label_102", "label-right"])
+        #expect(Set(actual) == ["INBOX", "label-top", "Label_101", "label-right", "label-parent"])
     }
 
     @Test("bulk label mutation commits every message in one store delta")
