@@ -93,6 +93,11 @@ enum MessageListRowPresentationPolicy {
         #endif
     }
 
+    /// VoiceOver follows checked rows during bulk selection on both platforms.
+    static func isAccessibilitySelected(isSelected: Bool, isInSelectionMode: Bool, isChecked: Bool) -> Bool {
+        isInSelectionMode ? isChecked : isSelected
+    }
+
     /// Keeps every row at a uniform 1-line subject rhythm (Sender · Subject ·
     /// Snippet) across iPhone, iPad, and macOS while letting accessibility
     /// Dynamic Type sizes expand freely.

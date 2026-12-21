@@ -53,6 +53,20 @@ struct MessageDetailLoadResponsePolicyTests {
         #expect(thread.cardID(for: header) != thread.cardID(for: sibling))
     }
 
+    @MainActor
+    @Test("A reader without an explicit mailbox reloads a reused message ID on account change")
+    func implicitSourceChanges() {
+        let header = MessageHeader(
+            id: "same", threadID: "thread", folderID: "inbox",
+            from: Correspondent(email: "author@example.invalid"),
+            subject: "Unchanged", snippet: "Same text", date: Date()
+        )
+        let other = BrevAccount(id: "second", displayName: "Second", emailAddress: "second@example.invalid")
+        let first = MessageDetailView(backend: MockBackend(), header: header)
+        let second = MessageDetailView(backend: MockBackend(account: other), header: header)
+        #expect(first.reloadKey != second.reloadKey)
+    }
+
     @Test("a late response from the first visit to a message cannot finish the return visit")
     func returnVisitRejectsFirstVisit() {
         let firstVisit = MessageDetailLoadRequest(messageID: "A")

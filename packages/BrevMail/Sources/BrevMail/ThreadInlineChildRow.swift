@@ -571,7 +571,9 @@ struct ThreadInlineChildRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityAddTraits(isHighlighted ? .isSelected : [])
+        .accessibilityAddTraits(MessageListRowPresentationPolicy.isAccessibilitySelected(
+            isSelected: isSelected, isInSelectionMode: isInSelectionMode, isChecked: isChecked
+        ) ? .isSelected : [])
         .accessibilityAction { onSelect() }
         .messageRowQuickActionAccessibility(quickActions, header: header)
     }

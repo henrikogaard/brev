@@ -5453,12 +5453,12 @@ private extension View {
     }
 
     @ViewBuilder
-    func accessibilityCompactStatusValue(
+    func accessibilityRowStatusValue(
         _ enabled: Bool,
         value: @autoclosure () -> String
     ) -> some View {
         // Autoclosure keeps the localized status string from being built on
-        // every row render when compact mode is off.
+        // every full-width, single-message row render.
         if enabled {
             let resolved = value()
             if !resolved.isEmpty {
@@ -5985,10 +5985,12 @@ struct MessageListRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityAddTraits(isInSelectionMode && isChecked ? .isSelected : [])
-        .accessibilityCompactStatusValue(
-            isCompactWidth,
-            value: compactAccessibilityStatusValue
+        .accessibilityAddTraits(MessageListRowPresentationPolicy.isAccessibilitySelected(
+            isSelected: isSelected, isInSelectionMode: isInSelectionMode, isChecked: isChecked
+        ) ? .isSelected : [])
+        .accessibilityRowStatusValue(
+            isCompactWidth || showsThreadDisclosure,
+            value: rowAccessibilityStatusValue
         )
         #if os(iOS)
         .accessibilityAction { onActivate() }
@@ -6030,8 +6032,16 @@ struct MessageListRow: View {
     private static let threadControlSide: CGFloat = 18
     #endif
 
-    private var compactAccessibilityStatusValue: String {
+    private var rowAccessibilityStatusValue: String {
         var values: [String] = []
+        if showsThreadDisclosure {
+            values.append(
+                isThreadExpanded
+                    ? String(localized: "Expanded", bundle: .module)
+                    : String(localized: "Collapsed", bundle: .module)
+            )
+        }
+        guard isCompactWidth else { return values.first ?? "" }
         // Compact rows hide the account name, so a row with an account dot
         // says which account it is here instead.
         if accountDotColor != nil, let sourceContext, !sourceContext.isEmpty {

@@ -31,6 +31,48 @@ struct MessageDetailInlineStatus: Equatable, Sendable {
     let lineLimit: Int?
 }
 
+/// A send may finish after the reader switches messages or accounts.
+struct MessageReadReceiptResponses {
+    enum Status: Equatable {
+        case pending
+        case sending
+        case sent
+        case declined
+        case failed
+
+        var message: String? {
+            switch self {
+            case .pending, .sending: nil
+            case .sent: String(localized: "Read receipt sent.", bundle: .module)
+            case .declined: String(localized: "Read receipt declined.", bundle: .module)
+            case .failed: String(localized: "Couldn't send read receipt. Try again.", bundle: .module)
+            }
+        }
+
+        var canRespond: Bool { self == .pending || self == .failed }
+    }
+
+    private var statuses: [SourceMessageID: Status] = [:]
+
+    subscript(id: SourceMessageID) -> Status { statuses[id] ?? .pending }
+
+    mutating func beginSending(for id: SourceMessageID) -> Bool {
+        guard self[id].canRespond else { return false }
+        statuses[id] = .sending
+        return true
+    }
+
+    mutating func finishSending(for id: SourceMessageID, succeeded: Bool) {
+        guard self[id] == .sending else { return }
+        statuses[id] = succeeded ? .sent : .failed
+    }
+
+    mutating func decline(for id: SourceMessageID) {
+        guard self[id].canRespond else { return }
+        statuses[id] = .declined
+    }
+}
+
 struct MessageReadReceiptPrompt: Equatable, Sendable {
     let title: String
     let subtitle: String

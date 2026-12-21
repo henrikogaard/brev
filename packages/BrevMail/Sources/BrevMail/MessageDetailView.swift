@@ -163,6 +163,7 @@ public struct MessageDetailView: View {
     @State private var messageBodyRevision = 0
     @State private var renderMemo = MessageDetailRenderMemo()
     @State private var messageBody: MessageBody?
+    @State private var messageBodySourceID: MailSourceID?
     /// Normalized `cid:` identifiers referenced by the pre-rewrite HTML so
     /// inline CID attachments remain filtered out after `cid:` rewrites to `data:`.
     @State private var inlineCIDReferencedContentIDs: Set<String> = []
@@ -195,10 +196,7 @@ public struct MessageDetailView: View {
     @State private var isRespondingToInvite = false
     @State private var pendingListUnsubscribeAction: MessageListUnsubscribeActionPresentation?
     @State private var isShowingListUnsubscribeConfirmation = false
-    @State private var handledReadReceiptMessageIDs: Set<MessageHeader.ID> = []
-    @State private var isSendingReadReceipt = false
-    @State private var readReceiptStatusMessage: String?
-    @State private var readReceiptErrorMessage: String?
+    @State private var receiptResponses = MessageReadReceiptResponses()
     @State private var pendingSuspiciousLink: MessageSecurityLinkWarning?
     @State private var htmlRenderingModeOverride: HTMLBodyRenderingMode?
     @State private var htmlRenderingModeOverrideMessageID: MessageHeader.ID?
@@ -289,6 +287,7 @@ public struct MessageDetailView: View {
         self.preloadedBody = preloadedBody
         if let preloadedBody, preloadedBody.html == nil, let header, preloadedBody.messageID == header.id {
             _messageBody = State(initialValue: preloadedBody)
+            _messageBodySourceID = State(initialValue: readerWorkflowSourceID)
             _inlineCIDReferencedContentIDs = State(
                 initialValue: MessageInlineCIDRenderPolicy.referencedContentIDs(in: preloadedBody.html)
             )
@@ -330,6 +329,7 @@ public struct MessageDetailView: View {
         self.preloadedBody = preloadedBody
         if let preloadedBody, preloadedBody.html == nil, let header, preloadedBody.messageID == header.id {
             _messageBody = State(initialValue: preloadedBody)
+            _messageBodySourceID = State(initialValue: readerWorkflowSourceID)
             _inlineCIDReferencedContentIDs = State(
                 initialValue: MessageInlineCIDRenderPolicy.referencedContentIDs(in: preloadedBody.html)
             )
@@ -716,8 +716,8 @@ public struct MessageDetailView: View {
     }
 
     private var sourceKey: String {
-        guard let sourceID else { return "none" }
-        return "\(sourceID.accountID):\(sourceID.mailboxID)"
+        guard let sourceID else { return "account:\(backend.account.id)" }
+        return "mailbox:\(sourceID.accountID):\(sourceID.mailboxID)"
     }
 
     private var messageBodyStyle: MessageBodyStyle {
@@ -895,33 +895,7 @@ public struct MessageDetailView: View {
                         BrevDivider()
                     }
 
-                    if let readReceiptErrorMessage {
-                        BrevInlineStatus(message: readReceiptErrorMessage, tone: .danger, lineLimit: nil)
-                        BrevDivider()
-                    } else if let readReceiptStatusMessage {
-                        BrevInlineStatus(message: readReceiptStatusMessage, tone: .success, lineLimit: nil)
-                        BrevDivider()
-                    }
-
-                    if let readReceiptRequest = visibleReadReceiptRequest(for: header) {
-                        readReceiptSection(
-                            request: readReceiptRequest,
-                            header: header
-                        )
-                        BrevDivider()
-                    }
-
-                    if let readReceiptNotification = messageBody?.readReceiptNotification {
-                        readReceiptNotificationSection(readReceiptNotification)
-                        BrevDivider()
-                    }
-
-                    let sentReadReceiptNotifications = sentReadReceiptNotifications(for: header)
-                    if messageBody?.readReceiptNotification == nil,
-                       !sentReadReceiptNotifications.isEmpty {
-                        sentReadReceiptNotificationSection(sentReadReceiptNotifications)
-                        BrevDivider()
-                    }
+                    readReceiptSections(for: header)
 
                     if let listUnsubscribe = MessageListUnsubscribePresentation.resolve(
                         options: messageBody?.listUnsubscribe
@@ -1905,13 +1879,34 @@ public struct MessageDetailView: View {
         }
     }
 
-    private func visibleReadReceiptRequest(for header: MessageHeader) -> ReadReceiptRequest? {
-        guard !handledReadReceiptMessageIDs.contains(header.id) else { return nil }
-        return messageBody?.readReceiptRequest
+    @ViewBuilder
+    private func readReceiptSections(for header: MessageHeader) -> some View {
+        let body = activeMessageBody(for: header)
+        let id = SourceMessageID(sourceID: readerWorkflowSourceID, messageID: header.id)
+        let response = receiptResponses[id]
+        if let message = response.message {
+            BrevInlineStatus(message: message, tone: response == .failed ? .danger : .success, lineLimit: nil)
+            BrevDivider()
+        }
+        if response.canRespond || response == .sending, let request = body?.readReceiptRequest {
+            readReceiptSection(request: request, header: header, id: id)
+            BrevDivider()
+        }
+        if let notification = body?.readReceiptNotification {
+            readReceiptNotificationSection(notification)
+            BrevDivider()
+        } else {
+            let notifications = sentReadReceiptNotifications(for: header)
+            if !notifications.isEmpty {
+                sentReadReceiptNotificationSection(notifications)
+                BrevDivider()
+            }
+        }
     }
 
     @ViewBuilder
-    private func readReceiptSection(request: ReadReceiptRequest, header: MessageHeader) -> some View {
+    private func readReceiptSection(request: ReadReceiptRequest, header: MessageHeader, id: SourceMessageID) -> some View {
+        let isSendingReadReceipt = receiptResponses[id] == .sending
         let prompt = MessageDetailPresentation.readReceiptPrompt(for: request)
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             HStack(spacing: BrevSpacing.xs) {
@@ -1927,15 +1922,16 @@ public struct MessageDetailView: View {
                 .foregroundStyle(theme.textSecondary.color)
             HStack(spacing: BrevSpacing.sm) {
                 BrevButton(
-                    isSendingReadReceipt ? "Sending..." : prompt.sendTitle,
+                    isSendingReadReceipt ? String(localized: "Sending", bundle: .module) : prompt.sendTitle,
                     style: .primary
                 ) {
-                    Task { await sendReadReceipt(request, for: header) }
+                    guard receiptResponses.beginSending(for: id) else { return }
+                    Task { await sendReadReceipt(request, for: header, id: id) }
                 }
                 .disabled(isSendingReadReceipt || areActionsBlocked)
 
                 BrevButton(prompt.declineTitle, style: .secondary) {
-                    declineReadReceipt(for: header)
+                    receiptResponses.decline(for: id)
                 }
                 .disabled(isSendingReadReceipt)
             }
@@ -2008,19 +2004,7 @@ public struct MessageDetailView: View {
         )
     }
 
-    private func declineReadReceipt(for header: MessageHeader) {
-        handledReadReceiptMessageIDs.insert(header.id)
-        readReceiptErrorMessage = nil
-        readReceiptStatusMessage = "Read receipt declined."
-    }
-
-    private func sendReadReceipt(_ request: ReadReceiptRequest, for header: MessageHeader) async {
-        guard !isSendingReadReceipt else { return }
-        isSendingReadReceipt = true
-        readReceiptErrorMessage = nil
-        readReceiptStatusMessage = nil
-        defer { isSendingReadReceipt = false }
-
+    private func sendReadReceipt(_ request: ReadReceiptRequest, for header: MessageHeader, id: SourceMessageID) async {
         do {
             let draft = MessageReadReceiptDraftBuilder.draft(
                 for: request,
@@ -2032,10 +2016,9 @@ public struct MessageDetailView: View {
             } else {
                 _ = try await backend.send(draft: draft)
             }
-            handledReadReceiptMessageIDs.insert(header.id)
-            readReceiptStatusMessage = "Read receipt sent."
+            receiptResponses.finishSending(for: id, succeeded: true)
         } catch {
-            readReceiptErrorMessage = "Couldn't send read receipt: \(error.localizedDescription)"
+            receiptResponses.finishSending(for: id, succeeded: false)
         }
     }
 
@@ -2326,7 +2309,8 @@ public struct MessageDetailView: View {
     /// HTML into `HTMLBodyWebView` under the next message's identity before
     /// `reload()` runs.
     private func activeMessageBody(for header: MessageHeader) -> MessageBody? {
-        guard let messageBody, messageBody.messageID == header.id else { return nil }
+        guard let messageBody, messageBody.messageID == header.id,
+              messageBodySourceID == readerWorkflowSourceID else { return nil }
         return messageBody
     }
 
@@ -2807,7 +2791,7 @@ public struct MessageDetailView: View {
         beginMessageOpenTiming(messageID: header.id)
         let matchingPreload = preloadedBody?.messageID == header.id ? preloadedBody : nil
         // A preloaded HTML document still needs its own privacy analysis before display.
-        if matchingPreload == nil || matchingPreload?.html != nil || messageBody?.messageID != header.id {
+        if matchingPreload == nil || matchingPreload?.html != nil || activeMessageBody(for: header) == nil {
             let previewBody = MessageDetailPresentation.previewFallbackPlainText(header.snippet).map {
                 MessageBody(messageID: header.id, plainText: $0)
             }
@@ -3019,6 +3003,7 @@ public struct MessageDetailView: View {
     private func setMessageBody(_ body: MessageBody?, analysis: ReaderHTMLAnalysis = ReaderHTMLAnalysis(nil)) {
         bodyHTMLAnalysis = analysis
         messageBody = body
+        messageBodySourceID = body == nil ? nil : readerWorkflowSourceID
         messageBodyRevision &+= 1
     }
 
