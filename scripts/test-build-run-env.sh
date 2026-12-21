@@ -156,7 +156,11 @@ if ! grep -q 'IMAPAccountConnector(' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
   exit 1
 fi
 
-smoke_output="$("$ROOT/scripts/imap-smtp-live-smoke.sh" 2>&1)"
+# A developer's .env.local can repopulate the unset credentials. Exercise the
+# skip path in an isolated root with no account settings or provider packages.
+mkdir -p "$TMP_APP_BUNDLE/scripts"
+cp "$ROOT/scripts/imap-smtp-live-smoke.sh" "$TMP_APP_BUNDLE/scripts/"
+smoke_output="$("$TMP_APP_BUNDLE/scripts/imap-smtp-live-smoke.sh" 2>&1)"
 case "$smoke_output" in
   *"imap-smtp-live-smoke: skipped"* ) ;;
   * )
