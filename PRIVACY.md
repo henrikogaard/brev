@@ -169,14 +169,17 @@ Settings may still use its bundle-derived UUID Keychain service for AI provider
 secrets; this is not a claim that every Keychain API is disabled. Production
 credential migration is skipped.
 
-For explicitly authorized body/attachment QA only, the separate
-`--isolated-mock-content-qa` flag adds network-client and user-selected-file
-read-only permissions to the sandbox (ADR-0092). The signed bundle marker and
+For explicitly authorized body, attachment and print preview QA, the separate
+`--isolated-mock-content-qa` flag adds network-client access, read-only access
+to user-selected files and printing (ADR-0092). The signed bundle marker and
 exact permission set must match at build verification and startup. This removes
 the OS-level outbound-network prohibition, not the mock-only data boundary or
 default remote-content blocking. Generated picker fixtures are the only files
 authorized for these tests. No App Group, broad filesystem, file-write, system
-Contacts/Calendar or iCloud access is granted. Strict and shipping defaults remain unchanged.
+Contacts/Calendar or iCloud access is granted. Strict mock builds cannot print.
+
+The macOS app uses the system print dialog when you choose Print for a
+message or conversation. You can review the preview and cancel before printing.
 
 The mail widget extension renders a `WidgetSnapshot.json` file the app
 writes into the shared App Group container after each sync — unread

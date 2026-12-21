@@ -526,12 +526,12 @@ embedded widgets and shared attachment handoff are disabled. Local environment
 files and OAuth build values are ignored. Ordinary `--mock` is **not** this
 isolation guarantee.
 
-Only with explicit approval for body/attachment QA, select
+Only with explicit approval for body, attachment or print preview QA, select
 `--isolated-mock-content-qa` instead (ADR-0092). It retains every UUID/mock/data
-guard, but adds network-client and user-selected-file read-only permissions.
+guard and adds outbound network access, read-only access to files you select, and printing.
 This profile no longer has an OS-level outbound-network block. Remote message
 content remains blocked by default; use generated picker fixtures only, never
-live accounts or personal files. The strict flag and release signing are unchanged.
+live accounts or personal files. Cancel the print dialog after inspecting the preview.
 
 Use `--build-only` to verify the generated bundle and empty sandbox location
 before launching it explicitly. The command prints that build's exact identity
