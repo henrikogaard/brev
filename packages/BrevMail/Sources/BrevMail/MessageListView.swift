@@ -5992,7 +5992,7 @@ struct MessageListRow: View {
         #if os(iOS)
         .accessibilityAction { onActivate() }
         #else
-        .accessibilityAction(named: "Open", onActivate)
+        .accessibilityAction(named: Text("Open", bundle: .module), onActivate)
         #endif
         .accessibilityThreadToggleAction(
             isThreadExpanded: isThreadExpanded,

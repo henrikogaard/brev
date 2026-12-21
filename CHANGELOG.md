@@ -4,6 +4,8 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Fixed: on iPhone at accessibility text sizes (`AX3`/`AX5`), localized compact navigation titles such as Norwegian `Innboks` now scale cleanly within the inline toolbar instead of truncating to `Innb...` (#281).
+- Fixed: Norwegian VoiceOver/accessibility labels for the compose message body (`Meldingstekst`) and Mac message-list row `Open` action (`Åpne`) are now localized instead of speaking English (#281).
 - Fixed: links and quoted metadata in Light-paper Compose Preview and "Original colors" HTML reader views now stay legible when using dark themes such as Graphite, Carbon, Obsidian, and Brev Mono Dark instead of inheriting pale dark-mode link colors (#278).
 - Fixed: closing a Mac compose window (`Cmd-W` or the close button) after attaching files now uploads pending attachments with the saved draft instead of silently dropping them (#278).
 - Fixed: on Mac, opening All Inboxes and pressing the Down arrow with no message selected now selects the first message instead of leaving focus outside the list; holding Up or Down in All Inboxes now repeats like folder lists (#269).

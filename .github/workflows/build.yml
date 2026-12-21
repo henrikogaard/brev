@@ -258,6 +258,7 @@ jobs:
             -only-testing:BrevMailTests/ComposeBodyEditorAppearanceIOSTests \
             -only-testing:BrevMailTests/ComposeDraftPreservationIOSTests \
             -only-testing:BrevMailTests/ComposeListIOSTests \
+            -only-testing:BrevMailTests/IOSNativeAcceptanceHostedTests \
             test
 
       - name: Test stable non-WebKit BrevMail snapshots on iOS Simulator

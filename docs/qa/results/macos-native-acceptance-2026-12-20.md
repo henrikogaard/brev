@@ -28,8 +28,18 @@
 | Narrow (`900×720`) & wide (`1440×820`) layouts | Pass | Both layouts rendered cleanly without overlapping panes or unreachable controls. |
 | Norwegian (`-AppleLanguages (nb)`) UI audit | Pass | All visible sidebar folders (`Alle innbokser`, `Innboks`, `Utkast`, `Sendt`, `Søppelpost`, `Søppel`, `Arkiver`), Settings categories (`Kontoer`, `Utseende`, `Postkasser`, `Skriving`, `Varsler`, `Regler`, `Personvern`, `Synkronisering`, `Om og oppdateringer`, `Utvikler`), and Notifications rows localized cleanly with zero raw untranslated UI keys observed. |
 
-## 3. Explicitly open (not exercised in this macOS-only pass)
+## 3. Round 3 OS Accessibility Toggles & Live AX Localization Audit (`fix/ios-ax3-title-and-native-qa`)
 
-- All iOS native mail acceptance items (`#281` iOS section — requires iOS Simulator / physical iPhone).
-- iOS Settings snapshots, iOS accessibility text sizes (`AX3`), portrait/landscape iPhone/iPad checks, and macOS/iOS High Contrast, Reduced Transparency, and Reduced Motion OS toggle runs.
-- Physical `DEVELOPMENT_TEAM`-signed iOS Keychain persistence checks.
+- **Build:** `./script/build_and_run.sh --isolated-mock --build-only` on `studio-devbox` (macOS 27.3, Xcode 27.2), strict UUID-only identity `eu.brevmail.brev.test.mock.8068EB90-F30D-427F-90FC-E02B602BC21D`.
+- **OS accessibility flags:** Enabled `com.apple.universalaccess` `increaseContrast=1`, `reduceTransparency=1`, and `reduceMotion=1` during the run, visually inspected all 13 screenshots + 6 live AX tree dumps, and strictly restored all three keys back to their pre-run `unset` (`null`) state afterward.
+
+| Check | Languages / Modes | Result | Observed |
+|---|---|---|---|
+| High Contrast + Reduce Transparency + Reduce Motion readability | `en` (Light Paper), `nb` (Dark Graphite), wide (`1440×820`) & narrow (`960×700`) | Pass | Focus rings, card borders, segmented controls (`Privacy \| Security \| Agent access`, `Sender \| Mailbox chat`, `Kontoer \| Kalender, kontakter og oppgaver`), workspace dock selection outline, and toolbar capsules rendered with crisp high-contrast outlines and opaque surfaces (`a01`–`a12`). |
+| Keyboard-only focus & shortcuts under OS accessibility flags | `en` & `nb` | Pass | Verified `⌘F` focused `AXTextField (Search Mail)` (`help="Search, like “from Maya last week”"`), `Escape` exited, `⌘N`/`⌘W` opened/closed Compose (`Send`, `Later`, `Format`, `Attach`, `Compose Actions`), and `⌘,` opened Settings (`Privacy & Security` / `Appearance -> Light` / `Accounts`). |
+| Live Norwegian AX tree localization audit | `nb` (`ax-nb-main.txt` `96` nodes, `ax-nb-compose.txt` `33` nodes, `ax-nb-settings.txt` `64` nodes) | **2 defects caught & fixed** | Caught two unlocalized English AX strings inside Norwegian UI: `AXTextArea (Message body)` (missing `"Message body"` entry in `BrevMail` `Localizable.xcstrings`, added `"Meldingstekst"`) and macOS row custom action `"Open"` (`MessageListView.swift:5995` passed raw `"Open"` instead of `Text("Open", bundle: .module)` for existing `"Åpne"` translation). Covered by `ComposeCopyLocalizationTests`. |
+
+## 4. Explicitly Open (Not Exercised on macOS)
+
+- Live macOS VoiceOver spoken navigation walkthrough.
+- Physical `DEVELOPMENT_TEAM`-signed iPhone checks and hosted iOS 26.5 snapshot baseline sign-off (see `docs/qa/results/ios-native-acceptance-2026-12-20.md`).

@@ -695,5 +695,75 @@ struct PhoneMailboxSnapshotTests {
                        named: dark ? "dark" : "light",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
+
+    @Test(
+        "Norwegian compact accessibility heading stays visible without truncation in the navigation bar",
+        arguments: [DynamicTypeSize.accessibility3, .accessibility5]
+    )
+    func compactAccessibilityHeading(size: DynamicTypeSize) {
+        let theme = BrevTheme.graphite
+        let category: UIContentSizeCategory = size == .accessibility5
+            ? .accessibilityExtraExtraExtraLarge
+            : .accessibilityExtraLarge
+        let maxWidth = MailRootMessageListTitlePolicy.compactHeadingMaxWidth(
+            isAccessibilitySize: size.isAccessibilitySize,
+            isVerticalSplit: false
+        )
+        let view = NavigationStack {
+            VStack(spacing: 0) {
+                Color.clear.frame(height: 1)
+                Spacer()
+            }
+            .background(theme.bgPrimary.color)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {} label: {
+                        Label("Back", systemImage: "chevron.backward").labelStyle(.iconOnly)
+                    }
+                }
+                ToolbarItem(placement: .principal) {
+                    MailCompactListHeading(
+                        title: "Innboks",
+                        subtitle: "11 uleste",
+                        unreadCount: 11,
+                        isCompactWidth: true,
+                        maxWidth: maxWidth
+                    )
+                }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button {} label: {
+                        Label("Compose", systemImage: "square.and.pencil").labelStyle(.iconOnly)
+                    }
+                    Button {} label: {
+                        Label("Filter", systemImage: "line.3.horizontal.decrease").labelStyle(.iconOnly)
+                    }
+                    Button {} label: {
+                        Label("Select", systemImage: "checkmark.circle").labelStyle(.iconOnly)
+                    }
+                }
+            }
+        }
+        .brevTheme(theme)
+        .environment(\.colorScheme, .dark)
+        .environment(\.horizontalSizeClass, .compact)
+        .environment(\.dynamicTypeSize, size)
+        .environment(\.locale, Locale(identifier: "nb_NO"))
+
+        let host = UIHostingController(rootView: view)
+        host.overrideUserInterfaceStyle = .dark
+        let traits = UITraitCollection(traitsFrom: [
+            .init(displayScale: 2),
+            .init(horizontalSizeClass: .compact),
+            .init(userInterfaceStyle: .dark),
+            .init(preferredContentSizeCategory: category)
+        ])
+        assertSnapshot(
+            of: host,
+            as: .image(size: CGSize(width: 390, height: 140), traits: traits),
+            named: size == .accessibility5 ? "nb-ax5" : "nb-ax3",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
+    }
 }
 #endif

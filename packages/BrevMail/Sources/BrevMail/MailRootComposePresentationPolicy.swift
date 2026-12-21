@@ -187,6 +187,25 @@ enum MailRootMessageListTitlePolicy {
         return count > 0 ? count : nil
     }
 
+    /// Maximum width for the compact `.principal` navigation bar heading.
+    /// UIKit's inline navigation bar drops `.principal` views wider than ~64 pt
+    /// alongside leading/trailing accessibility toolbar controls, so compact
+    /// accessibility headings stay capped at 64 pt while vertical split panes
+    /// use 72 pt at standard text sizes.
+    static func compactHeadingMaxWidth(
+        isAccessibilitySize: Bool,
+        isVerticalSplit: Bool
+    ) -> CGFloat? {
+        if isAccessibilitySize { return 64 }
+        return isVerticalSplit ? 72 : nil
+    }
+
+    /// Minimum scale factor for the compact navigation heading title so
+    /// localized mailbox names (such as Norwegian `"Innboks"`) fit cleanly
+    /// inside the 64 pt accessibility toolbar slot without truncating to
+    /// `"Innb..."` or dropping below readable headline scale (~15.8 pt bold).
+    static let compactHeadingTitleMinimumScaleFactor: CGFloat = 0.72
+
     /// Account scope and unread count for a compact navigation bar or spoken title.
     static func subtitle(context: String? = nil, unreadCount: Int?, unreadFirst: Bool = false) -> String? {
         var parts: [String] = []
