@@ -342,13 +342,25 @@ struct ComposeViewMacOSSnapshotTests {
         host.view.frame = CGRect(x: 0, y: 0, width: 700, height: 520)
         host.view.needsLayout = true
         host.view.layoutSubtreeIfNeeded()
+        // The reference reserves space for a non-overlay scrollbar. AppKit
+        // otherwise changes the table and code width with the host's pointer.
+        let scrollView = try #require(Self.editor(in: host.view)?.enclosingScrollView)
+        scrollView.scrollerStyle = .legacy
+        scrollView.layoutSubtreeIfNeeded()
 
+        // Allow sub-visible differences in the antialiased inline badge while
+        // checking every pixel, including all table and code block edges.
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 700, height: 520)),
+            as: .image(perceptualPrecision: 0.98, size: CGSize(width: 700, height: 520)),
             named: "rich-compose-elements-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
+    }
+
+    private static func editor(in view: NSView) -> ComposeRichTextView? {
+        if let editor = view as? ComposeRichTextView { return editor }
+        return view.subviews.lazy.compactMap { editor(in: $0) }.first
     }
 
     private static func makeSnapshotBadgePNG(theme: BrevTheme) -> Data? {
