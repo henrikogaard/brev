@@ -84,14 +84,14 @@ precondition(eligible.count == 1 && eligible.first?.0 == "sent" && eligible.firs
 precondition(!GmailSmokeScope.isDelivery(id: "", subject: subject, sentID: "", expectedSubject: subject))
 
 let existing: Set<String> = ["old"]
-let rejected: [[String]] = [[], [""], ["old"], ["old", "new"], ["new", "second"]]
+let rejected: [[String]] = [[], [""], ["old"], ["different"], ["old", "new"], ["new", "second"]]
 for candidates in rejected {
     do {
-        _ = try GmailSmokeScope.newBlockID(existing: existing, matching: candidates)
+        _ = try GmailSmokeScope.newBlockID(saved: "new", existing: existing, matching: candidates)
         fatalError("unverified block rule selected")
     } catch SmokeScopeError.unverifiedTarget {}
 }
-let created = try GmailSmokeScope.newBlockID(existing: existing, matching: ["new"])
+let created = try GmailSmokeScope.newBlockID(saved: "new", existing: existing, matching: ["new"])
 precondition(created == "new")
 EOF
 swift "$SCRATCH/check.swift"

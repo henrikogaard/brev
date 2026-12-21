@@ -14,12 +14,12 @@ enum GmailSmokeScope {
         !sentID.isEmpty && id == sentID && subject == expectedSubject
     }
 
-    // Block Sender can succeed without creating anything if the filter already exists.
-    static func newBlockID(existing: Set<String>, matching: [String]) throws -> String {
-        guard matching.count == 1, let id = matching.first, !id.isEmpty, !existing.contains(id) else {
+    // A concurrent matching filter must never become a cleanup target.
+    static func newBlockID(saved: String, existing: Set<String>, matching: [String]) throws -> String {
+        guard !saved.isEmpty, !existing.contains(saved), matching == [saved] else {
             throw SmokeScopeError.unverifiedTarget
         }
-        return id
+        return saved
     }
 }
 

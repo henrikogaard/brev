@@ -693,8 +693,7 @@ func run() async -> Int32 {
             let matching = try await rules.serverRules(for: source).filter {
                 $0.conditions == [.senderContains(blockAddress)] && $0.actions == [.archive, .delete]
             }.map(\.id)
-            let id = try GmailSmokeScope.newBlockID(existing: before, matching: matching)
-            guard id == saved.id else { throw SmokeScopeError.unverifiedTarget }
+            let id = try GmailSmokeScope.newBlockID(saved: saved.id, existing: before, matching: matching)
             pendingRuleIDs.insert(id)
             blockRuleID = id
         }
