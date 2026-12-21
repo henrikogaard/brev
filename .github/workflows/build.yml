@@ -159,10 +159,9 @@ jobs:
             # gate. Run that suite in a fresh process after the main suite so
             # concurrent AppSession demo tests cannot leak global state into it.
             test_args+=(--skip 'BrevMailTests\.ContactsAccessPolicyTests')
-            # These tests need the main actor to service a hosted Find window
-            # and a mailbox callback before their safety deadlines. Keep the
-            # full parallel suite from starving those callbacks.
-            main_actor_suites='BrevMailTests\.(MessageBodyStyleTests|MailConcurrentWorkTests)'
+            # Keep parallel tests from starving the main actor while a Find
+            # window, mailbox callback or transient Copy confirmation is active.
+            main_actor_suites='BrevMailTests\.(MessageBodyStyleTests|MailConcurrentWorkTests|SignInCodeArrivalControllerTests|SignInCodePanelTests)'
             test_args+=(--skip "$main_actor_suites")
           fi
           if [[ '${{ matrix.package }}' == 'BrevMail' ]] &&

@@ -209,7 +209,8 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
     /// brief "Copied" confirmation, schedules conditional clipboard clear, and
     /// dismisses the panel.
     public func copyActiveCode() {
-        guard let active = activePresentation,
+        // A second click during the confirmation must not repeat the after-use action.
+        guard !didCopyActiveCode, let active = activePresentation,
               case .code(let rawCode) = active.content else { return }
         let changeCount = pasteboard.writeConcealed(rawCode)
         didCopyActiveCode = true
@@ -429,12 +430,16 @@ public final class SignInCodePanelController: SignInCodePresenting {
     var panelForTesting: NSPanel? { panel }
     #endif
 
-    public init(
+    public convenience init(
         themeProvider: @escaping @MainActor () -> BrevTheme = { .brevMonoLight },
         pasteboard: any SignInCodePasteboardWriting = SystemSignInCodePasteboard()
     ) {
+        self.init(themeProvider: themeProvider, stateController: SignInCodePanelStateController(pasteboard: pasteboard))
+    }
+
+    init(themeProvider: @escaping @MainActor () -> BrevTheme, stateController: SignInCodePanelStateController) {
         self.themeProvider = themeProvider
-        stateController = SignInCodePanelStateController(pasteboard: pasteboard)
+        self.stateController = stateController
     }
 
     public func present(_ presentation: SignInCodePresentation) {
@@ -534,17 +539,18 @@ public final class SignInCodePanelController: SignInCodePresenting {
     private func installAppLocalEscapeMonitor() {
         guard localKeyMonitor == nil else { return }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard event.keyCode == 53 else { return event }
-            let handled = MainActor.assumeIsolated { () -> Bool in
-                guard let self else { return false }
-                let dismissed = self.stateController.handleEscapeKey()
-                if dismissed {
-                    self.renderCurrentPanel()
-                }
-                return dismissed
+            let keyCode = event.keyCode
+            let handled = MainActor.assumeIsolated {
+                self?.handleLocalKeyDown(keyCode) ?? false
             }
             return handled ? nil : event
         }
+    }
+
+    func handleLocalKeyDown(_ keyCode: UInt16) -> Bool {
+        guard keyCode == 53, stateController.handleEscapeKey() else { return false }
+        renderCurrentPanel()
+        return true
     }
 
     private func startAutoHideWatcher() {
