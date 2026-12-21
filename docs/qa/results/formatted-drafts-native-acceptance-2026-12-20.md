@@ -134,3 +134,93 @@ IDs and decoded bytes. Recovery hints were checked separately.
   the complete reader typography and control-state matrix on this build,
   physical iOS verification and publication of an annotated recording remain
   open. No live account, actual print job or production install was involved.
+
+## 6. Native checks on the source merged in #498 (2026-12-21)
+
+All results here use synthetic messages on the physical macOS 27.3 desktop
+of `studio-devbox` with Xcode 27.2. The input was a verified archive of
+`450829e9d4dba3418aa510f2541f462e58eeea8f`. Its Git tree matches the
+squash merge `6e5f6bfb` on `main`. The isolated build used
+`--isolated-mock-content-qa --build-only`. Its bundle UUID was
+`F4118F2F-E105-4536-BDA6-22203E87D92D`. The container and Application Scripts
+folder were absent before first launch. Checks covered the ad hoc signature,
+test and content-QA markers, absence of plug-ins and the executable path
+for each PID. The only entitlements were sandbox, network client, read-only
+access to user-selected files and printing. No live account or production
+install was used.
+
+| Check | Expected | Observed |
+|---|---|---|
+| Locally unavailable attachment | Refuse editing when an attachment has no local draft bytes | Moved the synthetic Q4 report from Inbox to Drafts. The attachment indicator remained. Double-click displayed “Attachments for this draft are not available locally. The draft was left unchanged.” The original row and reader stayed visible. There was no compose window, journal entry or recovery hint. This covers the mock equivalent of a server-only attachment. |
+| Editor input | Preserve separate rich runs, a newline, a link and pending emphasis | Keyboard selection and ⌘B/I/U produced bold, bold-italic, italic and underline. The Format toolbar’s Insert Link action added linked text on line two. Clicking Italic at the beginning and typing inserted an italic prefix without changing the other runs. |
+| Recovery without the canonical draft | Explain why the hint cannot be used and avoid recreating an incomplete draft | Waited until the hint matched the full edited text and subject. Force-quit only the verified mock PID. The in-memory draft vanished on restart. ⌘N opened a blank composer explaining that any saved copy was still in Drafts. The stale hint cleared after dismissal. |
+| Remote images | Require explicit consent to download | The Porkbun renewal message displayed the blocked-content banner, alt text and download controls. Neither download option was selected. This was a UI check without packet capture. |
+| Printing | Reader preferences should leave the preview unchanged | The same two-message thread produced byte-identical PNG captures of the native print panel with Serif/Large and rich rendering on, then Monospaced/Small and rich rendering off. Page two appeared blank in both. Both panels were canceled without submitting a print job. |
+| Unsupported table | Explain the refusal and leave the saved draft untouched | A synthetic styled table opened with a safety explanation, dimmed send and formatting controls, and Close. The decoded five-record journal matched its prior state after Close. No recovery hint appeared. |
+| Save without editing | Preserve the stored rich body and every other field | Used Compose actions → Save Draft for the supported orchard message. The complete decoded journal matched. |
+| Reopen, edit and close | Preserve pending traits and existing runs through appearance changes, then update the selected reader | Set italic at the start of the body, switched the editor Light → Dark → Light and typed “Early ”. Closing with ⌘W prepended `<em>Early </em>` to the original HTML. The only other change in that draft record was its projection date. The reader and reopened composer both showed the new emphasis and original link. The hint cleared after dismissal. |
+| Reader and compose controls | Show focus, selection and disabled states | Search Mail showed a focus ring and filtered the list. The active draft row was highlighted. The composer showed a text selection, an insertion point and a dimmed Send button with no recipient. The link sheet enabled Insert only after a destination was present. |
+
+### Reader typography
+
+The fixture contained one standalone message and a two-message thread,
+all with identical HTML. Each combination below was captured in Detail
+and Thread at 960 × 760 and 1440 × 820 points, with rich rendering on
+and off. The app clamped the requested narrow window to 960 points.
+A capture counted only after checking the selected subject, layout and
+rendered body.
+
+| Family | Small | Medium | Large |
+|---|---:|---:|---:|
+| System | 8/8 | 8/8 | 8/8 |
+| Rounded | 8/8 | 8/8 | 8/8 |
+| Serif | 8/8 | 8/8 | 8/8 |
+| Monospaced | 8/8 | 8/8 | 8/8 |
+
+All 96 views showed the bold, italic, combined and underlined runs,
+line breaks and “Field map” link. Longer lines wrapped at narrow widths.
+Some sender names or addresses were shortened in the narrow header.
+The stored HTML for all three messages matched the input after the sweep.
+The test URL was not opened.
+
+### Metadata and refresh after Save Draft
+
+Used a synthetic canceled record with an owned 47-byte attachment, To,
+Cc, Bcc, subject, thread and identity IDs, a future date on the draft and
+`signAndEncrypt`. The record was outside the send queue. Brev displayed
+the scheduled date and warned that the mock account cannot sign or encrypt.
+No delivery or cryptographic operation was attempted.
+
+| Action | Expected | Observed |
+|---|---|---|
+| Save without edits, then reopen | Preserve the full record and display the file | The decoded record matched, including all IDs and attachment bytes. The composer showed the file as ready. |
+| Set bold at the start of italic text, change System/Large to Serif/Small, type “Fresh ” and save | Preserve pending emphasis and existing HTML | The new prefix serialized as `<strong><em>Fresh </em></strong>` followed by the exact prior HTML. The open editor body still looked like the old font. Reopening showed the new font and size. |
+| Inspect the selected draft after Save | List and reader should agree with the record | **Mismatch.** The list started with “Fresh”. The reader still showed the previous plain snippet starting with “Early” and no attachment. Reopening showed the correct draft. Selecting another draft and returning restored the rich reader and file. |
+| Add “Today ” in the same editor settings and save again | Both panes should show “Today Fresh” | **Mismatch.** The reader now matched the saved record, but the list still started with “Fresh” on a later read. After relaunch both showed “Today Fresh” and the file was present. |
+
+For both edits the only changes to the record were the draft HTML and
+projection date. All other records matched, the recovery hint cleared and
+the attachment ID and payload survived relaunch. These observations are
+specific to the synthetic canceled draft. They do not establish a cause or
+live-provider behavior.
+
+### Automated coverage and remaining acceptance
+
+- 181 focused tests passed in 16 suites. `ComposeDraftPreservationTests`
+  covered pending restoration, both cancellation paths and the four
+  metadata/attachment combinations. During suspended lookup the harness
+  recorded zero writes and body reads. Task cancellation retained the
+  hint. Explicit Close cleared it. `ComposeDraftRestorationTests` covered
+  server-only attachments and `MessageBodyStyleTests` covered all 12
+  family and size combinations.
+- Section 5's successful attached-draft recovery on `724242e3` used the
+  same application code. Only this report and the work log changed between
+  that commit and `450829e9`. This run separately exercised missing proof.
+- Keep the refresh mismatches, apparent blank print page, live editor
+  font refresh, interactive cancellation during a pending lookup, hover
+  and held-down controls open. The unchanged mock reads from memory and
+  offers no pause between lookup and restoration. The hosted tests do
+  not replace that interactive check.
+- A captioned, window-only time-lapse of the synthetic run is private for
+  maintainer review. It contains discrete captures, with no desktop video
+  or audio. Publication remains open. No physical iOS device was tested.
