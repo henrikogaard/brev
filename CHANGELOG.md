@@ -9,7 +9,7 @@ All notable changes to Brev are documented here.
 - Read receipt prompts and responses stay with the right message when switching accounts. Failed sends now show a localized retry message (#281).
 - VoiceOver identifies the selected message or checked rows and announces whether a conversation is expanded or collapsed (#281).
 - Gmail keeps cached messages, drafts and queued changes in the right mailbox. A queued label change reports a conflict if the label was deleted, even if another label has the old ID as its name (#284).
-- Save to Google Drive offers to reconnect if access expires while choosing a folder or preparing an event attachment (#3).
+- Save to Google Drive offers to reconnect if access expires while choosing a folder or preparing an event attachment. The conflict dialog explains how to keep both files and marks Replace as destructive (#3).
 - On iPhone, opening a message in All Inboxes, a smart view or a saved search keeps the reader open. Updating the list after a swipe no longer opens another message automatically (#281).
 - Contact edits stay with the account that owns the contact. Switching accounts for a new contact clears group choices from the previous account. Moving between address books on the same account preserves them (#3).
 - Fixed: the Drafts list and reader refresh together after saving, including when an edit keeps the same message ID. The reader now shows the saved formatting and attachments (#278).

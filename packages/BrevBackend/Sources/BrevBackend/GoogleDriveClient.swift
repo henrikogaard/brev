@@ -263,7 +263,7 @@ public struct GoogleDriveClient: Sendable {
             "Bearer " + accessToken, forHTTPHeaderField: "Authorization"
         )
         let (data, response) = try await send(request)
-        try expectSuccess(response)
+        try expectSuccess(response, data: data)
         return data
     }
 
@@ -288,12 +288,8 @@ public struct GoogleDriveClient: Sendable {
             "Bearer " + accessToken, forHTTPHeaderField: "Authorization"
         )
         let (data, response) = try await send(request)
-        if response.statusCode == 400 || response.statusCode == 403 {
-            // Google answers 400/403 when the type has no export for
-            // the requested format.
-            throw DriveError.exportUnsupported
-        }
-        try expectSuccess(response)
+        if response.statusCode == 400 { throw DriveError.exportUnsupported }
+        try expectSuccess(response, data: data, forbidden: .exportUnsupported)
         return data
     }
 
@@ -363,8 +359,8 @@ public struct GoogleDriveClient: Sendable {
         return try decode(File.self, data: responseData, response: response)
     }
 
-    /// Whether a Brev-created file with this name already exists in the
-    /// folder — the save flow's conflict check. `drive.file` only
+    /// Looks for a visible file with this name in the selected folder.
+    /// A name match does not identify the creator. `drive.file` only
     /// lists files Brev created or the user opened, so a miss does not
     /// prove the folder lacks a same-named user file.
     public func existingFile(
@@ -404,7 +400,7 @@ public struct GoogleDriveClient: Sendable {
         return list.files?.first
     }
 
-    /// Overwrites the bytes of a file Brev owns — the save flow's
+    /// Overwrites the chosen file's bytes through the save flow's
     /// "Replace existing" path. The name is preserved; only content
     /// and MIME type change.
     @discardableResult
@@ -480,12 +476,24 @@ public struct GoogleDriveClient: Sendable {
         }
     }
 
-    private func expectSuccess(_ response: HTTPURLResponse) throws {
+    private func expectSuccess(
+        _ response: HTTPURLResponse,
+        data: Data,
+        forbidden: DriveError = .invalidResponse
+    ) throws {
         switch response.statusCode {
         case 200 ..< 300:
             return
-        case 401, 403:
+        case 401:
             throw DriveError.authenticationRequired
+        case 403:
+            // A file or folder can deny access even when the account has a valid grant.
+            // Only a scope challenge should send the user through consent again.
+            let challenge = response.value(forHTTPHeaderField: "WWW-Authenticate")
+            if challenge?.contains("insufficient_scope") == true || Self.isScopeError(data) {
+                throw DriveError.authenticationRequired
+            }
+            throw forbidden
         case 404:
             throw DriveError.notFound
         default:
@@ -493,12 +501,20 @@ public struct GoogleDriveClient: Sendable {
         }
     }
 
+    private static func isScopeError(_ data: Data) -> Bool {
+        guard let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let error = envelope["error"] as? [String: Any],
+              let entries = error["errors"] as? [[String: Any]]
+        else { return false }
+        return entries.contains { $0["reason"] as? String == "insufficientPermissions" }
+    }
+
     private func decode<T: Decodable>(
         _ type: T.Type,
         data: Data,
         response: HTTPURLResponse
     ) throws -> T {
-        try expectSuccess(response)
+        try expectSuccess(response, data: data)
         do {
             return try JSONDecoder.drive.decode(type, from: data)
         } catch {

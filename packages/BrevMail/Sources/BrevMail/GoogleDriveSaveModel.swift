@@ -129,7 +129,7 @@ final class GoogleDriveSaveModel {
         }
     }
 
-    /// Explicitly replaces the named Brev copy, if one was found.
+    /// Replaces the matched file only after the user chooses Replace.
     func replaceConflict() {
         guard let existingConflict = conflict,
               Self.canReplace(

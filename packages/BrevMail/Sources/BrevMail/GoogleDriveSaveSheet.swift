@@ -107,34 +107,7 @@ struct GoogleDriveSaveSheet: View {
                 dismiss()
             }
         }
-        .alert(
-            String(localized: "A file with this name exists", bundle: .module),
-            isPresented: Binding(
-                get: { model.conflict != nil },
-                set: { _ in }
-            )
-        ) {
-            if let conflict = model.conflict,
-               GoogleDriveSaveModel.canReplace(
-                   conflictID: conflict.id,
-                   originalFileID: model.originalFileID
-               ) {
-                Button(String(localized: "Replace", bundle: .module)) {
-                    model.replaceConflict()
-                }
-            }
-            Button(String(localized: "Keep Both", bundle: .module)) {
-                model.keepBoth()
-            }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
-                model.cancelConflict()
-            }
-        } message: {
-            Text(
-                "Brev can replace the copy it uploaded earlier, or keep both files.",
-                bundle: .module
-            )
-        }
+        .modifier(GoogleDriveConflictAlert(model: model))
     }
 
     @ViewBuilder
@@ -216,5 +189,41 @@ struct GoogleDriveSaveSheet: View {
     private func cancelAndDismiss() {
         model.cancel()
         dismiss()
+    }
+}
+
+/// Offers a safe copy for every match and never offers to overwrite the event's source.
+struct GoogleDriveConflictAlert: ViewModifier {
+    let model: GoogleDriveSaveModel
+
+    func body(content: Content) -> some View {
+        content.alert(
+            String(localized: "A file with this name exists", bundle: .module),
+            isPresented: Binding(
+                get: { model.conflict != nil },
+                set: { _ in }
+            )
+        ) {
+            if let conflict = model.conflict,
+               GoogleDriveSaveModel.canReplace(
+                   conflictID: conflict.id,
+                   originalFileID: model.originalFileID
+               ) {
+                Button(String(localized: "Replace", bundle: .module), role: .destructive) {
+                    model.replaceConflict()
+                }
+            }
+            Button(String(localized: "Keep Both", bundle: .module)) {
+                model.keepBoth()
+            }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
+                model.cancelConflict()
+            }
+        } message: {
+            Text(
+                "Choose “Keep Both” to save a copy without changing the existing file.",
+                bundle: .module
+            )
+        }
     }
 }

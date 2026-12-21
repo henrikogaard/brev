@@ -285,7 +285,7 @@ struct GoogleDriveClientTests {
         }
     }
 
-    @Test("401/403 map to authenticationRequired, 404 to notFound")
+    @Test("Only credential and scope failures require consent, while missing files stay distinct")
     func errorMapping() async throws {
         let stub = StubTransport()
         let client = makeClient(stub)
@@ -295,6 +295,26 @@ struct GoogleDriveClientTests {
             throws: GoogleDriveClient.DriveError.authenticationRequired
         ) {
             try await client.metadata(fileID: "f1", accessToken: "tok")
+        }
+
+        stub.handler = { _ in
+            Self.response(403, json: #"{"error":{"errors":[{"reason":"insufficientPermissions"}]}}"#)
+        }
+        await #expect(throws: GoogleDriveClient.DriveError.authenticationRequired) {
+            try await client.metadata(fileID: "f1", accessToken: "tok")
+        }
+
+        await #expect(throws: GoogleDriveClient.DriveError.authenticationRequired) {
+            try await client.export(fileID: "f1", mimeType: "application/pdf", accessToken: "tok")
+        }
+
+        stub.handler = { _ in
+            Self.response(403, json: #"{"error":{"errors":[{"reason":"insufficientFilePermissions"}]}}"#)
+        }
+        await #expect(throws: GoogleDriveClient.DriveError.invalidResponse) {
+            try await client.create(
+                name: "copy.txt", mimeType: "text/plain", data: Data([1]), parentFolderID: "read-only", accessToken: "tok"
+            )
         }
 
         stub.handler = { _ in Self.response(404) }

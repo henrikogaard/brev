@@ -222,6 +222,17 @@
         }
       }
     },
+    "Choose “Keep Both” to save a copy without changing the existing file.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg «Behold begge» for å lagre en kopi uten å endre den eksisterende filen."
+          }
+        }
+      }
+    },
     "Couldn’t allow editing": {
       "extractionState": "manual",
       "localizations": {
@@ -4489,17 +4500,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Brev blokkerte %@."
-          }
-        }
-      }
-    },
-    "Brev can replace the copy it uploaded earlier, or keep both files.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brev kan erstatte kopien som ble lastet opp tidligere, eller beholde begge filene."
           }
         }
       }
