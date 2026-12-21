@@ -531,8 +531,8 @@ actor IMAPSMTPBackendState {
         stagedAttachmentsByID[attachmentID]
     }
 
-    func discardDraft(draftID: String) {
-        let staged = stagedDraftsByID[draftID]
+    func discardDraft(draftID: String, ifMatching staged: Draft?) throws {
+        try validateIMAPDraftRemoval(draftID: draftID, expected: staged) { stagedDraftsByID[$0] }
         let idsToRemove = [draftID, staged?.id, staged?.remoteID].compactMap { $0 }
         for id in idsToRemove {
             stagedDraftsByID.removeValue(forKey: id)

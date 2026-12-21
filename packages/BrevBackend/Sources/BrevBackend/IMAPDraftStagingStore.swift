@@ -61,7 +61,21 @@ public protocol IMAPDraftStagingStore: Sendable {
     func attachment(accountID: BrevAccount.ID, attachmentID: String) async -> IMAPDraftStagedAttachment?
     func setAttachment(_ attachment: IMAPDraftStagedAttachment, accountID: BrevAccount.ID) async
     func removeDraft(accountID: BrevAccount.ID, draftID: Draft.ID) async
+    /// Compare and remove in one operation. A nil snapshot permits only unattached staging cleanup.
+    func removeDraft(accountID: BrevAccount.ID, draftID: Draft.ID, ifMatching expected: Draft?) async throws
     func clear(accountID: BrevAccount.ID) async
+}
+
+/// Check the snapshot and UID owner in the same actor turn as removal.
+func validateIMAPDraftRemoval(
+    draftID: Draft.ID,
+    expected: Draft?,
+    lookup: (Draft.ID) -> Draft?
+) throws {
+    guard lookup(draftID) == expected else { throw MailBackendError.notFound(id: draftID) }
+    if let remoteID = expected?.remoteID, let owner = lookup(remoteID), owner != expected {
+        throw MailBackendError.notFound(id: draftID)
+    }
 }
 
 public actor InMemoryIMAPDraftStagingStore: IMAPDraftStagingStore {
@@ -103,6 +117,14 @@ public actor InMemoryIMAPDraftStagingStore: IMAPDraftStagingStore {
         var attachments = attachmentsByIDByAccount[accountID] ?? [:]
         attachments[attachment.id] = attachment
         attachmentsByIDByAccount[accountID] = attachments
+    }
+
+    /// Keep edits and their attachments if a save completed during the remote delete.
+    public func removeDraft(accountID: BrevAccount.ID, draftID: Draft.ID, ifMatching expected: Draft?) throws {
+        try validateIMAPDraftRemoval(draftID: draftID, expected: expected) {
+            draft(accountID: accountID, draftID: $0)
+        }
+        removeDraft(accountID: accountID, draftID: draftID)
     }
 
     public func removeDraft(accountID: BrevAccount.ID, draftID: Draft.ID) {
@@ -175,6 +197,14 @@ public actor FileIMAPDraftStagingStore: IMAPDraftStagingStore {
         } catch {
             return
         }
+    }
+
+    /// Keep edits and their attachments if a save completed during the remote delete.
+    public func removeDraft(accountID: BrevAccount.ID, draftID: Draft.ID, ifMatching expected: Draft?) throws {
+        try validateIMAPDraftRemoval(draftID: draftID, expected: expected) {
+            draft(accountID: accountID, draftID: $0)
+        }
+        removeDraft(accountID: accountID, draftID: draftID)
     }
 
     public func removeDraft(accountID: BrevAccount.ID, draftID: Draft.ID) {

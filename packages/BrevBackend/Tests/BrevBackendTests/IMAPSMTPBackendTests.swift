@@ -8257,6 +8257,107 @@ struct IMAPSMTPBackendTests {
         ])
     }
 
+    @Test("a stale composer cannot discard a newer IMAP revision or its attachments")
+    func discardChecksConfirmedDraftIdentity() async throws {
+        let store = InMemoryIMAPDraftStagingStore()
+        let recorder = MessagePermanentDeleteRecorder()
+        let backend = IMAPSMTPBackend(
+            account: Self.account, configuration: Self.configuration, credential: Self.credential,
+            listFolders: { _, _ in [] },
+            permanentlyDeleteMessages: { configuration, credential, folderID, uids in
+                try await recorder.permanentlyDeleteMessages(
+                    configuration: configuration, credential: credential, folderID: folderID, uids: uids
+                )
+            },
+            draftStagingStore: store
+        )
+        try await backend.connect()
+        let first = try await backend.save(draft: Draft(id: "local", remoteID: "Drafts:77", htmlBody: "Original"))
+        let file = try await backend.uploadAttachment(
+            draftID: first.id, data: Data([1]), filename: "notes.txt", mimeType: "text/plain"
+        )
+        let newest = Draft(id: first.id, remoteID: "Drafts:78", htmlBody: "<b>New</b>", attachmentIDs: [file])
+        // Another editor saved the replacement UID. This backend still remembers 77.
+        await store.setDraft(newest, accountID: Self.account.id)
+        let composer: any MailBackend = backend
+        for confirmed in [first.remoteID, nil] {
+            await #expect(throws: MailBackendError.self) {
+                try await composer.discard(draftID: first.id, confirmedRemoteID: confirmed, sourceID: Self.sourceID)
+            }
+        }
+        await #expect(throws: MailBackendError.self) {
+            try await composer.discard(draftID: "Drafts:77", confirmedRemoteID: first.remoteID, sourceID: Self.sourceID)
+        }
+        #expect(await recorder.calls.isEmpty)
+        #expect(try await backend.draft(for: first.id) == newest)
+        #expect(try await backend.localDraftAttachments(for: newest).map(\.data) == [Data([1])])
+
+        let staleSource = MailSourceID(accountID: Self.account.id, mailboxID: "stale-mailbox")
+        await expectNotFound("stale-mailbox") {
+            try await composer.discard(draftID: "Drafts:79", confirmedRemoteID: "Drafts:79", sourceID: staleSource)
+        }
+        try await composer.discard(draftID: "Drafts:79", confirmedRemoteID: nil, sourceID: nil)
+        #expect(await recorder.calls.isEmpty)
+        try await composer.discard(draftID: "Drafts:79", confirmedRemoteID: "Drafts:79", sourceID: Self.sourceID)
+        #expect(await recorder.calls == [MessagePermanentDeleteRecorder.Call(folderID: "Drafts", uids: [79])])
+        await backend.disconnect()
+    }
+
+    @Test("IMAP discard preserves a reassigned UID before or during delete", arguments: [false, true])
+    func discardPreservesReassignedDraftUID(duringDelete: Bool) async throws {
+        let store = InMemoryIMAPDraftStagingStore()
+        let original = Draft(id: "first", remoteID: "Drafts:77", htmlBody: "Original")
+        let other = Draft(id: "second", remoteID: "Drafts:77", htmlBody: "Different draft")
+        await store.setDraft(original, accountID: Self.account.id)
+        if !duringDelete { await store.setDraft(other, accountID: Self.account.id) }
+        let backend = IMAPSMTPBackend(
+            account: Self.account, configuration: Self.configuration, credential: Self.credential,
+            listFolders: { _, _ in [] },
+            permanentlyDeleteMessages: { _, _, _, uids in
+                #expect(duringDelete)
+                #expect(uids == [77])
+                await store.setDraft(other, accountID: Self.account.id)
+            },
+            draftStagingStore: store
+        )
+        try await backend.connect()
+        await #expect(throws: MailBackendError.self) {
+            try await backend.discard(draftID: original.id, confirmedRemoteID: original.remoteID, sourceID: Self.sourceID)
+        }
+        #expect(try await backend.draft(for: "Drafts:77") == other)
+        #expect(try await backend.draft(for: other.id) == other)
+        await backend.disconnect()
+    }
+
+    @Test("IMAP discard checks for a concurrent replacement after the remote delete")
+    func discardPreservesDraftReplacedDuringDelete() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("BrevIMAPDraftStagingStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileIMAPDraftStagingStore(rootDirectory: directory)
+        let original = Draft(id: "local", remoteID: "Drafts:77", htmlBody: "Original")
+        let replacement = Draft(id: original.id, remoteID: "Drafts:78", htmlBody: "Changed")
+        await store.setDraft(original, accountID: Self.account.id)
+        let backend = IMAPSMTPBackend(
+            account: Self.account, configuration: Self.configuration, credential: Self.credential,
+            listFolders: { _, _ in [] },
+            permanentlyDeleteMessages: { _, _, folderID, uids in
+                #expect(folderID == "Drafts")
+                if uids == [77] { await store.setDraft(replacement, accountID: Self.account.id) }
+            },
+            draftStagingStore: store
+        )
+        try await backend.connect()
+        await #expect(throws: MailBackendError.self) {
+            try await backend.discard(draftID: original.id, confirmedRemoteID: original.remoteID, sourceID: Self.sourceID)
+        }
+        #expect(try await backend.draft(for: original.id) == replacement)
+        try await backend.discard(draftID: replacement.id, confirmedRemoteID: replacement.remoteID, sourceID: Self.sourceID)
+        #expect(try await backend.draft(for: replacement.id) == nil)
+        #expect(try await backend.draft(for: "Drafts:78") == nil)
+        await backend.disconnect()
+    }
+
     @Test("send removes server-saved IMAP draft after SMTP accepts")
     func sendRemovesServerSavedIMAPDraftAfterSMTPAccepts() async throws {
         let sendRecorder = MessageSendRecorder()
@@ -11753,6 +11854,13 @@ private actor DraftConflictRecorder: IMAPDraftStagingStore {
         _ attachment: IMAPDraftStagedAttachment,
         accountID: BrevAccount.ID
     ) {}
+
+    func removeDraft(accountID: BrevAccount.ID, draftID: Draft.ID, ifMatching expected: Draft?) throws {
+        guard draft(accountID: accountID, draftID: draftID) == expected else {
+            throw MailBackendError.notFound(id: draftID)
+        }
+        removeDraft(accountID: accountID, draftID: draftID)
+    }
 
     func removeDraft(accountID: BrevAccount.ID, draftID: Draft.ID) {
         draftsByID[accountID]?.removeValue(forKey: draftID)
