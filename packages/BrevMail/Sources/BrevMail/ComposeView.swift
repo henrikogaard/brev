@@ -1094,6 +1094,7 @@ public struct ComposeView: View {
             }
             if showsInlineFieldsAndStarters {
                 fieldPanel
+                    .disabled(isBusy)
                 if showsInlineReplyStarters {
                     inlineReplyStarters
                 }
@@ -1708,6 +1709,7 @@ public struct ComposeView: View {
             } label: {
                 Text("Save Draft", bundle: .module)
             }
+            .disabled(isSaveDraftBlocked)
             Button(role: .cancel) {} label: {
                 Text("Cancel", bundle: .module)
             }
@@ -2156,7 +2158,7 @@ public struct ComposeView: View {
                     systemImage: isSavingDraft ? "tray.and.arrow.down.fill" : "tray.and.arrow.down"
                 )
             }
-            .disabled(isInteractionBlocked || !canSave)
+            .disabled(isSaveDraftBlocked || !canSave)
 
             Button {
                 isScheduleSheetPresented = true
@@ -2257,7 +2259,7 @@ public struct ComposeView: View {
                     systemImage: isSavingDraft ? "tray.and.arrow.down.fill" : "tray.and.arrow.down"
                 )
             }
-            .disabled(isInteractionBlocked || !canSave)
+            .disabled(isSaveDraftBlocked || !canSave)
 
             Button {
                 isScheduleSheetPresented = true
@@ -4760,6 +4762,10 @@ public struct ComposeView: View {
         isBusy || isWorkBlocked || restorationBlocksWork || inlineImageRegistry.pendingImport != nil
     }
 
+    private var isSaveDraftBlocked: Bool {
+        isInteractionBlocked || isDismissalSaveInFlight || pendingUndoSendTask != nil || isStartingImmediateSend
+    }
+
     private var canPresentScheduleSend: Bool {
         ComposePresentation.canPresentScheduleSend(
             hasCapability: selectedComposeBackend.extensionService(ScheduledSendManaging.self) != nil,
@@ -4843,6 +4849,16 @@ public struct ComposeView: View {
     }
 
     func saveDraft() async {
+        guard !isSaveDraftBlocked else { return }
+        if let autosave = inlineAttachmentSession.activeAutoSaveTask {
+            // Reserve the command without superseding the write that assigns the
+            // remote draft ID. Teardown invalidates the reservation.
+            cancelAutoSaveDraftTask()
+            isSavingDraft = true
+            defer { isSavingDraft = false }
+            await autosave.value
+            guard isSavingDraft, !Task.isCancelled, !isDismissalSaveInFlight, !hasCompletedExplicitOperation else { return }
+        }
         guard !ComposeQuotedBodyUpgradePolicy.blocksSending(
             isUpgradePending: isQuotedBodyUpgradePending
         ) else { return }
@@ -5740,6 +5756,7 @@ public struct ComposeView: View {
     /// Returns `false` when nothing in the drop can be attached so the drop is
     /// refused rather than silently swallowed.
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard !isInteractionBlocked else { return false }
         let sources = providers.compactMap { provider -> (NSItemProvider, ComposeAttachmentDrop.Source)? in
             guard let source = ComposeAttachmentDrop.source(
                 forRegisteredTypeIdentifiers: provider.registeredTypeIdentifiers
