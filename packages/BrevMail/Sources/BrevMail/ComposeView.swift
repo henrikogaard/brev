@@ -644,6 +644,9 @@ public struct ComposeView: View {
         self.replyMode = replyMode
         self.forwardingFrom = forwardingFrom
         self.prefill = prefill
+        // A mail link or share request belongs to its own message. Never seed
+        // it with another draft's recipients or import its files into recovery.
+        let recoveredDraft = prefill?.isEmpty == false ? nil : recoveredDraft
         self.recoveredDraft = recoveredDraft
         self.existingDraftIsServerSourced = existingDraftIsServerSourced
         self.memoryStore = memoryStore
@@ -884,7 +887,7 @@ public struct ComposeView: View {
             .task { await applyInitialFocusIfNeeded() }
             .onDisappear {
                 if let request = inlineImageRegistry.pendingImport { inlineImageRegistry.finishImport(request) }
-                // Closing the window without Close also ends crash recovery.
+                // A dismissed editor ends recovery only after restoration succeeded.
                 // If `close()` started a dismissal save, keep inline-image state
                 // and operation validity intact until that task finishes.
                 if !inlineAttachmentSession.isDismissalSaveInFlight {
@@ -5008,15 +5011,17 @@ public struct ComposeView: View {
                 closeBaseline = ComposeCloseBaseline(autoSaveFingerprint)
                 draftRecoveryNotice = recoveredDraft != nil ? .recovered : nil
                 isDraftRestorationPending = false
-            } catch is CancellationError {
-                isDraftRestorationCancelled = true
-                isDraftRestorationPending = false
-                draftRestorationError = ComposeDraftRestoration.recoveryUnavailableMessage
             } catch {
-                if let recoveredDraft, restoredDraft == nil {
-                    // ADR-0093: the record only points at a saved Draft, which stays
-                    // untouched in Drafts. Forget it and start a blank message.
-                    forgetNewMessageRecovery(draftID: recoveredDraft.draftID, remoteID: recoveredDraft.remoteID)
+                // A lookup can report missing data after the window has already closed.
+                if error is CancellationError || Task.isCancelled || isDraftRestorationCancelled {
+                    isDraftRestorationCancelled = true
+                    isDraftRestorationPending = false
+                    draftRestorationError = ComposeDraftRestoration.recoveryUnavailableMessage
+                    return
+                }
+                if recoveredDraft != nil, restoredDraft == nil {
+                    // Give the blank message its own identity. An unproven recovery
+                    // cannot authorize removing the original mailbox's hint.
                     startBlankNewMessage()
                     draftRecoveryNotice = .notReopened
                     isDraftRestorationPending = false
@@ -5040,7 +5045,7 @@ public struct ComposeView: View {
     /// Forgets the new-message recovery record when it points at this Draft.
     /// Reply and forward windows never write one.
     private func forgetNewMessageRecovery(draftID: String, remoteID: String?) {
-        guard replyingTo == nil, forwardingFrom == nil else { return }
+        guard !restorationBlocksWork, replyingTo == nil, forwardingFrom == nil else { return }
         ComposeDraftRecoveryStore.clear(
             draftID: draftID,
             remoteID: remoteID,
@@ -5094,7 +5099,7 @@ public struct ComposeView: View {
         // A normal close ends this Draft's crash recovery (ADR-0093). A dismissal
         // save records it again, so forget it only after that save completes.
         let closingDraftID = draftID
-        if ComposeAutoSavePolicy.shouldAutoSaveOnDismiss(
+        if !restorationBlocksWork, ComposeAutoSavePolicy.shouldAutoSaveOnDismiss(
             canSave: canSave,
             hasPersistedDraft: hasPersistedDraft,
             isBusy: isBusy && !savingWhileBusy,

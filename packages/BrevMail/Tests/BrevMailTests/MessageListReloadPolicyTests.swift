@@ -43,31 +43,12 @@ struct MessageListReloadPolicyTests {
         #expect(MessageListReloadPolicy.searchChangeNeedsReload(oldSearchText: "budget", newSearchText: "budget"))
     }
 
-    @Test("pending visible reload resumes when root work unblocks")
-    func pendingVisibleReloadResumesWhenRootWorkUnblocks() {
-        #expect(MessageListWorkResumePolicy.shouldReloadVisibleMessages(
-            wasBlocked: true,
-            isBlocked: false,
-            hasPendingReload: true
-        ))
-    }
-
-    @Test("visible reload does not resume without a pending blocked start")
-    func visibleReloadDoesNotResumeWithoutPendingBlockedStart() {
-        #expect(!MessageListWorkResumePolicy.shouldReloadVisibleMessages(
-            wasBlocked: true,
-            isBlocked: false,
-            hasPendingReload: false
-        ))
-        #expect(!MessageListWorkResumePolicy.shouldReloadVisibleMessages(
-            wasBlocked: true,
-            isBlocked: true,
-            hasPendingReload: true
-        ))
-        #expect(!MessageListWorkResumePolicy.shouldReloadVisibleMessages(
-            wasBlocked: false,
-            isBlocked: false,
-            hasPendingReload: true
-        ))
+    @Test("list and reader resume once whether the blocked task or dismissal arrives first")
+    func resumeDeferredWork() {
+        func ready(_ blocked: Bool, _ pending: Bool) -> Bool {
+            MessageReloadReadiness.canResume(isBlocked: blocked, hasPendingReload: pending)
+        }
+        #expect([ready(true, false), ready(true, true), ready(false, true), ready(false, false)] == [false, false, true, false])
+        #expect([ready(true, false), ready(false, false), ready(false, true), ready(false, false)] == [false, false, true, false])
     }
 }

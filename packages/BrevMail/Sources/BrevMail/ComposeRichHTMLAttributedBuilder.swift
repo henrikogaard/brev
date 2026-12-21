@@ -1334,10 +1334,7 @@ enum ComposeRichHTMLAttributedBuilder {
         var traits = candidate.fontDescriptor.symbolicTraits
         if state.isBold || state.headingLevel != nil { traits.insert(.traitBold) }
         if state.isItalic { traits.insert(.traitItalic) }
-        if let descriptor = candidate.fontDescriptor.withSymbolicTraits(traits) {
-            return UIFont(descriptor: descriptor, size: candidate.pointSize)
-        }
-        return candidate
+        return ComposeEditorTypography.font(candidate, emphasis: traits) ?? candidate
         #endif
     }
 

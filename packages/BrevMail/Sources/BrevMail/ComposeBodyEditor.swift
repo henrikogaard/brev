@@ -919,17 +919,21 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
         let surfaceSecondaryColor = NSColor(theme.bgSecondary.color)
         let borderColor = NSColor(theme.border.color)
         let previousTextColor = textView.lastAppliedTextColor
-        let typingFont = textView.typingAttributes[.font] as? NSFont
-        let usesDefaultTypingFont = textView.lastAppearanceFont == nil || typingFont == nil
-            || typingFont == textView.lastAppearanceFont
-        // Setting the font replaces attributed fonts; rich content owns its typography.
-        if !textView.isRichText || (textView.string.isEmpty && usesDefaultTypingFont) {
+        var typing = textView.typingAttributes
+        let updateRichFont = textView.isRichText && textView.lastAppearanceFont.map { $0 != font } == true
+        let usesDefault = textView.lastAppearanceFont == nil || typing[.font] == nil
+            || typing[.font] as? NSFont == textView.lastAppearanceFont
+        if !textView.isRichText || (textView.string.isEmpty && usesDefault) {
             textView.font = font
+            typing[.font] = font
         }
         if !textView.isRichText || textView.string.isEmpty {
             textView.textColor = textColor
         } else if let storage = textView.textStorage {
             let savedSelection = textView.selectedRange()
+            if updateRichFont {
+                ComposeEditorTypography.applyBaseFont(font, to: storage)
+            }
             ComposeRichHTMLAttributedBuilder.reapplyAppearanceColors(
                 to: storage,
                 theme: theme,
@@ -945,8 +949,9 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
         textView.insertionPointColor = NSColor(theme.accent.color)
         textView.codeBlockBackgroundColor = surfaceSecondaryColor
         textView.codeBlockBorderColor = borderColor
-        var typing = textView.typingAttributes
-        if typing[.font] == nil || !textView.isRichText {
+        if updateRichFont {
+            typing[.font] = ComposeEditorTypography.displayFont(font, attributes: typing)
+        } else if typing[.font] == nil {
             typing[.font] = font
         }
         let currentTypingColor = typing[.foregroundColor] as? NSColor
@@ -2284,19 +2289,21 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             textView.tintColor = UIColor(theme.accent.color)
             textView.backgroundColor = .clear
 
-            let typingFont = textView.typingAttributes[.font] as? UIFont
-            let usesDefaultTypingFont = textView.lastAppearanceFont == nil
-                || typingFont == nil
-                || typingFont == textView.lastAppearanceFont
-            // Setting UITextView.font replaces fonts across attributed runs — only
-            // apply the mailbox chrome font in plain mode or an untouched empty editor.
-            if !isRichText || (textView.textStorage.length == 0 && usesDefaultTypingFont) {
+            var typing = textView.typingAttributes
+            let updateRichFont = isRichText && textView.lastAppearanceFont.map { $0 != font } == true
+            let usesDefault = textView.lastAppearanceFont == nil || typing[.font] == nil
+                || typing[.font] as? UIFont == textView.lastAppearanceFont
+            if !isRichText || (textView.textStorage.length == 0 && usesDefault) {
                 textView.font = font
+                typing[.font] = font
             }
             if !isRichText || textView.textStorage.length == 0 {
                 textView.textColor = textColor
             } else {
                 let savedSelection = textView.selectedRange
+                if updateRichFont {
+                    ComposeEditorTypography.applyBaseFont(font, to: textView.textStorage)
+                }
                 ComposeRichHTMLAttributedBuilder.reapplyAppearanceColors(
                     to: textView.textStorage,
                     theme: theme,
@@ -2311,8 +2318,9 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             textView.lastAppearanceFont = font
             textView.lastAppliedTextColor = textColor
 
-            var typing = textView.typingAttributes
-            if typing[.font] == nil || !isRichText {
+            if updateRichFont {
+                typing[.font] = ComposeEditorTypography.displayFont(font, attributes: typing)
+            } else if typing[.font] == nil {
                 typing[.font] = font
             }
             let currentTypingColor = typing[.foregroundColor] as? UIColor
@@ -3190,10 +3198,7 @@ private extension UIFont {
         } else {
             traits.insert(trait)
         }
-        guard let descriptor = fontDescriptor.withSymbolicTraits(traits) else {
-            return self
-        }
-        return UIFont(descriptor: descriptor, size: pointSize)
+        return ComposeEditorTypography.font(self, emphasis: traits) ?? self
     }
 }
 

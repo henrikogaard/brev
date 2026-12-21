@@ -635,35 +635,41 @@ struct ComposeDraftPreservationTests {
         #expect(harness.completions.count == 1)
     }
 
-    @Test("closing or task cancellation during lookup prevents restoration and persistence", arguments: [false, true])
-    func cancellationDuringLookup(viaClose: Bool) async throws {
+    @Test("cancelling a pending restore preserves the exact recovery hint",
+          arguments: ["close", "teardown", "task"], [false, true])
+    func cancellationDuringLookup(path: String, missing: Bool) async throws {
         let draft = Draft(id: "delayed", remoteID: "remote-delayed", subject: "Delayed", htmlBody: "<strong>Original</strong>")
-        let backend = DraftLookupProbe(canonical: draft, holdsLookup: true)
+        let backend = DraftLookupProbe(canonical: missing ? nil : draft, holdsLookup: true)
         let harness = try Harness(backend: backend, original: draft, recovery: true)
         defer { harness.dispose() }
+        let hint = try #require(harness.storedRecovery)
         let mounted = try #require(harness.mounted)
         let task = Task { await mounted.restoreDraftIfNeeded() }
         await backend.waitForLookup()
         await mounted.saveDraft()
         await mounted.send(bypassingSendGuard: true)
         await mounted.autoSaveDraftAfterInactivity()
-        if viaClose {
+        switch path {
+        case "close":
             mounted.close()
-        } else {
+        case "teardown":
+            harness.host?.rootView = AnyView(EmptyView())
+            harness.host?.layoutSubtreeIfNeeded()
+        default:
             task.cancel()
         }
         await backend.releaseLookup()
         await task.value
         harness.host?.layoutSubtreeIfNeeded()
         #expect(harness.editor == nil)
-        #expect(harness.closeCount == (viaClose ? 1 : 0))
+        #expect(harness.closeCount == (path == "close" ? 1 : 0))
         await mounted.saveDraft()
         await mounted.autoSaveDraftOnDismiss()
         await mounted.send(bypassingSendGuard: true)
         #expect(await backend.writeCount == 0)
         #expect(await backend.bodyReadCount == 0)
-        await harness.render { !viaClose || harness.storedRecovery == nil }
-        #expect((harness.storedRecovery == nil) == viaClose)
+        #expect(await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(2)))
+        #expect(harness.storedRecovery == hint)
     }
 
     @Test("missing and foreign-owned attachment IDs fail closed", arguments: [false, true])
@@ -829,17 +835,20 @@ struct ComposeDraftPreservationTests {
         )
         let harness = try Harness(backend: backend, original: absent, recovery: true)
         defer { harness.dispose() }
+        let hint = try #require(harness.storedRecovery)
         try await harness.prepare()
         await harness.render { harness.editor != nil }
         #expect(harness.editor?.string == "")
-        #expect(harness.storedRecovery == nil)
+        #expect(harness.storedRecovery == hint)
         await harness.mounted?.autoSaveDraftAfterInactivity()
         await harness.mounted?.autoSaveDraftOnDismiss()
+        harness.mounted?.close()
+        #expect(harness.storedRecovery == hint)
         #expect(try await backend.draft(for: absent.id) == nil)
         #expect(harness.completions.isEmpty)
     }
 
-    @Test("a refused recovery opens a blank message and forgets only the pointer",
+    @Test("a refused recovery opens a blank message and preserves the hint",
           arguments: ["stale", "missing", "list", "unowned"])
     func refusedRecoveryFallsBack(kind: String) async throws {
         let backend = MockBackend()
@@ -860,12 +869,12 @@ struct ComposeDraftPreservationTests {
         if kind == "stale" { snapshotSource.subject = "Unsaved newer subject" }
         let harness = try Harness(backend: backend, original: snapshotSource, recovery: true)
         defer { harness.dispose() }
-        #expect(harness.storedRecovery != nil)
+        let before = try #require(harness.storedRecovery)
         try await harness.prepare()
         await harness.render { harness.editor != nil }
         let mounted = try #require(harness.mounted)
         #expect(harness.editor?.string == "")
-        #expect(harness.storedRecovery == nil)
+        #expect(harness.storedRecovery == before)
         // The blank message has no recipients, subject or body, so autosave writes nothing.
         await mounted.autoSaveDraftAfterInactivity()
         #expect(harness.completions.isEmpty)
@@ -883,6 +892,26 @@ struct ComposeDraftPreservationTests {
         #expect(fresh.id != hint.id)
         #expect(fresh.remoteID != hint.remoteID)
         #expect(try await backend.draft(for: hint.remoteID ?? hint.id) == original)
+    }
+
+    @Test("an explicit prefill never mixes with a pending recovery", arguments: [true, false])
+    func prefillTakesPrecedence(available: Bool) async throws {
+        let draft = Draft(id: "unrelated", to: [Correspondent(email: "old@example.invalid")], subject: "Previous")
+        let backend = DraftLookupProbe(canonical: available ? draft : nil)
+        let prefill = ComposePrefill(to: ["new@example.invalid"], subject: "New", bodyText: "Shared text")
+        let harness = try Harness(backend: backend, original: draft, recovery: true, prefill: prefill)
+        defer { harness.dispose() }
+        let hint = try #require(harness.storedRecovery)
+        try await harness.prepare()
+        let current = try #require(harness.mounted?.currentDraft())
+        #expect(current.id != draft.id)
+        #expect(current.to.map(\.email) == prefill.to)
+        #expect(current.subject == prefill.subject)
+        #expect(harness.editor?.string == prefill.bodyText)
+        #expect(await backend.lookupIDs.isEmpty)
+        harness.host?.rootView = AnyView(EmptyView())
+        harness.host?.layoutSubtreeIfNeeded()
+        #expect(harness.storedRecovery == hint)
     }
 
     @Test("closing a recovered new message forgets its pointer", arguments: ["close", "save", "teardown"])
@@ -1183,6 +1212,7 @@ struct ComposeDraftPreservationTests {
             backend: any MailBackend,
             original: Draft,
             recovery: Bool = false,
+            prefill: ComposePrefill? = nil,
             format: String = "richText",
             sourceID: MailSourceID? = nil,
             attachments: [MIMEMessageAttachment] = [],
@@ -1207,6 +1237,7 @@ struct ComposeDraftPreservationTests {
                 sourceID: sourceID,
                 from: Correspondent(email: "sender@example.invalid"),
                 senderOptions: [],
+                prefill: prefill,
                 recoveredDraft: recovery ? storedRecovery : nil,
                 existingDraft: recovery ? nil : original,
                 existingDraftAttachments: attachments,

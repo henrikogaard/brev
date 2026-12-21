@@ -9983,15 +9983,15 @@ public struct BrevMailRootView: View {
             finishComposeCompletion(request)
             return
         }
-        for event in ComposeCompletionRefreshPolicy.events(for: completion, folders: folders) {
-            navigation.requestReloadIfVisibleFolderChanged(event)
-        }
         applyComposeCompletionFeedback(ComposeCompletionPresentation.feedback(for: completion))
         guard MailRootComposeCompletionResponsePolicy.shouldFinishRequest(after: completion) else {
-            // A folder load blocks compose actions. Defer it while the user
-            // may still be editing, just as we do for backend events.
+            // Autosave and Save both report here before dismissal. A reload now
+            // races the one on dismissal while the composer blocks the reader.
             shouldRefreshAfterSheetDismissal = true
             return
+        }
+        for event in ComposeCompletionRefreshPolicy.events(for: completion, folders: folders) {
+            navigation.requestReloadIfVisibleFolderChanged(event)
         }
         finishComposeCompletion(request)
         // Refresh the folder list/counts in the background. Awaiting it here kept
@@ -11069,6 +11069,12 @@ public struct BrevMailRootView: View {
 
     private func applyPendingBackendEventRefresh() async {
         backendEventRefreshTask = nil
+        // A new compose window may have opened during the debounce interval.
+        // Retain the batch and let dismissal resume it without blocking edits.
+        guard !MailRootWorkBlockPolicy.shouldDeferBackendEventRefresh(
+            hasPresentedSheet: navigation.presentedSheet != nil,
+            activeComposeCompletionRequest: activeComposeCompletionRequest
+        ) else { return }
         let batch = pendingBackendEventRefresh
         pendingBackendEventRefresh = MailRootBackendEventRefreshBatch()
         guard !batch.isEmpty else { return }
@@ -11077,7 +11083,10 @@ public struct BrevMailRootView: View {
             scheduleBackendEventRefreshIfNeeded()
             return
         }
-        if batch.affectsVisibleFolder(navigation.selectedFolderID) {
+        let reloadVisible = batch.affectsVisibleFolder(navigation.selectedFolderID)
+        let draftFolderID = reloadVisible && selectedFolder?.role == .drafts ? navigation.selectedFolderID : nil
+        let source = navigation.selectedSourceID
+        if reloadVisible, draftFolderID == nil {
             navigation.requestReload()
         }
         if batch.requiresSourceSectionsRefresh {
@@ -11085,15 +11094,30 @@ public struct BrevMailRootView: View {
         } else {
             await refreshFolderMetadataAfterChange()
         }
+        // Folder metadata advances the source revision. Start the Drafts list
+        // and reader together after that change, in the original mailbox only.
+        if let draftFolderID, navigation.selectedFolderID == draftFolderID, navigation.selectedSourceID == source {
+            if navigation.presentedSheet != nil || activeComposeCompletionRequest != nil {
+                shouldRefreshAfterSheetDismissal = true
+            } else {
+                navigation.requestReload()
+            }
+        }
         updateUnreadBadge()
     }
 
     private func refreshAfterSheetDismissalIfNeeded() async {
-        guard shouldRefreshAfterSheetDismissal,
-              navigation.presentedSheet == nil,
-              activeComposeCompletionRequest == nil,
-              canStartFolderLoad()
-        else { return }
+        guard navigation.presentedSheet == nil, activeComposeCompletionRequest == nil else { return }
+        if !pendingBackendEventRefresh.isEmpty { scheduleBackendEventRefreshIfNeeded() }
+        guard shouldRefreshAfterSheetDismissal else { return }
+        if let folder = selectedFolder, folder.role == .drafts {
+            // Coalesce the completion with late backend events. This queue also
+            // retries when another folder load is still running.
+            shouldRefreshAfterSheetDismissal = false
+            enqueueBackendEventRefresh(.folderRefreshed(folderID: folder.id))
+            return
+        }
+        guard canStartFolderLoad() else { return }
         shouldRefreshAfterSheetDismissal = false
         navigation.requestReload()
         await refreshFolderMetadataAfterChange()

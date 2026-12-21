@@ -473,19 +473,20 @@ so one Gmail message is not duplicated for every label. The cache can contain
 headers, bodies, raw source, attachment metadata, labels, and sync cursors, but
 never OAuth access or refresh tokens.
 
-Brev also keeps a new-message recovery snapshot in local app preferences,
-scoped by account and mailbox source: draft identifiers, recipients, subject
-and editor text. It exists for crashes and force quits only: a successful send,
-discard, Save or normal Close removes only the matching snapshot, not another
-draft's recovery. Failed or cancelled sends do not clear it. This uses the
-existing local store and adds no network request.
+Brev keeps a new-message recovery snapshot in local app preferences for
+each account and mailbox source. It contains draft identifiers, recipients,
+subject and editor text so Brev can recover after a crash or force quit.
+Successful send, discard, Save and normal Close remove only the matching
+snapshot. Failed or canceled sends leave it intact.
 
 Recovery treats that text-only snapshot as a hint: Brev requires a matching
 locally stored draft and its complete owned attachment bytes before editing.
 It does not fetch a provider message body to reconstruct missing recovery data.
-Unsafe or unproven content cannot be saved, autosaved or sent. When recovery is
-refused, Brev opens a blank new message with a note and forgets the snapshot;
-the saved draft itself is never changed.
+Unsafe or unproven content cannot be saved, autosaved or sent. Closing during
+recovery or failing to verify the draft leaves both the snapshot and the saved
+draft unchanged. If verification fails, Brev opens a separate blank message
+with a notice. The next new message may retry recovery. Saving a new message
+as a draft in that mailbox can replace the snapshot.
 
 Gmail compose drafts and staged attachment bytes are also stored locally in
 that database until send/discard cleanup or account removal. They are separate

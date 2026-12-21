@@ -186,7 +186,7 @@ struct ComposeBodyEditorAppearanceTests {
         }
     }
 
-    @Test("reader preference changes do not restyle existing rich content", arguments: MailboxFontFamily.allCases)
+    @Test("rich font changes keep content and pending emphasis", arguments: MailboxFontFamily.allCases)
     func typographyChange(family: MailboxFontFamily) throws {
         let fixture = Self.richFixture()
         let harness = Harness(text: fixture.string, format: .richTextHTML)
@@ -195,6 +195,10 @@ struct ComposeBodyEditorAppearanceTests {
         editor.textStorage?.setAttributedString(fixture)
         editor.setSelectedRange(NSRange(location: 0, length: 0))
         editor.typingAttributes = [.font: Self.emphasizedFont([.boldFontMask, .italicFontMask])]
+        harness.flush.performFlush()
+        let originalHTML = try #require(harness.html)
+        let image = Self.range("\u{FFFC}", in: fixture.string).location
+        let attachment = try #require(fixture.attribute(.attachment, at: image, effectiveRange: nil) as? NSTextAttachment)
         for size in [MailboxTextSize.large, .small, .medium] {
             harness.family = family
             harness.size = size
@@ -202,17 +206,22 @@ struct ComposeBodyEditorAppearanceTests {
             harness.flush.performFlush()
             Self.expectEmphasis(in: editor, html: harness.html)
             let regular = try #require(editor.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
-            #expect(regular == NSFont.systemFont(ofSize: 15))
+            let expected = ComposeEditorTypography.nsFont(family: family, textSize: size)
+            #expect(regular == expected)
+            #expect(harness.html == originalHTML)
+            #expect(editor.selectedRange() == NSRange(location: 0, length: 0))
+            let current = editor.textStorage?.attribute(.attachment, at: image, effectiveRange: nil)
+            #expect(current as? NSTextAttachment === attachment)
             for word in ["Bold", "Italic", "Both"] {
                 let font = try #require(editor.textStorage?.attribute(
                     .font,
                     at: Self.range(word, in: fixture.string).location,
                     effectiveRange: nil
                 ) as? NSFont)
-                #expect(font.pointSize == 15)
+                #expect(font.pointSize == expected.pointSize)
             }
             let typing = try #require(editor.typingAttributes[.font] as? NSFont)
-            #expect(typing.pointSize == 15)
+            #expect(typing.pointSize == expected.pointSize)
             #expect(typing.fontDescriptor.symbolicTraits.contains([.bold, .italic]))
             #expect(editor.string == fixture.string)
         }
@@ -281,15 +290,18 @@ struct ComposeBodyEditorAppearanceTests {
                     harness.family = family
                     harness.size = size
                     try harness.rerender(host, editor: editor)
-                    #expect(editor.typingAttributes[.font] as? NSFont == emphasized)
+                    let typing = try #require(editor.typingAttributes[.font] as? NSFont)
+                    #expect(typing.pointSize == ComposeEditorTypography.pointSize(for: size))
+                    #expect(editor.typingAttributes[.kern] as? Double == 1.25)
                 }
             }
         }
+        let pending = try #require(editor.typingAttributes[.font] as? NSFont)
         editor.insertText("X", replacementRange: NSRange(location: 0, length: 0))
         harness.flush.performFlush()
         #expect(editor.string == "X")
         #expect(harness.text == "X")
-        #expect(editor.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont == emphasized)
+        #expect(editor.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont == pending)
         #expect(editor.selectedRange() == NSRange(location: 1, length: 0))
         #expect(harness.html?.contains("<strong>") == traits.contains(.boldFontMask))
         #expect(harness.html?.contains("<em>") == traits.contains(.italicFontMask))

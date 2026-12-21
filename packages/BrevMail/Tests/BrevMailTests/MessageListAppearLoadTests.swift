@@ -20,6 +20,26 @@ import Testing
 @Suite("Message list appear load", .serialized)
 @MainActor
 struct MessageListAppearLoadTests {
+    @Test("successive saves update the selected draft without changing its ID", .timeLimit(.minutes(1)))
+    func sameDraftRefresh() async throws {
+        let list = HostedList(folder: Folder(id: "drafts", name: "Drafts", role: .drafts))
+        defer { list.close() }
+        try await list.waitForHeaders(["a", "b", "c"])
+        list.navigation.selectedMessageID = "a"
+        for text in ["First version", "Second version"] {
+            list.backend.editFirstSnippet(text)
+            list.navigation.requestReload()
+            await Task.yield()
+            list.navigation.requestReload()
+            for _ in 0 ..< 500 where list.navigation.selectedHeader?.snippet != text {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(list.navigation.selectedHeader?.id == "a")
+            #expect(list.navigation.selectedHeader?.snippet == text)
+            #expect(list.navigation.currentFolderHeaders.first?.snippet == text)
+        }
+    }
+
     @Test("A failed same-folder refresh preserves loaded mail, reader and retry", .timeLimit(.minutes(1)))
     func failedRefreshKeepsReader() async throws {
         let list = HostedList(pageSize: 2)
@@ -163,8 +183,7 @@ private struct HostedList {
     let navigation = MailNavigationState()
     private let window: NSWindow
 
-    init(searchText: String = "", pageSize: Int? = nil) {
-        let folder = Folder(id: "inbox", name: "Inbox", role: .inbox)
+    init(searchText: String = "", pageSize: Int? = nil, folder: Folder = Folder(id: "inbox", name: "Inbox", role: .inbox)) {
         let headers = ["a", "b", "c"].enumerated().map { index, id in
             MessageHeader(id: id, threadID: id, folderID: folder.id,
                           from: Correspondent(email: "fixture@example.org"),
@@ -231,6 +250,10 @@ private final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
         self.pageSize = pageSize
         self.folder = folder
         self.headers = headers
+    }
+
+    @MainActor func editFirstSnippet(_ text: String) {
+        headers[0].snippet = text
     }
 
     @MainActor func insertNewest(_ id: String) {

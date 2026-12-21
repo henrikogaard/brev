@@ -15,6 +15,23 @@ import Foundation
 import Testing
 
 @Suite("MockBackend") struct MockBackendTests {
+    @Test("saving in place preserves the draft's conversation and refreshes the body")
+    func draftThreadSurvivesEdits() async throws {
+        let backend = MockBackend()
+        var draft = Draft(id: "local", threadID: "thread", htmlBody: "<strong>First</strong>")
+        draft = try await backend.save(draft: draft)
+        let id = try #require(draft.remoteID)
+        let folder = try #require(await backend.folders().first { $0.role == .drafts })
+        for body in ["<em>First</em>", "<strong>Second</strong>"] {
+            draft.htmlBody = body
+            let saved = try await backend.save(draft: draft)
+            #expect(saved == draft)
+            let rows = try await backend.messages(in: folder, pageToken: nil).headers.filter { $0.id == id }
+            #expect(rows.map(\.threadID) == ["thread"])
+            #expect(try await backend.body(for: id).html == body)
+        }
+    }
+
     @Test("local draft staging IDs remain isolated across mailboxes")
     func localDraftSourceIsolation() async throws {
         let account = BrevAccount(id: "account", displayName: "Account", emailAddress: "me@example.test")

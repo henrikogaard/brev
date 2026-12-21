@@ -420,7 +420,10 @@ public struct MessageListView: View {
     private var workflowObservedContent: some View {
         let presentation = presentationSnapshot
         MailRenderStage { mailboxContent(presentation: presentation) }
-            .task(id: reloadKey) {
+            .task(id: reloadKey) { [reloadKey] in
+                // A superseded task must not claim the new generation and
+                // prevent its replacement from starting the same request.
+                guard !Task.isCancelled, reloadKey == self.reloadKey else { return }
                 // A reload that finds a selection means an action (or a refresh) consumed it,
                 // so selection mode ends with it; an empty selection means the user has only
                 // just entered the mode.
@@ -499,12 +502,10 @@ public struct MessageListView: View {
             .onChange(of: backend.capabilities) {
                 reconcileSearchExecutionWithBackendCapabilities()
             }
-            .onChange(of: isWorkBlocked) { oldValue, newValue in
-                guard MessageListWorkResumePolicy.shouldReloadVisibleMessages(
-                    wasBlocked: oldValue,
-                    isBlocked: newValue,
-                    hasPendingReload: needsReloadAfterWorkUnblocks
-                ) else { return }
+            .onChange(of: MessageReloadReadiness.canResume(
+                isBlocked: isWorkBlocked, hasPendingReload: needsReloadAfterWorkUnblocks
+            )) { _, ready in
+                guard ready else { return }
                 needsReloadAfterWorkUnblocks = false
                 Task { await reloadVisibleMessages() }
             }

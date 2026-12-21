@@ -34,12 +34,10 @@ enum MessageListReloadPolicy {
     }
 }
 
-enum MessageListWorkResumePolicy {
-    static func shouldReloadVisibleMessages(
-        wasBlocked: Bool,
-        isBlocked: Bool,
-        hasPendingReload: Bool
-    ) -> Bool {
-        wasBlocked && !isBlocked && hasPendingReload
+/// Observe the combined value in both panes. A blocked task may register its
+/// pending reload after the composer has already dismissed.
+enum MessageReloadReadiness {
+    static func canResume(isBlocked: Bool, hasPendingReload: Bool) -> Bool {
+        !isBlocked && hasPendingReload
     }
 }

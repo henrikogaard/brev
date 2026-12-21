@@ -24,6 +24,31 @@ import UIKit
 struct ComposeBodyEditorAppearanceIOSTests {
     private static let link = URL(string: "https://example.invalid/ios-compose-fixture")!
 
+    @Test("a live font change preserves iOS rich runs and pending emphasis")
+    func liveTypographyChange() throws {
+        let fixture = Self.richFixture()
+        let harness = Harness(text: fixture.string, format: .richTextHTML, restoredAttributedText: fixture)
+        let mounted = try harness.mount()
+        defer { mounted.teardown() }
+        let editor = mounted.editor
+        editor.selectedRange = NSRange(location: 0, length: 0)
+        editor.typingAttributes[.font] = Self.emphasizedFont([.traitBold, .traitItalic])
+        harness.flush.performFlush()
+        let original = try #require(harness.html)
+        for family in [MailboxFontFamily.serif, .rounded, .monospaced, .system] {
+            harness.family = family
+            harness.size = .large
+            try harness.rerender(mounted)
+            let base = ComposeEditorTypography.uiFont(family: family, textSize: .large, compatibleWith: editor.traitCollection)
+            #expect(editor.textStorage.attribute(.font, at: 0, effectiveRange: nil) as? UIFont == base)
+            let typing = try #require(editor.typingAttributes[.font] as? UIFont)
+            #expect(typing.pointSize == base.pointSize)
+            #expect(typing.fontDescriptor.symbolicTraits.contains([.traitBold, .traitItalic]))
+            harness.flush.performFlush()
+            #expect(harness.html == original)
+        }
+    }
+
     @Test("rich compose body text, typingAttributes, code surfaces, and quotes adapt across Light -> Dark -> Light")
     func richBodyAndTypingAttributesAdaptAcrossDarkMode() throws {
         let harness = Harness(text: "Testing rich editor", format: .richTextHTML, appearance: .light)
@@ -412,6 +437,8 @@ struct ComposeBodyEditorAppearanceIOSTests {
         let flush = ComposeHTMLPublicationFlushBox()
         let iosTargetBox = ComposeIOSRichTextTargetBox()
         var appearance: ComposeBodyAppearance
+        var family = MailboxFontFamily.system
+        var size = MailboxTextSize.medium
         var restoredAttributedText: NSAttributedString?
 
         init(
@@ -436,6 +463,8 @@ struct ComposeBodyEditorAppearanceIOSTests {
                 appearance: appearance,
                 htmlPublicationFlushBox: flush,
                 textCheckingConfiguration: ComposeTextCheckingPolicy.configuration(isEnabled: false),
+                fontFamily: family,
+                textSize: size,
                 iosRichTextTargetBox: iosTargetBox,
                 quoteProtection: Self.quote,
                 restoredAttributedText: restoredAttributedText
