@@ -272,6 +272,20 @@ jobs:
             -only-testing:BrevMailTests/IOSNativeAcceptanceHostedTests \
             test
 
+      # Native form behavior and text layout do not depend on iOS 27 pixel references.
+      - name: Test compact Settings consent and accessibility on iOS Simulator
+        working-directory: packages/BrevSettings
+        run: |
+          xcodebuild \
+            -scheme BrevSettings \
+            -destination '${{ steps.snapshot-runtime.outputs.destination }}' \
+            -skipMacroValidation \
+            -parallel-testing-enabled NO \
+            -testLanguage en \
+            -testRegion en_US \
+            -only-testing:BrevSettingsTests/CompactSettingsHostedIOSTests \
+            test
+
       - name: Test stable non-WebKit BrevMail snapshots on iOS Simulator
         if: steps.snapshot-runtime.outputs.run == 'true'
         working-directory: packages/BrevMail
