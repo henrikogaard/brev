@@ -1014,6 +1014,91 @@ struct ComposeDraftPreservationTests {
         }
     }
 
+    @Test("File-backed recovery keeps both attachments through plain-text refusal and rich Save")
+    func fileBackedRecoveryPreservesAttachments() async throws {
+        let name = "ComposeDraftPreservationTests.\(UUID().uuidString)"
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        func reopen() -> MockBackend {
+            MockBackend(persistenceDirectory: directory, automaticDeliveryEnabled: false)
+        }
+
+        let backend = reopen()
+        let mailbox = try await backend.currentMailbox()
+        let source = backend.sourceID(for: mailbox)
+        let id = UUID().uuidString
+        let cid = "photo@brev.inline"
+        let png = ComposeRichTextV2Tests.minimalPNG
+        let text = Data("Separate file".utf8)
+        let inline = try await backend.stageInlineAttachment(
+            draftID: id, contentID: cid, filename: "photo.png", mimeType: "image/png", data: png, sourceID: source
+        )
+        let file = try await backend.uploadAttachment(
+            draftID: id, data: text, filename: "note.txt", mimeType: "text/plain", sourceID: source
+        )
+        // Ordinary mock drafts live in memory. Cancel a future mock send to keep an editable draft in the journal.
+        _ = try await backend.send(draft: Draft(
+            id: id,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Before edit",
+            htmlBody: "<strong>Photo</strong> <img src=\"cid:\(cid)\">",
+            attachmentIDs: [inline, file],
+            scheduledFor: Date().addingTimeInterval(3600)
+        ), sourceID: source)
+        let queued = try #require(backend.pendingScheduledSends().first)
+        var canceled = try #require(await backend.cancelScheduledSend(id: queued.id))
+        canceled.subject = "After edit"
+        let original = try await backend.save(draft: canceled, sourceID: source)
+        let payloads = try await backend.localDraftAttachments(for: original, sourceID: source)
+        #expect(payloads.map(\.data) == [png, text])
+        let accountID = backend.account.id
+        updateComposeDraftRecovery(for: .savedDraft(original), accountID: accountID, sourceID: source, defaults: defaults)
+        let hint = try #require(ComposeDraftRecoveryStore.load(accountID: accountID, sourceID: source, defaults: defaults))
+
+        let plain = try Harness(
+            backend: reopen(), original: original, recovery: true, format: "plainText", sourceID: source, sharedDefaults: defaults
+        )
+        try await plain.prepare()
+        let blank = try #require(plain.mounted?.currentDraft())
+        #expect(blank.id != original.id)
+        #expect(blank.htmlBody.isEmpty && blank.remoteID == nil)
+        #expect(blank.to.isEmpty && blank.subject.isEmpty && blank.attachmentIDs.isEmpty)
+        plain.mounted?.close()
+        plain.dispose(removeDefaults: false)
+        #expect(plain.completions.isEmpty)
+        // Require the stored hint before the next harness can seed one itself.
+        try #require(plain.storedRecovery == hint)
+
+        let rich = try Harness(
+            backend: reopen(), original: original, recovery: true, sourceID: source, sharedDefaults: defaults
+        )
+        defer { rich.dispose(removeDefaults: false) }
+        try await rich.prepare()
+        await rich.render { rich.editor != nil }
+        let editor = try #require(rich.editor)
+        let html = ComposeRichTextHTMLSerializer.html(from: editor.attributedString())
+        #expect(html.contains("<strong>Photo</strong>"))
+        #expect(html.contains("src=\"cid:\(cid)\""))
+        let mounted = try #require(rich.mounted)
+        await mounted.saveDraft()
+        guard case .savedDraft(let saved)? = rich.completions.first else {
+            Issue.record("The recovered draft did not save")
+            return
+        }
+        #expect(saved == original)
+        await rich.render { rich.storedRecovery == nil }
+        #expect(rich.storedRecovery == nil)
+
+        let reader = reopen()
+        let persisted = try #require(await reader.draft(for: original.remoteID ?? original.id, sourceID: source))
+        #expect(persisted == original)
+        #expect(try await reader.localDraftAttachments(for: persisted, sourceID: source) == payloads)
+    }
+
     @Test("closing a mounted composer uploads newly attached files with the dismissal draft save")
     func dismissalCloseUploadsPendingAttachments() async throws {
         let backend = MockBackend()
