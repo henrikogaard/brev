@@ -34,17 +34,23 @@ struct MessageDetailLoadResponsePolicyTests {
             backend: MockBackend(), header: header, navigation: navigation, allFolders: [folder],
             preloadedBody: MessageBody(messageID: header.id, plainText: "Fixed")
         )
+        let sibling = MessageHeader(
+            id: "other", threadID: "thread", folderID: folder.id,
+            from: header.from, subject: header.subject, snippet: header.snippet, date: header.date
+        )
         let thread = ThreadConversationView(
-            threadHeaders: [header], backend: MockBackend(), navigation: navigation, allFolders: [folder]
+            threadHeaders: [header, sibling], backend: MockBackend(), navigation: navigation, allFolders: [folder]
         )
         let original = reader.reloadKey
         let preload = fixed.reloadKey
-        let revision = thread.draftRevision(for: header)
+        let originalCard = thread.cardID(for: header)
+        #expect(originalCard != thread.cardID(for: sibling))
         navigation.requestReload()
         navigation.requestReload()
         #expect((reader.reloadKey != original) == (role == .drafts))
         #expect(fixed.reloadKey == preload)
-        #expect((thread.draftRevision(for: header) != revision) == (role == .drafts))
+        #expect((thread.cardID(for: header) != originalCard) == (role == .drafts))
+        #expect(thread.cardID(for: header) != thread.cardID(for: sibling))
     }
 
     @Test("a late response from the first visit to a message cannot finish the return visit")
