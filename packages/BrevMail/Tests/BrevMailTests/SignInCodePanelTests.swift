@@ -163,6 +163,66 @@ struct SignInCodePanelTests {
     }
 
     #if os(macOS)
+    @Test("Queued sign-in links with identical destinations cannot reuse the previous Open action")
+    func queuedLinkActions() throws {
+        let state = SignInCodePanelStateController(pasteboard: MockConcealedPasteboard())
+        let url = try #require(URL(string: "https://login.example.test/confirm"))
+        var used: [String] = []
+        var opened: [URL] = []
+        state.onUsed = { used.append($0.messageID) }
+        let host = SignInCodePanelHostView(stateController: state, openURL: {
+            opened.append($0)
+            #expect(state.activePresentation?.messageID == (opened.count == 1 ? "second" : nil))
+            return true
+        }, didFinishOpening: {})
+        for id in ["first", "second"] {
+            state.present(SignInCodePresentation(
+                accountID: "account",
+                messageID: id,
+                sender: id,
+                content: .link(destination: url.absoluteString, host: "login.example.test"),
+                timeout: 60
+            ))
+        }
+        let first = try #require(host.content)
+        first.onOpenLink(url)
+        first.onOpenLink(url)
+        first.onDismiss()
+        #expect(opened == [url])
+        #expect(used == ["first"])
+        #expect(state.activePresentation?.messageID == "second")
+        let second = try #require(host.content)
+        second.onOpenLink(url)
+        #expect(used == ["first", "second"])
+        #expect(state.activePresentation == nil)
+    }
+
+    @Test("Stale Copy and Dismiss ignore even an identical replacement presentation")
+    func replacedCodeActions() throws {
+        let pasteboard = MockConcealedPasteboard()
+        let state = SignInCodePanelStateController(pasteboard: pasteboard, clipboardClearDelay: nil)
+        let host = SignInCodePanelHostView(stateController: state, openURL: { _ in false }, didFinishOpening: {})
+        let code = SignInCodePresentation(
+            accountID: "account",
+            messageID: "message",
+            sender: "Sender",
+            content: .code("123456"),
+            timeout: 60
+        )
+        state.present(code)
+        let previous = try #require(host.content)
+        state.present(code)
+        previous.onCopy()
+        previous.onDismiss()
+        #expect(pasteboard.storedString == nil)
+        #expect(state.activePresentation == code)
+        let current = try #require(host.content)
+        current.onCopy()
+        #expect(pasteboard.storedString == "123456")
+        current.onDismiss()
+        #expect(state.activePresentation == nil)
+    }
+
     @Test("hosted panel keeps the host first responder through Escape and timeout", arguments: [true, false])
     func hostedNonActivatingPanelDismissal(appActive: Bool) async throws {
         _ = NSApplication.shared

@@ -114,6 +114,8 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
     public static let maxQueueDepth = 3
 
     public private(set) var activePresentation: SignInCodePresentation?
+    // A replacement can have the same message ID, code or URL as its predecessor.
+    fileprivate var presentationID = UUID()
     public private(set) var didCopyActiveCode = false
     /// Called with the message's identifiers after the person copies the code
     /// or opens the link; never on dismiss, Escape or timeout.
@@ -193,6 +195,7 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
             let next = queue.removeFirst()
             activate(next)
         } else {
+            presentationID = UUID()
             activePresentation = nil
         }
     }
@@ -214,7 +217,6 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
               case .code(let rawCode) = active.content else { return }
         let changeCount = pasteboard.writeConcealed(rawCode)
         didCopyActiveCode = true
-        noteActiveUsed()
 
         if let clearDelay = clipboardClearDelay {
             clipboardClearTask?.cancel()
@@ -232,11 +234,16 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
             guard let self, !Task.isCancelled else { return }
             dismissActive()
         }
+        noteUsed(active)
     }
 
     /// Reports the active message as used (Copy or Open) so the after-use action can run.
     public func noteActiveUsed() {
         guard let active = activePresentation else { return }
+        noteUsed(active)
+    }
+
+    fileprivate func noteUsed(_ active: SignInCodePresentation) {
         onUsed?(SignInCodeUsedMessage(
             accountID: active.accountID,
             messageID: active.messageID,
@@ -258,6 +265,7 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
         copiedDismissTask?.cancel()
         copiedDismissTask = nil
         didCopyActiveCode = false
+        presentationID = UUID()
         activePresentation = presentation
         scheduleTimeout(seconds: presentation.timeout)
     }
@@ -457,24 +465,16 @@ public final class SignInCodePanelController: SignInCodePresenting {
     }
 
     #if os(macOS)
-    /// Opens `url` and reports the message as used only when the system opened it.
-    func openLink(_ url: URL) {
-        if urlOpener(url) {
-            stateController.noteActiveUsed()
-        }
-        stateController.dismissActive()
-        renderCurrentPanel()
-    }
-
     private func renderCurrentPanel() {
-        guard let active = stateController.activePresentation else {
+        guard stateController.activePresentation != nil else {
             hidePanel()
             return
         }
         let theme = themeProvider()
         let rootView = SignInCodePanelHostView(
             stateController: stateController,
-            onOpenLink: { [weak self] url in self?.openLink(url) }
+            openURL: { [weak self] url in self?.urlOpener(url) ?? false },
+            didFinishOpening: { [weak self] in self?.renderCurrentPanel() }
         )
         .brevSheetAppearance(theme)
 
@@ -489,7 +489,6 @@ public final class SignInCodePanelController: SignInCodePresenting {
         targetPanel.orderFrontRegardless()
         installAppLocalEscapeMonitor()
         startAutoHideWatcher()
-        _ = active
     }
 
     private func hidePanel() {
@@ -569,20 +568,41 @@ public final class SignInCodePanelController: SignInCodePresenting {
 }
 
 #if os(macOS)
-private struct SignInCodePanelHostView: View {
+struct SignInCodePanelHostView: View {
     let stateController: SignInCodePanelStateController
-    let onOpenLink: (URL) -> Void
+    let openURL: (URL) -> Bool
+    let didFinishOpening: () -> Void
 
     var body: some View {
-        if let active = stateController.activePresentation {
-            SignInCodePanelView(
-                presentation: active,
-                didCopy: stateController.didCopyActiveCode,
-                onCopy: { stateController.copyActiveCode() },
-                onOpenLink: onOpenLink,
-                onDismiss: { stateController.dismissActive() }
-            )
-        }
+        content.id(stateController.presentationID)
+    }
+
+    var content: SignInCodePanelView? {
+        guard let active = stateController.activePresentation else { return nil }
+        let id = stateController.presentationID
+        return SignInCodePanelView(
+            presentation: active,
+            didCopy: stateController.didCopyActiveCode,
+            onCopy: {
+                guard id == stateController.presentationID else { return }
+                stateController.copyActiveCode()
+            },
+            onOpenLink: { url in
+                guard id == stateController.presentationID,
+                      case .link(let destination, _) = active.content,
+                      url.scheme?.lowercased() == "https", URL(string: destination) == url else { return }
+                // Consume this action before handing control to the system or the after-use callback.
+                stateController.dismissActive()
+                if openURL(url) {
+                    stateController.noteUsed(active)
+                }
+                didFinishOpening()
+            },
+            onDismiss: {
+                guard id == stateController.presentationID else { return }
+                stateController.dismissActive()
+            }
+        )
     }
 }
 #endif
