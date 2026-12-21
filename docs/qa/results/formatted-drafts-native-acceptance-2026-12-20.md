@@ -224,3 +224,85 @@ live-provider behavior.
 - A captioned, window-only time-lapse of the synthetic run is private for
   maintainer review. It contains discrete captures, with no desktop video
   or audio. Publication remains open. No physical iOS device was tested.
+
+## 7. Native controls and recovery after #499 (2026-12-21)
+
+Used a verified archive of `0f35ac21ee56c7ed096f826040ec8666af1522d1` on
+the physical macOS 27.3 desktop of `studio-devbox` with Xcode 27.2.
+Only this report changed from `6e5f6bfb`, so the 96 reader captures in
+section 6 cover the same app code. The unmodified build used
+`--isolated-mock-content-qa --build-only` and bundle UUID
+`7092DA0F-DB02-4A56-B08B-6502F6C663CE`. Both builds in this section
+started with absent containers and Application Scripts folders. Each
+passed the signature, profile, entitlement and PID checks in section 6.
+The only mail was synthetic. No message or print job was sent.
+
+### Pointer and keyboard checks
+
+| Action | Expected | Observed |
+|---|---|---|
+| Select text in Quick Reply, then clear it | Show selection and disable Send on empty input | ⌘A highlighted the text. Deleting it dimmed Send and accessibility reported it disabled. |
+| Hover a collapsed thread card, move off it and hold Reply | Show transient hover and press feedback | The card lightened only under the pointer. Reply had a distinct highlight during mouse-down. Release opened a reply with the quote intact. |
+| Open a blank message, hover and hold Format | Focus To, dim Send and respond to the pointer | A caret appeared in To. Send was dimmed. Hover showed the Format tooltip. The label dimmed during mouse-down. Release selected Format and opened the formatting bar. |
+| Read the renewal message | Require consent for remote images | The blocked-content banner and both download options appeared. Neither was used. This checks the UI only. |
+| Preview a one-line message and a two-post thread on A4 | Fit each short document on one page | **Mismatch.** Both panels reported two pages. Scrolling to the end showed an entirely blank second thumbnail in each. All text appeared on page one. Both panels were canceled. |
+
+The two pressed-state captures were taken between pointer down and up.
+Neither required an action on another app. There was no unexpected exit
+of either test app.
+
+### Draft storage and refresh
+
+The mock journal held three synthetic sent items and two canceled drafts
+outside the send queue. The supported new-message draft had To, Cc, Bcc,
+a 45-byte text file, bold, italic, combined emphasis, underline, line
+breaks and a link. It had no schedule or signing requirement.
+
+| Action | Expected | Observed |
+|---|---|---|
+| Edit the subject twice and wait for the latest autosave | Match the recovery hint to the saved version | The hint and draft both held version B. Only subject and projection date changed in the record. |
+| Force-stop the verified test PID, relaunch and press ⌘N | Recover recipients, rich runs and the attachment | The recovery banner, all three recipient fields, formatting, link and ready file appeared. Save Draft without edits left the whole journal byte-identical and cleared the hint. |
+| Reopen, click Italic at the start, change Medium to Large and apply Serif, type “Early ” and save | Preserve pending emphasis and existing runs | The saved body was `<em>Early </em>` followed by the exact original HTML. Only the body and projection date changed. The attachment ID, payload and every other record matched. The open editor kept its previous font. Reopening applied Serif and the larger size. |
+| Inspect the selected draft after that save | Match the edited body and show the file | **Mismatch.** The list showed “Early” while the reader showed the previous plain snippet and no file on two captures. Reopening the composer showed the right content. After closing it the reader showed the new rich text and attachment. |
+
+This reproduces the first refresh mismatch in section 6 without a
+schedule or a security warning. It does not establish a cause or a
+live-provider result.
+
+### Blocked restores on the unmodified build
+
+| Fixture | Expected | Observed |
+|---|---|---|
+| Older recovery hint with the edited draft still present | Avoid restoring the wrong version | New Message opened blank with a warning that the saved copy was still in Drafts. Brev requests removal of the hint on refusal. The preferences file still contained it during the warning and a later read after dismissal found it gone. The saved journal was byte-identical. |
+| Styled table, unclosed quote and nested list | Refuse lossy editing | Each showed the formatting safety explanation and Close. The journal matched before and after each case. |
+| Text file marked inline or missing CID image | Avoid inserting an unsafe image | Both showed the inline image warning and left the journal unchanged. |
+| Two drafts with the same attachment ID in one mailbox | Refuse the draft that does not own the local bytes | Opening the first draft reported that attachments were unavailable locally. The journal matched. This exercises a conflicting owner within one mailbox. |
+| Rich draft in plain-text mode with Norwegian Bokmål | Explain why editing is blocked | The window said “Formateringen i dette utkastet kan ikke gjenopprettes trygt i den valgte redigeringsmodusen.” Lukk left the journal unchanged. |
+
+### Supplemental interactive cancellation check
+
+The stock mock looks up drafts in memory. To make cancellation repeatable,
+a separate temporary build (`0C86D256-B1F0-4066-A577-A41B3100EE7D`)
+added a 35-second cancellable delay to the two mock draft lookups for
+one test ID. It used copies of the original version B journal and hint.
+The app UI and persistence code were unchanged. The delay is absent
+from the repository. These results are supplemental. They do not count
+as an interactive pause on the unmodified build.
+
+| Action | Expected | Observed |
+|---|---|---|
+| Open New Message during lookup | Prevent editing and persistence | “Restoring draft…” and Close replaced the editor. Send was dimmed and Save Draft was disabled in the menu and accessibility tree. Journal and hint matched byte for byte. |
+| Click Close, then repeat with ⌘W in a fresh replay | Cancel lookup without writing a partial draft | Both returned to the main window. Past the original delay, the journal still matched and the matching recovery hint was gone in both runs. |
+| Force-stop only the test PID during lookup and relaunch | Preserve recovery until the next successful restore | Journal and hint still matched. After the delay the recovered message showed all recipients, rich runs and the ready file. Save Draft cleared the hint without changing the journal. |
+
+**Acceptance discrepancy.** The issue asks for the hint to survive a
+blocked Close. [Crash Recovery](../../design/compose-and-drafts.md#crash-recovery)
+and `ComposeDraftPreservationTests.cancellationDuringLookup` distinguish
+explicit Close from task cancellation. Close forgets the matching hint.
+An interrupted process retained it here. No claim is made about a
+standalone task cancellation in the native UI.
+
+Keep #278 open for that discrepancy, the stale reader, the extra print
+page and review of when the open editor should adopt a new font. The
+captioned, window-only time-lapse is private. It separates the temporary
+delay build from the unmodified run. Publication remains open.
