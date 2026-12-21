@@ -4,6 +4,11 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Reopening an IMAP draft after restarting Brev no longer substitutes a blank message. Adding another attachment keeps the original file intact (#278, #284).
+- Drafts now keep changes to Send Later, signing and encryption even when the message text stays the same. Brev also refuses to open an older copy when the saved text has changed, even if it looks identical (#278).
+- Compose recognizes Norwegian attachment reminders and ignores reminders in quoted text. If a file is missing and recipients are external, Send Anyway shows both warnings together (#281).
+- An older message that finishes loading late can no longer replace a newer sign-in notice from the same sender (#239).
+- Editing or deleting a CardDAV contact stays in the original address book, even after a move. Edits preserve recently synced custom vCard fields (#3).
 - Drafts keep the exact text you typed and the order of saved files and inline images. On iPhone, closing just after a formatting change now offers to save it (#278, #281).
 - On iPhone, replacing a sign-in notification also retires the old Copy and Open actions, even after Brev restarts (#239).
 - In Norwegian, the compose format choices now read “Rik tekst” and “Ren tekst” (#281).

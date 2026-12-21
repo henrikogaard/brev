@@ -13,6 +13,10 @@
 @testable import BrevMail
 import Foundation
 import Testing
+#if os(macOS)
+import AppKit
+import SwiftUI
+#endif
 
 @Suite("ComposeSendGuardPolicy")
 struct ComposeSendGuardPolicyTests {
@@ -60,15 +64,80 @@ struct ComposeSendGuardPolicyTests {
         ) == nil)
     }
 
-    @Test("attachment reminder takes priority before external recipient warning")
-    func attachmentReminderTakesPriorityBeforeExternalWarning() {
-        let warning = ComposeSendGuardPolicy.warning(
-            for: Self.snapshot(to: ["ada@external.test"], bodyText: "Please see attached."),
-            preferences: .init(attachmentReminderEnabled: true, externalRecipientWarningEnabled: true)
-        )
-
-        #expect(warning == .missingAttachment)
+    @Test("Norwegian attachment reminders work in the subject and body", arguments: [
+        "Se vedlegget.", "Rapporten er vedlagt.", "Her er vedleggene.", "Eg legg ved rapporten."
+    ])
+    func norwegianAttachmentReminder(text: String) {
+        let enabled = ComposeSendGuardPreferences(attachmentReminderEnabled: true, externalRecipientWarningEnabled: true)
+        #expect(ComposeSendGuardPolicy.warning(for: Self.snapshot(subject: text), preferences: enabled) == .missingAttachment)
+        #expect(ComposeSendGuardPolicy.warning(for: Self.snapshot(bodyText: text), preferences: enabled) == .missingAttachment)
+        let attached = Self.snapshot(bodyText: text, hasAttachments: true)
+        #expect(ComposeSendGuardPolicy.warning(for: attached, preferences: enabled) == nil)
+        #expect(ComposeSendGuardPolicy.warning(
+            for: Self.snapshot(bodyText: text),
+            preferences: .init(attachmentReminderEnabled: false, externalRecipientWarningEnabled: true)
+        ) == nil)
     }
+
+    @Test("attachment language in the quoted original does not warn on a reply")
+    func quotedAttachment() {
+        let marker = "On Jan 1, Ada wrote:"
+        let reply = ComposeDismissalContent.userBody(
+            from: "Takk!\n\n\(marker)\n> Se vedlegget.",
+            quoteProtection: ComposeQuoteProtection(marker: marker, edge: .bottom),
+            managedSignatureBody: nil
+        )
+        #expect(ComposeSendGuardPolicy.warning(
+            for: Self.snapshot(bodyText: reply),
+            preferences: .init(attachmentReminderEnabled: true, externalRecipientWarningEnabled: true)
+        ) == nil)
+    }
+
+    @Test("Send Anyway must acknowledge both a missing attachment and external recipients")
+    func combinedWarning() throws {
+        let enabled = ComposeSendGuardPreferences(attachmentReminderEnabled: true, externalRecipientWarningEnabled: true)
+        for snapshot in [
+            Self.snapshot(to: ["ada@external.test"], bodyText: "Please see attached."),
+            Self.snapshot(cc: ["ada@external.test"], subject: "Attachment"),
+            Self.snapshot(bcc: ["ada@external.test"], bodyText: "Vedlagt finner du rapporten.")
+        ] {
+            let warning = try #require(ComposeSendGuardPolicy.warning(for: snapshot, preferences: enabled))
+            #expect(warning.message.contains(ComposeSendGuardWarning.missingAttachment.message))
+            #expect(warning.message.contains(ComposeSendGuardWarning.externalRecipients.message))
+        }
+    }
+
+    #if os(macOS)
+    private struct WarningHost: View {
+        @State private var warning: ComposeSendGuardWarning?
+
+        var body: some View {
+            Color.clear.frame(width: 600, height: 400)
+                .alert(item: $warning) { $0.alert {} }
+                .onAppear { warning = .missingAttachmentAndExternalRecipients }
+        }
+    }
+
+    @Test("the native Send Anyway alert includes both risks and a way back")
+    @MainActor
+    func combinedWarningAlert() async throws {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: WarningHost()))
+        window.isReleasedWhenClosed = false
+        window.orderBack(nil)
+        defer { window.close() }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while window.attachedSheet == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let sheet = try #require(window.attachedSheet)
+        for warning in [ComposeSendGuardWarning.missingAttachment, .externalRecipients] {
+            _ = try await MailHostedControl.element(in: sheet, containing: warning.message, role: .staticText)
+        }
+        for label in [String(localized: "Send Anyway", bundle: .module), String(localized: "Cancel", bundle: .module)] {
+            _ = try await MailHostedControl.element(in: sheet, containing: label, role: .button)
+        }
+    }
+    #endif
 
     private static func snapshot(
         fromEmail: String = "henrik@example.org",

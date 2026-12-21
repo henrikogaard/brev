@@ -2401,7 +2401,17 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     /// Staged drafts are indexed under both their local id and remote id
     /// (`folder:uid`), so a drafts-folder message header id resolves directly.
     public func draft(for messageID: String) async throws -> Draft? {
-        await draftStagingStore?.draft(accountID: account.id, draftID: messageID)
+        guard let draft = await draftStagingStore?.draft(accountID: account.id, draftID: messageID) else { return nil }
+        // Earlier versions persisted listing-only placeholders under the server UID.
+        // Let compose fetch the real body, but never discard a saved local edit.
+        if let remoteID = draft.remoteID, let reference = try? Self.messageReference(from: remoteID),
+           draft.id == "remote-\(reference.uid)-\(reference.folderID)",
+           draft == Draft(
+               id: draft.id, remoteID: remoteID, to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject
+           ) {
+            return nil
+        }
+        return draft
     }
 
     public func draft(for messageID: String, sourceID: MailSourceID) async throws -> Draft? {
@@ -6257,9 +6267,6 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         }
     }
 
-    /// Fetches the first page of the IMAP Drafts folder on connect and stages
-    /// any remote drafts not already known to this session. Body is empty here;
-    /// it is fetched lazily when the user opens the draft.
     /// Starts non-critical post-connect work after the UI has a usable first frame.
     /// Safe to call repeatedly; work is tracked and cancelled on disconnect.
     public func startDeferredStartupWork() {
@@ -6350,30 +6357,19 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         for listing in page.messages {
             guard !Task.isCancelled else { return }
             let remoteID = "\(draftsFolder.id):\(listing.uid)"
-            let local = await state.draft(for: remoteID)
-            let metadata: DraftSyncMetadata? = if let local {
-                await state.draftSyncMetadata(for: local.id)
-            } else {
-                nil
-            }
-            // A clean local draft already contains the best available body.
-            // Reconcile it lazily when the user opens the draft; fetching every
-            // such remote body here is startup contention without user value.
-            guard Self.requiresRemoteDraftBodyReconciliation(metadata) || local == nil else { continue }
-            // Discovery needs listing metadata only. Eagerly fetching every
-            // remote draft body competes with the reader on the sole command
-            // session. Only locally edited drafts need body-aware conflict
-            // reconciliation before the user opens them.
-            let htmlBody: String
+            // A listing is not a restorable draft. Staging it would shadow both the
+            // saved copy from a previous session and the on-demand server body.
+            guard let local = await state.draft(for: remoteID) else { continue }
+            let metadata = await state.draftSyncMetadata(for: local.id)
+            guard Self.requiresRemoteDraftBodyReconciliation(metadata) else { continue }
+            let messageBody: MessageBody
             do {
-                htmlBody = try await remoteDraftHTMLBody(
-                    remoteID: remoteID,
-                    shouldFetch: Self.requiresRemoteDraftBodyReconciliation(metadata)
-                )
+                messageBody = try await self.messageBody(for: remoteID, prioritizesForegroundIMAPRead: false)
             } catch is CancellationError {
                 return
             } catch {
-                htmlBody = ""
+                // A failed fetch provides no evidence of a remote edit.
+                continue
             }
             guard !Task.isCancelled else { return }
             let remoteDraft = Draft(
@@ -6383,47 +6379,17 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 cc: listing.cc,
                 bcc: listing.bcc,
                 subject: listing.subject,
-                htmlBody: htmlBody
+                htmlBody: messageBody.html ?? Self.htmlFromPlainText(messageBody.plainText)
             )
-            if let local {
-                let metadata = metadata ?? DraftSyncMetadata()
-                switch DraftReconciliation.reconcile(
-                    local: local,
-                    remote: remoteDraft,
-                    metadata: metadata
-                ) {
-                case .acceptRemote:
-                    let staged = await state.stageDraft(remoteDraft)
-                    let fingerprint = DraftContentFingerprint.fingerprint(for: staged)
-                    await state.markDraftSynced(staged, fingerprint: fingerprint)
-                    await draftStagingStore?.setDraft(staged, accountID: account.id)
-                case .keepLocal:
-                    continue
-                case .createConflict:
-                    let conflict = await state.stageConflictDraft(local: local, remote: remoteDraft)
-                    await draftStagingStore?.setDraft(conflict, accountID: account.id)
-                }
-            } else {
-                let staged = await state.stageDraft(remoteDraft)
-                let fingerprint = DraftContentFingerprint.fingerprint(for: staged)
-                await state.markDraftSynced(staged, fingerprint: fingerprint)
-                await draftStagingStore?.setDraft(staged, accountID: account.id)
+            // Equal normalized text does not prove that formatting, attachments
+            // or scheduling were saved. Only a divergent remote needs a new copy.
+            if case .createConflict = DraftReconciliation.reconcile(
+                local: local, remote: remoteDraft, metadata: metadata
+            ) {
+                let conflict = await state.stageConflictDraft(local: local, remote: remoteDraft)
+                await draftStagingStore?.setDraft(conflict, accountID: account.id)
             }
         }
-    }
-
-    private func remoteDraftHTMLBody(
-        remoteID: Draft.ID,
-        shouldFetch: Bool
-    ) async throws -> String {
-        guard shouldFetch else {
-            return ""
-        }
-        let messageBody = try await messageBody(
-            for: remoteID,
-            prioritizesForegroundIMAPRead: false
-        )
-        return messageBody.html ?? Self.htmlFromPlainText(messageBody.plainText)
     }
 
     static func requiresRemoteDraftBodyReconciliation(_ metadata: DraftSyncMetadata?) -> Bool {

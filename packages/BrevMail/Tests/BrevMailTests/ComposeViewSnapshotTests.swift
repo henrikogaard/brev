@@ -200,10 +200,20 @@ struct ComposeViewSnapshotTests {
 
     @Test("compact compose overflow exposes the no-reply follow-up toggle")
     func compactOverflowExposesNoReplyFollowUpToggle() {
+        for enabled in [false, true] {
+            checkCompactSwitches(reminderEnabled: enabled)
+        }
+    }
+
+    private func checkCompactSwitches(reminderEnabled: Bool) {
         let theme = BrevTheme.brevPaper
         let backend = MockBackend()
+        let draft = Draft(
+            id: "reminder",
+            followUpRequest: reminderEnabled ? DraftNoReplyFollowUpRequest(expectedMessageID: "<test@example.org>") : nil
+        )
         let view = VStack {
-            ComposeView(backend: backend, from: backend.account)
+            ComposeView(backend: backend, from: backend.account, existingDraft: draft)
                 .compactComposeActionsMenuContent
         }
         .frame(width: 960, height: 780)
@@ -220,7 +230,16 @@ struct ComposeViewSnapshotTests {
         host.view.setNeedsLayout()
         host.view.layoutIfNeeded()
 
-        #expect(countViews(withAccessibilityIdentifier: "brev-compose-no-reply-follow-up", in: host.view) == 1)
+        // SwiftUI can place the identifier on a virtual accessibility element.
+        // Only the reminder can be on here, since the draft requests no read receipt.
+        let switches = switches(in: host.view)
+        #expect(switches.count == 2)
+        #expect(switches.filter(\.isOn).count == (reminderEnabled ? 1 : 0))
+    }
+
+    private func switches(in view: UIView) -> [UISwitch] {
+        if let control = view as? UISwitch { return [control] }
+        return view.subviews.flatMap { switches(in: $0) }
     }
 
     private func countViews(withAccessibilityIdentifier identifier: String, in view: UIView) -> Int {

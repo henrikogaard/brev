@@ -71,12 +71,14 @@ struct ComposeAutoSaveFingerprint: Equatable {
     let cc: [String]
     let bcc: [String]
     let subject: String
-    let body: ComposeEditorBody
+    var body: ComposeEditorBody
     let bodyFormat: ComposeBodyFormat
-    let attachmentIDs: [UUID]
+    var attachmentIDs: [UUID]
     let inlineImageCIDs: [String]
     let requestReadReceipt: Bool
     let remindIfNoReply: Bool
+    let scheduledFor: Date?
+    let securityMode: OutboundMessageSecurityMode
 }
 
 private struct ComposeAttachmentRetryRequiredError: LocalizedError {
@@ -931,14 +933,7 @@ public struct ComposeView: View {
                 Task { await runAIPromptDraft(prompt, backend: aiBackend) }
             })
             .alert(item: $pendingSendGuardWarning) { warning in
-                Alert(
-                    title: Text(warning.title),
-                    message: Text(warning.message),
-                    primaryButton: .default(Text("Send Anyway", bundle: .module)) {
-                        startSend(bypassingSendGuard: true)
-                    },
-                    secondaryButton: .cancel()
-                )
+                warning.alert { startSend(bypassingSendGuard: true) }
             }
         #if os(iOS)
         return content
@@ -2099,7 +2094,7 @@ public struct ComposeView: View {
             if ComposeSecuritySenderSwitchPolicy.isSecurityMenuVisible(
                 defaults: composeSecurityDefaults,
                 backendSupportsOutboundSMIME: selectedComposeBackend.extendedCapabilities.contains(.outboundSMIME),
-                currentMode: OutboundMessageSecurityMode(signing: signMessage, encrypting: encryptMessage)
+                currentMode: selectedSecurityMode
             ) {
                 Menu(ComposeToolbarAction.security.accessibilityLabel) {
                     securityMenuContent
@@ -2236,7 +2231,7 @@ public struct ComposeView: View {
             if ComposeSecuritySenderSwitchPolicy.isSecurityMenuVisible(
                 defaults: composeSecurityDefaults,
                 backendSupportsOutboundSMIME: selectedComposeBackend.extendedCapabilities.contains(.outboundSMIME),
-                currentMode: OutboundMessageSecurityMode(signing: signMessage, encrypting: encryptMessage)
+                currentMode: selectedSecurityMode
             ) {
                 Menu(ComposeToolbarAction.security.accessibilityLabel) {
                     securityMenuContent
@@ -5469,10 +5464,7 @@ public struct ComposeView: View {
             attachmentIDs: currentAttachmentIDs,
             scheduledFor: scheduledSendDate,
             readReceiptNotificationTo: requestReadReceipt ? currentFromEmail : nil,
-            securityMode: OutboundMessageSecurityMode(
-                signing: signMessage,
-                encrypting: encryptMessage
-            )
+            securityMode: selectedSecurityMode
         )
         if remindIfNoReply {
             draft.followUpRequest = DraftNoReplyFollowUpRequest(
@@ -5513,6 +5505,10 @@ public struct ComposeView: View {
         return draft
     }
 
+    private var selectedSecurityMode: OutboundMessageSecurityMode {
+        OutboundMessageSecurityMode(signing: signMessage, encrypting: encryptMessage)
+    }
+
     private var autoSaveFingerprint: ComposeAutoSaveFingerprint {
         ComposeAutoSaveFingerprint(
             senderID: selectedSenderID,
@@ -5526,7 +5522,9 @@ public struct ComposeView: View {
             attachmentIDs: pendingAttachments.map(\.id),
             inlineImageCIDs: inlineImageRegistry.staged.map(\.contentID),
             requestReadReceipt: requestReadReceipt,
-            remindIfNoReply: remindIfNoReply
+            remindIfNoReply: remindIfNoReply,
+            scheduledFor: scheduledSendDate,
+            securityMode: selectedSecurityMode
         )
     }
 
@@ -5691,7 +5689,7 @@ public struct ComposeView: View {
             cc: resolvedCcRecipients,
             bcc: resolvedBccRecipients,
             subject: subject,
-            bodyText: bodyTextExcludingManagedSignature,
+            bodyText: currentDismissalContent.userBody,
             hasAttachments: !pendingAttachments.isEmpty
         )
     }
@@ -5994,7 +5992,7 @@ public struct ComposeView: View {
         // when switching to a backend without `.outboundSMIME`. Only apply
         // defaults when switching from `.none` onto a supported backend.
         let updatedMode = ComposeSecuritySenderSwitchPolicy.modeAfterSenderSwitch(
-            currentMode: OutboundMessageSecurityMode(signing: signMessage, encrypting: encryptMessage),
+            currentMode: selectedSecurityMode,
             hasExplicitUserSelection: hasExplicitSecuritySelection,
             defaults: composeSecurityDefaults,
             newBackendSupportsOutboundSMIME: selectedComposeBackend.extendedCapabilities.contains(.outboundSMIME)
@@ -6069,8 +6067,19 @@ public struct ComposeView: View {
 
     // MARK: - Schedule send helpers
 
-    private func clearScheduledSendDate() {
+    func clearScheduledSendDate() {
         scheduledSendDate = nil
+    }
+}
+
+extension ComposeSendGuardWarning {
+    func alert(onConfirm: @escaping () -> Void) -> Alert {
+        Alert(
+            title: Text(title),
+            message: Text(message),
+            primaryButton: .default(Text("Send Anyway", bundle: .module), action: onConfirm),
+            secondaryButton: .cancel()
+        )
     }
 }
 

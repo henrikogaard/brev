@@ -64,6 +64,12 @@ public struct SignInCodePresentation: Equatable, Sendable, CustomStringConvertib
         self.sourceID = sourceID
     }
 
+    /// Unknown senders cannot establish that two notices belong together.
+    var replacementSender: String? {
+        let key = sender.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return key.isEmpty ? nil : key
+    }
+
     public var description: String { "SignInCodePresentation(redacted)" }
     public var debugDescription: String { description }
     public var customMirror: Mirror { Mirror(self, children: EmptyCollection<Mirror.Child>()) }
@@ -95,7 +101,11 @@ public final class SignInCodeArrivalController {
 
     private let settings: () -> SignInCodeSettings
     private let presenter: any SignInCodePresenting
-    private var tasks: [String: [UUID: Task<Void, Never>]] = [:]
+    private var nextInspectionID: UInt64 = 0
+    private var tasks: [String: [UInt64: Task<Void, Never>]] = [:]
+    // Only overlapping inspections need ordering. A slow body read must not
+    // replace a notice already shown for a later arrival on the same account.
+    private var lastPresented: [String: [String: UInt64]] = [:]
 
     var pendingInspectionCount: Int { tasks.values.reduce(0) { $0 + $1.count } }
 
@@ -121,14 +131,21 @@ public final class SignInCodeArrivalController {
               let assessor = backend as? any SignInTrustAssessing
         else { return }
         for messageID in messageIDs.prefix(Self.maxMessagesPerEvent) {
-            let taskID = UUID()
+            nextInspectionID += 1
+            let taskID = nextInspectionID
             let task = Task { [weak self] in
                 guard let self else { return }
                 defer {
                     tasks[accountID]?[taskID] = nil
-                    if tasks[accountID]?.isEmpty == true { tasks[accountID] = nil }
+                    if let oldest = tasks[accountID]?.keys.min() {
+                        lastPresented[accountID] = lastPresented[accountID]?.filter { $0.value > oldest }
+                    } else {
+                        tasks[accountID] = nil
+                        lastPresented[accountID] = nil
+                    }
                 }
                 await inspect(
+                    inspectionID: taskID,
                     messageID: messageID,
                     folderID: folderID,
                     backend: backend,
@@ -144,6 +161,7 @@ public final class SignInCodeArrivalController {
     public func cancel(accountID: String) {
         tasks[accountID]?.values.forEach { $0.cancel() }
         tasks[accountID] = nil
+        lastPresented[accountID] = nil
         presenter.dismiss(accountID: accountID)
     }
 
@@ -155,6 +173,7 @@ public final class SignInCodeArrivalController {
     }
 
     private func inspect(
+        inspectionID: UInt64,
         messageID: String,
         folderID: String,
         backend: any MailBackend,
@@ -191,17 +210,22 @@ public final class SignInCodeArrivalController {
         case .code: guard latestConsent.codesEnabled else { return }
         case .link: guard latestConsent.linksEnabled else { return }
         }
-        presenter.present(
-            SignInCodePresentation(
-                accountID: accountID,
-                messageID: messageID,
-                folderID: folderID,
-                sender: metadata.sender,
-                content: content,
-                timeout: SignInCodeSettings.panelTimeout,
-                receivedAt: Date()
-            )
+        let presentation = SignInCodePresentation(
+            accountID: accountID,
+            messageID: messageID,
+            folderID: folderID,
+            sender: metadata.sender,
+            content: content,
+            timeout: SignInCodeSettings.panelTimeout,
+            receivedAt: Date()
         )
+        // Order by local delivery, never by the sender's Date header. An
+        // ineligible message must not suppress a valid one still in flight.
+        if let sender = presentation.replacementSender {
+            if let newer = lastPresented[accountID]?[sender], newer > inspectionID { return }
+            lastPresented[accountID, default: [:]][sender] = inspectionID
+        }
+        presenter.present(presentation)
     }
 
     private func isConsented(_ accountID: String) -> Bool {

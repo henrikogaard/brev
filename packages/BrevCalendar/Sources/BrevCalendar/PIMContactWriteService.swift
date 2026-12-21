@@ -145,7 +145,9 @@ public actor PIMContactWriteService {
                   source.provider
               )
         else { return false }
-        if let collection, collection.isReadOnly { return false }
+        if let collection {
+            return collection.sourceID == source.id && collection.kind == .contacts && !collection.isReadOnly
+        }
         return true
     }
 
@@ -162,7 +164,7 @@ public actor PIMContactWriteService {
         in collection: PIMCollection?,
         source: PIMSource
     ) async throws -> PIMContact {
-        guard canWrite(source: source, collection: collection) else {
+        guard contact.sourceID == source.id, canWrite(source: source, collection: collection) else {
             throw WriteError.notWritable
         }
         let uid = contact.uid ?? UUID().uuidString + "@brev"
@@ -353,14 +355,11 @@ public actor PIMContactWriteService {
         _ contact: PIMContact,
         source: PIMSource
     ) async throws -> PIMContact {
-        guard canWrite(source: source, collection: nil) else {
+        guard contact.sourceID == source.id, canWrite(source: source, collection: nil) else {
             throw WriteError.notWritable
         }
-        var target = contact
-        if let stored = try await storedRecord(matching: contact) {
-            target.providerItemKey = stored.providerItemKey
-            target.providerVersion = stored.providerVersion
-        }
+        let stored = try await storedRecord(matching: contact, source: source)
+        let target = Self.rebased(contact, on: stored, source: source)
         if let offlineQueue,
            PIMOfflineWriteOperation.isOfflinePendingKey(target.providerItemKey) {
             return try await enqueueOptimisticUpdate(
@@ -516,13 +515,13 @@ public actor PIMContactWriteService {
         _ contact: PIMContact,
         source: PIMSource
     ) async throws {
-        guard canWrite(source: source, collection: nil) else {
+        guard contact.sourceID == source.id, canWrite(source: source, collection: nil) else {
             throw WriteError.notWritable
         }
         // Same staleness contract as update: the remote delete and its
         // precondition address the synced record, not the caller's
         // possibly older copy.
-        let stored = try await storedRecord(matching: contact)
+        let stored = try await storedRecord(matching: contact, source: source)
         var target = contact
         if let stored {
             target.providerItemKey = stored.providerItemKey
@@ -654,7 +653,7 @@ public actor PIMContactWriteService {
             }
             switch operation.payload {
             case .createContact(let contact, let collection):
-                guard canWrite(source: source, collection: collection) else {
+                guard contact.sourceID == source.id, canWrite(source: source, collection: collection) else {
                     throw WriteError.notWritable
                 }
                 let created = try await performCreate(
@@ -668,54 +667,23 @@ public actor PIMContactWriteService {
                     updatedVersion: created.providerVersion
                 )
 
-            case .updateContact(var contact):
-                guard canWrite(source: source, collection: nil) else {
-                    throw WriteError.notWritable
-                }
-                var staleID: PIMContact.ID? = contact.id
-                if let rekeyed = context.rekeyedItemKey {
-                    contact.providerItemKey = rekeyed
-                    contact.providerVersion = context.updatedVersion
-                } else if let updatedVersion = context.updatedVersion {
-                    contact.providerVersion = updatedVersion
-                } else if context.resolveLatestPrecondition,
-                          let stored = try await storedRecord(matching: contact) {
-                    contact.providerItemKey = stored.providerItemKey
-                    contact.providerVersion = stored.providerVersion
-                    if source.provider == .cardDAV, let raw = stored.rawPayload {
-                        contact.rawPayload = raw
-                    }
-                    staleID = stored.id
-                }
+            case .updateContact(let pending):
+                let (contact, storedID) = try await replayTarget(pending, source: source, context: context)
                 let saved = try await performUpdate(
                     contact,
                     source: source,
-                    supersedingID: staleID
+                    supersedingID: storedID ?? pending.id
                 )
                 return .succeeded(
                     rekeyedItemKey: saved.providerItemKey,
                     updatedVersion: saved.providerVersion
                 )
 
-            case .deleteContact(var contact):
-                guard canWrite(source: source, collection: nil) else {
-                    throw WriteError.notWritable
-                }
-                var extraIDs = [operation.localItemID, contact.id]
-                if let rekeyed = context.rekeyedItemKey {
-                    contact.providerItemKey = rekeyed
-                    contact.providerVersion = context.updatedVersion
-                } else if let updatedVersion = context.updatedVersion {
-                    contact.providerVersion = updatedVersion
-                } else if context.resolveLatestPrecondition,
-                          let stored = try await storedRecord(matching: contact) {
-                    contact.providerItemKey = stored.providerItemKey
-                    contact.providerVersion = stored.providerVersion
-                    extraIDs.append(stored.id)
-                }
+            case .deleteContact(let pending):
+                let (contact, storedID) = try await replayTarget(pending, source: source, context: context)
                 try await performDelete(
                     contact,
-                    extraRemovedIDs: extraIDs,
+                    extraRemovedIDs: [operation.localItemID, pending.id, storedID].compactMap { $0 },
                     source: source
                 )
                 return .succeeded()
@@ -797,21 +765,59 @@ public actor PIMContactWriteService {
         NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
     }
 
-    /// The freshest cached record for the item a caller wants to
-    /// write — by record id first, else by uid so a resourceName/href
-    /// the provider renamed still resolves. nil when the cache holds
-    /// nothing matching, e.g. a remote delete sync has not merged.
-    private func storedRecord(
-        matching contact: PIMContact
-    ) async throws -> PIMContact? {
-        let contacts = try await contactStore.contacts(
-            for: contact.sourceID
-        )
-        if let exact = contacts.first(where: { $0.id == contact.id }) {
+    /// A queued operation keeps its original precondition until the user chooses Retry.
+    /// Validate the effective href even when an earlier create just assigned it.
+    private func replayTarget(
+        _ pending: PIMContact,
+        source: PIMSource,
+        context: PIMOfflineWriteReplayContext
+    ) async throws -> (PIMContact, PIMContact.ID?) {
+        guard pending.sourceID == source.id, canWrite(source: source, collection: nil) else {
+            throw WriteError.notWritable
+        }
+        var target = pending
+        if let key = context.rekeyedItemKey {
+            target.providerItemKey = key
+            target.providerVersion = context.updatedVersion
+        } else if let version = context.updatedVersion {
+            target.providerVersion = version
+        }
+        let retry = context.resolveLatestPrecondition && context.rekeyedItemKey == nil && context.updatedVersion == nil
+        guard retry || source.provider == .cardDAV else { return (target, nil) }
+        let stored = try await storedRecord(matching: target, source: source)
+        guard retry else { return (target, nil) }
+        return (Self.rebased(target, on: stored, source: source), stored?.id)
+    }
+
+    /// Keep the vCard used for preserving unedited properties paired with its ETag.
+    private static func rebased(_ contact: PIMContact, on stored: PIMContact?, source: PIMSource) -> PIMContact {
+        guard let stored else { return contact }
+        var target = contact
+        target.providerItemKey = stored.providerItemKey
+        target.providerVersion = stored.providerVersion
+        if source.provider == .cardDAV, let raw = stored.rawPayload {
+            target.rawPayload = raw
+        }
+        return target
+    }
+
+    /// A CardDAV move can leave the same UID in two books. Follow a rename only
+    /// inside the original book and refuse to write through a reused href.
+    private func storedRecord(matching contact: PIMContact, source: PIMSource) async throws -> PIMContact? {
+        let contacts = try await contactStore.contacts(for: source.id)
+        if let exact = contacts.first(where: { $0.providerItemKey == contact.providerItemKey }) {
+            if source.provider == .cardDAV {
+                guard contact.uid == exact.uid, contact.collectionID == exact.collectionID else { throw WriteError.conflict }
+                if contact.uid == nil, contact.providerVersion != exact.providerVersion { throw WriteError.conflict }
+            }
             return exact
         }
-        guard let uid = contact.uid else { return nil }
-        return contacts.first { $0.uid == uid }
+        guard let uid = contact.uid, !uid.isEmpty else { return nil }
+        if source.provider == .google { return contacts.first { $0.uid == uid } }
+        guard let book = contact.collectionID else { return nil }
+        let matches = contacts.filter { $0.collectionID == book && $0.uid == uid }
+        guard matches.count <= 1 else { throw WriteError.conflict }
+        return matches.first
     }
 
     /// Re-anchors the record onto the provider key the write actually

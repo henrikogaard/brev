@@ -57,24 +57,29 @@ struct ComposeSendGuardSnapshot: Equatable, Sendable {
 enum ComposeSendGuardWarning: String, Identifiable, Equatable, Sendable {
     case missingAttachment
     case externalRecipients
+    case missingAttachmentAndExternalRecipients
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .missingAttachment:
-            return "Send without attachment?"
+            return String(localized: "Send without attachment?", bundle: .module)
         case .externalRecipients:
-            return "Send to external recipients?"
+            return String(localized: "Send to external recipients?", bundle: .module)
+        case .missingAttachmentAndExternalRecipients:
+            return String(localized: "Send to external recipients without an attachment?", bundle: .module)
         }
     }
 
     var message: String {
         switch self {
         case .missingAttachment:
-            return "This draft mentions an attachment, but no file is attached."
+            return String(localized: "This draft mentions an attachment, but no file is attached.", bundle: .module)
         case .externalRecipients:
-            return "Some recipients are outside this account's email domain."
+            return String(localized: "Some recipients are outside this account's email domain.", bundle: .module)
+        case .missingAttachmentAndExternalRecipients:
+            return Self.missingAttachment.message + "\n\n" + Self.externalRecipients.message
         }
     }
 }
@@ -84,31 +89,23 @@ enum ComposeSendGuardPolicy {
         for snapshot: ComposeSendGuardSnapshot,
         preferences: ComposeSendGuardPreferences
     ) -> ComposeSendGuardWarning? {
-        if preferences.attachmentReminderEnabled,
-           !snapshot.hasAttachments,
-           mentionsAttachment(subject: snapshot.subject, bodyText: snapshot.bodyText) {
-            return .missingAttachment
+        let missing = preferences.attachmentReminderEnabled && !snapshot.hasAttachments
+            && mentionsAttachment(subject: snapshot.subject, bodyText: snapshot.bodyText)
+        let external = preferences.externalRecipientWarningEnabled && hasExternalRecipient(snapshot)
+        // Send Anyway acknowledges one alert before the undo countdown. Include every enabled reason.
+        switch (missing, external) {
+        case (true, true): return .missingAttachmentAndExternalRecipients
+        case (true, false): return .missingAttachment
+        case (false, true): return .externalRecipients
+        case (false, false): return nil
         }
-
-        if preferences.externalRecipientWarningEnabled,
-           hasExternalRecipient(snapshot) {
-            return .externalRecipients
-        }
-
-        return nil
     }
 
     private static func mentionsAttachment(subject: String, bodyText: String) -> Bool {
         let text = "\(subject)\n\(bodyText)".lowercased()
-        let keywords = [
-            "attach",
-            "attached",
-            "attachment",
-            "attachments",
-            "enclosed",
-            "enclosing"
-        ]
-        return keywords.contains { text.contains($0) }
+        if ["attach", "enclosed", "enclosing"].contains(where: { text.contains($0) }) { return true }
+        let norwegian = #"\b(?:vedlegg(?:et|ene|a)?|vedlagte?|(?:legg|legger|lagt)[ \t]+ved)\b"#
+        return text.range(of: norwegian, options: .regularExpression) != nil
     }
 
     private static func hasExternalRecipient(_ snapshot: ComposeSendGuardSnapshot) -> Bool {

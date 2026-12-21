@@ -20,6 +20,32 @@ import UIKit
 @Suite("Compose draft preservation on iOS", .serialized)
 @MainActor
 struct ComposeDraftPreservationIOSTests {
+    @Test("clearing Send Later alone blocks a swipe and saves the rest of the rich draft intact")
+    func clearScheduleBeforeClosing() async throws {
+        let backend = MockBackend()
+        let original = try await backend.save(draft: Draft(
+            id: UUID().uuidString,
+            subject: "Schedule",
+            htmlBody: "<strong>Hello</strong>",
+            scheduledFor: Date(timeIntervalSince1970: 2_100_000_000),
+            securityMode: .signAndEncrypt
+        ))
+        let harness = try Harness(backend: backend, original: original)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        #expect(ComposeDismissalPolicy.decision(for: mounted.flushedDismissalState()) == .closeNow)
+
+        mounted.clearScheduledSendDate()
+        let state = mounted.flushedDismissalState()
+        #expect(ComposeDismissalPolicy.decision(for: state) == .askDeleteOrSave)
+        #expect(ComposeDismissalPolicy.blocksInteractiveDismissal(for: state))
+        await mounted.saveDraft()
+        var expected = original
+        expected.scheduledFor = nil
+        #expect(try await backend.draft(for: original.remoteID ?? original.id) == expected)
+    }
+
     @Test("Immediate Cancel and swipe protect a formatting-only edit")
     func formattingOnlyDismissal() async throws {
         let backend = MockBackend()

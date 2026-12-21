@@ -180,6 +180,116 @@ struct IMAPSMTPBackendTests {
         try await listingRecorder.waitUntilCallCount(1)
     }
 
+    @Test("adding an inline image after restart cannot overwrite a saved file")
+    func stagedAttachmentsSurviveBackendRestart() async throws {
+        let store = InMemoryIMAPDraftStagingStore()
+        func makeBackend() -> IMAPSMTPBackend {
+            IMAPSMTPBackend(
+                account: Self.account,
+                configuration: Self.configuration,
+                credential: Self.credential,
+                listFolders: { _, _ in [] },
+                draftStagingStore: store
+            )
+        }
+
+        let first = makeBackend()
+        try await first.connect()
+        let file = try await first.uploadAttachment(
+            draftID: "local", data: Data([1]), filename: "notes.txt", mimeType: "text/plain"
+        )
+        let saved = try await first.save(draft: Draft(id: "local", attachmentIDs: [file]))
+        await first.disconnect()
+
+        let second = makeBackend()
+        try await second.connect()
+        let image = try await second.stageInlineAttachment(
+            draftID: saved.id, contentID: "photo", filename: "photo.png", mimeType: "image/png", data: Data([2])
+        )
+        #expect(image != file)
+        let original = try await second.localDraftAttachments(for: saved)
+        #expect(original.map(\.data) == [Data([1])])
+        #expect(original.map(\.filename) == ["notes.txt"])
+        await second.disconnect()
+    }
+
+    @Test("legacy listing placeholders fall through to body loading without hiding intentional empty drafts")
+    func oldRemoteDraftPlaceholderRequiresBodyLoad() async throws {
+        let store = InMemoryIMAPDraftStagingStore()
+        let backend = IMAPSMTPBackend(
+            account: Self.account,
+            configuration: Self.configuration,
+            credential: Self.credential,
+            listFolders: { _, _ in [] },
+            draftStagingStore: store
+        )
+        var draft = Draft(id: "remote-1-Drafts", remoteID: "Drafts:1", subject: "Unopened")
+        await store.setDraft(draft, accountID: Self.account.id)
+        #expect(try await backend.draft(for: "Drafts:1") == nil)
+        draft.attachmentIDs = ["kept"]
+        await store.setDraft(draft, accountID: Self.account.id)
+        #expect(try await backend.draft(for: "Drafts:1") == draft)
+        let saved = Draft(id: "local", remoteID: "Drafts:2", subject: "Empty")
+        await store.setDraft(saved, accountID: Self.account.id)
+        #expect(try await backend.draft(for: "Drafts:2") == saved)
+    }
+
+    @Test("deferred IMAP discovery never stages incomplete drafts or overwrites a richer local copy")
+    func remoteDraftDiscoveryPreservesLocalEdits() async throws {
+        let store = DraftConflictRecorder()
+        let persisted = Draft(id: "persisted", remoteID: "Drafts:1", htmlBody: "<b>Saved</b>", attachmentIDs: ["photo"])
+        await store.setDraft(persisted, accountID: Self.account.id)
+        let lastFetch = MessageBodyRecorder()
+        let backend = IMAPSMTPBackend(
+            account: Self.account,
+            configuration: Self.configuration,
+            credential: Self.credential,
+            listFolders: { _, _ in [
+                IMAPFolderListing(path: "Drafts", displayName: "Drafts", delimiter: "/", flags: ["drafts"], role: .drafts),
+            ] },
+            listMessages: { _, _, _, _, _ in
+                IMAPMessageListingPage(messages: (1 ... 6).map { Self.messageListing(uid: $0, subject: "Draft") })
+            },
+            fetchMessageBody: { configuration, credential, folderID, uid in
+                switch uid {
+                case 3: return MessageBody(messageID: "Drafts:3", plainText: "Body")
+                case 4: throw MailBackendError.notFound(id: "Drafts:4")
+                case 5: return MessageBody(messageID: "Drafts:5", plainText: "Changed remotely")
+                case 6:
+                    return await lastFetch.recordFetch(
+                        configuration: configuration, credential: credential, folderID: folderID, uid: uid
+                    )
+                default:
+                    Issue.record("Unedited drafts must load on demand")
+                    throw MailBackendError.notFound(id: "Drafts:\(uid)")
+                }
+            },
+            draftStagingStore: store
+        )
+        try await backend.connect()
+        let edited = Draft(
+            id: "edited", remoteID: "Drafts:3", to: [Correspondent(email: "person@example.org")],
+            subject: "Draft", htmlBody: "<b>Body</b>", attachmentIDs: ["photo"]
+        )
+        _ = try await backend.save(draft: edited)
+        for uid in 4 ... 6 {
+            _ = try await backend.save(draft: Draft(
+                id: "local-\(uid)", remoteID: "Drafts:\(uid)", subject: "Draft", htmlBody: "<p>Local edit</p>"
+            ))
+        }
+        backend.startDeferredStartupWork()
+        // Discovery processes listings in order. The last fetch proves the first five are complete.
+        try await lastFetch.waitUntilCallCount(1, timeoutNanoseconds: 5_000_000_000)
+        #expect(try await backend.draft(for: "Drafts:1") == persisted)
+        #expect(await store.draft(accountID: Self.account.id, draftID: "Drafts:2") == nil)
+        #expect(try await backend.draft(for: "Drafts:3") == edited)
+        let conflicts = await store.conflictDraftIDs
+        #expect(!conflicts.contains { $0.hasPrefix("edited-conflict-") })
+        #expect(!conflicts.contains { $0.hasPrefix("local-4-conflict-") })
+        #expect(conflicts.contains { $0.hasPrefix("local-5-conflict-") })
+        await backend.disconnect()
+    }
+
     @Test("remote draft bodies are fetched only for local edits")
     func remoteDraftBodyReconciliationRequiresLocalEdits() {
         #expect(IMAPSMTPBackend.requiresRemoteDraftBodyReconciliation(nil) == false)

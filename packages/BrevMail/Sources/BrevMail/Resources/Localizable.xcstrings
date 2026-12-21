@@ -16066,6 +16066,39 @@
         }
       }
     },
+    "Send without attachment?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sende uten vedlegg?"
+          }
+        }
+      }
+    },
+    "Send to external recipients?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sende til eksterne mottakere?"
+          }
+        }
+      }
+    },
+    "Send to external recipients without an attachment?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sende til eksterne mottakere uten vedlegg?"
+          }
+        }
+      }
+    },
     "Send Anyway": {
       "extractionState": "manual",
       "localizations": {
@@ -18317,6 +18350,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Denne samlingen er skrivebeskyttet på serveren."
+          }
+        }
+      }
+    },
+    "This draft mentions an attachment, but no file is attached.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du nevner et vedlegg i meldingen, men har ikke lagt ved noen fil."
+          }
+        }
+      }
+    },
+    "Some recipients are outside this account's email domain.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noen av mottakerne har et annet e-postdomene enn denne kontoen."
           }
         }
       }

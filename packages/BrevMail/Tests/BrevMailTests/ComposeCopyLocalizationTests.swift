@@ -19,6 +19,11 @@ import Testing
 @Suite("Compose copy localization")
 struct ComposeCopyLocalizationTests {
     private static let keys = [
+        "Send without attachment?",
+        "Send to external recipients?",
+        "Send to external recipients without an attachment?",
+        "This draft mentions an attachment, but no file is attached.",
+        "Some recipients are outside this account's email domain.",
         "Display text",
         "Cc/Bcc",
         "Save the current message as a template\nto reuse it in future conversations.",

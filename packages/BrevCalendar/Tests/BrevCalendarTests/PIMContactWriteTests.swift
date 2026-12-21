@@ -148,12 +148,13 @@ struct PIMContactWriteTests {
 
     private static func collection(
         id: String = "book1",
+        sourceID: String = "pim-test",
         providerKey: String = "https://dav.example.com/contacts/henrik/book/",
         isReadOnly: Bool = false
     ) -> PIMCollection {
         PIMCollection(
             id: id,
-            sourceID: "pim-test",
+            sourceID: sourceID,
             kind: .contacts,
             displayName: id,
             colorHex: nil,
@@ -168,6 +169,7 @@ struct PIMContactWriteTests {
     }
 
     private static func contact(
+        sourceID: String = "pim-test",
         providerItemKey: String = "https://dav.example.com/contacts/henrik/book/c-1.vcf",
         etag: String? = "\"v1\"",
         uid: String? = "uid-c@brev",
@@ -175,10 +177,10 @@ struct PIMContactWriteTests {
     ) -> PIMContact {
         PIMContact(
             id: PIMContact.makeID(
-                sourceID: "pim-test",
+                sourceID: sourceID,
                 providerItemKey: providerItemKey
             ),
-            sourceID: "pim-test",
+            sourceID: sourceID,
             collectionID: "book1",
             providerItemKey: providerItemKey,
             providerVersion: etag,
@@ -673,14 +675,98 @@ struct PIMContactWriteTests {
         #expect(cached.isEmpty)
     }
 
+    @Test("a stale delete cannot follow a copied UID into another address book")
+    func deleteAfterAddressBookMove() async throws {
+        let original = Self.contact()
+        var copy = Self.contact(providerItemKey: "https://dav.example.com/contacts/henrik/other/c-1.vcf", etag: "\"copy\"")
+        copy.collectionID = "book2"
+        let transport = ScriptedTransport(steps: [.response(204)])
+        let store = InMemoryContactStore()
+        try await store.saveContacts([copy], for: original.sourceID)
+        let service = try await makeService(source: Self.source(), davTransport: transport, contactStore: store)
+
+        try await service.delete(original, source: Self.source())
+
+        let request = try #require(transport.requests.first)
+        #expect(request.url?.absoluteString == original.providerItemKey)
+        #expect(request.value(forHTTPHeaderField: "If-Match") == original.providerVersion)
+        #expect(try await store.contacts(for: original.sourceID) == [copy])
+    }
+
+    @Test("a reused CardDAV href cannot overwrite or delete a different person", arguments: [
+        ("old", "new"), ("old", nil), (nil, "new"), (nil, nil)
+    ] as [(String?, String?)])
+    func rejectReusedHref(uids: (String?, String?)) async throws {
+        let original = Self.contact(uid: uids.0)
+        let replacement = Self.contact(etag: "\"new\"", uid: uids.1)
+        let transport = ScriptedTransport(steps: [.response(204), .response(204)])
+        let store = InMemoryContactStore()
+        try await store.saveContacts([replacement], for: replacement.sourceID)
+        let service = try await makeService(source: Self.source(), davTransport: transport, contactStore: store)
+        await #expect(throws: PIMContactWriteService.WriteError.conflict) {
+            try await service.update(original, source: Self.source())
+        }
+        await #expect(throws: PIMContactWriteService.WriteError.conflict) {
+            try await service.delete(original, source: Self.source())
+        }
+        #expect(transport.requests.isEmpty)
+        #expect(try await store.contacts(for: replacement.sourceID) == [replacement])
+    }
+
+    @Test("contacts and address books must belong to the source doing the write")
+    func foreignContactAndBook() async throws {
+        let transport = ScriptedTransport(steps: [.response(201), .response(204), .response(204)])
+        let source = Self.source()
+        let service = try await makeService(source: source, davTransport: transport)
+        let other = Self.contact(sourceID: "other")
+        var calendar = Self.collection()
+        calendar.kind = .calendar
+        #expect(!service.canWrite(source: source, collection: Self.collection(sourceID: "other")))
+        #expect(!service.canWrite(source: source, collection: calendar))
+        await #expect(throws: PIMContactWriteService.WriteError.notWritable) {
+            try await service.create(other, in: Self.collection(), source: source)
+        }
+        await #expect(throws: PIMContactWriteService.WriteError.notWritable) {
+            try await service.update(other, source: source)
+        }
+        await #expect(throws: PIMContactWriteService.WriteError.notWritable) {
+            try await service.delete(other, source: source)
+        }
+        #expect(transport.requests.isEmpty)
+    }
+
+    @Test("offline writes reject foreign contacts and reused hrefs even on retry", arguments: [false, true])
+    func replayChecksIdentity(retry: Bool) async throws {
+        let source = Self.source()
+        let original = Self.contact()
+        let transport = ScriptedTransport(steps: [])
+        let store = InMemoryContactStore()
+        try await store.saveContacts([Self.contact(uid: "new-person")], for: source.id)
+        let service = try await makeService(source: source, davTransport: transport, contactStore: store)
+        let context = PIMOfflineWriteReplayContext(resolveLatestPrecondition: retry)
+        for item in [original, Self.contact(sourceID: "other")] {
+            let operation = PIMOfflineWriteOperation(
+                sourceID: source.id, payload: .deleteContact(contact: item), localItemID: item.id, itemTitle: item.displayName
+            )
+            let outcome = await service.replayOperation(operation, context: context)
+            guard case .conflicted(let reason, _) = outcome else {
+                Issue.record("Expected a conflict before contacting the provider")
+                continue
+            }
+            #expect(reason == (item.sourceID == source.id ? .preconditionFailed : .rejectedByServer))
+        }
+        #expect(transport.requests.isEmpty)
+    }
+
     @Test("update sends the synced etag when the caller's copy is stale")
     func serviceUpdateRebasesStaleEtag() async throws {
         let transport = ScriptedTransport(steps: [
             .response(204, headers: ["ETag": "\"dav-3\""]),
         ])
         let store = InMemoryContactStore()
+        let raw = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:uid-c@brev\r\nFN:Old\r\nX-OTHER:latest\r\nEND:VCARD\r\n"
         try await store.saveContacts(
-            [Self.contact(etag: "\"dav-2\"")],
+            [Self.contact(etag: "\"dav-2\"", rawPayload: raw)],
             for: "pim-test"
         )
         let service = try await makeService(
@@ -690,12 +776,15 @@ struct PIMContactWriteTests {
         )
         // The caller holds the pre-sync copy — like a draft captured
         // before a remote bump. The write must carry the synced etag.
-        let saved = try await service.update(
-            Self.contact(etag: "\"dav-1\""),
-            source: Self.source()
-        )
+        var edit = Self.contact(etag: "\"dav-1\"", rawPayload: raw.replacingOccurrences(of: "latest", with: "obsolete"))
+        edit.displayName = "Edited"
+        let saved = try await service.update(edit, source: Self.source())
         #expect(saved.providerVersion == "\"dav-3\"")
         let request = try #require(transport.requests.first)
+        let body = try String(decoding: #require(request.httpBody), as: UTF8.self)
+        #expect(body.contains("FN:Edited"))
+        #expect(body.contains("X-OTHER:latest"))
+        #expect(!body.contains("obsolete"))
         #expect(
             request.value(forHTTPHeaderField: "If-Match") == "\"dav-2\""
         )

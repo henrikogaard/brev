@@ -512,7 +512,8 @@ actor IMAPSMTPBackendState {
         isInline: Bool = false,
         contentID: String? = nil
     ) -> StagedAttachment {
-        let attachmentID = "imap-local-attachment-\(draftID)-\(stagedAttachmentsByID.count + 1)"
+        // Saved payloads outlive this actor and may still be referenced after a restart.
+        let attachmentID = "imap-local-attachment-\(UUID().uuidString)"
         let attachment = StagedAttachment(
             id: attachmentID,
             draftID: draftID,

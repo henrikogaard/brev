@@ -57,6 +57,7 @@ struct SignInCodeArrivalControllerTests {
         /// Lets a test flip consent while the assessment is in flight.
         var onAssess: (@Sendable () -> Void)?
         var onHeaders: (@Sendable () -> Void)?
+        var beforeBody: (@Sendable (String) async -> Void)?
 
         func signInTrustAssessment(for messageID: String) async -> SignInTrustAssessment {
             onAssess?()
@@ -83,6 +84,7 @@ struct SignInCodeArrivalControllerTests {
         }
 
         func body(for messageID: String) async throws -> MessageBody {
+            await beforeBody?(messageID)
             bodyReadLock.withLock { recordedBodyReads.append(messageID) }
             return MessageBody(messageID: messageID, plainText: bodies[messageID])
         }
@@ -162,6 +164,34 @@ struct SignInCodeArrivalControllerTests {
         #expect(presenter.presented.first?.sender == "Example Login")
         #expect(presenter.presented.first?.timeout == SignInCodeSettings.panelTimeout)
         #expect(backend.bodyReads == ["m1"])
+        #expect(controller.pendingInspectionCount == 0)
+    }
+
+    @Test("a late inspection cannot replace a newer notice from the same sender", arguments: [false, true])
+    func lateInspection(sameSender: Bool) async {
+        let (backend, box) = makeBackend()
+        backend.assessments["m2"] = .pass(fromDomain: "example.test")
+        backend.bodies["m2"] = backend.bodies["m1"]
+        backend.headers.append(MessageHeader(
+            id: "m2", threadID: "t2", folderID: "inbox",
+            from: Correspondent(name: sameSender ? "example LOGIN" : "Other", email: "login@example.test"),
+            subject: "Code", snippet: "", date: .distantPast
+        ))
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        backend.beforeBody = { id in
+            if id == "m1" { for await _ in gate {} }
+        }
+        let presenter = SpyPresenter()
+        let controller = SignInCodeArrivalController(settings: { box.settings }, presenter: presenter)
+        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: ["m1"]), from: backend)
+        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: ["m2"]), from: backend)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while presenter.presented.isEmpty, ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        release.finish()
+        await controller.settle()
+        #expect(presenter.presented.map(\.messageID) == (sameSender ? ["m2"] : ["m2", "m1"]))
         #expect(controller.pendingInspectionCount == 0)
     }
 

@@ -86,6 +86,21 @@ struct ComposeSendStartTests {
         #expect(recorder.sends == [true])
     }
 
+    @Test("both risks are acknowledged together before a single undo countdown")
+    func combinedWarningBeforeCountdown() async throws {
+        let recorder = Recorder()
+        var draft = Self.external
+        draft.bodyText = "Se vedlegget."
+        start(bypassingSendGuard: false, snapshot: { draft }, recorder: recorder)
+        #expect(recorder.warnings == [.missingAttachmentAndExternalRecipients])
+        #expect(recorder.pendingCountdown == nil)
+        start(bypassingSendGuard: true, snapshot: { draft }, recorder: recorder)
+        #expect(recorder.sends.isEmpty)
+        let countdown = try #require(recorder.pendingCountdown)
+        await countdown()
+        #expect(recorder.sends == [true])
+    }
+
     @Test("a draft without warnings starts the countdown and sends unchanged")
     func cleanDraftStartsCountdown() async throws {
         let recorder = Recorder()
