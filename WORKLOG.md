@@ -1,5 +1,13 @@
 # Worklog
 
+## 2026-12-21 — Formatted draft recovery, reader refresh and print preview (#278)
+
+- Keep the active compose request through inactivity saves so the latest canonical draft can update the recovery hint. Send or dismissal ends the request. Defer the folder metadata refresh until dismissal to avoid blocking the next edit. Existing source, mailbox and presentation checks still apply.
+- The mock outbox retains a canceled scheduled draft in its private journal. This makes it possible to test recovery after process termination with real editor output and owned attachment bytes, without a live provider or an app-only test hook.
+- A saved draft can keep its message ID and snippet even when formatting changes. Only the live Drafts detail view includes the folder refresh generation in the body load key.
+- Grant `com.apple.security.print` to the normal macOS app and the explicitly selected content-QA mock. Both the build guard and the runtime check continue to require an exact permission set. Strict mock stays sandbox-only.
+- [Native observations and remaining coverage](docs/qa/results/formatted-drafts-native-acceptance-2026-12-20.md#5-native-macos-follow-up-on-2026-12-21).
+
 ## 2026-12-20 — iOS AX3 heading fix, hosted iOS acceptance, and macOS accessibility audit (#281, #278)
 
 - Goal: resolve visual observation `O1` (Norwegian `AX3` `Innboks` truncation on iOS), run hosted iOS 27.2 interactive/typography/Settings acceptance checks on `studio-devbox`, and run the macOS OS-level accessibility toggle pass (`Increase Contrast`, `Reduce Transparency`, `Reduce Motion`) with live `en`/`nb` AX readback.
