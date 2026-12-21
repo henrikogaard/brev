@@ -38,30 +38,48 @@ struct IMAPSmokeFixture {
 
 // Check every batch at the transport boundary, including later pages of a folder flush.
 actor IMAPSmokeScope {
+    private var generations: [String: Int] = [:]
     private var allowed: [String: Set<Int>] = [:]
     private var createdFolders = Set<String>()
 
-    func created(_ folder: String) {
+    // Pin the first generation even after all its UIDs have been consumed.
+    // A later cleanup search must not reauthorize a replacement mailbox.
+    private func bind(_ folder: String, uidValidity: Int?) throws {
+        guard let uidValidity, uidValidity > 0, UInt32(exactly: uidValidity) != nil,
+              generations[folder] == nil || generations[folder] == uidValidity
+        else { throw SmokeScopeError.unverifiedTarget }
+        generations[folder] = uidValidity
+    }
+
+    func created(_ folder: String, uidValidity: Int) throws {
+        try bind(folder, uidValidity: uidValidity)
         createdFolders.insert(folder)
     }
 
-    func retire(_ folder: String, isEmpty: Bool) throws {
-        guard isEmpty, createdFolders.remove(folder) != nil else { throw SmokeScopeError.unverifiedTarget }
+    func retire(_ folder: String) throws -> Int {
+        guard let validity = generations[folder], createdFolders.remove(folder) != nil else {
+            throw SmokeScopeError.unverifiedTarget
+        }
         allowed[folder] = nil
+        return validity
     }
 
-    func record(folder: String, uid: Int) {
+    func record(folder: String, uid: Int, uidValidity: Int?) throws {
+        guard uid > 0, UInt32(exactly: uid) != nil else { throw SmokeScopeError.unverifiedTarget }
+        try bind(folder, uidValidity: uidValidity)
         allowed[folder, default: []].insert(uid)
     }
 
-    func validate(folder: String, uids: [Int]) throws {
-        guard let known = allowed[folder], !uids.isEmpty, known.isSuperset(of: uids) else {
-            throw SmokeScopeError.unverifiedTarget
-        }
+    func validate(folder: String, uids: [Int]) throws -> Int {
+        guard let validity = generations[folder], let known = allowed[folder],
+              !uids.isEmpty, known.isSuperset(of: uids)
+        else { throw SmokeScopeError.unverifiedTarget }
+        return validity
     }
 
-    func consume(folder: String, uids: [Int]) throws {
-        try validate(folder: folder, uids: uids)
+    func consume(folder: String, uids: [Int]) throws -> Int {
+        let validity = try validate(folder: folder, uids: uids)
         allowed[folder]?.subtract(uids)
+        return validity
     }
 }

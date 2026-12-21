@@ -79,8 +79,10 @@ name prefix with BREV_LIVE_SMOKE_FOLDER_PREFIX.
 Folder flush proof is never automatic. Pass --exercise-folder-flush to create a
 unique disposable folder, append disposable messages, empty it through
 MailBackend.flushFolder, verify the fixtures are gone, and delete the folder.
-The proof requires APPENDUID and refuses to delete any other UID. Folder
-cleanup refuses nonempty folders. Fixtures are matched by subject and Message-ID.
+The proof requires APPENDUID and refuses to delete any other UID. Message
+mutations verify UIDVALIDITY on SELECT. Folder rename and deletion require
+STATUS to confirm zero messages and unchanged UIDVALIDITY. Fixture searches
+match both subject and Message-ID.
 Override the folder name prefix with BREV_LIVE_SMOKE_FLUSH_FOLDER_PREFIX.
 
 Server search proof is never automatic. Pass --exercise-server-search to run a
@@ -1024,19 +1026,6 @@ struct BrevIMAPSMTPLiveSmoke {
         print("PROVIDER [\(provider)]: assertions complete")
     }
 
-    // Also guard error-path cleanup after a refused flush. Never use DELETE
-    // or RENAME to get rid of mail that failed the per-message scope check.
-    private static func checkDisposableFolder(
-        configuration: IMAPAccountConfiguration, credential: MailAccountCredential, folderID: String
-    ) async throws {
-        let page = try await IMAPSessionClient(
-            transport: NetworkIMAPSessionTransport()
-        ).loginAndListMessages(
-            configuration: configuration, credential: credential, folderPath: folderID, limit: 1
-        )
-        try await scope.retire(folderID, isEmpty: page.messages.isEmpty && page.nextPageToken == nil)
-    }
-
     private static func makeConnector() -> IMAPAccountConnector {
         IMAPAccountConnector(
             accountStore: InMemoryAccountStore(),
@@ -1062,35 +1051,37 @@ struct BrevIMAPSMTPLiveSmoke {
                 )
             },
             createFolder: { configuration, credential, folderID in
-                try await IMAPSessionClient(
+                let validity = try await IMAPSessionClient(
                     transport: NetworkIMAPSessionTransport()
-                ).loginAndCreateFolder(
+                ).loginAndCreateEmptyFolder(
                     configuration: configuration,
                     credential: credential,
                     folderPath: folderID
                 )
-                await scope.created(folderID)
+                try await scope.created(folderID, uidValidity: validity)
             },
             renameFolder: { configuration, credential, folderID, newFolderID in
-                try await checkDisposableFolder(configuration: configuration, credential: credential, folderID: folderID)
+                let validity = try await scope.retire(folderID)
                 try await IMAPSessionClient(
                     transport: NetworkIMAPSessionTransport()
                 ).loginAndRenameFolder(
                     configuration: configuration,
                     credential: credential,
                     folderPath: folderID,
-                    newFolderPath: newFolderID
+                    newFolderPath: newFolderID,
+                    expectedEmptyUIDValidity: validity
                 )
-                await scope.created(newFolderID)
+                try await scope.created(newFolderID, uidValidity: validity)
             },
             deleteFolder: { configuration, credential, folderID in
-                try await checkDisposableFolder(configuration: configuration, credential: credential, folderID: folderID)
+                let validity = try await scope.retire(folderID)
                 try await IMAPSessionClient(
                     transport: NetworkIMAPSessionTransport()
                 ).loginAndDeleteFolder(
                     configuration: configuration,
                     credential: credential,
-                    folderPath: folderID
+                    folderPath: folderID,
+                    expectedEmptyUIDValidity: validity
                 )
             },
             listMessages: { configuration, credential, folderID, pageToken, limit in
@@ -1126,7 +1117,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 )
             },
             setMessageFlag: { configuration, credential, folderID, uids, flag, isEnabled in
-                try await scope.validate(folder: folderID, uids: uids)
+                let validity = try await scope.validate(folder: folderID, uids: uids)
                 try await IMAPSessionClient(
                     transport: NetworkIMAPSessionTransport()
                 ).loginAndSetMessageFlag(
@@ -1135,30 +1126,33 @@ struct BrevIMAPSMTPLiveSmoke {
                     folderPath: folderID,
                     uids: uids,
                     flag: flag,
-                    isEnabled: isEnabled
+                    isEnabled: isEnabled,
+                    expectedUIDValidity: validity
                 )
             },
             moveMessages: { configuration, credential, sourceFolderID, uids, destinationFolderID in
-                try await scope.consume(folder: sourceFolderID, uids: uids)
-                try await IMAPSessionClient(
+                let validity = try await scope.consume(folder: sourceFolderID, uids: uids)
+                _ = try await IMAPSessionClient(
                     transport: NetworkIMAPSessionTransport()
-                ).loginAndMoveMessages(
+                ).loginAndMoveMessagesWithResult(
                     configuration: configuration,
                     credential: credential,
                     sourceFolderPath: sourceFolderID,
                     uids: uids,
-                    destinationFolderPath: destinationFolderID
+                    destinationFolderPath: destinationFolderID,
+                    expectedSourceUIDValidity: validity
                 )
             },
             permanentlyDeleteMessages: { configuration, credential, folderID, uids in
-                try await scope.consume(folder: folderID, uids: uids)
+                let validity = try await scope.consume(folder: folderID, uids: uids)
                 try await IMAPSessionClient(
                     transport: NetworkIMAPSessionTransport()
                 ).loginAndPermanentlyDeleteMessages(
                     configuration: configuration,
                     credential: credential,
                     folderPath: folderID,
-                    uids: uids
+                    uids: uids,
+                    expectedUIDValidity: validity
                 )
             },
             sendMessage: { configuration, credential, submission in
@@ -1184,9 +1178,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 return result.uid
             },
             appendDraftMessage: { configuration, credential, folderID, messageData, flags in
-                let result = try await IMAPSessionClient(
-                    transport: NetworkIMAPSessionTransport()
-                ).loginAndAppendMessage(
+                let result = try await appendFixture(
                     configuration: configuration,
                     credential: credential,
                     folderPath: folderID,
@@ -1196,7 +1188,6 @@ struct BrevIMAPSMTPLiveSmoke {
                 guard let uid = result.uid else {
                     throw LiveSmokeError.missingAppendUID(folderID)
                 }
-                await scope.record(folder: folderID, uid: uid)
                 return uid
             },
             idleEvents: { configuration, credential, folderID in
@@ -1278,9 +1269,7 @@ struct BrevIMAPSMTPLiveSmoke {
         let marker = "brev-live-body-marker-\(suffix)"
 
         do {
-            _ = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            _ = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,
@@ -1371,9 +1360,7 @@ struct BrevIMAPSMTPLiveSmoke {
         let marker = "brev-live-attachment-marker-\(suffix)"
 
         do {
-            _ = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            _ = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,
@@ -1499,9 +1486,7 @@ struct BrevIMAPSMTPLiveSmoke {
             let nonInboxFolder = try await backend.createFolder(name: nonInboxFolderName, parentID: nil)
             nonInboxFolderID = nonInboxFolder.id
 
-            let appendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let appendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,
@@ -1514,9 +1499,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 ),
                 flags: [.seen]
             )
-            let nonInboxAppendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let nonInboxAppendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: nonInboxFolder.id,
@@ -1529,9 +1512,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 ),
                 flags: [.seen]
             )
-            let recipientAppendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let recipientAppendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,
@@ -1546,9 +1527,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 ),
                 flags: [.seen]
             )
-            let stateAppendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let stateAppendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,
@@ -1561,9 +1540,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 ),
                 flags: [.flagged]
             )
-            let attachmentAppendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let attachmentAppendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,
@@ -1576,9 +1553,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 ),
                 flags: [.seen]
             )
-            let htmlAppendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let htmlAppendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,
@@ -1590,9 +1565,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 ),
                 flags: [.seen]
             )
-            let quotedPrintableAppendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let quotedPrintableAppendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,
@@ -2502,9 +2475,7 @@ struct BrevIMAPSMTPLiveSmoke {
             let searchFolder = try await backend.createFolder(name: folderName, parentID: nil)
             folderID = searchFolder.id
 
-            _ = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            _ = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: searchFolder.id,
@@ -2518,9 +2489,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 ),
                 flags: [.seen]
             )
-            _ = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            _ = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: searchFolder.id,
@@ -2696,9 +2665,7 @@ struct BrevIMAPSMTPLiveSmoke {
             folderID = folder.id
 
             for (index, fixture) in fixtures.enumerated() {
-                let appended = try await IMAPSessionClient(
-                    transport: NetworkIMAPSessionTransport()
-                ).loginAndAppendMessage(
+                let appended = try await appendFixture(
                     configuration: fixtureConfiguration,
                     credential: fixtureCredential,
                     folderPath: folder.id,
@@ -2710,8 +2677,7 @@ struct BrevIMAPSMTPLiveSmoke {
                     ),
                     flags: [.seen]
                 )
-                guard let uid = appended.uid else { throw LiveSmokeError.missingAppendUID(folder.id) }
-                await scope.record(folder: folder.id, uid: uid)
+                guard appended.uid != nil else { throw LiveSmokeError.missingAppendUID(folder.id) }
             }
 
             try await backend.flushFolder(id: folder.id)
@@ -2775,9 +2741,7 @@ struct BrevIMAPSMTPLiveSmoke {
             let destinationFolder = try await backend.createFolder(name: destinationName, parentID: nil)
             destinationFolderID = destinationFolder.id
 
-            let appendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let appendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: sourceFolder.id,
@@ -2801,7 +2765,6 @@ struct BrevIMAPSMTPLiveSmoke {
                 )
             }
             let sourceMessageID = "\(sourceFolder.id):\(sourceUID)"
-            await scope.record(folder: sourceFolder.id, uid: sourceUID)
 
             try await backend.setRead(false, for: [sourceMessageID], sourceID: sourceID)
             try await backend.setFlagged(true, for: [sourceMessageID], sourceID: sourceID)
@@ -2815,7 +2778,6 @@ struct BrevIMAPSMTPLiveSmoke {
                 fixture: fixture
             )
             let destinationMessageID = "\(destinationFolder.id):\(destinationUID)"
-            await scope.record(folder: destinationFolder.id, uid: destinationUID)
             print("IMAP: move mutation passed for disposable message")
 
             let folders = try await backend.folders()
@@ -2827,7 +2789,6 @@ struct BrevIMAPSMTPLiveSmoke {
                     folderID: trashFolder.id,
                     fixture: fixture
                 )
-                await scope.record(folder: trashFolder.id, uid: trashUID)
                 try await backend.delete(messageIDs: ["\(trashFolder.id):\(trashUID)"], sourceID: sourceID)
                 print("IMAP: delete-to-trash and permanent delete mutations passed")
             } else {
@@ -2875,6 +2836,27 @@ struct BrevIMAPSMTPLiveSmoke {
         }
     }
 
+    // APPENDUID and the exact Message-ID search fallback both pin the mailbox
+    // generation before a UID can be passed to any mutating operation.
+    private static func appendFixture(
+        configuration: IMAPAccountConfiguration,
+        credential: MailAccountCredential,
+        folderPath: String,
+        messageData: Data,
+        flags: Set<IMAPSystemFlag>
+    ) async throws -> IMAPAppendResult {
+        let result = try await IMAPSessionClient(
+            transport: NetworkIMAPSessionTransport()
+        ).loginAndAppendMessage(
+            configuration: configuration, credential: credential, folderPath: folderPath,
+            messageData: messageData, flags: flags
+        )
+        if let uid = result.uid {
+            try await scope.record(folder: folderPath, uid: uid, uidValidity: result.uidValidity)
+        }
+        return result
+    }
+
     private static func searchFixtureMessageUID(
         configuration: IMAPAccountConfiguration,
         credential: MailAccountCredential,
@@ -2905,7 +2887,10 @@ struct BrevIMAPSMTPLiveSmoke {
             limit: 20
         )
         guard page.nextPageToken == nil else { throw SmokeScopeError.unverifiedTarget }
-        return try fixture.matchingUID(in: page.messages.map { ($0.uid, $0.subject, $0.messageID) })
+        let listings = page.messages.map { (uid: $0.uid, subject: $0.subject, messageID: $0.messageID) }
+        guard let uid = try fixture.matchingUID(in: listings) else { return nil }
+        try await scope.record(folder: folderID, uid: uid, uidValidity: page.uidValidity)
+        return uid
     }
 
     private static func cleanupFixtureMessages(
@@ -2918,13 +2903,15 @@ struct BrevIMAPSMTPLiveSmoke {
             guard let uid = try await matchingFixtureUID(
                 configuration: configuration, credential: credential, folderID: folderID, fixture: fixture
             ) else { continue }
+            let validity = try await scope.consume(folder: folderID, uids: [uid])
             try await IMAPSessionClient(
                 transport: NetworkIMAPSessionTransport()
             ).loginAndPermanentlyDeleteMessages(
                 configuration: configuration,
                 credential: credential,
                 folderPath: folderID,
-                uids: [uid]
+                uids: [uid],
+                expectedUIDValidity: validity
             )
         }
     }
@@ -2946,9 +2933,7 @@ struct BrevIMAPSMTPLiveSmoke {
             let stream = backend.subscribeToChanges()
             try await Task.sleep(nanoseconds: 2_000_000_000)
 
-            let appendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let appendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,

@@ -69,29 +69,43 @@ do {
 } catch SmokeScopeError.unverifiedTarget {}
 
 let scope = IMAPSmokeScope()
-await scope.created("run")
-await scope.record(folder: "run", uid: 3)
-await scope.record(folder: "run", uid: 4)
-for (folder, empty) in [("Trash", true), ("run", false)] {
+let invalidGenerations: [Int?] = [nil, 0, -1, Int(UInt32.max) + 1]
+for generation in invalidGenerations {
     do {
-        try await scope.retire(folder, isEmpty: empty)
-        fatalError("unowned or nonempty folder eligible for removal")
+        try await scope.record(folder: "Trash", uid: 3, uidValidity: generation)
+        fatalError("invalid UIDVALIDITY authorized a mutation")
     } catch SmokeScopeError.unverifiedTarget {}
 }
+try await scope.record(folder: "Trash", uid: 42, uidValidity: 71)
+do {
+    _ = try await scope.retire("Trash")
+    fatalError("recording a message cannot authorize folder removal")
+} catch SmokeScopeError.unverifiedTarget {}
+try await scope.created("run", uidValidity: 91)
+try await scope.record(folder: "run", uid: 3, uidValidity: 91)
+try await scope.record(folder: "run", uid: 4, uidValidity: 91)
+let flagGeneration = try await scope.validate(folder: "run", uids: [3])
+precondition(flagGeneration == 91)
 for (folder, uids) in [("Trash", [3]), ("run", [3, 8]), ("run", [8])] {
     do {
-        try await scope.consume(folder: folder, uids: uids)
+        _ = try await scope.consume(folder: folder, uids: uids)
         fatalError("unexpected folder or UID authorized")
     } catch SmokeScopeError.unverifiedTarget {}
 }
-try await scope.consume(folder: "run", uids: [3, 4])
+let flushGeneration = try await scope.consume(folder: "run", uids: [3, 4])
+precondition(flushGeneration == 91)
 do {
-    try await scope.consume(folder: "run", uids: [3])
+    _ = try await scope.consume(folder: "run", uids: [3])
     fatalError("a consumed UID was reusable")
 } catch SmokeScopeError.unverifiedTarget {}
-try await scope.retire("run", isEmpty: true)
+do {
+    try await scope.record(folder: "run", uid: 3, uidValidity: 92)
+    fatalError("a replacement mailbox was authorized during cleanup")
+} catch SmokeScopeError.unverifiedTarget {}
+let folderGeneration = try await scope.retire("run")
+precondition(folderGeneration == 91)
 EOF
 swift "$SCRATCH/check.swift"
-pass "IMAP cleanup and flush require exact fixture identity and folder-specific UIDs"
+pass "IMAP cleanup and flush require exact fixture identity, folder, UID and UIDVALIDITY"
 
 echo "test-live-smoke-provider-flag: all checks passed"

@@ -374,7 +374,7 @@ public struct IMAPFolderListing: Sendable, Hashable {
         })
     }
 
-    private static func parseToken(in line: String, from index: inout String.Index) -> String? {
+    fileprivate static func parseToken(in line: String, from index: inout String.Index) -> String? {
         skipSpaces(in: line, from: &index)
         guard index < line.endIndex else { return nil }
 
@@ -1829,19 +1829,84 @@ public actor IMAPSessionClient {
             credential: credential,
             retriesAfterDisconnect: false
         ) { tagCounter in
-            _ = try await execute(
-                tag: nextTag(&tagCounter),
-                commandName: "CREATE",
-                command: "CREATE \(Self.quotedMailboxName(folderPath))"
-            )
+            try await createFolder(folderPath: folderPath, tagCounter: &tagCounter)
         }
     }
 
+    private func createFolder(folderPath: String, tagCounter: inout Int) async throws {
+        _ = try await execute(
+            tag: nextTag(&tagCounter),
+            commandName: "CREATE",
+            command: "CREATE \(Self.quotedMailboxName(folderPath))"
+        )
+    }
+
+    /// Creates a folder and returns its UIDVALIDITY only if STATUS confirms it is empty.
+    /// A failed verification leaves the newly created folder in place.
+    public func loginAndCreateEmptyFolder(
+        configuration: IMAPAccountConfiguration,
+        credential: MailAccountCredential,
+        folderPath: String
+    ) async throws -> Int {
+        guard configuration.incoming.kind == .imap else {
+            throw IMAPClientError.invalidServerKind(configuration.incoming.kind)
+        }
+        return try await withAuthenticatedSession(
+            configuration: configuration, credential: credential, retriesAfterDisconnect: false
+        ) { tagCounter in
+            try await createFolder(folderPath: folderPath, tagCounter: &tagCounter)
+            return try await verifyEmptyFolder(folderPath: folderPath, tagCounter: &tagCounter)
+        }
+    }
+
+    // Sidebar STATUS counts tolerate missing data and FETCH can drop malformed
+    // listings. Neither is evidence that a destructive folder command is safe.
+    @discardableResult
+    private func verifyEmptyFolder(
+        folderPath: String, tagCounter: inout Int, expectedUIDValidity: Int? = nil
+    ) async throws -> Int {
+        let responses = try await execute(
+            tag: nextTag(&tagCounter),
+            commandName: "STATUS",
+            command: "STATUS \(Self.quotedMailboxName(folderPath)) (MESSAGES UIDVALIDITY)",
+            includeTaggedResponse: true
+        )
+        guard responses.count == 2, let line = responses.first,
+              responses.last?.split(separator: " ").dropFirst().first?.uppercased() == "OK",
+              let validity = Self.emptyFolderUIDValidity(in: line, folderPath: folderPath),
+              expectedUIDValidity == nil || expectedUIDValidity == validity
+        else {
+            throw IMAPClientError.commandFailed(command: "STATUS", response: "Could not verify an empty, unchanged mailbox.")
+        }
+        return validity
+    }
+
+    private static func emptyFolderUIDValidity(in line: String, folderPath: String) -> Int? {
+        let prefix = "* STATUS "
+        guard line.prefix(prefix.count).uppercased() == prefix else { return nil }
+        var index = line.index(line.startIndex, offsetBy: prefix.count)
+        guard IMAPFolderListing.parseToken(in: line, from: &index) == IMAPMailboxNameCodec.encode(folderPath),
+              line[index...].hasPrefix(" ("), line.hasSuffix(")")
+        else { return nil }
+        let fields = line[index...].dropFirst(2).dropLast().split(separator: " ")
+        guard fields.count == 4 else { return nil }
+        let generation: Substring
+        switch (fields[0].uppercased(), fields[2].uppercased()) {
+        case ("MESSAGES", "UIDVALIDITY") where fields[1] == "0": generation = fields[3]
+        case ("UIDVALIDITY", "MESSAGES") where fields[3] == "0": generation = fields[1]
+        default: return nil
+        }
+        guard generation.allSatisfy(\.isNumber), let value = UInt32(generation), value > 0 else { return nil }
+        return Int(value)
+    }
+
+    /// When a generation is supplied, require a fresh zero count in that generation just before RENAME.
     public func loginAndRenameFolder(
         configuration: IMAPAccountConfiguration,
         credential: MailAccountCredential,
         folderPath: String,
-        newFolderPath: String
+        newFolderPath: String,
+        expectedEmptyUIDValidity: Int? = nil
     ) async throws {
         guard configuration.incoming.kind == .imap else {
             throw IMAPClientError.invalidServerKind(configuration.incoming.kind)
@@ -1853,6 +1918,11 @@ public actor IMAPSessionClient {
             credential: credential,
             retriesAfterDisconnect: false
         ) { tagCounter in
+            if let expectedEmptyUIDValidity {
+                try await verifyEmptyFolder(
+                    folderPath: folderPath, tagCounter: &tagCounter, expectedUIDValidity: expectedEmptyUIDValidity
+                )
+            }
             _ = try await execute(
                 tag: nextTag(&tagCounter),
                 commandName: "RENAME",
@@ -1864,10 +1934,12 @@ public actor IMAPSessionClient {
         }
     }
 
+    /// When a generation is supplied, require a fresh zero count in that generation just before DELETE.
     public func loginAndDeleteFolder(
         configuration: IMAPAccountConfiguration,
         credential: MailAccountCredential,
-        folderPath: String
+        folderPath: String,
+        expectedEmptyUIDValidity: Int? = nil
     ) async throws {
         guard configuration.incoming.kind == .imap else {
             throw IMAPClientError.invalidServerKind(configuration.incoming.kind)
@@ -1878,6 +1950,11 @@ public actor IMAPSessionClient {
             credential: credential,
             retriesAfterDisconnect: false
         ) { tagCounter in
+            if let expectedEmptyUIDValidity {
+                try await verifyEmptyFolder(
+                    folderPath: folderPath, tagCounter: &tagCounter, expectedUIDValidity: expectedEmptyUIDValidity
+                )
+            }
             _ = try await execute(
                 tag: nextTag(&tagCounter),
                 commandName: "DELETE",
@@ -2430,13 +2507,15 @@ public actor IMAPSessionClient {
         }
     }
 
+    /// With an expected UIDVALIDITY, reselect and check the mailbox before changing flags.
     public func loginAndSetMessageFlag(
         configuration: IMAPAccountConfiguration,
         credential: MailAccountCredential,
         folderPath: String,
         uids: [Int],
         flag: IMAPSystemFlag,
-        isEnabled: Bool
+        isEnabled: Bool,
+        expectedUIDValidity: Int? = nil
     ) async throws {
         guard configuration.incoming.kind == .imap else {
             throw IMAPClientError.invalidServerKind(configuration.incoming.kind)
@@ -2448,7 +2527,7 @@ public actor IMAPSessionClient {
             credential: credential,
             retriesAfterDisconnect: false
         ) { tagCounter in
-            _ = try await select(folderPath: folderPath, tagCounter: &tagCounter)
+            _ = try await select(folderPath: folderPath, tagCounter: &tagCounter, expectedUIDValidity: expectedUIDValidity)
             try await storeFlag(
                 uids: uids,
                 flag: flag,
@@ -2612,11 +2691,13 @@ public actor IMAPSessionClient {
         }
     }
 
+    /// With an expected UIDVALIDITY, reselect and check the mailbox before marking or expunging UIDs.
     public func loginAndPermanentlyDeleteMessages(
         configuration: IMAPAccountConfiguration,
         credential: MailAccountCredential,
         folderPath: String,
-        uids: [Int]
+        uids: [Int],
+        expectedUIDValidity: Int? = nil
     ) async throws {
         guard configuration.incoming.kind == .imap else {
             throw IMAPClientError.invalidServerKind(configuration.incoming.kind)
@@ -2628,7 +2709,7 @@ public actor IMAPSessionClient {
             credential: credential,
             retriesAfterDisconnect: false
         ) { tagCounter in
-            _ = try await select(folderPath: folderPath, tagCounter: &tagCounter)
+            _ = try await select(folderPath: folderPath, tagCounter: &tagCounter, expectedUIDValidity: expectedUIDValidity)
             try requireTargetedExpungeSupport()
             try await storeFlag(
                 uids: uids,
@@ -3179,9 +3260,10 @@ public actor IMAPSessionClient {
     private func select(
         folderPath: String,
         tagCounter: inout Int,
-        force: Bool = false
+        force: Bool = false,
+        expectedUIDValidity: Int? = nil
     ) async throws -> IMAPSelectedMailbox {
-        if reusesAuthenticatedSession, !force,
+        if reusesAuthenticatedSession, !force, expectedUIDValidity == nil,
            let selectedMailboxState,
            selectedMailboxState.folderPath == folderPath {
             return selectedMailboxState.mailbox
@@ -3193,6 +3275,10 @@ public actor IMAPSessionClient {
             command: "SELECT \(Self.quotedMailboxName(folderPath))\(condstoreModifier)"
         )
         let selectedMailbox = IMAPSelectedMailbox.parse(from: responses)
+        if let expectedUIDValidity, expectedUIDValidity <= 0 || selectedMailbox.uidValidity != expectedUIDValidity {
+            selectedMailboxState = nil
+            throw IMAPClientError.commandFailed(command: "SELECT", response: "Mailbox UIDVALIDITY changed or was unavailable.")
+        }
         if reusesAuthenticatedSession {
             selectedMailboxState = SelectedMailboxState(
                 folderPath: folderPath,
