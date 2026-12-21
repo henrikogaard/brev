@@ -87,7 +87,7 @@ struct ContactsEditingModelTests {
         @unchecked Sendable {
         enum Call: Equatable {
             case create(PIMContact, PIMCollection.ID?)
-            case update(PIMContact)
+            case update(PIMContact, PIMSource.ID)
             case delete(PIMContact)
         }
 
@@ -115,7 +115,7 @@ struct ContactsEditingModelTests {
             _ contact: PIMContact,
             source: PIMSource
         ) async throws -> PIMContact {
-            calls.append(.update(contact))
+            calls.append(.update(contact, source.id))
             return contact
         }
 
@@ -185,6 +185,17 @@ struct ContactsEditingModelTests {
             providerItemKey: "https://dav.example.com/c/" + id + ".vcf",
             uid: "uid-" + id + "@brev",
             displayName: "Henrik Ogard",
+            syncedAt: fixedNow
+        )
+    }
+
+    private static func googleContact(sourceID: String) -> PIMContact {
+        PIMContact(
+            id: PIMContact.makeID(sourceID: sourceID, providerItemKey: "people/c1"),
+            sourceID: sourceID,
+            providerItemKey: "people/c1",
+            providerVersion: "v1",
+            displayName: "Ana",
             syncedAt: fixedNow
         )
     }
@@ -326,7 +337,7 @@ struct ContactsEditingModelTests {
 
         _ = try await model.save(draft)
 
-        guard case .update(let contact) = writer.calls.first else {
+        guard case .update(let contact, _) = writer.calls.first else {
             Issue.record("expected a single update call")
             return
         }
@@ -337,7 +348,7 @@ struct ContactsEditingModelTests {
     @Test("a CardDAV move creates in the target book then deletes")
     func saveMoves() async throws {
         let (model, writer) = try await makeModel(
-            sources: [Self.source(id: "s1")],
+            sources: [Self.source(id: "s1"), Self.source(id: "other", provider: .google)],
             collections: [
                 "s1": [
                     Self.collection(id: "book1", sourceID: "s1"),
@@ -359,6 +370,8 @@ struct ContactsEditingModelTests {
             return
         }
         #expect(createBook == "book2")
+        #expect(created.sourceID == "s1")
+        #expect(deleted.sourceID == "s1")
         // The UID survives the move; the href does not.
         #expect(created.uid == "uid-c1@brev")
         #expect(
@@ -367,11 +380,16 @@ struct ContactsEditingModelTests {
         )
     }
 
-    @Test("a Google save updates memberships, never moves")
+    @Test("a Google edit keeps its account and groups even when a CardDAV book is the default")
     func googleSave() async throws {
         let (model, writer) = try await makeModel(
-            sources: [Self.source(id: "g", provider: .google)],
+            sources: [
+                Self.source(id: "other", provider: .google),
+                Self.source(id: "dav"),
+                Self.source(id: "g", provider: .google),
+            ],
             collections: [
+                "dav": [Self.collection(id: "book1", sourceID: "dav", isPrimary: true)],
                 "g": [
                     Self.collection(
                         id: "g|contactGroups/friends",
@@ -382,20 +400,56 @@ struct ContactsEditingModelTests {
             ]
         )
         await model.load()
-        var draft = ContactDraft(
-            contact: Self.contact(sourceID: "g", collectionID: nil)
-        )
-        draft.targetID = "google:g"
+        #expect(model.defaultTarget?.id == "book1")
+        let original = Self.googleContact(sourceID: "g")
+        var draft = ContactDraft(contact: original)
+        #expect(draft.targetID == "google:g")
         draft.groupKeys = ["contactGroups/friends"]
 
         _ = try await model.save(draft)
 
-        guard case .update(let contact) = writer.calls.first else {
+        guard case .update(let contact, let sourceID) = writer.calls.first else {
             Issue.record("expected a single update call")
             return
         }
+        #expect(sourceID == original.sourceID)
+        #expect(contact.id == original.id)
+        #expect(contact.sourceID == original.sourceID)
+        #expect(contact.providerVersion == original.providerVersion)
         #expect(contact.groupKeys == ["contactGroups/friends"])
         #expect(writer.calls.count == 1)
+    }
+
+    @Test("a stale or reassigned edit cannot update, create or delete on another source")
+    func rejectsCrossSourceEdits() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [
+                Self.source(id: "g", provider: .google),
+                Self.source(id: "other", provider: .google),
+                Self.source(id: "dav"),
+                Self.source(id: "second-dav"),
+            ],
+            collections: [
+                "dav": [Self.collection(id: "book1", sourceID: "dav")],
+                "second-dav": [Self.collection(id: "book2", sourceID: "second-dav")],
+            ]
+        )
+        await model.load()
+
+        for contact in [
+            Self.googleContact(sourceID: "g"),
+            Self.contact(sourceID: "dav", collectionID: "book1"),
+            Self.googleContact(sourceID: "removed"),
+        ] {
+            for targetID in ["google:other", "book2"] {
+                var draft = ContactDraft(contact: contact)
+                draft.targetID = targetID
+                await #expect(throws: PIMContactWriteService.WriteError.notWritable) {
+                    try await model.save(draft)
+                }
+            }
+        }
+        #expect(writer.calls.isEmpty)
     }
 
     @Test("delete removes the contact through the write seam")
