@@ -193,6 +193,18 @@ jobs:
               || (echo "::error::tests failed for BrevMail/ContactsAccessPolicyTests"; exit 1)
           fi
 
+      - name: Verify Gmail smoke scope without credentials
+        if: matrix.package == 'BrevGmail'
+        run: |
+          scripts/test-gmail-live-smoke.sh
+          scripts/gmail-live-smoke.sh --compile-only
+
+      - name: Verify IMAP smoke scope without credentials
+        if: matrix.package == 'BrevBackend'
+        run: |
+          scripts/test-live-smoke-provider-flag.sh
+          scripts/imap-smtp-live-smoke.sh --compile-only
+
       - name: Test Release demo-mailbox guard
         if: matrix.package == 'BrevMail'
         env:

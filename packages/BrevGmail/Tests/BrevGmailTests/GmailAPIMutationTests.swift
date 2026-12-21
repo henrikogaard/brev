@@ -327,6 +327,36 @@ struct GmailAPIMutationTests {
         #expect(await client.modifiedMessageIDs() == ["m1", "m2", "m2"])
     }
 
+    @Test("live smoke operations leave older Trash, unrelated Spam and nested labels alone")
+    func smokeMutationsPreserveUnrelatedMail() async throws {
+        let sent = Self.message(labels: ["INBOX", "SENT", "label-keep"])
+        let olderTrash = (1 ... 5).map { GmailMessage(id: "old-\($0)", threadID: sent.threadID, labelIDs: ["TRASH"]) }
+        let unrelated = olderTrash + [GmailMessage(id: "spam", threadID: "other", labelIDs: ["SPAM", "UNREAD"])]
+        let client = MutationClient(
+            messages: [sent] + unrelated,
+            extraLabels: [GmailLabel(id: "label-keep", name: "Parent/Work/Other", type: "user")]
+        )
+        let backend = try await Self.backend(client: client, store: InMemoryGmailAccountStore())
+        let source = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+
+        _ = try await backend.renameLabel(id: "label-work", name: "Renamed", sourceID: source)
+        try await backend.deleteLabel(id: "label-work", sourceID: source)
+        try await backend.deleteLabel(id: "label-parent", sourceID: source)
+        #expect(await client.recordedPatches() == ["label-work": "Parent/Renamed"])
+        #expect(await client.recordedDeletedLabels() == ["label-work", "label-parent"])
+
+        try await backend.setJunk(true, for: [sent.id])
+        try await backend.setJunk(false, for: [sent.id])
+        try await backend.move(messageIDs: [sent.id], to: Folder(id: "TRASH", name: "Trash", role: .trash))
+        #expect(await client.messageMutationTargets() == [sent.id, sent.id, sent.id])
+        #expect(try await Set(client.message(id: sent.id).labelIDs) == ["SENT", "TRASH", "label-keep"])
+        for message in unrelated {
+            #expect(try await client.message(id: message.id) == message)
+        }
+        #expect(await client.recordedBatchDeleteChunks().isEmpty)
+        #expect(await client.deleteCount() == 0)
+    }
+
     @Test("junk, trash, restore, and scope-gated permanent delete are native")
     func junkTrashRestoreAndPermanentDelete() async throws {
         let client = MutationClient(messages: [Self.message(labels: ["INBOX"])])
@@ -736,6 +766,7 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
     private var createdNames: [String] = []
     private var failedModifyID: String?
     private var modifiedIDs: [String] = []
+    private var mutatedIDs: [String] = []
     private var listLabelIDs: [String?] = []
     private var listRequests: [ListRequest] = []
     private var batchDeleteChunks: [[String]] = []
@@ -745,6 +776,7 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
 
     func failNextModify(id: String) { failedModifyID = id; modifiedIDs = [] }
     func modifiedMessageIDs() -> [String] { modifiedIDs }
+    func messageMutationTargets() -> [String] { mutatedIDs }
     func recordedListLabelIDs() -> [String?] { listLabelIDs }
 
     private var failingPatchIDs: Set<String> = []
@@ -902,6 +934,7 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
 
     func message(id: String) throws -> GmailMessage { try #require(messages[id]) }
     func mutate(id: String, add: [String], remove: [String]) throws -> GmailMessage {
+        mutatedIDs.append(id)
         if shouldFailWrites { throw GmailAPIError.httpFailure(statusCode: 500) }
         // Gmail answers 400 "Cannot both add and remove the same label".
         guard Set(add).isDisjoint(with: remove) else { throw GmailAPIError.httpFailure(statusCode: 400) }

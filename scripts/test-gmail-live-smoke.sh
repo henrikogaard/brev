@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Self-test for the opt-in behaviour of gmail-live-smoke.sh.
+# Self-test for the opt-in behaviour and mutation scope of gmail-live-smoke.sh.
 # Requires no credentials and makes no network calls.
 
 set -euo pipefail
@@ -54,10 +54,47 @@ env -u BREV_LIVE_GMAIL_CLIENT_ID "$SCRIPT" --sign-in --token-file "$SCRATCH/t" >
 [[ ! -e "$SCRATCH/t" ]] || fail "--sign-in without a client ID must not write the token file"
 pass "--sign-in without a client ID exits 2"
 
+status=0
+output="$(clean_run --compile-only --sign-in --token-file "$SCRATCH/t" 2>&1)" || status=$?
+[[ $status -eq 2 ]] || fail "--compile-only must reject --sign-in"
+grep -q "cannot be combined" <<<"$output" || fail "--compile-only must reject sign-in before credential checks"
+pass "--compile-only cannot open the sign-in flow"
+
 # Unknown arguments are rejected.
 status=0
 "$SCRIPT" --unknown-flag >/dev/null 2>&1 || status=$?
 [[ $status -eq 2 ]] || fail "an unknown flag should exit 2, got $status"
 pass "an unknown flag exits 2"
+
+# Folder mutations cascade by name. Live label cleanup must use individual IDs.
+if grep -Eq 'backend\.(renameFolder|deleteFolder|flushFolder|blockSender)\(|batchDelete|gmailRaw\("DELETE", "/labels/' "$SCRIPT"; then
+  fail "Gmail smoke must not mutate whole folders or every message matching a sender"
+fi
+pass "no folder-wide or sender-wide Gmail mutations"
+
+cp "$ROOT/scripts/LiveSmokeScope.swift" "$SCRATCH/check.swift"
+cat >>"$SCRATCH/check.swift" <<'EOF'
+
+let subject = "Brev Smoke test mail"
+let inbox = [("old", subject), ("sent", "other"), ("sent", subject)]
+let eligible = inbox.filter {
+    GmailSmokeScope.isDelivery(id: $0.0, subject: $0.1, sentID: "sent", expectedSubject: subject)
+}
+precondition(eligible.count == 1 && eligible.first?.0 == "sent" && eligible.first?.1 == subject)
+precondition(!GmailSmokeScope.isDelivery(id: "", subject: subject, sentID: "", expectedSubject: subject))
+
+let existing: Set<String> = ["old"]
+let rejected: [[String]] = [[], [""], ["old"], ["different"], ["old", "new"], ["new", "second"]]
+for candidates in rejected {
+    do {
+        _ = try GmailSmokeScope.newBlockID(saved: "new", existing: existing, matching: candidates)
+        fatalError("unverified block rule selected")
+    } catch SmokeScopeError.unverifiedTarget {}
+}
+let created = try GmailSmokeScope.newBlockID(saved: "new", existing: existing, matching: ["new"])
+precondition(created == "new")
+EOF
+swift "$SCRATCH/check.swift"
+pass "only the sent message and a unique new block filter are eligible"
 
 echo "test-gmail-live-smoke: all checks passed"

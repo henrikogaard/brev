@@ -8,13 +8,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-if [[ -f "$ROOT/.env.local" ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "$ROOT/.env.local"
-  set +a
-fi
-
 usage() {
   cat <<'EOF'
 usage: scripts/gmail-live-smoke.sh [--require-live] [--require-settings] [--compile-only] [--token-file <path>]
@@ -32,13 +25,14 @@ Required:
 Optional:
   BREV_LIVE_GMAIL_CLIENT_SECRET   client secret, when the OAuth client needs one
 
-Steps: folders and labels, send-as list, nested label create/rename/cascade
+Steps: folders and labels, send-as list, nested label create/rename/individual
 delete, send to self, draft save/delete, report junk and not junk, move to
-Trash, server rules (filters), Block Sender, and a read of the vacation
+Trash, server rules (including a sender filter), and a read of the vacation
 responder (never written). Server rules need the gmail.settings.basic scope;
 without it those steps print SKIP, or FAIL with --require-settings.
-Everything the run creates is named "Brev Smoke <8 hex>" and cleaned up, even
-after a failure, except the sent message, which ends in Trash.
+The run uses a unique "Brev Smoke" tag. Cleanup only targets confirmed IDs.
+Unverified objects are left alone. The sent message ends in Trash on success.
+Empty Trash, Empty Spam, Block Sender and cascading label deletion stay offline.
 
 --sign-in runs a loopback OAuth flow (PKCE, offline access, consent prompt) in
 your browser and writes BREV_LIVE_GMAIL_REFRESH_TOKEN=... to --token-file with
@@ -98,6 +92,18 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ $compile_only -eq 1 && $sign_in -eq 1 ]]; then
+  echo "gmail-live-smoke: --compile-only cannot be combined with --sign-in" >&2
+  exit 2
+fi
+
+if [[ $compile_only -eq 0 && -f "$ROOT/.env.local" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$ROOT/.env.local"
+  set +a
+fi
 
 if [[ $sign_in -eq 1 ]]; then
   if [[ -z "$token_file" ]]; then
@@ -221,7 +227,7 @@ PY_EOF
   exec python3 -I "$SIGN_IN_DIR/sign_in.py" "$token_file"
 fi
 
-if [[ -n "$token_file" && -f "$token_file" ]]; then
+if [[ $compile_only -eq 0 && -n "$token_file" && -f "$token_file" ]]; then
   set -a
   # shellcheck disable=SC1090
   source "$token_file"
@@ -254,6 +260,7 @@ CACHE_DIR="${TMPDIR:-/tmp}/brev-gmail-live-smoke-cache"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 mkdir -p "$WORK_DIR/Sources/BrevGmailLiveSmoke" "$CACHE_DIR"
+cp "$ROOT/scripts/LiveSmokeScope.swift" "$WORK_DIR/Sources/BrevGmailLiveSmoke/"
 
 cat >"$WORK_DIR/Package.swift" <<EOF
 // swift-tools-version: 5.10
@@ -375,7 +382,7 @@ func run() async -> Int32 {
     let requireSettings = env["BREV_LIVE_GMAIL_REQUIRE_SETTINGS"] == "1"
     reporter.secrets = [refreshToken, clientSecret]
 
-    let hex = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
+    let hex = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     let tag = "Brev Smoke \(hex)"
     let workDir = FileManager.default.temporaryDirectory.appendingPathComponent("brev-gmail-live-smoke-run-\(hex)")
     let processDomain = ProcessInfo.processInfo.processName
@@ -516,34 +523,36 @@ func run() async -> Int32 {
         guard try await !backend.listAliases().isEmpty else { throw SmokeError("no send-as aliases") }
     }
 
-    // 3. Labels: create, rename, cascade delete.
+    // 3. Folder-level rename/delete can cascade to labels this run never created.
     let created = await step("labels: create top-level and nested") {
         let parent = try await backend.createFolder(name: tag, parentID: nil)
         parentFolderID = parent.id
         let child = try await backend.createFolder(name: "Child", parentID: parent.id)
         childFolderID = child.id
-        let names = try await serverLabels().map(\.name)
-        guard names.contains(tag), names.contains("\(tag)/Child") else {
+        let labels = try await serverLabels()
+        guard labels.contains(where: { $0.id == parent.id && $0.name == tag }),
+              labels.contains(where: { $0.id == child.id && $0.name == "\(tag)/Child" }) else {
             throw SmokeError("Gmail does not list the created labels")
         }
     }
-    if created, let childFolderID, let parentFolderID {
+    if created, let childID = childFolderID, let parentID = parentFolderID {
         await step("labels: rename nested") {
-            _ = try await backend.renameFolder(id: childFolderID, name: "Renamed")
-            let names = try await serverLabels().map(\.name)
-            guard names.contains("\(tag)/Renamed"), !names.contains("\(tag)/Child") else {
+            _ = try await backend.renameLabel(id: childID, name: "Renamed", sourceID: source)
+            guard try await serverLabels().contains(where: { $0.id == childID && $0.name == "\(tag)/Renamed" }) else {
                 throw SmokeError("Gmail does not show the renamed label")
             }
         }
-        await step("labels: deleting the parent deletes the nested label") {
-            try await backend.deleteFolder(id: parentFolderID)
-            let names = try await serverLabels().map(\.name)
-            guard !names.contains(where: { $0 == tag || $0.hasPrefix(tag + "/") }) else {
+        await step("labels: delete nested and parent by ID") {
+            try await backend.deleteLabel(id: childID, sourceID: source)
+            childFolderID = nil
+            try await backend.deleteLabel(id: parentID, sourceID: source)
+            parentFolderID = nil
+            guard try await !serverLabels().contains(where: { $0.id == childID || $0.id == parentID }) else {
                 throw SmokeError("a label of this run is still on the server")
             }
         }
     } else {
-        reporter.skip("labels: rename and cascade delete", "labels were not created")
+        reporter.skip("labels: rename and delete", "labels were not created")
     }
 
     // 4. Send to the account's own address and wait for Inbox delivery.
@@ -552,17 +561,16 @@ func run() async -> Int32 {
             var draft = Draft(id: UUID().uuidString, to: [Correspondent(email: email)], subject: mailSubject)
             draft.htmlBody = "<p>Brev live smoke \(hex)</p>"
             let result = try await backend.send(draft: draft)
-            guard result.sentMessageID != nil else { throw SmokeError("send returned no message ID") }
+            guard let sentID = result.sentMessageID, !sentID.isEmpty else { throw SmokeError("send returned no message ID") }
             let arrived = try await poll(90) {
                 try await backend.refresh(folder: inbox)
                 let page = try await backend.messages(in: inbox, pageToken: nil)
-                if let header = page.headers.first(where: { $0.subject == mailSubject }) {
-                    messageID = header.id
-                    return true
+                return page.headers.contains {
+                    GmailSmokeScope.isDelivery(id: $0.id, subject: $0.subject, sentID: sentID, expectedSubject: mailSubject)
                 }
-                return false
             }
             guard arrived else { throw SmokeError("message not in Inbox after 90 s") }
+            messageID = sentID
         }
     } else {
         reporter.fail("send to self arrives in Inbox", "no Inbox folder")
@@ -620,20 +628,12 @@ func run() async -> Int32 {
         }
     }
 
-    // 8 and 9. Server rules and Block Sender.
+    // 8 and 9. Exercise the sender filter without moving existing mail to Spam.
     let rules = backend.extensionService(ServerRuleManaging.self)
-    func senderRules(matching address: String) async throws -> [ServerRule] {
-        guard let rules else { return [] }
-        return try await rules.serverRules(for: source).filter { rule in
-            rule.conditions.contains { condition in
-                if case .senderContains(let value) = condition { return value == address }
-                return false
-            }
-        }
-    }
+    var pendingRuleIDs = Set<String>()
     let ruleStepNames = [
         "rules: list", "rules: create filter and list it", "rules: delete filter",
-        "block sender: filter is listed", "block sender: delete filter"
+        "sender filter: create and list", "sender filter: delete"
     ]
     if !grantedScopes.contains(settingsScope) {
         for name in ruleStepNames {
@@ -644,48 +644,63 @@ func run() async -> Int32 {
             }
         }
     } else if let rules {
-        await step("rules: list") { _ = try await rules.serverRules(for: source) }
+        func deleteRule(_ id: String) async throws {
+            try await rules.deleteServerRule(id: id, sourceID: source)
+            pendingRuleIDs.remove(id)
+            guard try await !rules.serverRules(for: source).contains(where: { $0.id == id }) else {
+                throw SmokeError("the filter is still listed")
+            }
+        }
+        var existingIDs: Set<String>?
+        await step("rules: list") { existingIDs = try await Set(rules.serverRules(for: source).map(\.id)) }
         var createdRuleID: String?
         await step("rules: create filter and list it") {
+            let newID = UUID().uuidString
+            guard let existingIDs, !existingIDs.contains(newID) else { throw SmokeScopeError.unverifiedTarget }
             let saved = try await rules.saveServerRule(
                 ServerRule(
-                    id: UUID().uuidString, name: tag, isEnabled: true,
+                    id: newID, name: tag, isEnabled: true,
                     conditions: [.senderContains(filterAddress)], actions: [.archive]
                 ),
                 sourceID: source
             )
+            guard !saved.id.isEmpty, !existingIDs.contains(saved.id) else { throw SmokeScopeError.unverifiedTarget }
+            pendingRuleIDs.insert(saved.id)
             createdRuleID = saved.id
-            guard try await !senderRules(matching: filterAddress).isEmpty else {
+            guard try await rules.serverRules(for: source).contains(where: {
+                $0.id == saved.id && $0.conditions == [.senderContains(filterAddress)] && $0.actions == [.archive]
+            }) else {
                 throw SmokeError("the created filter is not listed")
             }
         }
         if let createdRuleID {
-            await step("rules: delete filter") {
-                try await rules.deleteServerRule(id: createdRuleID, sourceID: source)
-                guard try await senderRules(matching: filterAddress).isEmpty else {
-                    throw SmokeError("the filter is still listed")
-                }
-            }
+            await step("rules: delete filter") { try await deleteRule(createdRuleID) }
         } else {
             reporter.skip("rules: delete filter", "no filter was created")
         }
         var blockRuleID: String?
-        await step("block sender: filter is listed") {
-            try await backend.blockSender(email: blockAddress)
-            guard let rule = try await senderRules(matching: blockAddress).first else {
-                throw SmokeError("the block filter is not listed")
-            }
-            blockRuleID = rule.id
+        await step("sender filter: create and list") {
+            let before = try await Set(rules.serverRules(for: source).map(\.id))
+            let newID = UUID().uuidString
+            guard !before.contains(newID) else { throw SmokeScopeError.unverifiedTarget }
+            let saved = try await rules.saveServerRule(
+                ServerRule(
+                    id: newID, name: tag, isEnabled: true,
+                    conditions: [.senderContains(blockAddress)], actions: [.archive, .delete]
+                ),
+                sourceID: source
+            )
+            let matching = try await rules.serverRules(for: source).filter {
+                $0.conditions == [.senderContains(blockAddress)] && $0.actions == [.archive, .delete]
+            }.map(\.id)
+            let id = try GmailSmokeScope.newBlockID(saved: saved.id, existing: before, matching: matching)
+            pendingRuleIDs.insert(id)
+            blockRuleID = id
         }
         if let blockRuleID {
-            await step("block sender: delete filter") {
-                try await rules.deleteServerRule(id: blockRuleID, sourceID: source)
-                guard try await senderRules(matching: blockAddress).isEmpty else {
-                    throw SmokeError("the block filter is still listed")
-                }
-            }
+            await step("sender filter: delete") { try await deleteRule(blockRuleID) }
         } else {
-            reporter.skip("block sender: delete filter", "no block filter was created")
+            reporter.skip("sender filter: delete", "no sender filter was confirmed")
         }
     } else {
         reporter.fail("rules: list", "the backend offers no server rule service")
@@ -700,7 +715,7 @@ func run() async -> Int32 {
         reporter.fail("vacation responder: read", "the backend offers no auto-reply service")
     }
 
-    // Cleanup: everything this run created except the sent message, even after a failure.
+    // Cleanup only IDs captured by this run. Never rediscover targets by name or sender.
     var cleanupFailed = false
     func cleanup(_ name: String, _ body: () async throws -> Void) async {
         do { try await body() } catch {
@@ -713,24 +728,13 @@ func run() async -> Int32 {
     } else if let draftRemoteID {
         await cleanup("draft") { _ = try await gmailRaw("DELETE", "/drafts/\(draftRemoteID)") }
     }
-    if grantedScopes.contains(settingsScope), let rules {
-        await cleanup("filters") {
-            for address in [filterAddress, blockAddress] {
-                for rule in try await senderRules(matching: address) {
-                    try await rules.deleteServerRule(id: rule.id, sourceID: source)
-                }
-            }
+    if let rules {
+        for id in pendingRuleIDs {
+            await cleanup("filter") { try await rules.deleteServerRule(id: id, sourceID: source) }
         }
     }
-    await cleanup("labels") {
-        let leftovers = try await serverLabels().filter { $0.name == tag || $0.name.hasPrefix(tag + "/") }
-        if let parentID = leftovers.first(where: { $0.name == tag })?.id,
-           (try? await backend.deleteFolder(id: parentID)) != nil {
-            return
-        }
-        for label in leftovers.sorted(by: { $0.name.count > $1.name.count }) {
-            _ = try await gmailRaw("DELETE", "/labels/\(label.id)")
-        }
+    for id in [childFolderID, parentFolderID].compactMap({ $0 }) {
+        await cleanup("label") { try await backend.deleteLabel(id: id, sourceID: source) }
     }
     await backend.disconnect()
     if !cleanupFailed { reporter.pass("cleanup") }

@@ -76,8 +76,8 @@ workspaces. Do not put values in prompts, knowledge files, logs, or tracked file
 `scripts/gmail-live-smoke.sh` runs the native Gmail backend against a disposable
 Gmail account through the production wiring (`GmailAccountConnector.standard`
 and `provision`). It sends mail, so use a dedicated test account. It covers
-labels (including nested delete), send, drafts, junk, Trash, server rules,
-Block Sender and a read of the vacation responder.
+labels (including a nested label), send, drafts, junk, Trash, server rules
+and a read of the vacation responder.
 
 - Set `BREV_LIVE_GMAIL_CLIENT_ID` and `BREV_LIVE_GMAIL_REFRESH_TOKEN`, plus
   `BREV_LIVE_GMAIL_CLIENT_SECRET` when the OAuth client has one. Without the
@@ -88,12 +88,22 @@ Block Sender and a read of the vacation responder.
   consent page, requests Brev's Gmail grant plus `gmail.settings.basic`, and
   writes the token to the file with mode 600 without printing it. Later runs
   read it with `--token-file <path>`.
-- Server rules and Block Sender need `gmail.settings.basic`; without it they
+- Server rules need `gmail.settings.basic`. Without it they
   print SKIP, or FAIL with `--require-settings`.
-- Safety: every object is named `Brev Smoke <8 hex>`, is deleted at the end
-  even after a failure, and output never shows addresses, tokens or bodies.
-  Only the sent message stays, in Trash.
-- `--compile-only` builds the generated runner without network access.
+- The Inbox message must match both the Gmail ID returned by Send and the
+  run's unique subject. Only that message goes through Spam, Inbox and Trash.
+  It remains in Trash on success. Empty Trash, Empty Spam and label cascade
+  deletion are covered only by offline tests.
+- Cleanup uses the IDs of drafts, individual labels and filters created during
+  this run. The sender filter must have a new ID matching both the creation
+  response and the unique matching rule. The full Block Sender action stays
+  offline because it also moves matching Inbox messages to Spam.
+  A failed or ambiguous operation can leave fixtures behind. Never clear a
+  mailbox or delete by name to compensate. Keep addresses, tokens and bodies
+  out of QA evidence.
+- `--compile-only` builds the generated runner without reading credential files
+  or accessing Gmail. `scripts/test-gmail-live-smoke.sh` exercises the opt-in
+  and targeting rules with synthetic data.
 
 References: [Google Picker setup](https://developers.google.com/workspace/drive/picker/guides/web-picker),
 [OAuth consent configuration](https://developers.google.com/workspace/guides/configure-oauth-consent),

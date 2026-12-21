@@ -7,13 +7,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-if [[ -f "$ROOT/.env.local" ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "$ROOT/.env.local"
-  set +a
-fi
-
 usage() {
   cat <<'EOF'
 usage: scripts/imap-smtp-live-smoke.sh [--require-live] [--compile-only] [--daily-driver] [--validate-smtp-setup] [--send-test-message] [--require-body-fetch] [--exercise-body-fetch] [--require-attachment-download] [--exercise-attachment-download] [--exercise-folder-management] [--exercise-folder-flush] [--exercise-server-search] [--exercise-cross-folder-server-search] [--exercise-full-index] [--exercise-message-mutations] [--exercise-compose-lifecycle] [--exercise-idle-event] [--provider <name>]
@@ -86,6 +79,10 @@ name prefix with BREV_LIVE_SMOKE_FOLDER_PREFIX.
 Folder flush proof is never automatic. Pass --exercise-folder-flush to create a
 unique disposable folder, append disposable messages, empty it through
 MailBackend.flushFolder, verify the fixtures are gone, and delete the folder.
+The proof requires APPENDUID and refuses to delete any other UID. Message
+mutations verify UIDVALIDITY on SELECT. Folder rename and deletion require
+STATUS to confirm zero messages and unchanged UIDVALIDITY. Fixture searches
+match both subject and Message-ID.
 Override the folder name prefix with BREV_LIVE_SMOKE_FLUSH_FOLDER_PREFIX.
 
 Server search proof is never automatic. Pass --exercise-server-search to run a
@@ -308,6 +305,12 @@ missing_required_vars() {
 }
 
 if [[ $compile_only -eq 0 ]]; then
+  if [[ -f "$ROOT/.env.local" ]]; then
+    set -a
+    # shellcheck disable=SC1091
+    source "$ROOT/.env.local"
+    set +a
+  fi
   missing=()
   while IFS= read -r missing_var; do
     [[ -n "$missing_var" ]] && missing+=("$missing_var")
@@ -443,6 +446,7 @@ INDEX_DIR="$WORK_DIR/index"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 mkdir -p "$WORK_DIR/Sources/BrevIMAPSMTPLiveSmoke" "$CACHE_DIR" "$INDEX_DIR"
+cp "$ROOT/scripts/LiveSmokeScope.swift" "$WORK_DIR/Sources/BrevIMAPSMTPLiveSmoke/"
 export BREV_LIVE_SMOKE_INDEX_DIR="$INDEX_DIR"
 
 cat >"$WORK_DIR/Package.swift" <<EOF
@@ -471,7 +475,7 @@ let package = Package(
 )
 EOF
 
-cat >"$WORK_DIR/Sources/BrevIMAPSMTPLiveSmoke/main.swift" <<'EOF'
+cat >"$WORK_DIR/Sources/BrevIMAPSMTPLiveSmoke/BrevIMAPSMTPLiveSmoke.swift" <<'EOF'
 import BrevBackend
 import BrevSyncEngine
 import Foundation
@@ -541,7 +545,7 @@ enum LiveSmokeError: Error, LocalizedError {
         case .missingRemoteDraftID(let draftID):
             "Expected server-saved Drafts remote id for draft \(draftID)."
         case .missingAppendUID(let folderID):
-            "Provider did not return APPENDUID for appended Drafts message in \(folderID)."
+            "Provider did not return APPENDUID for appended message in \(folderID)."
         case .missingRestoredBackend(let accountID):
             "Expected provisioned IMAP account \(accountID) to restore from stored configuration and credentials."
         case .missingIDLECapability:
@@ -594,6 +598,8 @@ enum LiveSmokeError: Error, LocalizedError {
 
 @main
 struct BrevIMAPSMTPLiveSmoke {
+    private static let scope = IMAPSmokeScope()
+
     static func main() async {
         do {
             try await run()
@@ -1045,31 +1051,37 @@ struct BrevIMAPSMTPLiveSmoke {
                 )
             },
             createFolder: { configuration, credential, folderID in
-                try await IMAPSessionClient(
+                let validity = try await IMAPSessionClient(
                     transport: NetworkIMAPSessionTransport()
-                ).loginAndCreateFolder(
+                ).loginAndCreateEmptyFolder(
                     configuration: configuration,
                     credential: credential,
                     folderPath: folderID
                 )
+                try await scope.created(folderID, uidValidity: validity)
             },
             renameFolder: { configuration, credential, folderID, newFolderID in
+                let validity = try await scope.retire(folderID)
                 try await IMAPSessionClient(
                     transport: NetworkIMAPSessionTransport()
                 ).loginAndRenameFolder(
                     configuration: configuration,
                     credential: credential,
                     folderPath: folderID,
-                    newFolderPath: newFolderID
+                    newFolderPath: newFolderID,
+                    expectedEmptyUIDValidity: validity
                 )
+                try await scope.created(newFolderID, uidValidity: validity)
             },
             deleteFolder: { configuration, credential, folderID in
+                let validity = try await scope.retire(folderID)
                 try await IMAPSessionClient(
                     transport: NetworkIMAPSessionTransport()
                 ).loginAndDeleteFolder(
                     configuration: configuration,
                     credential: credential,
-                    folderPath: folderID
+                    folderPath: folderID,
+                    expectedEmptyUIDValidity: validity
                 )
             },
             listMessages: { configuration, credential, folderID, pageToken, limit in
@@ -1105,6 +1117,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 )
             },
             setMessageFlag: { configuration, credential, folderID, uids, flag, isEnabled in
+                let validity = try await scope.validate(folder: folderID, uids: uids)
                 try await IMAPSessionClient(
                     transport: NetworkIMAPSessionTransport()
                 ).loginAndSetMessageFlag(
@@ -1113,28 +1126,33 @@ struct BrevIMAPSMTPLiveSmoke {
                     folderPath: folderID,
                     uids: uids,
                     flag: flag,
-                    isEnabled: isEnabled
+                    isEnabled: isEnabled,
+                    expectedUIDValidity: validity
                 )
             },
             moveMessages: { configuration, credential, sourceFolderID, uids, destinationFolderID in
-                try await IMAPSessionClient(
+                let validity = try await scope.consume(folder: sourceFolderID, uids: uids)
+                _ = try await IMAPSessionClient(
                     transport: NetworkIMAPSessionTransport()
-                ).loginAndMoveMessages(
+                ).loginAndMoveMessagesWithResult(
                     configuration: configuration,
                     credential: credential,
                     sourceFolderPath: sourceFolderID,
                     uids: uids,
-                    destinationFolderPath: destinationFolderID
+                    destinationFolderPath: destinationFolderID,
+                    expectedSourceUIDValidity: validity
                 )
             },
             permanentlyDeleteMessages: { configuration, credential, folderID, uids in
+                let validity = try await scope.consume(folder: folderID, uids: uids)
                 try await IMAPSessionClient(
                     transport: NetworkIMAPSessionTransport()
                 ).loginAndPermanentlyDeleteMessages(
                     configuration: configuration,
                     credential: credential,
                     folderPath: folderID,
-                    uids: uids
+                    uids: uids,
+                    expectedUIDValidity: validity
                 )
             },
             sendMessage: { configuration, credential, submission in
@@ -1160,9 +1178,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 return result.uid
             },
             appendDraftMessage: { configuration, credential, folderID, messageData, flags in
-                let result = try await IMAPSessionClient(
-                    transport: NetworkIMAPSessionTransport()
-                ).loginAndAppendMessage(
+                let result = try await appendFixture(
                     configuration: configuration,
                     credential: credential,
                     folderPath: folderID,
@@ -1247,19 +1263,18 @@ struct BrevIMAPSMTPLiveSmoke {
         sender: String,
         recipient: String
     ) async throws {
-        let suffix = String(UUID().uuidString.prefix(8))
+        let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let subject = "Brev live body smoke \(suffix)"
+        let fixture = IMAPSmokeFixture(subject: subject)
         let marker = "brev-live-body-marker-\(suffix)"
 
         do {
-            _ = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            _ = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,
                 messageData: makeBodyFetchFixtureMessage(
-                    subject: subject,
+                    fixture: fixture,
                     sender: sender,
                     recipient: recipient,
                     marker: marker,
@@ -1271,7 +1286,7 @@ struct BrevIMAPSMTPLiveSmoke {
             let header = try await waitForBackendFixtureHeader(
                 in: backend,
                 folder: folder,
-                subject: subject
+                fixture: fixture
             )
             let body = try await backend.body(for: header.id)
             let renderedBody = "\(body.html ?? "")\n\(body.plainText ?? "")"
@@ -1286,7 +1301,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderIDs: [folder.id],
-                subject: subject
+                fixture: fixture
             )
             print("IMAP: disposable body fetch proof passed for \(header.id)")
         } catch {
@@ -1294,7 +1309,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderIDs: [folder.id],
-                subject: subject
+                fixture: fixture
             )
             throw error
         }
@@ -1303,7 +1318,7 @@ struct BrevIMAPSMTPLiveSmoke {
     private static func waitForBackendFixtureHeader(
         in backend: IMAPSMTPBackend,
         folder: Folder,
-        subject: String
+        fixture: IMAPSmokeFixture
     ) async throws -> MessageHeader {
         guard backend.capabilities.contains(.serverSideSearch) else {
             throw MailBackendError.notSupported(backend.capabilities)
@@ -1312,10 +1327,12 @@ struct BrevIMAPSMTPLiveSmoke {
         for attempt in 1...6 {
             let results = try await backend.search(SearchQuery(
                 folderID: folder.id,
-                subject: subject,
+                subject: fixture.subject,
                 execution: .serverOnly
             ))
-            if let header = results.first(where: { $0.subject == subject }) {
+            if let header = results.first(where: {
+                $0.folderID == folder.id && $0.subject == fixture.subject && $0.messageID == fixture.messageID
+            }) {
                 return header
             }
             if attempt < 6 {
@@ -1325,7 +1342,7 @@ struct BrevIMAPSMTPLiveSmoke {
 
         throw LiveSmokeError.fixtureMessageNotFound(
             folderID: folder.id,
-            subject: subject
+            subject: fixture.subject
         )
     }
 
@@ -1337,19 +1354,18 @@ struct BrevIMAPSMTPLiveSmoke {
         sender: String,
         recipient: String
     ) async throws {
-        let suffix = String(UUID().uuidString.prefix(8))
+        let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let subject = "Brev live attachment smoke \(suffix)"
+        let fixture = IMAPSmokeFixture(subject: subject)
         let marker = "brev-live-attachment-marker-\(suffix)"
 
         do {
-            _ = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            _ = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,
                 messageData: makeAttachmentFixtureMessage(
-                    subject: subject,
+                    fixture: fixture,
                     sender: sender,
                     recipient: recipient,
                     marker: marker,
@@ -1361,7 +1377,7 @@ struct BrevIMAPSMTPLiveSmoke {
             let header = try await waitForBackendFixtureHeader(
                 in: backend,
                 folder: folder,
-                subject: subject
+                fixture: fixture
             )
             let body = try await backend.body(for: header.id)
             guard let attachment = body.attachments.first(where: { !$0.isInline }) ?? body.attachments.first else {
@@ -1384,7 +1400,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderIDs: [folder.id],
-                subject: subject
+                fixture: fixture
             )
             print("IMAP: disposable attachment download proof passed for \(header.id) (\(data.count) byte(s))")
         } catch {
@@ -1392,7 +1408,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderIDs: [folder.id],
-                subject: subject
+                fixture: fixture
             )
             throw error
         }
@@ -1436,15 +1452,23 @@ struct BrevIMAPSMTPLiveSmoke {
             throw MailBackendError.notSupported(backend.capabilities)
         }
 
-        let suffix = String(UUID().uuidString.prefix(8))
+        let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let subject = "Brev live full-index smoke \(suffix)"
+        let fixture = IMAPSmokeFixture(subject: subject)
         let nonInboxFolderName = "BrevLiveFullIndex-\(suffix)"
         let nonInboxSubject = "Brev live full-index non-inbox smoke \(suffix)"
+        let nonInboxFixture = IMAPSmokeFixture(subject: nonInboxSubject)
         let recipientSubject = "Brev live full-index recipient smoke \(suffix)"
+        let recipientFixture = IMAPSmokeFixture(subject: recipientSubject)
         let stateSubject = "Brev live full-index state smoke \(suffix)"
+        let stateFixture = IMAPSmokeFixture(subject: stateSubject)
         let attachmentSubject = "Brev live full-index attachment smoke \(suffix)"
+        let attachmentFixture = IMAPSmokeFixture(subject: attachmentSubject)
         let htmlSubject = "Brev live full-index HTML smoke \(suffix)"
+        let htmlFixture = IMAPSmokeFixture(subject: htmlSubject)
         let quotedPrintableSubject = "Brev live full-index QP smoke \(suffix)"
+        let quotedPrintableFixture = IMAPSmokeFixture(subject: quotedPrintableSubject)
+        let currentFolderFixtures = [fixture, recipientFixture, stateFixture, attachmentFixture, htmlFixture, quotedPrintableFixture]
         let bodyMarker = "brevfullindexdecoded\(suffix.lowercased())"
         let quotedPrintableBodyMarker = "brevfullindexqp\(suffix.lowercased())"
         let nonInboxBodyMarker = "brevfullindexnoninbox\(suffix.lowercased())"
@@ -1462,113 +1486,94 @@ struct BrevIMAPSMTPLiveSmoke {
             let nonInboxFolder = try await backend.createFolder(name: nonInboxFolderName, parentID: nil)
             nonInboxFolderID = nonInboxFolder.id
 
-            let appendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let appendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,
                 messageData: makeFullIndexFixtureMessage(
-                    subject: subject,
+                    fixture: fixture,
                     sender: sender,
                     recipient: recipient,
                     bodyMarker: bodyMarker,
-                    diacriticSuffix: suffix.lowercased(),
-                    suffix: suffix
+                    diacriticSuffix: suffix.lowercased()
                 ),
                 flags: [.seen]
             )
-            let nonInboxAppendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let nonInboxAppendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: nonInboxFolder.id,
                 messageData: makeFullIndexFixtureMessage(
-                    subject: nonInboxSubject,
+                    fixture: nonInboxFixture,
                     sender: sender,
                     recipient: recipient,
                     bodyMarker: nonInboxBodyMarker,
-                    diacriticSuffix: suffix.lowercased(),
-                    suffix: "\(suffix)-non-inbox"
+                    diacriticSuffix: suffix.lowercased()
                 ),
                 flags: [.seen]
             )
-            let recipientAppendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let recipientAppendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,
                 messageData: makeFullIndexFixtureMessage(
-                    subject: recipientSubject,
+                    fixture: recipientFixture,
                     sender: sender,
                     recipient: recipient,
                     ccRecipient: ccRecipient,
                     bccRecipient: bccRecipient,
                     bodyMarker: "brevfullindexrecipient\(suffix.lowercased())",
-                    diacriticSuffix: suffix.lowercased(),
-                    suffix: "\(suffix)-recipient"
+                    diacriticSuffix: suffix.lowercased()
                 ),
                 flags: [.seen]
             )
-            let stateAppendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let stateAppendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,
                 messageData: makeFullIndexFixtureMessage(
-                    subject: stateSubject,
+                    fixture: stateFixture,
                     sender: sender,
                     recipient: recipient,
                     bodyMarker: "brevfullindexstate\(suffix.lowercased())",
-                    diacriticSuffix: suffix.lowercased(),
-                    suffix: "\(suffix)-state"
+                    diacriticSuffix: suffix.lowercased()
                 ),
                 flags: [.flagged]
             )
-            let attachmentAppendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let attachmentAppendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,
                 messageData: makeFullIndexAttachmentFilenameFixtureMessage(
-                    subject: attachmentSubject,
+                    fixture: attachmentFixture,
                     sender: sender,
                     recipient: recipient,
                     attachmentFilename: attachmentFilename,
-                    suffix: "\(suffix)-attachment-filename"
+                    suffix: suffix
                 ),
                 flags: [.seen]
             )
-            let htmlAppendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let htmlAppendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,
                 messageData: makeFullIndexHTMLEntityFixtureMessage(
-                    subject: htmlSubject,
+                    fixture: htmlFixture,
                     sender: sender,
                     recipient: recipient,
                     suffix: suffix.lowercased()
                 ),
                 flags: [.seen]
             )
-            let quotedPrintableAppendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let quotedPrintableAppendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,
                 messageData: makeFullIndexQuotedPrintableFixtureMessage(
-                    subject: quotedPrintableSubject,
+                    fixture: quotedPrintableFixture,
                     sender: sender,
                     recipient: recipient,
-                    bodyMarker: quotedPrintableBodyMarker,
-                    suffix: suffix.lowercased()
+                    bodyMarker: quotedPrintableBodyMarker
                 ),
                 flags: [.seen]
             )
@@ -1580,7 +1585,7 @@ struct BrevIMAPSMTPLiveSmoke {
                     configuration: fixtureConfiguration,
                     credential: fixtureCredential,
                     folderID: folder.id,
-                    subject: subject
+                    fixture: fixture
                 )
             }
             let fixtureID = "\(folder.id):\(fixtureUID)"
@@ -1592,7 +1597,7 @@ struct BrevIMAPSMTPLiveSmoke {
                     configuration: fixtureConfiguration,
                     credential: fixtureCredential,
                     folderID: nonInboxFolder.id,
-                    subject: nonInboxSubject
+                    fixture: nonInboxFixture
                 )
             }
             let nonInboxFixtureID = "\(nonInboxFolder.id):\(nonInboxFixtureUID)"
@@ -1604,7 +1609,7 @@ struct BrevIMAPSMTPLiveSmoke {
                     configuration: fixtureConfiguration,
                     credential: fixtureCredential,
                     folderID: folder.id,
-                    subject: recipientSubject
+                    fixture: recipientFixture
                 )
             }
             let recipientFixtureID = "\(folder.id):\(recipientFixtureUID)"
@@ -1616,7 +1621,7 @@ struct BrevIMAPSMTPLiveSmoke {
                     configuration: fixtureConfiguration,
                     credential: fixtureCredential,
                     folderID: folder.id,
-                    subject: stateSubject
+                    fixture: stateFixture
                 )
             }
             let stateFixtureID = "\(folder.id):\(stateFixtureUID)"
@@ -1628,7 +1633,7 @@ struct BrevIMAPSMTPLiveSmoke {
                     configuration: fixtureConfiguration,
                     credential: fixtureCredential,
                     folderID: folder.id,
-                    subject: attachmentSubject
+                    fixture: attachmentFixture
                 )
             }
             let attachmentFixtureID = "\(folder.id):\(attachmentFixtureUID)"
@@ -1640,7 +1645,7 @@ struct BrevIMAPSMTPLiveSmoke {
                     configuration: fixtureConfiguration,
                     credential: fixtureCredential,
                     folderID: folder.id,
-                    subject: htmlSubject
+                    fixture: htmlFixture
                 )
             }
             let htmlFixtureID = "\(folder.id):\(htmlFixtureUID)"
@@ -1652,7 +1657,7 @@ struct BrevIMAPSMTPLiveSmoke {
                     configuration: fixtureConfiguration,
                     credential: fixtureCredential,
                     folderID: folder.id,
-                    subject: quotedPrintableSubject
+                    fixture: quotedPrintableFixture
                 )
             }
             let quotedPrintableFixtureID = "\(folder.id):\(quotedPrintableFixtureUID)"
@@ -2195,93 +2200,37 @@ struct BrevIMAPSMTPLiveSmoke {
                     + "syncedFolders=\(redownloadMetrics.syncedFolderCount)"
             )
 
-            try await cleanupFixtureMessages(
-                configuration: fixtureConfiguration,
-                credential: fixtureCredential,
-                folderIDs: [folder.id],
-                subject: subject
-            )
-            try await cleanupFixtureMessages(
-                configuration: fixtureConfiguration,
-                credential: fixtureCredential,
-                folderIDs: [folder.id],
-                subject: recipientSubject
-            )
-            try await cleanupFixtureMessages(
-                configuration: fixtureConfiguration,
-                credential: fixtureCredential,
-                folderIDs: [folder.id],
-                subject: stateSubject
-            )
-            try await cleanupFixtureMessages(
-                configuration: fixtureConfiguration,
-                credential: fixtureCredential,
-                folderIDs: [folder.id],
-                subject: attachmentSubject
-            )
-            try await cleanupFixtureMessages(
-                configuration: fixtureConfiguration,
-                credential: fixtureCredential,
-                folderIDs: [folder.id],
-                subject: htmlSubject
-            )
-            try await cleanupFixtureMessages(
-                configuration: fixtureConfiguration,
-                credential: fixtureCredential,
-                folderIDs: [folder.id],
-                subject: quotedPrintableSubject
-            )
+            for currentFixture in currentFolderFixtures {
+                try await cleanupFixtureMessages(
+                    configuration: fixtureConfiguration,
+                    credential: fixtureCredential,
+                    folderIDs: [folder.id],
+                    fixture: currentFixture
+                )
+            }
             try await cleanupFixtureMessages(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderIDs: [nonInboxFolder.id],
-                subject: nonInboxSubject
+                fixture: nonInboxFixture
             )
             try await backend.deleteFolder(id: nonInboxFolder.id)
             nonInboxFolderID = nil
         } catch {
-            try? await cleanupFixtureMessages(
-                configuration: fixtureConfiguration,
-                credential: fixtureCredential,
-                folderIDs: [folder.id],
-                subject: subject
-            )
-            try? await cleanupFixtureMessages(
-                configuration: fixtureConfiguration,
-                credential: fixtureCredential,
-                folderIDs: [folder.id],
-                subject: recipientSubject
-            )
-            try? await cleanupFixtureMessages(
-                configuration: fixtureConfiguration,
-                credential: fixtureCredential,
-                folderIDs: [folder.id],
-                subject: stateSubject
-            )
-            try? await cleanupFixtureMessages(
-                configuration: fixtureConfiguration,
-                credential: fixtureCredential,
-                folderIDs: [folder.id],
-                subject: attachmentSubject
-            )
-            try? await cleanupFixtureMessages(
-                configuration: fixtureConfiguration,
-                credential: fixtureCredential,
-                folderIDs: [folder.id],
-                subject: htmlSubject
-            )
-            try? await cleanupFixtureMessages(
-                configuration: fixtureConfiguration,
-                credential: fixtureCredential,
-                folderIDs: [folder.id],
-                subject: quotedPrintableSubject
-            )
+            for currentFixture in currentFolderFixtures {
+                try? await cleanupFixtureMessages(
+                    configuration: fixtureConfiguration,
+                    credential: fixtureCredential,
+                    folderIDs: [folder.id],
+                    fixture: currentFixture
+                )
+            }
             if let nonInboxFolderID {
                 try? await cleanupFixtureMessages(
                     configuration: fixtureConfiguration,
                     credential: fixtureCredential,
                     folderIDs: [nonInboxFolderID],
-                    subject: nonInboxSubject
+                    fixture: nonInboxFixture
                 )
                 try? await backend.deleteFolder(id: nonInboxFolderID)
             }
@@ -2511,10 +2460,12 @@ struct BrevIMAPSMTPLiveSmoke {
         }
         let trimmedPrefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
         let safePrefix = trimmedPrefix.isEmpty ? "BrevLiveSmokeSearch" : trimmedPrefix
-        let suffix = String(UUID().uuidString.prefix(8))
+        let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let folderName = "\(safePrefix)-\(suffix)"
         let subject = "Brev live cross-folder search smoke \(suffix)"
+        let fixture = IMAPSmokeFixture(subject: subject)
         let nonASCIISubject = "Brev live søk røyk \(suffix)"
+        let nonASCIIFixture = IMAPSmokeFixture(subject: nonASCIISubject)
         let bodyMarker = "brev-live-cross-folder-body-\(suffix)"
         let attachmentMarker = "brev-live-cross-folder-attachment-\(suffix)"
         var folderID: Folder.ID?
@@ -2524,14 +2475,12 @@ struct BrevIMAPSMTPLiveSmoke {
             let searchFolder = try await backend.createFolder(name: folderName, parentID: nil)
             folderID = searchFolder.id
 
-            _ = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            _ = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: searchFolder.id,
                 messageData: makeAttachmentFixtureMessage(
-                    subject: subject,
+                    fixture: fixture,
                     sender: sender,
                     recipient: recipient,
                     bodyMarker: bodyMarker,
@@ -2540,14 +2489,12 @@ struct BrevIMAPSMTPLiveSmoke {
                 ),
                 flags: [.seen]
             )
-            _ = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            _ = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: searchFolder.id,
                 messageData: makeMutationFixtureMessage(
-                    subject: nonASCIISubject,
+                    fixture: nonASCIIFixture,
                     sender: sender,
                     recipient: recipient,
                     suffix: "\(suffix)-non-ascii"
@@ -2558,12 +2505,12 @@ struct BrevIMAPSMTPLiveSmoke {
             _ = try await waitForBackendFixtureHeader(
                 in: backend,
                 folder: searchFolder,
-                subject: subject
+                fixture: fixture
             )
             _ = try await waitForBackendFixtureHeader(
                 in: backend,
                 folder: searchFolder,
-                subject: nonASCIISubject
+                fixture: nonASCIIFixture
             )
 
             let currentFolderResults = try await backend.search(SearchQuery(
@@ -2579,11 +2526,8 @@ struct BrevIMAPSMTPLiveSmoke {
                 subject: subject,
                 execution: .serverOnly
             ))
-            guard allFolderResults.contains(where: { $0.folderID == searchFolder.id && $0.subject == subject }) else {
-                throw LiveSmokeError.serverSearchResultMissing
-            }
             guard let crossFolderResult = allFolderResults.first(where: {
-                $0.folderID == searchFolder.id && $0.subject == subject
+                $0.folderID == searchFolder.id && $0.subject == subject && $0.messageID == fixture.messageID
             }) else {
                 throw LiveSmokeError.serverSearchResultMissing
             }
@@ -2632,13 +2576,13 @@ struct BrevIMAPSMTPLiveSmoke {
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderIDs: [searchFolder.id],
-                subject: subject
+                fixture: fixture
             )
             try await cleanupFixtureMessages(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderIDs: [searchFolder.id],
-                subject: nonASCIISubject
+                fixture: nonASCIIFixture
             )
             try await backend.deleteFolder(id: searchFolder.id)
             folderID = nil
@@ -2649,13 +2593,13 @@ struct BrevIMAPSMTPLiveSmoke {
                     configuration: fixtureConfiguration,
                     credential: fixtureCredential,
                     folderIDs: [folderID],
-                    subject: subject
+                    fixture: fixture
                 )
                 try? await cleanupFixtureMessages(
                     configuration: fixtureConfiguration,
                     credential: fixtureCredential,
                     folderIDs: [folderID],
-                    subject: nonASCIISubject
+                    fixture: nonASCIIFixture
                 )
                 try? await backend.deleteFolder(id: folderID)
             }
@@ -2669,7 +2613,7 @@ struct BrevIMAPSMTPLiveSmoke {
     ) async throws {
         let trimmedPrefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
         let safePrefix = trimmedPrefix.isEmpty ? "BrevLiveSmoke" : trimmedPrefix
-        let suffix = String(UUID().uuidString.prefix(8))
+        let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let folderName = "\(safePrefix)-\(suffix)"
         let renamedFolderName = "\(folderName)-renamed"
         var createdFolderID: Folder.ID?
@@ -2709,9 +2653,10 @@ struct BrevIMAPSMTPLiveSmoke {
     ) async throws {
         let trimmedPrefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
         let safePrefix = trimmedPrefix.isEmpty ? "BrevLiveSmokeFlush" : trimmedPrefix
-        let suffix = String(UUID().uuidString.prefix(8))
+        let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let folderName = "\(safePrefix)-\(suffix)"
         let subject = "Brev live flush smoke \(suffix)"
+        let fixtures = [IMAPSmokeFixture(subject: subject), IMAPSmokeFixture(subject: subject)]
         var folderID: Folder.ID?
 
         do {
@@ -2719,21 +2664,20 @@ struct BrevIMAPSMTPLiveSmoke {
             let folder = try await backend.createFolder(name: folderName, parentID: nil)
             folderID = folder.id
 
-            for index in 1...2 {
-                _ = try await IMAPSessionClient(
-                    transport: NetworkIMAPSessionTransport()
-                ).loginAndAppendMessage(
+            for (index, fixture) in fixtures.enumerated() {
+                let appended = try await appendFixture(
                     configuration: fixtureConfiguration,
                     credential: fixtureCredential,
                     folderPath: folder.id,
                     messageData: makeMutationFixtureMessage(
-                        subject: subject,
+                        fixture: fixture,
                         sender: sender,
                         recipient: recipient,
                         suffix: "\(suffix)-\(index)"
                     ),
                     flags: [.seen]
                 )
+                guard appended.uid != nil else { throw LiveSmokeError.missingAppendUID(folder.id) }
             }
 
             try await backend.flushFolder(id: folder.id)
@@ -2755,12 +2699,14 @@ struct BrevIMAPSMTPLiveSmoke {
             print("IMAP: folder flush proof passed")
         } catch {
             if let folderID {
-                try? await cleanupFixtureMessages(
-                    configuration: fixtureConfiguration,
-                    credential: fixtureCredential,
-                    folderIDs: [folderID],
-                    subject: subject
-                )
+                for fixture in fixtures {
+                    try? await cleanupFixtureMessages(
+                        configuration: fixtureConfiguration,
+                        credential: fixtureCredential,
+                        folderIDs: [folderID],
+                        fixture: fixture
+                    )
+                }
                 try? await backend.deleteFolder(id: folderID)
             }
             throw error
@@ -2778,10 +2724,11 @@ struct BrevIMAPSMTPLiveSmoke {
     ) async throws {
         let trimmedPrefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
         let safePrefix = trimmedPrefix.isEmpty ? "BrevLiveSmokeMutation" : trimmedPrefix
-        let suffix = String(UUID().uuidString.prefix(8))
+        let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let sourceName = "\(safePrefix)-source-\(suffix)"
         let destinationName = "\(safePrefix)-dest-\(suffix)"
         let subject = "Brev live mutation smoke \(suffix)"
+        let fixture = IMAPSmokeFixture(subject: subject)
         var sourceFolderID: Folder.ID?
         var destinationFolderID: Folder.ID?
 
@@ -2794,14 +2741,12 @@ struct BrevIMAPSMTPLiveSmoke {
             let destinationFolder = try await backend.createFolder(name: destinationName, parentID: nil)
             destinationFolderID = destinationFolder.id
 
-            let appendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let appendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: sourceFolder.id,
                 messageData: makeMutationFixtureMessage(
-                    subject: subject,
+                    fixture: fixture,
                     sender: sender,
                     recipient: recipient,
                     suffix: suffix
@@ -2816,7 +2761,7 @@ struct BrevIMAPSMTPLiveSmoke {
                     configuration: fixtureConfiguration,
                     credential: fixtureCredential,
                     folderID: sourceFolder.id,
-                    subject: subject
+                    fixture: fixture
                 )
             }
             let sourceMessageID = "\(sourceFolder.id):\(sourceUID)"
@@ -2830,7 +2775,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderID: destinationFolder.id,
-                subject: subject
+                fixture: fixture
             )
             let destinationMessageID = "\(destinationFolder.id):\(destinationUID)"
             print("IMAP: move mutation passed for disposable message")
@@ -2842,7 +2787,7 @@ struct BrevIMAPSMTPLiveSmoke {
                     configuration: fixtureConfiguration,
                     credential: fixtureCredential,
                     folderID: trashFolder.id,
-                    subject: subject
+                    fixture: fixture
                 )
                 try await backend.delete(messageIDs: ["\(trashFolder.id):\(trashUID)"], sourceID: sourceID)
                 print("IMAP: delete-to-trash and permanent delete mutations passed")
@@ -2855,7 +2800,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderIDs: [sourceFolder.id, destinationFolder.id],
-                subject: subject
+                fixture: fixture
             )
             try await backend.deleteFolder(id: destinationFolder.id)
             destinationFolderID = nil
@@ -2879,7 +2824,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderIDs: cleanupFolders,
-                subject: subject
+                fixture: fixture
             )
             if let destinationFolderID {
                 try? await backend.deleteFolder(id: destinationFolderID)
@@ -2891,52 +2836,82 @@ struct BrevIMAPSMTPLiveSmoke {
         }
     }
 
+    // APPENDUID and the exact Message-ID search fallback both pin the mailbox
+    // generation before a UID can be passed to any mutating operation.
+    private static func appendFixture(
+        configuration: IMAPAccountConfiguration,
+        credential: MailAccountCredential,
+        folderPath: String,
+        messageData: Data,
+        flags: Set<IMAPSystemFlag>
+    ) async throws -> IMAPAppendResult {
+        let result = try await IMAPSessionClient(
+            transport: NetworkIMAPSessionTransport()
+        ).loginAndAppendMessage(
+            configuration: configuration, credential: credential, folderPath: folderPath,
+            messageData: messageData, flags: flags
+        )
+        if let uid = result.uid {
+            try await scope.record(folder: folderPath, uid: uid, uidValidity: result.uidValidity)
+        }
+        return result
+    }
+
     private static func searchFixtureMessageUID(
         configuration: IMAPAccountConfiguration,
         credential: MailAccountCredential,
         folderID: Folder.ID,
-        subject: String
+        fixture: IMAPSmokeFixture
     ) async throws -> Int {
-        let listings = try await IMAPSessionClient(
+        guard let uid = try await matchingFixtureUID(
+            configuration: configuration, credential: credential, folderID: folderID, fixture: fixture
+        ) else {
+            throw LiveSmokeError.fixtureMessageNotFound(folderID: folderID, subject: fixture.subject)
+        }
+        return uid
+    }
+
+    private static func matchingFixtureUID(
+        configuration: IMAPAccountConfiguration,
+        credential: MailAccountCredential,
+        folderID: Folder.ID,
+        fixture: IMAPSmokeFixture
+    ) async throws -> Int? {
+        let page = try await IMAPSessionClient(
             transport: NetworkIMAPSessionTransport()
-        ).loginAndSearchMessages(
+        ).loginAndSearchMessagePage(
             configuration: configuration,
             credential: credential,
             folderPath: folderID,
-            query: SearchQuery(subject: subject, execution: .serverOnly),
-            limit: 10
+            query: SearchQuery(subject: fixture.subject, execution: .serverOnly),
+            limit: 20
         )
-        guard let listing = listings.first(where: { $0.subject == subject }) else {
-            throw LiveSmokeError.fixtureMessageNotFound(folderID: folderID, subject: subject)
-        }
-        return listing.uid
+        guard page.nextPageToken == nil else { throw SmokeScopeError.unverifiedTarget }
+        let listings = page.messages.map { (uid: $0.uid, subject: $0.subject, messageID: $0.messageID) }
+        guard let uid = try fixture.matchingUID(in: listings) else { return nil }
+        try await scope.record(folder: folderID, uid: uid, uidValidity: page.uidValidity)
+        return uid
     }
 
     private static func cleanupFixtureMessages(
         configuration: IMAPAccountConfiguration,
         credential: MailAccountCredential,
         folderIDs: [Folder.ID],
-        subject: String
+        fixture: IMAPSmokeFixture
     ) async throws {
         for folderID in Set(folderIDs) {
-            let listings = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndSearchMessages(
-                configuration: configuration,
-                credential: credential,
-                folderPath: folderID,
-                query: SearchQuery(subject: subject, execution: .serverOnly),
-                limit: 20
-            )
-            let uids = listings.filter { $0.subject == subject }.map(\.uid)
-            guard !uids.isEmpty else { continue }
+            guard let uid = try await matchingFixtureUID(
+                configuration: configuration, credential: credential, folderID: folderID, fixture: fixture
+            ) else { continue }
+            let validity = try await scope.consume(folder: folderID, uids: [uid])
             try await IMAPSessionClient(
                 transport: NetworkIMAPSessionTransport()
             ).loginAndPermanentlyDeleteMessages(
                 configuration: configuration,
                 credential: credential,
                 folderPath: folderID,
-                uids: uids
+                uids: [uid],
+                expectedUIDValidity: validity
             )
         }
     }
@@ -2949,22 +2924,21 @@ struct BrevIMAPSMTPLiveSmoke {
         sender: String,
         recipient: String
     ) async throws {
-        let suffix = String(UUID().uuidString.prefix(8))
+        let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let subject = "Brev live IDLE smoke \(suffix)"
+        let fixture = IMAPSmokeFixture(subject: subject)
 
         do {
             _ = try await backend.messages(in: folder, pageToken: nil)
             let stream = backend.subscribeToChanges()
             try await Task.sleep(nanoseconds: 2_000_000_000)
 
-            let appendResult = try await IMAPSessionClient(
-                transport: NetworkIMAPSessionTransport()
-            ).loginAndAppendMessage(
+            let appendResult = try await appendFixture(
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderPath: folder.id,
                 messageData: makeMutationFixtureMessage(
-                    subject: subject,
+                    fixture: fixture,
                     sender: sender,
                     recipient: recipient,
                     suffix: suffix
@@ -2979,7 +2953,7 @@ struct BrevIMAPSMTPLiveSmoke {
                     configuration: fixtureConfiguration,
                     credential: fixtureCredential,
                     folderID: folder.id,
-                    subject: subject
+                    fixture: fixture
                 )
             }
             let messageID = "\(folder.id):\(uid)"
@@ -2992,7 +2966,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderIDs: [folder.id],
-                subject: subject
+                fixture: fixture
             )
             print("IMAP: IDLE event proof passed for \(messageID)")
         } catch {
@@ -3000,7 +2974,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 configuration: fixtureConfiguration,
                 credential: fixtureCredential,
                 folderIDs: [folder.id],
-                subject: subject
+                fixture: fixture
             )
             throw error
         }
@@ -3038,7 +3012,7 @@ struct BrevIMAPSMTPLiveSmoke {
     }
 
     private static func makeMutationFixtureMessage(
-        subject: String,
+        fixture: IMAPSmokeFixture,
         sender: String,
         recipient: String,
         suffix: String
@@ -3046,8 +3020,8 @@ struct BrevIMAPSMTPLiveSmoke {
         Data("""
         From: Brev Live Smoke <\(sender)>
         To: \(recipient)
-        Subject: \(subject)
-        Message-ID: <brev-live-mutation-\(suffix)@brev.local>
+        Subject: \(fixture.subject)
+        Message-ID: \(fixture.messageID)
         Date: Sun, 07 Jun 2026 10:00:00 +0000
         MIME-Version: 1.0
         Content-Type: text/plain; charset=utf-8
@@ -3058,7 +3032,7 @@ struct BrevIMAPSMTPLiveSmoke {
     }
 
     private static func makeBodyFetchFixtureMessage(
-        subject: String,
+        fixture: IMAPSmokeFixture,
         sender: String,
         recipient: String,
         marker: String,
@@ -3067,8 +3041,8 @@ struct BrevIMAPSMTPLiveSmoke {
         Data("""
         From: Brev Live Smoke <\(sender)>
         To: \(recipient)
-        Subject: \(subject)
-        Message-ID: <brev-live-body-\(suffix)@brev.local>
+        Subject: \(fixture.subject)
+        Message-ID: \(fixture.messageID)
         Date: Sun, 07 Jun 2026 10:00:00 +0000
         MIME-Version: 1.0
         Content-Type: multipart/alternative; boundary="brev-live-body-\(suffix)"
@@ -3091,14 +3065,13 @@ struct BrevIMAPSMTPLiveSmoke {
     }
 
     private static func makeFullIndexFixtureMessage(
-        subject: String,
+        fixture: IMAPSmokeFixture,
         sender: String,
         recipient: String,
         ccRecipient: String? = nil,
         bccRecipient: String? = nil,
         bodyMarker: String,
-        diacriticSuffix: String,
-        suffix: String
+        diacriticSuffix: String
     ) -> Data {
         let body = """
         Brev live IMAP full-index smoke fixture.
@@ -3118,8 +3091,8 @@ struct BrevIMAPSMTPLiveSmoke {
             headerLines.append("Bcc: \(bccRecipient)")
         }
         headerLines.append(contentsOf: [
-            "Subject: \(subject)",
-            "Message-ID: <brev-live-full-index-\(suffix)@brev.local>",
+            "Subject: \(fixture.subject)",
+            "Message-ID: \(fixture.messageID)",
             "Date: Sun, 07 Jun 2026 10:00:00 +0000",
             "MIME-Version: 1.0",
             "Content-Type: text/plain; charset=utf-8",
@@ -3129,7 +3102,7 @@ struct BrevIMAPSMTPLiveSmoke {
     }
 
     private static func makeFullIndexAttachmentFilenameFixtureMessage(
-        subject: String,
+        fixture: IMAPSmokeFixture,
         sender: String,
         recipient: String,
         attachmentFilename: String,
@@ -3138,8 +3111,8 @@ struct BrevIMAPSMTPLiveSmoke {
         Data("""
         From: Brev Live Smoke <\(sender)>
         To: \(recipient)
-        Subject: \(subject)
-        Message-ID: <brev-live-full-index-attachment-\(suffix)@brev.local>
+        Subject: \(fixture.subject)
+        Message-ID: \(fixture.messageID)
         Date: Sun, 07 Jun 2026 10:00:00 +0000
         MIME-Version: 1.0
         Content-Type: multipart/mixed; boundary="brev-live-full-index-attachment-\(suffix)"
@@ -3162,7 +3135,7 @@ struct BrevIMAPSMTPLiveSmoke {
     }
 
     private static func makeFullIndexHTMLEntityFixtureMessage(
-        subject: String,
+        fixture: IMAPSmokeFixture,
         sender: String,
         recipient: String,
         suffix: String
@@ -3170,8 +3143,8 @@ struct BrevIMAPSMTPLiveSmoke {
         Data("""
         From: Brev Live Smoke <\(sender)>
         To: \(recipient)
-        Subject: \(subject)
-        Message-ID: <brev-live-full-index-html-\(suffix)@brev.local>
+        Subject: \(fixture.subject)
+        Message-ID: \(fixture.messageID)
         Date: Sun, 07 Jun 2026 10:00:00 +0000
         MIME-Version: 1.0
         Content-Type: text/html; charset=utf-8
@@ -3182,18 +3155,17 @@ struct BrevIMAPSMTPLiveSmoke {
     }
 
     private static func makeFullIndexQuotedPrintableFixtureMessage(
-        subject: String,
+        fixture: IMAPSmokeFixture,
         sender: String,
         recipient: String,
-        bodyMarker: String,
-        suffix: String
+        bodyMarker: String
     ) -> Data {
         let encodedMarker = quotedPrintableHexEncoded(bodyMarker)
         return Data("""
         From: Brev Live Smoke <\(sender)>
         To: \(recipient)
-        Subject: \(subject)
-        Message-ID: <brev-live-full-index-qp-\(suffix)@brev.local>
+        Subject: \(fixture.subject)
+        Message-ID: \(fixture.messageID)
         Date: Sun, 07 Jun 2026 10:00:00 +0000
         MIME-Version: 1.0
         Content-Type: text/plain; charset=utf-8
@@ -3209,7 +3181,7 @@ struct BrevIMAPSMTPLiveSmoke {
     }
 
     private static func makeAttachmentFixtureMessage(
-        subject: String,
+        fixture: IMAPSmokeFixture,
         sender: String,
         recipient: String,
         bodyMarker: String? = nil,
@@ -3220,8 +3192,8 @@ struct BrevIMAPSMTPLiveSmoke {
         return Data("""
         From: Brev Live Smoke <\(sender)>
         To: \(recipient)
-        Subject: \(subject)
-        Message-ID: <brev-live-attachment-\(suffix)@brev.local>
+        Subject: \(fixture.subject)
+        Message-ID: \(fixture.messageID)
         Date: Sun, 07 Jun 2026 10:00:00 +0000
         MIME-Version: 1.0
         Content-Type: multipart/mixed; boundary="brev-live-attachment-\(suffix)"
@@ -3256,7 +3228,7 @@ struct BrevIMAPSMTPLiveSmoke {
             throw LiveSmokeError.missingDraftsFolder
         }
 
-        let suffix = String(UUID().uuidString.prefix(8))
+        let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let draftID = "live-smoke-compose-\(suffix)"
         let attachmentID = try await backend.uploadAttachment(
             draftID: draftID,
