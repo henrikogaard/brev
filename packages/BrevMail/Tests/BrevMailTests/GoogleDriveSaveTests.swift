@@ -331,6 +331,80 @@ struct GoogleDriveSaveTests {
         #expect(model.payload.bytes == nil)
     }
 
+    @Test("Losing Drive access before or during a folder lookup returns to opt-in", arguments: [false, true])
+    func revokedFolderGrant(duringLookup: Bool) async throws {
+        let grant = GoogleDriveSaveTestGrant()
+        await grant.enable()
+        let gate = duringLookup ? GoogleDriveSaveTestGate() : nil
+        let files = RecordingDriveFiles(
+            metadata: GoogleDriveClient.File(id: "file", name: "Agenda.pdf", mimeType: "application/pdf"),
+            lookupGate: gate
+        )
+        let payload = GoogleDriveStagedPayload(filename: "Agenda.pdf", mimeType: "application/pdf", bytes: Data([1]))
+        let model = GoogleDriveSaveModel(
+            accountID: "acct1", payload: payload, files: files,
+            feature: GoogleDriveFeature(
+                configuration: { _ in await grant.configuration() },
+                enablement: { _ in await grant.enable() },
+                accessToken: { _ in "token" }, pickerDeveloperKey: "key", pickerAppID: "app"
+            )
+        )
+        let folder = GoogleDrivePick(id: "folder", name: "Events", mimeType: "application/vnd.google-apps.folder", isFolder: true)
+        model.start()
+        await waitUntil { model.pickerOperationToken != nil }
+        let firstToken = try #require(model.pickerOperationToken)
+        if let gate {
+            model.pickedFolder(folder, pickerToken: firstToken)
+            await gate.waitUntilEntered()
+            await grant.revoke()
+            await gate.release()
+        } else {
+            await grant.revoke()
+            model.pickedFolder(folder, pickerToken: firstToken)
+        }
+        await waitUntil { model.phase != .working }
+        try #require(model.phase == .optIn)
+        #expect(model.errorMessage == GoogleDriveClient.DriveError.authenticationRequired.errorDescription)
+        #expect(model.conflict == nil && model.progress == nil && model.pickerOperationToken == nil)
+        #expect(payload.bytes == Data([1]))
+        let counts = await files.counts()
+        #expect(counts.existingFile == (duringLookup ? 1 : 0))
+        #expect(counts.create == 0 && counts.update == 0)
+
+        model.enable()
+        await waitUntil { model.pickerOperationToken != nil }
+        let secondToken = try #require(model.pickerOperationToken)
+        #expect(secondToken != firstToken)
+        #expect(model.errorMessage == nil)
+        model.pickedFolder(folder, pickerToken: firstToken)
+        #expect(model.pickerOperationToken == secondToken)
+        model.pickedFolder(folder, pickerToken: secondToken)
+        await waitUntil { model.phase == .finished }
+        #expect(await files.counts().create == 1)
+        #expect(payload.bytes == nil)
+    }
+
+    @Test("A rejected upload returns to opt-in instead of reusing the rejected picker")
+    func rejectedDriveUpload() async {
+        let files = RecordingDriveFiles(
+            metadata: GoogleDriveClient.File(id: "file", name: "Agenda.pdf", mimeType: "application/pdf"),
+            uploadError: .authenticationRequired
+        )
+        let payload = GoogleDriveStagedPayload(filename: "Agenda.pdf", mimeType: "application/pdf", bytes: Data([1]))
+        let model = GoogleDriveSaveModel(accountID: "acct1", payload: payload, files: files, feature: Self.enabledFeature())
+        model.start()
+        await waitUntil { model.pickerOperationToken != nil }
+        model.pickedFolder(GoogleDrivePick(
+            id: "folder", name: "Events", mimeType: "application/vnd.google-apps.folder", isFolder: true
+        ))
+        await waitUntil { model.errorMessage != nil }
+        #expect(model.phase == .optIn)
+        #expect(model.pickerOperationToken == nil)
+        #expect(model.errorMessage == GoogleDriveClient.DriveError.authenticationRequired.errorDescription)
+        #expect(model.progress == nil && payload.isStaged)
+        #expect(await files.counts().create == 1)
+    }
+
     @Test("provider errors remain retryable")
     func retriesAfterUploadError() async throws {
         let files = RecordingDriveFiles(

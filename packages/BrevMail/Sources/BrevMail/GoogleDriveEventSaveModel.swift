@@ -233,15 +233,7 @@ final class GoogleDriveEventSaveModel {
     @discardableResult
     func authorize(pick: GoogleDrivePick?, token: Int? = nil) async -> Bool {
         guard let token = token ?? lifetime.nextToken() else { return false }
-        guard await validate(token: token, requireGrant: true) else {
-            guard lifetime.isCurrent(token), isValid() else { return false }
-            errorMessage = GoogleDriveEventSaveError
-                .pickerAuthorizationRequired.errorDescription
-            authorizedFileID = nil
-            phase = .optIn
-            pickerOperationToken = nil
-            return false
-        }
+        guard await validate(token: token, requireGrant: true) else { return false }
         guard lifetime.isCurrent(token), isValid() else { return false }
         guard let pick,
               let expected = Self.fileID(in: attachment.url),
@@ -432,10 +424,15 @@ final class GoogleDriveEventSaveModel {
             else { return }
             guard lifetime.isCurrent(token), isValid() else { return }
             pickerOperationToken = token
+            errorMessage = nil
             pickerAccessToken = resolved
             phase = .picking(accessToken: resolved)
         } catch {
             guard lifetime.isCurrent(token), isValid() else { return }
+            if error as? GoogleDriveClient.DriveError == .authenticationRequired {
+                resetAfterAccessLoss(eligible: true)
+                return
+            }
             errorMessage = String(
                 localized: "Google Drive could not authorize this file.",
                 bundle: .module
@@ -487,17 +484,23 @@ final class GoogleDriveEventSaveModel {
 
     /// Re-reads the live source, eligibility, and grant around an await.
     private func validate(token: Int, requireGrant: Bool) async -> Bool {
-        guard lifetime.isCurrent(token), isValid() else { return false }
-        guard await feature.isEligible(accountID: accountID),
-              lifetime.isCurrent(token),
-              isValid()
-        else { return false }
-        guard requireGrant else { return true }
-        guard await feature.isEnabled(accountID: accountID),
-              lifetime.isCurrent(token),
-              isValid()
-        else { return false }
-        return true
+        await lifetime.validate(
+            token, feature: feature, accountID: accountID, requireGrant: requireGrant,
+            isValid: isValid, onAccessLost: resetAfterAccessLoss
+        )
+    }
+
+    private func resetAfterAccessLoss(eligible: Bool) {
+        lifetime.cancel()
+        payload.clear()
+        metadata = nil
+        authorizedFileID = nil
+        pickerAccessToken = nil
+        pickerOperationToken = nil
+        phase = eligible ? .optIn : .intent
+        errorMessage = eligible
+            ? GoogleDriveClient.DriveError.authenticationRequired.errorDescription
+            : GoogleDriveEventSaveError.serviceUnavailable.errorDescription
     }
 
     /// Only Brev's own typed errors reach the user; anything else —
@@ -505,6 +508,10 @@ final class GoogleDriveEventSaveModel {
     private func publish(_ error: Error, token: Int) {
         guard lifetime.isCurrent(token), isValid() else { return }
         if error is CancellationError { return }
+        if error as? GoogleDriveClient.DriveError == .authenticationRequired {
+            resetAfterAccessLoss(eligible: true)
+            return
+        }
         if let saveError = error as? GoogleDriveEventSaveError {
             errorMessage = saveError.errorDescription
         } else {

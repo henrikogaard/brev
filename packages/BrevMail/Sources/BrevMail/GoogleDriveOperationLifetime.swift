@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 import Foundation
 
 /// Operation identity for the Drive attachment flows (#14).
@@ -27,6 +28,29 @@ final class GoogleDriveOperationLifetime {
     /// Whether the token still owns the flow and the task is alive.
     func isCurrent(_ token: Int) -> Bool {
         !isTerminal && token == generation && !Task.isCancelled
+    }
+
+    /// Ignore superseded work, but give a live sheet a way out when the account or grant disappears.
+    func validate(
+        _ token: Int,
+        feature: GoogleDriveFeature,
+        accountID: BrevAccount.ID,
+        requireGrant: Bool,
+        isValid: () -> Bool,
+        onAccessLost: (_ eligible: Bool) -> Void
+    ) async -> Bool {
+        guard isCurrent(token), isValid() else { return false }
+        let eligible = await feature.isEligible(accountID: accountID)
+        guard isCurrent(token), isValid() else { return false }
+        guard eligible else {
+            onAccessLost(false)
+            return false
+        }
+        guard requireGrant else { return true }
+        let enabled = await feature.isEnabled(accountID: accountID)
+        guard isCurrent(token), isValid() else { return false }
+        if !enabled { onAccessLost(true) }
+        return enabled
     }
 
     /// Starts a new operation, superseding any in-flight one. A finished
