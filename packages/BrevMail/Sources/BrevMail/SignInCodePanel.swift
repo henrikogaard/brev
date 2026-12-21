@@ -156,16 +156,13 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
     public func present(_ presentation: SignInCodePresentation) {
         // ADR-0088 §9: a newer code/link from the same account and sender
         // replaces the older one instead of stacking.
-        if let active = activePresentation,
-           active.accountID == presentation.accountID,
-           active.sender.caseInsensitiveCompare(presentation.sender) == .orderedSame {
-            activate(presentation)
-            return
-        }
-
-        queue.removeAll {
-            $0.accountID == presentation.accountID
-                && $0.sender.caseInsensitiveCompare(presentation.sender) == .orderedSame
+        if let sender = presentation.replacementSender {
+            if let active = activePresentation,
+               active.accountID == presentation.accountID, active.replacementSender == sender {
+                activate(presentation)
+                return
+            }
+            queue.removeAll { $0.accountID == presentation.accountID && $0.replacementSender == sender }
         }
 
         if activePresentation == nil {

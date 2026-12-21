@@ -281,6 +281,21 @@ struct SignInCodePanelTests {
     }
     #endif
 
+    @Test("notifications with unknown senders cannot displace one another")
+    func unknownSendersStaySeparate() {
+        let controller = SignInCodePanelStateController(
+            pasteboard: MockConcealedPasteboard(),
+            isAppActive: { true }
+        )
+        for id in ["first", "second", "third"] {
+            controller.present(SignInCodePresentation(
+                accountID: "acct-1", messageID: id, sender: "", content: .code("111222"), timeout: 60
+            ))
+        }
+        #expect(controller.activePresentation?.messageID == "first")
+        #expect(controller.queuedCount == 2)
+    }
+
     @Test("newer code from the same account and sender replaces older instead of stacking")
     func sameSenderReplacesOlder() {
         let controller = SignInCodePanelStateController(

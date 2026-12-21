@@ -365,12 +365,11 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
         )
 
         var replacedIdentifiers: [String] = []
-        let normalizedSender = presentation.sender.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !normalizedSender.isEmpty {
+        if let normalizedSender = presentation.replacementSender {
             let duplicateKeys = entries.compactMap { existingKey, entry -> EntryKey? in
                 guard existingKey != key,
                       existingKey.accountID == presentation.accountID,
-                      entry.presentation.sender.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedSender
+                      entry.presentation.replacementSender == normalizedSender
                 else { return nil }
                 return existingKey
             }
