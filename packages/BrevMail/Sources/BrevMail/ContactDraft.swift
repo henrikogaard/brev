@@ -56,6 +56,8 @@ public struct ContactDraft: Sendable, Hashable {
     var providerVersion: String?
     var rawPayload: String?
     var providerUpdatedAt: Date?
+    /// An existing provider item can only be edited on its own source.
+    let originalSourceID: PIMSource.ID?
     /// The collection the edited contact belongs to, for move
     /// detection; Google contacts leave this nil (groups carry
     /// membership instead).
@@ -65,7 +67,9 @@ public struct ContactDraft: Sendable, Hashable {
     var originalDisplayName = ""
 
     /// A blank draft for a new contact.
-    public init() {}
+    public init() {
+        originalSourceID = nil
+    }
 
     /// A draft pre-filled from a cached contact for editing.
     public init(contact: PIMContact) {
@@ -83,7 +87,8 @@ public struct ContactDraft: Sendable, Hashable {
         groupKeys = contact.groupKeys
         photoURL = contact.photoURL
         photoData = contact.photoData
-        targetID = contact.collectionID
+        originalSourceID = contact.sourceID
+        targetID = contact.collectionID ?? ContactWriteTarget.googleTargetID(for: contact.sourceID)
         originalCollectionID = contact.collectionID
         uid = contact.uid
         providerItemKey = contact.providerItemKey

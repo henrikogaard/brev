@@ -312,6 +312,22 @@ public final class ContactsEditingModel {
         targets.first { $0.id == targetID }
     }
 
+    /// New contacts can use any writable source. An edit can change
+    /// address books only within the source that owns the provider key.
+    func targets(for draft: ContactDraft) -> [ContactWriteTarget] {
+        guard let sourceID = draft.originalSourceID else { return targets }
+        return targets.filter { $0.source.id == sourceID }
+    }
+
+    /// Group identifiers and DAV categories belong to a single account.
+    func selectTarget(_ id: String?, for draft: inout ContactDraft) {
+        guard let next = targets(for: draft).first(where: { $0.id == id }) else { return }
+        if target(for: draft.targetID)?.source.id != next.source.id {
+            draft.groupKeys = []
+        }
+        draft.targetID = next.id
+    }
+
     /// The default target for a new contact — the primary collection on
     /// the first writable DAV source, else the first writable target.
     public var defaultTarget: ContactWriteTarget? {
@@ -366,7 +382,7 @@ public final class ContactsEditingModel {
             guard let writeService else {
                 throw PIMContactWriteService.WriteError.unsupportedProvider
             }
-            guard let target = target(for: draft.targetID) else {
+            guard let target = targets(for: draft).first(where: { $0.id == draft.targetID }) else {
                 throw PIMContactWriteService.WriteError.notWritable
             }
             let saved = try await performSave(
@@ -458,7 +474,7 @@ public final class ContactsEditingModel {
         writeService: any ContactWriting
     ) async throws -> PIMContact {
         guard let originalID = draft.originalCollectionID,
-              let originalTarget = targets.first(where: {
+              let originalTarget = targets(for: draft).first(where: {
                   $0.collection?.id == originalID
               }),
               let originalCollection = originalTarget.collection

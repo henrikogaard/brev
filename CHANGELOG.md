@@ -4,6 +4,7 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Contact edits stay with the account that owns the contact. Switching accounts for a new contact clears group choices from the previous account. Moving between address books on the same account preserves them (#3).
 - Fixed: the Drafts list and reader refresh together after saving, including when an edit keeps the same message ID. The reader now shows the saved formatting and attachments (#278).
 - Fixed: changes to the reading and composing font or text size apply to the open editor while preserving links, formatting and the emphasis selected for the next character (#278).
 - Fixed: closing a draft while Brev is still restoring it keeps the recovery information for the next attempt. An unsuccessful recovery leaves both the saved draft and its recovery information intact (#278).
