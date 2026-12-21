@@ -17,6 +17,37 @@ import Testing
 
 @Suite("MailRootComposeCompletionResponsePolicy")
 struct MailRootComposeCompletionResponsePolicyTests {
+    @Test("successive saves keep the latest recovery record until send finishes the presentation")
+    func successiveAutosaves() throws {
+        let fixture = try RecoveryFixture()
+        defer { fixture.cleanUp() }
+        let request = MailRootComposeCompletionRequest(id: 1, composePresentationID: 1, mailboxID: "mailbox")
+        var active: MailRootComposeCompletionRequest? = request
+        func complete(_ completion: ComposeCompletion) {
+            let current = MailRootComposeCompletionResponsePolicy.canApplyResponse(
+                request: request, activeRequest: active,
+                currentComposePresentationID: 1, currentMailboxID: "mailbox"
+            )
+            updateComposeDraftRecovery(
+                for: completion, accountID: "account", sourceID: fixture.source,
+                isCurrentPresentation: current, defaults: fixture.defaults
+            )
+            if current, MailRootComposeCompletionResponsePolicy.shouldFinishRequest(after: completion) {
+                active = nil
+            }
+        }
+
+        var draft = Draft(id: "local", remoteID: "remote", subject: "First", htmlBody: "<strong>One</strong>")
+        complete(.savedDraft(draft))
+        draft.subject = "Second"
+        draft.htmlBody = "<strong>Two</strong>"
+        complete(.savedDraft(draft))
+        #expect(fixture.load() == ComposeDraftRecoverySnapshot.recoverableNewMessageDraft(from: draft))
+        complete(.sentMessage(draft: draft, result: SendResult(), relatedHeader: nil))
+        complete(.savedDraft(draft))
+        #expect(fixture.load() == nil)
+    }
+
     @Test("successful discard removes only the matching recovery snapshot", arguments: [false, true])
     func discardClearsOnlyMatchingRecovery(matching: Bool) throws {
         let fixture = try RecoveryFixture()

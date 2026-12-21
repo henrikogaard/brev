@@ -49,16 +49,22 @@ if BREV_ENV_FILE=/dev/null /bin/bash "$SCRIPT" --build-only >/dev/null 2>&1; the
   exit 1
 fi
 
-python3 - "$ROOT/apps/macOS/Resources/BrevMacOSMock.entitlements" "$ROOT/apps/macOS/Resources/BrevMacOSMockContentQA.entitlements" <<'PY'
+python3 - "$ROOT/apps/macOS/Resources" <<'PY'
 import plistlib
 import sys
-with open(sys.argv[1], 'rb') as handle:
+from pathlib import Path
+resources = Path(sys.argv[1])
+for profile in ('BrevMacOS', 'BrevMacOSRelease'):
+    with (resources / f'{profile}.entitlements').open('rb') as handle:
+        assert plistlib.load(handle).get('com.apple.security.print') is True, profile
+with (resources / 'BrevMacOSMock.entitlements').open('rb') as handle:
     assert plistlib.load(handle) == {'com.apple.security.app-sandbox': True}
-with open(sys.argv[2], 'rb') as handle:
+with (resources / 'BrevMacOSMockContentQA.entitlements').open('rb') as handle:
     assert plistlib.load(handle) == {
         'com.apple.security.app-sandbox': True,
         'com.apple.security.network.client': True,
         'com.apple.security.files.user-selected.read-only': True,
+        'com.apple.security.print': True,
     }
 PY
 
@@ -117,6 +123,8 @@ import plistlib, sys
 with open(sys.argv[1], 'rb') as handle:
     expected = plistlib.load(handle)
 invalid = []
+if 'com.apple.security.print' not in expected:
+    invalid.append({**expected, 'com.apple.security.print': True})
 for key in expected:
     missing = dict(expected)
     del missing[key]

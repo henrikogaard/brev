@@ -79,7 +79,7 @@ struct IsolatedMockConfigurationTests {
         for extra in [
             "com.apple.security.application-groups", "com.apple.security.network.client",
             "com.apple.security.network.server", "com.apple.developer.ubiquity-kvstore-identifier",
-            "com.apple.security.personal-information.addressbook", "keychain-access-groups"
+            "com.apple.security.personal-information.addressbook", "keychain-access-groups", "com.apple.security.print"
         ] {
             var entitlements = sandbox
             entitlements[extra] = true
@@ -87,14 +87,15 @@ struct IsolatedMockConfigurationTests {
         }
     }
 
-    @Test("Content QA requires a matching marker and exactly the three approved permissions")
+    @Test("Content QA requires a matching marker and exactly the approved permissions")
     func contentProfile() {
         var content = info
         content["BRIsolatedMockProfile"] = "content-qa"
         let permissions: [String: Any] = [
             "com.apple.security.app-sandbox": true,
             "com.apple.security.network.client": true,
-            "com.apple.security.files.user-selected.read-only": true
+            "com.apple.security.files.user-selected.read-only": true,
+            "com.apple.security.print": true
         ]
         #expect(IsolatedMockConfiguration.isRequested(info: ["BRIsolatedMockProfile": "content-qa"]))
         #expect(IsolatedMockConfiguration.hasExpectedEntitlements(permissions, info: content))

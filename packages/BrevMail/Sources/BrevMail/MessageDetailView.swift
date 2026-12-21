@@ -706,8 +706,12 @@ public struct MessageDetailView: View {
         return fallback.components(separatedBy: invalid).joined(separator: "_")
     }
 
-    private var reloadKey: String {
-        "\(sourceKey):\(header?.id ?? "none"):\(reloadAttempt)"
+    var reloadKey: String {
+        let key = "\(sourceKey):\(header?.id ?? "none"):\(reloadAttempt)"
+        // Saving can replace a draft's body without changing its ID or snippet.
+        // Only the live Drafts reader needs to observe folder refreshes.
+        guard preloadedBody == nil, let navigation, let header, folder(for: header)?.role == .drafts else { return key }
+        return "\(key):draft:\(navigation.reloadRequestID)"
     }
 
     private var sourceKey: String {

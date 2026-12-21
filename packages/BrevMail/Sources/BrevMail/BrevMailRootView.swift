@@ -9987,6 +9987,12 @@ public struct BrevMailRootView: View {
             navigation.requestReloadIfVisibleFolderChanged(event)
         }
         applyComposeCompletionFeedback(ComposeCompletionPresentation.feedback(for: completion))
+        guard MailRootComposeCompletionResponsePolicy.shouldFinishRequest(after: completion) else {
+            // A folder load blocks compose actions. Defer it while the user
+            // may still be editing, just as we do for backend events.
+            shouldRefreshAfterSheetDismissal = true
+            return
+        }
         finishComposeCompletion(request)
         // Refresh the folder list/counts in the background. Awaiting it here kept
         // the composer open and "sending" until a slow or blocked mailbox refresh

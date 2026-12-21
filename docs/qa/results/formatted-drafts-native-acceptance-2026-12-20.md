@@ -59,9 +59,78 @@
 | Remote-content blocking (`Porkbun Support Dept.`) | Remote images stay blocked with banner and alt text only | `Remote content blocked` (`Download images` / `Always allow`) rendered with `Porkbun` and `Renewal Summary` alt text and zero remote fetches (`f12a`) | **Pass** |
 | 4-message Thread-view typography across all 4 families, all 3 sizes, wide/narrow, rich ON/OFF | `Re: Hytte weekend in Hemsedal — 12–14 September` renders cleanly across `system`/`serif`/`rounded`/`monospaced`, `small`/`medium`/`large`, `1440×820` & `920×760`, and rich ON/OFF | Captured `system` + `small` + rich ON (wide & narrow `920×760`), `serif` + `medium` + rich ON, `rounded` + `large` + rich ON, and `monospaced` + `medium` + rich OFF with crisp typography and zero overlap (`f12`, `f12b`, `f13`–`f15`) | **Pass** |
 
-## 5. Explicitly Open (Not Executed Interactively in Native macOS UI)
+## 5. Native macOS follow-up on 2026-12-21
 
-- Interactive UI walkthrough of persistent-backing crash recovery with attachments (mock store is in-memory across process exit; persistent restart boundary covered by hosted macOS + iOS `restartBoundaryPreservesRichDraft`).
-- Interactive UI refusal-alert walkthrough for unsupported quote/list/block and foreign/CID/unsafe attachment payloads (covered by hosted macOS + iOS tests).
-- Interactive Print dialog output inspection (`⌘P` from the message list did not summon a print sheet; print HTML generation remains verified by `MailPrintDocumentTests`).
-- Published annotated video recording (local `cua-driver` recordings captured during QA stay local and are deleted during devbox cleanup).
+All runs used the physical desktop on `studio-devbox`, the dated test app and
+`script/build_and_run.sh --isolated-mock-content-qa --build-only`. Before each
+first launch, the UUID container and Application Scripts folder were absent.
+The ad hoc signature, test and content-QA markers, exact sandbox permissions,
+absence of plug-ins and running executable were checked for each build.
+The stock profile allowed sandbox, network client and read-only user-selected
+files. The updated profile adds only printing. Strict mock remains sandbox-only.
+
+| Build UUID | Changes under test |
+|---|---|
+| `B68FAD93-11F6-4EE1-96BC-7C91CA926A22` | Baseline `271b49b8` |
+| `2534BC0B-4D6F-49EB-8DE7-549C53A48B25` | Print entitlement and guards (`6d986c7b`) |
+| `E3F7E8CB-AC38-4E9D-93F9-A6B89648DB17` | Successive autosaves (`17ca83ae`) |
+| `8F9D54F6-3F0D-4B02-848E-E62D58E91517` | Selected draft refresh (`724242e3`). The SHA-256 manifest of the 16 changed source, configuration, test and accompanying documentation files matched the build workspace. |
+
+### Making the restart test reproducible
+
+The ordinary mock draft store is in memory. To exercise a real process
+restart, I used the mock outbox's private journal. In the native composer I
+entered a reserved `.invalid` recipient, two lines of text, bold, italic,
+combined emphasis, underline and a link inserted through the Format sheet.
+I attached a synthetic 53-byte text file through the picker, scheduled the
+message for Next Monday and canceled the schedule in Outbox. The canceled
+record retained the draft and attachment. No message went to a provider.
+
+After the clean first launch of each subsequent build, I stopped its process
+and copied that synthetic canceled record into its own empty mock journal.
+Additional fixtures were derived from the same record with distinct draft
+IDs. The app performed the actual saves, restorations and dismissals.
+Comparisons below use decoded journal records, full HTML strings, attachment
+IDs and decoded bytes. Recovery hints were checked separately.
+
+| Action | Expected | Observed |
+|---|---|---|
+| Press ⌘P for a message and a conversation | Open the native print preview without submitting a job | Baseline reported “This application does not support printing.” With printing enabled, the Microsoft invoice and the four-message Hytte weekend thread each showed a two-page system preview. No printer was selected. I canceled both dialogs. |
+| Schedule and cancel, then reopen and save without editing | Keep all authored content and clear the schedule | Only `scheduledFor` changed in the draft on cancellation. The no-edit save preserved the entire canceled record, including HTML, recipients, sender, security mode and attachment. Outbox initially opened at 32 × 84 points and needed resizing to reach the action. |
+| Edit the subject twice, waiting for separate inactivity saves | Recovery should point to the latest canonical version | Before the fix, the journal held B while the hint held A. After force-quitting only the test PID, New Message refused the stale hint and kept the stored draft. With the fix, each save updated the hint. After a second forced quit and relaunch, ⌘N showed “Draft recovered from a previous session.” with subject B, the original formatted body, link and a ready 53-byte attachment. |
+| Save the recovered draft without changes | Keep the record intact and clear the hint after dismissal | The entire decoded record matched and the recovery hint cleared. |
+| Set pending italic, change System/Medium to Serif/Large, type, toggle bold, switch Light → Dark → Light, type again and close | Preserve pending traits and existing formatting through display changes | The new prefix serialized as italic then bold-italic. The original HTML followed unchanged. Only the body and projection date changed. Reopening showed the new prefix in Serif with the attachment ready. The already selected reader initially kept the old body even though the list snippet had updated. |
+| Open missing CID, styled table, unclosed quote, malformed list and remote image fixtures | Refuse unsupported content without modifying it | The CID banner said the draft was left unchanged. The other four windows explained that the formatting could not be restored safely. Closing them preserved all records and left no recovery hint. |
+| Open the rich draft with plain text selected and Norwegian Bokmål enabled | Explain the conflict and disable sending | The editor showed “Formateringen i dette utkastet kan ikke gjenopprettes trygt i den valgte redigeringsmodusen.” Clicking Lukk preserved the entire record. |
+
+### Recheck on `724242e3`
+
+| Action | Expected | Observed |
+|---|---|---|
+| Recheck ⌘P for the invoice and four-post conversation | Display both documents before printing | Both panels showed pages 1 and 2, No Printer Selected and a disabled Print button. Both were canceled. |
+| Insert an italic prefix and close with ⌘W, then underline one word and close again | The selected Drafts reader should reflect each save even if the snippet is unchanged | The list and reader both showed the new prefix. The second save underlined “Opening” in the reader without changing the snippet or requiring reselection. Only the HTML and projection date changed in each record. The attachment ID and bytes matched. |
+| Autosave subjects A and B separately, force quit after the hint matches B, relaunch, press ⌘N and save without editing | Recover B and both body edits, preserve the record on Save and clear the hint | The recovered composer showed B, both edits, the original rich runs, link and ready attachment. The complete record matched after Save and the hint cleared. |
+| Open an unsafe inline attachment and a draft that references another draft's attachment | Refuse both and keep the original data | The first fixture marked a text file as an inline image. The second used the same attachment ID in two synthetic drafts so the projected owner differed from the first draft. Brev reported unsafe inline content and unavailable local attachments respectively. Neither opened an editable composer. Both records matched their originals. |
+| Save a plain control and a threaded draft with To, Cc and Bcc, then append text to the threaded draft | No change on no-edit saves and no loss of metadata on edit | Both no-edit saves preserved the entire record. After the edit only the HTML and projection date differed. The thread ID, recipients, sender, security mode and existing bold text survived. The selected reader showed the appended text. No recovery hints remained. |
+
+### Automated checks and open items
+
+- `MessageDetailLoadResponsePolicyTests.sameMessageFolderRefresh` failed on
+  the unchanged reader key for Drafts and passed for Inbox. With the fix,
+  all 106 focused BrevMail tests in 10 suites passed, including
+  `MailRootComposeCompletionResponsePolicyTests.successiveAutosaves`,
+  `ComposeDraftPreservationTests` and `MailPrintDocumentTests`.
+- All six `IsolatedMockConfigurationTests` passed. The entitlement script
+  first failed on the missing Mac permission, then passed with the corrected
+  manifests. Strict mock still rejects printing.
+- Both the macOS content-QA build and generic iOS Simulator Debug build
+  passed. The telemetry scan checked the generated projects and both app
+  bundles. Lint and the privacy audit passed. SwiftFormat reported zero changes across
+  1,696 files. The complete `scripts/test-build-run-env.sh` stopped at line
+  225 in the local IMAP/SMTP smoke test with Keychain error `-25308` over SSH.
+  A separate diagnostic run excluding that one check passed. No Keychain
+  settings were changed.
+- Interactive cancellation during pending lookup, server-only attachments,
+  the complete reader typography and control-state matrix on this build,
+  physical iOS verification and publication of an annotated recording remain
+  open. No live account, actual print job or production install was involved.

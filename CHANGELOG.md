@@ -4,6 +4,9 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Fixed: the Drafts reader now shows saved edits without having to select a different message first (#278).
+- Fixed: after a crash, Brev can reopen the latest autosaved version of a formatted draft even when the editor saved it several times (#278).
+- Fixed: Print now opens the macOS print dialog for messages and conversations (#278).
 - Fixed: on iPhone at accessibility text sizes (`AX3`/`AX5`), localized compact navigation titles such as Norwegian `Innboks` now scale cleanly within the inline toolbar instead of truncating to `Innb...` (#281).
 - Fixed: Norwegian VoiceOver/accessibility labels for the compose message body (`Meldingstekst`) and Mac message-list row `Open` action (`Åpne`) are now localized instead of speaking English (#281).
 - Fixed: links and quoted metadata in Light-paper Compose Preview and "Original colors" HTML reader views now stay legible when using dark themes such as Graphite, Carbon, Obsidian, and Brev Mono Dark instead of inheriting pale dark-mode link colors (#278).
