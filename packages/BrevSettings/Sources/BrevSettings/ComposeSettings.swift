@@ -17,11 +17,13 @@ enum ComposeMessageFormat: String, CaseIterable, Sendable, Codable {
     case richText
     case plainText
 
-    var title: String {
+    var title: String { localizedTitle(in: .module) }
+
+    func localizedTitle(in bundle: Bundle) -> String {
         switch self {
-        case .automatic: return String(localized: "Automatic", bundle: .module)
-        case .richText: return "Rich Text"
-        case .plainText: return "Plain Text"
+        case .automatic: return String(localized: "Automatic", bundle: bundle)
+        case .richText: return String(localized: "Rich Text", bundle: bundle)
+        case .plainText: return String(localized: "Plain Text", bundle: bundle)
         }
     }
 }

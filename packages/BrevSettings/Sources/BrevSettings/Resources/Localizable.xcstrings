@@ -10164,6 +10164,17 @@
         }
       }
     },
+    "Plain Text": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ren tekst"
+          }
+        }
+      }
+    },
     "Plain text. Leave a blank line between paragraphs.": {
       "extractionState": "manual",
       "localizations": {
@@ -11934,6 +11945,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tilbakekalt"
+          }
+        }
+      }
+    },
+    "Rich Text": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rik tekst"
           }
         }
       }
