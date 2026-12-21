@@ -286,6 +286,7 @@ struct CalendarEditingModelTests {
             collections: [
                 "writable": [
                     Self.collection(id: "open", sourceID: "writable"),
+                    Self.collection(id: "foreign", sourceID: "elsewhere"),
                     Self.collection(
                         id: "locked",
                         sourceID: "writable",
@@ -637,6 +638,68 @@ struct CalendarEditingModelTests {
         )
         #expect(truncated.recurrenceRule?.until == expectedUntil)
         #expect(writer.calls.count == 1)
+    }
+
+    @Test("Moving one occurrence requires its original calendar to remain writable")
+    func occurrenceMoveRequiresWritableOrigin() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1"), Self.source(id: "s2")],
+            collections: [
+                "s1": [Self.collection(id: "c1", sourceID: "s1", isReadOnly: true)],
+                "s2": [Self.collection(id: "c2", sourceID: "s2")],
+            ]
+        )
+        await model.load()
+        for collectionID in ["c1", "missing"] {
+            let master = Self.event(collectionID: collectionID, recurrenceRule: Self.dailyRule())
+            var draft = CalendarEventDraft(event: master)
+            draft.targetCollectionID = "c2"
+            await #expect(throws: PIMEventWriteService.WriteError.notWritable) {
+                try await model.save(draft, scope: .thisOccurrence)
+            }
+        }
+        #expect(writer.calls.isEmpty)
+    }
+
+    @Test("An event cannot be edited or deleted through a different source")
+    func mutationsRequireOriginalSource() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s2")],
+            collections: ["s2": [Self.collection(id: "c1", sourceID: "s2")]]
+        )
+        await model.load()
+        let event = Self.event(sourceID: "s1", collectionID: "c1")
+        #expect(!model.canEdit(event))
+        await #expect(throws: PIMEventWriteService.WriteError.notWritable) {
+            try await model.save(CalendarEventDraft(event: event))
+        }
+        await #expect(throws: PIMEventWriteService.WriteError.notWritable) {
+            try await model.delete(event)
+        }
+        #expect(writer.calls.isEmpty)
+    }
+
+    @Test("An explicit occurrence move creates a standalone event before deleting the original occurrence")
+    func occurrenceMoveUsesBothWritableSources() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1"), Self.source(id: "s2", provider: .google)],
+            collections: [
+                "s1": [Self.collection(id: "c1", sourceID: "s1")],
+                "s2": [Self.collection(id: "c2", sourceID: "s2")],
+            ]
+        )
+        await model.load()
+        let master = Self.event(recurrenceRule: Self.dailyRule())
+        var draft = CalendarEventDraft(event: master)
+        draft.targetCollectionID = "c2"
+        let created = try await model.save(draft, scope: .thisOccurrence)
+        #expect(created.sourceID == "s2")
+        #expect(created.recurrenceRule == nil)
+        #expect(created.providerItemKey == "draft")
+        #expect(writer.calls == [
+            .create(created, "c2"),
+            .deleteOccurrence(Self.fixedNow, master, "c1"),
+        ])
     }
 
     // MARK: - Errors

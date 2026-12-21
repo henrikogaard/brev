@@ -6748,6 +6748,17 @@
         }
       }
     },
+    "Couldn't send read receipt. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke sende lesebekreftelsen. Prøv igjen."
+          }
+        }
+      }
+    },
     "Couldn't send reply.": {
       "extractionState": "manual",
       "localizations": {
@@ -14228,6 +14239,17 @@
         }
       }
     },
+    "Read receipt declined.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lesebekreftelse avslått."
+          }
+        }
+      }
+    },
     "Read receipt received": {
       "extractionState": "manual",
       "localizations": {
@@ -14246,6 +14268,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lesebekreftelse forespurt"
+          }
+        }
+      }
+    },
+    "Read receipt sent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lesebekreftelse sendt."
           }
         }
       }

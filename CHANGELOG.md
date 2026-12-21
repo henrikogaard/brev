@@ -4,6 +4,10 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Calendar edits stop if the original calendar becomes unavailable. Task moves only offer writable lists on the same account (#3).
+- On Mac, clicking Copy, Open or Dismiss on an old sign-in panel can no longer affect the next message (#239).
+- Read receipt prompts and responses stay with the right message when switching accounts. Failed sends now show a localized retry message (#281).
+- VoiceOver identifies the selected message or checked rows and announces whether a conversation is expanded or collapsed (#281).
 - Contact edits stay with the account that owns the contact. Switching accounts for a new contact clears group choices from the previous account. Moving between address books on the same account preserves them (#3).
 - Fixed: the Drafts list and reader refresh together after saving, including when an edit keeps the same message ID. The reader now shows the saved formatting and attachments (#278).
 - Fixed: changes to the reading and composing font or text size apply to the open editor while preserving links, formatting and the emphasis selected for the next character (#278).

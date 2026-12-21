@@ -114,11 +114,7 @@ public struct CalendarEventDraft: Sendable, Hashable {
     /// Drive link attachments (#14): URLs plus display metadata; the
     /// writers emit Google `attachments[]` or ICS `ATTACH`.
     public var attachments: [PIMEventAttachment] = []
-    /// The collection the edited event came from; equal to
-    /// targetCollectionID unless the user moves the event.
-    var originalCollectionID: PIMCollection.ID?
-    /// The unedited component retained when a future-scope or single-occurrence
-    /// change mutates a series.
+    /// The unedited event identifies the owning source and calendar for every edit.
     var originalEvent: PIMEvent?
     /// The original start boundary of the specific occurrence being edited,
     /// when the editor was opened from a projected occurrence row.
@@ -150,7 +146,6 @@ public struct CalendarEventDraft: Sendable, Hashable {
         reminderMinutes = event.reminders.compactMap(\.minutesBefore)
         attendeeEmails = event.attendees.map(\.email)
         targetCollectionID = event.collectionID
-        originalCollectionID = event.collectionID
         repeatUntil = fallbackStart
         if let rule = event.recurrenceRule {
             repeatFrequency = switch rule.frequency {

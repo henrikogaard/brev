@@ -33,6 +33,33 @@ struct MessageDetailPresentationTests {
         )
     }
 
+    @Test("Read receipt responses follow their source and message across selection changes")
+    func readReceiptResponseIsolation() {
+        let source = MailSourceID(accountID: "a", mailboxID: "inbox")
+        let first = SourceMessageID(sourceID: source, messageID: "1")
+        let second = SourceMessageID(sourceID: source, messageID: "2")
+        let other = SourceMessageID(sourceID: MailSourceID(accountID: "b", mailboxID: "inbox"), messageID: "1")
+        var responses = MessageReadReceiptResponses()
+        let started = responses.beginSending(for: first)
+        let duplicate = responses.beginSending(for: first)
+        #expect(started && !duplicate)
+        responses.decline(for: first)
+        #expect(responses[first] == .sending)
+        #expect(responses[first].message == nil)
+        responses.decline(for: second)
+        responses.finishSending(for: first, succeeded: false)
+        #expect(responses[first].message == "Couldn't send read receipt. Try again.")
+        #expect(responses[second].message == "Read receipt declined.")
+        #expect(!responses[second].canRespond)
+        #expect(responses[other] == .pending)
+        let retry = responses.beginSending(for: first)
+        #expect(retry)
+        responses.finishSending(for: first, succeeded: true)
+        #expect(responses[first].message == "Read receipt sent.")
+        #expect(!responses[first].canRespond)
+        #expect(responses[other].message == nil)
+    }
+
     @Test("read receipt prompt asks before sending")
     func readReceiptPromptAsksBeforeSending() {
         let prompt = MessageDetailPresentation.readReceiptPrompt(

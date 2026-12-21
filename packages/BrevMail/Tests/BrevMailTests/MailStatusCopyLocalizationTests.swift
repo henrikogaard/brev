@@ -33,6 +33,10 @@ struct MailStatusCopyLocalizationTests {
     /// become `%@`/`%lld` format specifiers rather than the raw `\(name)`
     /// source text.
     private static let statusCopyKeys = [
+        "Sending",
+        "Read receipt sent.",
+        "Read receipt declined.",
+        "Couldn't send read receipt. Try again.",
         "Focus Reading",
         "Exit Focus Reading",
         "Find in Message",
