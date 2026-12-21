@@ -10,11 +10,31 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 @testable import BrevMail
+import Foundation
 import Testing
 
 @Suite("MessageDetailLoadResponsePolicy")
 struct MessageDetailLoadResponsePolicyTests {
+    @MainActor
+    @Test("only drafts reload on a same-ID folder refresh", arguments: [FolderRole.drafts, .inbox])
+    func sameMessageFolderRefresh(role: FolderRole) {
+        let folder = Folder(id: "folder", name: "Folder", role: role)
+        let header = MessageHeader(
+            id: "same", threadID: "thread", folderID: folder.id,
+            from: Correspondent(email: "author@example.invalid"),
+            subject: "Unchanged", snippet: "Same text", date: Date()
+        )
+        let navigation = MailNavigationState()
+        let reader = MessageDetailView(
+            backend: MockBackend(), header: header, navigation: navigation, allFolders: [folder]
+        )
+        let original = reader.reloadKey
+        navigation.requestReload()
+        #expect((reader.reloadKey != original) == (role == .drafts))
+    }
+
     @Test("a late response from the first visit to a message cannot finish the return visit")
     func returnVisitRejectsFirstVisit() {
         let firstVisit = MessageDetailLoadRequest(messageID: "A")
