@@ -1521,8 +1521,8 @@ struct PIMEventWriteTests {
         #expect(request.value(forHTTPHeaderField: "If-Match") == "\"v1\"")
     }
 
-    @Test("delete re-targets a renamed href and clears both records")
-    func deleteRekeysRenamedHref() async throws {
+    @Test("CalDAV follows renamed events but rejects reused URLs", arguments: [false, true], [false, true])
+    func deleteRekeysRenamedHref(reusedURL: Bool, queued: Bool) async throws {
         let sourceStore = InMemorySourceStore()
         let collectionStore = InMemoryCollectionStore()
         let eventStore = InMemoryEventStore()
@@ -1564,16 +1564,65 @@ struct PIMEventWriteTests {
         )
         let stale = Self.event(
             collectionID: collection.id,
-            providerItemKey:
-            "https://dav.example.com/calendars/henrik/work/e1.ics",
+            providerItemKey: reusedURL ? liveHref : "https://dav.example.com/calendars/henrik/work/e1.ics",
             etag: "\"v1\"",
-            uid: "e1@brev"
+            uid: reusedURL ? "old@brev" : "e1@brev"
         )
-        try await service.delete(
-            stale,
-            in: collection,
-            source: source
-        )
+        func replayDelete(_ item: PIMEvent) async -> PIMOfflineWriteReplayOutcome {
+            let operation = PIMOfflineWriteOperation(
+                sourceID: source.id, payload: .deleteEvent(event: item, collection: collection),
+                localItemID: item.id, itemTitle: "Queued delete"
+            )
+            return await service.replayOperation(operation, context: .init())
+        }
+        if queued {
+            let occurrence = PIMOfflineWriteOperation(
+                sourceID: source.id,
+                payload: .deleteEventOccurrence(
+                    originalStart: Date(timeIntervalSince1970: 100), master: stale, collection: collection
+                ),
+                localItemID: stale.id, itemTitle: "Queued occurrence"
+            )
+            guard case .conflicted(.preconditionFailed, _) = await service.replayOperation(occurrence, context: .init()) else {
+                Issue.record("Expected an occurrence conflict")
+                return
+            }
+            guard case .conflicted(.preconditionFailed, _) = await replayDelete(stale) else {
+                Issue.record("Expected a precondition conflict")
+                return
+            }
+            #expect(davTransport.requests.isEmpty)
+        }
+        if reusedURL {
+            await #expect(throws: PIMEventWriteService.WriteError.conflict) {
+                try await service.delete(stale, in: collection, source: source)
+            }
+            await #expect(throws: PIMEventWriteService.WriteError.conflict) {
+                try await service.update(stale, in: collection, source: source)
+            }
+            await #expect(throws: PIMEventWriteService.WriteError.conflict) {
+                try await service.deleteOccurrence(
+                    originalStart: Date(timeIntervalSince1970: 100), master: stale, in: collection, source: source
+                )
+            }
+            var detached = stale
+            detached.recurrenceID = Date(timeIntervalSince1970: 100)
+            detached.providerVersion = nil
+            await #expect(throws: PIMEventWriteService.WriteError.conflict) {
+                try await service.delete(detached, in: collection, source: source)
+            }
+            #expect(davTransport.requests.isEmpty)
+            let cached = try await eventStore.events(for: source.id, collectionID: collection.id)
+            #expect(cached == [synced])
+            return
+        }
+        if queued {
+            var sameVersion = stale
+            sameVersion.providerVersion = synced.providerVersion
+            #expect(await replayDelete(sameVersion) == .succeeded())
+        } else {
+            try await service.delete(stale, in: collection, source: source)
+        }
         let request = try #require(davTransport.requests.first)
         #expect(request.url?.absoluteString == liveHref)
         #expect(request.value(forHTTPHeaderField: "If-Match") == "\"v2\"")

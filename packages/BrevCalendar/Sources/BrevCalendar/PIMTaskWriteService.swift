@@ -357,7 +357,7 @@ public actor PIMTaskWriteService {
         var target = task
         let stored = try await storedRecord(
             matching: task,
-            in: collection
+            in: collection, source: source
         )
         if let stored {
             target.providerItemKey = stored.providerItemKey
@@ -521,7 +521,7 @@ public actor PIMTaskWriteService {
         var target = task
         if let stored = try await storedRecord(
             matching: task,
-            in: collection
+            in: collection, source: source
         ) {
             target.providerItemKey = stored.providerItemKey
             target.providerVersion = stored.providerVersion
@@ -685,7 +685,7 @@ public actor PIMTaskWriteService {
         else {
             throw WriteError.notWritable
         }
-        let stored = try await storedRecord(matching: task, in: collection)
+        let stored = try await storedRecord(matching: task, in: collection, source: source)
         var resolvedTask = task
         if let stored {
             resolvedTask.providerItemKey = stored.providerItemKey
@@ -861,7 +861,7 @@ public actor PIMTaskWriteService {
         // possibly older copy.
         let stored = try await storedRecord(
             matching: task,
-            in: collection
+            in: collection, source: source
         )
         var target = task
         if let stored {
@@ -1029,34 +1029,16 @@ public actor PIMTaskWriteService {
                     canonicalTaskState: PIMOfflineChainedTaskState(task: created)
                 )
 
-            case .updateTask(var task, let collection):
+            case .updateTask(let task, let collection):
                 guard canWrite(task, in: collection, source: source) else {
                     throw WriteError.notWritable
                 }
-                var staleID: PIMTask.ID? = task.id
-                if let rekeyed = context.rekeyedItemKey {
-                    task.providerItemKey = rekeyed
-                    task.providerVersion = context.updatedVersion
-                } else if let updatedVersion = context.updatedVersion {
-                    task.providerVersion = updatedVersion
-                } else if context.resolveLatestPrecondition,
-                          let stored = try await storedRecord(matching: task, in: collection) {
-                    task.providerItemKey = stored.providerItemKey
-                    task.providerVersion = stored.providerVersion
-                    staleID = stored.id
-                }
-                context.canonicalTaskState?.applying(
-                    to: &task,
+                let (targetTask, staleID) = try await replayTarget(
+                    task, in: collection, source: source, context: context,
                     preservedFields: operation.preservedUnchangedTaskFields
                 )
-                if let latestStored = try await storedRecord(matching: task, in: collection) {
-                    PIMOfflineChainedTaskState(task: latestStored).applying(
-                        to: &task,
-                        preservedFields: operation.preservedUnchangedTaskFields
-                    )
-                }
                 let saved = try await performUpdate(
-                    task,
+                    targetTask,
                     in: collection,
                     source: source,
                     supersedingID: staleID
@@ -1067,32 +1049,16 @@ public actor PIMTaskWriteService {
                     canonicalTaskState: PIMOfflineChainedTaskState(task: saved)
                 )
 
-            case .moveTask(var task, let parent, let previous, let collection):
+            case .moveTask(let task, let parent, let previous, let collection):
                 guard canWrite(task, in: collection, source: source) else {
                     throw WriteError.notWritable
                 }
-                var staleID: PIMTask.ID? = task.id
-                if let rekeyed = context.rekeyedItemKey {
-                    task.providerItemKey = rekeyed
-                    task.providerVersion = context.updatedVersion
-                } else if let updatedVersion = context.updatedVersion {
-                    task.providerVersion = updatedVersion
-                } else if context.resolveLatestPrecondition,
-                          let stored = try await storedRecord(matching: task, in: collection) {
-                    task.providerItemKey = stored.providerItemKey
-                    task.providerVersion = stored.providerVersion
-                    staleID = stored.id
-                }
-                let allTaskFields = Set(PIMOfflinePreservedTaskField.allCases)
-                context.canonicalTaskState?.applying(to: &task, preservedFields: allTaskFields)
-                if let latestStored = try await storedRecord(matching: task, in: collection) {
-                    PIMOfflineChainedTaskState(task: latestStored).applying(
-                        to: &task,
-                        preservedFields: allTaskFields
-                    )
-                }
+                let (targetTask, staleID) = try await replayTarget(
+                    task, in: collection, source: source, context: context,
+                    preservedFields: Set(PIMOfflinePreservedTaskField.allCases)
+                )
                 let saved = try await performMove(
-                    task,
+                    targetTask,
                     in: collection,
                     source: source,
                     parent: parent,
@@ -1105,41 +1071,23 @@ public actor PIMTaskWriteService {
                     canonicalTaskState: PIMOfflineChainedTaskState(task: saved)
                 )
 
-            case .moveTaskCollection(var task, let target, let origin):
+            case .moveTaskCollection(let task, let target, let origin):
                 guard canWrite(task, in: origin, source: source),
                       canWrite(source: source, collection: target)
                 else {
                     throw WriteError.notWritable
                 }
-                var extraOriginIDs = [task.id]
-                if let rekeyed = context.rekeyedItemKey {
-                    task.providerItemKey = rekeyed
-                    task.providerVersion = context.updatedVersion
-                } else if let updatedVersion = context.updatedVersion {
-                    task.providerVersion = updatedVersion
-                } else if context.resolveLatestPrecondition,
-                          let stored = try await storedRecord(matching: task, in: origin) {
-                    task.providerItemKey = stored.providerItemKey
-                    task.providerVersion = stored.providerVersion
-                    extraOriginIDs.append(stored.id)
-                }
-                context.canonicalTaskState?.applying(
-                    to: &task,
+                let (targetTask, staleID) = try await replayTarget(
+                    task, in: origin, source: source, context: context,
                     preservedFields: operation.preservedUnchangedTaskFields
                 )
-                if let latestStored = try await storedRecord(matching: task, in: origin) {
-                    PIMOfflineChainedTaskState(task: latestStored).applying(
-                        to: &task,
-                        preservedFields: operation.preservedUnchangedTaskFields
-                    )
-                }
                 let created = try await performCrossCollectionMove(
-                    task,
+                    targetTask,
                     to: target,
                     in: origin,
                     source: source,
                     supersedingTargetID: operation.localItemID,
-                    extraOriginIDs: extraOriginIDs
+                    extraOriginIDs: [task.id, staleID]
                 )
                 return .succeeded(
                     rekeyedItemKey: created.providerItemKey,
@@ -1147,25 +1095,17 @@ public actor PIMTaskWriteService {
                     canonicalTaskState: PIMOfflineChainedTaskState(task: created)
                 )
 
-            case .deleteTask(var task, let collection):
+            case .deleteTask(let task, let collection):
                 guard canWrite(task, in: collection, source: source) else {
                     throw WriteError.notWritable
                 }
-                var extraIDs = [operation.localItemID, task.id]
-                if let rekeyed = context.rekeyedItemKey {
-                    task.providerItemKey = rekeyed
-                    task.providerVersion = context.updatedVersion
-                } else if let updatedVersion = context.updatedVersion {
-                    task.providerVersion = updatedVersion
-                } else if context.resolveLatestPrecondition,
-                          let stored = try await storedRecord(matching: task, in: collection) {
-                    task.providerItemKey = stored.providerItemKey
-                    task.providerVersion = stored.providerVersion
-                    extraIDs.append(stored.id)
-                }
+                let (targetTask, staleID) = try await replayTarget(
+                    task, in: collection, source: source, context: context,
+                    preservedFields: []
+                )
                 try await performDelete(
-                    task,
-                    extraRemovedIDs: extraIDs,
+                    targetTask,
+                    extraRemovedIDs: [operation.localItemID, task.id, staleID],
                     in: collection,
                     source: source
                 )
@@ -1248,21 +1188,48 @@ public actor PIMTaskWriteService {
         )
     }
 
-    /// The freshest cached record for the item a caller wants to
-    /// write — by propagated provider key first (so chained offline
-    /// replay resolves the canonical destination record even when
-    /// `id` and `uid` still hold the optimistic placeholder), else by
-    /// record id, else by uid so an href the server renamed still
-    /// resolves. nil when the cache holds nothing matching, e.g. a
-    /// remote delete sync has not merged.
+    /// A preceding cross-list move supplies a new UID. Apply it before comparing
+    /// the cached item, but keep the queued ETag unless the user chose Retry.
+    private func replayTarget(
+        _ pending: PIMTask,
+        in collection: PIMCollection,
+        source: PIMSource,
+        context: PIMOfflineWriteReplayContext,
+        preservedFields: Set<PIMOfflinePreservedTaskField>
+    ) async throws -> (PIMTask, PIMTask.ID) {
+        var task = pending
+        if let key = context.rekeyedItemKey {
+            task.providerItemKey = key
+            task.providerVersion = context.updatedVersion
+        } else if let version = context.updatedVersion {
+            task.providerVersion = version
+        }
+        context.canonicalTaskState?.applying(to: &task, preservedFields: preservedFields)
+        guard let stored = try await storedRecord(matching: task, in: collection, source: source) else {
+            return (task, pending.id)
+        }
+        PIMOfflineChainedTaskState(task: stored).applying(to: &task, preservedFields: preservedFields)
+        let retry = context.resolveLatestPrecondition && context.rekeyedItemKey == nil && context.updatedVersion == nil
+        if try retry || (source.provider == .calDAV && task.canReplayRename(to: stored, conflict: WriteError.conflict)) {
+            task.providerItemKey = stored.providerItemKey
+            task.providerVersion = stored.providerVersion
+            return (task, stored.id)
+        }
+        return (task, pending.id)
+    }
+
     private func storedRecord(
         matching task: PIMTask,
-        in collection: PIMCollection
+        in collection: PIMCollection,
+        source: PIMSource
     ) async throws -> PIMTask? {
         let tasks = try await taskStore.tasks(
             for: task.sourceID,
             collectionID: collection.id
         )
+        if source.provider == .calDAV {
+            return try task.matchingDAVRecord(in: tasks, conflict: WriteError.conflict)
+        }
         if !task.providerItemKey.isEmpty {
             let canonicalID = PIMTask.makeID(
                 collectionID: collection.id,

@@ -963,8 +963,8 @@ struct PIMTaskWriteTests {
         #expect(cached.map(\.id) == [synced.id])
     }
 
-    @Test("delete re-targets a renamed href and clears the record")
-    func serviceDeleteRekeysRenamedHref() async throws {
+    @Test("CalDAV follows renamed tasks but rejects reused URLs", arguments: [false, true], [false, true])
+    func serviceDeleteRekeysRenamedHref(reusedURL: Bool, queued: Bool) async throws {
         let sourceStore = InMemorySourceStore()
         let collectionStore = InMemoryCollectionStore()
         let taskStore = InMemoryTaskStore()
@@ -1004,12 +1004,43 @@ struct PIMTaskWriteTests {
         )
         let stale = Self.task(
             collectionID: collection.id,
-            providerItemKey:
-            "https://dav.example.com/calendars/henrik/tasks/t1.ics",
+            providerItemKey: reusedURL ? liveHref : "https://dav.example.com/calendars/henrik/tasks/t1.ics",
             etag: "\"e1\"",
-            uid: "t1@brev"
+            uid: reusedURL ? "old@brev" : "t1@brev"
         )
-        try await service.delete(stale, in: collection, source: source)
+        func replayDelete(_ item: PIMTask) async -> PIMOfflineWriteReplayOutcome {
+            let operation = PIMOfflineWriteOperation(
+                sourceID: source.id, payload: .deleteTask(task: item, collection: collection),
+                localItemID: item.id, itemTitle: "Queued delete"
+            )
+            return await service.replayOperation(operation, context: .init())
+        }
+        if queued {
+            guard case .conflicted(.preconditionFailed, _) = await replayDelete(stale) else {
+                Issue.record("Expected a precondition conflict")
+                return
+            }
+            #expect(transport.requests.isEmpty)
+        }
+        if reusedURL {
+            await #expect(throws: PIMTaskWriteService.WriteError.conflict) {
+                try await service.delete(stale, in: collection, source: source)
+            }
+            await #expect(throws: PIMTaskWriteService.WriteError.conflict) {
+                try await service.update(stale, in: collection, source: source)
+            }
+            #expect(transport.requests.isEmpty)
+            let cached = try await taskStore.tasks(for: source.id, collectionID: collection.id)
+            #expect(cached == [synced])
+            return
+        }
+        if queued {
+            var sameVersion = stale
+            sameVersion.providerVersion = synced.providerVersion
+            #expect(await replayDelete(sameVersion) == .succeeded())
+        } else {
+            try await service.delete(stale, in: collection, source: source)
+        }
         let request = try #require(transport.requests.first)
         #expect(request.url?.absoluteString == liveHref)
         #expect(request.value(forHTTPHeaderField: "If-Match") == "\"e2\"")
