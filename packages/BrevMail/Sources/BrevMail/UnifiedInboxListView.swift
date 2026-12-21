@@ -3711,7 +3711,8 @@ struct UnifiedInboxListView: View {
         if clearsBulkSelection {
             selectedItemIDs.removeAll()
         }
-        onSelectMessage?(item.header)
+        // Restoring a highlight after a mutation must not push a new reader on iPhone.
+        if claimsKeyboardFocus { onSelectMessage?(item.header) }
     }
 
     private func reconcileNavigationAfterItemsChanged(selectFirstIfNeeded: Bool = false) {
