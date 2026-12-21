@@ -12,11 +12,40 @@
 
 #if os(iOS)
 import BrevBackend
+import BrevDesign
 @testable import BrevSettings
 import BrevThemes
 import SwiftUI
 import Testing
 import UIKit
+
+// SwiftUI can handle a switch gesture without registering a UIKit valueChanged
+// action. Keep the native switch and expose its mounted binding to the test.
+private struct HostedSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Toggle(configuration)
+            .toggleStyle(.switch)
+            .background(SwitchBindingProbe(binding: configuration.$isOn))
+    }
+}
+
+private struct SwitchBindingProbe: UIViewRepresentable {
+    final class Marker: UIView {
+        var binding: Binding<Bool>?
+    }
+
+    let binding: Binding<Bool>
+
+    func makeUIView(context: Context) -> Marker {
+        let marker = Marker()
+        marker.isUserInteractionEnabled = false
+        return marker
+    }
+
+    func updateUIView(_ marker: Marker, context: Context) {
+        marker.binding = binding
+    }
+}
 
 /// Exercises the native controls independently of the runtime-specific pixel baselines.
 @Suite("Compact Settings on iOS", .serialized)
@@ -43,24 +72,29 @@ struct CompactSettingsHostedIOSTests {
             authorizationStatus: { .denied }
         )
         .environment(\.settingsSearchTarget, target)
+        .toggleStyle(HostedSwitchStyle())
 
         try await withWindow(pane, defaults: defaults, size: CGSize(width: 320, height: 568)) { window in
-            let controls = try await consentSwitchesAfterSearch(in: window)
-            let codes = controls[0]
-            let links = controls[1]
-            try #require(codes.isEnabled && links.isEnabled)
-            try #require(!codes.isOn && !links.isOn)
-            #expect(codes.convert(codes.bounds, to: window).maxY <= links.convert(links.bounds, to: window).minY)
+            let row = try await consentRowAfterSearch(in: window)
+            let controls = switches(in: row)
+            try #require(controls.count == 2)
+            try #require(controls.allSatisfy { $0.isEnabled && !$0.isOn })
+            try expectVisible(controls, in: window)
+            let bindings = descendants(of: row).compactMap { $0 as? SwitchBindingProbe.Marker }
+                .sorted { $0.convert($0.bounds, to: row).midY < $1.convert($1.bounds, to: row).midY }
+                .compactMap(\.binding)
+            try #require(bindings.count == 2)
+            let codes = bindings[0]
+            let links = bindings[1]
 
-            codes.setOn(true, animated: false)
-            codes.sendActions(for: .valueChanged)
+            codes.wrappedValue = true
             let first = SignInCodeSettings.load(from: defaults).accountOverride(for: eligible.id)
             #expect(first.codesEnabled && !first.linksEnabled)
 
-            links.setOn(true, animated: false)
-            links.sendActions(for: .valueChanged)
-            codes.setOn(false, animated: false)
-            codes.sendActions(for: .valueChanged)
+            links.wrappedValue = true
+            let both = SignInCodeSettings.load(from: defaults).accountOverride(for: eligible.id)
+            #expect(both.codesEnabled && both.linksEnabled)
+            codes.wrappedValue = false
             #expect(changes == [eligible.id, eligible.id, eligible.id])
         }
 
@@ -148,11 +182,12 @@ struct CompactSettingsHostedIOSTests {
         .onPreferenceChange(Text.LayoutKey.self) { layouts in
             lines = layouts.map { $0.layout.isTruncated ? 0 : $0.layout.count }
         }
-        // The account card gives its rows 216 points inside a 320-point phone.
-        // Let the explanation extend down the scroll view as it does in the form.
-        let cardWidth: CGFloat = 216
+        // Match accountCard's padding. The narrow text proposal is inside the
+        // card and the native switch can draw into that padding.
+        let rowWidth: CGFloat = 216
+        let cardWidth = rowWidth + 2 * BrevSpacing.md
         let card = ScrollView {
-            rows.frame(width: cardWidth).frame(maxWidth: .infinity)
+            rows.frame(width: rowWidth).padding(BrevSpacing.md).frame(maxWidth: .infinity)
         }
         try await withWindow(card, defaults: defaults, size: CGSize(width: 320, height: 852), accessibility: true) { window in
             #expect(lines.count >= 3)
@@ -197,42 +232,47 @@ struct CompactSettingsHostedIOSTests {
         try await check(window)
     }
 
-    private func consentSwitchesAfterSearch(in window: UIWindow) async throws -> [UISwitch] {
+    private func consentRowAfterSearch(in window: UIWindow) async throws -> UIView {
         let scrollViews = descendants(of: window).compactMap { $0 as? UIScrollView }
         let form = try #require(scrollViews.max(by: { $0.bounds.height < $1.bounds.height }))
         let deadline = ContinuousClock.now + .seconds(5)
         // Let SectionScaffold perform the search scroll. The form starts at
         // -adjustedContentInset.top, and can keep offscreen controls mounted.
-        var controls: [UISwitch] = []
+        var row: UIView?
         repeat {
             window.layoutIfNeeded()
             let viewport = form.bounds.inset(by: form.adjustedContentInset)
             // Only the eligible account puts both switches in one form row.
             // Never send a value change to the general notification controls.
             let cells = descendants(of: form).filter { $0 is UICollectionViewCell || $0 is UITableViewCell }
-            let pair = cells.lazy.map { switches(in: $0) }.first { $0.count == 2 } ?? []
-            controls = pair.filter { control in
-                let frame = control.convert(control.bounds, to: form)
-                return !frame.isEmpty && viewport.contains(frame)
+            row = cells.first { cell in
+                let controls = switches(in: cell)
+                return controls.count == 2 && controls.allSatisfy { control in
+                    let frame = control.convert(control.bounds, to: form)
+                    return !frame.isEmpty && viewport.contains(frame)
+                }
             }
-            if form.contentOffset.y + form.adjustedContentInset.top > 0, controls.count == 2 { break }
+            if form.contentOffset.y + form.adjustedContentInset.top > 0, row != nil { break }
             try await Task.sleep(for: .milliseconds(20))
         } while ContinuousClock.now < deadline
 
         let frames = switches(in: form).map { $0.convert($0.bounds, to: window) }
         let detail = "Offset \(form.contentOffset), insets \(form.adjustedContentInset), switch frames \(frames)"
         try #require(form.contentOffset.y + form.adjustedContentInset.top > 0, "\(detail)")
-        try #require(controls.count == 2, "\(detail)")
-        try expectVisible(controls, in: window)
-        return controls
+        return try #require(row, "\(detail)")
     }
 
     private func expectVisible(_ controls: [UISwitch], in window: UIWindow, contentWidth: CGFloat? = nil) throws {
         let inset = contentWidth.map { (window.bounds.width - $0) / 2 } ?? 0
         let viewport = window.bounds.insetBy(dx: inset, dy: 0)
-        for control in controls {
-            let frame = control.convert(control.bounds, to: window)
+        let frames = controls.map { $0.convert($0.bounds, to: window) }
+        for frame in frames {
             try #require(!frame.isEmpty && viewport.contains(frame), "Switch \(frame) outside viewport \(viewport)")
+        }
+        let pixel = 1 / max(window.traitCollection.displayScale, 1)
+        for (top, bottom) in zip(frames, frames.dropFirst()) {
+            #expect(top.maxY <= bottom.minY)
+            #expect(abs(top.maxX - bottom.maxX) <= pixel)
         }
     }
 
