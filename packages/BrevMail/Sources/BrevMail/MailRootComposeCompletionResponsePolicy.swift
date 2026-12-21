@@ -19,6 +19,15 @@ struct MailRootComposeCompletionRequest: Equatable, Sendable {
 }
 
 enum MailRootComposeCompletionResponsePolicy {
+    // An open composer can report many inactivity saves. Dismissal clears
+    // its request, including when an explicit Save closes the composer.
+    static func shouldFinishRequest(after completion: ComposeCompletion) -> Bool {
+        switch completion {
+        case .savedDraft: false
+        case .sentMessage: true
+        }
+    }
+
     static func requestForCompletion(
         capturedRequest: MailRootComposeCompletionRequest?,
         activeRequest: MailRootComposeCompletionRequest?,
