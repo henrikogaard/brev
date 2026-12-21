@@ -517,7 +517,10 @@ public struct ContactEditorView: View {
         if targets.count > 1 {
             Picker(
                 String(localized: "Address book", bundle: .module),
-                selection: $draft.targetID
+                selection: Binding(
+                    get: { draft.targetID },
+                    set: { editing.selectTarget($0, for: &draft) }
+                )
             ) {
                 ForEach(targets) { target in
                     Text(target.title)
@@ -664,6 +667,7 @@ public struct ContactEditorView: View {
     /// source exposes no editable groups.
     @ViewBuilder
     private var groupsSection: some View {
+        let source = draft.targetID == nil ? self.source : editing.target(for: draft.targetID)?.source
         if let source, source.provider == .google {
             let groups = editing.editableGroups(for: source.id)
             if !groups.isEmpty {

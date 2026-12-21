@@ -319,6 +319,15 @@ public final class ContactsEditingModel {
         return targets.filter { $0.source.id == sourceID }
     }
 
+    /// Group identifiers and DAV categories belong to a single account.
+    func selectTarget(_ id: String?, for draft: inout ContactDraft) {
+        guard let next = targets(for: draft).first(where: { $0.id == id }) else { return }
+        if target(for: draft.targetID)?.source.id != next.source.id {
+            draft.groupKeys = []
+        }
+        draft.targetID = next.id
+    }
+
     /// The default target for a new contact — the primary collection on
     /// the first writable DAV source, else the first writable target.
     public var defaultTarget: ContactWriteTarget? {

@@ -380,6 +380,35 @@ struct ContactsEditingModelTests {
         )
     }
 
+    @Test("new contacts keep groups between books but never carry them to another account")
+    func selectNewContactAccount() async throws {
+        let (model, _) = try await makeModel(
+            sources: [
+                Self.source(id: "dav"),
+                Self.source(id: "g", provider: .google),
+                Self.source(id: "other", provider: .google),
+            ],
+            collections: [
+                "dav": [
+                    Self.collection(id: "home", sourceID: "dav"),
+                    Self.collection(id: "work", sourceID: "dav"),
+                ],
+            ]
+        )
+        await model.load()
+        var draft = ContactDraft()
+        draft.targetID = "home"
+        draft.groupKeys = ["Friends"]
+        model.selectTarget("work", for: &draft)
+        #expect(draft.groupKeys == ["Friends"])
+        model.selectTarget("google:g", for: &draft)
+        #expect(model.target(for: draft.targetID)?.source.id == "g")
+        #expect(draft.groupKeys.isEmpty)
+        draft.groupKeys = ["contactGroups/friends"]
+        model.selectTarget("google:other", for: &draft)
+        #expect(draft.groupKeys.isEmpty)
+    }
+
     @Test("a Google edit keeps its account and groups even when a CardDAV book is the default")
     func googleSave() async throws {
         let (model, writer) = try await makeModel(
