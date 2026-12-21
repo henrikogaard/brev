@@ -270,6 +270,7 @@ jobs:
             -only-testing:BrevMailTests/ComposeDraftPreservationIOSTests \
             -only-testing:BrevMailTests/ComposeListIOSTests \
             -only-testing:BrevMailTests/IOSNativeAcceptanceHostedTests \
+            '-only-testing:BrevMailTests/ComposeViewSnapshotTests/compactOverflowExposesNoReplyFollowUpToggle()' \
             test
 
       # Native form behavior and text layout do not depend on iOS 27 pixel references.
@@ -307,6 +308,7 @@ jobs:
             '-only-testing:BrevMailTests/BrevMailSnapshotTests/threadConversationViewRendersDeterministically()' \
             '-only-testing:BrevMailTests/BrevMailSnapshotTests/composeViewRendersSignaturePicker()' \
             '-only-testing:BrevMailTests/ComposeViewSnapshotTests/emptyCompose()' \
+            '-only-testing:BrevMailTests/ComposeViewSnapshotTests/longRecipientAddress()' \
             '-only-testing:BrevMailTests/ComposeViewSnapshotTests/replyCompose()' \
             '-only-testing:BrevMailTests/ComposeAccessibilityBoundsTests' \
             '-only-testing:BrevMailTests/ComposeBodyEditorAppearanceIOSTests' \

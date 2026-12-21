@@ -9,6 +9,7 @@ metadata="$repo_root/docs/qa/ios-snapshot-baselines.md"
 workflow="$repo_root/.github/workflows/build.yml"
 
 required=(
+  "$snapshot_root/ComposeViewSnapshotTests/longRecipientAddress.long-recipient-compose.png"
   "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError.submission-error.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/agenda-variant.agenda-light.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/agenda-variant.agenda-dark.png"
