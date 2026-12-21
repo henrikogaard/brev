@@ -41,6 +41,39 @@ struct GoogleDriveSaveTests {
         #expect(title.frame.height > 0)
         #expect((0 ..< 48).contains(topInset))
     }
+
+    @Test("Drive conflict alert offers Keep Both and protects the original event file")
+    func conflictAlertActions() async throws {
+        for isOriginal in [true, false] {
+            let payload = GoogleDriveStagedPayload(
+                filename: "Agenda.pdf", mimeType: "application/pdf", bytes: Data([1]), sourceFileID: "original"
+            )
+            let model = GoogleDriveSaveModel(accountID: "acct1", payload: payload, feature: Self.enabledFeature())
+            let view = ProgressView()
+                .frame(width: 560, height: 420)
+                .modifier(GoogleDriveConflictAlert(model: model))
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.isReleasedWhenClosed = false
+            window.orderBack(nil)
+            defer { window.close() }
+
+            model.conflict = GoogleDriveClient.File(
+                id: isOriginal ? "original" : "copy", name: "Agenda.pdf", mimeType: "application/pdf"
+            )
+            let deadline = ContinuousClock.now + .seconds(5)
+            while window.attachedSheet == nil, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            let sheet = try #require(window.attachedSheet)
+            _ = try await MailHostedControl.element(
+                in: sheet, containing: "without changing the existing file", role: .staticText
+            )
+            _ = try await MailHostedControl.element(in: sheet, containing: "Keep Both", role: .button)
+            _ = try await MailHostedControl.element(in: sheet, containing: "Cancel", role: .button)
+            let replace = MailHostedControl.find(in: sheet.contentView, containing: "Replace", role: .button)
+            #expect((replace != nil) == !isOriginal)
+        }
+    }
     #endif
 
     @Test("a file-backed save opens the picker without reading bytes and releases its URL on clear")
@@ -329,6 +362,85 @@ struct GoogleDriveSaveTests {
         #expect(counts.create == 1)
         #expect(counts.update == 0)
         #expect(model.payload.bytes == nil)
+    }
+
+    @Test("Losing Drive access before or during a folder lookup returns to opt-in", arguments: [false, true])
+    func revokedFolderGrant(duringLookup: Bool) async throws {
+        let grant = GoogleDriveSaveTestGrant()
+        await grant.enable()
+        let gate = duringLookup ? GoogleDriveSaveTestGate() : nil
+        let files = RecordingDriveFiles(
+            metadata: GoogleDriveClient.File(id: "file", name: "Agenda.pdf", mimeType: "application/pdf"),
+            lookupGate: gate
+        )
+        let payload = GoogleDriveStagedPayload(filename: "Agenda.pdf", mimeType: "application/pdf", bytes: Data([1]))
+        let model = GoogleDriveSaveModel(
+            accountID: "acct1", payload: payload, files: files,
+            feature: GoogleDriveFeature(
+                configuration: { _ in await grant.configuration() },
+                enablement: { _ in await grant.enable() },
+                accessToken: { _ in "token" }, pickerDeveloperKey: "key", pickerAppID: "app"
+            )
+        )
+        let folder = GoogleDrivePick(id: "folder", name: "Events", mimeType: "application/vnd.google-apps.folder", isFolder: true)
+        model.start()
+        await waitUntil { model.pickerOperationToken != nil }
+        let firstToken = try #require(model.pickerOperationToken)
+        if let gate {
+            model.pickedFolder(folder, pickerToken: firstToken)
+            await gate.waitUntilEntered()
+            await grant.revoke()
+            await gate.release()
+        } else {
+            await grant.revoke()
+            model.pickedFolder(folder, pickerToken: firstToken)
+        }
+        await waitUntil { model.phase != .working }
+        try #require(model.phase == .optIn)
+        #expect(model.errorMessage == GoogleDriveClient.DriveError.authenticationRequired.errorDescription)
+        #expect(model.conflict == nil && model.progress == nil && model.pickerOperationToken == nil)
+        #expect(payload.bytes == Data([1]))
+        let counts = await files.counts()
+        #expect(counts.existingFile == (duringLookup ? 1 : 0))
+        #expect(counts.create == 0 && counts.update == 0)
+
+        model.enable()
+        await waitUntil { model.pickerOperationToken != nil }
+        let secondToken = try #require(model.pickerOperationToken)
+        #expect(secondToken != firstToken)
+        #expect(model.errorMessage == nil)
+        model.pickedFolder(folder, pickerToken: firstToken)
+        #expect(model.pickerOperationToken == secondToken)
+        model.pickedFolder(folder, pickerToken: secondToken)
+        await waitUntil { model.phase == .finished }
+        #expect(await files.counts().create == 1)
+        #expect(payload.bytes == nil)
+    }
+
+    @Test("Only grant failures require a new picker authorization", arguments: [true, false])
+    func rejectedDriveUpload(grantRejected: Bool) async {
+        let files = RecordingDriveFiles(
+            metadata: GoogleDriveClient.File(id: "file", name: "Agenda.pdf", mimeType: "application/pdf"),
+            uploadError: grantRejected ? .authenticationRequired : .invalidResponse
+        )
+        let payload = GoogleDriveStagedPayload(filename: "Agenda.pdf", mimeType: "application/pdf", bytes: Data([1]))
+        let model = GoogleDriveSaveModel(accountID: "acct1", payload: payload, files: files, feature: Self.enabledFeature())
+        model.start()
+        await waitUntil { model.pickerOperationToken != nil }
+        model.pickedFolder(GoogleDrivePick(
+            id: "folder", name: "Events", mimeType: "application/vnd.google-apps.folder", isFolder: true
+        ))
+        await waitUntil { model.errorMessage != nil }
+        if grantRejected {
+            #expect(model.phase == .optIn)
+            #expect(model.pickerOperationToken == nil)
+            #expect(model.errorMessage == GoogleDriveClient.DriveError.authenticationRequired.errorDescription)
+        } else {
+            #expect(model.phase == .picking(accessToken: "token"))
+            #expect(model.pickerOperationToken != nil)
+        }
+        #expect(model.progress == nil && payload.isStaged)
+        #expect(await files.counts().create == 1)
     }
 
     @Test("provider errors remain retryable")

@@ -853,10 +853,14 @@ struct GmailLocalDraftLookupTests {
         #expect(try await backend.draft(for: "local") == draft)
         #expect(try await backend.draft(for: "r1") == draft)
         #expect(try await backend.draft(for: "other") == nil)
-        let source = MailSourceID(accountID: account.id, mailboxID: "mailbox")
+        let mailbox = try await backend.currentMailbox()
+        let source = backend.sourceID(for: mailbox)
         #expect(try await backend.draft(for: "r1", sourceID: source) == draft)
-        await #expect(throws: (any Error).self) {
-            _ = try await backend.draft(for: "r1", sourceID: MailSourceID(accountID: "foreign", mailboxID: "mailbox"))
+        for other in [MailSourceID(accountID: "foreign", mailboxID: source.mailboxID),
+                      MailSourceID(accountID: source.accountID, mailboxID: "foreign")] {
+            await #expect(throws: MailBackendError.self) {
+                _ = try await backend.draft(for: "r1", sourceID: other)
+            }
         }
     }
 

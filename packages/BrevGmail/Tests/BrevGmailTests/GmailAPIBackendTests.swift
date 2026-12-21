@@ -1021,7 +1021,6 @@ struct GmailAPIBackendTests {
         try await base.replaceSnapshot(Self.snapshot(messages: messages))
         let store = SearchPagingGmailStore(base: base)
         let transport = StubGmailTransport(pages: [GmailMessagePage()], pageObserver: { _ in
-            #expect(await store.pageLimits.count == 1)
             if offline { throw GmailAPIError.transportFailure }
         })
         let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
@@ -1033,6 +1032,12 @@ struct GmailAPIBackendTests {
             sourceID: nil
         ) { await progress.record($0) }
         #expect(results.count == (offline ? 250 : 0))
+        // The server request races the cache read. The first published update
+        // must still be a single cached page, even when the server replies first.
+        let preview = try #require(await progress.updates.first)
+        #expect(preview.coverage == .cached)
+        #expect(preview.headers.count == 100)
+        #expect(!preview.isComplete)
         let limits = await store.pageLimits
         #expect(limits.count == (offline ? 5 : 1))
         #expect(limits.allSatisfy { $0 == 100 })

@@ -67,12 +67,11 @@ enum MailCrossAccountSearchPolicy {
             && MessageListReloadPolicy.operation(forSearchText: searchText) != .folder
     }
 
-    /// Compact iPhone navigation should not treat opening a cross-account result
-    /// from another folder as sidebar folder navigation back to the list.
-    static func shouldNavigateCompactOnFolderChange(
-        searchOriginSourceFolderID: SourceFolderID?
-    ) -> Bool {
-        searchOriginSourceFolderID == nil
+    /// A message can change the reader's physical folder while the sidebar stays on a
+    /// collection or search. Opening the list then would pop the compact reader.
+    @MainActor
+    static func shouldNavigateCompactOnFolderChange(in navigation: MailNavigationState) -> Bool {
+        navigation.searchOriginSourceFolderID == nil && navigation.selectedCollectionFolderID == nil
     }
 
     /// Folder-visibility synchronization must not replace `selectedFolderID` or

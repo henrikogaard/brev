@@ -1286,9 +1286,7 @@ public struct BrevMailRootView: View {
             }
             .onChange(of: navigation.selectedFolderID) { _, selectedFolderID in
                 #if os(iOS)
-                guard MailCrossAccountSearchPolicy.shouldNavigateCompactOnFolderChange(
-                    searchOriginSourceFolderID: navigation.searchOriginSourceFolderID
-                ) else { return }
+                guard MailCrossAccountSearchPolicy.shouldNavigateCompactOnFolderChange(in: navigation) else { return }
                 if selectedFolderID != nil {
                     if navigation.isHomeSelected, compactReaderHeader != nil { return }
                     openSelectedMessagesOnCompact()
@@ -4253,7 +4251,12 @@ public struct BrevMailRootView: View {
             // the selected mailbox so both a new selection and reselecting the
             // active row always escape the sidebar.
             await Task.yield()
-            if navigation.isHomeSelected, compactReaderHeader != nil { return }
+            // A result may have opened while the request to show the list was queued.
+            guard hasSelectedMessageDestination else { return }
+            if compactReaderHeader != nil,
+               navigation.isHomeSelected || !MailCrossAccountSearchPolicy.shouldNavigateCompactOnFolderChange(in: navigation) {
+                return
+            }
             preferredCompactColumn =
                 MailRootReadingPanePresentationPolicy.compactColumnAfterSelectingFolder(
                     presentation: readingPanePresentation

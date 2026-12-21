@@ -118,9 +118,7 @@ struct MailNavigationStateSearchTokenTests {
         state.searchText = "invoice"
         state.isCrossAccountSearchListActive = true
         state.selectMessage(headerB, in: sourceB, headers: [headerB])
-        #expect(!MailCrossAccountSearchPolicy.shouldNavigateCompactOnFolderChange(
-            searchOriginSourceFolderID: state.searchOriginSourceFolderID
-        ))
+        #expect(!MailCrossAccountSearchPolicy.shouldNavigateCompactOnFolderChange(in: state))
         #expect(!MailCrossAccountSearchPolicy.shouldSyncSelectedFolder(
             isCrossAccountSearchActive: true,
             searchOriginSourceFolderID: state.searchOriginSourceFolderID
@@ -131,9 +129,7 @@ struct MailNavigationStateSearchTokenTests {
         #expect(state.selectedFolderID == "work")
         #expect(state.selectedMessageID == nil)
         #expect(state.searchOriginSourceFolderID == nil)
-        #expect(MailCrossAccountSearchPolicy.shouldNavigateCompactOnFolderChange(
-            searchOriginSourceFolderID: state.searchOriginSourceFolderID
-        ))
+        #expect(MailCrossAccountSearchPolicy.shouldNavigateCompactOnFolderChange(in: state))
         #expect(MailCrossAccountSearchPolicy.shouldSyncSelectedFolder(
             isCrossAccountSearchActive: false,
             searchOriginSourceFolderID: state.searchOriginSourceFolderID
@@ -147,6 +143,37 @@ struct MailNavigationStateSearchTokenTests {
         #expect(state.browsingFolderID != nil)
         state.selectSubscriptionsSmartView()
         #expect(state.browsingFolderID != nil)
+    }
+
+    @Test("Opening a message in a virtual list must not navigate back to the list on iPhone",
+          arguments: ["unified", "flagged", "saved"])
+    func compactCollectionSelection(collection: String) {
+        let state = MailNavigationState()
+        switch collection {
+        case "unified": state.selectUnifiedInbox()
+        case "flagged": state.selectFlaggedSmartView()
+        default: state.selectSavedSearch(id: "saved")
+        }
+        func shouldOpenList() -> Bool {
+            MailCrossAccountSearchPolicy.shouldNavigateCompactOnFolderChange(in: state)
+        }
+        let collectionID = state.browsingFolderID
+        #expect(shouldOpenList())
+        for account in ["a", "b"] {
+            let source = MailSourceID(accountID: account, mailboxID: "primary")
+            let header = MessageHeader(
+                id: "same-id", threadID: "thread", folderID: "inbox-" + account,
+                from: Correspondent(email: "alex@example.test"), to: [],
+                subject: "Hello", snippet: "", date: Date(timeIntervalSince1970: 10)
+            )
+            state.selectMessage(header, in: source, headers: [header])
+            #expect(state.selectedSourceID == source)
+            #expect(state.browsingFolderID == collectionID)
+            #expect(!shouldOpenList())
+        }
+        state.selectFolder("inbox-b", in: MailSourceID(accountID: "b", mailboxID: "primary"))
+        #expect(shouldOpenList())
+        #expect(state.selectedMessageID == nil)
     }
 
     @Test("single-mailbox undo from another folder preserves search origin without hijacking J/K")
