@@ -890,7 +890,7 @@ public struct ComposeView: View {
                 // A dismissed editor ends recovery only after restoration succeeded.
                 // If `close()` started a dismissal save, keep inline-image state
                 // and operation validity intact until that task finishes.
-                if !inlineAttachmentSession.isDismissalSaveInFlight {
+                if !isDismissalSaveInFlight {
                     forgetNewMessageRecovery(draftID: draftID, remoteID: savedDraftRemoteID)
                     invalidateComposeOperation()
                     cleanupInlineImageSession()
@@ -5085,6 +5085,11 @@ public struct ComposeView: View {
         guard isDraftRestorationPending else { return }
         isDraftRestorationCancelled = true
         draftRestorationTask?.cancel()
+    }
+
+    /// True from the moment this composer queues a dismissal save until it finishes.
+    var isDismissalSaveInFlight: Bool {
+        inlineAttachmentSession.isDismissalSaveInFlight
     }
 
     /// Closes the compose, saving unsaved work as a draft.
