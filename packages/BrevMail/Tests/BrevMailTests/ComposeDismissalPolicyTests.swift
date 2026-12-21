@@ -131,6 +131,13 @@ struct ComposeDismissalPolicyTests {
         #expect(!ComposeDismissalPolicy.blocksInteractiveDismissal(for: finished))
     }
 
+    @Test("A clean sheet stays open if another delegate refused the swipe")
+    func cleanRefusedSwipeRespectsVeto() {
+        let clean = state(isDirty: false)
+        #expect(ComposeDismissalPolicy.decision(forAttemptedSwipeWith: clean) == .ignore)
+        #expect(ComposeDismissalPolicy.decision(for: clean) == .closeNow)
+    }
+
     @Test("a blocked swipe routes to the same choice as Cancel")
     func blockedSwipeRoutesToCancelChoice() {
         let dirty = state(isDirty: true)
@@ -288,14 +295,23 @@ struct ComposeDismissalPolicyTests {
             cc: [],
             bcc: [],
             subject: "Re: Hi",
-            bodyText: bodyText,
-            bodyHTML: bodyHTML,
+            body: ComposeEditorBody(text: bodyText, html: bodyHTML),
             bodyFormat: .richTextHTML,
             attachmentIDs: attachmentIDs,
             inlineImageCIDs: inlineImageCIDs,
             requestReadReceipt: requestReadReceipt,
             remindIfNoReply: remindIfNoReply
         )
+    }
+
+    @Test("A literal Unicode edit makes a draft dirty and retriggers autosave")
+    func unicodeEditIsAChange() {
+        let before = "Cafe\u{301}"
+        let after = "Caf\u{E9}"
+        #expect(ComposeDismissalPolicy.isDirty(current: content(body: after), baseline: content(body: before)))
+        #expect(autoSaveSnapshot(bodyText: before) != autoSaveSnapshot(bodyText: after))
+        let baseline = ComposeCloseBaseline(autoSaveSnapshot(bodyText: before, bodyHTML: before))
+        #expect(baseline.hasChanges(comparedWith: autoSaveSnapshot(bodyText: after, bodyHTML: after)))
     }
 
     @Test("an unchanged compose has no changes, even after the editor first publishes its HTML")

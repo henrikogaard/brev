@@ -25,6 +25,7 @@ private final class MockSignInNotificationScheduler: SignInCodeNotificationSched
     }
 
     var posted: [PostedNotification] = []
+    var beforeDelivery: (() -> Void)?
     var removedIdentifiers: [[String]] = []
     var removedAccountIDs: [String] = []
     var expiredPruneCutoffs: [Date] = []
@@ -33,6 +34,7 @@ private final class MockSignInNotificationScheduler: SignInCodeNotificationSched
         identifier: String,
         payload: SignInCodeNotificationPolicy.Payload
     ) async {
+        beforeDelivery?()
         posted.append(PostedNotification(identifier: identifier, payload: payload))
     }
 
@@ -197,6 +199,113 @@ struct SignInCodeNotificationTests {
         return (defaults, suiteName)
     }
 
+    @Test("Replacing a sign-in message revokes its delivery record only on that account")
+    func replacedDelivery() async {
+        let (defaults, suiteName) = isolatedProvenanceDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let scheduler = MockSignInNotificationScheduler()
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        var consent = SignInCodeSettings()
+        consent.setAccountOverride(accountID: "a", codesEnabled: true, linksEnabled: true)
+        let pasteboard = RecordingSignInPasteboard()
+        func makePresenter() -> SignInCodeNotificationPresenter {
+            SignInCodeNotificationPresenter(
+                scheduler: scheduler,
+                pasteboard: pasteboard,
+                settings: { consent },
+                now: { date },
+                provenanceDefaults: defaults
+            )
+        }
+        let presenter = makePresenter()
+        for (account, id, sender) in [("a", "old", " Acme "), ("b", "other", "Acme"), ("a", "new", "ACME")] {
+            presenter.present(SignInCodePresentation(
+                accountID: account, messageID: id, sender: sender, content: .code("111222"), timeout: 60
+            ))
+        }
+        await presenter.settlePosts()
+        let posted = scheduler.posted.compactMap { $0.payload.userInfo["messageID"] }
+        #expect(posted.sorted() == ["new", "other"])
+        let relaunched = makePresenter()
+        #expect(!relaunched.hasValidDeliveredProvenance(accountID: "a", messageID: "old"))
+        #expect(relaunched.hasValidDeliveredProvenance(accountID: "a", messageID: "new"))
+        #expect(relaunched.hasValidDeliveredProvenance(accountID: "b", messageID: "other"))
+
+        var reextracted: [String] = []
+        relaunched.backgroundReextractor = { route in
+            reextracted.append(route.messageID)
+            return SignInCodePresentation(
+                accountID: route.accountID, messageID: route.messageID, sender: "Acme", content: .code("111222"), timeout: 60
+            )
+        }
+        let old = NotificationMailRoute(accountID: "a", folderID: "INBOX", messageID: "old")
+        let new = NotificationMailRoute(accountID: "a", folderID: "INBOX", messageID: "new")
+        #expect(await relaunched.handleOpenLinkAction(route: old) == nil)
+        let copiedOld = await relaunched.handleCopyCodeAction(route: old)
+        #expect(!copiedOld)
+        #expect(reextracted.isEmpty && pasteboard.written.isEmpty)
+        #expect(await relaunched.handleCopyCodeAction(route: new))
+        #expect(reextracted == ["new"])
+        #expect(pasteboard.written == ["111222"])
+    }
+
+    @Test("A cold action cannot consume a new presentation that arrived during re-extraction")
+    func replacementDuringReextraction() async {
+        let (defaults, suiteName) = isolatedProvenanceDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let scheduler = MockSignInNotificationScheduler()
+        var consent = SignInCodeSettings()
+        consent.setAccountOverride(accountID: "a", codesEnabled: true, linksEnabled: false)
+        let pasteboard = RecordingSignInPasteboard()
+        func makePresenter() -> SignInCodeNotificationPresenter {
+            SignInCodeNotificationPresenter(
+                scheduler: scheduler, pasteboard: pasteboard, settings: { consent }, provenanceDefaults: defaults
+            )
+        }
+        let old = SignInCodePresentation(
+            accountID: "a", messageID: "one", sender: "Sender", content: .code("111222"), timeout: 60
+        )
+        let original = makePresenter()
+        original.present(old)
+        await original.settlePosts()
+        let current = makePresenter()
+        current.backgroundReextractor = { [weak current] _ in
+            current?.present(SignInCodePresentation(
+                accountID: "a", messageID: "one", sender: "Sender", content: .code("333444"), timeout: 60
+            ))
+            return old
+        }
+        let route = NotificationMailRoute(accountID: "a", folderID: "INBOX", messageID: "one")
+        let copied = await current.handleCopyCodeAction(route: route)
+        #expect(!copied)
+        #expect(pasteboard.written.isEmpty)
+        await current.settlePosts()
+        #expect(current.hasValidDeliveredProvenance(accountID: "a", messageID: "one"))
+        #expect(await current.handleCopyCodeAction(route: route))
+        #expect(pasteboard.written == ["333444"])
+    }
+
+    @Test("A notification that finishes posting after dismissal is removed again")
+    func dismissedDuringDelivery() async {
+        let (defaults, suiteName) = isolatedProvenanceDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let scheduler = MockSignInNotificationScheduler()
+        let presenter = SignInCodeNotificationPresenter(
+            scheduler: scheduler,
+            pasteboard: RecordingSignInPasteboard(),
+            provenanceDefaults: defaults
+        )
+        scheduler.beforeDelivery = { [weak presenter] in presenter?.dismiss(accountID: "a") }
+        presenter.present(SignInCodePresentation(
+            accountID: "a", messageID: "first", sender: "Sender", content: .code("111222"), timeout: 60
+        ))
+        await presenter.settlePosts()
+        let id = SignInCodeNotificationPolicy.notificationIdentifier(accountID: "a", messageID: "first")
+        #expect(scheduler.posted.map(\.identifier) == [id])
+        #expect(scheduler.removedIdentifiers == [[id], [id]])
+        #expect(!presenter.hasValidDeliveredProvenance(accountID: "a", messageID: "first"))
+    }
+
     @Test("Copy code copies concealed value, removes delivered notification, and drops in-memory entry")
     func copyCodeActionSuccess() async {
         let (provenanceDefaults, suiteName) = isolatedProvenanceDefaults()
@@ -222,7 +331,7 @@ struct SignInCodeNotificationTests {
             content: .code("482913"),
             timeout: 60
         ))
-        await Task.yield()
+        await presenter.settlePosts()
         #expect(scheduler.posted.count == 1)
         #expect(presenter.storedEntryCount == 1)
 
@@ -451,7 +560,7 @@ struct SignInCodeNotificationTests {
             timeout: 60,
             receivedAt: baseDate
         ))
-        await Task.yield()
+        await presenter1.settlePosts()
 
         // Payload strictly respects ADR-0088's userInfo allowlist (no extra keys, never includes code).
         let posted = try #require(scheduler1.posted.last)

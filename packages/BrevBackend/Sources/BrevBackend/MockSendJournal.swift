@@ -41,6 +41,17 @@ struct MockSendJournalRecord: Codable, Sendable, Equatable {
     var parentMessageID: String?
     var references: [String]?
     var draftProjectionDate: Date?
+
+    // String equality treats different Unicode spellings as equivalent. A draft edit can change just those bytes.
+    func matchesDraft(_ other: Draft?) -> Bool {
+        guard draft == other else { return false }
+        guard let draft, let other else { return true }
+        return draft.htmlBody.utf8.elementsEqual(other.htmlBody.utf8)
+    }
+
+    static func matchesStoredRecord(_ lhs: Self, _ rhs: Self) -> Bool {
+        lhs == rhs && lhs.matchesDraft(rhs.draft)
+    }
 }
 
 private struct MockSendJournalFile: Codable {
@@ -94,10 +105,12 @@ struct MockSendJournal: @unchecked Sendable {
             let previous = records
             let value = try operation(&records)
             try Self.validate(records, accountID: accountID)
-            if records != previous {
+            if !records.elementsEqual(previous, by: MockSendJournalRecord.matchesStoredRecord) {
                 try persistWithoutLock(records)
                 let verified = try loadWithoutLock()
-                guard verified == records else { throw MockSendJournalError.invalidFile }
+                guard verified.elementsEqual(records, by: MockSendJournalRecord.matchesStoredRecord) else {
+                    throw MockSendJournalError.invalidFile
+                }
                 records = verified
             }
             return (value, records)

@@ -75,8 +75,8 @@ struct ComposeRestoredBody {
         currentBodyHTML: String?,
         editedTopHTML: String
     ) -> String? {
-        let isUnedited = currentBodyText == attributedText.string
-            && (editorFormat == .plainText || currentBodyHTML == initialEditorHTML)
+        let isUnedited = currentBodyText.utf16.elementsEqual(attributedText.string.utf16)
+            && (editorFormat == .plainText || currentBodyHTML?.utf16.elementsEqual(initialEditorHTML.utf16) == true)
         if isUnedited {
             return originalHTML
         }

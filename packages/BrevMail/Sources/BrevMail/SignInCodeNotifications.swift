@@ -285,6 +285,7 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
     }
 
     private struct StoredEntry {
+        let id = UUID()
         let presentation: SignInCodePresentation
         let recordedAt: Date
         let identifier: String
@@ -309,6 +310,7 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
     public var pendingLinkConfirmation: SignInCodeLinkConfirmation?
 
     private var entries: [EntryKey: StoredEntry] = [:]
+    @ObservationIgnored private var pendingPosts: [UUID: Task<Void, Never>] = [:]
     private let scheduler: any SignInCodeNotificationScheduling
     private let pasteboard: any SignInCodePasteboardWriting
     private let settings: () -> SignInCodeSettings
@@ -375,6 +377,7 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
             for duplicateKey in duplicateKeys {
                 if let removed = entries.removeValue(forKey: duplicateKey) {
                     replacedIdentifiers.append(removed.identifier)
+                    removeProvenance(accountID: duplicateKey.accountID, messageID: duplicateKey.messageID)
                 }
             }
         }
@@ -383,15 +386,31 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
         }
 
         let anchorDate = presentation.receivedAt ?? now()
-        entries[key] = StoredEntry(
+        let entry = StoredEntry(
             presentation: presentation,
             recordedAt: anchorDate,
             identifier: identifier
         )
+        entries[key] = entry
         recordProvenance(accountID: presentation.accountID, messageID: presentation.messageID, recordedAt: anchorDate)
         let payload = SignInCodeNotificationPolicy.contentPayload(for: presentation)
-        Task { [scheduler] in
+        let postID = entry.id
+        pendingPosts[postID] = Task { [weak self, scheduler] in
+            defer { self?.pendingPosts[postID] = nil }
+            guard self?.entries[key]?.id == postID else { return }
             await scheduler.postSignInNotification(identifier: identifier, payload: payload)
+            // Authorization or delivery can suspend while the entry is replaced, used or dismissed.
+            // A newer entry with the same key owns the same system notification identifier.
+            if let self, entries[key] == nil {
+                scheduler.removeSignInNotifications(withIdentifiers: [identifier])
+            }
+        }
+    }
+
+    /// Wait for scheduled posts without relying on task scheduling order in tests.
+    func settlePosts() async {
+        for post in Array(pendingPosts.values) {
+            await post.value
         }
     }
 
@@ -454,43 +473,43 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
         }
     }
 
+    /// Consume only the notification that started this action. A cold wake must still have
+    /// a fresh delivery record when the provider finishes rechecking the message.
+    private func takePresentation(
+        for route: NotificationMailRoute,
+        enabled: KeyPath<SignInCodeSettings.AccountOverride, Bool>
+    ) async -> SignInCodePresentation? {
+        let key = EntryKey(accountID: route.accountID, messageID: route.messageID)
+        let entryID = entries[key]?.id
+        defer {
+            if entries[key]?.id == entryID {
+                entries.removeValue(forKey: key)
+                removeProvenance(accountID: route.accountID, messageID: route.messageID)
+                let identifier = SignInCodeNotificationPolicy.notificationIdentifier(
+                    accountID: route.accountID, messageID: route.messageID
+                )
+                scheduler.removeSignInNotifications(withIdentifiers: [identifier])
+            }
+        }
+        guard settings().accountOverride(for: route.accountID)[keyPath: enabled] else { return nil }
+        pruneExpired()
+        if let entry = entries[key] { return entry.presentation }
+        guard hasValidDeliveredProvenance(accountID: key.accountID, messageID: key.messageID),
+              let presentation = await backgroundReextractor?(route),
+              presentation.accountID == key.accountID, presentation.messageID == key.messageID,
+              entries[key] == nil,
+              hasValidDeliveredProvenance(accountID: key.accountID, messageID: key.messageID),
+              settings().accountOverride(for: route.accountID)[keyPath: enabled] else { return nil }
+        return presentation
+    }
+
     /// Handles the biometric-gated `Copy code` notification action without foregrounding.
     /// Rechecks per-account consent and the 10-minute freshness window before writing
     /// to the concealed, 60-second-expiring local pasteboard. Always removes the delivered
     /// notification immediately.
     @discardableResult
     public func handleCopyCodeAction(route: NotificationMailRoute) async -> Bool {
-        let key = EntryKey(accountID: route.accountID, messageID: route.messageID)
-        let identifier = SignInCodeNotificationPolicy.notificationIdentifier(
-            accountID: route.accountID,
-            messageID: route.messageID
-        )
-        defer {
-            entries.removeValue(forKey: key)
-            removeProvenance(accountID: route.accountID, messageID: route.messageID)
-            scheduler.removeSignInNotifications(withIdentifiers: [identifier])
-        }
-
-        guard settings().accountOverride(for: route.accountID).codesEnabled else {
-            return false
-        }
-
-        let current = now()
-        pruneExpired(at: current)
-
-        let presentation: SignInCodePresentation?
-        if let entry = entries[key],
-           current.timeIntervalSince(entry.recordedAt) < SignInCodeNotificationPolicy.freshnessWindow {
-            presentation = entry.presentation
-        } else if let reextractor = backgroundReextractor {
-            presentation = await reextractor(route)
-        } else {
-            presentation = nil
-        }
-
-        // Recheck consent after any async re-extraction.
-        guard settings().accountOverride(for: route.accountID).codesEnabled,
-              let presentation,
+        guard let presentation = await takePresentation(for: route, enabled: \.codesEnabled),
               case .code(let code) = presentation.content
         else { return false }
 
@@ -509,37 +528,7 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
     /// so Brev displays the real destination host first (ADR-0088 Decision 6).
     @discardableResult
     public func handleOpenLinkAction(route: NotificationMailRoute) async -> SignInCodeLinkConfirmation? {
-        let key = EntryKey(accountID: route.accountID, messageID: route.messageID)
-        let identifier = SignInCodeNotificationPolicy.notificationIdentifier(
-            accountID: route.accountID,
-            messageID: route.messageID
-        )
-        defer {
-            entries.removeValue(forKey: key)
-            removeProvenance(accountID: route.accountID, messageID: route.messageID)
-            scheduler.removeSignInNotifications(withIdentifiers: [identifier])
-        }
-
-        guard settings().accountOverride(for: route.accountID).linksEnabled else {
-            return nil
-        }
-
-        let current = now()
-        pruneExpired(at: current)
-
-        let presentation: SignInCodePresentation?
-        if let entry = entries[key],
-           current.timeIntervalSince(entry.recordedAt) < SignInCodeNotificationPolicy.freshnessWindow {
-            presentation = entry.presentation
-        } else if let reextractor = backgroundReextractor {
-            presentation = await reextractor(route)
-        } else {
-            presentation = nil
-        }
-
-        // Recheck consent after any async re-extraction.
-        guard settings().accountOverride(for: route.accountID).linksEnabled,
-              let presentation,
+        guard let presentation = await takePresentation(for: route, enabled: \.linksEnabled),
               case .link(let destination, let host) = presentation.content
         else { return nil }
 

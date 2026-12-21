@@ -1014,8 +1014,28 @@ struct ComposeDraftPreservationTests {
         }
     }
 
-    @Test("File-backed recovery keeps both attachments through plain-text refusal and rich Save")
-    func fileBackedRecoveryPreservesAttachments() async throws {
+    @Test("A native Unicode-only edit survives immediate Save without rewriting the quote")
+    func literalEditorChangeSurvivesSave() async throws {
+        let backend = MockBackend()
+        // A flat blockquote is editable. Use a nested quote to exercise the preserved tail.
+        let quote = "<blockquote>Original <blockquote>Cafe\u{301}</blockquote></blockquote>"
+        let original = try await backend.save(draft: Draft(
+            id: UUID().uuidString, subject: "Literal edit", htmlBody: "Cafe\u{301}<br><br>\(quote)"
+        ))
+        let harness = try Harness(backend: backend, original: original)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        let editor = try #require(harness.editor)
+        try #require(editor.string.utf16.elementsEqual("Cafe\u{301}".utf16))
+        editor.insertText("\u{E9}", replacementRange: NSRange(location: 3, length: 2))
+        await mounted.saveDraft()
+        let saved = try #require(await backend.draft(for: original.remoteID ?? original.id))
+        #expect(saved.htmlBody.utf8.elementsEqual("Caf\u{E9}<br><br>\(quote)".utf8))
+    }
+
+    @Test("File-backed recovery keeps both attachments through plain-text refusal and rich Save", arguments: [false, true])
+    func fileBackedRecoveryPreservesAttachments(fileFirst: Bool) async throws {
         let name = "ComposeDraftPreservationTests.\(UUID().uuidString)"
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -1046,7 +1066,7 @@ struct ComposeDraftPreservationTests {
             to: [Correspondent(email: "recipient@example.invalid")],
             subject: "Before edit",
             htmlBody: "<strong>Photo</strong> <img src=\"cid:\(cid)\">",
-            attachmentIDs: [inline, file],
+            attachmentIDs: fileFirst ? [file, inline] : [inline, file],
             scheduledFor: Date().addingTimeInterval(3600)
         ), sourceID: source)
         let queued = try #require(backend.pendingScheduledSends().first)
@@ -1054,7 +1074,7 @@ struct ComposeDraftPreservationTests {
         canceled.subject = "After edit"
         let original = try await backend.save(draft: canceled, sourceID: source)
         let payloads = try await backend.localDraftAttachments(for: original, sourceID: source)
-        #expect(payloads.map(\.data) == [png, text])
+        #expect(payloads.map(\.data) == (fileFirst ? [text, png] : [png, text]))
         let accountID = backend.account.id
         updateComposeDraftRecovery(for: .savedDraft(original), accountID: accountID, sourceID: source, defaults: defaults)
         let hint = try #require(ComposeDraftRecoveryStore.load(accountID: accountID, sourceID: source, defaults: defaults))

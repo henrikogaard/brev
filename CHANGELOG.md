@@ -4,6 +4,9 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Drafts keep the exact text you typed and the order of saved files and inline images. On iPhone, closing just after a formatting change now offers to save it (#278, #281).
+- On iPhone, replacing a sign-in notification also retires the old Copy and Open actions, even after Brev restarts (#239).
+- In Norwegian, the compose format choices now read “Rik tekst” and “Ren tekst” (#281).
 - Calendar edits stop if the original calendar becomes unavailable. Task moves only offer writable lists on the same account (#3).
 - On Mac, clicking Copy, Open or Dismiss on an old sign-in panel can no longer affect the next message (#239).
 - Read receipt prompts and responses stay with the right message when switching accounts. Failed sends now show a localized retry message (#281).

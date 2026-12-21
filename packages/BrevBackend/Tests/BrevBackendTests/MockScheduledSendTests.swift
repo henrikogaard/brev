@@ -473,6 +473,24 @@ struct MockScheduledSendTests {
         #expect(restoredDraft.htmlBody == draft.htmlBody)
     }
 
+    @Test("A Unicode-only edit to a canceled draft survives reopening at the same clock time")
+    func unicodeEditSurvivesReopen() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let backend = Self.backend(persistenceDirectory: directory, automaticDeliveryEnabled: false)
+        let draft = Draft(
+            id: "unicode", htmlBody: "<b>Cafe\u{301}</b>", scheduledFor: Self.now.addingTimeInterval(3600)
+        )
+        _ = try await backend.send(draft: draft, sourceID: Self.sourceA)
+        let id = try #require(backend.pendingScheduledSends().first?.id)
+        var edited = try #require(await backend.cancelScheduledSend(id: id))
+        edited.htmlBody = "<b>Caf\u{E9}</b>"
+        _ = try await backend.save(draft: edited, sourceID: Self.sourceA)
+        let reopened = Self.backend(persistenceDirectory: directory, automaticDeliveryEnabled: false)
+        let saved = try #require(await reopened.draft(for: edited.id, sourceID: Self.sourceA))
+        #expect(saved.htmlBody.utf8.elementsEqual(edited.htmlBody.utf8))
+    }
+
     @Test("a canceled durable draft upload does not reuse a retained attachment id")
     func canceledDraftAttachmentIdentityDoesNotCollide() async throws {
         let directory = try Self.temporaryDirectory()

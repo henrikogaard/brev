@@ -1110,7 +1110,7 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
         // Publish now so a pending SwiftUI render cannot overwrite the undo.
         @objc private func historyChanged() {
             guard let textView, !isUpdatingFromSwiftUI, textView.undoManager === observedUndoManager,
-                  textView.string != text else { return }
+                  !textView.string.utf16.elementsEqual(text.utf16) else { return }
             publishEdit(from: textView)
         }
 

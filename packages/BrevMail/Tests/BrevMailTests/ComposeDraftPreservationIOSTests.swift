@@ -20,6 +20,37 @@ import UIKit
 @Suite("Compose draft preservation on iOS", .serialized)
 @MainActor
 struct ComposeDraftPreservationIOSTests {
+    @Test("Immediate Cancel and swipe protect a formatting-only edit")
+    func formattingOnlyDismissal() async throws {
+        let backend = MockBackend()
+        let original = try await backend.save(draft: Draft(id: UUID().uuidString, subject: "Formatting", htmlBody: "Hello"))
+        let harness = try Harness(backend: backend, original: original)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        let native = try #require(harness.editor)
+        let target = try #require(native.delegate as? ComposeIOSRichTextTarget)
+        let controller = UIPresentationController(presentedViewController: UIViewController(), presenting: nil)
+        var attempted: ComposeDismissalDecision?
+        let proxy = ComposeDismissAttemptObserver.DelegateProxy(
+            original: nil,
+            shouldDismiss: { !ComposeDismissalPolicy.blocksInteractiveDismissal(for: mounted.flushedDismissalState()) },
+            onAttempt: { attempted = ComposeDismissalPolicy.decision(forAttemptedSwipeWith: mounted.flushedDismissalState()) }
+        )
+        #expect(proxy.presentationControllerShouldDismiss(controller))
+        native.selectedRange = NSRange(location: 0, length: 5)
+        target.toggleBold()
+        // No layout or wait for the editor's debounced HTML before trying to close.
+        #expect(!proxy.presentationControllerShouldDismiss(controller))
+        proxy.presentationControllerDidAttemptToDismiss(controller)
+        #expect(attempted == .askDeleteOrSave)
+        #expect(ComposeDismissalPolicy.decision(for: mounted.flushedDismissalState()) == .askDeleteOrSave)
+        #expect(harness.closeCount == 0)
+        await mounted.saveDraft()
+        let saved = try #require(await backend.draft(for: original.remoteID ?? original.id))
+        #expect(saved.htmlBody == "<strong>Hello</strong>")
+    }
+
     @Test(
         "actual serializer multiline output restores on iOS without rewriting HTML",
         arguments: [false, true], [false, true]

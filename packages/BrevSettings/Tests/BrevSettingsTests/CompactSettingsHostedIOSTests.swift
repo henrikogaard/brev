@@ -151,6 +151,20 @@ struct CompactSettingsHostedIOSTests {
         }
     }
 
+    @Test("Compose format choices use the selected language and retain the same stored values", arguments: ["en", "nb"])
+    func composeFormatCopy(language: String) throws {
+        let path = try #require(Bundle.module.path(forResource: language, ofType: "lproj"))
+        let bundle = try #require(Bundle(path: path))
+        let formats = ComposeMessageFormat.allCases
+        let titles = formats.map { $0.localizedTitle(in: bundle) }
+        #expect(formats.map(\.rawValue) == ["automatic", "richText", "plainText"])
+        if language == "nb" {
+            #expect(titles == ["Automatisk", "Rik tekst", "Ren tekst"])
+        } else {
+            #expect(titles == ["Automatic", "Rich Text", "Plain Text"])
+        }
+    }
+
     @available(iOS 18, *)
     @Test("Consent titles and the unavailable reason wrap without truncating at AX3", arguments: ["en", "nb"])
     func compactConsentCopy(language: String) async throws {
