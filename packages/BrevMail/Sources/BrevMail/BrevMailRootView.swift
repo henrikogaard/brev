@@ -4252,9 +4252,11 @@ public struct BrevMailRootView: View {
             // active row always escape the sidebar.
             await Task.yield()
             // A result may have opened while the request to show the list was queued.
-            guard hasSelectedMessageDestination,
-                  MailCrossAccountSearchPolicy.shouldNavigateCompactOnFolderChange(in: navigation) else { return }
-            if navigation.isHomeSelected, compactReaderHeader != nil { return }
+            guard hasSelectedMessageDestination else { return }
+            if compactReaderHeader != nil,
+               navigation.isHomeSelected || !MailCrossAccountSearchPolicy.shouldNavigateCompactOnFolderChange(in: navigation) {
+                return
+            }
             preferredCompactColumn =
                 MailRootReadingPanePresentationPolicy.compactColumnAfterSelectingFolder(
                     presentation: readingPanePresentation
