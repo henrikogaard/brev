@@ -36,7 +36,14 @@ Required:
   BREV_LIVE_IMAP_HOST, BREV_LIVE_SMTP_HOST
 Optional, needed for E4:
   BREV_LIVE_E4_EMAIL, BREV_LIVE_E4_PASSWORD, BREV_LIVE_E4_SMTP_HOST
-                             an address on a domain without DMARC
+                              an address on a domain without DMARC
+  BREV_LIVE_E4_SMTP_PORT      default: 465 for implicit TLS, 587 for STARTTLS
+  BREV_LIVE_E4_SMTP_TLS       implicit | startTLS, default: implicit
+  BREV_LIVE_E4_SMTP_USERNAME  default: BREV_LIVE_E4_EMAIL
+  BREV_LIVE_E4_AUTH           password | appPassword, default: password
+
+.env.local is read only without --env-file and when no BREV_LIVE_* variable is
+set.
 
 B's domain must publish DMARC. Both accounts must be disposable. Messages of
 this run are moved to Trash on A and deleted by UID on B. Codes, links,
@@ -72,6 +79,7 @@ while [[ $# -gt 0 ]]; do
         echo "sign-in-live-evidence: $1 needs an existing file" >&2
         exit 2
       fi
+      [[ "$1" == --token-file ]] || files[0]=""
       files+=("$2")
       shift 2
       ;;
@@ -90,6 +98,8 @@ if [[ $compile_only -eq 1 && $require_live -eq 1 ]]; then
 fi
 
 if [[ $compile_only -eq 0 ]]; then
+  # .env.local must not replace or complete the accounts chosen for this run.
+  [[ -z "$(compgen -v BREV_LIVE_)" ]] || files[0]=""
   for file in "${files[@]}"; do
     [[ -f "$file" ]] || continue
     set -a

@@ -10,7 +10,7 @@ struct DeliverySmoke {
     enum Scope {
         /// One new message with an attachment.
         case newMessage
-        /// Every scenario: six messages delivered, two withdrawn.
+        /// Every scenario: at most six messages delivered, one withdrawn.
         case all
     }
 
@@ -119,7 +119,7 @@ struct DeliverySmoke {
             }
             await reporter.step("delivery: Send Later goes out once") { try await self.sendLater() }
             await reporter.step("delivery: cancelled Send Later never goes out") { try await self.cancelSendLater() }
-            await reporter.step("delivery: a cancelled send is never duplicated") { try await self.cancelSend() }
+            await reporter.step("delivery: a send cancelled midway is never duplicated") { try await self.cancelSend() }
         }
 
         // MARK: Scenarios
@@ -202,42 +202,31 @@ struct DeliverySmoke {
             try await backend.discard(draftID: draft.id, sourceID: sourceID)
         }
 
-        /// Undo Send withdraws a message before the backend is called. This covers the
-        /// harder case, a send whose task is cancelled: withdrawn or sent, never both.
+        /// Undo Send withdraws a message before the backend is called. This covers the harder case:
+        /// the task is cancelled when the server has the whole message but has not confirmed it.
+        /// Brev asks the user to check Sent then, and must not send the message again.
         private func cancelSend() async throws {
-            let draft = makeDraft("cancelled")
-            let backend = backend
+            let backend = try await smoke.sender.connect { CancellingSMTPTransport() }
             let sourceID = sourceID
-            let send = Task {
-                while !Task.isCancelled {
-                    await Task.yield()
-                }
-                return try await backend.send(draft: draft, sourceID: sourceID)
-            }
-            send.cancel()
-            var copies: Int?
-            switch await send.result {
-            case .success(let result):
-                copies = result.warnings.contains(.queuedForRetry) ? 0 : 1
-            case .failure(SMTPClientError.deliveryOutcomeUnknown), .failure(is CancellationError):
-                // Brev asks the user to check Sent. Zero or one copy is correct, two is not.
-                copies = nil
-            case .failure:
-                copies = 0
-            }
+            let draft = makeDraft("cancelled")
+            let fixture = track(draft, "send cancelled midway", copies: nil)
+            let outcome = await Task { try await backend.send(draft: draft, sourceID: sourceID) }.result
             // A retry queued by the cancelled attempt must not go out later.
             await backend.extensionService(OutboxManaging.self)?.discardAllMutations()
-            let fixture = track(draft, "cancelled send", copies: copies)
-            if copies == nil { try await Task.sleep(nanoseconds: 20_000_000_000) }
-            let observation = try await observe(fixture, waitingForArrival: copies == 1)
-            guard let copies else {
-                guard observation.delivered <= 1 else { throw SmokeError("the recipient has \(observation.delivered) copies") }
-                print("INFO delivery: the cancelled send reported an unknown outcome, \(observation.delivered) arrived")
-                return
+            await backend.disconnect()
+            switch outcome {
+            case .success(let result) where result.warnings.contains(.queuedForRetry):
+                throw SmokeError("Brev queued the message again, although the server may have accepted it")
+            case .success, .failure(SMTPClientError.deliveryOutcomeUnknown), .failure(is CancellationError):
+                break
+            case .failure(let error):
+                throw error
             }
-            try observation.require(copies: copies)
-            print("INFO delivery: the cancelled send was \(copies == 1 ? "already sent" : "withdrawn")")
-            if copies == 0 { try? await backend.discard(draftID: draft.id, sourceID: sourceID) }
+            // One copy is likely and none is correct too. finish() counts again for a slow second copy.
+            _ = try await poll(60, every: 5) { try await !self.deliveredCopies(fixture).isEmpty }
+            let delivered = try await deliveredCopies(fixture).count
+            guard delivered <= 1 else { throw SmokeError("the recipient has \(delivered) copies, expected at most 1") }
+            print("INFO delivery: the send cancelled midway arrived \(delivered) time(s)")
         }
 
         // MARK: Finish
@@ -293,7 +282,10 @@ struct DeliverySmoke {
         private func track(_ draft: Draft, _ label: String, copies: Int?, alsoToSender: Bool = false) -> IMAPSmokeFixture {
             let fixture = IMAPSmokeFixture(
                 subject: draft.subject,
-                messageID: MIMEMessageBuilder.messageIDHeaderValue(draftID: draft.id, fromEmail: smoke.sender.email)
+                // The connector sends with a lowercase domain.
+                messageID: MIMEMessageBuilder.messageIDHeaderValue(
+                    draftID: draft.id, fromEmail: smoke.sender.email.lowercased()
+                )
             )
             submitted.append(Submitted(label: label, fixture: fixture, copies: copies, alsoToSender: alsoToSender))
             return fixture
@@ -383,5 +375,21 @@ struct DeliverySmoke {
         private static func bareIdentifier(_ value: String) -> String {
             value.trimmingCharacters(in: CharacterSet(charactersIn: "<> \t"))
         }
+    }
+}
+
+/// Cancels the sending task right after the message is written, before the server's answer is read.
+private final class CancellingSMTPTransport: SMTPSessionTransport {
+    private let network = NetworkSMTPSessionTransport()
+
+    func connect(to server: MailServerSettings) async throws { try await network.connect(to: server) }
+    func upgradeToTLS(server: MailServerSettings) async throws { try await network.upgradeToTLS(server: server) }
+    func readLine() async throws -> String { try await network.readLine() }
+    func writeLine(_ line: String) async throws { try await network.writeLine(line) }
+    func disconnect() async { await network.disconnect() }
+
+    func writeData(_ data: Data) async throws {
+        try await network.writeData(data)
+        withUnsafeCurrentTask { $0?.cancel() }
     }
 }

@@ -35,6 +35,15 @@ expect "--compile-only cannot be combined with a live run" 2 "cannot be combined
 expect "a missing env file is an error" 2 "existing file" "$SCRIPT" --env-file "$SCRATCH/none"
 expect "an unknown flag is an error" 2 "unknown argument" "$SCRIPT" --unknown
 
+# .env.local may describe another account, so it must not replace or complete the one chosen for the run.
+printf 'BREV_LIVE_JMAP_%s\n' EMAIL=daily@example.invalid TOKEN=x SESSION_URL=jmap.invalid >"$SCRATCH/.env.local"
+printf 'BREV_LIVE_JMAP_EMAIL=a@example.invalid\n' >"$SCRATCH/live.env"
+expect ".env.local is read when nothing else is set" 2 "pass --require-live" "$SCRIPT"
+expect ".env.local does not complete an exported account" 2 "missing: BREV_LIVE_JMAP_TOKEN BREV_LIVE_JMAP_SESSION_URL" \
+  BREV_LIVE_JMAP_EMAIL=a@example.invalid "$SCRIPT" --require-live
+expect ".env.local does not complete --env-file" 2 "missing: BREV_LIVE_JMAP_TOKEN BREV_LIVE_JMAP_SESSION_URL" \
+  "$SCRIPT" --require-live --env-file "$SCRATCH/live.env"
+
 RUNNER="$ROOT/scripts/LiveJMAPSmoke.swift"
 if grep -Eq 'flushFolder|\.standard\(' "$RUNNER"; then
   fail "the JMAP smoke must not empty folders or use the app's own Keychain and cache"

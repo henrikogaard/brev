@@ -172,7 +172,9 @@ func run() async -> Int32 {
             let result = try await backend.send(draft: draft)
             if let sentID = result.sentMessageID { owned.capture(message: sentID) }
             guard result.scheduledFor != nil else { throw SmokeError("the message was not scheduled") }
-            guard try await search(draft.subject, in: folder(.inbox)).isEmpty else {
+            // Look just before it is due. Right after the send, even an unheld message has not arrived yet.
+            try await Task.sleep(nanoseconds: UInt64(max(0, due.timeIntervalSinceNow - 5) * 1_000_000_000))
+            guard try await owned.capture(search(draft.subject, in: folder(.inbox)), subject: draft.subject).isEmpty else {
                 throw SmokeError("the message arrived before it was due")
             }
             try await Task.sleep(nanoseconds: UInt64(max(0, due.timeIntervalSinceNow) * 1_000_000_000))
@@ -184,7 +186,11 @@ func run() async -> Int32 {
             // Later duplicates are counted after a pause.
             try await Task.sleep(nanoseconds: 20_000_000_000)
             arrived = try await owned.capture(search(draft.subject, in: folder(.inbox)), subject: draft.subject)
-            guard arrived.count == 1 else { throw SmokeError("the recipient has \(arrived.count) copies, expected 1") }
+            let drafts = try await owned.capture(search(draft.subject, in: folder(.drafts)), subject: draft.subject)
+            // Sent is not counted: a server with a Scheduled mailbox may keep the copy there.
+            try DeliveryObservation(
+                warnings: result.warnings.map(\.rawValue), delivered: arrived.count, sent: 1, drafts: drafts.count
+            ).require(copies: 1)
         }
     } else {
         reporter.skip("Send Later is held, then arrives once", "the server does not support delayed sending")
@@ -208,6 +214,8 @@ func run() async -> Int32 {
             guard try await search(delivered.subject, in: folder(.trash)).contains(where: { $0.id == delivered.id }) else {
                 throw SmokeError("the message is not in Trash")
             }
+            // A search does not update Brev's cache. Brev only destroys a message it has listed in Trash.
+            _ = try await backend.messages(in: folder(.trash), pageToken: nil)
             try await backend.delete(messageIDs: [delivered.id])
             guard try await !search(delivered.subject).contains(where: { $0.id == delivered.id }) else {
                 throw SmokeError("the message is still on the server")
@@ -228,11 +236,13 @@ func run() async -> Int32 {
     }
 
     await reporter.step("cleanup") {
-        for id in owned.messages.sorted() {
-            // The first delete moves a message to Trash and the second removes it. The ID may already be gone.
-            for _ in 0 ..< 2 {
+        // The first round moves messages to Trash. Once Brev has listed Trash, the second removes them.
+        // An ID may already be gone, so the count below decides whether cleanup worked.
+        for _ in 0 ..< 2 {
+            for id in owned.messages.sorted() {
                 try? await backend.delete(messageIDs: [id])
             }
+            _ = try? await backend.messages(in: folder(.trash), pageToken: nil)
         }
         for id in owned.folders.sorted() {
             try? await backend.deleteFolder(id: id)

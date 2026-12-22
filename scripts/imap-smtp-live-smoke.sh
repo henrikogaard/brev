@@ -19,7 +19,8 @@ operation used by the app so live QA covers the notification-capable backend
 surface even when no external new-mail event is injected during the smoke.
 Missing live credentials produce a clean skip and exit 0, or exit 2 with
 --require-live. With credentials the run still refuses to start without
---require-live.
+--require-live. The file .env.local is read only when no BREV_LIVE_* variable
+is set.
 
 Required for IMAP smoke:
   BREV_LIVE_MAIL_EMAIL
@@ -48,8 +49,8 @@ expected to emit same-account APPEND notifications.
 
 Sending is never automatic. --send-test-message sends one message with an
 attachment. --exercise-delivery sends that message, a reply, a reply to all, a
-forward, a Send Later message, a cancelled Send Later and a cancelled send (at
-most six messages reach the recipient). Both go through
+forward, a Send Later message, a cancelled Send Later and a send cancelled
+midway (at most six messages reach the recipient). Both go through
 IMAPAccountConnector.standard and fail unless every message arrives exactly
 once and intact, Sent holds exactly one copy, no draft is left and the send
 returned no warning. Counts are taken again after a pause, which finds a second
@@ -330,7 +331,8 @@ missing_required_vars() {
 }
 
 if [[ $compile_only -eq 0 ]]; then
-  if [[ -f "$ROOT/.env.local" ]]; then
+  # .env.local must not replace or complete the account chosen for this run.
+  if [[ -z "$(compgen -v BREV_LIVE_)" && -f "$ROOT/.env.local" ]]; then
     set -a
     # shellcheck disable=SC1091
     source "$ROOT/.env.local"

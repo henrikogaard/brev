@@ -38,6 +38,16 @@ expect "--compile-only cannot be combined with a live run" 2 "cannot be combined
 expect "an unknown direction is an error" 2 "gmail or imap" "$SCRIPT" --only jmap
 expect "an unknown flag is an error" 2 "unknown argument" "$SCRIPT" --unknown
 
+# .env.local may describe other accounts, so it must not replace or complete those chosen for the run.
+printf '%s\n' "${credentials[@]}" >"$SCRATCH/.env.local"
+printf 'BREV_LIVE_MAIL_EMAIL=a@example.invalid\n' >"$SCRATCH/live.env"
+printf 'BREV_LIVE_GMAIL_REFRESH_TOKEN=y\n' >"$SCRATCH/token.env"
+expect ".env.local is read when only a token file is given" 2 "pass --require-live" "$SCRIPT" --token-file "$SCRATCH/token.env"
+expect ".env.local does not complete exported accounts" 2 "BREV_LIVE_MAIL_PASSWORD" \
+  BREV_LIVE_MAIL_EMAIL=a@example.invalid "$SCRIPT" --require-live
+expect ".env.local does not complete --env-file" 2 "BREV_LIVE_MAIL_PASSWORD" \
+  "$SCRIPT" --require-live --env-file "$SCRATCH/live.env" --token-file "$SCRATCH/token.env"
+
 cat "$ROOT/scripts/LiveSmokeSupport.swift" "$ROOT/scripts/LiveSignInCases.swift" >"$SCRATCH/check.swift"
 cat >>"$SCRATCH/check.swift" <<'EOF'
 
@@ -100,5 +110,11 @@ if grep -Eq '\.(deleteFolder|flushFolder|emptyTrash|batchDelete|deleteMessage)\(
   fail "the evidence runner may only trash or delete messages it sent"
 fi
 pass "no folder-wide mutations"
+
+# Both directions of a case share a subject, so a sent copy can only be told apart by its Message-ID.
+if grep -Eq 'fixtures\[[^]]*subject\]' "$ROOT/scripts/LiveSignInEvidence.swift"; then
+  fail "sent messages must be looked up by Message-ID"
+fi
+pass "sent messages are looked up by Message-ID"
 
 echo "test-sign-in-live-evidence: all checks passed"

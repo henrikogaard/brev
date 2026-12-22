@@ -64,6 +64,11 @@ refuses "a recipient other than the described mailbox" "must be the test account
   BREV_LIVE_SMOKE_SEND_TO=someone@example.invalid BREV_LIVE_RECIPIENT_EMAIL=b@example.invalid \
   BREV_LIVE_RECIPIENT_PASSWORD=x BREV_LIVE_RECIPIENT_IMAP_HOST=imap.invalid "$SCRIPT" --require-live --send-test-message
 
+# .env.local may describe another account, so it must not fill in what the run left out.
+printf 'BREV_LIVE_SMOKE_SEND_TO=a@example.invalid\n' >"$SCRATCH/.env.local"
+refuses "a recipient that only .env.local names" "BREV_LIVE_SMOKE_SEND_TO" "$SCRIPT" --require-live --exercise-delivery
+rm "$SCRATCH/.env.local"
+
 # The delivery proof must keep using the app's connector and scoped, permanent deletes.
 grep -q 'IMAPAccountConnector.standard(' "$ROOT/scripts/LiveMailAccount.swift" \
   || fail "the delivery proof must connect through IMAPAccountConnector.standard"

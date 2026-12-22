@@ -55,7 +55,9 @@ struct LiveMailAccount: Sendable {
     /// Connects through the connector the app uses, with stores that end with this run.
     /// Every call starts from empty caches, like an account that was just added.
     /// An account without an SMTP server is restored instead of added, which skips the SMTP check.
-    func connect() async throws -> IMAPSMTPBackend {
+    func connect(
+        smtpTransport: @escaping IMAPAccountConnector.SMTPTransportFactory = { NetworkSMTPSessionTransport() }
+    ) async throws -> IMAPSMTPBackend {
         let account = BrevAccount(
             id: configuration.accountID,
             displayName: configuration.displayName,
@@ -75,7 +77,8 @@ struct LiveMailAccount: Sendable {
             offlineMutationQueue: { OfflineMutationQueueStorage.queue(accountID: $0) },
             offlineMutationConflictStore: { OfflineMutationQueueStorage.conflictStore(accountID: $0) },
             relatedConversationConsent: nil,
-            attachmentIndexConsent: nil
+            attachmentIndexConsent: nil,
+            smtpTransportFactory: smtpTransport
         )
         guard hasOutgoingServer else {
             guard let backend = try await connector.restore(account) else { throw SmokeError("the account did not connect") }
@@ -96,6 +99,13 @@ struct LiveMailAccount: Sendable {
         )).backend
     }
 
+    /// Signs in to the SMTP server without sending anything.
+    func checkOutgoingLogin() async throws {
+        try await SMTPSessionClient(transport: NetworkSMTPSessionTransport()).loginAndValidateCredentials(
+            configuration: configuration, credential: credential
+        )
+    }
+
     /// Submits prepared bytes over SMTP. The only way to send headers Brev itself never writes.
     func submit(_ message: Data, to recipient: String) async throws {
         try await SMTPSessionClient(transport: NetworkSMTPSessionTransport()).loginAndSubmitMessage(
@@ -108,8 +118,17 @@ struct LiveMailAccount: Sendable {
     /// Copies of `fixture` in `folderID`, matched on subject and Message-ID and
     /// recorded in the scope so that only they can be removed later.
     func copies(of fixture: IMAPSmokeFixture, in folderID: Folder.ID) async throws -> [IMAPMessageListing] {
+        let page = try await search(fixture.subject, in: folderID)
+        let owned = Set(fixture.ownedUIDs(in: page.messages.map { ($0.uid, $0.subject, $0.messageID) }))
+        for uid in owned {
+            try await scope.record(folder: folderID, uid: uid, uidValidity: page.uidValidity)
+        }
+        return page.messages.filter { owned.contains($0.uid) }
+    }
+
+    private func search(_ subject: String, in folderID: Folder.ID) async throws -> IMAPMessageListingPage {
         // One rare word: some servers reject searches for several words.
-        let word = fixture.subject.components(separatedBy: " ").max { $0.count < $1.count } ?? fixture.subject
+        let word = subject.components(separatedBy: " ").max { $0.count < $1.count } ?? subject
         let page = try await session().loginAndSearchMessagePage(
             configuration: configuration,
             credential: credential,
@@ -118,11 +137,7 @@ struct LiveMailAccount: Sendable {
             limit: 50
         )
         guard page.nextPageToken == nil else { throw SmokeScopeError.unverifiedTarget }
-        let owned = Set(fixture.ownedUIDs(in: page.messages.map { ($0.uid, $0.subject, $0.messageID) }))
-        for uid in owned {
-            try await scope.record(folder: folderID, uid: uid, uidValidity: page.uidValidity)
-        }
-        return page.messages.filter { owned.contains($0.uid) }
+        return page
     }
 
     /// Permanently removes this run's copies from the given folders and returns how many.
@@ -156,12 +171,16 @@ struct LiveMailAccount: Sendable {
                     removed += uids.count
                 }
             }
+        }
+        // A provider that rewrites the Message-ID hides a copy from the search above. Count by subject once
+        // every fixture is gone, but delete nothing here: the subject alone does not prove ownership.
+        var left = 0
+        for subject in Set(fixtures.map(\.subject)) {
             for folder in searched {
-                guard try await copies(of: fixture, in: folder.id).isEmpty else {
-                    throw SmokeError("a message from this run is still on the server")
-                }
+                left += try await search(subject, in: folder.id).messages.filter { $0.subject == subject }.count
             }
         }
+        guard left == 0 else { throw SmokeError("\(left) message(s) with this run's subject are still on the server") }
         return removed
     }
 

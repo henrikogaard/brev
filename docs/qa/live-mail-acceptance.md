@@ -43,7 +43,9 @@ BREV_LIVE_JMAP_TOKEN=
 BREV_LIVE_JMAP_SESSION_URL=
 ```
 
-`--help` on each script lists the optional settings, such as ports.
+`--help` on each script lists the optional settings, such as ports. A loaded file
+is the only source: the scripts ignore `.env.local` once a `BREV_LIVE_*` variable
+is set.
 
 ## Order of work
 

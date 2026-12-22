@@ -210,7 +210,8 @@ final class IMAPReceiver: SignInReceiver {
     let backend: IMAPSMTPBackend
     private let folders: [Folder]
     private let inbox: Folder
-    /// Gmail may replace the Message-ID of a message it sends, so the real one is kept here.
+    /// Gmail may replace the Message-ID of a message it sends, so the real one is kept here. The key is
+    /// the original Message-ID, because a case has the same subject in both directions.
     private(set) var fixtures: [String: IMAPSmokeFixture] = [:]
     private(set) var receivingServer: String
 
@@ -232,7 +233,7 @@ final class IMAPReceiver: SignInReceiver {
     }
 
     func record(_ message: SignInMessage, sentAs messageID: String) {
-        fixtures[message.subject] = IMAPSmokeFixture(subject: message.subject, messageID: messageID)
+        fixtures[message.messageID] = IMAPSmokeFixture(subject: message.subject, messageID: messageID)
     }
 
     private func locate(_ message: SignInMessage, in folder: Folder) async throws -> String? {
@@ -277,7 +278,7 @@ final class IMAPReceiver: SignInReceiver {
 
     func assessAfterReconnect(_ message: SignInMessage, send: () async throws -> Void) async throws -> SignInTrustAssessment {
         try await send()
-        guard let fixture = fixtures[message.subject] else { throw SmokeScopeError.unverifiedTarget }
+        guard let fixture = fixtures[message.messageID] else { throw SmokeScopeError.unverifiedTarget }
         // Watch the server directly, so that only the new connection lists the message in Brev.
         guard try await poll(300, every: 5, { try await !account.copies(of: fixture, in: inbox.id).isEmpty }) else {
             throw SmokeError("the message did not arrive in Inbox within 5 minutes")
@@ -295,7 +296,7 @@ final class IMAPReceiver: SignInReceiver {
 
     func removeMessages(_ messages: [SignInMessage]) async throws -> Int {
         try await account.removeCopies(
-            of: messages.map { fixtures[$0.subject] ?? IMAPSmokeFixture(subject: $0.subject, messageID: $0.messageID) },
+            of: messages.map { fixtures[$0.messageID] ?? IMAPSmokeFixture(subject: $0.subject, messageID: $0.messageID) },
             folders: folders
         )
     }
@@ -445,6 +446,10 @@ func run() async -> Int32 {
             ? nil
             : try LiveMailAccount.load(identity: "BREV_LIVE_E4_", servers: "BREV_LIVE_E4_", incoming: false)
         reporter.protect(failingSender?.secrets ?? [])
+        if let failingSender {
+            try await failingSender.checkOutgoingLogin()
+            reporter.pass("sign in to the E4 sender")
+        }
         gmail = try await GmailReceiver(LiveGmailAccount.signIn(reporter: reporter, workDirectory: workDirectory))
         reporter.pass("connect the Gmail account")
         imap = try await IMAPReceiver(imapAccount)
@@ -482,7 +487,7 @@ func run() async -> Int32 {
 
     // Received and Sent copies, on both accounts. Late arrivals are looked up again here.
     await reporter.step("cleanup") {
-        let sentFromGmail = toIMAP.map { (imap.fixtures[$0.subject]?.messageID ?? $0.messageID, $0.subject) }
+        let sentFromGmail = toIMAP.map { (imap.fixtures[$0.messageID]?.messageID ?? $0.messageID, $0.subject) }
         let trashed = try await gmail.removeMessages(toGmail) + gmail.removeMessages(sentFromGmail)
         let removed = try await imap.removeMessages(toGmail + toIMAP)
         print("Moved \(trashed) Gmail messages to Trash and deleted \(removed) IMAP messages.")

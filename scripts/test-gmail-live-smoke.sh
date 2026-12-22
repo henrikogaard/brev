@@ -49,6 +49,15 @@ output="$(env BREV_LIVE_GMAIL_REFRESH_TOKEN="x" BREV_LIVE_GMAIL_CLIENT_ID="x" "$
 grep -q -- "--require-live" <<<"$output" || fail "the refusal should name --require-live; got: $output"
 pass "credentials without --require-live are refused"
 
+# .env.local may describe another account, so it must not complete the one chosen for the run.
+printf 'BREV_LIVE_GMAIL_%s\n' REFRESH_TOKEN=x CLIENT_ID=x >"$SCRATCH/.env.local"
+status=0
+output="$(env -u BREV_LIVE_GMAIL_CLIENT_ID BREV_LIVE_GMAIL_REFRESH_TOKEN="y" "$SCRIPT" --require-live 2>&1)" || status=$?
+rm "$SCRATCH/.env.local"
+[[ $status -eq 2 ]] || fail "an incomplete account should exit 2, got $status: $output"
+grep -q "missing: BREV_LIVE_GMAIL_CLIENT_ID" <<<"$output" || fail ".env.local completed an exported account; got: $output"
+pass ".env.local does not complete an exported account"
+
 # --sign-in needs a token file and a client ID.
 status=0
 env -u BREV_LIVE_GMAIL_CLIENT_ID "$SCRIPT" --sign-in >/dev/null 2>&1 || status=$?

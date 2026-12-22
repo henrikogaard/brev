@@ -31,7 +31,8 @@ The account mails only itself: at most two messages. Everything is tagged with
 a random run tag. Only message, draft and folder IDs captured by the run are
 deleted. Empty Trash and whole-folder operations are never used.
 
---env-file sources a mode-600 file with the variables above.
+--env-file sources a mode-600 file with the variables above. .env.local is read
+only without --env-file and when no BREV_LIVE_* variable is set.
 --compile-only builds the runner and makes no network calls.
 USAGE
 }
@@ -66,13 +67,14 @@ if [[ $compile_only -eq 1 && $require_live -eq 1 ]]; then
 fi
 
 if [[ $compile_only -eq 0 ]]; then
-  for file in "$ROOT/.env.local" "$env_file"; do
-    [[ -n "$file" && -f "$file" ]] || continue
+  # .env.local must not replace or complete the account chosen for this run.
+  if [[ -z "$env_file" && -z "$(compgen -v BREV_LIVE_)" ]]; then env_file="$ROOT/.env.local"; fi
+  if [[ -f "$env_file" ]]; then
     set -a
     # shellcheck disable=SC1090
-    source "$file"
+    source "$env_file"
     set +a
-  done
+  fi
   missing=()
   for name in BREV_LIVE_JMAP_EMAIL BREV_LIVE_JMAP_TOKEN BREV_LIVE_JMAP_SESSION_URL; do
     [[ -n "${!name:-}" ]] || missing+=("$name")

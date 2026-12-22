@@ -39,7 +39,9 @@ Empty Trash, Empty Spam, Block Sender and cascading label deletion stay offline.
 your browser and writes BREV_LIVE_GMAIL_REFRESH_TOKEN=... to --token-file with
 mode 600. It never prints the token. It reads BREV_LIVE_GMAIL_CLIENT_ID and
 BREV_LIVE_GMAIL_CLIENT_SECRET from the environment. Pass the same file with
---token-file in a later run, or source it into .env.local.
+--token-file in a later run.
+
+.env.local is read only when no BREV_LIVE_* variable is set.
 
 --compile-only builds the generated runner and makes no network calls.
 
@@ -99,7 +101,8 @@ if [[ $compile_only -eq 1 && $sign_in -eq 1 ]]; then
   exit 2
 fi
 
-if [[ $compile_only -eq 0 && -f "$ROOT/.env.local" ]]; then
+# .env.local must not replace or complete the account chosen for this run.
+if [[ $compile_only -eq 0 && -z "$(compgen -v BREV_LIVE_)" && -f "$ROOT/.env.local" ]]; then
   set -a
   # shellcheck disable=SC1091
   source "$ROOT/.env.local"
