@@ -435,7 +435,8 @@ public actor PIMContactWriteService {
             throw error
         }
         try await store(
-            saved, afterPhoto: change, madeAt: operation.createdAt, isSent: true, since: cached, source: source
+            saved, afterPhoto: change, madeAt: operation.createdAt, isSent: true, sentVersion: cached.providerVersion,
+            since: cached, source: source
         )
         await offlineQueue?.settlePhotoChoices(of: saved, madeAt: operation.createdAt)
         // No ETag, because an edit that came in meanwhile must notice a change from another device.
@@ -443,12 +444,13 @@ public actor PIMContactWriteService {
     }
 
     /// Stores a contact after the request with the photo it has from `madeAt`. `before` is the copy that
-    /// was in the cache when the request started.
+    /// was in the cache when the request started, and `sentVersion` the ETag that the contact had then.
     private func store(
         _ contact: PIMContact,
         afterPhoto change: PIMContactPhotoChange,
         madeAt: Date,
         isSent: Bool,
+        sentVersion: String?,
         since before: PIMContact?,
         superseding staleID: PIMContact.ID? = nil,
         source: PIMSource
@@ -467,15 +469,23 @@ public actor PIMContactWriteService {
             shown.photoData = current?.photoData
         }
         if current != before {
-            // The contact was edited or synced in the meantime, so only the photo is taken over. An address
-            // from the sync can be that of a photo that the user has replaced.
+            // The contact was edited or synced in the meantime. An address from the sync can be that of a photo
+            // that the user has replaced.
             guard var merged = current,
                   (merged.photoURL, merged.photoData) == (before?.photoURL, before?.photoData)
                   || (merged.photoURL != nil && [change.replacedPhotoURL, newest?.replacedURL].contains(merged.photoURL))
             else { return }
-            merged.photoURL = shown.photoURL
-            merged.photoData = shown.photoData
-            shown = merged
+            let waiting = await (try? offlineQueue?.pendingWrites(for: contact.sourceID)) ?? []
+            let hasLaterEdit = waiting.contains {
+                !$0.isPhotoOnly && $0.payload.targetProviderItemKey == contact.providerItemKey && $0.createdAt > madeAt
+            }
+            // A sync that has not seen the new photo is older than the contact in Google's answer. Without that
+            // answer, or with a later edit in the cache, only the photo is taken over.
+            if !isSent || contact.providerVersion == sentVersion || hasLaterEdit {
+                merged.photoURL = shown.photoURL
+                merged.photoData = shown.photoData
+                shown = merged
+            }
         }
         try await store(shown, superseding: staleID)
     }
@@ -690,6 +700,7 @@ public actor PIMContactWriteService {
         var photoChange = photoChange
         var photoFailure: (any Error)?
         var before: PIMContact?
+        var sentVersion: String?
         switch source.provider {
         case .google:
             let token = try await googleToken(for: source)
@@ -700,6 +711,7 @@ public actor PIMContactWriteService {
                 )
             }
             updated.providerVersion = result.etag
+            sentVersion = result.etag
             // The same photo is on its way already, and the user has not chosen another one since. That
             // request puts it in the queue if it fails.
             if let sent = photosOnTheWay[updated.providerItemKey], sent.photo == updated.photoData,
@@ -743,8 +755,8 @@ public actor PIMContactWriteService {
             try await store(record, superseding: supersedingID)
         } else {
             try await store(
-                record, afterPhoto: photoChange, madeAt: madeAt, isSent: photoFailure == nil, since: before,
-                superseding: supersedingID, source: source
+                record, afterPhoto: photoChange, madeAt: madeAt, isSent: photoFailure == nil, sentVersion: sentVersion,
+                since: before, superseding: supersedingID, source: source
             )
             var waiting: PIMOfflineWriteOperation.ID?
             if let photoFailure {

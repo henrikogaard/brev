@@ -180,10 +180,17 @@ private actor PhotoSequence {
     private func check() async throws {
         guard !isSaving else { return }
         // A sync can leave out a photo that waits, but an older one would look like a new choice to the next edit.
-        let photo = try await subject().photoData
-        #expect(photo == nil || photo == newestPhoto, story)
+        let contact = try await subject()
+        #expect(contact.photoData == nil || contact.photoData == newestPhoto, story)
+        let conflicts = try await fixture.queue.allConflicts()
+        if conflicts.isEmpty, try await fixture.queue.allPendingWrites().isEmpty,
+           let photoURL = contact.photoURL, await photoURL == fixture.server.photoURL(of: contact.providerItemKey) {
+            // The cache has the photo that is on the server now. With an ETag from before it, the next edit would be
+            // refused although only Brev has changed the contact.
+            #expect(await contact.providerVersion == fixture.server.version(of: contact.providerItemKey), story)
+        }
         // Edits to other fields carry an ETag that Brev itself can outdate, so they are left out here.
-        let photos = try await fixture.queue.allConflicts().filter(\.operation.isPhotoOnly)
+        let photos = conflicts.filter(\.operation.isPhotoOnly)
         #expect(!photos.contains { $0.message == PIMContactWriteService.WriteError.conflict.errorDescription }, story)
     }
 
