@@ -320,6 +320,79 @@ struct SQLiteGmailAccountStoreEncryptionTests {
 
     // MARK: - Helpers
 
+    @Test("a replaced key names lost drafts and scheduled sends and keeps readable ones", arguments: [true, false])
+    func replacedKeyReportsLosses(hasFingerprint: Bool) async throws {
+        let (dir, dbURL) = Self.makeTempDatabaseURL()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let keyA = try LocalStoreCipher(rawKeyData: Data(repeating: 0xA1, count: 32))
+        let keyB = try LocalStoreCipher(rawKeyData: Data(repeating: 0xB2, count: 32))
+        let due = Date(timeIntervalSince1970: 1_800_000_000)
+        let writer = "gmail-api:sub-writer", other = "gmail-api:sub-other"
+        do {
+            let store = try SQLiteGmailAccountStore(databaseURL: dbURL, cipher: keyA)
+            for (id, email) in [(writer, "writer@example.test"), (other, "other@example.test")] {
+                try await store.replaceSnapshot(GmailAccountSnapshot(
+                    accountID: id,
+                    state: GmailAccountState(accountID: id, emailAddress: email, historyID: "77"),
+                    labels: [GmailLabel(id: "INBOX", name: "INBOX")],
+                    messages: [GmailMessage(id: "m-1", threadID: "t-1", labelIDs: ["INBOX"], snippet: "Hello")]
+                ))
+            }
+            try await store.setDraft(Draft(id: "local", subject: "Never saved"), accountID: writer)
+            for id in ["a-1", "a-2"] {
+                try await store.setAttachment(
+                    GmailStagedAttachment(
+                        id: id,
+                        draftID: "local",
+                        filename: "offer.pdf",
+                        mimeType: "application/pdf",
+                        data: Data("PDF".utf8)
+                    ),
+                    accountID: writer
+                )
+            }
+            try await store.setDraft(Draft(id: "saved", remoteID: "r-1", subject: "Also at Gmail"), accountID: writer)
+            for id in ["s-1", "s-2"] {
+                try await store.enqueueScheduledSend(
+                    Draft(id: id, subject: "Later", scheduledFor: due), rawMIME: Data("Subject: Later\r\n\r\nHi".utf8),
+                    accountID: writer
+                )
+            }
+        }
+        // Compose state from before payload encryption.
+        try Self.updateBlob(
+            dbURL, "INSERT INTO gmail_staged_drafts VALUES ('\(writer)', 'legacy', NULL, ?);",
+            blob: JSONEncoder().encode(Draft(id: "legacy", subject: "From 0.3.0"))
+        )
+        if !hasFingerprint { try Self.execute(dbURL, "DROP TABLE local_store_key;") }
+
+        var reports: [[LocalStoreRecoveryLoss]] = []
+        let store = try SQLiteGmailAccountStore(databaseURL: dbURL, cipher: keyB) { reports.append($0) }
+        #expect(reports.map { $0.filter { $0 != .init(accountName: "other@example.test") } } == [
+            [.init(accountName: "writer@example.test", localDrafts: 1, savedDrafts: 1, scheduledSends: 2)]
+        ])
+        for id in [writer, other] {
+            let state = try #require(try await store.accountState(accountID: id))
+            #expect(state.historyID == nil)
+            #expect(try await store.messages(accountID: id).isEmpty)
+            #expect(try await store.labels(accountID: id).isEmpty)
+        }
+        #expect(try await store.draft(accountID: writer, draftID: "local") == nil)
+        #expect(try await store.draft(accountID: writer, draftID: "legacy")?.subject == "From 0.3.0")
+        #expect(try await store.attachment(accountID: writer, attachmentID: "a-1") == nil)
+        #expect(try await store.scheduledSends(accountID: writer).isEmpty)
+
+        _ = try SQLiteGmailAccountStore(databaseURL: dbURL, cipher: keyB) { reports.append($0) }
+        #expect(reports.count == 1)
+    }
+
+    private static func execute(_ url: URL, _ sql: String) throws {
+        var db: OpaquePointer?
+        try #require(sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK)
+        defer { sqlite3_close(db) }
+        try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+    }
+
     private static func makeTempDatabaseURL() -> (directory: URL, databaseURL: URL) {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("brev-gmail-enc-\(UUID().uuidString)", isDirectory: true)

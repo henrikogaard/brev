@@ -1143,13 +1143,33 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
                 try execRaw("PRAGMA user_version = \(Self.currentSchemaVersion);")
             }
         case Self.currentSchemaVersion:
-            break
+            if isDiskBacked { recoverFromReplacedKey() }
         default:
             // Refuse to open any newer schema version without modifying or wiping data.
             throw JMAPAccountStoreError.unknownSchemaVersion(
                 found: version,
                 supported: Self.currentSchemaVersion
             )
+        }
+    }
+
+    /// Empties the cache when its encryption key is gone. Everything in it comes back from the server.
+    private func recoverFromReplacedKey() {
+        guard let database else { return }
+        LocalStoreKeyRecovery(database: database, cipher: cipher).recoverIfKeyWasReplaced(
+            mayContainEncryptedRows: true,
+            columns: [
+                .init("jmap_accounts", "identities_json"),
+                .init("jmap_accounts", "capabilities_json"),
+                .init("jmap_mailboxes", "folder_json"),
+                .init("jmap_headers", "header_json"),
+                .init("jmap_bodies", "body_json"),
+                .init("jmap_raw_sources", "raw_data")
+            ]
+        ) {
+            for table in ["jmap_raw_sources", "jmap_bodies", "jmap_headers", "jmap_mailboxes", "jmap_accounts"] {
+                try execRaw("DELETE FROM \(table);")
+            }
         }
     }
 

@@ -183,6 +183,45 @@ struct SQLiteSyncStoreEncryptionTests {
         }
     }
 
+    @Test("an IMAP cache accepts new pages again when its local encryption key is gone")
+    func replacedEncryptionKeyAcceptsNewPages() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("brev-sync-new-key-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("sync.sqlite")
+        let keyA = try LocalStoreCipher(rawKeyData: Data(repeating: 0xA1, count: 32))
+        let keyB = try LocalStoreCipher(rawKeyData: Data(repeating: 0xB2, count: 32))
+        let account = BrevAccount(id: "imap:reader@example.test", displayName: "Reader", emailAddress: "reader@example.test")
+        let page = IMAPHeaderPageWrite(
+            folderID: "INBOX", pageToken: nil,
+            headers: [Self.makeHeader(uid: 1, subject: "Rent"), Self.makeHeader(uid: 2, subject: "Holiday")],
+            uidValidity: 7, highestModSeq: 40, nextPageToken: nil
+        )
+        do {
+            let engine = try BrevSyncEngine(databaseURL: url, cipher: keyA)
+            try await engine.storeIMAPPage(page, account: account)
+            await engine.storeOriginalRawMessage(Data("Subject: Rent\r\n\r\nOldBodyText".utf8), for: "INBOX:1", account: account)
+            try await engine.storeIMAPSnapshot(
+                IMAPMailboxHeaderCacheSnapshot(
+                    headers: [Self.makeHeader(uid: 9, folder: "Sent", subject: "Old")],
+                    uidValidity: 3
+                ),
+                folderID: "Sent", account: account, importingLegacy: true
+            )
+        }
+
+        let engine = try BrevSyncEngine(databaseURL: url, cipher: keyB)
+        // The old watermark would hide the mail that is no longer readable.
+        #expect(try await engine.imapHeaderMetadata(folderID: "INBOX", account: account) == nil)
+        #expect(await engine.search(SearchQuery(text: "OldBodyText"), account: account).isEmpty)
+        #expect(try await !engine.hasPendingIMAPRecovery(folderID: "Sent", account: account))
+        try await engine.storeIMAPPage(page, account: account)
+        await engine.storeOriginalRawMessage(Data("Subject: Rent\r\n\r\nNewBodyText".utf8), for: "INBOX:1", account: account)
+        let snapshot = try #require(try await engine.imapHeaderSnapshot(folderID: "INBOX", account: account))
+        #expect(Set(snapshot.headers.map(\.subject)) == ["Rent", "Holiday"])
+        #expect(await engine.cachedOriginalRawMessage(for: "INBOX:1", account: account)
+            .map { String(decoding: $0, as: UTF8.self).contains("NewBodyText") } == true)
+    }
+
     @Test("wrong key and tampered BRV1 blobs fail closed across all sync store reads")
     func wrongKeyAndTamperingFailClosed() throws {
         try withDatabase { url in

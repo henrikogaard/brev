@@ -43,14 +43,16 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
     ///
     /// Defaults to `.defaultForDiskStore()` (persistent device-only Keychain key outside
     /// automated test harnesses) for Layer B AES-256-GCM payload encryption at rest.
+    /// `onKeyRecovery` receives local-only attachments that were lost because their key is gone.
     public convenience init(
         databaseURL: URL,
-        cipher: LocalStoreCipher = .defaultForDiskStore()
+        cipher: LocalStoreCipher = .defaultForDiskStore(),
+        onKeyRecovery: ([LocalStoreRecoveryLoss]) -> Void = { LocalStoreRecoveryLog.record($0) }
     ) throws {
         let directory = databaseURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         BrevStoreProtection.applyProtection()
-        try self.init(databasePath: databaseURL.path, isInMemory: false, cipher: cipher)
+        try self.init(databasePath: databaseURL.path, isInMemory: false, cipher: cipher, onKeyRecovery: onKeyRecovery)
     }
 
     /// Opens an in-memory SQLite database (`:memory:`) for isolated unit tests.
@@ -64,7 +66,12 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try self.init(databasePath: ":memory:", isInMemory: true, cipher: cipher)
     }
 
-    private init(databasePath: String, isInMemory: Bool, cipher: LocalStoreCipher) throws {
+    private init(
+        databasePath: String,
+        isInMemory: Bool,
+        cipher: LocalStoreCipher,
+        onKeyRecovery: ([LocalStoreRecoveryLoss]) -> Void = { _ in }
+    ) throws {
         self.isInMemory = isInMemory
         self.cipher = cipher
         var pointer: OpaquePointer?
@@ -77,7 +84,7 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         sqlite3_busy_timeout(pointer, 3000)
 
         do {
-            try configureAndMigrate()
+            try configureAndMigrate(onKeyRecovery: onKeyRecovery)
         } catch let error as MicrosoftGraphAccountStoreError {
             sqlite3_close(pointer)
             throw error
@@ -1419,7 +1426,7 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
 
     // MARK: Schema & migration
 
-    private func configureAndMigrate() throws {
+    private func configureAndMigrate(onKeyRecovery: ([LocalStoreRecoveryLoss]) -> Void) throws {
         try execute("PRAGMA foreign_keys = ON;")
         if !isInMemory {
             try executeScript("PRAGMA journal_mode = WAL;")
@@ -1443,7 +1450,10 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
                 supported: Self.currentSchemaVersion
             )
         }
-        guard version < Self.currentSchemaVersion else { return }
+        guard version < Self.currentSchemaVersion else {
+            if !isInMemory { recoverFromReplacedKey(database: database, onKeyRecovery: onKeyRecovery) }
+            return
+        }
 
         try begin()
         do {
@@ -1454,6 +1464,52 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             try? rollback()
             throw error
         }
+    }
+
+    /// Drops cached mail and unreadable compose state when their encryption key is gone.
+    /// Accounts, folders, categories and added shared mailboxes are not encrypted and stay.
+    private func recoverFromReplacedKey(
+        database: OpaquePointer,
+        onKeyRecovery: ([LocalStoreRecoveryLoss]) -> Void
+    ) {
+        let recovery = LocalStoreKeyRecovery(database: database, cipher: cipher)
+        var losses: [LocalStoreRecoveryLoss] = []
+        let recovered = recovery.recoverIfKeyWasReplaced(
+            mayContainEncryptedRows: true,
+            columns: [
+                .init("graph_messages", "header_json"),
+                .init("graph_staged_drafts", "draft_json"),
+                .init("graph_staged_attachments", "filename"),
+                .init("graph_bodies", "body_json"),
+                .init("graph_raw_sources", "raw_data"),
+                .init("graph_staged_attachments", "data"),
+                .init("graph_attachments", "data")
+            ]
+        ) {
+            // The folder link stays with its folders. A message link would skip the discarded mail.
+            try executeScript("""
+            DELETE FROM graph_messages;
+            DELETE FROM graph_bodies;
+            DELETE FROM graph_raw_sources;
+            DELETE FROM graph_attachments;
+            DELETE FROM graph_delta_links WHERE scope_key != '\(Self.folderDeltaScopeKey)';
+            """)
+            // Every staged draft was saved to the server first, so only unsent attachments can be lost.
+            _ = try recovery.deleteUnreadableRows(
+                table: "graph_staged_drafts", encryptedColumns: ["draft_json"], returning: []
+            )
+            let attachments = try recovery.deleteUnreadableRows(
+                table: "graph_staged_attachments", encryptedColumns: ["filename", "data"],
+                returning: ["account_id", "draft_id", "remote_attachment_id"]
+            )
+            let localOnly = Dictionary(grouping: attachments.filter { $0[2] == nil }) { $0[0] ?? "" }
+            losses = localOnly.sorted { $0.key < $1.key }.map { accountID, rows in
+                let prefix = "\(BrevAccount.microsoftGraphBackendIdentifier):"
+                let name = accountID.hasPrefix(prefix) ? String(accountID.dropFirst(prefix.count)) : accountID
+                return LocalStoreRecoveryLoss(accountName: name, localDrafts: Set(rows.map { $0[1] }).count)
+            }
+        }
+        if recovered { onKeyRecovery(losses) }
     }
 
     private static let schemaSQL = """
