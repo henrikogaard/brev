@@ -1,5 +1,16 @@
 # Worklog
 
+## 2026-12-22 — Unknown outcomes, permanent deletes and missing keys (#278, #281, #284, #239, #3)
+
+- A send, copy or create whose answer was lost has an unknown outcome. Never repeat it automatically. IMAP copies are marked for review before they run. Graph and JMAP sends report possible delivery. Google Tasks and Contacts have no lookup by ID, so those creates wait for the user.
+- A permanent delete needs current proof from the server. JMAP reads `mailboxIds` first and destroys an email only when Trash or Junk is its last mailbox. Graph deletes permanently only from the folder it resolves as `deleteditems`. A folder name never decides this.
+- IMAP and Graph drafts are staged locally before upload. A copy the server never confirmed is listed in Drafts but not uploaded automatically. JMAP staging is in memory only and is lost when Brev quits.
+- A Mac compose window closes only after a successful save. On iOS, leaving the app stops the Undo Send countdown, because iOS can cut off a send without a known result.
+- 0.3.0 schedules without a draft revision stay on hold for good. The user cancels them and sends again from Drafts.
+- Each encrypted mail store keeps a one-way fingerprint of its key. Data is discarded only when the fingerprint differs and a row is unreadable. A store without a fingerprint needs at least two encrypted rows and none readable. Agent Memory and the semantic search index have no such recovery yet.
+- Graph stores well-known folder IDs and unfinished listings in the existing delta table without a schema change. Raising a schema version prevents going back to an older build, so do it only when needed.
+- Do not add a String Catalog key that differs from an existing key only in letter case. Xcode's symbol generation fails the build.
+
 ## 2026-12-22 — Keeping the last confirmed state during partial updates (#278, #281, #284, #239, #3)
 
 - A Mac window can defer closing for an attachment upload. Forced teardown cannot keep the window open or recover bytes the provider never accepted. Keep the matching recovery record pointed at the last successful write, including a replacement IMAP UID.
