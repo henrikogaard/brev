@@ -204,6 +204,13 @@ struct GmailDeviceOnlyDraftTests {
         try await removal.apply(to: draft, backend: backend, mailbox: mailbox)
 
         draft.htmlBody = "<p>Written afterwards</p>"
+        if removal == .fromBrevsList {
+            // The file left with the row. ComposeView stages it again when the error names it.
+            await #expect(throws: MailBackendError.self) { _ = try await backend.save(draft: draft) }
+            draft.attachmentIDs = try await [backend.uploadAttachment(
+                draftID: "local", data: Data([1, 2]), filename: "note.txt", mimeType: "text/plain"
+            )]
+        }
         let saved = try await backend.save(draft: draft)
         let newID = try #require(saved.remoteID)
         #expect(newID != oldID)

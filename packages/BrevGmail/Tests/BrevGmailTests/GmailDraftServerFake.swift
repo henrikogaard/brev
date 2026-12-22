@@ -31,10 +31,12 @@ struct TestMailbox: Sendable {
     let source = MailSourceID(accountID: account.id, mailboxID: account.id)
     private let directory: URL
 
-    init() throws {
+    init(fileLimit: Int = 25 * 1024 * 1024) throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("brev-device-only-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        store = try SQLiteGmailAccountStore(databaseURL: directory.appendingPathComponent("gmail.sqlite"))
+        store = try SQLiteGmailAccountStore(
+            databaseURL: directory.appendingPathComponent("gmail.sqlite"), maxStagedAttachmentBytes: fileLimit
+        )
     }
 
     /// The whole directory, because SQLite keeps files beside the database.
@@ -115,7 +117,7 @@ actor RefusedChanges: OfflineMutationConflictStore {
 /// message or conversation that does not exist gets HTTP 404.
 ///
 /// The reference does not say what `messages.trash` does to a draft. Here it ends the draft, like moving it to
-/// Trash in Gmail does.
+/// Trash in Gmail does, unless a test asks for the other answer.
 actor GmailDraftServer: GmailAPIClientProtocol, GmailAPITransporting {
     struct StoredDraft: Sendable {
         var messageID: String
@@ -133,11 +135,13 @@ actor GmailDraftServer: GmailAPIClientProtocol, GmailAPITransporting {
     private var isOffline = false
     private var failsCreates = false
     private var losesNextAnswer = false
+    private var trashKeepsDraft = false
     private var holdsLookups = false
     private var heldLookups: [CheckedContinuation<Void, Never>] = []
 
     func setOffline(_ value: Bool) { isOffline = value }
     func failCreates(_ value: Bool) { failsCreates = value }
+    func setTrashKeepsDraft(_ value: Bool) { trashKeepsDraft = value }
     /// The next change reaches Gmail, but Brev never hears about it.
     func loseNextAnswer() { losesNextAnswer = true }
     func forgetRequests() { draftRequests = [] }
@@ -181,17 +185,25 @@ actor GmailDraftServer: GmailAPIClientProtocol, GmailAPITransporting {
         _ = change(message, add: ["TRASH"], remove: ["DRAFT"])
     }
 
+    /// Another app writes a draft, given as a MIME message.
+    func createElsewhere(raw: String) -> String { store(raw, in: newID("r"), threadID: nil).id }
+
+    /// Another app replaces the whole message of the draft.
+    func editElsewhere(draftID: String, raw: String) {
+        guard let old = drafts[draftID] else { return }
+        let threadID = messages[old.messageID]?.threadID
+        remove(old.messageID)
+        _ = store(raw, in: draftID, threadID: threadID)
+    }
+
     /// Another app saves new text in the draft, which gives it a new message.
     func editElsewhere(draftID: String, subject: String = "Draft", html: String, file: String? = nil) {
-        guard let old = drafts[draftID] else { return }
         let part = file.map { MIMEMessageAttachment(id: $0, filename: $0, mimeType: "text/plain", data: Data($0.utf8)) }
         let edited = Draft(id: "elsewhere", to: [.init(name: "Maya", email: "maya@example.org")], subject: subject,
                            htmlBody: html, attachmentIDs: file.map { [$0] } ?? [])
-        let threadID = messages[old.messageID]?.threadID
-        remove(old.messageID)
-        _ = store(String(decoding: MIMEMessageBuilder(
+        editElsewhere(draftID: draftID, raw: String(decoding: MIMEMessageBuilder(
             draft: edited, from: .init(email: "primary@example.com"), attachments: part.map { [$0] } ?? []
-        ).build(), as: UTF8.self), in: draftID, threadID: threadID)
+        ).build(), as: UTF8.self))
     }
 
     /// Permanently deletes the messages of a conversation. A draft in it keeps the conversation alive.
@@ -279,6 +291,7 @@ actor GmailDraftServer: GmailAPIClientProtocol, GmailAPITransporting {
     func trashMessage(id: String) throws -> GmailMessage {
         try answer()
         let message = try message(id)
+        if trashKeepsDraft { return change(message, add: ["TRASH"], remove: ["INBOX"]) }
         drafts = drafts.filter { $0.value.messageID != id }
         return change(message, add: ["TRASH"], remove: ["INBOX", "DRAFT"])
     }
@@ -291,7 +304,7 @@ actor GmailDraftServer: GmailAPIClientProtocol, GmailAPITransporting {
     func modifyMessageLabels(id: String, addLabelIDs: [String], removeLabelIDs: [String]) throws -> GmailMessage {
         try answer()
         let message = try message(id)
-        guard !message.labelIDs.contains("DRAFT"), !addLabelIDs.contains("DRAFT") else {
+        guard trashKeepsDraft || !message.labelIDs.contains("DRAFT"), !addLabelIDs.contains("DRAFT") else {
             throw GmailAPIError.httpFailure(statusCode: 400)
         }
         return change(message, add: addLabelIDs, remove: removeLabelIDs)
@@ -453,14 +466,19 @@ actor GmailDraftServer: GmailAPIClientProtocol, GmailAPITransporting {
         }
         let filename = Self.parameter("filename", in: value("Content-Disposition"))
         let bytes = Self.decode(content, encoding: value("Content-Transfer-Encoding"))
+        // An attached message is listed with its own parts below it. Here only one with a name can be downloaded.
+        let parts = mimeType == "message/rfc822"
+            ? [part(String(decoding: bytes, as: UTF8.self), partID: "\(partID).0", messageID: messageID)] : []
         guard let filename else {
-            return GmailMessagePart(partID: partID, mimeType: mimeType, headers: headers,
-                                    body: GmailMessageBody(size: bytes.count, data: Self.base64URL(bytes)))
+            return GmailMessagePart(
+                partID: partID, mimeType: mimeType, headers: headers,
+                body: GmailMessageBody(size: bytes.count, data: parts.isEmpty ? Self.base64URL(bytes) : nil), parts: parts
+            )
         }
         let fileID = "file-\(messageID)-\(partID)"
         files[fileID] = bytes
         return GmailMessagePart(partID: partID, mimeType: mimeType, filename: filename, headers: headers,
-                                body: GmailMessageBody(size: bytes.count, attachmentID: fileID))
+                                body: GmailMessageBody(size: bytes.count, attachmentID: fileID), parts: parts)
     }
 
     private static func parameter(_ name: String, in value: String) -> String? {

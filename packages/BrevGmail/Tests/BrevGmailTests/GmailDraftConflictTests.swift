@@ -324,30 +324,133 @@ struct GmailDraftConflictTests {
 
     // MARK: Drafts stored by 0.3.0
 
-    @Test("a draft stored by 0.3.0 is compared by its text", arguments: ["same", "newer elsewhere", "failed edit"])
+    /// Stores a draft the way 0.3.0 did: without its version, and with nothing about an edit that failed.
+    private static func storeAsEarlierBuild(_ draft: Draft, in mailbox: TestMailbox) async throws {
+        try await mailbox.store.setStagedDraft(GmailStagedDraft(draft: draft), accountID: TestMailbox.account.id)
+    }
+
+    @Test("a draft stored by 0.3.0 opens with the newest text", arguments: [
+        "same", "newer elsewhere", "failed edit", "failed edit to Doe, John"
+    ])
     func earlierBuild(_ gmailText: String) async throws {
         let mailbox = try TestMailbox()
         defer { mailbox.remove() }
         var backend = try await mailbox.connect()
-        let saved = try await Self.savedDraft(backend)
+        var saved = try await Self.savedDraft(backend)
+        if gmailText.hasSuffix("Doe, John") {
+            saved.to = [.init(name: "Doe, John", email: "to@example.org")]
+            saved = try await backend.save(draft: saved)
+        }
         let remoteID = try #require(saved.remoteID)
         await backend.disconnect()
-        // 0.3.0 stored no version, and nothing about an edit that failed.
         var stored = saved
-        if gmailText == "failed edit" { stored.htmlBody = "<p>Never reached Gmail</p>" }
-        if gmailText == "newer elsewhere" { await mailbox.server.editElsewhere(draftID: remoteID, html: Self.newer) }
-        try await mailbox.store.setStagedDraft(GmailStagedDraft(draft: stored), accountID: TestMailbox.account.id)
+        if gmailText.hasPrefix("failed edit") { stored.htmlBody = "<p>Never reached Gmail</p>" }
+        let isNewer = gmailText == "newer elsewhere"
+        if isNewer { await mailbox.server.editElsewhere(draftID: remoteID, html: Self.newer) }
+        try await Self.storeAsEarlierBuild(stored, in: mailbox)
+
+        backend = try await mailbox.connect()
+        let events = backend.subscribeToChanges()
+        let row = try #require(try await mailbox.rows(backend).first)
+        var opened = try #require(try await mailbox.open(row.id, backend: backend))
+        #expect(opened.htmlBody == (isNewer ? Self.newer : stored.htmlBody))
+        #expect(try await mailbox.rows(backend).filter(\.isOnlyOnThisDevice).count == (isNewer ? 1 : 0))
+        #expect(try await backend.draft(for: "local")?.htmlBody == stored.htmlBody)
+        opened.htmlBody += "<p>More</p>"
+        #expect(try await backend.save(draft: opened).remoteID == remoteID)
+        #expect(await mailbox.server.drafts.count == 1)
+        #expect(await mailbox.server.drafts[remoteID]?.raw.contains("More") == true)
+        // Only another version needs an explanation.
+        #expect(await Self.notices(in: events, after: backend) == (isNewer ? 1 : 0))
+    }
+
+    @Test("a scheduled message that 0.3.0 stored takes its own older draft along", arguments: [
+        "due", "due, renamed by Gmail", "sent elsewhere", "canceled", "opened"
+    ])
+    func earlierBuildSchedule(_ step: String) async throws {
+        let mailbox = try TestMailbox()
+        defer { mailbox.remove() }
+        var backend = try await mailbox.connect()
+        var draft = try await Self.savedDraft(backend)
+        draft.htmlBody = "<p>First and the last words</p>"
+        draft.scheduledFor = Date().addingTimeInterval(3600)
+        _ = try await backend.send(draft: draft)
+        await backend.disconnect()
+        try await Self.storeAsEarlierBuild(draft, in: mailbox)
+        let remoteID = try #require(draft.remoteID)
+        if step.hasSuffix("renamed by Gmail") {
+            let raw = try #require(await mailbox.server.drafts[remoteID]?.raw)
+            await mailbox.server.editElsewhere(
+                draftID: remoteID,
+                raw: raw.replacingOccurrences(of: "<brev-local@", with: "<CAF1@")
+            )
+        }
+
+        backend = try await mailbox.connect()
+        let events = backend.subscribeToChanges()
+        if step == "sent elsewhere" {
+            await mailbox.server.removeElsewhere(draftID: remoteID, sends: true)
+            try await backend.refresh(folder: TestMailbox.drafts)
+            try await backend.rescheduleSend(id: "local", for: .distantPast)
+            await backend.deliverDueScheduledSends()
+            // The user is asked to look in Sent first.
+            #expect(await mailbox.server.sent.count == 1)
+            #expect(backend.pendingScheduledSends().map(\.state) == [.needsReview])
+        } else if step.hasPrefix("due") {
+            try await backend.rescheduleSend(id: "local", for: .distantPast)
+            await backend.deliverDueScheduledSends()
+            #expect(await mailbox.server.sent.map { $0.contains("the last words") } == [true])
+            #expect(await mailbox.server.drafts.isEmpty)
+            try await backend.refresh(folder: TestMailbox.drafts)
+            #expect(try await mailbox.rows(backend).isEmpty)
+        } else {
+            if step == "canceled" { _ = try await backend.cancelScheduledSend(id: "local") }
+            let row = try #require(try await mailbox.rows(backend).first)
+            #expect(try await mailbox.open(row.id, backend: backend)?.htmlBody == draft.htmlBody)
+            #expect(try await mailbox.rows(backend).count == 1)
+        }
+        #expect(await Self.notices(in: events, after: backend) == 0)
+    }
+
+    @Test("a scheduled message that 0.3.0 stored leaves text from another app", arguments: [false, true])
+    func earlierBuildScheduleChangedElsewhere(isSigned: Bool) async throws {
+        let mailbox = try TestMailbox()
+        defer { mailbox.remove() }
+        var backend = try await mailbox.connect()
+        var draft = try await Self.savedDraft(backend)
+        draft.scheduledFor = Date().addingTimeInterval(3600)
+        if isSigned { draft.securityMode = .sign }
+        _ = try await backend.send(draft: draft)
+        await backend.disconnect()
+        try await Self.storeAsEarlierBuild(draft, in: mailbox)
+        try await mailbox.server.editElsewhere(draftID: #require(draft.remoteID), html: Self.newer)
+
+        backend = try await mailbox.connect()
+        try await backend.rescheduleSend(id: "local", for: .distantPast)
+        await backend.deliverDueScheduledSends()
+        #expect(await mailbox.server.sent.map { $0.contains("First") } == [true])
+        #expect(await mailbox.server.drafts.values.map { $0.raw.contains("Written on the phone") } == [true])
+        await backend.disconnect()
+    }
+
+    @Test("after opening a draft that 0.3.0 stored, a failed edit keeps one row")
+    func earlierBuildOneRow() async throws {
+        let mailbox = try TestMailbox()
+        defer { mailbox.remove() }
+        var backend = try await mailbox.connect()
+        let saved = try await Self.savedDraft(backend)
+        await backend.disconnect()
+        try await Self.storeAsEarlierBuild(saved, in: mailbox)
 
         backend = try await mailbox.connect()
         let row = try #require(try await mailbox.rows(backend).first)
         var opened = try #require(try await mailbox.open(row.id, backend: backend))
-        #expect(opened.htmlBody == (gmailText == "newer elsewhere" ? Self.newer : "<p>First</p>"))
-        let local = try await mailbox.rows(backend).filter(\.isOnlyOnThisDevice)
-        #expect(local.count == (gmailText == "same" ? 0 : 1))
-        if gmailText != "same" { #expect(try await backend.draft(for: "local")?.htmlBody == stored.htmlBody) }
-        opened.htmlBody += "<p>More</p>"
-        #expect(try await backend.save(draft: opened).remoteID == remoteID)
-        #expect(await mailbox.server.drafts.count == 1)
+        await mailbox.server.setOffline(true)
+        opened.htmlBody = "<p>Typed offline</p>"
+        _ = try? await backend.save(draft: opened)
+        let rows = try await mailbox.rows(backend)
+        #expect(rows.map(\.id) == [row.id])
+        #expect(try await mailbox.open(row.id, backend: backend)?.htmlBody == "<p>Typed offline</p>")
         await backend.disconnect()
     }
 

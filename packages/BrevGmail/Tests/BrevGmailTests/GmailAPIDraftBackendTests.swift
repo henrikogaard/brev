@@ -1088,6 +1088,10 @@ private actor FailingDraftStaging: GmailDraftStagingStore {
         if !failRemoteAcknowledgement || record.draft.remoteID != nil { throw GmailAccountStoreError.databaseFailure }
     }
 
+    func setStagedDraft(_ record: GmailStagedDraft, files: [GmailStagedAttachment], accountID: String) throws {
+        throw GmailAccountStoreError.databaseFailure
+    }
+
     func stagedDrafts(accountID: String) -> [GmailStagedDraft] { [] }
     func unsyncedDraftIDs(accountID: String) -> Set<String> { [] }
 

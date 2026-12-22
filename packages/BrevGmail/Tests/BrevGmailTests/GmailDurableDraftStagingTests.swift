@@ -99,6 +99,70 @@ struct GmailDurableDraftStagingTests {
         #expect(try await second.draft(accountID: "a", draftID: "other") == nil)
     }
 
+    private static func file(_ id: String, of draftID: String, size: Int) -> GmailStagedAttachment {
+        GmailStagedAttachment(
+            id: id, draftID: draftID, filename: id, mimeType: "text/plain", data: Data(repeating: 1, count: size)
+        )
+    }
+
+    @Test("only files that Gmail lacks use up the limit for other drafts", arguments: [false, true])
+    func syncedFilesDoNotCount(inMemory: Bool) async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-draft-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let staging: any GmailDraftStagingStore
+        if inMemory {
+            staging = InMemoryGmailDraftStagingStore(maxBytes: 4)
+        } else {
+            staging = try await Self.store(at: url, accounts: ["a"], limit: 4)
+        }
+        try await staging.setAttachment(Self.file("first", of: "local", size: 3), accountID: "a")
+        let draft = Draft(id: "local", remoteID: "remote", attachmentIDs: ["first"])
+        let limit = GmailDraftStagingError.capacityExceeded(limit: 4)
+
+        try await staging.setStagedDraft(GmailStagedDraft(draft: draft, isUnsynced: true), accountID: "a")
+        await #expect(throws: limit) { try await staging.setAttachment(Self.file("other", of: "new", size: 3), accountID: "a") }
+        try await staging.setStagedDraft(GmailStagedDraft(draft: draft), accountID: "a")
+        // The draft's own files always count, whichever of its IDs names the owner.
+        for owner in ["local", "remote"] {
+            await #expect(throws: limit) { try await staging.setAttachment(Self.file("own", of: owner, size: 2), accountID: "a") }
+        }
+        try await staging.setAttachment(Self.file("other", of: "new", size: 3), accountID: "a")
+        await #expect(throws: limit) { try await staging.setAttachment(Self.file("third", of: "newer", size: 2), accountID: "a") }
+
+        // A later edit needs its files again. Giving a stored file another owner still works.
+        try await staging.setStagedDraft(GmailStagedDraft(draft: draft, isUnsynced: true), accountID: "a")
+        try await staging.setAttachment(Self.file("first", of: "remote", size: 3), accountID: "a")
+        #expect(try await staging.attachment(accountID: "a", attachmentID: "first")?.draftID == "remote")
+        #expect(try await staging.attachment(accountID: "a", attachmentID: "other") != nil)
+    }
+
+    @Test("a draft is stored with all its files or not at all", arguments: [false, true])
+    func storesDraftWithFiles(inMemory: Bool) async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-draft-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let staging: any GmailDraftStagingStore
+        if inMemory {
+            staging = InMemoryGmailDraftStagingStore(maxBytes: 4)
+        } else {
+            staging = try await Self.store(at: url, accounts: ["a"], limit: 4)
+        }
+        // Text that waits for Gmail does not keep another draft from opening.
+        try await staging.setAttachment(Self.file("waiting", of: "waiting", size: 4), accountID: "a")
+        let record = GmailStagedDraft(draft: Draft(id: "opened", remoteID: "remote", attachmentIDs: ["one", "two"]))
+        await #expect(throws: GmailDraftStagingError.capacityExceeded(limit: 4)) {
+            try await staging.setStagedDraft(
+                record, files: [Self.file("one", of: "opened", size: 2), Self.file("two", of: "opened", size: 3)], accountID: "a"
+            )
+        }
+        #expect(try await staging.stagedDraft(accountID: "a", draftID: "remote") == nil)
+        #expect(try await staging.attachment(accountID: "a", attachmentID: "one") == nil)
+
+        let files = [Self.file("one", of: "opened", size: 2), Self.file("two", of: "opened", size: 2)]
+        try await staging.setStagedDraft(record, files: files, accountID: "a")
+        #expect(try await staging.stagedDraft(accountID: "a", draftID: "remote") == record)
+        #expect(try await staging.attachment(accountID: "a", attachmentID: "two") == files[1])
+    }
+
     @Test("sync snapshots preserve compose staging while account removal deletes only its owner")
     func stagingLifetimeFollowsAccount() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-draft-\(UUID().uuidString).sqlite")

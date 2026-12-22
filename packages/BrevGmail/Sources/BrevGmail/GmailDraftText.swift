@@ -63,7 +63,10 @@ extension GmailServerText {
     private static func digest(
         subject: String, recipients: [[Correspondent]], text: String, files: [(name: String, size: Int)]
     ) -> String {
-        let addresses = recipients.map { list in list.map { $0.email.lowercased() }.sorted().joined(separator: ",") }
+        // A name with a comma, such as Doe, John, comes back as two people, one of them without an address.
+        let addresses = recipients.map { list in
+            list.map { $0.email.lowercased() }.filter { $0.contains("@") }.sorted().joined(separator: ",")
+        }
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         var parts = [subject.split(whereSeparator: \.isWhitespace).joined(separator: " ")]
         parts += addresses

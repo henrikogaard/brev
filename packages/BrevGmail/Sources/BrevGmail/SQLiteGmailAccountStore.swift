@@ -1906,6 +1906,29 @@ public extension SQLiteGmailAccountStore {
         try lock.withLock { try setStagedDraftWithoutLock(record, accountID: accountID) }
     }
 
+    /// Commits a draft with all its files in one transaction.
+    func setStagedDraft(_ record: GmailStagedDraft, files: [GmailStagedAttachment], accountID: String) async throws {
+        try validate(accountID: accountID)
+        try validate(messageID: record.draft.id)
+        guard files.allSatisfy({ !$0.id.isEmpty && !$0.draftID.isEmpty }) else {
+            throw GmailDraftStagingError.invalidIdentifier
+        }
+        guard files.reduce(0, { $0 + $1.data.count }) <= maxStagedAttachmentBytes else {
+            throw GmailDraftStagingError.capacityExceeded(limit: maxStagedAttachmentBytes)
+        }
+        let payloads = try files.map { try sealPayload(JSONEncoder().encode($0)) }
+        try lock.withLock {
+            try begin()
+            do {
+                for (file, payload) in zip(files, payloads) {
+                    try setAttachmentWithoutLock(file, payload: payload, accountID: accountID)
+                }
+                try setStagedDraftWithoutLock(record, accountID: accountID)
+                try commit()
+            } catch { try? rollback(); throw error }
+        }
+    }
+
     /// Reads every stored draft, leaving out a row that cannot be read.
     func stagedDrafts(accountID: String) async throws -> [GmailStagedDraft] {
         try stagedDraftRows(accountID: accountID).compactMap(\.record)
@@ -1921,25 +1944,29 @@ public extension SQLiteGmailAccountStore {
         accountID: String
     ) throws -> [(draftID: String, hasRemoteID: Bool, record: GmailStagedDraft?)] {
         try validate(accountID: accountID)
-        return try lock.withLock {
-            let statement = try prepare(
-                "SELECT draft_id, remote_id, draft_json FROM gmail_staged_drafts WHERE account_id = ? ORDER BY draft_id;"
-            )
-            defer { sqlite3_finalize(statement) }
-            bind(accountID, to: statement, at: 1)
-            var rows: [(draftID: String, hasRemoteID: Bool, record: GmailStagedDraft?)] = []
-            var status = sqlite3_step(statement)
-            while status == SQLITE_ROW {
-                guard let draftID = string(statement, column: 0) else { throw GmailAccountStoreError.databaseFailure }
-                let record = blob(statement, column: 2).flatMap { bytes in
-                    try? JSONDecoder().decode(GmailStagedDraft.self, from: openPayload(bytes))
-                }
-                rows.append((draftID, string(statement, column: 1) != nil, record))
-                status = sqlite3_step(statement)
+        return try lock.withLock { try stagedDraftRowsWithoutLock(accountID: accountID) }
+    }
+
+    private func stagedDraftRowsWithoutLock(
+        accountID: String
+    ) throws -> [(draftID: String, hasRemoteID: Bool, record: GmailStagedDraft?)] {
+        let statement = try prepare(
+            "SELECT draft_id, remote_id, draft_json FROM gmail_staged_drafts WHERE account_id = ? ORDER BY draft_id;"
+        )
+        defer { sqlite3_finalize(statement) }
+        bind(accountID, to: statement, at: 1)
+        var rows: [(draftID: String, hasRemoteID: Bool, record: GmailStagedDraft?)] = []
+        var status = sqlite3_step(statement)
+        while status == SQLITE_ROW {
+            guard let draftID = string(statement, column: 0) else { throw GmailAccountStoreError.databaseFailure }
+            let record = blob(statement, column: 2).flatMap { bytes in
+                try? JSONDecoder().decode(GmailStagedDraft.self, from: openPayload(bytes))
             }
-            guard status == SQLITE_DONE else { throw GmailAccountStoreError.databaseFailure }
-            return rows
+            rows.append((draftID, string(statement, column: 1) != nil, record))
+            status = sqlite3_step(statement)
         }
+        guard status == SQLITE_DONE else { throw GmailAccountStoreError.databaseFailure }
+        return rows
     }
 
     /// Reads original staged attachment content independently of the read cache.
@@ -1962,28 +1989,39 @@ public extension SQLiteGmailAccountStore {
         try lock.withLock {
             try begin()
             do {
-                let statement = try prepare("""
-                SELECT COALESCE(SUM(byte_count), 0) FROM gmail_staged_attachments
-                WHERE account_id = ? AND attachment_id <> ?;
-                """)
-                defer { sqlite3_finalize(statement) }
-                bind(accountID, to: statement, at: 1)
-                bind(attachment.id, to: statement, at: 2)
-                guard sqlite3_step(statement) == SQLITE_ROW else { throw GmailAccountStoreError.databaseFailure }
-                let used = sqlite3_column_int64(statement, 0)
-                guard used <= Int64(maxStagedAttachmentBytes - attachment.data.count) else {
-                    throw GmailDraftStagingError.capacityExceeded(limit: maxStagedAttachmentBytes)
-                }
-                try execute("""
-                INSERT INTO gmail_staged_attachments(account_id, attachment_id, draft_id, attachment_json, byte_count)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(account_id, attachment_id) DO UPDATE SET draft_id = excluded.draft_id,
-                    attachment_json = excluded.attachment_json, byte_count = excluded.byte_count;
-                """, bindings: [.text(accountID), .text(attachment.id), .text(attachment.draftID), .blob(bytes),
-                                .optionalInt(attachment.data.count)])
+                guard try GmailStagedDraft.hasRoom(
+                    for: attachment, among: attachmentSizesWithoutLock(accountID: accountID), limit: maxStagedAttachmentBytes,
+                    records: { try stagedDraftRowsWithoutLock(accountID: accountID).compactMap(\.record) }
+                ) else { throw GmailDraftStagingError.capacityExceeded(limit: maxStagedAttachmentBytes) }
+                try setAttachmentWithoutLock(attachment, payload: bytes, accountID: accountID)
                 try commit()
             } catch { try? rollback(); throw error }
         }
+    }
+
+    private func attachmentSizesWithoutLock(accountID: String) throws -> [String: Int] {
+        let statement = try prepare("SELECT attachment_id, byte_count FROM gmail_staged_attachments WHERE account_id = ?;")
+        defer { sqlite3_finalize(statement) }
+        bind(accountID, to: statement, at: 1)
+        var sizes: [String: Int] = [:]
+        var status = sqlite3_step(statement)
+        while status == SQLITE_ROW {
+            guard let id = string(statement, column: 0) else { throw GmailAccountStoreError.databaseFailure }
+            sizes[id] = Int(sqlite3_column_int64(statement, 1))
+            status = sqlite3_step(statement)
+        }
+        guard status == SQLITE_DONE else { throw GmailAccountStoreError.databaseFailure }
+        return sizes
+    }
+
+    private func setAttachmentWithoutLock(_ attachment: GmailStagedAttachment, payload: Data, accountID: String) throws {
+        try execute("""
+        INSERT INTO gmail_staged_attachments(account_id, attachment_id, draft_id, attachment_json, byte_count)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(account_id, attachment_id) DO UPDATE SET draft_id = excluded.draft_id,
+            attachment_json = excluded.attachment_json, byte_count = excluded.byte_count;
+        """, bindings: [.text(accountID), .text(attachment.id), .text(attachment.draftID), .blob(payload),
+                        .optionalInt(attachment.data.count)])
     }
 
     /// Removes a draft and its owned attachments in one transaction, including unattached staging.
