@@ -7,6 +7,8 @@ name: Snapshot and SDK review (non-blocking)
 
 on:
   pull_request:
+    # A closed pull request cancels its running review and starts no job.
+    types: [opened, synchronize, reopened, closed]
     paths:
       - '.github/**'
       - 'apps/**'
@@ -17,7 +19,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: snapshot-review-${{ github.ref }}
+  group: snapshot-review-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -26,9 +28,11 @@ permissions:
 
 jobs:
   # GitHub runs five macOS jobs at a time for this account. Let every Build job
-  # get its runner first so the review never makes the required checks wait.
+  # for this commit get its runner first. After that the review uses at most two
+  # macOS runners, so other pull requests, main and Nightly can still start.
   after-build-queue:
     name: Wait for the Build queue
+    if: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -41,9 +45,14 @@ jobs:
             sleep 30
             run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$HEAD_SHA" \
               --jq '.workflow_runs[0].id // empty' || true)"
-            [[ -n "$run" ]] || continue
+            if [[ -z "$run" ]]; then
+              echo "No Build run yet"
+              continue
+            fi
+            # A run that waits for a cancelled one has no jobs yet, so print nothing.
             queued="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
-              --jq '[.jobs[] | select(.status != "in_progress" and .status != "completed")] | length' || true)"
+              --jq 'if (.jobs | length) == 0 then empty else
+                [.jobs[] | select(.status != "in_progress" and .status != "completed")] | length end' || true)"
             echo "Build run $run has ${queued:-an unknown number of} queued jobs"
             [[ "$queued" == 0 ]] && exit 0
           done
@@ -52,7 +61,7 @@ jobs:
   macos-pixels:
     name: macOS pixel comparison (non-blocking)
     needs: after-build-queue
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
     runs-on: macos-26
     continue-on-error: true
     timeout-minutes: 60
@@ -74,8 +83,8 @@ jobs:
 
   ios-pixels:
     name: iOS pixel comparison (non-blocking)
-    needs: after-build-queue
-    if: ${{ !cancelled() }}
+    needs: macos-pixels
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
     runs-on: xcode-27
     continue-on-error: true
     timeout-minutes: 60
@@ -106,12 +115,13 @@ jobs:
   newest-sdk:
     name: Compile ${{ matrix.scheme }} with ${{ matrix.sdk }} (non-blocking)
     needs: after-build-queue
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
     runs-on: ${{ matrix.runner }}
     continue-on-error: true
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
           - scheme: BrevIOS
@@ -156,8 +166,8 @@ jobs:
 
   ios-ui-walkthrough:
     name: iPhone UI walkthrough (non-blocking)
-    needs: after-build-queue
-    if: ${{ !cancelled() }}
+    needs: newest-sdk
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
     runs-on: xcode-27
     continue-on-error: true
     timeout-minutes: 60

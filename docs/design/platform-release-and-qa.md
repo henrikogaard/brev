@@ -20,8 +20,9 @@ Brev enforces architectural and privacy invariants mechanically in CI and local 
 
 `.github/workflows/snapshot-review.yml` reports on pull requests and does not
 gate them. A red job needs a look at its log and images, but it does not fail
-the workflow run, Nightly or a release. The jobs start when no Build job is
-waiting for a runner.
+the workflow run, Nightly or a release. The jobs start when no Build job for the
+same commit is waiting for a runner, use at most two macOS runners at a time and
+stop when the pull request closes.
 
 | Job | Runner | What it reports |
 | --- | --- | --- |
