@@ -56,3 +56,7 @@ Brev integrates provider-neutral **Calendar**, **Contacts**, and **Tasks** insid
   - A rejection keeps the reason code from the server and drops its free text, which can quote the item.
 - Optimistic local cache updates apply immediately with a **Pending sync** badge and inline queue status banner across Calendar, Contacts, and Tasks.
 - `PIMOfflineWriteReplayer` replays queued writes in strict FIFO order per source on network reconnect (`AppSession.replayOfflineMutationsForAllBackends`) and before scheduled or manual PIM syncs, propagating re-keyed IDs and refreshed ETags across chained operations, purging per-source queues on source removal (`clearPendingWrites(for:)`), and surfacing HTTP 412 precondition conflicts as `PIMOfflineWriteConflict` entries with explicit **Retry** and **Discard** actions so user edits are never silently lost.
+
+## DAV Checks Over Real Sockets
+
+- `BREV_DAV_STUB=1 swift test --package-path packages/BrevCalendar --filter PIMDAVStubServer` starts `scripts/stub-dav-server.py` on a free loopback port and runs discovery, a wrong password, create, edit, series edit, conflict, delete, list move, an expired cursor and a lost answer through the transports the app uses. It needs Python 3 and is skipped otherwise. The stub accepts objects that a stricter server may reject, so a green run is no proof for third-party servers.
