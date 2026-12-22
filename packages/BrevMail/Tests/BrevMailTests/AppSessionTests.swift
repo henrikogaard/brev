@@ -2505,6 +2505,63 @@ struct AppSessionTests {
         #expect(await renewed.unsyncedChangeCount() == 1)
     }
 
+    /// The ways a failed sign-in stops being true.
+    enum FailedSignInEnd: CaseIterable, Sendable {
+        case removed, signedOut, signedInAgain
+    }
+
+    @Test("a failed sign-in is forgotten together with its account", arguments: FailedSignInEnd.allCases)
+    func failedSignInIsForgottenWithItsAccount(end: FailedSignInEnd) async {
+        let expired = Self.account("expired", backendIdentifier: BrevAccount.microsoftGraphBackendIdentifier)
+        // The provider can report another primary address for the same account.
+        let renewed = BrevAccount(
+            id: expired.id,
+            displayName: "Renewed",
+            emailAddress: "renewed@example.org",
+            backendIdentifier: expired.backendIdentifier
+        )
+        let session = AppSession(
+            accountStore: InMemoryAccountStore(accounts: [expired], current: expired),
+            tokenStore: InMemoryTokenStore(),
+            loginCoordinator: { AppSession.LoginResult(backend: MockBackend(account: renewed), account: renewed) },
+            restoreCoordinator: { _ in throw MailBackendError.authenticationRequired },
+            aiProviderAssignmentCleanup: { _ in }
+        )
+        await session.restoreAllAccounts()
+        #expect(session.authFailedIMAPAccountEmail == expired.emailAddress)
+        #expect(session.authFailureRequiresMicrosoftSignIn)
+
+        switch end {
+        case .removed: await session.removeAccount(expired)
+        case .signedOut: await session.signOut(account: expired)
+        case .signedInAgain: await session.signIn()
+        }
+
+        #expect(session.authFailedIMAPAccountEmail == nil)
+        #expect(!session.authFailureRequiresMicrosoftSignIn)
+    }
+
+    @Test("a failed sign-in stays when another account with the same address comes and goes")
+    func failedSignInStaysWithItsAccount() async {
+        let expired = Self.account("shared", backendIdentifier: BrevAccount.microsoftGraphBackendIdentifier)
+        let other = Self.account("shared")
+        let session = AppSession(
+            accountStore: InMemoryAccountStore(accounts: [expired], current: expired),
+            tokenStore: InMemoryTokenStore(),
+            loginCoordinator: { AppSession.LoginResult(backend: MockBackend(account: other), account: other) },
+            restoreCoordinator: { _ in throw MailBackendError.authenticationRequired },
+            aiProviderAssignmentCleanup: { _ in }
+        )
+        await session.restoreAllAccounts()
+
+        await session.signIn()
+        #expect(session.authFailureRequiresMicrosoftSignIn)
+        await session.removeAccount(other)
+
+        #expect(session.authFailedIMAPAccountEmail == expired.emailAddress)
+        #expect(session.authFailureRequiresMicrosoftSignIn)
+    }
+
     @Test("removeAccount removes linked PIM sources and deletes caches on request")
     func removeAccountRemovesLinkedSourcesDeletingCaches() async throws {
         let backend = MockBackend()
