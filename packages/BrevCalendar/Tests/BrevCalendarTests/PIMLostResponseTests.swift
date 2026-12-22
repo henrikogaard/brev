@@ -209,6 +209,26 @@ struct PIMLostResponseTests {
         #expect(try await fixture.contactStore.contacts(for: fixture.source.id).count == 1)
     }
 
+    @Test("a repeated Google delete accepts that the event is already gone")
+    func deleteOfDeletedEvent() async throws {
+        let fixture = try await Fixture(.calendar, .google)
+        try await fixture.createItem()
+        let event = try #require(await fixture.eventStore.events(for: fixture.source.id).first)
+        await fixture.goOffline(true)
+        try await fixture.events.delete(event, in: fixture.list, source: fixture.source)
+        await fixture.goOffline(false)
+        await fixture.refuseNext(.google(410, reason: "deleted"))
+        #expect(await fixture.replay().succeededCount == 1)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+
+        let gone = GoogleCalendarEventWriter(transport: { ServerRefusal(status: 410).answer(to: $0) })
+        try await gone.deleteInstance(instanceID: "g-1_20261021", etag: nil, in: fixture.list, accessToken: "synthetic")
+        // A change to an event that is gone must still fail.
+        await #expect(throws: GoogleCalendarEventWriter.WriteError.invalidResponse) {
+            try await gone.patch(event, in: fixture.list, accessToken: "synthetic")
+        }
+    }
+
     // MARK: - Refused requests
 
     private static let services: [(PIMSourceKind, PIMSourceProvider)] = [

@@ -28,6 +28,7 @@ Brev integrates provider-neutral **Calendar**, **Contacts**, and **Tasks** insid
   - A Google Calendar replay looks the event up with `events.list?iCalUID=` before each insert.
   - Google Tasks and Google contacts have no such lookup. The create is held as a conflict with the reason `outcomeUnknown` until the user has checked and chooses **Retry**. Later edits to the held item wait for it, and **Discard** drops them.
   - The confirmed create of a move or series split looks once for its own item and takes it over only when the content matches. Otherwise it fails and the original stays.
+  - A Google Calendar delete that gets a 404 or 410 is done, because an earlier attempt got through.
   - When the photo of a new Google contact fails, the contact is saved and only an update with the photo is queued.
 - **CalDAV identity** — Check the iCalendar UID across the resource before selecting a recurring component. A reused URL or ambiguous rename is a conflict. An item without a UID must still match the cached version at the original URL. Ordinary replay follows a unique rename only with an unchanged ETag. Explicit Retry can refresh the precondition for the same item.
 - **Precondition-safe writes:** Every create/edit/delete carries ETag preconditions (`If-Match` / `If-None-Match`), merges CardDAV vCard edits into stored raw payloads so unknown fields survive intact, and surfaces 412 conflicts clearly for user resolution.
