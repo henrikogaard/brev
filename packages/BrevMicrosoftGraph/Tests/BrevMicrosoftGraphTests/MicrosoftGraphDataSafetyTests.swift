@@ -335,4 +335,105 @@ struct MicrosoftGraphDataSafetyTests {
         #expect(try await fixture.backend.draft(for: "local", sourceID: fixture.source) == nil)
         #expect(await fixture.client.calls("deleteMessage").isEmpty)
     }
+
+    // MARK: Large folder sync
+
+    private static let deltaBase = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta"
+
+    private static func cachedIDs(_ fixture: Fixture) async throws -> Set<String> {
+        try await Set(fixture.store.boundedMessages(
+            accountID: fixture.accountID, mailboxKey: "me", folderID: "inbox", since: nil, limit: Int.max
+        ).map(\.id))
+    }
+
+    private static func cache(_ ids: [String], in fixture: Fixture) async throws {
+        try await fixture.store.upsertMessages(
+            ids.map { message($0).toMessageHeader(fallbackFolderID: "inbox") },
+            accountID: fixture.accountID, mailboxKey: "me"
+        )
+    }
+
+    @Test("an unfinished full sync removes nothing, resumes after a restart and prunes once complete")
+    func unfinishedSnapshotResumes() async throws {
+        let fixture = try await Self.makeFixture()
+        let inbox = try #require(try await fixture.backend.folders().first(where: { $0.role == .inbox }))
+        try await Self.cache(["listed-late", "deleted-remotely", "deleted-during-sync"], in: fixture)
+        await fixture.client.queueDeltas([
+            MicrosoftGraphMessageDeltaResult(
+                upserted: [Self.message("new")], removedIDs: ["deleted-during-sync"],
+                deltaLink: nil, nextLink: "\(Self.deltaBase)?$skiptoken=page-101"
+            ),
+            MicrosoftGraphMessageDeltaResult(
+                upserted: [Self.message("listed-late")], removedIDs: [], deltaLink: "\(Self.deltaBase)?$deltatoken=d1"
+            ),
+            MicrosoftGraphMessageDeltaResult(
+                upserted: [Self.message("arrival")], removedIDs: [], deltaLink: "\(Self.deltaBase)?$deltatoken=d2"
+            )
+        ])
+
+        try await fixture.backend.refresh(folder: inbox, in: fixture.source)
+        #expect(try await Self.cachedIDs(fixture) == ["listed-late", "deleted-remotely", "new"])
+
+        let relaunched = MicrosoftGraphBackend(account: Self.account, client: fixture.client, store: fixture.store)
+        try await relaunched.connect()
+        // Mail cached by browsing while the sync is unfinished is not a leftover.
+        try await Self.cache(["browsed"], in: fixture)
+        try await relaunched.refresh(folder: inbox, in: fixture.source)
+        #expect(try await Self.cachedIDs(fixture) == ["listed-late", "new", "browsed"])
+
+        try await relaunched.refresh(folder: inbox, in: fixture.source)
+        #expect(await relaunched.freshDeliveryMessageIDs(since: .distantPast) == ["arrival"])
+        #expect(await fixture.client.requestedDeltaLinks == [
+            nil, "\(Self.deltaBase)?$skiptoken=page-101", "\(Self.deltaBase)?$deltatoken=d1"
+        ])
+        #expect(try await fixture.store.messageDeltaLink(
+            accountID: fixture.accountID, mailboxKey: "me", folderID: "inbox"
+        ) == "\(Self.deltaBase)?$deltatoken=d2")
+    }
+
+    @Test("a long incremental run continues from its last page and never prunes")
+    func unfinishedIncrementalRunResumes() async throws {
+        let fixture = try await Self.makeFixture()
+        let inbox = try #require(try await fixture.backend.folders().first(where: { $0.role == .inbox }))
+        try await Self.cache(["old"], in: fixture)
+        try await fixture.store.setMessageDeltaLink(
+            "\(Self.deltaBase)?$deltatoken=d1", accountID: fixture.accountID, mailboxKey: "me", folderID: "inbox"
+        )
+        await fixture.client.queueDeltas([
+            MicrosoftGraphMessageDeltaResult(
+                upserted: [Self.message("a")], removedIDs: [], deltaLink: nil, nextLink: "\(Self.deltaBase)?$skiptoken=s1"
+            ),
+            MicrosoftGraphMessageDeltaResult(
+                upserted: [Self.message("b")], removedIDs: [], deltaLink: "\(Self.deltaBase)?$deltatoken=d2"
+            )
+        ])
+        try await fixture.backend.refresh(folder: inbox, in: fixture.source)
+        try await fixture.backend.refresh(folder: inbox, in: fixture.source)
+        #expect(await fixture.client.requestedDeltaLinks == [
+            "\(Self.deltaBase)?$deltatoken=d1", "\(Self.deltaBase)?$skiptoken=s1"
+        ])
+        #expect(try await Self.cachedIDs(fixture) == ["old", "a", "b"])
+        #expect(await fixture.backend.freshDeliveryMessageIDs(since: .distantPast) == ["a", "b"])
+    }
+
+    @Test("an expired page link restarts the full sync without losing cached mail")
+    func expiredPageLinkRestartsSnapshot() async throws {
+        let fixture = try await Self.makeFixture()
+        let inbox = try #require(try await fixture.backend.folders().first(where: { $0.role == .inbox }))
+        try await Self.cache(["keep", "gone"], in: fixture)
+        await fixture.client.queueDeltas([
+            MicrosoftGraphMessageDeltaResult(
+                upserted: [Self.message("keep")], removedIDs: [], deltaLink: nil, nextLink: "\(Self.deltaBase)?$skiptoken=s1"
+            ),
+            MicrosoftGraphMessageDeltaResult(
+                upserted: [Self.message("keep")], removedIDs: [], deltaLink: "\(Self.deltaBase)?$deltatoken=d1"
+            )
+        ])
+        try await fixture.backend.refresh(folder: inbox, in: fixture.source)
+        #expect(try await Self.cachedIDs(fixture) == ["keep", "gone"])
+        await fixture.client.setExpireNextMessageDelta(for: "inbox")
+        try await fixture.backend.refresh(folder: inbox, in: fixture.source)
+        #expect(await fixture.client.requestedDeltaLinks == [nil, nil])
+        #expect(try await Self.cachedIDs(fixture) == ["keep"])
+    }
 }

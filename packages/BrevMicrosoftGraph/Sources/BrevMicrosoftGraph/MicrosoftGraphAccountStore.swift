@@ -243,11 +243,23 @@ public protocol MicrosoftGraphAccountStore: Sendable {
     /// Persists or clears (`nil`) the `mailFolders/delta` link for one mailbox scope.
     func setFolderDeltaLink(_ deltaLink: String?, accountID: String, mailboxKey: String) async throws
 
-    /// Reads the persisted `messages/delta` link for one folder.
+    /// Reads the persisted `messages/delta` link for one folder. During an unfinished run this is the next page.
     func messageDeltaLink(accountID: String, mailboxKey: String, folderID: String) async throws -> String?
 
     /// Persists or clears (`nil`) the `messages/delta` link for one folder.
     func setMessageDeltaLink(_ deltaLink: String?, accountID: String, mailboxKey: String, folderID: String) async throws
+
+    /// Reads the messages that were cached before an unfinished full sync of `folderID` and that Graph has not
+    /// listed yet, or `nil` when no full sync is unfinished.
+    func unlistedMessageIDs(accountID: String, mailboxKey: String, folderID: String) async throws -> Set<String>?
+
+    /// Persists the messages an unfinished full sync has not listed yet, or clears them (`nil`) when it finishes.
+    func setUnlistedMessageIDs(
+        _ messageIDs: Set<String>?,
+        accountID: String,
+        mailboxKey: String,
+        folderID: String
+    ) async throws
 
     // MARK: Exchange categories
 

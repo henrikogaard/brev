@@ -2119,7 +2119,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             mailboxKey: scope.mailboxKey,
             folderID: folder.id
         )
-        var isFullSnapshotReset = (existingDeltaLink == nil)
+        var startsSnapshot = (existingDeltaLink == nil)
         let delta: MicrosoftGraphMessageDeltaResult
         do {
             delta = try await client.deltaMessages(
@@ -2135,7 +2135,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                 mailboxKey: scope.mailboxKey,
                 folderID: folder.id
             )
-            isFullSnapshotReset = true
+            startsSnapshot = true
             delta = try await client.deltaMessages(
                 folderID: folder.id,
                 scope: scope,
@@ -2145,17 +2145,25 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         }
 
         let liveIDs = Set(delta.upserted.map(\.id))
-        let previous: [MessageHeader]
-        if isFullSnapshotReset {
-            previous = try await store.boundedMessages(accountID: account.id, mailboxKey: scope.mailboxKey,
-                                                       folderID: folder.id, since: nil, limit: Int.max)
+        // Mail cached before a full sync that Graph has not listed yet. A large folder takes several runs, and
+        // only the last one can tell that these messages are gone.
+        var unlistedIDs: Set<String>?
+        if startsSnapshot {
+            unlistedIDs = try await Set(store.boundedMessages(accountID: account.id, mailboxKey: scope.mailboxKey,
+                                                              folderID: folder.id, since: nil, limit: Int.max).map(\.id))
         } else {
-            previous = try await store.messages(accountID: account.id, mailboxKey: scope.mailboxKey,
-                                                ids: liveIDs.union(delta.removedIDs))
+            unlistedIDs = try await store.unlistedMessageIDs(accountID: account.id, mailboxKey: scope.mailboxKey,
+                                                             folderID: folder.id)
         }
+        let isSnapshot = unlistedIDs != nil
+        unlistedIDs?.subtract(liveIDs)
+        var goneIDs = Set(delta.removedIDs)
+        if delta.isComplete, let unlistedIDs { goneIDs.formUnion(unlistedIDs) }
+        goneIDs.subtract(liveIDs)
+        let previous = try await store.messages(accountID: account.id, mailboxKey: scope.mailboxKey,
+                                                ids: liveIDs.union(goneIDs))
         let priorByID = Dictionary(uniqueKeysWithValues: previous.filter { $0.folderID == folder.id }.map { ($0.id, $0) })
-        let removedIDs = isFullSnapshotReset ? Set(priorByID.keys).subtracting(liveIDs) : Set(delta.removedIDs)
-            .intersection(priorByID.keys)
+        let removedIDs = goneIDs.intersection(priorByID.keys)
         if !removedIDs.isEmpty {
             let sortedRemovedIDs = removedIDs.sorted()
             try await store.removeMessages(
@@ -2178,7 +2186,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                 }
             }
             try await store.upsertMessages(headers, accountID: account.id, mailboxKey: scope.mailboxKey)
-            if !isFullSnapshotReset {
+            if !isSnapshot {
                 let timestamp = now()
                 lock.withLock {
                     for id in added {
@@ -2189,13 +2197,21 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             if !added.isEmpty { emit(.messagesAdded(folderID: folder.id, messageIDs: added)) }
             if !updated.isEmpty { emit(.messagesUpdated(folderID: folder.id, messageIDs: updated)) }
         }
-        if let newDeltaLink = delta.deltaLink {
+        if isSnapshot, !delta.isComplete {
+            try await store.setUnlistedMessageIDs(unlistedIDs, accountID: account.id, mailboxKey: scope.mailboxKey,
+                                                  folderID: folder.id)
+        }
+        if let newDeltaLink = delta.nextLink ?? delta.deltaLink {
             try await store.setMessageDeltaLink(
                 newDeltaLink,
                 accountID: account.id,
                 mailboxKey: scope.mailboxKey,
                 folderID: folder.id
             )
+        }
+        if isSnapshot, delta.isComplete {
+            try await store.setUnlistedMessageIDs(nil, accountID: account.id, mailboxKey: scope.mailboxKey,
+                                                  folderID: folder.id)
         }
         emit(.folderRefreshed(folderID: folder.id))
     }

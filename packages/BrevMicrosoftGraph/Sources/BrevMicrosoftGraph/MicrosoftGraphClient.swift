@@ -845,7 +845,8 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
         return MicrosoftGraphMessageDeltaResult(
             upserted: upserted,
             removedIDs: removedIDs,
-            deltaLink: finalDeltaLink
+            deltaLink: finalDeltaLink,
+            nextLink: nextURL?.absoluteString
         )
     }
 

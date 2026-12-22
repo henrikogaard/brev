@@ -1230,16 +1230,23 @@ public struct MicrosoftGraphMessageDeltaResult: Sendable, Equatable {
     public let removedIDs: [String]
     /// New `@odata.deltaLink` to persist for the next incremental pass.
     public let deltaLink: String?
+    /// Page to continue from when the run stopped at the page cap before Graph returned a delta link.
+    public let nextLink: String?
+
+    /// Whether Graph listed everything. An unfinished run must not be used to prune cached mail.
+    public var isComplete: Bool { nextLink == nil }
 
     /// Creates a message delta result.
     public init(
         upserted: [MicrosoftGraphMessage],
         removedIDs: [String],
-        deltaLink: String?
+        deltaLink: String?,
+        nextLink: String? = nil
     ) {
         self.upserted = upserted
         self.removedIDs = removedIDs
         self.deltaLink = deltaLink
+        self.nextLink = nextLink
     }
 }
 

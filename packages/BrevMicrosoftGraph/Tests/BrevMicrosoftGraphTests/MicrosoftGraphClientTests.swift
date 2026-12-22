@@ -398,6 +398,32 @@ struct MicrosoftGraphClientTests {
         }
     }
 
+    @Test("a folder longer than one run stops at the page cap and hands back where to continue")
+    func messageDeltaReportsUnfinishedRun() async throws {
+        let base = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta"
+        let (client, transport) = try Self.makeClient { request in
+            let page = request.url.query.flatMap { query in
+                query.hasPrefix("page=") ? Int(query.dropFirst("page=".count)) : nil
+            } ?? 1
+            let link = page < 120
+                ? #""@odata.nextLink":"\#(base)?page=\#(page + 1)""#
+                : #""@odata.deltaLink":"\#(base)?$deltatoken=done""#
+            return Self.jsonResponse(#"{"value":[{"id":"m\#(page)"}],\#(link)}"#, url: request.url)
+        }
+        let first = try await client.deltaMessages(folderID: "inbox", scope: .me)
+        #expect(await transport.recordedRequests.count == 100)
+        #expect(first.upserted.count == 100)
+        #expect(!first.isComplete)
+        #expect(first.nextLink == "\(base)?page=101")
+        #expect(first.deltaLink == nil)
+
+        let second = try await client.deltaMessages(folderID: "inbox", scope: .me, deltaLink: first.nextLink)
+        #expect(second.upserted.first?.id == "m101")
+        #expect(second.upserted.count == 20)
+        #expect(second.isComplete)
+        #expect(second.deltaLink == "\(base)?$deltatoken=done")
+    }
+
     @Test(
         "downloads raw MIME via $value, manages attachments, Exchange categories, drafts/send, search, and shared mailbox paths"
     )

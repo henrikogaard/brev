@@ -95,6 +95,8 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
     private(set) var deletedAttachments: [(messageID: String, attachmentID: String)] = []
     private var nextIDCounter = 1
     private var deltaCounter = 0
+    private(set) var requestedDeltaLinks: [String?] = []
+    private var queuedDeltas: [MicrosoftGraphMessageDeltaResult] = []
     private var queuedUploadFailures: [String: MicrosoftGraphError] = [:]
     private var queuedFailures: [(callPrefix: String, error: MicrosoftGraphError)] = []
 
@@ -105,6 +107,11 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
 
     func failNextUpload(named name: String, with error: MicrosoftGraphError) {
         queuedUploadFailures[name] = error
+    }
+
+    /// Answers the next `deltaMessages` calls with these results, in order.
+    func queueDeltas(_ results: [MicrosoftGraphMessageDeltaResult]) {
+        queuedDeltas += results
     }
 
     func calls(_ prefix: String) -> [String] {
@@ -229,6 +236,10 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         try guardOnline("deltaMessages:\(scope.mailboxKey):\(folderID)")
         if deltaLink != nil, expireNextMessageDeltaForFolders.remove(folderID) != nil {
             throw MicrosoftGraphError.syncTokenExpired
+        }
+        requestedDeltaLinks.append(deltaLink)
+        if !queuedDeltas.isEmpty {
+            return queuedDeltas.removeFirst()
         }
         deltaCounter += 1
         let items = (messagesByScope[scope.mailboxKey] ?? []).filter { $0.parentFolderId == folderID }
