@@ -106,8 +106,9 @@ set -a; source "$ENV_FILE"; set +a
    scripts/sign-in-live-evidence.sh --require-live --allow-forged-headers --token-file "$TOKEN_FILE"
    ```
 
-6. Run the test of Calendar, Contacts, Tasks and Drive. It sends no mail and
-   can take 15 minutes, since Google's contact feed is slow.
+6. Run the test of Calendar, Contacts, Tasks and Drive. It sends no mail. Allow
+   15 to 30 minutes, since Google's contact feed is slow, and do not start it
+   from a shell with a shorter time limit. Ctrl-C stops the steps and cleans up.
 
    ```sh
    scripts/google-pim-live-smoke.sh --require-live --token-file "$TOKEN_FILE"
@@ -256,7 +257,7 @@ A FAIL is an answer about Google as often as a bug in Brev. Write down the
 | Set and remove a contact photo, each followed by an edit with the new ETag | 3.5 | not run |
 | Put a contact in a group and take it out | 3.6 | not run |
 | Delete a contact | 3.8 | not run |
-| A task keeps notes, due date, parent, position and links through an edit, check-off and reopening | – | not run |
+| A task keeps notes, due date, parent and position through an edit, check-off and reopening | – | not run |
 | Drive upload with progress, download, existing name, Replace, no network, deleted file | – | not run |
 | A Drive file linked to an event stays through an edit | – | not run |
 | A full sync after a lost cursor keeps every item | 4.6 | not run |

@@ -117,10 +117,12 @@ prove are listed in [Live mail acceptance](live-mail-acceptance.md#calendar-cont
   <path>` first. A service whose scopes are missing fails and is left out.
 - Every request passes `GooglePIMSmokeScope`. A create must carry the run tag,
   an event must have no guests, and only an item whose ID Google returned to
-  this run can be changed or deleted. Cleanup deletes those IDs one by one.
+  this run can be changed or deleted. Cleanup deletes those IDs one by one, also
+  after a failed step or Ctrl-C. Then it counts what still has the run tag.
 - Events are more than a year away and have no reminders.
-- A stopped run can leave items behind. Find them by the run tag on the first
-  line and delete those exact items by hand.
+- A run that is killed, or a create whose answer never came, can leave items
+  behind. Find them by the run tag on the first line and delete those exact
+  items by hand.
 - `scripts/test-google-pim-live-smoke.sh` checks the opt-in and the scope with
   synthetic data. `--compile-only` builds the runner without credentials.
 
