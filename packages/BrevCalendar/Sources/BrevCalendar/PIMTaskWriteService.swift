@@ -983,6 +983,10 @@ public actor PIMTaskWriteService {
     /// Deletes a cached task remotely, then removes it from the cache.
     /// A remote 404 still clears the local record — the desired end
     /// state already held.
+    ///
+    /// A changed occurrence of a repeating CalDAV task shares its object with the
+    /// series, so only that occurrence is removed from the object. When Brev cannot
+    /// find it there, this throws `conflict` and deletes nothing.
     public func delete(
         _ task: PIMTask,
         in collection: PIMCollection,
@@ -994,9 +998,10 @@ public actor PIMTaskWriteService {
         // Same staleness contract as update: the remote delete and its
         // precondition address the synced record, not the caller's
         // possibly older copy.
+        let recurrenceID = source.provider == .calDAV ? task.recurrenceID : nil
         let stored = try await storedRecord(
             matching: task,
-            in: collection, source: source
+            in: collection, source: source, anyComponent: recurrenceID != nil
         )
         var target = task
         if let stored {
@@ -1022,21 +1027,36 @@ public actor PIMTaskWriteService {
             return
         }
         do {
-            try await performDelete(
-                target,
-                extraRemovedIDs: [task.id, stored?.id].compactMap { $0 },
-                in: collection,
-                source: source
-            )
+            if let recurrenceID {
+                _ = try await performDelete(
+                    occurrence: recurrenceID, of: target, stored: stored, in: collection, source: source
+                )
+            } else {
+                try await performDelete(
+                    target,
+                    extraRemovedIDs: [task.id, stored?.id].compactMap { $0 },
+                    in: collection,
+                    source: source
+                )
+            }
         } catch {
             guard let offlineQueue,
                   PIMOfflineWriteErrorClassifier.shouldQueueOffline(error)
             else { throw error }
-            try await removeFromCache(
-                ids: [task.id, stored?.id, target.id].compactMap { $0 },
-                sourceID: source.id,
-                collectionID: collection.id
-            )
+            if let recurrenceID {
+                // Without the stored object there is no telling what this delete would leave.
+                guard let document = stored?.rawPayload else { throw error }
+                try await storeRemoval(
+                    Self.removing(recurrenceID, of: target, from: document, dtstamp: now()),
+                    of: target, etag: target.providerVersion, in: collection, source: source
+                )
+            } else {
+                try await removeFromCache(
+                    ids: [task.id, stored?.id, target.id].compactMap { $0 },
+                    sourceID: source.id,
+                    collectionID: collection.id
+                )
+            }
             try await offlineQueue.enqueue(
                 PIMOfflineWriteOperation(
                     sourceID: source.id,
@@ -1091,6 +1111,54 @@ public actor PIMTaskWriteService {
             sourceID: source.id,
             collectionID: collection.id,
             matching: isMoveCleanup ? target : nil
+        )
+    }
+
+    /// Writes the stored object back without one changed occurrence, and returns its new ETag.
+    private func performDelete(
+        occurrence recurrenceID: Date,
+        of task: PIMTask,
+        stored: PIMTask?,
+        in collection: PIMCollection,
+        source: PIMSource
+    ) async throws -> String? {
+        let credential = try await davCredential(for: source)
+        var target = task
+        // This copy can be older than the version, which follows the changes that were queued before the delete.
+        target.rawPayload = nil
+        let document = try await document(for: target, stored: stored, credential: credential)
+        let rest = try Self.removing(recurrenceID, of: target, from: document, dtstamp: now())
+        let etag = try await mapDAVError {
+            guard !rest.isEmpty else {
+                try await davWriter.delete(target, in: collection, credential: credential)
+                return nil as String?
+            }
+            return try await davWriter.update(target, ics: rest.ics, in: collection, credential: credential).etag
+        }
+        try await storeRemoval(rest, of: target, etag: etag, in: collection, source: source)
+        return etag
+    }
+
+    private static func removing(
+        _ recurrenceID: Date, of task: PIMTask, from document: String, dtstamp: Date
+    ) throws -> (ics: String, isEmpty: Bool) {
+        guard let rest = PIMTaskICSWriter.removingOccurrence(
+            recurrenceID, uid: task.uid, from: document, dtstamp: dtstamp
+        ) else { throw WriteError.conflict }
+        return rest
+    }
+
+    /// Caches what deleting an occurrence of `task` left of its object.
+    private func storeRemoval(
+        _ rest: (ics: String, isEmpty: Bool),
+        of task: PIMTask,
+        etag: String?,
+        in collection: PIMCollection,
+        source: PIMSource
+    ) async throws {
+        try await storeObject(
+            rest.isEmpty ? nil : rest.ics, href: task.providerItemKey, etag: etag,
+            in: collection, source: source, superseding: nil
         )
     }
 
@@ -1244,10 +1312,16 @@ public actor PIMTaskWriteService {
                     try await performDelete(task, extraRemovedIDs: [], in: collection, source: source, isMoveCleanup: true)
                     return .succeeded()
                 }
-                let (targetTask, staleID, _) = try await replayTarget(
+                let recurrenceID = source.provider == .calDAV ? task.recurrenceID : nil
+                let (targetTask, staleID, stored) = try await replayTarget(
                     task, in: collection, source: source, context: context,
-                    preservedFields: []
+                    preservedFields: [], anyComponent: recurrenceID != nil
                 )
+                if let recurrenceID {
+                    return try await .succeeded(updatedVersion: performDelete(
+                        occurrence: recurrenceID, of: targetTask, stored: stored, in: collection, source: source
+                    ))
+                }
                 try await performDelete(
                     targetTask,
                     extraRemovedIDs: [operation.localItemID, task.id, staleID],
@@ -1345,9 +1419,24 @@ public actor PIMTaskWriteService {
         source: PIMSource,
         superseding staleID: PIMTask.ID?
     ) async throws -> PIMTask {
-        var records = PIMDAVTaskSync.records(
-            from: merged.ics, href: href, etag: etag, collection: collection, source: source
-        )
+        try await storeObject(
+            merged.ics, href: href, etag: etag, in: collection, source: source, superseding: staleID
+        )[merged.index]
+    }
+
+    /// Replaces the cached tasks of a CalDAV resource with those in `ics`, or with none when it is gone.
+    @discardableResult
+    private func storeObject(
+        _ ics: String?,
+        href: String,
+        etag: String?,
+        in collection: PIMCollection,
+        source: PIMSource,
+        superseding staleID: PIMTask.ID?
+    ) async throws -> [PIMTask] {
+        var records = ics.map {
+            PIMDAVTaskSync.records(from: $0, href: href, etag: etag, collection: collection, source: source)
+        } ?? []
         for index in records.indices {
             records[index].syncedAt = now()
         }
@@ -1357,18 +1446,22 @@ public actor PIMTaskWriteService {
         tasks.removeAll(where: isReplaced)
         tasks.insert(contentsOf: records, at: position)
         try await taskStore.saveTasks(tasks, for: source.id, collectionID: collection.id)
-        return records[merged.index]
+        return records
     }
 
     /// A preceding cross-list move supplies a new UID. Apply it before comparing
     /// the cached item, but keep the queued ETag unless the user chose Retry.
+    ///
+    /// - Parameter anyComponent: Whether any task of the same object will do. A deleted
+    ///   occurrence is no longer in the cache, but the rest of its series is.
     private func replayTarget(
         _ pending: PIMTask,
         in collection: PIMCollection,
         source: PIMSource,
         context: PIMOfflineWriteReplayContext,
         preservedFields: Set<PIMOfflinePreservedTaskField>,
-        allowRetryRebase: Bool = true
+        allowRetryRebase: Bool = true,
+        anyComponent: Bool = false
     ) async throws -> (task: PIMTask, staleID: PIMTask.ID, stored: PIMTask?) {
         var task = pending
         if let key = context.rekeyedItemKey {
@@ -1378,7 +1471,9 @@ public actor PIMTaskWriteService {
             task.providerVersion = version
         }
         context.canonicalTaskState?.applying(to: &task, preservedFields: preservedFields)
-        guard let stored = try await storedRecord(matching: task, in: collection, source: source) else {
+        guard let stored = try await storedRecord(
+            matching: task, in: collection, source: source, anyComponent: anyComponent
+        ) else {
             return (task, pending.id, nil)
         }
         PIMOfflineChainedTaskState(task: stored).applying(to: &task, preservedFields: preservedFields)
@@ -1395,7 +1490,8 @@ public actor PIMTaskWriteService {
     private func storedRecord(
         matching task: PIMTask,
         in collection: PIMCollection,
-        source: PIMSource
+        source: PIMSource,
+        anyComponent: Bool = false
     ) async throws -> PIMTask? {
         let tasks = try await taskStore.tasks(
             for: task.sourceID,
@@ -1403,7 +1499,7 @@ public actor PIMTaskWriteService {
         )
         if source.provider == .calDAV {
             return try task.matchingDAVRecord(in: tasks, conflict: WriteError.conflict) {
-                $0.recurrenceID == task.recurrenceID
+                anyComponent || $0.recurrenceID == task.recurrenceID
             }
         }
         if !task.providerItemKey.isEmpty {

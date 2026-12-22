@@ -691,6 +691,55 @@ struct TasksBrowsingModelTests {
         #expect(model.selectedTaskID == nil)
     }
 
+    @Test("a changed occurrence is selected and deleted on its own, not as its series")
+    func selectOccurrence() async throws {
+        let series = Self.repeatingTask(title: "Water the plants")
+        let occurrence = Self.repeatingTask(title: "Water the orchids", recurrenceID: Self.fixedNow)
+        let single = Self.task(id: "single", sourceID: "s1", collectionID: "c1")
+        #expect(series.id == occurrence.id)
+        let (model, taskStore) = try await makeModel(
+            sources: [Self.source(id: "s1")], tasks: ["s1": [series, occurrence, single]]
+        )
+        await model.load()
+        #expect(Set(model.sections.flatMap(\.tasks).map(\.rowID)).count == 3)
+        for task in [series, occurrence, single] {
+            model.selectedTaskID = task.rowID
+            #expect(model.task(id: model.selectedTaskID)?.title == task.title)
+        }
+        // A link names the repeating task.
+        await model.revealTask(id: series.id)
+        #expect(model.task(id: model.selectedTaskID)?.title == "Water the plants")
+
+        #expect(TaskRowPresentation.deletionMessage(for: single) == nil)
+        let messages = [series, occurrence].map(TaskRowPresentation.deletionMessage)
+        #expect(messages[0]?.contains("All its occurrences") == true)
+        #expect(messages[1]?.contains("Only this occurrence") == true)
+
+        // The selection does not fall back to the series when its occurrence goes away.
+        model.selectedTaskID = occurrence.rowID
+        try await taskStore.saveTasks([series, single], for: "s1", collectionID: "c1")
+        await model.load()
+        #expect(model.selectedTaskID == nil)
+    }
+
+    /// A repeating task or one changed occurrence of it, as they come from the same CalDAV object.
+    private static func repeatingTask(title: String, recurrenceID: Date? = nil) -> PIMTask {
+        PIMTask(
+            id: "plants", sourceID: "s1", collectionID: "c1", providerItemKey: "plants.ics", uid: "plants",
+            recurrenceID: recurrenceID, title: title,
+            rawPayload: """
+            BEGIN:VCALENDAR
+            BEGIN:VTODO
+            UID:plants
+            SUMMARY:Water the plants
+            RRULE:FREQ=DAILY
+            END:VTODO
+            END:VCALENDAR
+            """,
+            syncedAt: fixedNow
+        )
+    }
+
     // MARK: - Deep links
 
     @Test("revealTask selects the record and clears the filters")
