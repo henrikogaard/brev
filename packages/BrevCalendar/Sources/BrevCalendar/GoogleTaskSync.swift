@@ -68,16 +68,13 @@ public struct GoogleTaskSync: Sendable {
             }
             let page = try Self.decodePage(data)
             for item in page.items ?? [] {
+                guard let id = item.id, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                else { throw PIMTaskSyncError.invalidResponse }
                 if item.deleted == true {
-                    if let id = item.id { removed.append(id) }
+                    removed.append(id)
                     continue
                 }
-                guard let task = Self.mapTask(
-                    item,
-                    collection: collection,
-                    source: source
-                ) else { continue }
-                tasks.append(task)
+                tasks.append(Self.mapTask(item, id: id, collection: collection, source: source))
             }
             guard let next = page.nextPageToken, !next.isEmpty else {
                 return PIMTaskSyncResult(
@@ -98,10 +95,10 @@ public struct GoogleTaskSync: Sendable {
 
     private static func mapTask(
         _ item: TaskItem,
+        id: String,
         collection: PIMCollection,
         source: PIMSource
-    ) -> PIMTask? {
-        guard let id = item.id, !id.isEmpty else { return nil }
+    ) -> PIMTask {
         let parsedDue = parseRFC3339(item.due)
         return PIMTask(
             id: PIMTask.makeID(
@@ -140,6 +137,16 @@ public struct GoogleTaskSync: Sendable {
     struct TasksPage: Decodable {
         var items: [TaskItem]?
         var nextPageToken: String?
+
+        // Empty lists can omit items. An error object is never an empty list.
+        private enum CodingKeys: CodingKey { case items, nextPageToken, error }
+
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            guard !values.contains(.error) else { throw PIMTaskSyncError.invalidResponse }
+            items = values.contains(.items) ? try values.decode([TaskItem].self, forKey: .items) : nil
+            nextPageToken = try values.decodeIfPresent(String.self, forKey: .nextPageToken)
+        }
     }
 
     /// Wire shape of one Google Tasks resource — public so the write

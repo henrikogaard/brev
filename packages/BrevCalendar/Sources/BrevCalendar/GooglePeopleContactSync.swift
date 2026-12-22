@@ -161,12 +161,18 @@ public struct GooglePeopleContactSync: Sendable {
 
     private func parsePage(_ data: Data) throws -> Page {
         guard let object = try? JSONSerialization.jsonObject(with: data),
-              let page = object as? [String: Any]
+              let page = object as? [String: Any], page["error"] == nil,
+              page["connections"] != nil || page["nextSyncToken"] != nil || page["nextPageToken"] != nil,
+              let entries = (page["connections"] ?? []) as? [[String: Any]],
+              entries
+              .allSatisfy({ ($0["resourceName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }),
+              page["nextPageToken"] == nil || page["nextPageToken"] is String,
+              page["nextSyncToken"] == nil || page["nextSyncToken"] is String
         else {
             throw PIMContactSyncError.invalidResponse
         }
         return Page(
-            people: page["connections"] as? [[String: Any]] ?? [],
+            people: entries,
             nextPageToken: page["nextPageToken"] as? String,
             nextSyncToken: page["nextSyncToken"] as? String
         )

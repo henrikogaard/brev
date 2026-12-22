@@ -377,10 +377,10 @@ public actor PIMContactSyncService {
         )
         let cached = try await contactStore.contacts(for: source.id)
             .filter { $0.collectionID == collection.id }
+        // Multiple components can share a DAV resource. Refetch if their ETags disagree.
         let cachedVersions = Dictionary(
-            uniqueKeysWithValues: cached.map {
-                ($0.providerItemKey, $0.providerVersion ?? "")
-            }
+            cached.map { ($0.providerItemKey, $0.providerVersion ?? "") },
+            uniquingKeysWith: { first, next in first == next ? first : "" }
         )
 
         var result: PIMContactSyncResult

@@ -169,12 +169,17 @@ public struct GoogleCalendarEventSync: Sendable {
 
     private func parsePage(_ data: Data) throws -> Page {
         guard let object = try? JSONSerialization.jsonObject(with: data),
-              let page = object as? [String: Any]
+              let page = object as? [String: Any], page["error"] == nil,
+              page["items"] != nil || page["nextSyncToken"] != nil || page["nextPageToken"] != nil,
+              let entries = (page["items"] ?? []) as? [[String: Any]],
+              entries.allSatisfy({ ($0["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }),
+              page["nextPageToken"] == nil || page["nextPageToken"] is String,
+              page["nextSyncToken"] == nil || page["nextSyncToken"] is String
         else {
             throw PIMEventSyncError.invalidResponse
         }
         return Page(
-            items: page["items"] as? [[String: Any]] ?? [],
+            items: entries,
             nextPageToken: page["nextPageToken"] as? String,
             nextSyncToken: page["nextSyncToken"] as? String
         )

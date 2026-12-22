@@ -228,10 +228,10 @@ public actor PIMTaskSyncService {
             for: source.id,
             collectionID: collection.id
         )
+        // Multiple components can share a DAV resource. Refetch if their ETags disagree.
         let cachedVersions = Dictionary(
-            uniqueKeysWithValues: cached.map {
-                ($0.providerItemKey, $0.providerVersion ?? "")
-            }
+            cached.map { ($0.providerItemKey, $0.providerVersion ?? "") },
+            uniquingKeysWith: { first, next in first == next ? first : "" }
         )
 
         var result = try await runSync(

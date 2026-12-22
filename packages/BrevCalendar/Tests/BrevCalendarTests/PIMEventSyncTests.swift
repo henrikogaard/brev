@@ -17,6 +17,25 @@ import FoundationNetworking
 #endif
 import Testing
 
+private let recurringSeriesICS = """
+BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:series-1
+SUMMARY:Weekly sync
+DTSTART;TZID=Europe/Oslo:20260921T090000
+DTEND;TZID=Europe/Oslo:20260921T093000
+RRULE:FREQ=WEEKLY;BYDAY=MO
+END:VEVENT
+BEGIN:VEVENT
+UID:series-1
+SUMMARY:Weekly sync (moved)
+RECURRENCE-ID;TZID=Europe/Oslo:20260928T090000
+DTSTART;TZID=Europe/Oslo:20260928T110000
+DTEND;TZID=Europe/Oslo:20260928T113000
+END:VEVENT
+END:VCALENDAR
+"""
+
 @Suite("PIMEventSync")
 struct PIMEventSyncTests {
     // MARK: - Doubles
@@ -358,6 +377,27 @@ struct PIMEventSyncTests {
     }
 
     // MARK: - DAV sync-collection
+
+    @Test("A recurring resource keeps both components on the next CalDAV sync")
+    func recurringResourceResync() async throws {
+        let collection = Self.collection()
+        let transport = ScriptedTransport(steps: [
+            .response(207, body: Self.davSyncBody(
+                members: [("/calendars/henrik/work/series.ics", "etag", recurringSeriesICS)], syncToken: "sync-1"
+            )),
+            .response(207, body: Self.davSyncBody(members: [], syncToken: "sync-2"))
+        ])
+        let (service, _, eventStore, _) = try await makeService(
+            source: Self.source(), collections: [collection], davTransport: transport
+        )
+        for _ in 0 ..< 2 {
+            let summary = try await service.syncNow(sourceID: "pim-test")
+            #expect(summary.failures.isEmpty)
+            let events = try await eventStore.events(for: "pim-test", collectionID: collection.id)
+            #expect(Set(events.map(\.id)).count == 2)
+            #expect(Set(events.map(\.providerItemKey)).count == 1)
+        }
+    }
 
     @Test("DAV incremental sync applies changes, removals and the new token")
     func davIncrementalSync() async throws {
@@ -839,6 +879,39 @@ struct PIMEventSyncTests {
         #expect(keys == ["g2", "g4"])
     }
 
+    @Test("A malformed Google retry after 410 cannot replace the cursor", arguments: [
+        #"{"error":{"code":503}}"#,
+        #"{"items":[null],"nextSyncToken":"tok-new"}"#, #"{"items":[{}],"nextSyncToken":"tok-new"}"#,
+        #"{"items":[],"nextPageToken":42,"nextSyncToken":"tok-new"}"#
+    ])
+    func malformedGoogleRetry(page: String) async throws {
+        let collection = Self.collection(providerKey: "primary")
+        let transport = ScriptedTransport(steps: [
+            .response(410),
+            .response(200, body: page)
+        ])
+        let (service, _, eventStore, cursorStore) = try await makeService(
+            source: Self.source(provider: .google),
+            collections: [collection],
+            davTransport: ScriptedTransport(steps: []),
+            googleTransport: transport,
+            googleAccessToken: { _ in "google-token" }
+        )
+        let prior = Self.event(collectionID: collection.id, providerItemKey: "cached")
+        try await eventStore.saveEvents([prior], for: "pim-test", collectionID: collection.id)
+        try await cursorStore.saveCursor(
+            PIMSyncCursor(collectionID: collection.id, token: "tok-stale"),
+            for: "pim-test"
+        )
+
+        let summary = try await service.syncNow(sourceID: "pim-test")
+
+        #expect(summary.failures.count == 1)
+        let saved = try await cursorStore.cursor(for: "pim-test", collectionID: collection.id)
+        #expect(saved?.token == "tok-stale")
+        #expect(try await eventStore.events(for: "pim-test", collectionID: collection.id).map(\.id) == [prior.id])
+    }
+
     @Test("Google 410 retries once as a full sync")
     func googleCursorExpired() async throws {
         let collection = Self.collection(providerKey: "primary")
@@ -904,14 +977,20 @@ struct PIMEventSyncTests {
         #expect(transport.requests.count == 1)
     }
 
-    @Test("One collection's failure keeps its snapshot and the others commit")
-    func failureIsolation() async throws {
+    @Test("A failed or incomplete DAV report preserves the snapshot and allows sibling sync", arguments: [
+        #"<d:multistatus xmlns:d="DAV:"><d:error/></d:multistatus>"#,
+        #"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/event</d:href><d:status>HTTP/1.1 503 Failed</d:status></d:response></d:multistatus>"#,
+        Self.davSyncBody(members: [("/bad.ics", "e1", "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:cut-off")]),
+        "", #"<d:multistatus xmlns:d="DAV:">"#, #"<d:error xmlns:d="DAV:"/>"#,
+        #"<multistatus xmlns="urn:other"/>"#, #"<d:multistatus xmlns:d="DAV:"><d:response/></d:multistatus>"#
+    ])
+    func failureIsolation(body: String) async throws {
         let failing = Self.collection()
         let healthy = Self.collection(
             providerKey: "https://dav.example.com/calendars/henrik/home/"
         )
         let transport = ScriptedTransport(steps: [
-            .response(500),
+            .response(body.isEmpty ? 500 : 207, body: body),
             .response(
                 207,
                 body: Self.davSyncBody(
@@ -1236,25 +1315,7 @@ struct PIMEventSyncTests {
 struct ICSParserSyncFieldTests {
     @Test("parseEvents returns master and exception components")
     func multiVEvent() {
-        let ics = """
-        BEGIN:VCALENDAR
-        BEGIN:VEVENT
-        UID:series-1
-        SUMMARY:Weekly sync
-        DTSTART;TZID=Europe/Oslo:20260921T090000
-        DTEND;TZID=Europe/Oslo:20260921T093000
-        RRULE:FREQ=WEEKLY;BYDAY=MO
-        END:VEVENT
-        BEGIN:VEVENT
-        UID:series-1
-        SUMMARY:Weekly sync (moved)
-        RECURRENCE-ID;TZID=Europe/Oslo:20260928T090000
-        DTSTART;TZID=Europe/Oslo:20260928T110000
-        DTEND;TZID=Europe/Oslo:20260928T113000
-        END:VEVENT
-        END:VCALENDAR
-        """
-        let events = ICSParser.parseEvents(from: ics)
+        let events = ICSParser.parseEvents(from: recurringSeriesICS)
         #expect(events.count == 2)
         #expect(events[0].recurrenceRule?.frequency == .weekly)
         #expect(events[0].recurrenceID == nil)
