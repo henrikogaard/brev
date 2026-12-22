@@ -37,6 +37,21 @@ struct ComposeCompletionRefreshPolicyTests {
         #expect(events == [.folderRefreshed(folderID: "drafts")])
     }
 
+    @Test("a draft kept only on this device says so and refreshes the Drafts folder")
+    func draftKeptOnDeviceWarns() throws {
+        let completion = ComposeCompletion.keptDraftOnDevice(Self.makeDraft(id: "d1"))
+        let feedback = try #require(ComposeCompletionPresentation.feedback(for: completion))
+        guard case .toastAndTopStatus(let status) = feedback else {
+            Issue.record("Expected a toast and a top status")
+            return
+        }
+        #expect(status.message
+            == "The draft is stored on this device and not uploaded yet. Open it from Drafts and save it again to upload it.")
+        #expect(status.tone == .warning)
+        #expect(ComposeCompletionRefreshPolicy.events(for: completion, folders: Self.folders)
+            == [.folderRefreshed(folderID: "drafts")])
+    }
+
     @Test("sending a new message refreshes Drafts and Sent")
     func sendingNewMessageRefreshesDraftsAndSent() {
         let events = ComposeCompletionRefreshPolicy.events(

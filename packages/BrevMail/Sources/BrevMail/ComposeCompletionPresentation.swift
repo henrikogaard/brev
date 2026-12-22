@@ -18,6 +18,9 @@ enum ComposeCompletionFeedback: Equatable, Sendable {
     case topStatus(MailRootStatus)
     /// Ephemeral bottom toast (benign success).
     case toast(message: String, tone: MailRootStatus.Tone)
+    /// A toast now and the top rail after it: while offline the rail shows only
+    /// the offline status, and a failed refresh can replace what it shows.
+    case toastAndTopStatus(MailRootStatus)
 }
 
 enum ComposeCompletionPresentation {
@@ -28,6 +31,14 @@ enum ComposeCompletionPresentation {
         switch completion {
         case .savedDraft:
             return .toast(message: draftSavedMessage, tone: .success)
+        case .keptDraftOnDevice:
+            return .toastAndTopStatus(MailRootStatus(
+                message: String(
+                    localized: "The draft is stored on this device and not uploaded yet. Open it from Drafts and save it again to upload it.",
+                    bundle: .module
+                ),
+                tone: .warning
+            ))
         case .sentMessage(_, let result, _):
             if result.warnings.contains(.sentCopyAppendFailed) {
                 return .topStatus(MailRootStatus(

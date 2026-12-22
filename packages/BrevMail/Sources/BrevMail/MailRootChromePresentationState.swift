@@ -79,6 +79,8 @@ final class MailRootStatusBannerState {
 @Observable
 final class MailRootToastState {
     nonisolated static let defaultDismissDelay: Duration = .milliseconds(2500)
+    /// Time to read a warning that asks the user to do something.
+    nonisolated static let warningDismissDelay: Duration = .seconds(8)
 
     private(set) var ephemeralToast: MailRootEphemeralToast?
 
@@ -89,11 +91,12 @@ final class MailRootToastState {
         self.dismissDelay = dismissDelay
     }
 
-    func show(_ toast: MailRootEphemeralToast) {
+    /// - Parameter delay: How long the toast stays; `nil` uses the default.
+    func show(_ toast: MailRootEphemeralToast, for delay: Duration? = nil) {
         dismissTaskBox.cancel()
         ephemeralToast = toast
         let toastID = toast.id
-        let delay = dismissDelay
+        let delay = delay ?? dismissDelay
         dismissTaskBox.replace(with: Task { @MainActor [weak self] in
             if delay > .zero {
                 try? await Task.sleep(for: delay)
