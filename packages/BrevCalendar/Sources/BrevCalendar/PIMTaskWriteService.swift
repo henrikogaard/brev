@@ -249,7 +249,8 @@ public actor PIMTaskWriteService {
         _ task: PIMTask,
         in collection: PIMCollection,
         source: PIMSource,
-        supersedingLocalID: PIMTask.ID?
+        supersedingLocalID: PIMTask.ID?,
+        copying document: String? = nil
     ) async throws -> PIMTask {
         var draft = task
         switch source.provider {
@@ -286,7 +287,10 @@ public actor PIMTaskWriteService {
             }
             draft.dueIsDateOnly = draft.isDueDateOnly
             let credential = try await davCredential(for: source)
-            let ics = PIMTaskICSWriter.vcalendar(
+            let copy = document.flatMap {
+                PIMTaskICSWriter.mergedCalendar(for: draft, into: $0, replacementUID: draft.uid, dtstamp: now())
+            }
+            let ics = copy?.ics ?? PIMTaskICSWriter.vcalendar(
                 for: draft,
                 dtstamp: now()
             )
@@ -296,6 +300,12 @@ public actor PIMTaskWriteService {
                     ics: ics,
                     in: collection,
                     credential: credential
+                )
+            }
+            if let copy {
+                return try await storeResource(
+                    copy, href: result.resourceURL.absoluteString, etag: result.etag,
+                    in: collection, source: source, superseding: supersedingLocalID
                 )
             }
             draft.providerItemKey = result.resourceURL.absoluteString
@@ -373,6 +383,7 @@ public actor PIMTaskWriteService {
            PIMOfflineWriteOperation.isOfflinePendingKey(target.providerItemKey) {
             return try await enqueueOptimisticUpdate(
                 target,
+                stored: stored,
                 supersedingID: task.id,
                 in: collection,
                 source: source,
@@ -383,6 +394,7 @@ public actor PIMTaskWriteService {
         do {
             return try await performUpdate(
                 target,
+                stored: stored,
                 in: collection,
                 source: source,
                 supersedingID: task.id
@@ -393,6 +405,7 @@ public actor PIMTaskWriteService {
             else { throw error }
             return try await enqueueOptimisticUpdate(
                 target,
+                stored: stored,
                 supersedingID: task.id,
                 in: collection,
                 source: source,
@@ -404,6 +417,7 @@ public actor PIMTaskWriteService {
 
     private func enqueueOptimisticUpdate(
         _ target: PIMTask,
+        stored: PIMTask?,
         supersedingID: PIMTask.ID,
         in collection: PIMCollection,
         source: PIMSource,
@@ -416,12 +430,13 @@ public actor PIMTaskWriteService {
             Self.normalizeGoogleDueForWrite(&optimistic, localTimeZone: localTimeZone())
         }
         optimistic.syncedAt = now()
-        let record = reanchored(optimistic, in: collection)
-        try await store(record, in: collection, superseding: supersedingID)
+        let (record, queued) = try await storeOptimistic(
+            optimistic, stored: stored, in: collection, source: source, superseding: supersedingID
+        )
         try await queue.enqueue(
             PIMOfflineWriteOperation(
                 sourceID: source.id,
-                payload: .updateTask(task: record, collection: collection),
+                payload: .updateTask(task: queued, collection: collection),
                 localItemID: record.id,
                 itemTitle: record.title ?? "",
                 createdAt: now(),
@@ -433,6 +448,7 @@ public actor PIMTaskWriteService {
 
     private func performUpdate(
         _ task: PIMTask,
+        stored: PIMTask?,
         in collection: PIMCollection,
         source: PIMSource,
         supersedingID: PIMTask.ID?
@@ -469,22 +485,9 @@ public actor PIMTaskWriteService {
                 localTimeZone: localTimeZone()
             )
         case .calDAV:
-            updated.dueIsDateOnly = updated.isDueDateOnly
-            let credential = try await davCredential(for: source)
-            let ics = PIMTaskICSWriter.vcalendar(
-                for: updated,
-                dtstamp: now()
+            return try await performDAVUpdate(
+                updated, stored: stored, in: collection, source: source, superseding: supersedingID
             )
-            let result = try await mapDAVError {
-                try await davWriter.update(
-                    updated,
-                    ics: ics,
-                    in: collection,
-                    credential: credential
-                )
-            }
-            updated.providerVersion = result.etag
-            updated.rawPayload = ics
         case .cardDAV:
             throw WriteError.unsupportedProvider
         }
@@ -496,6 +499,69 @@ public actor PIMTaskWriteService {
             superseding: supersedingID
         )
         return record
+    }
+
+    /// Puts the edit inside the stored object, so properties Brev does not read reach the server unchanged.
+    private func performDAVUpdate(
+        _ task: PIMTask,
+        stored: PIMTask?,
+        in collection: PIMCollection,
+        source: PIMSource,
+        superseding staleID: PIMTask.ID?
+    ) async throws -> PIMTask {
+        var updated = task
+        updated.dueIsDateOnly = updated.isDueDateOnly
+        let credential = try await davCredential(for: source)
+        let merged = Self.document(for: task, stored: stored).flatMap {
+            PIMTaskICSWriter.mergedCalendar(for: updated, into: $0, dtstamp: now())
+        }
+        let ics = merged?.ics ?? PIMTaskICSWriter.vcalendar(for: updated, dtstamp: now())
+        let result = try await mapDAVError {
+            try await davWriter.update(updated, ics: ics, in: collection, credential: credential)
+        }
+        if let merged {
+            return try await storeResource(
+                merged, href: task.providerItemKey, etag: result.etag,
+                in: collection, source: source, superseding: staleID
+            )
+        }
+        updated.providerVersion = result.etag
+        updated.rawPayload = ics
+        updated.syncedAt = now()
+        let record = reanchored(updated, in: collection)
+        try await store(record, in: collection, superseding: staleID)
+        return record
+    }
+
+    /// The object to edit: the cached one when it has the version this write expects,
+    /// otherwise the one captured with the edit.
+    private static func document(for task: PIMTask, stored: PIMTask?) -> String? {
+        guard let stored, stored.providerVersion == task.providerVersion, let raw = stored.rawPayload
+        else { return task.rawPayload }
+        return raw
+    }
+
+    /// Shows an offline edit in the cache. The queued copy keeps the object the edit started
+    /// from, so replay can tell the user's changes from later ones on the server.
+    private func storeOptimistic(
+        _ task: PIMTask,
+        stored: PIMTask?,
+        in collection: PIMCollection,
+        source: PIMSource,
+        superseding staleID: PIMTask.ID
+    ) async throws -> (record: PIMTask, queued: PIMTask) {
+        var queued = reanchored(task, in: collection)
+        if source.provider == .calDAV, let document = Self.document(for: task, stored: stored),
+           let merged = PIMTaskICSWriter.mergedCalendar(for: task, into: document, dtstamp: now()) {
+            queued.rawPayload = task.rawPayload ?? document
+            let record = try await storeResource(
+                merged, href: task.providerItemKey, etag: task.providerVersion,
+                in: collection, source: source, superseding: staleID
+            )
+            return (record, queued)
+        }
+        try await store(queued, in: collection, superseding: staleID)
+        return (queued, queued)
     }
 
     // MARK: - Reorder / reparent
@@ -519,10 +585,11 @@ public actor PIMTaskWriteService {
             throw WriteError.notWritable
         }
         var target = task
-        if let stored = try await storedRecord(
+        let stored = try await storedRecord(
             matching: task,
             in: collection, source: source
-        ) {
+        )
+        if let stored {
             target.providerItemKey = stored.providerItemKey
             target.providerVersion = stored.providerVersion
         }
@@ -530,6 +597,7 @@ public actor PIMTaskWriteService {
            PIMOfflineWriteOperation.isOfflinePendingKey(target.providerItemKey) {
             return try await enqueueOptimisticMove(
                 target,
+                stored: stored,
                 supersedingID: task.id,
                 in: collection,
                 source: source,
@@ -541,6 +609,7 @@ public actor PIMTaskWriteService {
         do {
             return try await performMove(
                 target,
+                stored: stored,
                 in: collection,
                 source: source,
                 parent: parent,
@@ -553,6 +622,7 @@ public actor PIMTaskWriteService {
             else { throw error }
             return try await enqueueOptimisticMove(
                 target,
+                stored: stored,
                 supersedingID: task.id,
                 in: collection,
                 source: source,
@@ -565,6 +635,7 @@ public actor PIMTaskWriteService {
 
     private func enqueueOptimisticMove(
         _ target: PIMTask,
+        stored: PIMTask?,
         supersedingID: PIMTask.ID,
         in collection: PIMCollection,
         source: PIMSource,
@@ -579,13 +650,14 @@ public actor PIMTaskWriteService {
             Self.normalizeGoogleDueForWrite(&optimistic, localTimeZone: localTimeZone())
         }
         optimistic.syncedAt = now()
-        let record = reanchored(optimistic, in: collection)
-        try await store(record, in: collection, superseding: supersedingID)
+        let (record, queued) = try await storeOptimistic(
+            optimistic, stored: stored, in: collection, source: source, superseding: supersedingID
+        )
         try await queue.enqueue(
             PIMOfflineWriteOperation(
                 sourceID: source.id,
                 payload: .moveTask(
-                    task: record,
+                    task: queued,
                     parent: parent,
                     previous: previous,
                     collection: collection
@@ -600,6 +672,7 @@ public actor PIMTaskWriteService {
 
     private func performMove(
         _ task: PIMTask,
+        stored: PIMTask?,
         in collection: PIMCollection,
         source: PIMSource,
         parent: String?,
@@ -636,22 +709,9 @@ public actor PIMTaskWriteService {
                 localTimeZone: localTimeZone()
             )
         case .calDAV:
-            updated.dueIsDateOnly = updated.isDueDateOnly
-            let credential = try await davCredential(for: source)
-            let ics = PIMTaskICSWriter.vcalendar(
-                for: updated,
-                dtstamp: now()
+            return try await performDAVUpdate(
+                updated, stored: stored, in: collection, source: source, superseding: supersedingID
             )
-            let result = try await mapDAVError {
-                try await davWriter.update(
-                    updated,
-                    ics: ics,
-                    in: collection,
-                    credential: credential
-                )
-            }
-            updated.providerVersion = result.etag
-            updated.rawPayload = ics
         case .cardDAV:
             throw WriteError.unsupportedProvider
         }
@@ -692,6 +752,7 @@ public actor PIMTaskWriteService {
               stored.providerVersion == task.providerVersion else { throw WriteError.conflict }
         var resolvedTask = task
         resolvedTask.providerItemKey = stored.providerItemKey
+        resolvedTask.rawPayload = task.rawPayload ?? stored.rawPayload
         let originIDs = [task.id, stored.id]
         let originLocalItemID = stored.id
         let preservedTaskFields = Self.unchangedTaskFields(
@@ -715,7 +776,7 @@ public actor PIMTaskWriteService {
         }
         do {
             let created = try await copyForMove(
-                resolvedTask, to: target, in: collection, source: source, supersedingTargetID: nil
+                resolvedTask, stored: stored, to: target, in: collection, source: source, supersedingTargetID: nil
             )
             do {
                 try await validateMoveSource(resolvedTask, in: collection, source: source)
@@ -829,6 +890,7 @@ public actor PIMTaskWriteService {
 
     private func copyForMove(
         _ task: PIMTask,
+        stored: PIMTask?,
         to target: PIMCollection,
         in collection: PIMCollection,
         source: PIMSource,
@@ -850,7 +912,8 @@ public actor PIMTaskWriteService {
             draft,
             in: target,
             source: source,
-            supersedingLocalID: supersedingTargetID
+            supersedingLocalID: supersedingTargetID,
+            copying: Self.document(for: task, stored: stored)
         )
     }
 
@@ -1052,12 +1115,13 @@ public actor PIMTaskWriteService {
                 guard canWrite(task, in: collection, source: source) else {
                     throw WriteError.notWritable
                 }
-                let (targetTask, staleID) = try await replayTarget(
+                let (targetTask, staleID, stored) = try await replayTarget(
                     task, in: collection, source: source, context: context,
                     preservedFields: operation.preservedUnchangedTaskFields
                 )
                 let saved = try await performUpdate(
                     targetTask,
+                    stored: stored,
                     in: collection,
                     source: source,
                     supersedingID: staleID
@@ -1072,12 +1136,13 @@ public actor PIMTaskWriteService {
                 guard canWrite(task, in: collection, source: source) else {
                     throw WriteError.notWritable
                 }
-                let (targetTask, staleID) = try await replayTarget(
+                let (targetTask, staleID, stored) = try await replayTarget(
                     task, in: collection, source: source, context: context,
                     preservedFields: Set(PIMOfflinePreservedTaskField.allCases)
                 )
                 let saved = try await performMove(
                     targetTask,
+                    stored: stored,
                     in: collection,
                     source: source,
                     parent: parent,
@@ -1096,12 +1161,12 @@ public actor PIMTaskWriteService {
                 else {
                     throw WriteError.notWritable
                 }
-                let (targetTask, _) = try await replayTarget(
+                let (targetTask, _, stored) = try await replayTarget(
                     task, in: origin, source: source, context: context,
                     preservedFields: operation.preservedUnchangedTaskFields, allowRetryRebase: false
                 )
                 let created = try await copyForMove(
-                    targetTask, to: target, in: origin, source: source, supersedingTargetID: operation.localItemID
+                    targetTask, stored: stored, to: target, in: origin, source: source, supersedingTargetID: operation.localItemID
                 )
                 return .taskCopied(original: targetTask, created: created)
 
@@ -1114,7 +1179,7 @@ public actor PIMTaskWriteService {
                     try await performDelete(task, extraRemovedIDs: [], in: collection, source: source, isMoveCleanup: true)
                     return .succeeded()
                 }
-                let (targetTask, staleID) = try await replayTarget(
+                let (targetTask, staleID, _) = try await replayTarget(
                     task, in: collection, source: source, context: context,
                     preservedFields: []
                 )
@@ -1203,6 +1268,30 @@ public actor PIMTaskWriteService {
         )
     }
 
+    /// Caches every task of a CalDAV resource as the server now stores it, and returns the edited one.
+    private func storeResource(
+        _ merged: (ics: String, index: Int),
+        href: String,
+        etag: String?,
+        in collection: PIMCollection,
+        source: PIMSource,
+        superseding staleID: PIMTask.ID?
+    ) async throws -> PIMTask {
+        var records = PIMDAVTaskSync.records(
+            from: merged.ics, href: href, etag: etag, collection: collection, source: source
+        )
+        for index in records.indices {
+            records[index].syncedAt = now()
+        }
+        var tasks = try await taskStore.tasks(for: source.id, collectionID: collection.id)
+        let isReplaced = { (task: PIMTask) in task.providerItemKey == href || task.id == staleID }
+        let position = tasks.firstIndex(where: isReplaced) ?? tasks.endIndex
+        tasks.removeAll(where: isReplaced)
+        tasks.insert(contentsOf: records, at: position)
+        try await taskStore.saveTasks(tasks, for: source.id, collectionID: collection.id)
+        return records[merged.index]
+    }
+
     /// A preceding cross-list move supplies a new UID. Apply it before comparing
     /// the cached item, but keep the queued ETag unless the user chose Retry.
     private func replayTarget(
@@ -1212,7 +1301,7 @@ public actor PIMTaskWriteService {
         context: PIMOfflineWriteReplayContext,
         preservedFields: Set<PIMOfflinePreservedTaskField>,
         allowRetryRebase: Bool = true
-    ) async throws -> (PIMTask, PIMTask.ID) {
+    ) async throws -> (task: PIMTask, staleID: PIMTask.ID, stored: PIMTask?) {
         var task = pending
         if let key = context.rekeyedItemKey {
             task.providerItemKey = key
@@ -1222,7 +1311,7 @@ public actor PIMTaskWriteService {
         }
         context.canonicalTaskState?.applying(to: &task, preservedFields: preservedFields)
         guard let stored = try await storedRecord(matching: task, in: collection, source: source) else {
-            return (task, pending.id)
+            return (task, pending.id, nil)
         }
         PIMOfflineChainedTaskState(task: stored).applying(to: &task, preservedFields: preservedFields)
         let retry = allowRetryRebase && context.resolveLatestPrecondition
@@ -1230,9 +1319,9 @@ public actor PIMTaskWriteService {
         if try retry || (source.provider == .calDAV && task.canReplayRename(to: stored, conflict: WriteError.conflict)) {
             task.providerItemKey = stored.providerItemKey
             task.providerVersion = stored.providerVersion
-            return (task, stored.id)
+            return (task, stored.id, stored)
         }
-        return (task, pending.id)
+        return (task, pending.id, stored)
     }
 
     private func storedRecord(

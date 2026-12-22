@@ -118,8 +118,8 @@ public struct PIMDAVTaskSync: Sendable {
             let href = member.href
             if let calendarData = member.payload {
                 result.tasks.append(
-                    contentsOf: mapCalendarData(
-                        calendarData,
+                    contentsOf: Self.records(
+                        from: calendarData,
                         href: href,
                         etag: member.etag,
                         collection: collection,
@@ -239,8 +239,8 @@ public struct PIMDAVTaskSync: Sendable {
                     guard let calendarData = member.payload
                     else { continue }
                     tasks.append(
-                        contentsOf: mapCalendarData(
-                            calendarData,
+                        contentsOf: Self.records(
+                            from: calendarData,
                             href: href,
                             etag: member.etag,
                             collection: collection,
@@ -262,8 +262,8 @@ public struct PIMDAVTaskSync: Sendable {
     /// Parses one calendar-data payload into one record per VTODO.
     /// A DAV task resource holds exactly one VTODO; extra components
     /// still map so nothing is silently dropped.
-    private func mapCalendarData(
-        _ calendarData: String,
+    static func records(
+        from calendarData: String,
         href: String,
         etag: String?,
         collection: PIMCollection,

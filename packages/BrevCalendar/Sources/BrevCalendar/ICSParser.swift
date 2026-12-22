@@ -227,10 +227,13 @@ public enum ICSParser {
         // ── Step 2: collect each VEVENT block's properties ───────────────────
         var blocks: [[Property]] = []
         var inEvent = false
+        // An alarm has its own DESCRIPTION, ATTACH and DURATION. Only its TRIGGER describes the event.
+        var nestedDepth = 0
         var props: [Property] = []
         for line in lines {
             if line == "BEGIN:VEVENT" {
                 inEvent = true
+                nestedDepth = 0
                 props.removeAll()
                 continue
             }
@@ -242,7 +245,8 @@ public enum ICSParser {
                 continue
             }
             if inEvent, let parsed = parseProperty(line) {
-                props.append(parsed)
+                nestedDepth += parsed.nestingChange
+                if parsed.nestingChange == 0, nestedDepth == 0 || parsed.name == "TRIGGER" { props.append(parsed) }
             }
         }
 
@@ -268,6 +272,10 @@ public enum ICSParser {
         let isAllDay = dtstart?.params["VALUE"]?.uppercased() == "DATE"
         let start = dtstart.flatMap { parseDate($0.value, isAllDay: isAllDay, tzid: $0.params["TZID"], tzOffsets: tzOffsets) }
         let end = dtend.flatMap { parseDate($0.value, isAllDay: isAllDay, tzid: $0.params["TZID"], tzOffsets: tzOffsets) }
+            ?? first("DURATION").flatMap { parseTriggerMinutes($0.value) }.flatMap { minutes in
+                // A trigger counts minutes before the start, so a duration comes back negated.
+                start?.addingTimeInterval(TimeInterval(-minutes * 60))
+            }
 
         let organizer = first("ORGANIZER").flatMap { parsePerson(params: $0.params, value: $0.value) }
         let attendees = props
@@ -473,10 +481,12 @@ public enum ICSParser {
 
         var blocks: [[Property]] = []
         var inTask = false
+        var nestedDepth = 0
         var props: [Property] = []
         for line in lines {
             if line == "BEGIN:VTODO" {
                 inTask = true
+                nestedDepth = 0
                 props.removeAll()
                 continue
             }
@@ -488,7 +498,8 @@ public enum ICSParser {
                 continue
             }
             if inTask, let parsed = parseProperty(line) {
-                props.append(parsed)
+                nestedDepth += parsed.nestingChange
+                if parsed.nestingChange == 0, nestedDepth == 0 || parsed.name == "TRIGGER" { props.append(parsed) }
             }
         }
         return blocks.map { makeTask(from: $0, tzOffsets: tzOffsets) }
@@ -571,6 +582,14 @@ public enum ICSParser {
         let name: String
         let params: [String: String]
         let value: String
+
+        var nestingChange: Int {
+            switch name {
+            case "BEGIN": 1
+            case "END": -1
+            default: 0
+            }
+        }
     }
 
     private static func unfold(_ raw: String) -> String {
@@ -640,7 +659,7 @@ public enum ICSParser {
     /// minutes before the event. Returns `nil` for absolute-time triggers
     /// and unparseable values; positive (after-start) triggers keep their
     /// sign by returning a negative minute count.
-    private static func parseTriggerMinutes(_ raw: String) -> Int? {
+    static func parseTriggerMinutes(_ raw: String) -> Int? {
         var value = raw.trimmingCharacters(in: .whitespaces)
         var sign = 1
         if value.hasPrefix("-") {
