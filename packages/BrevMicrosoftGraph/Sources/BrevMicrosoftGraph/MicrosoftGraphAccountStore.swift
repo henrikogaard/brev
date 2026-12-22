@@ -99,8 +99,11 @@ public struct MicrosoftGraphStagedAttachment: Codable, Sendable, Equatable {
 public struct MicrosoftGraphStagedDraft: Codable, Sendable, Equatable {
     /// The newest text saved in Brev. Its `remoteID` is `nil` while the draft exists only on this device.
     public var draft: Draft
-    /// Version of the server copy after Brev last changed it, or `nil` when Brev does not know it.
+    /// Version of the server copy that Brev last wrote or read, or `nil` when Brev does not know it.
     public var changeKey: String?
+    /// Digest of the text the server copy has, followed by the one Brev tried to give it without hearing whether
+    /// that arrived. `nil` when Brev does not know the text. See `MicrosoftGraphDraftText`.
+    public var serverTexts: [String]?
     /// Whether the server may lack this text or one of its files. Always `true` without a server copy.
     public var isUnsynced: Bool
     /// The ID of a server copy that is gone and may have been sent, until the user has been told.
@@ -112,12 +115,14 @@ public struct MicrosoftGraphStagedDraft: Codable, Sendable, Equatable {
     public init(
         draft: Draft,
         changeKey: String? = nil,
+        serverTexts: [String]? = nil,
         isUnsynced: Bool = false,
         lostRemoteID: String? = nil,
         savedAt: Date? = nil
     ) {
         self.draft = draft
         self.changeKey = changeKey
+        self.serverTexts = serverTexts
         self.isUnsynced = isUnsynced || draft.remoteID == nil
         self.lostRemoteID = lostRemoteID
         self.savedAt = savedAt
@@ -125,6 +130,7 @@ public struct MicrosoftGraphStagedDraft: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case changeKey = "graphChangeKey"
+        case serverTexts = "graphServerTexts"
         case isUnsynced = "graphIsUnsynced"
         case lostRemoteID = "graphLostRemoteID"
         case savedAt = "graphSavedAt"
@@ -135,6 +141,7 @@ public struct MicrosoftGraphStagedDraft: Codable, Sendable, Equatable {
         draft = try Draft(from: decoder)
         let container = try decoder.container(keyedBy: CodingKeys.self)
         changeKey = try container.decodeIfPresent(String.self, forKey: .changeKey)
+        serverTexts = try container.decodeIfPresent([String].self, forKey: .serverTexts)
         // Builds without this value stored a server draft only after the server had it.
         isUnsynced = try container.decodeIfPresent(Bool.self, forKey: .isUnsynced) ?? (draft.remoteID == nil)
         lostRemoteID = try container.decodeIfPresent(String.self, forKey: .lostRemoteID)
@@ -146,9 +153,15 @@ public struct MicrosoftGraphStagedDraft: Codable, Sendable, Equatable {
         try draft.encode(to: encoder)
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(changeKey, forKey: .changeKey)
+        try container.encodeIfPresent(serverTexts, forKey: .serverTexts)
         try container.encode(isUnsynced, forKey: .isUnsynced)
         try container.encodeIfPresent(lostRemoteID, forKey: .lostRemoteID)
         try container.encodeIfPresent(savedAt, forKey: .savedAt)
+    }
+
+    /// Digests of the texts that the server copy may have from Brev, or `nil` when Brev cannot tell.
+    var knownServerTexts: [String]? {
+        serverTexts ?? (isUnsynced ? nil : [MicrosoftGraphDraftText.digest(of: draft)])
     }
 
     /// The same text as a draft that exists only on this device.
@@ -156,6 +169,7 @@ public struct MicrosoftGraphStagedDraft: Codable, Sendable, Equatable {
         var record = self
         record.draft.remoteID = nil
         record.changeKey = nil
+        record.serverTexts = nil
         record.isUnsynced = true
         record.lostRemoteID = lostID ?? lostRemoteID
         return record
@@ -391,6 +405,10 @@ public protocol MicrosoftGraphAccountStore: Sendable {
 
     /// Lists the staged drafts of one mailbox that have no server copy, newest first. Unreadable rows are left out.
     func localOnlyDrafts(accountID: String, mailboxKey: String) async throws -> [MicrosoftGraphStagedDraft]
+
+    /// Lists the staged drafts of one mailbox that have a server copy but hold text or files it may lack.
+    /// Unreadable rows are left out.
+    func unsyncedServerDrafts(accountID: String, mailboxKey: String) async throws -> [MicrosoftGraphStagedDraft]
 
     /// Counts the staged drafts in every mailbox of `accountID` with text or files that the server may lack.
     func unsyncedDraftCount(accountID: String) async throws -> Int

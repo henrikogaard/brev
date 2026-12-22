@@ -7961,6 +7961,17 @@
         }
       }
     },
+    "A draft was changed in another app. Brev saved your text as a separate draft and left the other version unchanged.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Et utkast ble endret i en annen app. Brev lagret teksten din som et eget utkast og lot den andre versjonen være uendret."
+          }
+        }
+      }
+    },
     "Draft saved.": {
       "extractionState": "manual",
       "localizations": {

@@ -108,9 +108,16 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
     private var queuedRemoval: (callPrefix: String, id: String)?
     private var duringCall: (callPrefix: String, action: @Sendable () async throws -> Void)?
 
-    /// Changes a message the way another mail app would, which gives it a new version.
-    func editElsewhere(_ id: String) {
-        versions[id, default: 0] += 1
+    /// Rewrites a draft the way another mail app would, which gives it a new version.
+    func editElsewhere(_ id: String, subject: String = "Outlook subject", html: String = "<p>From Outlook</p>") {
+        _ = try? apply(MicrosoftGraphMessagePatch(
+            subject: subject, body: MicrosoftGraphItemBody(contentType: "html", content: html)
+        ), to: id, scope: .me)
+    }
+
+    /// Flags a message in another mail app, which also gives it a new version.
+    func flagElsewhere(_ id: String) {
+        _ = try? apply(MicrosoftGraphMessagePatch(flag: MicrosoftGraphFollowupFlag(flagStatus: "flagged")), to: id, scope: .me)
     }
 
     /// Deletes or sends a draft the way another mail app would, which uses up its ID. With `callPrefix`, that
@@ -123,8 +130,8 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         }
     }
 
-    /// Runs `action` after the next `deleteMessage`, `sendDraft` or `deltaMessages` has reached the server, before
-    /// Brev gets the answer.
+    /// Runs `action` after the next such change, or `deltaMessages`, has reached the server, before Brev gets the
+    /// answer. An action that throws loses the answer.
     func runDuringNext(_ callPrefix: String, _ action: @escaping @Sendable () async throws -> Void) {
         duringCall = (callPrefix, action)
     }
@@ -168,6 +175,7 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         id: String,
         folderID: String? = nil,
         isDraft: Bool? = nil,
+        hasAttachments: Bool? = nil,
         patch: MicrosoftGraphMessagePatch = MicrosoftGraphMessagePatch()
     ) -> MicrosoftGraphMessage {
         MicrosoftGraphMessage(
@@ -179,7 +187,7 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
             receivedDateTime: message.receivedDateTime,
             isRead: patch.isRead ?? message.isRead,
             isDraft: isDraft ?? message.isDraft,
-            hasAttachments: message.hasAttachments,
+            hasAttachments: hasAttachments ?? message.hasAttachments,
             flag: patch.flag ?? message.flag,
             from: message.from,
             toRecipients: patch.toRecipients ?? message.toRecipients,
@@ -208,14 +216,27 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         return versioned(moved)
     }
 
+    /// What GET answers: Exchange stores its own version of the HTML, and `$select` leaves the body out.
+    private static func read(_ message: MicrosoftGraphMessage, includeBody: Bool) -> MicrosoftGraphMessage {
+        guard message.isDraft == true, let body = message.body else { return message }
+        return copy(message, id: message.id, patch: MicrosoftGraphMessagePatch(body: MicrosoftGraphItemBody(
+            contentType: body.contentType,
+            content: includeBody ? """
+            <html><head>\r\n<meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head>\
+            <body>\r\n\(body.content)\r\n</body></html>
+            """ : ""
+        )))
+    }
+
     /// What the server has in a folder, read without counting as a call.
     func onServer(in folderID: String = "drafts") -> [MicrosoftGraphMessage] {
         (messagesByScope["me"] ?? []).filter { $0.parentFolderId == folderID }
     }
 
     private func versioned(_ message: MicrosoftGraphMessage) -> MicrosoftGraphMessage {
-        var message = message
-        message.changeKey = versions[message.id].map { "\(message.id)-v\($0)" }
+        let hasFiles = attachmentsByMessageID[message.id]?.contains { $0.isInline != true } == true
+        var message = Self.copy(message, id: message.id, hasAttachments: hasFiles ? true : nil)
+        message.changeKey = "\(message.id)-v\(versions[message.id] ?? 0)"
         return message
     }
 
@@ -384,7 +405,7 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
 
     func fetchMessage(id: String, scope: MicrosoftGraphMailboxScope, includeBody: Bool) async throws -> MicrosoftGraphMessage {
         try guardOnline("fetchMessage:\(scope.mailboxKey):\(id)")
-        return try versioned(existing(id, scope))
+        return try versioned(Self.read(existing(id, scope), includeBody: includeBody))
     }
 
     func fetchRawMIME(messageID: String, scope: MicrosoftGraphMailboxScope) async throws -> Data {
@@ -413,7 +434,9 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
     func updateMessage(id: String, patch: MicrosoftGraphMessagePatch,
                        scope: MicrosoftGraphMailboxScope) async throws -> MicrosoftGraphMessage {
         try guardOnline("updateMessage:\(scope.mailboxKey):\(id)")
-        return try apply(patch, to: id, scope: scope)
+        let updated = try apply(patch, to: id, scope: scope)
+        try await runQueuedAction(during: "updateMessage")
+        return updated
     }
 
     func moveMessage(id: String, destinationFolderID: String,
@@ -452,15 +475,19 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         createdDraftPayloads.append(payload)
         try guardOnline("createDraft:\(scope.mailboxKey)")
         nextIDCounter += 1
-        return storeDraft(MicrosoftGraphMessage(
+        let created = storeDraft(MicrosoftGraphMessage(
             id: "draft-\(nextIDCounter)",
             parentFolderId: "drafts",
             subject: payload.subject,
             receivedDateTime: "2026-12-01T12:00:00Z",
             isDraft: true,
             toRecipients: payload.toRecipients,
+            ccRecipients: payload.ccRecipients,
+            bccRecipients: payload.bccRecipients,
             body: payload.body
         ), scope: scope)
+        try await runQueuedAction(during: "createDraft")
+        return created
     }
 
     /// Answers like Graph: a new draft with the parent's quoted text and its inline images.
@@ -481,13 +508,15 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
                      scope: MicrosoftGraphMailboxScope) async throws -> MicrosoftGraphMessage {
         updatedDraftPayloads.append(payload)
         try guardOnline("updateDraft:\(scope.mailboxKey):\(id)")
-        return try apply(MicrosoftGraphMessagePatch(
+        let updated = try apply(MicrosoftGraphMessagePatch(
             subject: payload.subject,
             body: payload.body,
             toRecipients: payload.toRecipients,
             ccRecipients: payload.ccRecipients,
             bccRecipients: payload.bccRecipients
         ), to: id, scope: scope)
+        try await runQueuedAction(during: "updateDraft")
+        return updated
     }
 
     func addAttachment(
@@ -511,6 +540,7 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         )
         attachmentsByMessageID[messageID, default: []].append(uploaded)
         versions[messageID, default: 0] += 1
+        try await runQueuedAction(during: "addAttachment")
         return uploaded
     }
 
@@ -520,6 +550,17 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         deletedAttachments.append((messageID, attachmentID))
         attachmentsByMessageID[messageID]?.removeAll { $0.id == attachmentID }
         versions[messageID, default: 0] += 1
+        try await runQueuedAction(during: "deleteAttachment")
+    }
+
+    /// Attaches a file in another mail app.
+    func attachElsewhere(_ name: String, data: Data, to id: String) {
+        nextIDCounter += 1
+        attachmentsByMessageID[id, default: []].append(MicrosoftGraphAttachment(
+            id: "att-\(nextIDCounter)", name: name, contentType: "text/plain", isInline: false,
+            contentBytes: data.base64EncodedString()
+        ))
+        versions[id, default: 0] += 1
     }
 
     func sendDraft(id: String, scope: MicrosoftGraphMailboxScope) async throws {
@@ -1143,7 +1184,7 @@ struct MicrosoftGraphBackendTests {
         draft2.attachmentIDs = [inlineID, fileID]
         let saved2 = try await backend1.save(draft: draft2, sourceID: sourceID)
 
-        // 1. In-session restoration makes zero network calls.
+        // 1. In-session restoration only asks whether the server has a newer version.
         await client.resetRecordedCalls()
         let service1 = try #require(backend1.extensionService(LocalDraftAttachmentProviding.self))
         let reopened1 = try #require(try await backend1.draft(for: remoteID, sourceID: sourceID))
@@ -1155,9 +1196,10 @@ struct MicrosoftGraphBackendTests {
         #expect(restored1[0].data == inlineData)
         #expect(!restored1[1].isInline)
         #expect(restored1[1].data == fileData)
-        #expect(await client.recordedCalls.isEmpty)
+        #expect(await client.recordedCalls == ["fetchMessage:me:\(remoteID)"])
 
-        // 2. Cold restart with a brand-new backend backed by the same SQLite store also restores with zero network calls.
+        // 2. Before a new backend with the same SQLite store connects, it restores with zero network calls.
+        await client.resetRecordedCalls()
         let backend2 = MicrosoftGraphBackend(account: account, client: client, store: store)
         let service2 = try #require(backend2.extensionService(LocalDraftAttachmentProviding.self))
         let reopened2 = try #require(try await backend2.draft(for: remoteID, sourceID: sourceID))

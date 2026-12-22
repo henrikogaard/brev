@@ -26,6 +26,17 @@ enum ComposeCompletionFeedback: Equatable, Sendable {
 enum ComposeCompletionPresentation {
     static var draftSavedMessage: String { String(localized: "Draft saved.", bundle: .module) }
 
+    /// Told in the top rail, where it stays: the save itself succeeded and shows its own toast.
+    static var draftKeptSeparatelyStatus: MailRootStatus {
+        MailRootStatus(
+            message: String(
+                localized: "A draft was changed in another app. Brev saved your text as a separate draft and left the other version unchanged.",
+                bundle: .module
+            ),
+            tone: .warning
+        )
+    }
+
     /// Maps a compose completion to rail or toast feedback.
     static func feedback(for completion: ComposeCompletion) -> ComposeCompletionFeedback? {
         switch completion {
