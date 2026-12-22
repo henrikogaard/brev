@@ -7751,6 +7751,17 @@
         }
       }
     },
+    "Download and attach": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last ned og legg ved"
+          }
+        }
+      }
+    },
     "Download images": {
       "extractionState": "manual",
       "localizations": {
