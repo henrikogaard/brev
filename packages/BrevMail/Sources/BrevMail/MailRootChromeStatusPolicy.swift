@@ -17,17 +17,19 @@ import Foundation
 enum MailRootTopChrome: Equatable, Sendable {
     case rootStatus(MailRootStatus)
     case offline
+    case heldSends(HeldScheduledSendNotice)
     case importProgress(ImportProgressBannerPresentation)
 }
 
 /// Picks at most one top status surface for `BrevMailRootView`.
 enum MailRootChromeStatusPolicy {
-    /// Priority: sign-in → offline → non-success root status → import progress/failure.
+    /// Priority: sign-in → offline → non-success root status → held sends → import progress/failure.
     static func resolve(
         rootStatus: MailRootStatus?,
         isOnline: Bool,
         importHealth: AccountSyncHealth?,
-        folderSyncProgress: MailSyncProgress?
+        folderSyncProgress: MailSyncProgress?,
+        heldSends: HeldScheduledSendNotice? = nil
     ) -> MailRootTopChrome? {
         let importPresentation = ImportProgressPresentation.resolve(
             health: importHealth,
@@ -44,6 +46,10 @@ enum MailRootChromeStatusPolicy {
 
         if let rootStatus, rootStatus.tone != .success {
             return .rootStatus(rootStatus)
+        }
+
+        if let heldSends {
+            return .heldSends(heldSends)
         }
 
         if let importPresentation {

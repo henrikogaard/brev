@@ -21260,6 +21260,116 @@
           }
         }
       }
+    },
+    "%lld scheduled messages will not be sent until you review them in Outbox.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld planlagte meldinger blir ikke sendt før du går gjennom dem i Utboks."
+          }
+        }
+      }
+    },
+    "1 scheduled message will not be sent until you review it in Outbox.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 planlagt melding blir ikke sendt før du går gjennom den i Utboks."
+          }
+        }
+      }
+    },
+    "Delete %lld messages from %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett %lld meldinger fra %@?"
+          }
+        }
+      }
+    },
+    "Delete 1 message from %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett 1 melding fra %@?"
+          }
+        }
+      }
+    },
+    "Messages already in Trash will be deleted permanently. This cannot be undone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldinger som allerede ligger i Søppel, slettes for godt. Dette kan ikke angres."
+          }
+        }
+      }
+    },
+    "Open Outbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne Utboks"
+          }
+        }
+      }
+    },
+    "Permanently delete 1 message from %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett 1 melding fra %@ for godt?"
+          }
+        }
+      }
+    },
+    "Permanently delete %lld messages from %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett %lld meldinger fra %@ for godt?"
+          }
+        }
+      }
+    },
+    "This cannot be undone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette kan ikke angres."
+          }
+        }
+      }
+    },
+    "This cannot be undone from Brev once it reaches the server.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette kan ikke angres fra Brev når det har nådd serveren."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

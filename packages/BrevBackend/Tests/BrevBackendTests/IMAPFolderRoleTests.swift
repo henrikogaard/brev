@@ -50,6 +50,28 @@ struct IMAPFolderRoleTests {
         #expect(IMAPFolderListing.role(for: "INBOX", flags: []) == .inbox)
     }
 
+    @Test("Norwegian, Swedish, Danish and German Trash names are detected without special-use", arguments: [
+        "Papirkurv", "[Gmail]/Papirkurv", "INBOX.Papirkurv", "Slettede elementer", "Slettet", "Slettede meldinger",
+        "Papperskorgen", "Borttaget", "Slettet post", "Papierkorb", "Gel\u{f6}schte Elemente", "GELO\u{308}SCHT",
+    ])
+    func localizedTrashNamesDetected(path: String) {
+        #expect(IMAPFolderListing.role(for: path, flags: []) == .trash)
+    }
+
+    @Test("Norwegian, Swedish, Danish and German Junk names are detected without special-use", arguments: [
+        "S\u{f8}ppelpost", "[Gmail]/S\u{f8}ppelpost", "S\u{f8}ppel-e-post", "Nettsøppel", "Skr\u{e4}ppost", "Uønsket post",
+        "Uønsket mail", "Junk-E-Mail", "Spamverdacht",
+    ])
+    func localizedJunkNamesDetected(path: String) {
+        #expect(IMAPFolderListing.role(for: path, flags: []) == .spam)
+    }
+
+    @Test("a modified UTF-7 Trash name keeps deletes recoverable")
+    func encodedTrashNameDetected() {
+        #expect(IMAPFolderListing.parse(#"* LIST (\HasNoChildren) "/" "Gel&APY-schte Elemente""#)?.role == .trash)
+        #expect(IMAPFolderListing.role(for: "Kunder/Slettet", flags: []) == .custom)
+    }
+
     @Test("Gmail special-use folders map to existing semantic roles")
     func gmailSpecialUseRolesDetected() {
         #expect(IMAPFolderListing.role(for: "[Gmail]/All Mail", flags: ["all"]) == .allMail)

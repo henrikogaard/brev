@@ -41,7 +41,7 @@ struct MailboxActionAgentPlannerTests {
         let result = planner.plan(
             request: "delete all mails from sender invoices@example.com",
             headers: headers,
-            folders: [],
+            folders: [Self.trash],
             focusedFolder: nil
         )
 
@@ -671,19 +671,46 @@ struct MailboxActionAgentPlannerTests {
             headers: [
                 Self.header(id: "m-1", from: "invoices@example.com", subject: "Invoice 1"),
                 Self.header(id: "m-2", from: "invoices@example.com", subject: "Invoice 2")
-            ]
+            ],
+            folders: [Self.trash]
         ))
 
         let presentation = MailboxActionAgentReviewPresentation.review(for: plan)
 
         #expect(presentation.title == "Confirm Delete")
-        #expect(presentation.message == "There are 2 messages from invoices@example.com. Delete them?")
+        #expect(presentation.message == "Delete 2 messages from invoices@example.com?")
         #expect(presentation.confirmButtonTitle == "Delete 2 Messages")
         #expect(presentation.cancelButtonTitle == "Cancel")
         #expect(presentation.requiredPhrase == "DELETE 2")
         #expect(presentation.isDestructive)
         #expect(presentation.canConfirm)
         #expect(presentation.warningMessage == "This cannot be undone from Brev once it reaches the server.")
+    }
+
+    @Test("delete confirmation says when messages skip Trash", arguments: [
+        ([], ["INBOX"], "Permanently delete 1 message from a@example.com?", "This cannot be undone."),
+        ([trash], ["Papirkurv", "Papirkurv"], "Permanently delete 2 messages from a@example.com?", "This cannot be undone."),
+        (
+            [trash], ["INBOX", "Papirkurv"], "Delete 2 messages from a@example.com?",
+            "Messages already in Trash will be deleted permanently. This cannot be undone."
+        ),
+    ] as [([Folder], [String], String, String)])
+    func deleteConfirmationSaysWhenPermanent(folders: [Folder], locations: [String], question: String, warning: String) throws {
+        let plan = try #require(Self.planned(
+            request: "delete all mails from sender a@example.com",
+            headers: locations.enumerated().map { index, folderID in
+                MessageHeader(
+                    id: "\(folderID):\(index + 1)", threadID: "t\(index)", folderID: folderID,
+                    from: Correspondent(name: "A", email: "a@example.com"), subject: "Invoice", snippet: "", date: Date()
+                )
+            },
+            folders: folders
+        ))
+        #expect(plan.confirmationChallenge.prompt == "\(question) \(warning)")
+        let presentation = MailboxActionAgentReviewPresentation.review(for: plan)
+        #expect(presentation.message == question)
+        #expect(presentation.warningMessage == warning)
+        #expect(presentation.isDestructive)
     }
 
     @Test("move confirmation presentation explains singular count and target folder")
@@ -1767,6 +1794,8 @@ struct MailboxActionAgentPlannerTests {
             isFlagged: isFlagged
         )
     }
+
+    private static let trash = Folder(id: "Papirkurv", name: "Papirkurv", role: .trash)
 
     private static func planned(
         request: String,

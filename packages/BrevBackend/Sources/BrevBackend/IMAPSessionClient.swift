@@ -40,6 +40,19 @@ public extension IMAPSessionTransport {
     }
 }
 
+/// The connection failed after COPY was sent, so the server may have copied the
+/// messages. Repeating the command could duplicate them.
+public struct IMAPCopyOutcomeUnknownError: Error, Equatable, LocalizedError, Sendable {
+    public init() {}
+
+    public var errorDescription: String? {
+        String(
+            localized: "The messages may already have been copied. Check the destination folder before copying them again.",
+            bundle: .module
+        )
+    }
+}
+
 public enum IMAPClientError: Error, Equatable, LocalizedError, Sendable {
     case invalidServerKind(MailServerProtocolKind)
     case unsupportedTLSMode(MailServerTLSMode)
@@ -425,9 +438,23 @@ public struct IMAPFolderListing: Sendable, Hashable {
     static let draftsFolderNames: Set<String> = ["drafts", "draft", "utkast"]
     static let trashFolderNames: Set<String> = [
         "trash", "deleted messages", "deleted items", "deleted", "bin",
+        // Norwegian and Danish
+        "papirkurv", "papirkorg", "slettet", "slettede", "slettede elementer", "slettede meldinger",
+        "slettet post", "slettede beskeder", "sletta element",
+        // Swedish
+        "papperskorg", "papperskorgen", "borttaget", "borttagna objekt", "borttagna meddelanden",
+        // German
+        "papierkorb", "gelöscht", "gelöschte elemente", "gelöschte objekte", "gelöschte nachrichten",
     ]
+    // "Søppel" is left out: clients use it for both Junk and Trash.
     static let junkFolderNames: Set<String> = [
         "junk", "spam", "junk e-mail", "junk email", "bulk mail",
+        // Norwegian and Danish
+        "søppelpost", "søppel-e-post", "nettsøppel", "uønsket e-post", "uønsket epost", "uønsket post", "uønsket mail",
+        // Swedish
+        "skräppost", "skräp",
+        // German
+        "junk-e-mail", "junk-mail", "spamverdacht", "spam-verdacht",
     ]
     static let archiveFolderNames: Set<String> = ["archive", "archives", "arkiv"]
     static let allMailFolderNames: Set<String> = [
@@ -2665,6 +2692,7 @@ public actor IMAPSessionClient {
         )
     }
 
+    /// Throws ``IMAPCopyOutcomeUnknownError`` if the server got the command but its answer was lost.
     public func loginAndCopyMessages(
         configuration: IMAPAccountConfiguration,
         credential: MailAccountCredential,
@@ -2677,17 +2705,25 @@ public actor IMAPSessionClient {
         }
         guard !uids.isEmpty, sourceFolderPath != destinationFolderPath else { return }
 
-        try await withAuthenticatedSession(
-            configuration: configuration,
-            credential: credential,
-            retriesAfterDisconnect: false
-        ) { tagCounter in
-            _ = try await select(folderPath: sourceFolderPath, tagCounter: &tagCounter)
-            try await copyMessages(
-                uids: uids,
-                destinationFolderPath: destinationFolderPath,
-                tagCounter: &tagCounter
-            )
+        var didSendCopy = false
+        do {
+            try await withAuthenticatedSession(
+                configuration: configuration,
+                credential: credential,
+                retriesAfterDisconnect: false
+            ) { tagCounter in
+                _ = try await select(folderPath: sourceFolderPath, tagCounter: &tagCounter)
+                didSendCopy = true
+                try await copyMessages(
+                    uids: uids,
+                    destinationFolderPath: destinationFolderPath,
+                    tagCounter: &tagCounter
+                )
+            }
+        } catch {
+            // RFC 3501 requires a refused COPY to leave the destination unchanged.
+            if case IMAPClientError.commandFailed = error { throw error }
+            throw didSendCopy ? IMAPCopyOutcomeUnknownError() : error
         }
     }
 

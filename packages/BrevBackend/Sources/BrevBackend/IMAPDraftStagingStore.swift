@@ -55,9 +55,27 @@ public struct IMAPDraftStagedAttachment: Sendable, Hashable, Codable {
     }
 }
 
+/// A canonical local draft with the time it was last written.
+public struct IMAPLocalDraft: Sendable, Hashable {
+    public let draft: Draft
+    public let savedAt: Date
+
+    public init(draft: Draft, savedAt: Date) {
+        self.draft = draft
+        self.savedAt = savedAt
+    }
+}
+
 public protocol IMAPDraftStagingStore: Sendable {
     func draft(accountID: BrevAccount.ID, draftID: Draft.ID) async -> Draft?
     func setDraft(_ draft: Draft, accountID: BrevAccount.ID) async
+    /// Lists each draft once, by its local ID. Superseded server aliases are skipped.
+    func localDrafts(accountID: BrevAccount.ID) async -> [IMAPLocalDraft]
+    /// Stage an edit before its upload. Returns false if another editor saved a
+    /// newer server revision or owns the UID.
+    func stageBeforeUpload(_ draft: Draft, accountID: BrevAccount.ID) async -> Bool
+    /// Compare and stage an uploaded revision. Returns false if the draft changed meanwhile.
+    func replaceDraft(_ draft: Draft, accountID: BrevAccount.ID, ifMatching expected: Draft?) async -> Bool
     /// Stage a failed send only if no other editor has changed the draft or claimed its UID.
     func stageForRetry(_ draft: Draft, accountID: BrevAccount.ID, ifMatching expected: Draft?) async -> Bool
     func attachment(accountID: BrevAccount.ID, attachmentID: String) async -> IMAPDraftStagedAttachment?
@@ -66,6 +84,31 @@ public protocol IMAPDraftStagingStore: Sendable {
     /// Compare and remove in one operation. A nil snapshot permits only unattached staging cleanup.
     func removeDraft(accountID: BrevAccount.ID, draftID: Draft.ID, ifMatching expected: Draft?) async throws
     func clear(accountID: BrevAccount.ID) async
+}
+
+public extension IMAPDraftStagingStore {
+    func localDrafts(accountID _: BrevAccount.ID) async -> [IMAPLocalDraft] { [] }
+
+    func stageBeforeUpload(_ draft: Draft, accountID: BrevAccount.ID) async -> Bool {
+        await stageForRetry(draft, accountID: accountID, ifMatching: self.draft(accountID: accountID, draftID: draft.id))
+    }
+
+    func replaceDraft(_ draft: Draft, accountID: BrevAccount.ID, ifMatching expected: Draft?) async -> Bool {
+        guard await sameIMAPDraft(self.draft(accountID: accountID, draftID: draft.id), expected) else { return false }
+        await setDraft(draft, accountID: accountID)
+        return true
+    }
+}
+
+/// Earlier versions stored listing-only placeholders under the server UID.
+/// They hold no body, so they never count as a saved local edit.
+func isIMAPListingPlaceholder(_ draft: Draft) -> Bool {
+    guard let remoteID = draft.remoteID, let reference = try? IMAPSMTPBackend.messageReference(from: remoteID) else {
+        return false
+    }
+    return draft.id == "remote-\(reference.uid)-\(reference.folderID)" && draft == Draft(
+        id: draft.id, remoteID: remoteID, to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject
+    )
 }
 
 /// Swift String equality folds canonically equivalent spellings. Staging must
@@ -95,7 +138,15 @@ private func canStageRetry(_ draft: Draft, expected: Draft?, lookup: (Draft.ID) 
     return true
 }
 
+private func canStageBeforeUpload(_ draft: Draft, lookup: (Draft.ID) -> Draft?) -> Bool {
+    let current = lookup(draft.id)
+    guard current == nil || current?.remoteID == draft.remoteID else { return false }
+    guard let uid = draft.remoteID, let owner = lookup(uid) else { return true }
+    return sameIMAPDraft(owner, current) || isIMAPListingPlaceholder(owner)
+}
+
 public actor InMemoryIMAPDraftStagingStore: IMAPDraftStagingStore {
+    private var savedAtByIDByAccount: [BrevAccount.ID: [Draft.ID: Date]] = [:]
     private var draftsByIDByAccount: [BrevAccount.ID: [Draft.ID: Draft]]
     private var attachmentsByIDByAccount: [BrevAccount.ID: [String: IMAPDraftStagedAttachment]]
 
@@ -120,7 +171,27 @@ public actor InMemoryIMAPDraftStagingStore: IMAPDraftStagingStore {
         return sameIMAPDraft(self.draft(accountID: accountID, draftID: draft.id), draft)
     }
 
+    public func stageBeforeUpload(_ draft: Draft, accountID: BrevAccount.ID) -> Bool {
+        guard canStageBeforeUpload(draft, lookup: { self.draft(accountID: accountID, draftID: $0) }) else { return false }
+        setDraft(draft, accountID: accountID)
+        return true
+    }
+
+    public func replaceDraft(_ draft: Draft, accountID: BrevAccount.ID, ifMatching expected: Draft?) -> Bool {
+        guard sameIMAPDraft(self.draft(accountID: accountID, draftID: draft.id), expected) else { return false }
+        setDraft(draft, accountID: accountID)
+        return true
+    }
+
+    public func localDrafts(accountID: BrevAccount.ID) -> [IMAPLocalDraft] {
+        (draftsByIDByAccount[accountID] ?? [:]).compactMap { key, draft in
+            guard key == draft.id else { return nil }
+            return IMAPLocalDraft(draft: draft, savedAt: savedAtByIDByAccount[accountID]?[key] ?? .distantPast)
+        }
+    }
+
     public func setDraft(_ draft: Draft, accountID: BrevAccount.ID) {
+        savedAtByIDByAccount[accountID, default: [:]][draft.id] = Date()
         var drafts = draftsByIDByAccount[accountID] ?? [:]
         drafts[draft.id] = draft
         if let remoteID = draft.remoteID {
@@ -166,6 +237,7 @@ public actor InMemoryIMAPDraftStagingStore: IMAPDraftStagingStore {
 
     public func clear(accountID: BrevAccount.ID) {
         draftsByIDByAccount.removeValue(forKey: accountID)
+        savedAtByIDByAccount.removeValue(forKey: accountID)
         attachmentsByIDByAccount.removeValue(forKey: accountID)
     }
 }
@@ -190,6 +262,34 @@ public actor FileIMAPDraftStagingStore: IMAPDraftStagingStore {
         }
         setDraft(draft, accountID: accountID)
         return sameIMAPDraft(self.draft(accountID: accountID, draftID: draft.id), draft)
+    }
+
+    public func stageBeforeUpload(_ draft: Draft, accountID: BrevAccount.ID) -> Bool {
+        guard canStageBeforeUpload(draft, lookup: { self.draft(accountID: accountID, draftID: $0) }) else { return false }
+        setDraft(draft, accountID: accountID)
+        return true
+    }
+
+    public func replaceDraft(_ draft: Draft, accountID: BrevAccount.ID, ifMatching expected: Draft?) -> Bool {
+        guard sameIMAPDraft(self.draft(accountID: accountID, draftID: draft.id), expected) else { return false }
+        setDraft(draft, accountID: accountID)
+        return true
+    }
+
+    public func localDrafts(accountID: BrevAccount.ID) -> [IMAPLocalDraft] {
+        let urls = (try? FileManager.default.contentsOfDirectory(
+            at: draftsDirectory(accountID: accountID),
+            includingPropertiesForKeys: [.contentModificationDateKey]
+        )) ?? []
+        return urls.compactMap { url in
+            // Every upload leaves an alias named after its UID. Skip those without reading them.
+            guard let draftID = Self.value(fromFileKey: url.deletingPathExtension().lastPathComponent),
+                  (try? IMAPSMTPBackend.messageReference(from: draftID)) == nil,
+                  let draft = draft(accountID: accountID, draftID: draftID), draft.id == draftID
+            else { return nil }
+            let savedAt = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            return IMAPLocalDraft(draft: draft, savedAt: savedAt ?? .distantPast)
+        }
     }
 
     public func setDraft(_ draft: Draft, accountID: BrevAccount.ID) {
@@ -315,5 +415,16 @@ public actor FileIMAPDraftStagingStore: IMAPDraftStagingStore {
     private static func fileKey(_ value: String) -> String {
         guard !value.isEmpty else { return "_" }
         return value.utf8.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func value(fromFileKey key: String) -> String? {
+        var bytes: [UInt8] = []
+        var rest = key[...]
+        while !rest.isEmpty {
+            guard rest.count >= 2, let byte = UInt8(rest.prefix(2), radix: 16) else { return nil }
+            bytes.append(byte)
+            rest = rest.dropFirst(2)
+        }
+        return String(bytes: bytes, encoding: .utf8)
     }
 }
