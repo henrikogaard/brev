@@ -51,6 +51,13 @@ the label.
 - S/MIME: with an injected `OutboundMessagePreparing` engine, protected mail is prepared locally and sent raw with `messages.send` (see `privacy-and-security.md`).
 - Users may still explicitly fall back to IMAP/SMTP for Gmail accounts if desired.
 
+## Gmail over IMAP/SMTP (`BrevBackend`)
+
+- **Sent copy:** After an SMTP send, Brev files a copy in Sent. Google's SMTP server does that itself and asks mail apps not to. When an account uses Google's servers for both IMAP and SMTP, Brev therefore looks for the message's own Message-ID in the newest 20 messages of Sent, five times over about 10 seconds. If it is not there, one header search covers the rest of the folder, because newer mail can have come in after a relaunch. Only when that finds nothing does Brev file its own copy. If Sent cannot be read, Brev files nothing and warns. Every other account gets Brev's copy at once.
+- **Relaunch before the check is done:** For these accounts the receipt for the whole message (`SentMessageLedger`) is written after the check. Until then the receipts per recipient prevent a second delivery, so a repeated send skips SMTP and finishes the check. Other servers write the receipt before the copy, because a repeated copy there could not be recognized.
+- **Expired sign-in:** When Google refuses to renew the sign-in for good, sync health becomes `authenticationRequired`, also when the account starts from its cache. Cached mail stays readable. A renewal that can succeed later counts as an ordinary connection problem.
+- **Used and discarded drafts (not yet confirmed live):** Brev deletes a draft with `UID STORE +FLAGS.SILENT (\Deleted)` and `UID EXPUNGE` in `[Gmail]/Drafts`. With Gmail's default settings, that can leave the message in All Mail. Moving it to Trash first would remove it, but a draft and the message sent from it share a Message-ID. If Gmail treats them as one message, the move would also take the Sent copy. The live run must settle this before the delete changes.
+
 ## Platform-Specific Google OAuth
 
 - **macOS (`Desktop app` client):** Uses an ephemeral random-port loopback HTTP listener (`127.0.0.1`) with PKCE and `state` verification, plus `ASWebAuthenticationSession` / system browser handoff. Client credentials are injected at build time via Xcode build settings (never hardcoded secrets in git).
