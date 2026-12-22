@@ -443,8 +443,8 @@ struct PIMOfflineWriteQueueTests {
 
     // MARK: - HTTP 412 conflict surfacing, retry & discard
 
-    @Test("HTTP 412 during replay surfaces conflict without discarding user edit and succeeds after ETag refresh and retry")
-    func conflictSurfacingAndRetry() async throws {
+    @Test("Retry refreshes the ETag only for the original CalDAV event", arguments: [false, true])
+    func conflictSurfacingAndRetry(reusedURL: Bool) async throws {
         let queue = PIMOfflineWriteQueue.inMemory(now: { Self.fixedNow })
         let source = Self.davSource(id: "cal-412", kind: .calendar)
         let collection = Self.collection(source: source, key: "https://dav.example.com/cal/work/")
@@ -511,11 +511,19 @@ struct PIMOfflineWriteQueueTests {
 
         // Simulate sync refreshing cached ETag to etag-9.
         var syncedRemote = existing
+        if reusedURL { syncedRemote.uid = "replacement@brev" }
         syncedRemote.providerVersion = "\"etag-9\""
         try await eventStore.saveEvents([syncedRemote], for: source.id, collectionID: collection.id)
 
-        // User taps Retry -> re-resolves etag-9 from cache and commits!
         let retrySummary = await replayer.retryConflict(id: conflicts[0].id, for: source.id)
+        if reusedURL {
+            #expect(retrySummary.conflictCount == 1)
+            #expect(transport.requests.count == 2)
+            let unresolved = try await queue.conflicts(for: source.id)
+            #expect(unresolved.first?.operation.itemTitle == "My Important Local Edit")
+            #expect(try await eventStore.events(for: source.id, collectionID: collection.id) == [syncedRemote])
+            return
+        }
         #expect(retrySummary == PIMOfflineWriteReplaySummary(succeededCount: 1, deferredCount: 0, conflictCount: 0))
         #expect(try await queue.conflicts(for: source.id).isEmpty)
         #expect(transport.requests[2].value(forHTTPHeaderField: "If-Match") == "\"etag-9\"")

@@ -2449,13 +2449,39 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     }
 
     public func discard(draftID: String) async throws {
-        if let remoteID = await remoteDraftID(for: draftID),
-           (try? Self.messageReference(from: remoteID)) != nil {
-            try await state.requireConnected()
-            try await deleteRemoteDraft(remoteID)
+        let remoteID = await remoteDraftID(for: draftID)
+        try await discard(draftID: draftID, confirmedRemoteID: remoteID, sourceID: nil)
+    }
+
+    /// Discard only the IMAP revision this composer confirmed, even if another editor saves during deletion.
+    public func discard(draftID: String, confirmedRemoteID: String?, sourceID: MailSourceID?) async throws {
+        if let sourceID { try validateSourceID(sourceID) }
+        func copies(of id: Draft.ID) async -> (staged: Draft?, stored: Draft?) {
+            let staged = await state.draft(for: id)
+            let stored = await draftStagingStore?.draft(accountID: account.id, draftID: id)
+            return (staged, stored)
         }
-        await state.discardDraft(draftID: draftID)
-        await draftStagingStore?.removeDraft(accountID: account.id, draftID: draftID)
+        let requested = await copies(of: draftID)
+        // An older UID can still index an attachment's owner. Check the canonical
+        // local ID too, since APPEND gives each replacement a different UID.
+        let localID = requested.stored?.id ?? requested.staged?.id ?? draftID
+        let local = localID == draftID ? requested : await copies(of: localID)
+        let known = [requested.staged, requested.stored, local.staged, local.stored].compactMap { $0 }
+        guard requested.staged == nil || local.staged != nil, requested.stored == nil || local.stored != nil,
+              confirmedRemoteID == nil || draftID == confirmedRemoteID || !known.isEmpty,
+              known.allSatisfy({ $0.id == localID && $0.remoteID == confirmedRemoteID })
+        else { throw MailBackendError.notFound(id: draftID) }
+
+        if let confirmedRemoteID, (try? Self.messageReference(from: confirmedRemoteID)) != nil {
+            let alias = confirmedRemoteID == draftID ? requested : await copies(of: confirmedRemoteID)
+            guard alias.staged == nil || alias.staged == local.staged,
+                  alias.stored == nil || alias.stored == local.stored
+            else { throw MailBackendError.notFound(id: draftID) }
+            try await state.requireConnected()
+            try await deleteRemoteDraft(confirmedRemoteID)
+        }
+        try await state.discardDraft(draftID: localID, ifMatching: local.staged)
+        try await draftStagingStore?.removeDraft(accountID: account.id, draftID: localID, ifMatching: local.stored)
     }
 
     public func discard(draftID: String, sourceID: MailSourceID) async throws {

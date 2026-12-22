@@ -140,7 +140,8 @@ public actor PIMEventWriteService {
         source: PIMSource,
         collection: PIMCollection
     ) -> Bool {
-        source.status != .disconnected && source.enabledCapabilities.contains(.write)
+        source.kind == .calendar && collection.kind == .calendar && collection.sourceID == source.id
+            && source.status != .disconnected && source.enabledCapabilities.contains(.write)
             && !collection.isReadOnly
             && [PIMSourceProvider.google, .calDAV].contains(source.provider)
     }
@@ -365,7 +366,7 @@ public actor PIMEventWriteService {
         var target = event
         if let stored = try await storedRecord(
             matching: event,
-            in: collection
+            in: collection, source: source
         ) {
             target.providerItemKey = stored.providerItemKey
             target.providerVersion = stored.providerVersion
@@ -513,7 +514,7 @@ public actor PIMEventWriteService {
         let resolved = try await resolveSeriesContext(
             for: master,
             originalStart: originalStart,
-            in: collection
+            in: collection, source: source
         )
         do {
             return try await performUpdateOccurrence(
@@ -575,7 +576,7 @@ public actor PIMEventWriteService {
         let resolved = try await resolveSeriesContext(
             for: master,
             originalStart: originalStart,
-            in: collection
+            in: collection, source: source
         )
         do {
             try await performDeleteOccurrence(
@@ -629,7 +630,7 @@ public actor PIMEventWriteService {
         // possibly older copy.
         let stored = try await storedRecord(
             matching: event,
-            in: collection
+            in: collection, source: source
         )
         var target = event
         if let stored {
@@ -781,22 +782,13 @@ public actor PIMEventWriteService {
                     updatedVersion: created.providerVersion
                 )
 
-            case .updateEvent(var event, let collection):
+            case .updateEvent(let pending, let collection):
                 guard canWrite(source: source, collection: collection) else {
                     throw WriteError.notWritable
                 }
-                var staleID: PIMEvent.ID? = event.id
-                if let rekeyed = context.rekeyedItemKey {
-                    event.providerItemKey = rekeyed
-                    event.providerVersion = context.updatedVersion
-                } else if let updatedVersion = context.updatedVersion {
-                    event.providerVersion = updatedVersion
-                } else if context.resolveLatestPrecondition,
-                          let stored = try await storedRecord(matching: event, in: collection) {
-                    event.providerItemKey = stored.providerItemKey
-                    event.providerVersion = stored.providerVersion
-                    staleID = stored.id
-                }
+                let (event, staleID) = try await replayTarget(
+                    pending, in: collection, source: source, context: context
+                )
                 let saved = try await performUpdate(
                     event,
                     in: collection,
@@ -808,25 +800,16 @@ public actor PIMEventWriteService {
                     updatedVersion: saved.providerVersion
                 )
 
-            case .deleteEvent(var event, let collection):
+            case .deleteEvent(let pending, let collection):
                 guard canWrite(source: source, collection: collection) else {
                     throw WriteError.notWritable
                 }
-                var extraIDs = [operation.localItemID, event.id]
-                if let rekeyed = context.rekeyedItemKey {
-                    event.providerItemKey = rekeyed
-                    event.providerVersion = context.updatedVersion
-                } else if let updatedVersion = context.updatedVersion {
-                    event.providerVersion = updatedVersion
-                } else if context.resolveLatestPrecondition,
-                          let stored = try await storedRecord(matching: event, in: collection) {
-                    event.providerItemKey = stored.providerItemKey
-                    event.providerVersion = stored.providerVersion
-                    extraIDs.append(stored.id)
-                }
+                let (event, staleID) = try await replayTarget(
+                    pending, in: collection, source: source, context: context
+                )
                 try await performDelete(
                     event,
-                    extraRemovedIDs: extraIDs,
+                    extraRemovedIDs: [operation.localItemID, pending.id, staleID],
                     in: collection,
                     source: source
                 )
@@ -840,7 +823,7 @@ public actor PIMEventWriteService {
                     queuedMaster: queuedMaster,
                     originalStart: originalStart,
                     context: context,
-                    in: collection
+                    in: collection, source: source
                 )
                 let saved = try await performUpdateOccurrence(
                     exception,
@@ -867,7 +850,7 @@ public actor PIMEventWriteService {
                     queuedMaster: queuedMaster,
                     originalStart: originalStart,
                     context: context,
-                    in: collection
+                    in: collection, source: source
                 )
                 let newVersion = try await performDeleteOccurrence(
                     originalStart: originalStart,
@@ -936,14 +919,17 @@ public actor PIMEventWriteService {
     private func resolveSeriesContext(
         for target: PIMEvent,
         originalStart: Date,
-        in collection: PIMCollection
+        in collection: PIMCollection,
+        source: PIMSource
     ) async throws -> ResolvedSeriesContext {
-        let cached = try await eventStore.events(
-            for: target.sourceID,
-            collectionID: collection.id
-        )
+        guard target.sourceID == source.id, target.collectionID == collection.id else { throw WriteError.notWritable }
+        let cached = try await eventStore.events(for: source.id, collectionID: collection.id)
         let master: PIMEvent
-        if target.recurrenceID == nil {
+        if source.provider == .calDAV {
+            master = try target.matchingDAVRecord(in: cached, conflict: WriteError.conflict) {
+                $0.recurrenceID == nil
+            } ?? target
+        } else if target.recurrenceID == nil {
             if let exact = cached.first(where: { $0.id == target.id }) {
                 master = exact
             } else if let byKey = cached.first(where: {
@@ -969,7 +955,10 @@ public actor PIMEventWriteService {
             }
         }
         let exceptions = cached.filter { event in
-            event.recurrenceID != nil
+            if source.provider == .calDAV {
+                return event.recurrenceID != nil && event.providerItemKey == master.providerItemKey && event.uid == master.uid
+            }
+            return event.recurrenceID != nil
                 && (event.providerItemKey == master.providerItemKey
                     || event.seriesMasterItemKey == master.providerItemKey
                     || (master.uid != nil && event.uid == master.uid))
@@ -989,13 +978,21 @@ public actor PIMEventWriteService {
         queuedMaster: PIMEvent,
         originalStart: Date,
         context: PIMOfflineWriteReplayContext,
-        in collection: PIMCollection
+        in collection: PIMCollection,
+        source: PIMSource
     ) async throws -> ResolvedSeriesContext {
+        var target = queuedMaster
+        if let key = context.rekeyedItemKey { target.providerItemKey = key }
+        if let version = context.updatedVersion { target.providerVersion = version }
         let live = try await resolveSeriesContext(
-            for: queuedMaster,
+            for: target,
             originalStart: originalStart,
-            in: collection
+            in: collection, source: source
         )
+        if source.provider == .calDAV, !context.resolveLatestPrecondition,
+           try target.canReplayRename(to: live.master, conflict: WriteError.conflict) {
+            return live
+        }
         // On explicit conflict retry, when an earlier FIFO op updated this
         // series in the same pass, or when persisted version chaining already
         // brought `queuedMaster` into parity with the cached master, merge onto
@@ -1699,19 +1696,44 @@ public actor PIMEventWriteService {
         )
     }
 
-    /// The freshest cached record for the item a caller wants to
-    /// write — by record id first, else by the (uid, recurrenceID)
-    /// identity so an href the server renamed still resolves. nil when
-    /// the cache holds nothing matching, e.g. a remote delete sync has
-    /// not merged.
+    private func replayTarget(
+        _ pending: PIMEvent,
+        in collection: PIMCollection,
+        source: PIMSource,
+        context: PIMOfflineWriteReplayContext
+    ) async throws -> (PIMEvent, PIMEvent.ID) {
+        var event = pending
+        if let key = context.rekeyedItemKey {
+            event.providerItemKey = key
+            event.providerVersion = context.updatedVersion
+        } else if let version = context.updatedVersion {
+            event.providerVersion = version
+        }
+        let retry = context.resolveLatestPrecondition && context.rekeyedItemKey == nil && context.updatedVersion == nil
+        guard retry || source.provider == .calDAV else { return (event, pending.id) }
+        guard let stored = try await storedRecord(matching: event, in: collection, source: source) else {
+            return (event, pending.id)
+        }
+        if try retry || event.canReplayRename(to: stored, conflict: WriteError.conflict) {
+            event.providerItemKey = stored.providerItemKey
+            event.providerVersion = stored.providerVersion
+            return (event, stored.id)
+        }
+        return (event, pending.id)
+    }
+
     private func storedRecord(
         matching event: PIMEvent,
-        in collection: PIMCollection
+        in collection: PIMCollection,
+        source: PIMSource
     ) async throws -> PIMEvent? {
-        let events = try await eventStore.events(
-            for: event.sourceID,
-            collectionID: collection.id
-        )
+        guard event.sourceID == source.id, event.collectionID == collection.id else { throw WriteError.notWritable }
+        let events = try await eventStore.events(for: source.id, collectionID: collection.id)
+        if source.provider == .calDAV {
+            return try event.matchingDAVRecord(in: events, conflict: WriteError.conflict) {
+                $0.recurrenceID == event.recurrenceID
+            }
+        }
         if let exact = events.first(where: { $0.id == event.id }) {
             return exact
         }

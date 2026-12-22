@@ -4,6 +4,9 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Saving while autosave is running keeps the latest edits and inline images in a single draft (#278, #281).
+- Discarding an older IMAP draft now protects a newer copy and its attachments if another editor has saved it (#278, #284).
+- Calendar and task edits stop if a CalDAV server reuses an item's address. Queued changes also check the saved version after a rename (#3).
 - Reopening an IMAP draft after restarting Brev no longer substitutes a blank message. Adding another attachment keeps the original file intact (#278, #284).
 - Drafts now keep changes to Send Later, signing and encryption even when the message text stays the same. Brev also refuses to open an older copy when the saved text has changed, even if it looks identical (#278).
 - Compose recognizes Norwegian attachment reminders and ignores reminders in quoted text. If a file is missing and recipients are external, Send Anyway shows both warnings together (#281).

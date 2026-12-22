@@ -848,8 +848,8 @@ struct ComposeRichTextV2Tests {
         #expect(await backend.recordedSavedDrafts().count == 1)
     }
 
-    @Test("close() serializes newer edits and inline images behind an in-flight autosave and reuses its remote draft ID")
-    func closeSerializesNewerEditsBehindInFlightAutoSaveAndReusesRemoteID() async throws {
+    @Test("Save Draft and Close serialize new edits and images behind autosave", arguments: [false, true])
+    func closeSerializesNewerEditsBehindInFlightAutoSaveAndReusesRemoteID(explicitSave: Bool) async throws {
         let backing = MockBackend()
         let gatedBackend = GatedFirstSaveBackend(backing: backing)
         let harness = try ComposeViewHarness(backend: gatedBackend)
@@ -868,19 +868,24 @@ struct ComposeRichTextV2Tests {
         }
         try await gatedBackend.waitForFirstSavePaused()
 
-        // 2. While the first autosave is still in flight, add newer edits + an inline image and click Close.
+        // 2. While autosave is in flight, add newer edits and an inline image.
         let end = (editor.string as NSString).length
         editor.setSelectedRange(NSRange(location: end, length: 0))
         editor.insertText(" + newer edit before close ", replacementRange: NSRange(location: end, length: 0))
         #expect(editor.brevInsertImagePayload(data: Self.minimalPNG, mimeType: "image/png"))
         await harness.render { editor.string.contains("newer edit before close") }
 
-        mounted.close()
-        #expect(harness.didUnmountOnClose)
-
-        // 3. Release the first autosave; the dismissal save must run afterward and reuse its remoteID.
-        await gatedBackend.releaseFirstSave()
+        // 3. The explicit command must wait for the in-flight save, even while the editor is mounted.
+        if explicitSave {
+            let release = Task { @MainActor in await gatedBackend.releaseFirstSave() }
+            await mounted.saveDraft()
+            await release.value
+        } else {
+            mounted.close()
+            await gatedBackend.releaseFirstSave()
+        }
         await inFlightAutoSave.value
+        try #require(harness.didUnmountOnClose)
         await harness.waitUntil {
             harness.savedDrafts.contains { $0.htmlBody.contains("newer edit before close") }
         }
