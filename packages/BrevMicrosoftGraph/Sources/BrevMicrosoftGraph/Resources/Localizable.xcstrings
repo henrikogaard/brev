@@ -697,6 +697,23 @@
           }
         }
       }
+    },
+    "[Image]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Image]"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Bilde]"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

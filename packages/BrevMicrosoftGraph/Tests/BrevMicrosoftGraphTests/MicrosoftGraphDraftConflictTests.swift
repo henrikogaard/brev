@@ -433,6 +433,115 @@ extension MicrosoftGraphLocalDraftTests {
         ])
     }
 
+    /// A draft that Brev can only show in a simpler form.
+    private static let richHTML = """
+    <div style="color:#C00000">Dear Bob, 10<sup>6</sup> units <img src="https://example.org/logo.png"></div>\
+    <table><tr><td rowspan="2">A</td><td>B</td></tr><tr><td>C</td></tr></table><ol start="4"><li>Sign</li></ol>
+    """
+
+    @Test("a draft from another app keeps its HTML when it is saved or sent without edits, also in a new version",
+          arguments: ["nothing", "flag", "file removed"], [false, true])
+    func uneditedDraftKeepsServerHTML(change: String, isSent: Bool) async throws {
+        let fixture = try await Self.makeFixture()
+        let (_, remoteID) = try await Self.saved(in: fixture)
+        await fixture.client.editElsewhere(remoteID, html: Self.richHTML)
+        await fixture.client.attachElsewhere("terms.txt", data: Data("terms".utf8), to: remoteID)
+        let opened = try #require(try await Self.open(remoteID, in: fixture))
+        switch change {
+        case "flag": await fixture.client.flagElsewhere(remoteID)
+        case "file removed": await fixture.client.removeFilesElsewhere(from: remoteID)
+        default: break
+        }
+
+        if isSent {
+            _ = try await fixture.backend.send(draft: opened, sourceID: fixture.source)
+            let sent = try #require(await fixture.client.onServer(in: "sent").first)
+            #expect(sent.body?.content == Self.richHTML)
+            #expect(await fixture.client.attachments(for: sent.id).map(\.name) == ["terms.txt"])
+            return
+        }
+        #expect(try await Self.saved(opened, in: fixture).remoteID == remoteID)
+        #expect(await Self.serverTexts(fixture) == [Self.richHTML])
+        #expect(await fixture.client.attachments(for: remoteID).map(\.name) == ["terms.txt"])
+        #expect(await fixture.backend.unsyncedChangeCount() == 0)
+        // The new version is known from then on.
+        await fixture.client.resetRecordedCalls()
+        _ = try await Self.saved(opened, in: fixture)
+        #expect(await fixture.client.recordedCalls == ["fetchMessage:me:\(remoteID)"])
+        #expect(try await Self.open(remoteID, in: fixture) == opened)
+
+        // An edit is still written, and a change in another app still noticed.
+        #expect(try await Self.saved(Self.edited(opened), in: fixture).remoteID == remoteID)
+        #expect(await Self.serverTexts(fixture) == ["<p>Newer</p>"])
+        await fixture.client.editElsewhere(remoteID)
+        await Self.expectExplanation {
+            _ = try await fixture.backend.send(draft: Self.edited(opened), sourceID: fixture.source)
+        }
+        #expect(await Self.serverTexts(fixture) == [Self.outlookText])
+    }
+
+    @Test("a change in another app is noticed after an unedited save has stored a new version")
+    func changeAfterUneditedSaveIsNoticed() async throws {
+        let fixture = try await Self.makeFixture()
+        let (_, remoteID) = try await Self.saved(in: fixture)
+        await fixture.client.editElsewhere(remoteID, html: Self.richHTML)
+        let opened = try #require(try await Self.open(remoteID, in: fixture))
+        await fixture.client.flagElsewhere(remoteID)
+        _ = try await Self.saved(opened, in: fixture)
+        await fixture.client.editElsewhere(remoteID)
+        await Self.expectExplanation { _ = try await fixture.backend.send(draft: opened, sourceID: fixture.source) }
+        #expect(await Self.serverTexts(fixture) == [Self.outlookText])
+    }
+
+    @Test("a picture that Brev lists as an attachment is one for the recipient after an edit, and stays as it was without",
+          arguments: ["unedited", "unedited after a flag", "edited", "edited, upload fails", "edited, removal fails"])
+    func unshowablePictureIsSentAsAttachment(course: String) async throws {
+        let fixture = try await Self.makeFixture()
+        let (_, remoteID) = try await Self.saved(in: fixture)
+        let html = "<p>Dear Bob</p><img src=\"cid:pic\">"
+        let picture = MicrosoftGraphAttachment(
+            id: "P1", name: "IMG_1.HEIC", contentType: "image/heic", isInline: true, contentId: "pic", contentBytes: "cGlj"
+        )
+        await fixture.client.seedAttachment(picture, for: remoteID)
+        await fixture.client.editElsewhere(remoteID, html: html)
+        let restored = try await Self.relaunch(fixture)
+        var draft = try #require(try await Self.open(remoteID, in: restored))
+        let files = try await restored.backend.localDraftAttachments(for: draft, sourceID: fixture.source)
+        #expect(files.map(\.isInline) == [false])
+        #expect(files.map(\.contentID) == [nil])
+
+        let isEdited = course.hasPrefix("edited")
+        if course.hasSuffix("flag") { await fixture.client.flagElsewhere(remoteID) }
+        if isEdited {
+            draft.htmlBody += "<p>Newer</p>"
+            let failingCall = course.contains("upload") ? "addAttachment" : course.contains("removal") ? "deleteAttachment" : nil
+            if let failingCall {
+                await fixture.client.failNext(failingCall, with: .networkFailure)
+                #expect(await Self.backendError {
+                    _ = try await restored.backend.save(draft: draft, sourceID: fixture.source)
+                }?.isNetwork == true)
+            }
+            draft = try await Self.saved(draft, in: restored).draft
+            // The files are in place now, so the next save does not read them.
+            await fixture.client.resetRecordedCalls()
+            draft.subject = "Edited"
+            _ = try await Self.saved(draft, in: restored)
+            #expect(await fixture.client.recordedCalls.count == 2)
+        }
+        _ = try await restored.backend.send(draft: draft, sourceID: fixture.source)
+        let sent = try #require(await fixture.client.onServer(in: "sent").first)
+        let sentFiles = await fixture.client.attachments(for: sent.id)
+        if isEdited {
+            #expect(sentFiles.map(\.name) == ["IMG_1.HEIC"])
+            #expect(!sentFiles.contains { $0.isInline == true })
+            #expect(sentFiles.map(\.contentBytes) == ["cGlj"])
+            #expect(try await fixture.client.fetchMessage(id: sent.id, scope: .me, includeBody: false).hasAttachments == true)
+        } else {
+            #expect(sentFiles == [picture])
+            #expect(sent.body?.content == html)
+        }
+    }
+
     // MARK: Lost answers
 
     enum LostAnswer: String, CaseIterable, CustomTestStringConvertible {
