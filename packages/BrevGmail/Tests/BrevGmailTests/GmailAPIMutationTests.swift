@@ -392,6 +392,38 @@ struct GmailAPIMutationTests {
         }
     }
 
+    @Test("a labels-only Trash acknowledgement keeps warm cache searches accurate")
+    func trashPreservesIndexedHeaders() async throws {
+        let client = MutationClient(messages: [GmailMessage(id: "m1", labelIDs: ["INBOX"])])
+        let store = InMemoryGmailAccountStore()
+        let backend = try await Self.backend(client: client, store: store)
+        // The local cache knows more than the mutation response.
+        let cached = GmailMessage(
+            id: "m1", threadID: "t1", labelIDs: ["INBOX"], internalDate: "1700000000000",
+            payload: GmailMessagePart(headers: [
+                GmailMessageHeader(name: "From", value: "Alice <alice@example.com>"),
+                GmailMessageHeader(name: "To", value: "Bob <bob@example.com>"),
+                GmailMessageHeader(name: "Subject", value: "Quarterly review")
+            ])
+        )
+        try await store.apply(GmailStoreDelta(accountID: Self.account.id, upsertedMessages: [cached]))
+        await client.rejectReads()
+        var query = SearchQuery(
+            folderID: "INBOX", from: "alice@example.com", to: "bob@example.com",
+            subject: "Quarterly review", execution: .cacheOnly
+        )
+        let original = try #require(await backend.search(query).first)
+
+        try await backend.delete(messageIDs: [cached.id])
+
+        #expect(try await backend.search(query).isEmpty)
+        query.folderID = "TRASH"
+        let moved = try #require(await backend.search(query).first)
+        #expect(moved.id == original.id)
+        #expect(moved.threadID == original.threadID)
+        #expect(moved.date == original.date)
+    }
+
     @Test("retrying a mixed selection only trashes the outstanding messages")
     func partialTrashRetry() async throws {
         let prior = Self.message(labels: ["TRASH"])

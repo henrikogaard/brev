@@ -3153,8 +3153,12 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 guard moved.id == id else { throw GmailAPIError.malformedResponse }
                 nextUnconfirmed += 1
                 if moved.labelIDs.contains("TRASH") {
+                    // Gmail may return just the ID and labels. The warm search
+                    // index consumes this delta directly, before any store reread.
+                    let cached = try await canonicalMessage(id)
+                    let updated = moved.preservingCachedContent(from: cached)
                     try await applyStoreDelta(
-                        GmailStoreDelta(accountID: account.id, upsertedMessages: [moved]),
+                        GmailStoreDelta(accountID: account.id, upsertedMessages: [updated]),
                         adjustsServerLabelCounts: true
                     )
                 } else {
