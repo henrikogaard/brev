@@ -58,13 +58,13 @@ extension PIMEventICSWriter {
         let summary = event.lines("SUMMARY").first?.value
         guard others.count == 1, event.lines("RRULE").count == 1, let start = event.lines("DTSTART").first,
               hasSharedForm(start) else { return .details }
-        let isPlain = event.items.allSatisfy { item in
+        let canRebuild = event.items.allSatisfy { item in
             switch item {
             case .line(let line): isPlain(line, start: start)
             case .component(let alarm): isPlain(alarm: alarm, summary: summary)
             }
         }
-        return isPlain ? nil : .details
+        return canRebuild ? nil : .details
     }
 
     /// Google repeats an event on the clock of a named zone. A series on UTC or on the device's own
