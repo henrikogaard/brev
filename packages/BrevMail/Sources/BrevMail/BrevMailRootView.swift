@@ -2858,7 +2858,6 @@ public struct BrevMailRootView: View {
                         },
                         onExpand: { text in
                             guard canPresentCompose() else { return }
-                            draft.wrappedValue = ""
                             #if os(macOS)
                             // macOS grows the bar into the full composer in
                             // place (#302); iOS keeps the compose sheet.
@@ -2872,8 +2871,11 @@ public struct BrevMailRootView: View {
                             )
                             #else
                             presentResolvedReply(reply, mode: .sender, prefillBodyText: text)
-                            discardSavedQuickReply(reply)
                             #endif
+                            quickReplyDraft.moveSavedDraft(
+                                for: reply.draftID, text: text, toComposer: navigation.composePresentationID
+                            )
+                            draft.wrappedValue = ""
                         },
                         isDisabled: isCommandMutationBlocked || isComposePresentationBlocked || quickReplyDraft.isDelivering,
                         draftWasSaved: $quickReplyDraftWasSaved,
@@ -6219,11 +6221,11 @@ public struct BrevMailRootView: View {
         // Carry text into Reply only when the full recipient identity matches.
         // Reply All must never inherit a private note intended for one person.
         let draft = mode == .sender ? reply.map { quickReplyDraft.binding(to: $0, isConversation: false) } : nil
-        presentResolvedReply(reply, mode: mode, prefillBodyText: draft?.wrappedValue)
-        draft?.wrappedValue = ""
-        #if os(iOS)
-        if mode == .sender, let reply { discardSavedQuickReply(reply) }
-        #endif
+        let text = draft?.wrappedValue
+        presentResolvedReply(reply, mode: mode, prefillBodyText: text)
+        guard let reply, let draft, let text else { return }
+        quickReplyDraft.moveSavedDraft(for: reply.draftID, text: text, toComposer: navigation.composePresentationID)
+        draft.wrappedValue = ""
     }
 
     private func presentReply(to header: MessageHeader, sourceID: MailSourceID? = nil) {
@@ -6957,6 +6959,7 @@ public struct BrevMailRootView: View {
             hostStyle: hostStyle,
             onClose: onClose,
             onDiscard: {
+                discardMovedQuickReply(ofComposer: composePresentationID)
                 guard navigation.composePresentationID == composePresentationID,
                       toastState.ephemeralToast?.message == ComposeCompletionPresentation.draftSavedMessage else { return }
                 clearEphemeralToast()
@@ -6970,6 +6973,11 @@ public struct BrevMailRootView: View {
                 )
             },
             onCompletion: { completion, sourceID in
+                switch completion {
+                case .savedDraft, .sentMessage: discardMovedQuickReply(ofComposer: composePresentationID)
+                // The server has no copy of the composer's text yet.
+                case .keptDraftOnDevice: break
+                }
                 if hostStyle == .inline {
                     handleDockedReplyCompletion(
                         completion,
@@ -9215,7 +9223,10 @@ public struct BrevMailRootView: View {
         // A draft save still running for this reply makes the server copy that
         // the send must replace.
         await quickReplyDraft.waitForDraftSave(of: reply.draftID)
-        let identity = quickReplyDraft.draftIdentityForSend(of: reply.draftID)
+        guard let store = try? quickReplyDraftStore(for: reply, accountID: replyBackend.account.id) else {
+            return (false, false)
+        }
+        let identity = await quickReplyDraft.draftIdentityForSend(of: reply.draftID, in: store)
         guard var draft = quickReplyDraftValue(
             id: identity.id, userText: userText, reply: reply, backend: replyBackend
         ) else {
@@ -9226,18 +9237,10 @@ public struct BrevMailRootView: View {
 
         let outcome = await NotificationInlineReplyPipeline.deliver(
             draft: draft, accountID: replyBackend.account.id,
+            // A failed send leaves this draft; closing the window then updates
+            // it instead of saving the text a second time.
             save: { draft in
-                let saved = if let sourceID {
-                    try await replyBackend.save(draft: draft, sourceID: sourceID)
-                } else {
-                    try await replyBackend.save(draft: draft)
-                }
-                // A failed send leaves this draft; closing the window then
-                // updates it instead of saving the text a second time.
-                quickReplyDraft.recordSavedDraft(
-                    id: saved.id, remoteID: saved.remoteID, text: userText, for: reply.draftID
-                )
-                return saved
+                try await quickReplyDraft.saveForSend(draft, text: userText, for: reply.draftID, in: store)
             },
             send: { draft in
                 if let sourceID {
@@ -9292,38 +9295,43 @@ public struct BrevMailRootView: View {
     }
     #endif
 
-    #if os(iOS)
-    /// Removes the draft that leaving Brev saved for `reply`. Its text moved to
-    /// the full composer, which saves its own draft, so one reply keeps one.
-    private func discardSavedQuickReply(_ reply: MailRootReplyTarget) {
-        let sourceID = reply.routing.sendingSourceID
-        guard let replyBackend = connectedBackend(forAccountID: sourceID?.accountID ?? selectedBackend.account.id) else { return }
-        Task {
-            guard let saved = await quickReplyDraft.releaseSavedDraft(for: reply.draftID) else { return }
-            try? await replyBackend.discard(draftID: saved.id, confirmedRemoteID: saved.remoteID, sourceID: sourceID)
-        }
+    /// The composer that got a quick reply's text saved its own copy, sent it
+    /// or deleted it, so the draft saved for that quick reply can go.
+    private func discardMovedQuickReply(ofComposer presentationID: Int) {
+        quickReplyDraft.discardMovedDraft(
+            ofComposer: presentationID, tracker: .shared, store: quickReplyDraftStore(for:accountID:)
+        )
     }
-    #endif
 
     /// Saves every quick reply not yet in Drafts under its own draft ID.
     private func saveQuickReplies(isTeardown: Bool) {
-        let selectedAccountID = selectedBackend.account.id
-        quickReplyDraft.saveUnsavedReplies(isTeardown: isTeardown, tracker: .shared) { pending in
-            let accountID = pending.accountID
-                ?? pending.target.routing.sendingSourceID?.accountID
-                ?? selectedAccountID
-            guard let replyBackend = connectedBackend(forAccountID: accountID),
-                  var draft = quickReplyDraftValue(
-                      id: pending.draftID, userText: pending.text, reply: pending.target, backend: replyBackend
-                  ) else { throw MailBackendError.notConnected }
+        quickReplyDraft.saveUnsavedReplies(
+            isTeardown: isTeardown, tracker: .shared, store: quickReplyDraftStore(for:accountID:)
+        ) { pending in
+            guard var draft = try quickReplyDraftValue(
+                id: pending.draftID, userText: pending.text, reply: pending.target,
+                backend: quickReplyBackend(for: pending.target, accountID: pending.accountID)
+            ) else { throw MailBackendError.notConnected }
             // IMAP and Gmail replace a draft through its server copy; without
             // it the save adds a second draft next to the failed send's one.
             draft.remoteID = pending.remoteID
-            if let sourceID = pending.target.routing.sendingSourceID {
-                return try await replyBackend.save(draft: draft, sourceID: sourceID)
-            }
-            return try await replyBackend.save(draft: draft)
+            return draft
         }
+    }
+
+    /// The connected account a quick reply is sent from and saved in.
+    private func quickReplyBackend(for reply: MailRootReplyTarget, accountID: String?) throws -> any MailBackend {
+        let accountID = accountID ?? reply.routing.sendingSourceID?.accountID ?? selectedBackend.account.id
+        guard let backend = connectedBackend(forAccountID: accountID) else { throw MailBackendError.notConnected }
+        return backend
+    }
+
+    private func quickReplyDraftStore(for reply: MailRootReplyTarget, accountID: String?) throws -> QuickReplyDraftStore {
+        try QuickReplyDraftStore(
+            backend: quickReplyBackend(for: reply, accountID: accountID),
+            sourceID: reply.routing.sendingSourceID,
+            openDraftID: navigation.presentedSheet == .compose ? navigation.composeDraft?.id : nil
+        )
     }
 
     /// Persist and send the text entered directly in a new-mail notification.
