@@ -16365,6 +16365,57 @@
           }
         }
       }
+    },
+    "Report a Problem": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Report a Problem"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meld fra om et problem"
+          }
+        }
+      }
+    },
+    "Third-Party Licenses": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Third-Party Licenses"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tredjepartslisenser"
+          }
+        }
+      }
+    },
+    "Brev uses Sparkle to install updates.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev uses Sparkle to install updates."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev bruker Sparkle til å installere oppdateringer."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

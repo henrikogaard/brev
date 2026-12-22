@@ -24,6 +24,14 @@ enum AboutSectionPresentation {
     static let authorName = "Henrik Øgård"
     static let repositoryDisplayName = "henrikogaard/brev"
     static let repositoryURL = URL(string: "https://github.com/henrikogaard/brev")!
+    static let newIssueURL = URL(string: "https://github.com/henrikogaard/brev/issues/new/choose")!
+
+    /// Sparkle ships in the Mac app only, and its licence asks for the notice
+    /// to travel with the binary.
+    static var sparkleLicense: String? {
+        guard let url = Bundle.module.url(forResource: "Sparkle-LICENSE", withExtension: "txt") else { return nil }
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
 
     static func displayVersion(
         bundleIdentifier: String?,
@@ -51,6 +59,10 @@ enum AboutSectionPresentation {
 
 struct AboutSection: View {
     @Environment(\.brevTheme) private var theme
+    #if os(macOS)
+    @State private var showsLicenses = false
+    #endif
+    @Environment(\.openURL) private var openURL
 
     private var version: String {
         AboutSectionPresentation.displayVersion(
@@ -75,12 +87,26 @@ struct AboutSection: View {
                 }
                 .settingsGroupedSurface()
 
+                SettingsButtonRow {
+                    SettingsButton("Report a Problem", bundle: .module) {
+                        openURL(AboutSectionPresentation.newIssueURL)
+                    }
+                    #if os(macOS)
+                    SettingsButton("Third-Party Licenses", bundle: .module) {
+                        showsLicenses = true
+                    }
+                    #endif
+                }
+
                 Text("Brev is free software. You can read the source code and the privacy promise on GitHub.", bundle: .module)
                     .brevFont(.footnote)
                     .foregroundStyle(theme.textSecondary.color)
                     .padding(.top, BrevSpacing.sm)
             }
         }
+        #if os(macOS)
+        .sheet(isPresented: $showsLicenses) { ThirdPartyLicensesSheet() }
+        #endif
     }
 
     private func row(label: String, value: String) -> some View {
@@ -109,3 +135,34 @@ struct AboutSection: View {
         }
     }
 }
+
+#if os(macOS)
+/// Licence text for software that ships inside the Mac app.
+struct ThirdPartyLicensesSheet: View {
+    @Environment(\.brevTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.md) {
+            Text("Brev uses Sparkle to install updates.", bundle: .module)
+                .brevFont(.headline)
+                .foregroundStyle(theme.textPrimary.color)
+            ScrollView {
+                Text(verbatim: AboutSectionPresentation.sparkleLicense ?? "")
+                    .brevFont(.footnote)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack {
+                Spacer()
+                SettingsButton("Done", bundle: .module) { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(BrevSpacing.lg)
+        .frame(width: 560, height: 480)
+        .background(theme.bgPrimary.color)
+    }
+}
+#endif
