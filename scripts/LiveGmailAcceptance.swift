@@ -39,6 +39,12 @@ private actor GmailWitness {
         return found
     }
 
+    /// The subjects of this run's messages, without reading each message again.
+    func subjects() async throws -> Set<String> {
+        try await update()
+        return Set(known.values)
+    }
+
     /// Every message this run created that Gmail still has, wherever it is.
     func ownedIDs() async throws -> Set<String> {
         try await update()
@@ -52,6 +58,7 @@ private actor GmailWitness {
     func delete(_ id: String) async throws {
         guard known[id] != nil else { throw SmokeScopeError.unverifiedTarget }
         do { try await client.deleteMessage(id: id) } catch GmailAPIError.httpFailure(statusCode: 404) {}
+        guard try await message(id, format: .minimal) == nil else { throw SmokeError("still on the server after it was deleted") }
         known[id] = nil
     }
 
@@ -190,48 +197,48 @@ final class GmailAcceptance {
             try await self.sendFormatted(content)
         }
         if let parent {
-            await reporter.step("read: the text, the inline picture and the downloaded file are intact") {
+            await step("read: the text, the inline picture and the downloaded file are intact") {
                 try await self.checkContent(of: parent, content)
             }
-            await reporter.step("compose: a reply stays in the conversation") { try await self.reply(to: parent) }
-            await reporter.step("compose: a forward carries the file") { try await self.forward(parent) }
-            await reporter.step("search: finds the message by subject and text, and nothing for an unused word") {
+            await step("compose: a reply stays in the conversation") { try await self.reply(to: parent) }
+            await step("compose: a forward carries the file") { try await self.forward(parent) }
+            await step("search: finds the message by subject and text, and nothing for an unused word") {
                 try await self.search(for: parent, marker: content.marker)
             }
         } else {
             skip(["compose: reply", "compose: forward", "read: content", "search"], "the first message never arrived")
         }
         if let arrival {
-            await reporter.step("compose: a reply to all stays in the conversation") {
+            await step("compose: a reply to all stays in the conversation") {
                 try await self.reply(to: self.header(arrival, in: .inbox), toAll: true)
             }
         }
-        await reporter.step("drafts: a formatted draft opens on another device and stays one draft when edited") {
+        await step("drafts: a formatted draft opens on another device and stays one draft when edited") {
             try await self.editDraftElsewhere()
         }
-        await reporter.step("Send Later: goes out once") { try await self.sendLater() }
-        await reporter.step("Send Later: a cancelled message never goes out") { try await self.cancelSendLater() }
+        await step("Send Later: goes out once") { try await self.sendLater() }
+        await step("Send Later: a cancelled message never goes out") { try await self.cancelSendLater() }
         if let arrival {
-            await reporter.step("organize: read, flag and archive reach Gmail") { try await self.organize(arrival) }
-            await reporter.step("offline: changes wait and reach Gmail once") { try await self.changeOffline(arrival) }
+            await step("organize: read, flag and archive reach Gmail") { try await self.organize(arrival) }
+            await step("offline: changes wait and reach Gmail once") { try await self.changeOffline(arrival) }
         } else {
             skip(["compose: reply to all", "organize", "offline changes"], "no message was noticed")
         }
         if let parent {
-            await reporter.step("relaunch: folders, messages, text and file open without network") {
+            await step("relaunch: folders, messages, text and file open without network") {
                 try await self.relaunchOffline(parent, content)
             }
-            await reporter.step("sign-in: a revoked sign-in is reported and keeps cached mail readable") {
+            await step("sign-in: a revoked sign-in is reported and keeps cached mail readable") {
                 try await self.revokeSignIn(parent, content)
             }
         } else {
             skip(["relaunch", "sign-in: revoked"], "the first message never arrived")
         }
-        await reporter.step("sign-in: a wrong token cannot add the account") { try await self.addWithWrongToken() }
-        await reporter.step("mailbox: older pages load without gaps or repeats") { try await self.loadOlderPages() }
-        await reporter.step("fact: what messages.trash does to a draft") { try await self.trashDraft() }
-        await reporter.step("fact: how a draft shows an attached message") { try await self.attachMessage() }
-        await reporter.step("compose: counts are unchanged at the end") {
+        await step("sign-in: a wrong token cannot add the account") { try await self.addWithWrongToken() }
+        await step("mailbox: older pages load without gaps or repeats") { try await self.loadOlderPages() }
+        await step("fact: what messages.trash does to a draft") { try await self.trashDraft() }
+        await step("fact: how a draft shows an attached message") { try await self.attachMessage() }
+        await step("compose: counts are unchanged at the end") {
             var problems: [String] = []
             for (subject, copies) in self.submitted {
                 problems += try await self.problems(with: subject, expecting: copies)
@@ -258,6 +265,8 @@ final class GmailAcceptance {
         try await Task.sleep(nanoseconds: 3_000_000_000)
         let subject = "\(tag) arrival"
         try await file(subject, in: "INBOX")
+        // Its connection would sit idle until the older pages are filed, long enough for Gmail to drop it.
+        await otherApp.disconnect()
         guard try await poll(60, { try await self.witness.messages(subject).count == 1 }),
               let id = try await witness.messages(subject).first?.id
         else { throw SmokeError("Gmail does not show the new message") }
@@ -374,7 +383,11 @@ final class GmailAcceptance {
             guard try await other.save(draft: reopened).remoteID == draftID else {
                 throw SmokeError("saving the edit created another draft")
             }
-            let stored = try await witness.messages(draft.subject)
+            var stored: [GmailMessage] = []
+            _ = try await poll(30) {
+                stored = try await self.witness.messages(draft.subject)
+                return stored.count == 1 && stored[0].labelIDs.contains("DRAFT")
+            }
             guard stored.count == 1, let id = stored.first?.id, stored.first?.labelIDs.contains("DRAFT") == true else {
                 throw SmokeError("Gmail stores \(stored.count) versions of the draft, expected 1")
             }
@@ -383,7 +396,7 @@ final class GmailAcceptance {
                 throw SmokeError("Gmail does not have the edited text")
             }
             try await other.discard(draftID: reopened.id)
-            guard try await witness.messages(draft.subject).isEmpty else {
+            guard try await poll(30, { try await self.witness.messages(draft.subject).isEmpty }) else {
                 throw SmokeError("the discarded draft is still on the server")
             }
         } catch {
@@ -478,7 +491,7 @@ final class GmailAcceptance {
         // A change made elsewhere afterwards must survive the next sync.
         _ = try await witness.client.modifyMessageLabels(id: id, addLabelIDs: ["STARRED"], removeLabelIDs: [])
         await backend.replayOfflineMutations()
-        try await backend.refreshMailbox(for: source)
+        try await refresh()
         try await requireLabels(id, with: ["STARRED"], without: ["INBOX", "UNREAD"])
     }
 
@@ -494,7 +507,7 @@ final class GmailAcceptance {
             _ = try await header(message.id, in: .inbox)
             try await checkContent(of: message, content)
         }
-        try await backend.refreshMailbox(for: source)
+        try await refresh()
         try await requireHealth(.healthy)
     }
 
@@ -526,7 +539,7 @@ final class GmailAcceptance {
         await backend.disconnect()
         connected = try await account.connect()
         if let problem { throw problem }
-        try await backend.refreshMailbox(for: source)
+        try await refresh()
         try await requireHealth(.healthy)
         _ = try await header(message.id, in: .inbox)
     }
@@ -597,7 +610,10 @@ final class GmailAcceptance {
         for subject in subjects.sorted() {
             try await file(subject, in: label.name)
         }
-        try await backend.refreshMailbox(for: source)
+        guard try await poll(60, { try await self.witness.subjects().isSuperset(of: subjects) }) else {
+            throw SmokeError("Gmail does not show every filed message")
+        }
+        try await refresh()
         var pages: [[MessageHeader]] = []
         var pageToken: String?
         repeat {
@@ -620,8 +636,11 @@ final class GmailAcceptance {
         let draftID = try await save(makeDraft("trashed draft"))
         guard let id = try await witness.client.getDraft(id: draftID).message?.id else { throw SmokeError("no draft message") }
         _ = try await witness.client.trashMessage(id: id)
+        // Lists can trail a change. A stale one would record the wrong fact.
+        try await Task.sleep(nanoseconds: 10_000_000_000)
         try await reporter.fact("messages.trash on a draft: \(draftState(draftID, messageID: id))")
         _ = try await witness.client.untrashMessage(id: id)
+        try await Task.sleep(nanoseconds: 10_000_000_000)
         try await reporter.fact("messages.untrash on that draft: \(draftState(draftID, messageID: id))")
     }
 
@@ -695,33 +714,51 @@ final class GmailAcceptance {
 
     // MARK: Cleanup
 
+    /// Goes on for a while after a failure: a rate limit stops every Gmail call for 30 s.
     private func cleanUp() async throws {
         NetworkSwitch.isOff = false
+        var removed = 0
         var problems: [String] = []
-        func attempt(_ name: String, _ body: () async throws -> Void) async {
+        _ = try await poll(120, every: 15) {
+            problems = await self.removeOwned(&removed)
+            return problems.isEmpty
+        }
+        guard problems.isEmpty else { throw SmokeError(Set(problems).sorted().joined(separator: "; ")) }
+        print("INFO daily driver: removed \(removed) message(s) of this run, 0 left")
+    }
+
+    /// Removes what the run created, by the IDs it captured, and returns what is still there.
+    private func removeOwned(_ removed: inout Int) async -> [String] {
+        var problems: [String] = []
+        /// True once the target is gone, also when it already was, as a sent draft is.
+        func attempt(_ name: String, _ body: () async throws -> Void) async -> Bool {
             do { try await body() } catch GmailAPIError.httpFailure(statusCode: 404) {
-                // Already gone, for example because the draft was sent.
-            } catch { problems.append("\(name): \(error.localizedDescription)") }
+            } catch {
+                problems.append("\(name): \(error.localizedDescription)")
+                return false
+            }
+            return true
         }
-        await backend.extensionService(OutboxManaging.self)?.discardAllMutations()
-        for id in draftIDs {
-            await attempt("draft") { try await self.witness.client.deleteDraft(id: id) }
-        }
-        let owned = try await witness.ownedIDs()
-        for id in owned {
-            await attempt("message") {
-                try await self.witness.delete(id)
-                guard try await self.witness.message(id, format: .minimal) == nil else {
-                    throw SmokeError("still on the server after it was deleted")
-                }
+        // A message that is still waiting would go out after the cleanup.
+        if let service = backend.extensionService(ScheduledSendEditing.self) {
+            for entry in service.pendingScheduledSends() {
+                _ = await attempt("Send Later") { _ = try await service.cancelScheduledSend(id: entry.id) }
             }
         }
-        if let labelID { await attempt("label") { try await self.witness.client.deleteLabel(id: labelID) } }
-        // Catches a message that arrived while the others were being removed.
-        let left = try await witness.ownedIDs().count
-        if left > 0 { problems.append("\(left) message(s) of this run are still on the server") }
-        guard problems.isEmpty else { throw SmokeError(Set(problems).sorted().joined(separator: "; ")) }
-        print("INFO daily driver: removed \(owned.count) message(s) of this run, 0 left")
+        await backend.extensionService(OutboxManaging.self)?.discardAllMutations()
+        for id in draftIDs where await attempt("draft", { try await self.witness.client.deleteDraft(id: id) }) {
+            draftIDs.remove(id)
+        }
+        do {
+            for id in try await witness.ownedIDs() where await attempt("message", { try await self.witness.delete(id) }) {
+                removed += 1
+            }
+            // Catches a message that arrived while the others were being removed.
+            let left = try await witness.ownedIDs().count
+            if left > 0 { problems.append("\(left) message(s) of this run are still on the server") }
+        } catch { problems.append("messages: \(error.localizedDescription)") }
+        if let id = labelID, await attempt("label", { try await self.witness.client.deleteLabel(id: id) }) { labelID = nil }
+        return problems
     }
 
     // MARK: Helpers
@@ -771,15 +808,18 @@ final class GmailAcceptance {
         let result = try await backend.send(draft: saved)
         try await requireDelivery(draft.subject, warnings: result.warnings.map(\.rawValue))
         guard let id = try await witness.messages(draft.subject).first?.id else { throw SmokeError("the message is gone") }
-        try await backend.refreshMailbox(for: source)
+        try await refresh()
         return try await header(id, in: .inbox)
     }
 
+    /// Gmail can show the draft for a moment after the send. A copy too many also fails the recount at the end.
     private func requireDelivery(_ subject: String, warnings: [String] = []) async throws {
+        var problems: [String] = []
         _ = try await poll(120) {
-            try await self.witness.messages(subject).contains { !Set($0.labelIDs).isDisjoint(with: ["INBOX", "SPAM"]) }
+            problems = try await self.problems(with: subject, expecting: 1)
+            return problems.isEmpty
         }
-        let problems = try await warnings.map { "the send returned the warning \($0)" } + problems(with: subject, expecting: 1)
+        problems += warnings.map { "the send returned the warning \($0)" }
         guard problems.isEmpty else { throw SmokeError(problems.joined(separator: "; ")) }
     }
 
@@ -792,6 +832,13 @@ final class GmailAcceptance {
             damage: messages.count == copies ? [] : ["Gmail stores \(messages.count) messages, expected \(copies)"]
         )
         return observation.problems(expecting: copies)
+    }
+
+    /// Twice, because the first may join a pass that is under way. That one can miss the newest change, or fail
+    /// because it began without network.
+    private func refresh() async throws {
+        try? await backend.refreshMailbox(for: source)
+        try await backend.refreshMailbox(for: source)
     }
 
     private func requireLabels(_ id: String, with present: Set<String> = [], without absent: Set<String> = []) async throws {
@@ -832,8 +879,20 @@ final class GmailAcceptance {
 
     private func value<Value>(_ name: String, _ body: @escaping () async throws -> Value) async -> Value? {
         var value: Value?
-        await reporter.step(name) { value = try await body() }
+        await step(name) { value = try await body() }
         return value
+    }
+
+    /// A rate limit or an outage stops every Gmail call for a while. Wait it out, or it fails all the steps after this one.
+    private func step(_ name: String, _ body: () async throws -> Void) async {
+        guard await !reporter.step(name, body) else { return }
+        _ = try? await poll(90, every: 5) {
+            do {
+                try await self.backend.refreshMailbox(for: self.source)
+                _ = try await self.witness.client.getProfile()
+                return true
+            } catch { return false }
+        }
     }
 
     private func skip(_ names: [String], _ reason: String) {
