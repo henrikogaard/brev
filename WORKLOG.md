@@ -10,6 +10,9 @@
 - Each encrypted mail store keeps a one-way fingerprint of its key. Data is discarded only when the fingerprint differs and a row is unreadable. A store without a fingerprint needs at least two encrypted rows and none readable. Agent Memory and the semantic search index have no such recovery yet.
 - Graph stores well-known folder IDs and unfinished listings in the existing delta table without a schema change. Raising a schema version prevents going back to an older build, so do it only when needed.
 - Do not add a String Catalog key that differs from an existing key only in letter case. Xcode's symbol generation fails the build.
+- CalDAV edits are three-way merges into the newest stored object, compared with the version the user opened. Moving an event to another calendar and splitting a series still rebuild the object and lose fields Brev doesn't model.
+- Replay honours `Retry-After` for at most one hour. After ten attempts a 5xx answer becomes a conflict, so one bad object can't block a source.
+- Swift passes counts to plural variations and never passes an English noun. `MailBackendError.backendSpecific` is shown as is, so callers pass localized text. `scripts/test-localization-coverage.py` checks literal keys only.
 
 ## 2026-12-22 — Keeping the last confirmed state during partial updates (#278, #281, #284, #239, #3)
 

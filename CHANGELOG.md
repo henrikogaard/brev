@@ -60,6 +60,7 @@ All notable changes to Brev are documented here.
 - Editing a repeating event keeps dates you changed or removed earlier, alarms, time zones and details that Brev doesn't show. **This and Future** keeps the total number of repeats.
 - Checking off or editing a CalDAV task keeps its repeat rule, alarms and other fields.
 - If a server may already have saved a new item, Brev checks for it or asks you, so you don't get two copies.
+- When a calendar, contact or task server is busy or down for a while, your changes wait and are sent later. A read-only calendar no longer asks you to sign in again.
 - Discarding a change that the server rejected brings back the server's version. Removing an account or source says how many unsynced changes will be lost.
 - Attach from Google Drive only offers choices that work for the file you picked.
 - All-day events stay on the same dates across time zones.
@@ -69,7 +70,8 @@ All notable changes to Brev are documented here.
 
 ### Settings and accounts
 
-- Settings is simpler, with search across every page, shorter text and more complete Norwegian translations.
+- Settings is simpler, with search across every page and shorter text.
+- Norwegian now covers AI and agent settings, the mailbox assistant, automation, import and sign-in. Counts read correctly, and when a mail server refuses an action, Brev explains it in your language first.
 - Setup recognizes work addresses hosted by Microsoft 365 and explains why sign-in is unavailable when it is.
 - Automatic is the new default mail fetch schedule.
 - About shows third-party licenses on Mac and links to a form for reporting a problem.
