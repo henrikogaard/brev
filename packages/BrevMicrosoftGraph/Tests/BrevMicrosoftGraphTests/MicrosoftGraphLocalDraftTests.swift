@@ -334,11 +334,11 @@ struct MicrosoftGraphLocalDraftTests {
         await fixture.saveOffline(incomplete)
         #expect(await !fixture.backend.keepsLocalCopy(of: incomplete))
 
-        // A server draft's row shows the server version, so a failed update of it is not kept.
+        // The row of the server draft opens the newer text here.
         var saved = try await fixture.backend.save(draft: draft, sourceID: fixture.source)
         saved.subject = "Edited"
         await fixture.saveOffline(saved)
-        #expect(await !fixture.backend.keepsLocalCopy(of: saved))
+        #expect(await fixture.backend.keepsLocalCopy(of: saved))
     }
 
     @Test("a shared mailbox without a Drafts folder keeps no listed copy, but its draft still counts")
@@ -431,10 +431,12 @@ struct MicrosoftGraphLocalDraftTests {
         #expect(await fixture.client.calls("deleteMessage").isEmpty)
         #expect(try await fixture.backend.draft(for: "local", sourceID: fixture.source) == saved)
 
-        // Saving again makes the server draft Brev's own version, which may then be discarded.
-        _ = try await fixture.backend.save(draft: saved, sourceID: fixture.source)
-        try await fixture.backend.discard(draftID: "local", confirmedRemoteID: remoteID, sourceID: fixture.source)
-        #expect(await fixture.client.calls("deleteMessage") == ["deleteMessage:me:\(remoteID)"])
+        // Saving again gives the text a server draft of its own, which may then be discarded.
+        let ownID = try #require(try await fixture.backend.save(draft: saved, sourceID: fixture.source).remoteID)
+        #expect(ownID != remoteID)
+        try await fixture.backend.discard(draftID: "local", confirmedRemoteID: ownID, sourceID: fixture.source)
+        #expect(await fixture.client.calls("deleteMessage") == ["deleteMessage:me:\(ownID)"])
+        #expect(await fixture.client.onServer().map(\.id) == [remoteID])
     }
 
     @Test("Brev's own attachment changes do not count as a change made elsewhere", arguments: [false, true])
@@ -467,7 +469,9 @@ struct MicrosoftGraphLocalDraftTests {
         var saved = Self.offer
         saved.remoteID = "remote"
         try await store.upsertStagedDraft(
-            MicrosoftGraphStagedDraft(draft: saved, changeKey: "v1", isUnsynced: true, lostRemoteID: "gone"),
+            MicrosoftGraphStagedDraft(
+                draft: saved, changeKey: "v1", serverTexts: ["old", "new"], isUnsynced: true, lostRemoteID: "gone"
+            ),
             accountID: Self.account.id, mailboxKey: "me"
         )
         let record = try #require(try await store.stagedDraftRecord(
@@ -475,6 +479,7 @@ struct MicrosoftGraphLocalDraftTests {
         ))
         #expect(record.draft == saved)
         #expect(record.changeKey == "v1")
+        #expect(record.serverTexts == ["old", "new"])
         #expect(record.isUnsynced)
         #expect(record.lostRemoteID == "gone")
         #expect(try JSONDecoder().decode(Draft.self, from: JSONEncoder().encode(record)) == saved)
@@ -487,8 +492,13 @@ struct MicrosoftGraphLocalDraftTests {
         ))
         #expect(legacy == MicrosoftGraphStagedDraft(draft: saved))
 
-        // An unknown version cannot block the discard.
+        // An unknown version cannot block the discard of a draft that says the same.
         let client = MockGraphClient()
+        await client.seedMessages([MicrosoftGraphMessage(
+            id: "remote", parentFolderId: "drafts", subject: saved.subject, isDraft: true,
+            toRecipients: saved.to.map(MicrosoftGraphRecipient.init(correspondent:)),
+            body: MicrosoftGraphItemBody(contentType: "html", content: saved.htmlBody)
+        )], scopeKey: "me")
         let backend = MicrosoftGraphBackend(account: Self.account, client: client, store: store)
         try await backend.connect()
         try await backend.discard(draftID: "local", confirmedRemoteID: "remote", sourceID: Self.source)

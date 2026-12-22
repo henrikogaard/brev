@@ -17,18 +17,18 @@ import Testing
 
 /// What each operation does with a draft that is newer here, gone on the server or open in another window.
 extension MicrosoftGraphLocalDraftTests {
-    private static func saved(_ draft: Draft = offer, in fixture: Fixture) async throws -> (draft: Draft, remoteID: String) {
+    static func saved(_ draft: Draft = offer, in fixture: Fixture) async throws -> (draft: Draft, remoteID: String) {
         let saved = try await fixture.backend.save(draft: draft, sourceID: fixture.source)
         return try (saved, #require(saved.remoteID))
     }
 
-    private static func edited(_ draft: Draft, _ text: String = "<p>Newer</p>") -> Draft {
+    static func edited(_ draft: Draft, _ text: String = "<p>Newer</p>") -> Draft {
         var draft = draft
         draft.htmlBody = text
         return draft
     }
 
-    private static func stageImage(_ fixture: Fixture) async throws -> String {
+    static func stageImage(_ fixture: Fixture) async throws -> String {
         try await fixture.backend.stageInlineAttachment(
             draftID: "local", contentID: "pic", filename: "pic.png", mimeType: "image/png", data: Data("pic".utf8),
             sourceID: fixture.source
@@ -36,16 +36,16 @@ extension MicrosoftGraphLocalDraftTests {
     }
 
     /// The staged record a relaunched Brev would find.
-    private static func record(_ id: String, in fixture: Fixture) async throws -> Draft? {
+    static func record(_ id: String, in fixture: Fixture) async throws -> Draft? {
         try await fixture.store.stagedDraft(idOrRemoteID: id, accountID: account.id, mailboxKey: "me")
     }
 
     /// The bodies of the drafts that are on the server.
-    private static func serverTexts(_ fixture: Fixture) async -> [String] {
+    static func serverTexts(_ fixture: Fixture) async -> [String] {
         await fixture.client.onServer().map { $0.body?.content ?? "" }.sorted()
     }
 
-    private static func reply(in fixture: Fixture) async throws -> Draft {
+    static func reply(in fixture: Fixture) async throws -> Draft {
         try await fixture.store.upsertMessages([
             MicrosoftGraphMessage(id: "m1", conversationId: "conv-m1", parentFolderId: "inbox", subject: "Quote",
                                   internetMessageId: "<quote-1@contoso.com>").toMessageHeader(fallbackFolderID: "inbox")
@@ -79,7 +79,8 @@ extension MicrosoftGraphLocalDraftTests {
     func failedEditIsCounted() async throws {
         let fixture = try await Self.makeFixture()
         let (draft, _) = try await Self.saved(in: fixture)
-        await fixture.saveOffline(draft)
+        await fixture.client.setNetworkOffline(true)
+        _ = try await fixture.backend.save(draft: draft, sourceID: fixture.source)
         #expect(await fixture.backend.unsyncedChangeCount() == 0, "The server already has this text")
         await fixture.saveOffline(Self.edited(draft))
         #expect(await fixture.backend.unsyncedChangeCount() == 1)

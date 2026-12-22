@@ -1292,6 +1292,9 @@ public enum MailEvent: Sendable, Hashable {
     /// nothing about the sign-in itself, so it must never lead to signing an account out.
     case accountDisconnected(accountID: String)
     case mailboxChanged(mailboxID: String)
+    /// Another app changed a server draft while Brev had other text for it, so Brev stored its text as a separate
+    /// draft and left the server draft alone. The user must be told, because the text continues under a new draft.
+    case draftKeptSeparately
     /// Pending delivery or offline-work metadata changed for the emitting account.
     case outboxChanged
     /// Progress of a multi-folder background refresh: `completed` of

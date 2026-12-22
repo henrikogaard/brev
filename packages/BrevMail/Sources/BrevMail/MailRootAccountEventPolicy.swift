@@ -43,6 +43,7 @@ enum MailRootAccountEventPolicy {
             )
         case .accountConnected,
              .accountDisconnected,
+             .draftKeptSeparately,
              .mailboxChanged,
              .outboxChanged,
              .syncProgress:

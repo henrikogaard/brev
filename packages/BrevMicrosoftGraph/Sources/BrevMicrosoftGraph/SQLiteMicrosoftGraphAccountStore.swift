@@ -1216,12 +1216,25 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
     }
 
     public func localOnlyDrafts(accountID: String, mailboxKey: String) async throws -> [MicrosoftGraphStagedDraft] {
+        try stagedDrafts(accountID: accountID, mailboxKey: mailboxKey, hasServerCopy: false)
+            .sorted { ($0.savedAt ?? .distantPast) > ($1.savedAt ?? .distantPast) }
+    }
+
+    public func unsyncedServerDrafts(accountID: String, mailboxKey: String) async throws -> [MicrosoftGraphStagedDraft] {
+        try stagedDrafts(accountID: accountID, mailboxKey: mailboxKey, hasServerCopy: true).filter(\.isUnsynced)
+    }
+
+    private func stagedDrafts(
+        accountID: String,
+        mailboxKey: String,
+        hasServerCopy: Bool
+    ) throws -> [MicrosoftGraphStagedDraft] {
         try validate(accountID)
         try validate(mailboxKey)
         return try lock.withLock {
             let statement = try prepare("""
             SELECT draft_json FROM graph_staged_drafts
-            WHERE account_id = ? AND mailbox_key = ? AND remote_id = local_id;
+            WHERE account_id = ? AND mailbox_key = ? AND remote_id \(hasServerCopy ? "!=" : "=") local_id;
             """)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
@@ -1230,11 +1243,13 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             var step = sqlite3_step(statement)
             while step == SQLITE_ROW {
                 // One damaged row must not hide the other drafts.
-                if let record = try? decodeStagedDraftRow(statement), record.draft.remoteID == nil { records.append(record) }
+                if let record = try? decodeStagedDraftRow(statement), (record.draft.remoteID != nil) == hasServerCopy {
+                    records.append(record)
+                }
                 step = sqlite3_step(statement)
             }
             guard step == SQLITE_DONE else { throw MicrosoftGraphAccountStoreError.databaseFailure }
-            return records.sorted { ($0.savedAt ?? .distantPast) > ($1.savedAt ?? .distantPast) }
+            return records
         }
     }
 
