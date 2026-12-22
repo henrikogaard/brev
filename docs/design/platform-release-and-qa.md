@@ -12,9 +12,30 @@ Brev enforces architectural and privacy invariants mechanically in CI and local 
 | **Strict Lint** | `scripts/lint.sh` / `swiftlint --strict` | No literal colors in views, no banned telemetry imports, SwiftLint self-tests |
 | **Privacy Audit** | `scripts/privacy-audit.sh` | Zero telemetry imports/artifacts, no Realm in views, no secret/body logging, defaults-off checks synced with [PRIVACY.md](../../PRIVACY.md) and [privacy-and-security.md](privacy-and-security.md) |
 | **OpenPGP Retirement** | `scripts/test-openpgp-retired.sh` | Ensures retired OpenPGP code/docs do not reappear |
-| **Build & Snapshot CI** | `.github/workflows/build.yml` | Reproducible Tuist projects, `BrevMacOS` + `BrevIOS` builds, all SPM test suites, macOS 26+ and iOS snapshot comparisons |
+| **Build CI** | `.github/workflows/build.yml` | Reproducible Tuist projects, `BrevMacOS` + `BrevIOS` builds with Xcode 16.4, all SPM test suites except pixel suites, iOS Simulator layout and behavior suites |
 
 *(The former `adr-required` protected-path CI gate is retired. Update the matching doc in `docs/design/` when architecture, privacy, or protocols actually change.)*
+
+### Snapshot and SDK review (non-blocking)
+
+`.github/workflows/snapshot-review.yml` reports on pull requests and does not
+gate them. A red job needs a look at its log and images, but it does not fail
+the workflow run, Nightly or a release. The jobs start when no Build job is
+waiting for a runner.
+
+| Job | Runner | What it reports |
+| --- | --- | --- |
+| macOS pixel comparison | `macos-26` | Every suite in `.github/snapshots/macos.txt` against its reference |
+| iOS pixel comparison | `xcode-27`, Xcode 27.2, iPhone 17 Pro on iOS 27.2 | Every suite in `.github/snapshots/ios.txt` against its reference |
+| Compile with the newest SDKs | `xcode-27` and `macos-26` | `BrevIOS` and `BrevMacOS` including `#if compiler(>=6.2)` branches, which Build skips |
+| iPhone UI walkthrough | `xcode-27` | `BrevIOSUITests` on synthetic mail, with screenshots, accessibility trees and audit findings |
+
+The pixel jobs never record. They upload expected, actual and difference images
+and fail when a listed suite runs no tests. `macos.txt` is also the list of
+suites that Build skips on hosts older than macOS 26, so a suite cannot be
+skipped there without being compared here. The comparisons become a gate after
+the maintainer has accepted or corrected each remaining mismatch. See
+[iOS snapshot baseline policy](../qa/ios-snapshot-baselines.md).
 
 ### BrevMail Release guard
 
@@ -27,8 +48,8 @@ The normal test target includes this directory recursively.
 
 Re-run the BrevMail job to compile the full Release test module. Pushes to
 `main`, unknown events, local builds and the separate navigation profile use
-the full target. The iOS Release launch and compose tests also keep the full
-target, including on hosts too old for the iOS 27 pixel baselines.
+the full target. The iOS Release launch, compose and reader layout tests also
+keep the full target.
 
 ## Distribution & Release Rings
 
