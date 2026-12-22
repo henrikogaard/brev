@@ -363,6 +363,14 @@ enum ComposePresentation {
         return String(localized: "Couldn't discard the draft.", bundle: .module)
     }
 
+    /// Shown when Discard finds that another window has saved the same draft since.
+    static var discardKeptOtherVersionMessage: String {
+        String(
+            localized: "This draft was changed in another window, so it was not deleted. Anything you save here becomes a separate draft.",
+            bundle: .module
+        )
+    }
+
     static func aiShortcutErrorMessage(for error: any Error) -> String {
         prefixedErrorMessage(
             prefix: String(localized: "Couldn't update with AI Writer:", bundle: .module),

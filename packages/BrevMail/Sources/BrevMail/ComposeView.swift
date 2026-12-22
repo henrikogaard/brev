@@ -439,6 +439,9 @@ public struct ComposeView: View {
         var attemptedPersistence = false
         /// What the draft held after the last save that kept this compose open.
         var lastSavedFingerprint: ComposeAutoSaveFingerprint?
+        /// What this compose opened, last saved or tried to write since. The account can keep a failed
+        /// write too. Any other stored version comes from another window.
+        var knownVersions: [Draft] = []
     }
 
     /// Synchronously captured editor/draft state at `close()` time so a dismissal
@@ -1815,7 +1818,8 @@ public struct ComposeView: View {
         // An autosave already writing finishes first: this save then reuses its
         // remote ID, or finds nothing left to add.
         await inlineAttachmentSession.activeAutoSaveTask?.value
-        guard !isDismissalSaveInFlight, !hasCompletedExplicitOperation, !matchesLastSave else { return }
+        guard !isDismissalSaveInFlight, !hasCompletedExplicitOperation, !matchesLastSave,
+              !isUntouchedRestoredDraft else { return }
         await autoSaveDraft(requireApplicableResponse: true, dismissalSnapshot: nil, isLastChance: true)
     }
 
@@ -1839,7 +1843,7 @@ public struct ComposeView: View {
         switch ComposeDismissalPolicy.macCloseDecision(
             for: flushedDismissalState(),
             isSendingOrSaving: isSending || isSavingDraft || isStartingImmediateSend,
-            hasWrittenDraftInSession: hasWrittenDraftForMacClose,
+            hasWrittenDraftInSession: hasWrittenDraftInSession,
             reason: reason
         ) {
         case .ignore:
@@ -1862,21 +1866,28 @@ public struct ComposeView: View {
             close(savingWhileBusy: true)
         case .cancelCountdownThenSaveAndClose:
             cancelUndoSend()
+            hasCompletedExplicitOperation = isUntouchedRestoredDraft
             close(savingWhileBusy: true)
         }
         return true
     }
+    #endif
 
     /// An autosave or save wrote, or is writing, this compose's draft. A
     /// recovered message counts too: it is saved on close even when untouched,
     /// so it keeps a draft after its crash-recovery record is forgotten.
-    private var hasWrittenDraftForMacClose: Bool {
+    /// A draft that was only reopened does not count, although it has a remote ID.
+    private var hasWrittenDraftInSession: Bool {
         hasSavedDraftInSession
             || inlineAttachmentSession.activeAutoSaveTask != nil
-            || inlineAttachmentSession.latestSavedRemoteID != nil
             || isRecoverySession
     }
-    #endif
+
+    /// A reopened draft that nobody changed here is never written on its own:
+    /// the account may hold a newer version from another window or mail app.
+    private var isUntouchedRestoredDraft: Bool {
+        restoredDraft != nil && !hasWrittenDraftInSession && !isDirtyForDismissal
+    }
 
     private var currentDismissalContent: ComposeDismissalContent {
         ComposeDismissalContent(
@@ -5030,8 +5041,16 @@ public struct ComposeView: View {
             // A failed save or send can stage local data too. An untouched new
             // message has nothing to delete.
             if hasPersistedDraft || inlineAttachmentSession.attemptedPersistence {
-                // Always this editor's own ID, also before its first save. The
-                // account then refuses when another window has saved the draft.
+                // Another window can hold this saved draft under the same ID, so the
+                // account cannot tell the two apart. Only the content can.
+                if let stored = try await storedDraft(draft.id, in: backend, sourceID: sourceID),
+                   !inlineAttachmentSession.knownVersions.contains(where: { $0.hasSameContent(as: stored) }) {
+                    letGoOfSavedDraft()
+                    errorMessage = ComposePresentation.discardKeptOtherVersionMessage
+                    return
+                }
+                // Always this editor's own ID, also before its first save. The account
+                // refuses when another window has saved the server draft under its own ID.
                 try await backend.discard(draftID: draft.id, confirmedRemoteID: draft.remoteID, sourceID: sourceID)
             }
         } catch {
@@ -5050,6 +5069,26 @@ public struct ComposeView: View {
         hasCompletedExplicitOperation = true
         onDiscard?()
         close()
+    }
+
+    private func storedDraft(_ id: Draft.ID, in backend: any MailBackend, sourceID: MailSourceID?) async throws -> Draft? {
+        guard let sourceID else { return try await backend.draft(for: id) }
+        return try await backend.draft(for: id, sourceID: sourceID)
+    }
+
+    /// Leaves the saved draft to the window that changed it. What this window
+    /// saves or sends from now on is a draft of its own.
+    private func letGoOfSavedDraft() {
+        forgetNewMessageRecovery(draftID: draftID, remoteID: savedDraftRemoteID)
+        draftID = UUID().uuidString
+        savedDraftRemoteID = nil
+        hasSavedDraftInSession = false
+        inlineAttachmentSession.latestSavedRemoteID = nil
+        inlineAttachmentSession.lastSavedFingerprint = nil
+        inlineAttachmentSession.knownVersions = []
+        // The uploads belong to the other draft. The next save uploads the files again.
+        inlineAttachmentSession.staged = [:]
+        pendingAttachments = pendingAttachments.map(ComposeAttachmentUploadState.markNotUploaded)
     }
 
     /// - Parameter isLastChance: The text could be lost if the save waited, so
@@ -5114,6 +5153,7 @@ public struct ComposeView: View {
                 draftID = draft.id
                 savedDraftRemoteID = draft.remoteID
                 inlineAttachmentSession.latestSavedRemoteID = draft.remoteID
+                inlineAttachmentSession.knownVersions = [draft]
                 to = draft.to.map(\.email)
                 cc = draft.cc.map(\.email)
                 bcc = draft.bcc.map(\.email)
@@ -5209,6 +5249,7 @@ public struct ComposeView: View {
         draftID = UUID().uuidString
         savedDraftRemoteID = nil
         inlineAttachmentSession.latestSavedRemoteID = nil
+        inlineAttachmentSession.knownVersions = []
         hasSavedDraftInSession = false
         to = []
         cc = []
@@ -5707,13 +5748,15 @@ public struct ComposeView: View {
         ) else {
             return
         }
+        // Opening a draft changes the fingerprint too.
+        guard !isUntouchedRestoredDraft else { return }
         #if os(macOS)
         // An untouched reply or prefill must not gain a draft just by staying
         // open: the editor's first HTML and the quote upgrade change the
         // fingerprint without any edit.
         guard ComposeDismissalPolicy.allowsMacInactivityAutoSave(
             isDirty: isDirtyForDismissal,
-            hasWrittenDraftInSession: hasWrittenDraftForMacClose
+            hasWrittenDraftInSession: hasWrittenDraftInSession
         ) else {
             return
         }
@@ -5757,6 +5800,7 @@ public struct ComposeView: View {
 
     private func save(_ draft: Draft) async throws -> Draft {
         inlineAttachmentSession.attemptedPersistence = true
+        inlineAttachmentSession.knownVersions.append(draft)
         let backend = selectedComposeBackend
         let sourceID = selectedComposeSourceID
         let saved: Draft
@@ -5765,6 +5809,7 @@ public struct ComposeView: View {
         } else {
             saved = try await backend.save(draft: draft)
         }
+        inlineAttachmentSession.knownVersions = [draft, saved]
         // An IMAP save can replace the previous UID before a later attachment
         // upload fails. Keep only this draft's existing recovery record current.
         if let prior = ComposeDraftRecoveryStore.load(
@@ -5809,6 +5854,7 @@ public struct ComposeView: View {
         sourceID: MailSourceID?
     ) async throws -> SendResult {
         inlineAttachmentSession.attemptedPersistence = true
+        inlineAttachmentSession.knownVersions.append(draft)
         if let sourceID {
             return try await backend.send(draft: draft, sourceID: sourceID)
         }

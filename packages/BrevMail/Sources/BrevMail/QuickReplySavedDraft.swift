@@ -87,7 +87,7 @@ final class QuickReplySavedDraft {
         guard !written.isEmpty, await !store.isWaitingToSend(id), let stored = try await store.storedDraft(id),
               // Last, because a composer can open the draft while the account answers.
               !store.isOpenInComposer(id) else { return nil }
-        return written.first { Self.hasSameContent($0.draft, stored) }.map { (stored, $0.text) }
+        return written.first { $0.draft.hasSameContent(as: stored) }.map { (stored, $0.text) }
     }
 
     /// The identity to save the reply under: this draft while it is unchanged,
@@ -144,10 +144,13 @@ final class QuickReplySavedDraft {
             throw error
         }
     }
+}
 
-    /// The remote ID is left out: some servers replace it on every save.
-    private static func hasSameContent(_ written: Draft, _ stored: Draft) -> Bool {
-        var written = written
+extension Draft {
+    /// Whether both hold the same message. The remote ID is left out: some
+    /// servers replace it on every save.
+    func hasSameContent(as stored: Draft) -> Bool {
+        var written = self
         written.remoteID = stored.remoteID
         // Swift equality alone accepts distinct Unicode spellings.
         return written == stored && written.subject.utf16.elementsEqual(stored.subject.utf16)
