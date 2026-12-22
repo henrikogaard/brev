@@ -768,6 +768,8 @@ public struct IMAPAccountConnector: Sendable {
     private let sendMessage: IMAPSMTPBackend.MessageSendOperation?
     private let appendSentMessage: IMAPSMTPBackend.MessageAppendOperation?
     private let appendDraftMessage: IMAPSMTPBackend.DraftAppendOperation?
+    private let appendDraftMessageWithResult: IMAPSMTPBackend.DraftAppendWithResultOperation?
+    private let deleteDraft: IMAPSMTPBackend.DraftDeleteOperation?
     private let idleEvents: IMAPSMTPBackend.IdleEventOperation?
     private let condstoreSync: IMAPSMTPBackend.CONDSTORESyncOperation?
     private let manageSieveRuleSync: IMAPSMTPBackend.ManageSieveRuleSyncOperation?
@@ -818,6 +820,8 @@ public struct IMAPAccountConnector: Sendable {
         sendMessage: IMAPSMTPBackend.MessageSendOperation? = nil,
         appendSentMessage: IMAPSMTPBackend.MessageAppendOperation? = nil,
         appendDraftMessage: IMAPSMTPBackend.DraftAppendOperation? = nil,
+        appendDraftMessageWithResult: IMAPSMTPBackend.DraftAppendWithResultOperation? = nil,
+        deleteDraft: IMAPSMTPBackend.DraftDeleteOperation? = nil,
         idleEvents: IMAPSMTPBackend.IdleEventOperation? = nil,
         condstoreSync: IMAPSMTPBackend.CONDSTORESyncOperation? = nil,
         manageSieveRuleSync: IMAPSMTPBackend.ManageSieveRuleSyncOperation? = nil,
@@ -867,6 +871,8 @@ public struct IMAPAccountConnector: Sendable {
         self.sendMessage = sendMessage
         self.appendSentMessage = appendSentMessage
         self.appendDraftMessage = appendDraftMessage
+        self.appendDraftMessageWithResult = appendDraftMessageWithResult
+        self.deleteDraft = deleteDraft
         self.idleEvents = idleEvents
         self.condstoreSync = condstoreSync
         self.manageSieveRuleSync = manageSieveRuleSync
@@ -1134,6 +1140,8 @@ public struct IMAPAccountConnector: Sendable {
             refreshOAuthCredential: refreshOAuthCredential,
             appendSentMessage: appendSentMessage,
             appendDraftMessage: appendDraftMessage,
+            appendDraftMessageWithResult: appendDraftMessageWithResult,
+            deleteDraft: deleteDraft,
             idleEvents: idleEvents,
             condstoreSync: condstoreSync,
             manageSieveRuleSync: manageSieveRuleSync,

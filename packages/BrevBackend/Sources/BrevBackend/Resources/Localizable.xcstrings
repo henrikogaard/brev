@@ -1,6 +1,17 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "A draft that exists only on this device can't be moved or changed here. Open it and save it to the server first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Et utkast som bare finnes på denne enheten, kan ikke flyttes eller endres her. Åpne det og lagre det på serveren først."
+          }
+        }
+      }
+    },
     "A local folder named “%@” already exists.": {
       "extractionState": "manual",
       "localizations": {
@@ -1240,6 +1251,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Den Drive-filen er ikke lenger tilgjengelig for Brev."
+          }
+        }
+      }
+    },
+    "The Drafts folder changed on the server, so Brev can't tell which message is this draft. Nothing was deleted. Close the draft and delete it from the refreshed list.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mappen med utkast er endret på serveren, så Brev kan ikke avgjøre hvilken melding som er dette utkastet. Ingenting er slettet. Lukk utkastet og slett det fra den oppdaterte listen."
           }
         }
       }

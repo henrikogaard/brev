@@ -12108,13 +12108,23 @@ private actor DraftConflictRecorder: IMAPDraftStagingStore {
         draftsByID[accountID]?[draftID]
     }
 
-    func stageForRetry(_ draft: Draft, accountID: BrevAccount.ID, ifMatching expected: Draft?) -> Bool {
+    func serverState(accountID: BrevAccount.ID, draftID: Draft.ID) -> IMAPDraftServerState? { nil }
+
+    func localDrafts(accountID: BrevAccount.ID) -> [IMAPLocalDraft] { [] }
+
+    func recordUIDValidity(_ current: Int, replacing previous: Int?, folderID: Folder.ID, accountID: BrevAccount.ID) {}
+
+    func releaseUID(of draft: Draft, accountID: BrevAccount.ID, unless isBusy: @Sendable () -> Bool) -> Bool { false }
+
+    func stageForRetry(
+        _ draft: Draft, accountID: BrevAccount.ID, ifMatching expected: Draft?, uidValidity: Int?
+    ) -> Bool {
         guard draftsByID[accountID]?[draft.id] == expected else { return false }
-        setDraft(draft, accountID: accountID)
+        setDraft(draft, accountID: accountID, uidValidity: uidValidity)
         return true
     }
 
-    func setDraft(_ draft: Draft, accountID: BrevAccount.ID) {
+    func setDraft(_ draft: Draft, accountID: BrevAccount.ID, uidValidity: Int?) {
         draftsByID[accountID, default: [:]][draft.id] = draft
         if let remoteID = draft.remoteID {
             draftsByID[accountID, default: [:]][remoteID] = draft
