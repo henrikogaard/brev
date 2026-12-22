@@ -159,9 +159,10 @@ jobs:
             # gate. Run that suite in a fresh process after the main suite so
             # concurrent AppSession demo tests cannot leak global state into it.
             test_args+=(--skip 'BrevMailTests\.ContactsAccessPolicyTests')
-            # Hosted WebKit navigation, Find, mailbox callbacks and transient
-            # Copy confirmations need the main actor to service their deadlines.
-            main_actor_suites='BrevMailTests\.(HTMLBodyDocumentTests|MessageBodyStyleTests|MailConcurrentWorkTests|SignInCodeArrivalControllerTests|SignInCodePanelTests)'
+            # Hosted WebKit navigation, Find, search bars, keyboard navigation,
+            # mailbox callbacks and transient Copy confirmations need the main
+            # actor to service their deadlines.
+            main_actor_suites='BrevMailTests\.(HTMLBodyDocumentTests|MacListSearchBarTests|MessageBodyStyleTests|MailConcurrentWorkTests|SignInCodeArrivalControllerTests|SignInCodePanelTests|UnifiedInboxKeyboardNavHostedTests)'
             test_args+=(--skip "$main_actor_suites")
           fi
           if [[ '${{ matrix.package }}' == 'BrevMail' ]] &&
