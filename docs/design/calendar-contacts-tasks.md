@@ -33,6 +33,7 @@ Brev integrates provider-neutral **Calendar**, **Contacts**, and **Tasks** insid
 - The event editor and detail surface support **this event only**, **this and future events**, and **all events** edits and deletes across all projected occurrences:
   - **CalDAV:** single-occurrence deletes add `EXDATE` matching the master's value type (`VALUE=DATE`, `TZID`, or UTC) and remove any detached `RECURRENCE-ID` subcomponent for that timestamp; single-occurrence edits upsert a detached `RECURRENCE-ID` `VEVENT` carrying the master `UID`, clear any conflicting `EXDATE`, and preserve unrelated sibling exceptions, `VTIMEZONE` blocks, and unknown RFC 5545 properties under `If-Match` preconditions.
   - **Google Calendar:** single-occurrence edits and deletes target the concrete recurring instance ID (`<masterEventId>_<YYYYMMDDTHHMMSSZ>` or `<masterEventId>_<YYYYMMDD>` for all-day / existing detached exception ID) via the instance `PATCH` / `DELETE` endpoints with `If-Match` ETag preconditions and record cancelled instance markers locally so projection stays accurate immediately.
+  - **This and future** ends the original series one day before the chosen occurrence, on the series' own clock. All-day series use UTC dates. When the series has a repeat count, the new series gets the repeats that are left. Excluded occurrences count towards that total. A repeat count changed in the editor applies to the new series as entered. If no earlier occurrence is left, Brev deletes the original series.
 
 ## Offline PIM Write Queue
 

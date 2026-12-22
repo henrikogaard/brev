@@ -473,7 +473,8 @@ public final class CalendarEditingModel {
     /// - `.thisOccurrence`: excludes this single occurrence (`EXDATE` on
     ///   CalDAV, instance delete + cancelled marker on Google Calendar).
     /// - `.future`: truncates the master RRULE so the series ends before the
-    ///   occurrence the user deleted from.
+    ///   occurrence the user deleted from. Deletes the series when no earlier
+    ///   occurrence is left.
     /// - `.series` (or `nil` for non-recurring events): deletes the record
     ///   outright.
     public func delete(
@@ -502,25 +503,10 @@ public final class CalendarEditingModel {
                     in: target.collection,
                     source: target.source
                 )
-            } else if scope == .future, event.recurrenceRule != nil {
-                var truncated = event
-                if let rule = truncated.recurrenceRule {
-                    // UNTIL is inclusive — the series ends the day
-                    // before the occurrence the user deleted from.
-                    let anchor = occurrence?.originalStart ?? event.start ?? now()
-                    let boundary = Calendar.current.date(
-                        byAdding: .day,
-                        value: -1,
-                        to: anchor
-                    ) ?? now()
-                    truncated.recurrenceRule = ICSParser.RecurrenceRule(
-                        frequency: rule.frequency,
-                        interval: rule.interval,
-                        count: nil,
-                        until: boundary,
-                        byDay: rule.byDay
-                    )
-                }
+            } else if scope == .future, let truncated = Self.truncated(
+                event,
+                before: occurrence?.originalStart ?? event.start ?? now()
+            ) {
                 _ = try await writeService.update(
                     truncated,
                     in: target.collection,
@@ -730,29 +716,17 @@ public final class CalendarEditingModel {
         guard let writeService else {
             throw PIMEventWriteService.WriteError.unsupportedProvider
         }
-        guard var master = draft.originalEvent,
+        guard let master = draft.originalEvent,
               let originalStart = master.start,
               let rule = master.recurrenceRule
         else {
             throw PIMEventWriteService.WriteError.invalidResponse
         }
         let splitAnchor = draft.occurrenceOriginalStart ?? draft.start
-        let boundary = Calendar.current.date(
-            byAdding: .day,
-            value: -1,
-            to: splitAnchor
-        ) ?? splitAnchor
         // No original occurrence survives this boundary; retain the series identity.
-        guard boundary >= originalStart else {
+        guard Self.lastDay(before: splitAnchor, in: master) >= originalStart else {
             return try await performSave(draft, target: target, scope: .series)
         }
-        master.recurrenceRule = ICSParser.RecurrenceRule(
-            frequency: rule.frequency,
-            interval: rule.interval,
-            count: nil,
-            until: boundary,
-            byDay: rule.byDay
-        )
         // New series: same fields, fresh identity — uid and
         // providerItemKey reset so the provider assigns both.
         var newSeries = draft
@@ -761,6 +735,14 @@ public final class CalendarEditingModel {
         newSeries.providerVersion = nil
         newSeries.recurrenceID = nil
         newSeries.rawPayload = nil
+        // COUNT covers the whole series, so the new one gets the repeats that
+        // are left. A count changed in the editor applies as entered.
+        if let count = rule.count, draft.recurrenceRule?.count == count {
+            guard let used = Self.repeatsUsed(before: splitAnchor, in: master) else {
+                throw PIMEventWriteService.WriteError.invalidResponse
+            }
+            newSeries.repeatCount = count - used
+        }
         let created = try await writeService.createConfirmed(
             newSeries.makeEvent(
                 sourceID: target.source.id,
@@ -769,11 +751,71 @@ public final class CalendarEditingModel {
             in: target.collection,
             source: target.source
         )
-        _ = try await writeService.update(
-            master,
-            in: originalTarget.collection,
-            source: originalTarget.source
-        )
+        if let truncated = Self.truncated(master, before: splitAnchor) {
+            _ = try await writeService.update(
+                truncated,
+                in: originalTarget.collection,
+                source: originalTarget.source
+            )
+        } else {
+            try await writeService.delete(
+                master,
+                in: originalTarget.collection,
+                source: originalTarget.source
+            )
+        }
         return created
+    }
+
+    // MARK: - Series boundaries
+
+    /// The series ending before `anchor`, or nil when none of its earlier
+    /// occurrences is left.
+    private static func truncated(_ master: PIMEvent, before anchor: Date) -> PIMEvent? {
+        guard let rule = master.recurrenceRule else { return nil }
+        let boundary = lastDay(before: anchor, in: master)
+        guard hasOccurrences(in: master, through: boundary) else { return nil }
+        var truncated = master
+        truncated.recurrenceRule = ICSParser.RecurrenceRule(
+            frequency: rule.frequency,
+            interval: rule.interval,
+            count: nil,
+            until: boundary,
+            byDay: rule.byDay
+        )
+        return truncated
+    }
+
+    /// The inclusive UNTIL that ends a series before `anchor`. Uses the
+    /// series' own clock because all-day dates are midnight UTC and this
+    /// device can change its clocks on another day.
+    private static func lastDay(before anchor: Date, in master: PIMEvent) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        let zone = master.isAllDay ? nil : master.timeZoneIdentifier.flatMap(TimeZone.init(identifier:))
+        calendar.timeZone = zone ?? .gmt
+        return calendar.date(byAdding: .day, value: -1, to: anchor) ?? anchor
+    }
+
+    /// Whether an occurrence up to and including `boundary` is still on the
+    /// calendar. An excluded slot is gone, whereas an edited one remains.
+    private static func hasOccurrences(in master: PIMEvent, through boundary: Date) -> Bool {
+        guard var start = master.start else { return true }
+        let end = boundary.addingTimeInterval(1)
+        while start < end {
+            let next = min(end, start.addingTimeInterval(TimeInterval(PIMOccurrenceProjector.maxIntervalDays) * 86400))
+            let projection = PIMOccurrenceProjector.project([master], in: DateInterval(start: start, end: next))
+            // Keep a series Brev cannot expand.
+            if !projection.occurrences.isEmpty || !projection.incompleteSeries.isEmpty { return true }
+            start = next
+        }
+        return false
+    }
+
+    /// How much of COUNT the slots before `anchor` use, excluded and edited
+    /// ones included. Nil when `anchor` is not a slot in the series.
+    private static func repeatsUsed(before anchor: Date, in master: PIMEvent) -> Int? {
+        PIMOccurrenceProjector
+            .project([master], in: DateInterval(start: anchor, duration: 1))
+            .occurrences.first { $0.originalStart == anchor }?.occurrenceIndex
     }
 }
