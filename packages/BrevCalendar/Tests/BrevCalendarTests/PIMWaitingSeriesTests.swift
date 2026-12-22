@@ -978,6 +978,26 @@ struct PIMWaitingSeriesTests {
         #expect(try await fixture.serverTitles().contains("Title 2"))
     }
 
+    @Test("a series with a new time shows all its dates, also with changes from before", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ], [false, true])
+    func newTimeAfterChanges(provider: PIMSourceProvider, offline: Bool) async throws {
+        let fixture = try await Fixture(provider)
+        _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        try await fixture.apply(.edit, number: 0)
+        await fixture.goOffline(offline)
+        try await fixture.apply(.moveHour, number: 1)
+        let titles = try await fixture.shown()
+        // CalDAV objects are rewritten so that the change follows its date. Google keeps the time it had.
+        #expect(titles.count == (provider == .google ? 5 : 4))
+        #expect(titles.filter { $0 == "Title 0" }.count == 1)
+        await fixture.goOffline(false)
+        _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+        try await fixture.sync()
+        #expect(try await fixture.shown() == titles)
+        #expect(try await fixture.serverTitles() == titles)
+    }
+
     // MARK: - Fixture
 
     /// The part of the Google Calendar API that a series needs. An event ID it does not know gets a 404.
