@@ -295,6 +295,9 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
     public var resolveLatestPrecondition: Bool
     // After a cross-list copy only the original version may be deleted, even on explicit Retry.
     var isMoveCleanup = false
+    /// Set on disk before a create is sent and cleared by its answer. After a crash it tells that
+    /// the server may already have the item.
+    var isSending = false
     /// Writable task content fields that this offline operation left unchanged
     /// relative to the cached record at enqueue time, so replay preserves any
     /// canonical updates produced by earlier queued operations on those fields.
@@ -350,6 +353,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         case lastError
         case resolveLatestPrecondition
         case isMoveCleanup
+        case isSending
         case preservedUnchangedTaskFields
         case preservesUnchangedDueOnReplay
     }
@@ -367,6 +371,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         attemptCount = try container.decode(Int.self, forKey: .attemptCount)
         lastError = try container.decodeIfPresent(String.self, forKey: .lastError)
         isMoveCleanup = try container.decodeIfPresent(Bool.self, forKey: .isMoveCleanup) ?? false
+        isSending = try container.decodeIfPresent(Bool.self, forKey: .isSending) ?? false
         resolveLatestPrecondition = try container.decodeIfPresent(Bool.self, forKey: .resolveLatestPrecondition) ?? false
         var fields = try container.decodeIfPresent(
             Set<PIMOfflinePreservedTaskField>.self,
@@ -391,6 +396,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         try container.encode(attemptCount, forKey: .attemptCount)
         try container.encodeIfPresent(lastError, forKey: .lastError)
         if isMoveCleanup { try container.encode(true, forKey: .isMoveCleanup) }
+        if isSending { try container.encode(true, forKey: .isSending) }
         try container.encode(resolveLatestPrecondition, forKey: .resolveLatestPrecondition)
         try container.encode(preservedUnchangedTaskFields, forKey: .preservedUnchangedTaskFields)
         try container.encode(preservesUnchangedDueOnReplay, forKey: .preservesUnchangedDueOnReplay)
@@ -650,12 +656,15 @@ public actor PIMOfflineWriteQueue {
 
     private let storage: Storage
     private let now: @Sendable () -> Date
+    /// Runs before a queue file changes on disk. Tests throw here to act as a full disk.
+    private let willChangeFile: @Sendable (URL) throws -> Void
     private let changeBroadcaster = PIMOfflineQueueChangeBroadcaster()
 
     private var pendingBySource: [PIMSource.ID: [PIMOfflineWriteOperation]] = [:]
     private var conflictsBySource: [PIMSource.ID: [PIMOfflineWriteConflict]] = [:]
-    private var loadedPendingSources: Set<PIMSource.ID> = []
-    private var loadedConflictSources: Set<PIMSource.ID> = []
+    private var loadedSources: Set<PIMSource.ID> = []
+    /// Sources whose pending list in memory is newer than `pending.json`.
+    private var unsavedPendingSources: Set<PIMSource.ID> = []
     private var replayingSourceIDs: Set<PIMSource.ID> = []
 
     /// File-backed queue sharing the per-source directory layout owned by
@@ -670,6 +679,7 @@ public actor PIMOfflineWriteQueue {
             .deletingLastPathComponent()
         storage = .fileBacked(rootURL: sentinelRoot)
         self.now = now
+        willChangeFile = { _ in }
     }
 
     /// File-backed queue anchored at a custom root directory (ideal for
@@ -678,16 +688,21 @@ public actor PIMOfflineWriteQueue {
         rootURL: URL,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
-        storage = .fileBacked(rootURL: rootURL)
-        self.now = now
+        self.init(storage: .fileBacked(rootURL: rootURL), now: now)
+    }
+
+    init(rootURL: URL, willChangeFile: @escaping @Sendable (URL) throws -> Void) {
+        self.init(storage: .fileBacked(rootURL: rootURL), now: { Date() }, willChangeFile: willChangeFile)
     }
 
     private init(
         storage: Storage,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date,
+        willChangeFile: @escaping @Sendable (URL) throws -> Void = { _ in }
     ) {
         self.storage = storage
         self.now = now
+        self.willChangeFile = willChangeFile
     }
 
     /// Ephemeral in-memory queue for fast unit tests.
@@ -722,13 +737,14 @@ public actor PIMOfflineWriteQueue {
         try loadPending(for: sourceID)
     }
 
-    /// Pending writes across all known sources, optionally filtered by kind.
+    /// Pending writes across all known sources, optionally filtered by kind. A source whose queue
+    /// files cannot be read right now is left out.
     public func allPendingWrites(
         kind: PIMSourceKind? = nil
     ) async throws -> [PIMOfflineWriteOperation] {
         var result: [PIMOfflineWriteOperation] = []
         for sourceID in knownSourceIDs() {
-            let items = try loadPending(for: sourceID)
+            guard let items = try? loadPending(for: sourceID) else { continue }
             if let kind {
                 result.append(contentsOf: items.filter { $0.kind == kind })
             } else {
@@ -808,13 +824,14 @@ public actor PIMOfflineWriteQueue {
             .sorted { $0.detectedAt > $1.detectedAt }
     }
 
-    /// Surfaced conflicts across all known sources, optionally filtered by kind.
+    /// Surfaced conflicts across all known sources, optionally filtered by kind. A source whose
+    /// queue files cannot be read right now is left out.
     public func allConflicts(
         kind: PIMSourceKind? = nil
     ) async throws -> [PIMOfflineWriteConflict] {
         var result: [PIMOfflineWriteConflict] = []
         for sourceID in knownSourceIDs() {
-            let items = try loadConflicts(for: sourceID)
+            guard let items = try? loadConflicts(for: sourceID) else { continue }
             if let kind {
                 result.append(contentsOf: items.filter { $0.operation.kind == kind })
             } else {
@@ -833,7 +850,7 @@ public actor PIMOfflineWriteQueue {
         var list = try loadConflicts(for: sourceID)
         guard let index = list.firstIndex(where: { $0.id == id }) else { return }
         let operation = list.remove(at: index).operation
-        try saveConflicts(list, for: sourceID)
+        // Drop the dependents first. Without the create they would be sent with no server identity.
         if operation.payload.createsItem {
             var items: Set<String> = [operation.localItemID]
             var pending = try loadPending(for: sourceID)
@@ -844,6 +861,7 @@ public actor PIMOfflineWriteQueue {
             }
             try savePending(pending, for: sourceID)
         }
+        try saveConflicts(list, for: sourceID)
         changeBroadcaster.emit()
     }
 
@@ -858,17 +876,22 @@ public actor PIMOfflineWriteQueue {
         guard let index = conflicts.firstIndex(where: { $0.id == id }) else {
             return nil
         }
-        let conflict = conflicts.remove(at: index)
-        try saveConflicts(conflicts, for: sourceID)
-
-        var op = conflict.operation
+        var op = conflicts.remove(at: index).operation
         op.resolveLatestPrecondition = !op.isMoveCleanup && !op.payload.isCrossItemMove
         op.lastError = nil
-        var pending = try loadPending(for: sourceID)
+        op.isSending = false
+        let previous = try loadPending(for: sourceID)
+        var pending = previous
         // Later changes to a new item may already be waiting for it.
         let position = op.payload.createsItem ? pending.firstIndex { $0.depends(on: [op.localItemID]) } : nil
         pending.insert(op, at: position ?? pending.endIndex)
         try savePending(pending, for: sourceID)
+        do {
+            try saveConflicts(conflicts, for: sourceID)
+        } catch {
+            keepPending(previous, for: sourceID)
+            throw error
+        }
         changeBroadcaster.emit()
         return op
     }
@@ -880,8 +903,8 @@ public actor PIMOfflineWriteQueue {
     public func clearPendingWrites(for sourceID: PIMSource.ID) async throws {
         pendingBySource[sourceID] = []
         conflictsBySource[sourceID] = []
-        loadedPendingSources.insert(sourceID)
-        loadedConflictSources.insert(sourceID)
+        loadedSources.insert(sourceID)
+        unsavedPendingSources.remove(sourceID)
         if case .fileBacked = storage {
             let dir = queueDirectory(for: sourceID)
             if FileManager.default.fileExists(atPath: dir.path) {
@@ -909,7 +932,11 @@ public actor PIMOfflineWriteQueue {
         }
         defer { replayingSourceIDs.remove(sourceID) }
 
-        guard let snapshot = try? loadPending(for: sourceID), !snapshot.isEmpty else {
+        // An answer from an earlier pass must reach the disk before anything else is sent.
+        guard let snapshot = try? loadPending(for: sourceID),
+              (try? savePendingIfNeeded(for: sourceID)) != nil,
+              !snapshot.isEmpty
+        else {
             return PIMOfflineWriteReplaySummary()
         }
 
@@ -937,7 +964,7 @@ public actor PIMOfflineWriteQueue {
         var mutated = false
 
         var snapshotIDs = ArraySlice(snapshot.map(\.id))
-        while let opID = snapshotIDs.popFirst() {
+        replay: while let opID = snapshotIDs.popFirst() {
             // Reload the latest persisted copy so chained identity/ETag updates
             // from earlier operations are visible and concurrent source purges
             // stop replay immediately.
@@ -963,15 +990,10 @@ public actor PIMOfflineWriteQueue {
                     "An earlier offline change to this item conflicted with the server. Resolve it before retrying.",
                     bundle: .module
                 )
-                try? await removePendingWithoutBroadcast(id: op.id, for: sourceID)
-                try? await appendConflictWithoutBroadcast(
-                    PIMOfflineWriteConflict(
-                        operation: op,
-                        reason: .preconditionFailed,
-                        message: message,
-                        detectedAt: now()
-                    )
-                )
+                guard moveToConflicts(op, reason: .preconditionFailed, message: message) else {
+                    summary.deferredCount += 1
+                    break replay
+                }
                 conflictedLocalIDs.insert(op.localItemID)
                 summary.conflictCount += 1
                 mutated = true
@@ -987,6 +1009,18 @@ public actor PIMOfflineWriteQueue {
                 canonicalTaskState: byLocal?.canonicalTaskState ?? byKey?.canonicalTaskState,
                 resolveLatestPrecondition: op.resolveLatestPrecondition
             )
+
+            if op.payload.createsItem, !op.isSending {
+                // Without this mark on disk, a crash after the request would send a second copy.
+                var sending = op
+                sending.isSending = true
+                do {
+                    try savePending(currentPending.map { $0.id == op.id ? sending : $0 }, for: sourceID)
+                } catch {
+                    summary.deferredCount += 1
+                    break
+                }
+            }
 
             let outcome = await executor(op, context)
             // Re-check source purge after awaiting network.
@@ -1004,12 +1038,10 @@ public actor PIMOfflineWriteQueue {
                     localItemID: original.id, itemTitle: op.itemTitle, createdAt: op.createdAt
                 )
                 cleanup.isMoveCleanup = true
-                do {
-                    try completePendingAndPropagateWithoutBroadcast(
-                        completed: op, newKey: created.providerItemKey, newVersion: created.providerVersion,
-                        canonicalTaskState: PIMOfflineChainedTaskState(task: created), replacingWith: cleanup
-                    )
-                } catch {
+                guard completePendingAndPropagateWithoutBroadcast(
+                    completed: op, newKey: created.providerItemKey, newVersion: created.providerVersion,
+                    canonicalTaskState: PIMOfflineChainedTaskState(task: created), replacingWith: cleanup
+                ) else {
                     summary.deferredCount += 1
                     return summary
                 }
@@ -1021,12 +1053,17 @@ public actor PIMOfflineWriteQueue {
                 // fields into remaining dependent operations atomically alongside
                 // removing `op`, so an interrupted replay pass, cache eviction, or
                 // app restart never reverts to stale state.
-                try? completePendingAndPropagateWithoutBroadcast(
+                guard completePendingAndPropagateWithoutBroadcast(
                     completed: op,
                     newKey: newKey,
                     newVersion: newVersion,
                     canonicalTaskState: canonicalTaskState
-                )
+                ) else {
+                    // Memory remembers the answer. The next pass writes it before it sends more.
+                    summary.succeededCount += 1
+                    mutated = true
+                    break replay
+                }
                 let existingLocal = chainedByLocalID[op.localItemID]
                 let resolvedKey = newKey ?? existingLocal?.itemKey
                 let resolvedVersion = newVersion ?? existingLocal?.version
@@ -1049,7 +1086,8 @@ public actor PIMOfflineWriteQueue {
             case .deferred(let errorMessage):
                 op.attemptCount += 1
                 op.lastError = errorMessage
-                try? await updatePendingWithoutBroadcast(op)
+                op.isSending = false
+                keepPending(afterPending.map { $0.id == op.id ? op : $0 }, for: sourceID)
                 summary.deferredCount += 1
                 mutated = true
                 // Preserve strict FIFO ordering: stop replaying this source
@@ -1059,22 +1097,18 @@ public actor PIMOfflineWriteQueue {
 
             case .pausedForAuthentication(let errorMessage):
                 op.lastError = errorMessage
-                try? await updatePendingWithoutBroadcast(op)
+                op.isSending = false
+                keepPending(afterPending.map { $0.id == op.id ? op : $0 }, for: sourceID)
                 summary.deferredCount += 1
                 mutated = true
                 if mutated { changeBroadcaster.emit() }
                 return summary
 
             case .conflicted(let reason, let message):
-                try? await removePendingWithoutBroadcast(id: op.id, for: sourceID)
-                try? await appendConflictWithoutBroadcast(
-                    PIMOfflineWriteConflict(
-                        operation: op,
-                        reason: reason,
-                        message: message,
-                        detectedAt: now()
-                    )
-                )
+                guard moveToConflicts(op, reason: reason, message: message) else {
+                    summary.deferredCount += 1
+                    break replay
+                }
                 conflictedLocalIDs.insert(op.localItemID)
                 summary.conflictCount += 1
                 mutated = true
@@ -1106,15 +1140,16 @@ public actor PIMOfflineWriteQueue {
 
     // MARK: - Persistence internals
 
+    /// Returns `false` when only memory has the result so far.
     private func completePendingAndPropagateWithoutBroadcast(
         completed: PIMOfflineWriteOperation,
         newKey: String?,
         newVersion: String?,
         canonicalTaskState: PIMOfflineChainedTaskState?,
         replacingWith replacement: PIMOfflineWriteOperation? = nil
-    ) throws {
-        var list = try loadPending(for: completed.sourceID)
-        guard let position = list.firstIndex(where: { $0.id == completed.id }) else { return }
+    ) -> Bool {
+        var list = pendingBySource[completed.sourceID] ?? []
+        guard let position = list.firstIndex(where: { $0.id == completed.id }) else { return true }
         list.remove(at: position)
         if newKey != nil || newVersion != nil || canonicalTaskState != nil {
             let previousKey = completed.payload.targetProviderItemKey
@@ -1149,37 +1184,26 @@ public actor PIMOfflineWriteQueue {
             }
         }
         if let replacement { list.insert(replacement, at: position) }
-        try savePending(list, for: completed.sourceID)
+        return keepPending(list, for: completed.sourceID)
     }
 
-    private func removePendingWithoutBroadcast(
-        id: UUID,
-        for sourceID: PIMSource.ID
-    ) async throws {
-        var list = try loadPending(for: sourceID)
-        list.removeAll { $0.id == id }
-        try savePending(list, for: sourceID)
-    }
-
-    private func updatePendingWithoutBroadcast(
-        _ operation: PIMOfflineWriteOperation
-    ) async throws {
-        var list = try loadPending(for: operation.sourceID)
-        guard let index = list.firstIndex(where: { $0.id == operation.id }) else {
-            return
-        }
-        list[index] = operation
-        try savePending(list, for: operation.sourceID)
-    }
-
-    private func appendConflictWithoutBroadcast(
-        _ conflict: PIMOfflineWriteConflict
-    ) async throws {
-        let sourceID = conflict.operation.sourceID
-        var list = try loadConflicts(for: sourceID)
-        list.removeAll { $0.id == conflict.id || $0.operation.id == conflict.operation.id }
-        list.append(conflict)
-        try saveConflicts(list, for: sourceID)
+    /// Returns `false`, with the operation still pending, when the conflict could not be saved.
+    private func moveToConflicts(
+        _ operation: PIMOfflineWriteOperation,
+        reason: PIMOfflineWriteConflict.Reason,
+        message: String
+    ) -> Bool {
+        let sourceID = operation.sourceID
+        guard let pending = try? loadPending(for: sourceID),
+              var conflicts = try? loadConflicts(for: sourceID)
+        else { return false }
+        conflicts.removeAll { $0.operation.id == operation.id }
+        conflicts.append(
+            PIMOfflineWriteConflict(operation: operation, reason: reason, message: message, detectedAt: now())
+        )
+        guard (try? saveConflicts(conflicts, for: sourceID)) != nil else { return false }
+        keepPending(pending.filter { $0.id != operation.id }, for: sourceID)
+        return true
     }
 
     private func knownSourceIDs() -> [PIMSource.ID] {
@@ -1228,68 +1252,68 @@ public actor PIMOfflineWriteQueue {
     private func loadPending(
         for sourceID: PIMSource.ID
     ) throws -> [PIMOfflineWriteOperation] {
-        if loadedPendingSources.contains(sourceID) {
-            return pendingBySource[sourceID] ?? []
-        }
-        let items: [PIMOfflineWriteOperation]
-        switch storage {
-        case .inMemory:
-            items = pendingBySource[sourceID] ?? []
-        case .fileBacked:
-            let url = pendingFileURL(for: sourceID)
-            items = Self.decodeLenient([PIMOfflineWriteOperation].self, from: url)
-        }
-        pendingBySource[sourceID] = items
-        loadedPendingSources.insert(sourceID)
-        return items
-    }
-
-    private func savePending(
-        _ items: [PIMOfflineWriteOperation],
-        for sourceID: PIMSource.ID
-    ) throws {
-        pendingBySource[sourceID] = items
-        loadedPendingSources.insert(sourceID)
-        guard case .fileBacked = storage else { return }
-        let url = pendingFileURL(for: sourceID)
-        if items.isEmpty {
-            if FileManager.default.fileExists(atPath: url.path) {
-                try FileManager.default.removeItem(at: url)
-            }
-            cleanupEmptyQueueDirectory(for: sourceID)
-            return
-        }
-        let data = try JSONEncoder.pimOfflineQueue.encode(items)
-        try Self.writeProtected(data, to: url)
+        try loadIfNeeded(sourceID)
+        return pendingBySource[sourceID] ?? []
     }
 
     private func loadConflicts(
         for sourceID: PIMSource.ID
     ) throws -> [PIMOfflineWriteConflict] {
-        if loadedConflictSources.contains(sourceID) {
-            return conflictsBySource[sourceID] ?? []
-        }
-        let items: [PIMOfflineWriteConflict]
-        switch storage {
-        case .inMemory:
-            items = conflictsBySource[sourceID] ?? []
-        case .fileBacked:
-            let url = conflictsFileURL(for: sourceID)
-            items = Self.decodeLenient([PIMOfflineWriteConflict].self, from: url)
-        }
-        conflictsBySource[sourceID] = items
-        loadedConflictSources.insert(sourceID)
-        return items
+        try loadIfNeeded(sourceID)
+        return conflictsBySource[sourceID] ?? []
+    }
+
+    /// Reads both files or throws. A list that was not read must never replace its file.
+    private func loadIfNeeded(_ sourceID: PIMSource.ID) throws {
+        guard case .fileBacked = storage, !loadedSources.contains(sourceID) else { return }
+        let saved = try Self.decodeLenient([PIMOfflineWriteOperation].self, from: pendingFileURL(for: sourceID))
+        let conflicts = try Self.decodeLenient([PIMOfflineWriteConflict].self, from: conflictsFileURL(for: sourceID))
+        // An interrupted move leaves the operation in both files. The conflict wins, since the
+        // user can still retry it.
+        var seen = Set(conflicts.map(\.operation.id))
+        let pending = saved.filter { seen.insert($0.id).inserted }
+        pendingBySource[sourceID] = pending
+        conflictsBySource[sourceID] = conflicts
+        loadedSources.insert(sourceID)
+        if pending.count != saved.count { unsavedPendingSources.insert(sourceID) }
+    }
+
+    /// Changes the list in memory only once it is on disk.
+    private func savePending(
+        _ items: [PIMOfflineWriteOperation],
+        for sourceID: PIMSource.ID
+    ) throws {
+        try write(items, to: pendingFileURL(for: sourceID), for: sourceID)
+        pendingBySource[sourceID] = items
+        unsavedPendingSources.remove(sourceID)
+    }
+
+    /// Keeps what has already happened on the server, even when the disk cannot record it yet.
+    @discardableResult
+    private func keepPending(_ items: [PIMOfflineWriteOperation], for sourceID: PIMSource.ID) -> Bool {
+        pendingBySource[sourceID] = items
+        unsavedPendingSources.insert(sourceID)
+        return (try? savePendingIfNeeded(for: sourceID)) != nil
+    }
+
+    private func savePendingIfNeeded(for sourceID: PIMSource.ID) throws {
+        guard unsavedPendingSources.contains(sourceID) else { return }
+        try savePending(pendingBySource[sourceID] ?? [], for: sourceID)
     }
 
     private func saveConflicts(
         _ items: [PIMOfflineWriteConflict],
         for sourceID: PIMSource.ID
     ) throws {
+        // Until the stale copy is gone from `pending.json`, only the conflict keeps it from being sent.
+        try savePendingIfNeeded(for: sourceID)
+        try write(items, to: conflictsFileURL(for: sourceID), for: sourceID)
         conflictsBySource[sourceID] = items
-        loadedConflictSources.insert(sourceID)
+    }
+
+    private func write(_ items: [some Encodable], to url: URL, for sourceID: PIMSource.ID) throws {
         guard case .fileBacked = storage else { return }
-        let url = conflictsFileURL(for: sourceID)
+        try willChangeFile(url)
         if items.isEmpty {
             if FileManager.default.fileExists(atPath: url.path) {
                 try FileManager.default.removeItem(at: url)
@@ -1309,22 +1333,41 @@ public actor PIMOfflineWriteQueue {
         }
     }
 
+    /// Throws when the file exists but cannot be read, such as before the first unlock.
     private static func decodeLenient<T: Decodable>(
         _ type: [T].Type,
         from url: URL
-    ) -> [T] {
-        guard FileManager.default.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url)
-        else { return [] }
+    ) throws -> [T] {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return []
+        }
         if let decoded = try? JSONDecoder.pimOfflineQueue.decode([T].self, from: data) {
             return decoded
         }
-        // One corrupt element must never brick the entire offline queue.
+        // One corrupt element must never brick the entire offline queue. The next save drops it, so
+        // keep the original.
+        try keepCopy(of: data, nextTo: url)
         let partial = (try? JSONDecoder.pimOfflineQueue.decode(
             [FailableQueueElement<T>].self,
             from: data
         )) ?? []
         return partial.compactMap(\.value)
+    }
+
+    private static func keepCopy(of data: Data, nextTo url: URL) throws {
+        let name = url.deletingPathExtension().lastPathComponent
+        var number = 1
+        while true {
+            let copy = url.deletingLastPathComponent().appendingPathComponent("\(name)-unreadable-\(number).json")
+            guard FileManager.default.fileExists(atPath: copy.path) else {
+                return try writeProtected(data, to: copy)
+            }
+            if (try? Data(contentsOf: copy)) == data { return }
+            number += 1
+        }
     }
 
     private static func writeProtected(_ data: Data, to url: URL) throws {

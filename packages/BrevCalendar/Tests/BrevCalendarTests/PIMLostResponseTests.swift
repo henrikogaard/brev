@@ -103,6 +103,27 @@ struct PIMLostResponseTests {
         #expect(await fixture.google.creates == 2)
     }
 
+    @Test("a Google create that Brev quit in the middle of waits for the user", arguments: [
+        PIMSourceKind.tasks, .contacts,
+    ])
+    func googleCrash(kind: PIMSourceKind) async throws {
+        let fixture = try await Fixture(kind, .google)
+        await fixture.google.goOffline(true)
+        try await fixture.createItem()
+        await fixture.google.goOffline(false)
+        var operation = try #require(await fixture.queue.allPendingWrites().first)
+        operation.isSending = true
+        try await fixture.queue.updatePendingWrite(operation)
+
+        #expect(await fixture.replay().conflictCount == 1)
+        #expect(await fixture.google.creates == 0)
+        let held = try #require(await fixture.queue.allConflicts().first)
+        #expect(held.reason == .outcomeUnknown)
+        try await fixture.queue.requeueConflict(id: held.id, for: fixture.source.id)
+        #expect(await fixture.replay().succeededCount == 1)
+        #expect(await fixture.google.creates == 1)
+    }
+
     @Test("an edit to a held task waits for it, and goes away with it", arguments: [false, true])
     func heldTaskEdit(discard: Bool) async throws {
         let fixture = try await Fixture(.tasks, .google)

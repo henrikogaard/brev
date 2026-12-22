@@ -1144,6 +1144,8 @@ public actor PIMTaskWriteService {
                     message: WriteError.notWritable.errorDescription ?? ""
                 )
             }
+            // Brev quit before the answer to an earlier attempt.
+            if operation.isSending, source.provider == .google { throw PIMWriteInterruption.outcomeUnknown }
             switch operation.payload {
             case .createTask(let task, let collection):
                 guard canWrite(task, in: collection, source: source) else {

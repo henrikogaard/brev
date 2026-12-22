@@ -775,6 +775,8 @@ public actor PIMContactWriteService {
                     message: WriteError.notWritable.errorDescription ?? ""
                 )
             }
+            // Brev quit before the answer to an earlier attempt.
+            if operation.isSending, source.provider == .google { throw PIMWriteInterruption.outcomeUnknown }
             switch operation.payload {
             case .createContact(let contact, let collection):
                 guard contact.sourceID == source.id, canWrite(source: source, collection: collection) else {
