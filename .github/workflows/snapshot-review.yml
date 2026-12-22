@@ -193,12 +193,12 @@ jobs:
       - name: Walk the app on synthetic mail
         run: |
           destination="$(.github/snapshots/create-iphone.sh 27.2)"
-          xcodebuild test \
-            -workspace Brev.xcworkspace \
-            -scheme BrevIOSUITests \
-            -destination "$destination" \
+          options=(-workspace Brev.xcworkspace -scheme BrevIOSUITests -destination "$destination" -skipMacroValidation)
+          xcodebuild build-for-testing "${options[@]}"
+          # XCTest aborts its runner when a new simulator is still on its first boot.
+          xcrun simctl bootstatus "${destination##*id=}" -b
+          xcodebuild test-without-building "${options[@]}" \
             -resultBundlePath "$RUNNER_TEMP/walkthrough.xcresult" \
-            -skipMacroValidation \
             -parallel-testing-enabled NO
 
       - name: Export screenshots, accessibility trees and audit findings

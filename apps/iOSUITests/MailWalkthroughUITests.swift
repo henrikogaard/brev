@@ -87,7 +87,7 @@ final class MailWalkthroughUITests: XCTestCase {
         assertEveryElementIsNamed()
     }
 
-    func testFormattedMessageIsSentOnceAcrossBackgroundAndRelaunch() throws {
+    func testMessageIsSentOnceAcrossBackgroundAndRelaunch() throws {
         let subject = "Walkthrough \(UUID().uuidString.prefix(8))"
         launch()
         try openFolder("Inbox")
@@ -121,6 +121,11 @@ final class MailWalkthroughUITests: XCTestCase {
         try openFolder("Sent")
         XCTAssertTrue(row(containing: subject).waitForExistence(timeout: 20), "A relaunch loses the sent message")
         XCTAssertEqual(rows(containing: subject).count, 1, "A relaunch sends the message again")
+        openMessage(containing: subject)
+        XCTAssertTrue(row(containing: subject).waitForNonExistence(timeout: 15), "The sent message does not open")
+        let text = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'bold words'")).firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 15), "The sent message lost its text")
+        try capture("sent-message")
         try openFolder("Drafts")
         XCTAssertFalse(row(containing: subject).waitForExistence(timeout: 5), "The sent message is still a draft")
         assertEveryElementIsNamed()
