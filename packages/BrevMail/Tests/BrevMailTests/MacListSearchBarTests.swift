@@ -270,7 +270,13 @@ struct MacListSearchBarTests {
         #expect(field.bounds.height == 32)
         #expect(field.bounds.width > 600)
         navigation.selectSubscriptionsSmartView()
-        await Self.waitUntil(in: window) { Self.firstView(of: NSSearchField.self, in: host.view) == nil }
+        // The search field can leave before the split view has settled, so wait
+        // for both. A layout that stays at three columns still fails below.
+        await Self.waitUntil(in: window) {
+            Self.firstView(of: NSSearchField.self, in: host.view) == nil
+                && Self.sortedMailColumns(in: host.view).count == 2
+        }
+        #expect(Self.firstView(of: NSSearchField.self, in: host.view) == nil)
         #expect(Self.sortedMailColumns(in: host.view).count == 2)
         navigation.selectSnoozedSmartView()
         await Self.waitUntil(in: window) { Self.sortedMailColumns(in: host.view).count == 3 }
