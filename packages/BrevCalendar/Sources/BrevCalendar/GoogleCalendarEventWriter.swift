@@ -158,7 +158,7 @@ public struct GoogleCalendarEventWriter: Sendable {
         if let etag = event.providerVersion {
             request.setValue(etag, forHTTPHeaderField: "If-Match")
         }
-        request.httpBody = try body(for: event)
+        request.httpBody = try patchBody(for: event)
         let (data, response) = try await send(request)
         try requireSuccess(response, allowed: 200 ..< 300)
         return try parseResult(data)
@@ -325,9 +325,8 @@ public struct GoogleCalendarEventWriter: Sendable {
             isAllDay: event.isAllDay,
             timeZoneIdentifier: timeZoneIdentifier
         )
-        if let rule = event.recurrenceRule {
-            dict["recurrence"] = ["RRULE:" + recurrenceText(rule)]
-        }
+        let recurrence = recurrenceEntries(for: event)
+        if !recurrence.isEmpty { dict["recurrence"] = recurrence }
         if !event.attendees.isEmpty {
             dict["attendees"] = event.attendees.map { person in
                 var entry: [String: Any] = ["email": person.email]
@@ -385,6 +384,22 @@ public struct GoogleCalendarEventWriter: Sendable {
                 ],
             ]
         }
+        do {
+            return try JSONSerialization.data(withJSONObject: dict)
+        } catch {
+            throw WriteError.invalidResponse
+        }
+    }
+
+    /// The body for changing an existing event. An unchanged repeat rule is left out, so Google
+    /// keeps its own copy. An empty list turns repeat off.
+    private func patchBody(for event: PIMEvent) throws -> Data {
+        let baseData = try body(for: event)
+        guard var dict = (try? JSONSerialization.jsonObject(with: baseData)) as? [String: Any] else {
+            throw WriteError.invalidResponse
+        }
+        dict["recurrence"] = event.rruleValues == (event.recurrenceDescriptor?.rrules ?? [])
+            ? nil : recurrenceEntries(for: event)
         do {
             return try JSONSerialization.data(withJSONObject: dict)
         } catch {
@@ -597,28 +612,16 @@ public struct GoogleCalendarEventWriter: Sendable {
         }
     }
 
-    private func recurrenceText(
-        _ rule: ICSParser.RecurrenceRule
-    ) -> String {
-        var parts = ["FREQ=" + rule.frequency.rawValue]
-        if rule.interval > 1 {
-            parts.append("INTERVAL=\(rule.interval)")
+    /// The `recurrence` list to store: the rules, then the added and removed dates, which Brev
+    /// does not edit. Dates it cannot show come from the provider's own record.
+    private func recurrenceEntries(for event: PIMEvent) -> [String] {
+        let rules = event.rruleValues.map { "RRULE:" + $0 }
+        guard !rules.isEmpty else { return [] }
+        let stored = event.rawPayload.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) }
+        if let entries = (stored as? [String: Any])?["recurrence"] as? [String] {
+            return rules + entries.filter { !$0.uppercased().hasPrefix("RRULE") }
         }
-        if let count = rule.count {
-            parts.append("COUNT=\(count)")
-        }
-        if let until = rule.until {
-            let formatter = Self.rfc3339
-            parts.append("UNTIL=" + formatter.string(from: until)
-                .replacingOccurrences(of: "-", with: "")
-                .replacingOccurrences(of: ":", with: ""))
-        }
-        if let byDay = rule.byDay, !byDay.isEmpty {
-            parts.append(
-                "BYDAY=" + byDay.map(\.rawValue).joined(separator: ",")
-            )
-        }
-        return parts.joined(separator: ";")
+        return rules + (event.recurrenceDescriptor?.exdates ?? []).map { ($0.hasPrefix(":") ? "EXDATE" : "EXDATE;") + $0 }
     }
 
     private static let rfc3339: ISO8601DateFormatter = {

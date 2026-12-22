@@ -152,6 +152,17 @@ struct PIMICSComponent {
         } + ["END:" + name]
     }
 
+    /// The positions of nested components with this name.
+    func indices(of name: String) -> [Int] {
+        items.indices.filter { self[$0]?.name == name }
+    }
+
+    /// The nested component at a position from `indices(of:)`.
+    subscript(position: Int) -> PIMICSComponent? {
+        get { if case .component(let component) = items[position] { component } else { nil } }
+        set { if let newValue { items[position] = .component(newValue) } }
+    }
+
     func lines(_ name: String) -> [PIMICSLine] {
         items.compactMap { item in
             if case .line(let line) = item, line.name == name { line } else { nil }

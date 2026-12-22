@@ -149,11 +149,9 @@ extension PIMTaskICSWriter {
     ) -> (ics: String, index: Int)? {
         guard var root = PIMICSComponent(calendar: document) else { return nil }
         let parsed = ICSParser.parseTasks(from: document)
-        let slots = root.items.indices.filter {
-            if case .component(let component) = root.items[$0] { component.name == "VTODO" } else { false }
-        }
+        let slots = root.indices(of: "VTODO")
         guard slots.count == parsed.count, let index = editedComponent(for: task, in: parsed),
-              case .component(var todo) = root.items[slots[index]] else { return nil }
+              var todo = root[slots[index]] else { return nil }
         let current = parsed[index]
         let originals = task.rawPayload.map(ICSParser.parseTasks) ?? []
         let original = editedComponent(for: task, in: originals).map { originals[$0] } ?? current
@@ -219,12 +217,10 @@ extension PIMTaskICSWriter {
         }
         todo.markRevised(dtstamp)
 
-        root.items[slots[index]] = .component(todo)
+        root[slots[index]] = todo
         if let replacementUID {
             for slot in slots {
-                guard case .component(var copy) = root.items[slot] else { continue }
-                copy.replace("UID", with: ["UID:" + replacementUID])
-                root.items[slot] = .component(copy)
+                root[slot]?.replace("UID", with: ["UID:" + replacementUID])
             }
         }
         root.replace("METHOD", with: [])

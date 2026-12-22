@@ -199,46 +199,8 @@ struct PIMTaskPreservationTests {
         return result
     }
 
-    /// A CalDAV server that enforces ETags, holding one task in the home list.
-    private actor Server {
-        private(set) var resources: [String: (etag: String, body: String)] = [:]
-        private(set) var bodies: [String] = []
-        private var offline = false
-        private var version = 0
-
-        func store(_ body: String, at href: String) -> String {
-            version += 1
-            resources[href] = ("\"v\(version)\"", body)
-            return "\"v\(version)\""
-        }
-
-        func goOffline(_ value: Bool) { offline = value }
-
-        func send(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
-            if offline { throw URLError(.notConnectedToInternet) }
-            let href = request.url!.absoluteString
-            var status = 204
-            var etag: String?
-            let match = request.value(forHTTPHeaderField: "If-Match")
-            if (match != nil && match != resources[href]?.etag)
-                || (request.value(forHTTPHeaderField: "If-None-Match") == "*" && resources[href] != nil) {
-                status = 412
-            } else if request.httpMethod == "DELETE" {
-                resources[href] = nil
-            } else {
-                let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
-                bodies.append(body)
-                etag = store(body, at: href)
-            }
-            return (Data(), HTTPURLResponse(
-                url: request.url!, statusCode: status, httpVersion: nil,
-                headerFields: etag.map { ["ETag": $0] } ?? [:]
-            )!)
-        }
-    }
-
     private struct Fixture {
-        let server = Server()
+        let server = DAVMemoryServer()
         let source: PIMSource
         let home: PIMCollection
         let work: PIMCollection
@@ -260,10 +222,10 @@ struct PIMTaskPreservationTests {
             try await sources.save(source)
             let server = server
             service = PIMTaskWriteService(
-                coordinator: PIMSourceCoordinator(store: sources, credentials: Credentials(), localData: localData),
+                coordinator: PIMSourceCoordinator(store: sources, credentials: SyntheticDAVCredentials(), localData: localData),
                 collectionStore: JSONPIMCollectionStore(localDataStore: localData),
                 taskStore: store,
-                credentials: Credentials(),
+                credentials: SyntheticDAVCredentials(),
                 davWriter: PIMDAVTaskWriter(transport: { try await server.send($0) }),
                 offlineQueue: queue,
                 now: { PIMTaskPreservationTests.now }
@@ -300,12 +262,6 @@ struct PIMTaskPreservationTests {
         func lastBody() async throws -> [String] {
             try lines(#require(await server.bodies.last))
         }
-    }
-
-    private struct Credentials: CalDAVCredentialStore {
-        func credential(for account: String) async throws -> CalDAVCredential? { .bearer(token: "synthetic") }
-        func setCredential(_ credential: CalDAVCredential, for account: String) async throws {}
-        func deleteCredential(for account: String) async throws {}
     }
 }
 

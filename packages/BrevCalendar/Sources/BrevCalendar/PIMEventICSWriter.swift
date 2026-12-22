@@ -19,10 +19,10 @@ import Foundation
 /// DTSTART/DTEND (VALUE=DATE with an exclusive end for all-day events,
 /// TZID for timed events whose zone is known), SUMMARY, LOCATION,
 /// DESCRIPTION, STATUS, RRULE, ORGANIZER, ATTENDEE, VALARM reminders,
-/// and the conference URL as URL. Provider payload fields the model does
-/// not read are preserved separately via `PIMEvent.rawPayload` — the
-/// write path merges them where the provider requires it, but this
-/// writer emits a clean canonical VEVENT.
+/// and the conference URL as URL. Repeat rules keep the provider's own
+/// text. `vcalendar(for:dtstamp:)` writes a new object. Edits to a stored
+/// one go through `calendarData(for:into:dtstamp:)`, which keeps the
+/// fields the model does not read.
 public enum PIMEventICSWriter {
     /// The product identifier emitted in PRODID.
     public static let productID = "-//Brev//Brev Calendar//EN"
@@ -229,9 +229,7 @@ public enum PIMEventICSWriter {
         if event.status != .confirmed {
             lines.append("STATUS:" + statusText(event.status))
         }
-        if let rule = event.recurrenceRule {
-            lines.append("RRULE:" + recurrenceText(rule, isAllDay: event.isAllDay))
-        }
+        lines.append(contentsOf: event.rruleValues.map { "RRULE:" + $0 })
         if let exdates = event.recurrenceDescriptor?.exdates,
            !exdates.isEmpty,
            event.recurrenceID == nil {
