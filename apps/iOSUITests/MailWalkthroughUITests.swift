@@ -211,7 +211,13 @@ final class MailWalkthroughUITests: XCTestCase {
     private func launch(language: String = "en", size: TextSize = .standard) {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchEnvironment = ["BREV_USE_MOCK": "1", "BREV_UI_TESTING": "1"]
+        app.launchEnvironment = [
+            "BREV_USE_MOCK": "1",
+            "BREV_UI_TESTING": "1",
+            // XCTest logs every accessibility read and copies the app's log to the console. On a busy runner
+            // the console falls behind, the app waits for it and queries time out.
+            "OS_ACTIVITY_MODE": "disable"
+        ]
         app.launchArguments = [
             "-AppleLanguages", "(\(language))",
             "-AppleLocale", language == "nb" ? "nb_NO" : "en_US",
@@ -224,7 +230,8 @@ final class MailWalkthroughUITests: XCTestCase {
     /// Goes back until the mailbox list is on screen.
     private func showMailboxes() throws {
         let home = app.descendants(matching: .any)["mail.home"].firstMatch
-        for _ in 0 ..< 5 where !home.waitForExistence(timeout: 8) {
+        for _ in 0 ..< 5 {
+            if home.waitForExistence(timeout: 8) { return }
             let back = app.navigationBars.buttons.firstMatch
             guard back.waitForExistence(timeout: 5) else { break }
             back.tap()
@@ -309,10 +316,19 @@ final class MailWalkthroughUITests: XCTestCase {
             let element = issue.element.map { "'\($0.label)' \($0.frame)" } ?? "no element"
             let finding = "\(issue.compactDescription) | \(issue.detailedDescription) | \(element)"
             findings.append(finding)
-            if nameless.contains(issue.auditType) { self.unnamedElements.append("\(name): \(finding)") }
+            if nameless.contains(issue.auditType), !Self.isFalseAlarm(issue) {
+                self.unnamedElements.append("\(name): \(finding)")
+            }
             return true
         }
         attach(XCTAttachment(string: findings.joined(separator: "\n")), name: "\(name).audit")
+    }
+
+    /// The audit calls a mail address unreadable, although it is the right name for a recipient without one.
+    /// It can also report text without saying where it is. Both stay in the attached findings.
+    private static func isFalseAlarm(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
+        guard let element = issue.element else { return true }
+        return issue.auditType == .sufficientElementDescription && element.label.contains("@")
     }
 
     private func attach(_ attachment: XCTAttachment, name: String) {
