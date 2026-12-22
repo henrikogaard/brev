@@ -112,6 +112,12 @@ public protocol MicrosoftGraphAccountStore: Sendable {
     /// Removes deleted folders (and their cached message delta links) for one account and mailbox scope.
     func removeFolders(ids: [String], accountID: String, mailboxKey: String) async throws
 
+    /// Reads the resolved folder IDs, keyed by Exchange well-known folder name.
+    func wellKnownFolderIDs(accountID: String, mailboxKey: String) async throws -> [String: String]
+
+    /// Persists the folder ID that Graph resolved for one Exchange well-known folder name.
+    func setWellKnownFolderID(_ folderID: String, name: String, accountID: String, mailboxKey: String) async throws
+
     // MARK: Messages
 
     /// Upserts message headers into the local index for one account and mailbox scope.
@@ -237,11 +243,23 @@ public protocol MicrosoftGraphAccountStore: Sendable {
     /// Persists or clears (`nil`) the `mailFolders/delta` link for one mailbox scope.
     func setFolderDeltaLink(_ deltaLink: String?, accountID: String, mailboxKey: String) async throws
 
-    /// Reads the persisted `messages/delta` link for one folder.
+    /// Reads the persisted `messages/delta` link for one folder. During an unfinished run this is the next page.
     func messageDeltaLink(accountID: String, mailboxKey: String, folderID: String) async throws -> String?
 
     /// Persists or clears (`nil`) the `messages/delta` link for one folder.
     func setMessageDeltaLink(_ deltaLink: String?, accountID: String, mailboxKey: String, folderID: String) async throws
+
+    /// Reads the messages that were cached before an unfinished full sync of `folderID` and that Graph has not
+    /// listed yet, or `nil` when no full sync is unfinished.
+    func unlistedMessageIDs(accountID: String, mailboxKey: String, folderID: String) async throws -> Set<String>?
+
+    /// Persists the messages an unfinished full sync has not listed yet, or clears them (`nil`) when it finishes.
+    func setUnlistedMessageIDs(
+        _ messageIDs: Set<String>?,
+        accountID: String,
+        mailboxKey: String,
+        folderID: String
+    ) async throws
 
     // MARK: Exchange categories
 
@@ -267,7 +285,8 @@ public protocol MicrosoftGraphAccountStore: Sendable {
 
     // MARK: Staged drafts & attachments (for local restoration across restarts)
 
-    /// Persists a canonical staged draft keyed by its remote draft ID and local ID.
+    /// Persists a canonical staged draft keyed by its remote draft ID and local ID. Before Graph assigns a
+    /// remote ID the local ID stands in as `remoteID`, and the draft's own `remoteID` stays `nil`.
     func upsertStagedDraft(_ draft: Draft, remoteID: String, accountID: String, mailboxKey: String) async throws
 
     /// Looks up a persisted staged draft by either its remote draft ID or local draft ID.

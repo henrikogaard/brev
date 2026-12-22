@@ -98,6 +98,9 @@ public struct MicrosoftGraphHTTPResponse: Sendable, Equatable {
 /// Injectable HTTPS transport seam for `MicrosoftGraphClient`.
 public protocol MicrosoftGraphHTTPTransport: Sendable {
     /// Executes a single HTTPS request and returns its status, headers, and body.
+    ///
+    /// Connection failures are thrown as the original `URLError`, so the client can tell whether a
+    /// send failed before or after dispatch.
     func send(_ request: MicrosoftGraphHTTPRequest) async throws -> MicrosoftGraphHTTPResponse
 }
 
@@ -270,10 +273,7 @@ public final class URLSessionMicrosoftGraphHTTPTransport: NSObject, MicrosoftGra
             if let captured = takeLastRedirectError() {
                 throw captured
             }
-            if error is CancellationError {
-                throw error
-            }
-            throw MicrosoftGraphError.networkFailure
+            throw error
         }
 
         if let captured = takeLastRedirectError() {
@@ -372,6 +372,10 @@ public protocol MicrosoftGraphClientProtocol: Sendable {
         deltaLink: String?
     ) async throws -> MicrosoftGraphFolderDeltaResult
 
+    /// Resolves a well-known folder name (`deleteditems`, `inbox`, ...) to its folder ID in any mailbox language.
+    /// Returns `nil` when the mailbox has no such folder or the user cannot open it.
+    func wellKnownFolderID(_ name: String, scope: MicrosoftGraphMailboxScope) async throws -> String?
+
     /// Creates a top-level or nested child mail folder.
     func createFolder(
         name: String,
@@ -461,6 +465,9 @@ public protocol MicrosoftGraphClientProtocol: Sendable {
         _ payload: MicrosoftGraphDraftPayload,
         scope: MicrosoftGraphMailboxScope
     ) async throws -> MicrosoftGraphMessage
+
+    /// Creates a draft reply to an existing message via `POST /messages/{id}/createReply`.
+    func createReply(messageID: String, scope: MicrosoftGraphMailboxScope) async throws -> MicrosoftGraphMessage
 
     /// Updates an existing draft message via `PATCH /messages/{id}`.
     func updateDraft(
@@ -677,6 +684,28 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
         )
     }
 
+    /// Resolves a well-known folder name to its folder ID, or `nil` when it is missing or not accessible.
+    ///
+    /// Graph v1.0 returns display names in the mailbox language and no well-known name, so the name has
+    /// to be resolved through the request path.
+    public func wellKnownFolderID(
+        _ name: String,
+        scope: MicrosoftGraphMailboxScope = .me
+    ) async throws -> String? {
+        let prefix = try scopePathPrefix(for: scope)
+        let encodedName = MicrosoftGraphURLValidator.percentEncodePathSegment(name)
+        let url = try endpointURL(
+            path: "\(prefix)/mailFolders/\(encodedName)",
+            queryItems: [URLQueryItem(name: "$select", value: "id")]
+        )
+        do {
+            let folder: MicrosoftGraphMailFolder = try await sendJSON(url: url, method: "GET")
+            return folder.id
+        } catch MicrosoftGraphError.notFound, MicrosoftGraphError.forbidden {
+            return nil
+        }
+    }
+
     /// Creates a top-level or nested child mail folder.
     public func createFolder(
         name: String,
@@ -789,11 +818,11 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
 
         while let currentURL = nextURL, pageCount < Self.maxPaginationPages {
             pageCount += 1
-            let page: MicrosoftGraphPagedResponse<MicrosoftGraphMessage> = try await sendJSON(
+            let page: MicrosoftGraphPagedResponse<MicrosoftGraphMessageDeltaItem> = try await sendJSON(
                 url: currentURL,
                 method: "GET"
             )
-            for item in page.value {
+            for item in page.value.map(\.message) {
                 if item.removed != nil {
                     removedIDs.append(item.id)
                 } else {
@@ -819,7 +848,8 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
         return MicrosoftGraphMessageDeltaResult(
             upserted: upserted,
             removedIDs: removedIDs,
-            deltaLink: finalDeltaLink
+            deltaLink: finalDeltaLink,
+            nextLink: nextURL?.absoluteString
         )
     }
 
@@ -943,6 +973,17 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
         return try await sendJSON(url: url, method: "POST", body: body)
     }
 
+    /// Creates a draft reply that Graph links to its parent. The draft holds Graph's own quoted text and
+    /// recipients until `updateDraft` replaces them.
+    public func createReply(
+        messageID: String,
+        scope: MicrosoftGraphMailboxScope = .me
+    ) async throws -> MicrosoftGraphMessage {
+        let prefix = try scopePathPrefix(for: scope)
+        let encodedID = MicrosoftGraphURLValidator.percentEncodePathSegment(messageID)
+        return try await sendJSON(url: endpointURL(path: "\(prefix)/messages/\(encodedID)/createReply"), method: "POST")
+    }
+
     /// Updates an existing draft message via `PATCH /messages/{id}`.
     public func updateDraft(
         id: String,
@@ -997,7 +1038,7 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
         let prefix = try scopePathPrefix(for: scope)
         let encodedID = MicrosoftGraphURLValidator.percentEncodePathSegment(id)
         let url = try endpointURL(path: "\(prefix)/messages/\(encodedID)/send")
-        _ = try await performAuthenticatedRequest(url: url, method: "POST")
+        _ = try await performAuthenticatedRequest(url: url, method: "POST", sendsMail: true)
     }
 
     /// Composes and sends a message directly via `POST /sendMail`.
@@ -1012,7 +1053,8 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
             url: url,
             method: "POST",
             extraHeaders: ["Content-Type": "application/json"],
-            body: body
+            body: body,
+            sendsMail: true
         )
     }
 
@@ -1188,7 +1230,8 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
         url: URL,
         method: String,
         extraHeaders: [String: String] = [:],
-        body: Data? = nil
+        body: Data? = nil,
+        sendsMail: Bool = false
     ) async throws -> MicrosoftGraphHTTPResponse {
         let validatedURL = try MicrosoftGraphURLValidator.validateHTTPSURL(url)
         var didRefreshAfter401 = false
@@ -1205,7 +1248,13 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
                 body: body,
                 allowCrossOriginRedirects: false
             )
-            let response = try await transport.send(request)
+            if sendsMail { try Task.checkCancellation() }
+            let response: MicrosoftGraphHTTPResponse
+            do {
+                response = try await transport.send(request)
+            } catch {
+                throw Self.mapTransportFailure(error, sendsMail: sendsMail)
+            }
 
             if (200 ... 299).contains(response.statusCode) {
                 return response
@@ -1229,8 +1278,42 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
                 throw MicrosoftGraphError.rateLimited(retryAfter: retryAfter)
             }
 
+            if sendsMail, (500 ... 599).contains(response.statusCode) {
+                // A gateway can fail after Exchange accepted the message.
+                throw MicrosoftGraphError.deliveryOutcomeUnknown
+            }
             throw mapErrorResponse(response, requestedURL: validatedURL)
         }
+    }
+
+    /// Connection failures that happen before any request bytes reach Microsoft 365.
+    private static let preDispatchFailureCodes: Set<URLError.Code> = [
+        .badURL, .unsupportedURL, .appTransportSecurityRequiresSecureConnection,
+        .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive,
+        .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost,
+        .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+        .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
+        .clientCertificateRequired, .clientCertificateRejected
+    ]
+
+    /// Maps a failed exchange. A send is retryable only when it provably never left the device.
+    private static func mapTransportFailure(_ error: any Error, sendsMail: Bool) -> any Error {
+        if sendsMail {
+            switch error {
+            case let urlError as URLError where preDispatchFailureCodes.contains(urlError.code):
+                return MicrosoftGraphError.networkFailure
+            case MicrosoftGraphError.invalidURL, MicrosoftGraphError.insecureRedirect,
+                 MicrosoftGraphError.untrustedRedirect, MicrosoftGraphError.tooManyRedirects:
+                // The request was not sent, or the server answered with a redirect instead of accepting it.
+                return error
+            default:
+                return MicrosoftGraphError.deliveryOutcomeUnknown
+            }
+        }
+        if error is MicrosoftGraphError || error is CancellationError {
+            return error
+        }
+        return MicrosoftGraphError.networkFailure
     }
 
     private func fetchAccessToken(forceRefresh: Bool) async throws -> String {

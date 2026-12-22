@@ -15,7 +15,7 @@ import BrevBackend
 import Foundation
 import Testing
 
-private actor MockGraphClient: MicrosoftGraphClientProtocol {
+actor MockGraphClient: MicrosoftGraphClientProtocol {
     var shouldFailNetwork = false
     var shouldFailConnectWithForbidden = false
     var profilesByScope: [String: MicrosoftGraphUserProfile] = [
@@ -81,6 +81,7 @@ private actor MockGraphClient: MicrosoftGraphClientProtocol {
             )
         ]
     ]
+    var wellKnownFolderIDsByScope: [String: [String: String]] = [:]
     var messagesByScope: [String: [MicrosoftGraphMessage]] = [:]
     var attachmentsByMessageID: [String: [MicrosoftGraphAttachment]] = [:]
     var rawMIMEByMessageID: [String: Data] = [:]
@@ -94,6 +95,38 @@ private actor MockGraphClient: MicrosoftGraphClientProtocol {
     private(set) var deletedAttachments: [(messageID: String, attachmentID: String)] = []
     private var nextIDCounter = 1
     private var deltaCounter = 0
+    private(set) var requestedDeltaLinks: [String?] = []
+    /// IDs that a move or delete used up. Exchange answers them with "not found" afterwards.
+    private var retiredMessageIDs: Set<String> = []
+    private var failingMove: (remaining: Int, error: MicrosoftGraphError)?
+    private(set) var createdDraftPayloads: [MicrosoftGraphDraftPayload] = []
+    private(set) var updatedDraftPayloads: [MicrosoftGraphDraftPayload] = []
+    private var queuedDeltas: [MicrosoftGraphMessageDeltaResult] = []
+    private var queuedUploadFailures: [String: MicrosoftGraphError] = [:]
+    private var queuedFailures: [(callPrefix: String, error: MicrosoftGraphError)] = []
+
+    /// Records the next call that starts with `callPrefix`, then throws `error` once.
+    func failNext(_ callPrefix: String, with error: MicrosoftGraphError) {
+        queuedFailures.append((callPrefix, error))
+    }
+
+    /// Fails the move that is `number` moves from now, whichever message it is for.
+    func failNextMove(number: Int, with error: MicrosoftGraphError) {
+        failingMove = (number, error)
+    }
+
+    func failNextUpload(named name: String, with error: MicrosoftGraphError) {
+        queuedUploadFailures[name] = error
+    }
+
+    /// Answers the next `deltaMessages` calls with these results, in order.
+    func queueDeltas(_ results: [MicrosoftGraphMessageDeltaResult]) {
+        queuedDeltas += results
+    }
+
+    func calls(_ prefix: String) -> [String] {
+        recordedCalls.filter { $0.hasPrefix(prefix) }
+    }
 
     func setExpireNextMessageDelta(for folderID: String) {
         expireNextMessageDeltaForFolders.insert(folderID)
@@ -128,6 +161,9 @@ private actor MockGraphClient: MicrosoftGraphClientProtocol {
         if shouldFailNetwork {
             throw MicrosoftGraphError.networkFailure
         }
+        if let index = queuedFailures.firstIndex(where: { call.hasPrefix($0.callPrefix) }) {
+            throw queuedFailures.remove(at: index).error
+        }
     }
 
     func fetchProfile(scope: MicrosoftGraphMailboxScope) async throws -> MicrosoftGraphUserProfile {
@@ -139,6 +175,20 @@ private actor MockGraphClient: MicrosoftGraphClientProtocol {
             throw MicrosoftGraphError.notFound(scope.mailboxKey)
         }
         return profile
+    }
+
+    /// Replaces a mailbox's folders and, separately, what Graph resolves for well-known names.
+    func setFolders(_ folders: [MicrosoftGraphMailFolder], wellKnown: [String: String], scopeKey: String = "me") {
+        foldersByScope[scopeKey] = folders
+        wellKnownFolderIDsByScope[scopeKey] = wellKnown
+    }
+
+    func wellKnownFolderID(_ name: String, scope: MicrosoftGraphMailboxScope) async throws -> String? {
+        try guardOnline("wellKnownFolder:\(scope.mailboxKey):\(name)")
+        if let resolved = wellKnownFolderIDsByScope[scope.mailboxKey] {
+            return resolved[name]
+        }
+        return foldersByScope[scope.mailboxKey]?.first(where: { $0.wellKnownName == name })?.id
     }
 
     func listFolders(scope: MicrosoftGraphMailboxScope) async throws -> [MicrosoftGraphMailFolder] {
@@ -196,6 +246,10 @@ private actor MockGraphClient: MicrosoftGraphClientProtocol {
         try guardOnline("deltaMessages:\(scope.mailboxKey):\(folderID)")
         if deltaLink != nil, expireNextMessageDeltaForFolders.remove(folderID) != nil {
             throw MicrosoftGraphError.syncTokenExpired
+        }
+        requestedDeltaLinks.append(deltaLink)
+        if !queuedDeltas.isEmpty {
+            return queuedDeltas.removeFirst()
         }
         deltaCounter += 1
         let items = (messagesByScope[scope.mailboxKey] ?? []).filter { $0.parentFolderId == folderID }
@@ -266,6 +320,11 @@ private actor MockGraphClient: MicrosoftGraphClientProtocol {
     func moveMessage(id: String, destinationFolderID: String,
                      scope: MicrosoftGraphMailboxScope) async throws -> MicrosoftGraphMessage {
         try guardOnline("moveMessage:\(scope.mailboxKey):\(id)->\(destinationFolderID)")
+        if let move = failingMove {
+            failingMove = move.remaining > 1 ? (move.remaining - 1, move.error) : nil
+            if move.remaining == 1 { throw move.error }
+        }
+        guard retiredMessageIDs.insert(id).inserted else { throw MicrosoftGraphError.notFound(id) }
         nextIDCounter += 1
         let movedID = "moved-\(nextIDCounter)"
         let existing = (messagesByScope[scope.mailboxKey] ?? []).first(where: { $0.id == id })
@@ -300,11 +359,13 @@ private actor MockGraphClient: MicrosoftGraphClientProtocol {
 
     func deleteMessage(id: String, scope: MicrosoftGraphMailboxScope) async throws {
         try guardOnline("deleteMessage:\(scope.mailboxKey):\(id)")
+        guard retiredMessageIDs.insert(id).inserted else { throw MicrosoftGraphError.notFound(id) }
         messagesByScope[scope.mailboxKey]?.removeAll { $0.id == id }
     }
 
     func createDraft(_ payload: MicrosoftGraphDraftPayload,
                      scope: MicrosoftGraphMailboxScope) async throws -> MicrosoftGraphMessage {
+        createdDraftPayloads.append(payload)
         try guardOnline("createDraft:\(scope.mailboxKey)")
         nextIDCounter += 1
         return MicrosoftGraphMessage(
@@ -318,8 +379,23 @@ private actor MockGraphClient: MicrosoftGraphClientProtocol {
         )
     }
 
+    /// Answers like Graph: a new draft with the parent's quoted text and its inline images.
+    func createReply(messageID: String, scope: MicrosoftGraphMailboxScope) async throws -> MicrosoftGraphMessage {
+        try guardOnline("createReply:\(scope.mailboxKey):\(messageID)")
+        nextIDCounter += 1
+        let id = "reply-\(nextIDCounter)"
+        attachmentsByMessageID[id] = [
+            MicrosoftGraphAttachment(id: "copied-\(id)", name: "logo.png", isInline: true, contentId: "logo")
+        ]
+        return MicrosoftGraphMessage(
+            id: id, conversationId: "conv-\(messageID)", parentFolderId: "drafts", subject: "RE: parent", isDraft: true,
+            hasAttachments: true
+        )
+    }
+
     func updateDraft(id: String, payload: MicrosoftGraphDraftPayload,
                      scope: MicrosoftGraphMailboxScope) async throws -> MicrosoftGraphMessage {
+        updatedDraftPayloads.append(payload)
         try guardOnline("updateDraft:\(scope.mailboxKey):\(id)")
         return MicrosoftGraphMessage(
             id: id,
@@ -338,6 +414,9 @@ private actor MockGraphClient: MicrosoftGraphClientProtocol {
         scope: MicrosoftGraphMailboxScope
     ) async throws -> MicrosoftGraphAttachment {
         try guardOnline("addAttachment:\(scope.mailboxKey):\(messageID)")
+        if let error = queuedUploadFailures.removeValue(forKey: attachment.name) {
+            throw error
+        }
         nextIDCounter += 1
         let uploaded = MicrosoftGraphAttachment(
             id: "att-\(nextIDCounter)",

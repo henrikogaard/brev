@@ -234,10 +234,12 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
                         "DELETE FROM graph_folders WHERE account_id = ? AND mailbox_key = ? AND folder_id = ?;",
                         bindings: [.text(accountID), .text(mailboxKey), .text(folderID)]
                     )
-                    try execute(
-                        "DELETE FROM graph_delta_links WHERE account_id = ? AND mailbox_key = ? AND scope_key = ?;",
-                        bindings: [.text(accountID), .text(mailboxKey), .text(Self.messageDeltaScopeKey(folderID))]
-                    )
+                    for scopeKey in [Self.messageDeltaScopeKey(folderID), Self.unlistedMessagesScopeKey(folderID)] {
+                        try execute(
+                            "DELETE FROM graph_delta_links WHERE account_id = ? AND mailbox_key = ? AND scope_key = ?;",
+                            bindings: [.text(accountID), .text(mailboxKey), .text(scopeKey)]
+                        )
+                    }
                     try execute(
                         "DELETE FROM graph_messages WHERE account_id = ? AND mailbox_key = ? AND folder_id = ?;",
                         bindings: [.text(accountID), .text(mailboxKey), .text(folderID)]
@@ -249,6 +251,33 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
                 throw normalized(error)
             }
         }
+    }
+
+    public func wellKnownFolderIDs(accountID: String, mailboxKey: String) async throws -> [String: String] {
+        var folderIDs: [String: String] = [:]
+        for name in MicrosoftGraphMailFolder.wellKnownNames {
+            folderIDs[name] = try await readDeltaLink(
+                accountID: accountID,
+                mailboxKey: mailboxKey,
+                scopeKey: Self.wellKnownFolderScopeKey(name)
+            )
+        }
+        return folderIDs
+    }
+
+    public func setWellKnownFolderID(
+        _ folderID: String,
+        name: String,
+        accountID: String,
+        mailboxKey: String
+    ) async throws {
+        try validate(folderID)
+        try await writeDeltaLink(
+            folderID,
+            accountID: accountID,
+            mailboxKey: mailboxKey,
+            scopeKey: Self.wellKnownFolderScopeKey(name)
+        )
     }
 
     // MARK: Messages
@@ -917,6 +946,39 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             accountID: accountID,
             mailboxKey: mailboxKey,
             scopeKey: Self.messageDeltaScopeKey(folderID)
+        )
+    }
+
+    public func unlistedMessageIDs(
+        accountID: String,
+        mailboxKey: String,
+        folderID: String
+    ) async throws -> Set<String>? {
+        try validate(folderID)
+        guard let json = try await readDeltaLink(
+            accountID: accountID,
+            mailboxKey: mailboxKey,
+            scopeKey: Self.unlistedMessagesScopeKey(folderID)
+        ) else { return nil }
+        guard let messageIDs = try? JSONDecoder().decode(Set<String>.self, from: Data(json.utf8)) else {
+            throw MicrosoftGraphAccountStoreError.malformedStoredRecord
+        }
+        return messageIDs
+    }
+
+    public func setUnlistedMessageIDs(
+        _ messageIDs: Set<String>?,
+        accountID: String,
+        mailboxKey: String,
+        folderID: String
+    ) async throws {
+        try validate(folderID)
+        let json = try messageIDs.map { try String(decoding: JSONEncoder().encode($0), as: UTF8.self) }
+        try await writeDeltaLink(
+            json,
+            accountID: accountID,
+            mailboxKey: mailboxKey,
+            scopeKey: Self.unlistedMessagesScopeKey(folderID)
         )
     }
 
@@ -1652,6 +1714,16 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
 
     private static func messageDeltaScopeKey(_ folderID: String) -> String {
         "folder:\(folderID)"
+    }
+
+    // `graph_delta_links` holds one sync value per scope key. Folder IDs and unfinished full syncs share it so
+    // an older Brev build can still open the cache, which a schema version bump would prevent.
+    private static func unlistedMessagesScopeKey(_ folderID: String) -> String {
+        "unlisted:\(folderID)"
+    }
+
+    private static func wellKnownFolderScopeKey(_ name: String) -> String {
+        "wellknown:\(name)"
     }
 
     private func explainPlan(_ sql: String) throws -> [String] {

@@ -239,6 +239,40 @@
         }
       }
     },
+    "The message may have been delivered, but Microsoft 365 did not confirm it. Check Sent before trying again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The message may have been delivered, but Microsoft 365 did not confirm it. Check Sent before trying again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingen kan ha blitt levert, men Microsoft 365 bekreftet det ikke. Sjekk Sendte før du prøver igjen."
+          }
+        }
+      }
+    },
+    "Brev could not find the Deleted Items folder in this mailbox, so nothing was deleted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev could not find the Deleted Items folder in this mailbox, so nothing was deleted."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fant ikke mappen Slettede elementer i denne postkassen, så ingenting ble slettet."
+          }
+        }
+      }
+    },
     "Enter a valid shared mailbox email address.": {
       "extractionState": "manual",
       "localizations": {
