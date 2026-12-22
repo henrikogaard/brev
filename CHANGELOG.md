@@ -31,18 +31,19 @@ All notable changes to Brev are documented here.
 - Deleting a draft that exists only on this device asks first, because it can't go to Trash. You can't move, archive or report such a draft until it has been saved to the server, and rules and the assistant leave it alone.
 - A quick reply that Brev saved to Drafts stays there until the full composer has saved, sent or deleted its own copy. The quick reply bar doesn't touch that draft while it is in Outbox, scheduled or open in another window.
 - If you change a Gmail, JMAP or Microsoft 365 draft in another app, Brev opens the newest version. If you have also changed it in Brev, your text becomes a separate draft and nothing is overwritten.
+- Microsoft 365 drafts written in Outlook open with their text, links, basic formatting, simple tables and inline images. If you edit one in Brev, that simpler version replaces the original. If you send it unchanged, the original goes out.
 - If a Gmail, JMAP or Microsoft 365 draft is sent or deleted in another app while you edit it, Brev keeps your text in a new draft. Before it sends, it asks you to check Sent, because the message may already have gone out.
 - A JMAP or Microsoft 365 message is never saved or sent without an image or attachment that Brev can no longer read. Brev stops and tells you which file is missing.
 - If you sign in to a JMAP account again while a message is open, its text, attachments and inline images are kept.
 - Signing out of or removing a Gmail or JMAP account warns you about draft text that exists only on this device.
 - When Brev can't discard a draft or send a quick reply, it says why.
 - IMAP drafts keep their newest text and attachments after a full disk or an interrupted save.
-- Undo after deleting drafts can be tried again if the server refuses. A failed message can be sent again even if its draft is gone from the server.
+- Undo after deleting drafts can be tried again if the server refuses, and it brings back every draft you deleted while offline. A Gmail draft that you save again after deleting it offline is kept. A failed message can be sent again even if its draft is gone from the server.
 - After a crash, Brev reopens the latest version of a formatted draft with its text, formatting, inline images and attachments in place.
 - If the connection drops before a send is confirmed, Brev keeps the draft and asks you to check Sent before you try again. If it drops right after the server accepted the message, Brev counts it as sent and doesn't send it twice.
 - Closing a draft that you only opened leaves it as it is. When an IMAP server renumbers the Drafts folder, Brev no longer mixes up drafts.
 - An edit to an IMAP draft that couldn't be uploaded stays in Drafts, even if another device sent or deleted the server's copy.
-- Send Later holds a message for review if its draft changed or can't be verified. Canceling a schedule keeps newer edits. A Gmail message that is due while you are offline is tried again later. On IMAP accounts, Brev tells you at once if an attachment is missing.
+- Send Later holds a message for review if its draft changed or can't be verified. Canceling a schedule keeps newer edits, and the message is always back in Drafts. A Gmail message that is due while you are offline is tried again later. On IMAP accounts, Brev tells you at once if an attachment is missing.
 - The attachment reminder, the external recipient warning and S/MIME errors appear when you press Send, before the Undo Send countdown. The reminder also works in Norwegian.
 - Preview attachments before sending, insert images into the text, and pick recipients from contacts and recent mail.
 - Bulleted and numbered lists show their markers, and Return on an empty item ends the list.
@@ -78,7 +79,7 @@ All notable changes to Brev are documented here.
 - If a server may already have saved a new item, Brev checks for it or asks you, so you don't get two copies.
 - When a calendar, contact or task server is busy or down for a while, your changes wait and are sent later. A read-only calendar no longer asks you to sign in again.
 - Discarding a change that the server rejected brings back the server's version. Discarding a new item also removes its changed dates and any copy you moved to another list.
-- If the photo of a Google contact can't be uploaded or removed, Brev tries again with only the photo, so your later edits are kept. When you change a photo several times, the newest one is used. Brev asks before a delayed photo replaces one from another device.
+- If the photo of a Google contact can't be uploaded or removed, Brev tries again with only the photo, so your later edits are kept. When you change a photo several times, the one you chose last is used, and a photo that is still being sent doesn't hold back your other contacts. Brev asks before a delayed photo replaces one from another device.
 - Attach from Google Drive only offers choices that work for the file you picked.
 - All-day events stay on the same dates across time zones.
 - Pick a 12-hour or 24-hour clock. Week, Month and Agenda have new layouts on every device.
