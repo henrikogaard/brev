@@ -15,7 +15,7 @@ import BrevBackend
 import Foundation
 import Testing
 
-private actor MockGraphClient: MicrosoftGraphClientProtocol {
+actor MockGraphClient: MicrosoftGraphClientProtocol {
     var shouldFailNetwork = false
     var shouldFailConnectWithForbidden = false
     var profilesByScope: [String: MicrosoftGraphUserProfile] = [
@@ -94,6 +94,16 @@ private actor MockGraphClient: MicrosoftGraphClientProtocol {
     private(set) var deletedAttachments: [(messageID: String, attachmentID: String)] = []
     private var nextIDCounter = 1
     private var deltaCounter = 0
+    private var queuedFailures: [(callPrefix: String, error: MicrosoftGraphError)] = []
+
+    /// Records the next call that starts with `callPrefix`, then throws `error` once.
+    func failNext(_ callPrefix: String, with error: MicrosoftGraphError) {
+        queuedFailures.append((callPrefix, error))
+    }
+
+    func calls(_ prefix: String) -> [String] {
+        recordedCalls.filter { $0.hasPrefix(prefix) }
+    }
 
     func setExpireNextMessageDelta(for folderID: String) {
         expireNextMessageDeltaForFolders.insert(folderID)
@@ -127,6 +137,9 @@ private actor MockGraphClient: MicrosoftGraphClientProtocol {
         recordedCalls.append(call)
         if shouldFailNetwork {
             throw MicrosoftGraphError.networkFailure
+        }
+        if let index = queuedFailures.firstIndex(where: { call.hasPrefix($0.callPrefix) }) {
+            throw queuedFailures.remove(at: index).error
         }
     }
 

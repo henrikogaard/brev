@@ -2420,7 +2420,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             case .networkFailure:
                 return MailBackendError.network(underlying: graphError.localizedDescription)
             case .invalidURL, .insecureRedirect, .untrustedRedirect, .tooManyRedirects,
-                 .serverError, .httpError, .invalidResponse, .invalidMailboxAddress,
+                 .serverError, .httpError, .invalidResponse, .deliveryOutcomeUnknown, .invalidMailboxAddress,
                  .syncTokenExpired, .storeFailure:
                 return MailBackendError.backendSpecific(message: graphError.localizedDescription)
             }

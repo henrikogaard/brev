@@ -88,6 +88,8 @@ public enum MicrosoftGraphError: Error, Sendable, Equatable, LocalizedError, IMA
     case invalidResponse
     /// A transport-level connectivity failure occurred.
     case networkFailure
+    /// A send was dispatched but not confirmed. The mail may have been delivered, so it must not be resent automatically.
+    case deliveryOutcomeUnknown
     /// The supplied shared mailbox email address is malformed.
     case invalidMailboxAddress(String)
     /// The stored `@odata.deltaLink` expired (`410 Gone`) and requires a fresh full sync.
@@ -143,6 +145,11 @@ public enum MicrosoftGraphError: Error, Sendable, Equatable, LocalizedError, IMA
             return String(localized: "Microsoft 365 returned an unreadable response.", bundle: .module)
         case .networkFailure:
             return String(localized: "Could not reach Microsoft 365. Check your network connection.", bundle: .module)
+        case .deliveryOutcomeUnknown:
+            return String(
+                localized: "The message may have been delivered, but Microsoft 365 did not confirm it. Check Sent before trying again.",
+                bundle: .module
+            )
         case .invalidMailboxAddress:
             return String(localized: "Enter a valid shared mailbox email address.", bundle: .module)
         case .syncTokenExpired:

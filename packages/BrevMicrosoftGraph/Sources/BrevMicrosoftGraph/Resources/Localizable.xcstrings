@@ -239,6 +239,23 @@
         }
       }
     },
+    "The message may have been delivered, but Microsoft 365 did not confirm it. Check Sent before trying again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The message may have been delivered, but Microsoft 365 did not confirm it. Check Sent before trying again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingen kan ha blitt levert, men Microsoft 365 bekreftet det ikke. Sjekk Sendte før du prøver igjen."
+          }
+        }
+      }
+    },
     "Enter a valid shared mailbox email address.": {
       "extractionState": "manual",
       "localizations": {

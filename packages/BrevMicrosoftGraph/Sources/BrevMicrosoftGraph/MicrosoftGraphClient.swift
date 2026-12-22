@@ -98,6 +98,9 @@ public struct MicrosoftGraphHTTPResponse: Sendable, Equatable {
 /// Injectable HTTPS transport seam for `MicrosoftGraphClient`.
 public protocol MicrosoftGraphHTTPTransport: Sendable {
     /// Executes a single HTTPS request and returns its status, headers, and body.
+    ///
+    /// Connection failures are thrown as the original `URLError`, so the client can tell whether a
+    /// send failed before or after dispatch.
     func send(_ request: MicrosoftGraphHTTPRequest) async throws -> MicrosoftGraphHTTPResponse
 }
 
@@ -270,10 +273,7 @@ public final class URLSessionMicrosoftGraphHTTPTransport: NSObject, MicrosoftGra
             if let captured = takeLastRedirectError() {
                 throw captured
             }
-            if error is CancellationError {
-                throw error
-            }
-            throw MicrosoftGraphError.networkFailure
+            throw error
         }
 
         if let captured = takeLastRedirectError() {
@@ -997,7 +997,7 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
         let prefix = try scopePathPrefix(for: scope)
         let encodedID = MicrosoftGraphURLValidator.percentEncodePathSegment(id)
         let url = try endpointURL(path: "\(prefix)/messages/\(encodedID)/send")
-        _ = try await performAuthenticatedRequest(url: url, method: "POST")
+        _ = try await performAuthenticatedRequest(url: url, method: "POST", sendsMail: true)
     }
 
     /// Composes and sends a message directly via `POST /sendMail`.
@@ -1012,7 +1012,8 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
             url: url,
             method: "POST",
             extraHeaders: ["Content-Type": "application/json"],
-            body: body
+            body: body,
+            sendsMail: true
         )
     }
 
@@ -1188,7 +1189,8 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
         url: URL,
         method: String,
         extraHeaders: [String: String] = [:],
-        body: Data? = nil
+        body: Data? = nil,
+        sendsMail: Bool = false
     ) async throws -> MicrosoftGraphHTTPResponse {
         let validatedURL = try MicrosoftGraphURLValidator.validateHTTPSURL(url)
         var didRefreshAfter401 = false
@@ -1205,7 +1207,13 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
                 body: body,
                 allowCrossOriginRedirects: false
             )
-            let response = try await transport.send(request)
+            if sendsMail { try Task.checkCancellation() }
+            let response: MicrosoftGraphHTTPResponse
+            do {
+                response = try await transport.send(request)
+            } catch {
+                throw Self.mapTransportFailure(error, sendsMail: sendsMail)
+            }
 
             if (200 ... 299).contains(response.statusCode) {
                 return response
@@ -1229,8 +1237,42 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
                 throw MicrosoftGraphError.rateLimited(retryAfter: retryAfter)
             }
 
+            if sendsMail, (500 ... 599).contains(response.statusCode) {
+                // A gateway can fail after Exchange accepted the message.
+                throw MicrosoftGraphError.deliveryOutcomeUnknown
+            }
             throw mapErrorResponse(response, requestedURL: validatedURL)
         }
+    }
+
+    /// Connection failures that happen before any request bytes reach Microsoft 365.
+    private static let preDispatchFailureCodes: Set<URLError.Code> = [
+        .badURL, .unsupportedURL, .appTransportSecurityRequiresSecureConnection,
+        .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive,
+        .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost,
+        .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+        .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
+        .clientCertificateRequired, .clientCertificateRejected
+    ]
+
+    /// Maps a failed exchange. A send is retryable only when it provably never left the device.
+    private static func mapTransportFailure(_ error: any Error, sendsMail: Bool) -> any Error {
+        if sendsMail {
+            switch error {
+            case let urlError as URLError where preDispatchFailureCodes.contains(urlError.code):
+                return MicrosoftGraphError.networkFailure
+            case MicrosoftGraphError.invalidURL, MicrosoftGraphError.insecureRedirect,
+                 MicrosoftGraphError.untrustedRedirect, MicrosoftGraphError.tooManyRedirects:
+                // The request was not sent, or the server answered with a redirect instead of accepting it.
+                return error
+            default:
+                return MicrosoftGraphError.deliveryOutcomeUnknown
+            }
+        }
+        if error is MicrosoftGraphError || error is CancellationError {
+            return error
+        }
+        return MicrosoftGraphError.networkFailure
     }
 
     private func fetchAccessToken(forceRefresh: Bool) async throws -> String {

@@ -217,6 +217,87 @@ struct MicrosoftGraphClientTests {
         #expect(await sleeps.delays == [5])
     }
 
+    // MARK: Send delivery outcome
+
+    @Test(
+        "a send that fails before dispatch stays a retryable network error",
+        arguments: [URLError.Code.notConnectedToInternet, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost]
+    )
+    func preDispatchSendFailureIsRetryable(code: URLError.Code) async throws {
+        let (client, transport) = try Self.makeClient { _ in throw URLError(code) }
+        await #expect(throws: MicrosoftGraphError.networkFailure) { try await client.sendMail(Self.sendRequest) }
+        await #expect(throws: MicrosoftGraphError.networkFailure) { try await client.sendDraft(id: "draft-1") }
+        #expect(await transport.recordedRequests.count == 2)
+    }
+
+    @Test(
+        "a send that loses its response after dispatch has an unknown outcome and is posted once",
+        arguments: [URLError.Code.timedOut, .networkConnectionLost, .badServerResponse, .cannotParseResponse, .cancelled]
+    )
+    func postDispatchSendFailureIsUnknown(code: URLError.Code) async throws {
+        let (client, transport) = try Self.makeClient { _ in throw URLError(code) }
+        await #expect(throws: MicrosoftGraphError.deliveryOutcomeUnknown) { try await client.sendMail(Self.sendRequest) }
+        await #expect(throws: MicrosoftGraphError.deliveryOutcomeUnknown) { try await client.sendDraft(id: "draft-1") }
+        #expect(await transport.recordedRequests.count == 2)
+        // Requests that do not send mail keep their ordinary network error.
+        await #expect(throws: MicrosoftGraphError.networkFailure) { try await client.fetchProfile() }
+    }
+
+    @Test("a 5xx or unusable send response is unknown, while a rejection is final")
+    func sendResponseClassification() async throws {
+        for status in [500, 502, 503, 504] {
+            let (client, transport) = try Self.makeClient { request in
+                Self.jsonResponse("<html>Bad gateway</html>", statusCode: status, url: request.url)
+            }
+            await #expect(throws: MicrosoftGraphError.deliveryOutcomeUnknown) { try await client.sendMail(Self.sendRequest) }
+            #expect(await transport.recordedRequests.count == 1)
+        }
+        let (unusable, _) = try Self.makeClient { _ in throw MicrosoftGraphError.invalidResponse }
+        await #expect(throws: MicrosoftGraphError.deliveryOutcomeUnknown) { try await unusable.sendMail(Self.sendRequest) }
+        let (rejected, _) = try Self.makeClient { request in
+            Self.jsonResponse(#"{"error":{"code":"ErrorInvalidRecipients"}}"#, statusCode: 400, url: request.url)
+        }
+        await #expect(throws: MicrosoftGraphError.httpError(statusCode: 400, code: "ErrorInvalidRecipients", message: nil)) {
+            try await rejected.sendMail(Self.sendRequest)
+        }
+    }
+
+    @Test("the URLSession transport keeps the failure phase a send needs")
+    func urlSessionTransportKeepsFailurePhase() async throws {
+        for (stub, expected) in [
+            (TimedOutURLProtocol.self as AnyClass, MicrosoftGraphError.deliveryOutcomeUnknown),
+            (OfflineURLProtocol.self as AnyClass, MicrosoftGraphError.networkFailure)
+        ] {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [stub]
+            let client = try MicrosoftGraphClient(
+                transport: URLSessionMicrosoftGraphHTTPTransport(configuration: configuration),
+                tokenProvider: SequenceTokenProvider(tokens: ["tok"])
+            )
+            await #expect(throws: expected) { try await client.sendMail(Self.sendRequest) }
+        }
+    }
+
+    private static let sendRequest = MicrosoftGraphSendMailRequest(
+        message: MicrosoftGraphDraftPayload(
+            subject: "Offer",
+            body: MicrosoftGraphItemBody(contentType: "html", content: "<p>Hi</p>"),
+            toRecipients: [MicrosoftGraphRecipient(correspondent: Correspondent(email: "bob@contoso.com"))]
+        )
+    )
+
+    private static func makeClient(
+        handler: @escaping @Sendable (MicrosoftGraphHTTPRequest) async throws -> MicrosoftGraphHTTPResponse
+    ) throws -> (MicrosoftGraphClient, MockGraphTransport) {
+        let transport = MockGraphTransport(handler: handler)
+        let client = try MicrosoftGraphClient(
+            transport: transport,
+            tokenProvider: SequenceTokenProvider(tokens: ["tok"]),
+            sleep: { _ in }
+        )
+        return (client, transport)
+    }
+
     // MARK: Pagination, delta sync, MIME $value, attachments, categories, drafts/send, search, shared mailboxes
 
     @Test("follows @odata.nextLink across pages for folder and message delta sync and handles 410 expiration")
@@ -402,4 +483,21 @@ private actor ActorCounter {
         value += 1
         return value
     }
+}
+
+/// Fails every request with one `URLError`, without touching the network.
+private class FailingURLProtocol: URLProtocol {
+    class var failureCode: URLError.Code { .unknown }
+    override class func canInit(with _: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(Self.failureCode)) }
+    override func stopLoading() {}
+}
+
+private final class TimedOutURLProtocol: FailingURLProtocol {
+    override class var failureCode: URLError.Code { .timedOut }
+}
+
+private final class OfflineURLProtocol: FailingURLProtocol {
+    override class var failureCode: URLError.Code { .notConnectedToInternet }
 }
