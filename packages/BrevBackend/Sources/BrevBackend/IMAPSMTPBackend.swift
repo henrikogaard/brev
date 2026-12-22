@@ -4716,7 +4716,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             Folder(
                 id: listing.path,
                 name: listing.displayName,
-                role: listing.role,
+                role: IMAPFolderListing.isPrimary(listing, in: selectableListings) ? listing.role : .custom,
                 parentID: parentID(
                     for: listing,
                     selectablePaths: selectablePaths,
