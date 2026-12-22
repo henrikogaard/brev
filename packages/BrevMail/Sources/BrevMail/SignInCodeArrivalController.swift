@@ -153,6 +153,7 @@ public final class SignInCodeArrivalController {
         else { return }
         let batch = messageIDs.prefix(Self.maxMessagesPerEvent)
         let batchEnd = nextInspectionID + UInt64(batch.count)
+        let observedAt = Date()
         for messageID in batch {
             nextInspectionID += 1
             let taskID = nextInspectionID
@@ -170,6 +171,7 @@ public final class SignInCodeArrivalController {
                 await inspect(
                     inspectionID: taskID,
                     batchEnd: batchEnd,
+                    observedAt: observedAt,
                     messageID: messageID,
                     folderID: folderID,
                     backend: backend,
@@ -199,6 +201,7 @@ public final class SignInCodeArrivalController {
     private func inspect(
         inspectionID: UInt64,
         batchEnd: UInt64,
+        observedAt: Date,
         messageID: String,
         folderID: String,
         backend: any MailBackend,
@@ -228,8 +231,13 @@ public final class SignInCodeArrivalController {
             content = .link(destination: destination, host: host)
         }
         guard !Task.isCancelled else { return }
-        let metadata = await senderMetadata(for: messageID, in: folder, backend: backend)
-        guard !Task.isCancelled else { return }
+        // A slow body fetch must not restart the provider's freshness window.
+        guard let metadata = await senderMetadata(for: messageID, in: folder, backend: backend),
+              !Task.isCancelled else { return }
+        let receivedAt = min(metadata.receivedAt, observedAt)
+        let now = Date()
+        guard now.timeIntervalSince(receivedAt) < SignInCodeNotificationPolicy.freshnessWindow,
+              metadata.receivedAt.timeIntervalSince(now) < SignInCodeNotificationPolicy.freshnessWindow else { return }
         let latestConsent = settings().accountOverride(for: accountID)
         switch content {
         case .code: guard latestConsent.codesEnabled else { return }
@@ -242,14 +250,14 @@ public final class SignInCodeArrivalController {
             sender: metadata.sender,
             content: content,
             timeout: SignInCodeSettings.panelTimeout,
-            receivedAt: Date(),
+            receivedAt: receivedAt,
             senderDomain: domain
         )
         // Separate events keep their local order. Within a refresh use provider
         // delivery time, never the sender's Date header or body fetch completion order.
         if let sender = presentation.replacementSender {
             let arrival = Arrival(
-                batchEnd: batchEnd, deliveredAt: metadata.receivedAt ?? .distantPast, inspectionID: inspectionID
+                batchEnd: batchEnd, deliveredAt: metadata.receivedAt, inspectionID: inspectionID
             )
             if let previous = lastPresented[accountID]?[sender], previous.isNewer(than: arrival) { return }
             lastPresented[accountID, default: [:]][sender] = arrival
@@ -262,15 +270,23 @@ public final class SignInCodeArrivalController {
         return consent.codesEnabled || consent.linksEnabled
     }
 
-    /// The sender's display name and message date from the folder's first page.
+    /// Look up the exact delivery first. The sender-supplied Date header is never a freshness signal.
     private func senderMetadata(
         for messageID: String,
         in folder: Folder,
         backend: any MailBackend
-    ) async -> (sender: String, receivedAt: Date?) {
-        let headers = await (try? backend.messages(in: folder, pageToken: nil).headers) ?? []
-        guard let header = headers.first(where: { $0.id == messageID }) else { return ("", nil) }
+    ) async -> (sender: String, receivedAt: Date)? {
+        var match: MessageHeader?
+        if backend.extendedCapabilities.contains(.cachedMessageHeaders) {
+            match = await backend.extensionService(CachedMessageHeaderProviding.self)?
+                .cachedMessageHeader(messageID: messageID, folderID: folder.id)
+        }
+        if match?.internalDate == nil {
+            let page = try? await backend.messages(in: folder, pageToken: nil)
+            match = page?.headers.first { $0.id == messageID }
+        }
+        guard let header = match, let receivedAt = header.internalDate else { return nil }
         let name = header.from.name?.trimmingCharacters(in: .whitespaces) ?? ""
-        return (name.isEmpty ? header.from.email : name, header.internalDate)
+        return (name.isEmpty ? header.from.email : name, receivedAt)
     }
 }

@@ -989,6 +989,7 @@ struct AccountsSection: View {
         guard let primaryMailbox else { return }
         let sid = MailSourceID(accountID: account.id, mailboxID: primaryMailbox.id)
         await manager.dismissConflict(id: conflict.id, sourceID: sid)
+        await loadConflicts(for: account)
     }
 
     private func dismissAllConflicts(account: BrevAccount) async {
@@ -1000,7 +1001,7 @@ struct AccountsSection: View {
         guard let primaryMailbox else { return }
         let sid = MailSourceID(accountID: account.id, mailboxID: primaryMailbox.id)
         await manager.dismissAllConflicts(for: sid)
-        conflictsByAccountID[account.id] = []
+        await loadConflicts(for: account)
     }
 
     private func retryConflict(_ conflict: ReplayConflict, account: BrevAccount) async {
@@ -1011,7 +1012,11 @@ struct AccountsSection: View {
         let primaryMailbox = mailboxes.first(where: \.isPrimary) ?? mailboxes.first
         guard let primaryMailbox else { return }
         let sid = MailSourceID(accountID: account.id, mailboxID: primaryMailbox.id)
-        try? await repairer.retryConflict(id: conflict.id, sourceID: sid)
+        // A changed draft may no longer be eligible. Only the backend can confirm removal.
+        do {
+            try await repairer.retryConflict(id: conflict.id, sourceID: sid)
+            await loadConflicts(for: account)
+        } catch { return }
     }
 
     private func retrySync(account: BrevAccount) async {
@@ -1023,6 +1028,7 @@ struct AccountsSection: View {
         guard let primaryMailbox else { return }
         let sid = MailSourceID(accountID: account.id, mailboxID: primaryMailbox.id)
         try? await repairer.retrySync(for: sid)
+        await loadConflicts(for: account)
     }
 
     /// Binding used by the `.sheet(item:)` modifier. Maps `conflictReviewAccountID`

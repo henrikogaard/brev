@@ -434,9 +434,9 @@ actor IMAPSMTPBackendState {
         emit(.messagesAdded(folderID: folderID, messageIDs: addedIDs))
     }
 
-    func stageDraft(_ draft: Draft) -> Draft {
+    func stageDraft(_ draft: Draft, assignLocalID: Bool = true) -> Draft {
         var saved = draft
-        if saved.remoteID == nil {
+        if assignLocalID, saved.remoteID == nil {
             saved.remoteID = "imap-local-draft-\(saved.id)"
         }
         stagedDraftsByID[saved.id] = saved
@@ -634,11 +634,13 @@ struct StagedAttachment: Sendable, Hashable {
 
 // MARK: - Scheduled send support
 
-enum IMAPScheduledReviewReason: String, Codable, Sendable { case draftUnavailable, retryLimit, deliveryUncertain }
+enum IMAPScheduledReviewReason: String, Codable, Sendable { case draftUnavailable, draftChanged, retryLimit, deliveryUncertain }
 
 struct ScheduledDraftEntry: Codable, Sendable, Hashable {
     let draftID: String
     let scheduledFor: Date
+    /// Bind delivery to the submitted draft even when a different editor reuses its ID.
+    let draftRevision: Data?
     /// A claimed entry never expires into automatic resend after interruption.
     var claimedAt: Date?
     /// Number of failed delivery attempts, used to compute `nextAttemptAt`.
@@ -651,6 +653,7 @@ struct ScheduledDraftEntry: Codable, Sendable, Hashable {
     init(
         draftID: String,
         scheduledFor: Date,
+        draftRevision: Data? = nil,
         claimedAt: Date? = nil,
         attemptCount: Int = 0,
         nextAttemptAt: Date? = nil,
@@ -658,6 +661,7 @@ struct ScheduledDraftEntry: Codable, Sendable, Hashable {
     ) {
         self.draftID = draftID
         self.scheduledFor = scheduledFor
+        self.draftRevision = draftRevision
         self.claimedAt = claimedAt
         self.attemptCount = attemptCount
         self.nextAttemptAt = nextAttemptAt
@@ -668,11 +672,17 @@ struct ScheduledDraftEntry: Codable, Sendable, Hashable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         draftID = try container.decode(String.self, forKey: .draftID)
         scheduledFor = try container.decode(Date.self, forKey: .scheduledFor)
+        draftRevision = try container.decodeIfPresent(Data.self, forKey: .draftRevision)
         // Tolerate entries persisted before the lease/backoff fields existed.
         claimedAt = try container.decodeIfPresent(Date.self, forKey: .claimedAt)
         attemptCount = try container.decodeIfPresent(Int.self, forKey: .attemptCount) ?? 0
         nextAttemptAt = try container.decodeIfPresent(Date.self, forKey: .nextAttemptAt)
         reviewReason = try container.decodeIfPresent(IMAPScheduledReviewReason.self, forKey: .reviewReason)
+    }
+
+    func matches(_ draft: Draft) -> Bool {
+        guard let draftRevision else { return false }
+        return (try? PendingMutation.revision(of: draft)) == draftRevision
     }
 }
 
@@ -810,7 +820,9 @@ final class ScheduledSendStore: @unchecked Sendable {
             guard (entries[index].claimedAt == nil && entries[index].reviewReason == nil) || allowClaimed
             else { throw ScheduledSendEditingError.busy }
             if let date {
-                entries[index] = ScheduledDraftEntry(draftID: draftID, scheduledFor: date)
+                entries[index] = ScheduledDraftEntry(
+                    draftID: draftID, scheduledFor: date, draftRevision: entries[index].draftRevision
+                )
             } else {
                 entries.remove(at: index)
             }

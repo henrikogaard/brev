@@ -207,7 +207,7 @@ public struct PIMDAVTaskWriter: Sendable {
         }
         request.httpBody = Data(ics.utf8)
         let (_, response) = try await send(request)
-        try requireSuccess(response, allowed: 200 ..< 300)
+        try requireSuccess(response, allowed: [200, 201, 204])
         return WriteResult(
             etag: response.value(forHTTPHeaderField: "ETag"),
             resourceURL: resourceURL

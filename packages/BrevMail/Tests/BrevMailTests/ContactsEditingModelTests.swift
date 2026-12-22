@@ -89,6 +89,7 @@ struct ContactsEditingModelTests {
             case create(PIMContact, PIMCollection.ID?)
             case update(PIMContact, PIMSource.ID)
             case delete(PIMContact)
+            case move(PIMContact, PIMCollection.ID, PIMCollection.ID)
         }
 
         private(set) var calls: [Call] = []
@@ -116,6 +117,16 @@ struct ContactsEditingModelTests {
             source: PIMSource
         ) async throws -> PIMContact {
             calls.append(.update(contact, source.id))
+            return contact
+        }
+
+        func move(
+            _ contact: PIMContact,
+            from origin: PIMCollection,
+            to destination: PIMCollection,
+            source: PIMSource
+        ) async throws -> PIMContact {
+            calls.append(.move(contact, origin.id, destination.id))
             return contact
         }
 
@@ -345,7 +356,7 @@ struct ContactsEditingModelTests {
         #expect(writer.calls.count == 1)
     }
 
-    @Test("a CardDAV move creates in the target book then deletes")
+    @Test("a CardDAV move preserves the original identity for the conditional write")
     func saveMoves() async throws {
         let (model, writer) = try await makeModel(
             sources: [Self.source(id: "s1"), Self.source(id: "other", provider: .google)],
@@ -362,22 +373,18 @@ struct ContactsEditingModelTests {
 
         _ = try await model.save(draft)
 
-        #expect(writer.calls.count == 2)
-        guard case .create(let created, let createBook) = writer.calls[0],
-              case .delete(let deleted) = writer.calls[1]
-        else {
-            Issue.record("expected create(book2) then delete(original)")
+        #expect(writer.calls.count == 1)
+        guard case .move(let contact, let origin, let destination) = writer.calls.first else {
+            Issue.record("expected a single move")
             return
         }
-        #expect(createBook == "book2")
-        #expect(created.sourceID == "s1")
-        #expect(deleted.sourceID == "s1")
-        // The UID survives the move; the href does not.
-        #expect(created.uid == "uid-c1@brev")
-        #expect(
-            deleted.providerItemKey
-                == "https://dav.example.com/c/c1.vcf"
-        )
+        #expect(origin == "book1")
+        #expect(destination == "book2")
+        #expect(contact.sourceID == "s1")
+        #expect(contact.collectionID == origin)
+        #expect(contact.uid == "uid-c1@brev")
+        #expect(contact.providerItemKey == "https://dav.example.com/c/c1.vcf")
+        #expect(contact.providerVersion == Self.contact().providerVersion)
     }
 
     @Test("new contacts keep groups between books but never carry them to another account")

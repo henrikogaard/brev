@@ -103,6 +103,19 @@ struct OfflineMutationProcessorTests {
         #expect(try await queue.pending().isEmpty)
     }
 
+    @Test("an unverifiable staged send directs the user back to Drafts without exposing its local ID")
+    func stagedDraftNeedsReview() async throws {
+        let queue = try makeQueue()
+        let key = "private-local-key"
+        try await queue.enqueue(PendingMutation(kind: .sendStagedDraft(stagedDraftID: key), messageIDs: []))
+        let applier = FakeApplier(outcomes: [.fail(.notFound(id: key))])
+        let result = try await OfflineMutationProcessor(queue: queue, applier: applier).process()
+        let conflict = try #require(result.conflicts.first)
+        #expect(conflict.reason == .targetMissing)
+        #expect(!conflict.message.contains(key))
+        #expect(try await queue.pending().isEmpty)
+    }
+
     @Test("permissionDenied becomes a rejectedByServer conflict")
     func rejectedConflict() async throws {
         let queue = try makeQueue()

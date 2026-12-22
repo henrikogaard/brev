@@ -146,6 +146,15 @@ struct PIMEditorConflictSnapshotTests {
             throw PIMContactWriteService.WriteError.conflict
         }
 
+        func move(
+            _ contact: PIMContact,
+            from origin: PIMCollection,
+            to destination: PIMCollection,
+            source: PIMSource
+        ) async throws -> PIMContact {
+            throw PIMContactWriteService.WriteError.conflict
+        }
+
         func delete(
             _ contact: PIMContact,
             source: PIMSource

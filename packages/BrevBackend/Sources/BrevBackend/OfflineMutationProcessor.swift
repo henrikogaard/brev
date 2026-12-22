@@ -25,6 +25,11 @@ public protocol MutationApplying: Sendable {
     func apply(_ mutation: PendingMutation) async throws
 }
 
+/// The provider cannot establish whether an outbound message was delivered.
+enum MutationReplayError: Error {
+    case deliveryUncertain
+}
+
 // MARK: - Result
 
 /// Summary of one `process()` pass over the queue.
@@ -62,6 +67,7 @@ public struct MutationProcessingResult: Sendable, Equatable {
 /// deterministic).
 public actor OfflineMutationProcessor {
     private let queue: OfflineMutationQueue
+    private let conflictStore: (any OfflineMutationConflictStore)?
     private let applier: MutationApplying
     private let maxAttempts: Int
     private let backoff: @Sendable (Int) -> Duration
@@ -70,11 +76,13 @@ public actor OfflineMutationProcessor {
     public init(
         queue: OfflineMutationQueue,
         applier: MutationApplying,
+        conflictStore: (any OfflineMutationConflictStore)? = nil,
         maxAttempts: Int = 5,
         backoff: @escaping @Sendable (Int) -> Duration = { _ in .zero },
         sleeper: @escaping @Sendable (Duration) async -> Void = { _ in }
     ) {
         self.queue = queue
+        self.conflictStore = conflictStore
         self.applier = applier
         self.maxAttempts = max(1, maxAttempts)
         self.backoff = backoff
@@ -111,25 +119,41 @@ public actor OfflineMutationProcessor {
             if delay != .zero { await sleeper(delay) }
 
             do {
+                if mutation.deliveryHeldForReview == true { throw MutationReplayError.deliveryUncertain }
                 try await applier.apply(mutation)
                 try await queue.remove(id: mutation.id)
                 result.succeeded.append(mutation)
+            } catch MutationReplayError.deliveryUncertain {
+                // Persist the hold before moving the intent to a different store. A failed
+                // handoff can retry the write, never the SMTP submission.
+                mutation.deliveryHeldForReview = true
+                try await queue.update(mutation)
+                let conflict = MutationConflict(
+                    mutation: mutation,
+                    reason: .deliveryUncertain,
+                    message: String(
+                        localized: "The message may have been delivered. Check Sent before retrying.", bundle: .module
+                    )
+                )
+                try await record(conflict)
+                result.conflicts.append(conflict)
             } catch let error as MailBackendError {
                 if let conflict = permanentConflict(for: mutation, error: error) {
-                    try await queue.remove(id: mutation.id)
+                    try await record(conflict)
                     result.conflicts.append(conflict)
                     continue
                 }
                 // Transient: bump attempt; exhaust into a conflict if needed.
                 mutation.attempt += 1
                 if mutation.attempt >= maxAttempts {
-                    try await queue.remove(id: mutation.id)
-                    result.conflicts.append(MutationConflict(
+                    let conflict = MutationConflict(
                         mutation: mutation,
                         reason: .retriesExhausted,
                         message: "Gave up after \(mutation.attempt) attempts: "
                             + error.userFacingMessage
-                    ))
+                    )
+                    try await record(conflict)
+                    result.conflicts.append(conflict)
                 } else {
                     try await queue.update(mutation)
                     result.retrying.append(mutation)
@@ -138,12 +162,13 @@ public actor OfflineMutationProcessor {
                 // Non-backend error: treat as transient.
                 mutation.attempt += 1
                 if mutation.attempt >= maxAttempts {
-                    try await queue.remove(id: mutation.id)
-                    result.conflicts.append(MutationConflict(
+                    let conflict = MutationConflict(
                         mutation: mutation,
                         reason: .retriesExhausted,
                         message: "Gave up after \(mutation.attempt) attempts."
-                    ))
+                    )
+                    try await record(conflict)
+                    result.conflicts.append(conflict)
                 } else {
                     try await queue.update(mutation)
                     result.retrying.append(mutation)
@@ -151,6 +176,11 @@ public actor OfflineMutationProcessor {
             }
         }
         return result
+    }
+
+    private func record(_ conflict: MutationConflict) async throws {
+        try await conflictStore?.append([conflict])
+        try await queue.remove(id: conflict.mutation.id)
     }
 
     /// Classifies a backend error as an immediately-permanent conflict,
@@ -161,6 +191,16 @@ public actor OfflineMutationProcessor {
     ) -> MutationConflict? {
         switch error {
         case .notFound(let id):
+            if case .sendStagedDraft = mutation.kind {
+                return MutationConflict(
+                    mutation: mutation,
+                    reason: .targetMissing,
+                    message: String(
+                        localized: "The queued draft could not be verified. Review it in Drafts before sending again.",
+                        bundle: .module
+                    )
+                )
+            }
             return MutationConflict(
                 mutation: mutation,
                 reason: .targetMissing,

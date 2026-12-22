@@ -83,7 +83,7 @@ public protocol CachedInboxUIDProviding: BackendExtensionService {
 
 public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, MutationApplying, CachedMessageHeaderProviding,
     BoundedCachedHeaderProviding, CachedInboxUIDProviding,
-    SyncHealthReporting, SyncConflictReviewing, SyncHealthRepairing, MailboxBackgroundRefreshing,
+    SyncHealthReporting, SyncConflictReviewing, SyncConflictManaging, SyncHealthRepairing, MailboxBackgroundRefreshing,
     OutboxManaging, ScheduledSendEditing, ProgressiveMailSearching, CardDAVContactSyncSupporting, MessageLabelManaging,
     CachedConversationProviding, RelatedConversationLoading, LocalDraftAttachmentProviding, @unchecked Sendable {
     private static let bodyFetchLogger = Logger(
@@ -2411,6 +2411,14 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
            ) {
             return nil
         }
+        // Older UIDs can still prove attachment ownership. They cannot prove
+        // that an earlier draft is safe to reopen, even after the current one was discarded.
+        if messageID != draft.id {
+            guard draft.remoteID == messageID,
+                  let current = await draftStagingStore?.draft(accountID: account.id, draftID: draft.id),
+                  sameIMAPDraft(current, draft)
+            else { throw MailBackendError.notFound(id: messageID) }
+        }
         return draft
     }
 
@@ -2422,7 +2430,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     /// Reads only complete payloads belonging to the canonical locally staged draft.
     public func localDraftAttachments(for draft: Draft) async throws -> [MIMEMessageAttachment] {
         guard let canonical = await draftStagingStore?.draft(accountID: account.id, draftID: draft.id),
-              canonical == draft else { throw MailBackendError.notFound(id: draft.id) }
+              sameIMAPDraft(canonical, draft) else { throw MailBackendError.notFound(id: draft.id) }
         var result: [MIMEMessageAttachment] = []
         for id in canonical.attachmentIDs {
             guard let attachment = await draftStagingStore?.attachment(accountID: account.id, attachmentID: id) else {
@@ -2469,6 +2477,11 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         let remoteID: Draft.ID?
         let staged: Draft?
         let stored: Draft?
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.id == rhs.id && lhs.remoteID == rhs.remoteID
+                && sameIMAPDraft(lhs.staged, rhs.staged) && sameIMAPDraft(lhs.stored, rhs.stored)
+        }
     }
 
     private func draftRemovalSnapshot(
@@ -2494,8 +2507,8 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
 
         if let confirmedRemoteID, (try? Self.messageReference(from: confirmedRemoteID)) != nil {
             let alias = confirmedRemoteID == draftID ? requested : await copies(of: confirmedRemoteID)
-            guard alias.staged == nil || alias.staged == local.staged,
-                  alias.stored == nil || alias.stored == local.stored
+            guard alias.staged == nil || sameIMAPDraft(alias.staged, local.staged),
+                  alias.stored == nil || sameIMAPDraft(alias.stored, local.stored)
             else { throw MailBackendError.notFound(id: draftID) }
         }
         return DraftRemovalSnapshot(id: localID, remoteID: confirmedRemoteID, staged: local.staged, stored: local.stored)
@@ -2553,17 +2566,28 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         return try await send(draft: draft)
     }
 
-    private func performImmediateSend(draft: Draft, scheduledGeneration: UUID? = nil) async throws -> SendResult {
+    private func performImmediateSend(
+        draft: Draft,
+        scheduledGeneration: UUID? = nil,
+        requiresStagedRevision: Bool = false
+    ) async throws -> SendResult {
         // Capture staged content before SMTP. The submitted draft can contain
         // legitimate last-minute edits that have not yet been autosaved.
         let snapshot = try? await draftRemovalSnapshot(
             draftID: draft.id, confirmedRemoteID: draft.remoteID, allowUnstaged: true
         )
+        if requiresStagedRevision {
+            // The durable stage owns the send. A stale in-memory alias can block
+            // cleanup without invalidating that exact submitted revision.
+            let current = await draftStagingStore?.draft(accountID: account.id, draftID: draft.id)
+            guard sameIMAPDraft(current, draft) else { throw MailBackendError.notFound(id: draft.id) }
+        }
         let revision = try PendingMutation.revision(of: draft)
         if let sentMessageLedger, sentMessageLedger.contains(draftID: draft.id, accountID: account.id, revision: revision) {
             // A replay can encounter another local edit under the same UID.
             // The pre-send snapshot alone cannot identify it on a second attempt.
-            if let snapshot, [snapshot.staged, snapshot.stored].compactMap({ $0 }).contains(where: { $0 != draft }) {
+            if let snapshot,
+               [snapshot.staged, snapshot.stored].compactMap({ $0 }).contains(where: { !sameIMAPDraft($0, draft) }) {
                 return SendResult(warnings: [.remoteDraftCleanupFailed])
             }
             let warning = await finishSentDraftCleanup(
@@ -3013,7 +3037,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         return result
     }
 
-    private func scheduleSend(draft: Draft) async throws -> SendResult {
+    private func scheduleSend(draft: Draft, requiresStagedRevision: Bool = false) async throws -> SendResult {
         try await state.requireConnected()
         guard let scheduledFor = draft.scheduledFor, scheduledFor.timeIntervalSince1970.isFinite else {
             throw ScheduledSendEditingError.invalidDate
@@ -3024,18 +3048,29 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 throw ScheduledSendEditingError.busy
             }
             guard let draftStagingStore = self.draftStagingStore else { throw ScheduledSendEditingError.stagingUnavailable }
-            await draftStagingStore.setDraft(draft, accountID: self.account.id)
-            guard await draftStagingStore.draft(accountID: self.account.id, draftID: draft.id) == draft else {
+            if !requiresStagedRevision {
+                await draftStagingStore.setDraft(draft, accountID: self.account.id)
+            }
+            let staged = await draftStagingStore.draft(accountID: self.account.id, draftID: draft.id)
+            guard sameIMAPDraft(staged, draft) else {
+                if requiresStagedRevision { throw MailBackendError.notFound(id: draft.id) }
                 throw ScheduledSendEditingError.stagingUnavailable
             }
             self.scheduledSubjectLock.withLock { self.scheduledSubjects[draft.id] = draft.subject }
-            self.scheduledSendStore.add(
-                entry: ScheduledDraftEntry(draftID: draft.id, scheduledFor: scheduledFor),
+            try self.scheduledSendStore.add(
+                entry: ScheduledDraftEntry(
+                    draftID: draft.id, scheduledFor: scheduledFor, draftRevision: PendingMutation.revision(of: draft)
+                ),
                 accountID: self.account.id
             )
             await self.emit([.outboxChanged])
             return SendResult(sentMessageID: nil, scheduledFor: scheduledFor)
         }
+    }
+
+    private static func isUncertainDelivery(_ error: any Error) -> Bool {
+        if case SMTPClientError.deliveryOutcomeUnknown = error { return true }
+        return error is CancellationError || Task.isCancelled || (error as? URLError)?.code == .cancelled
     }
 
     private func deliverDueScheduledDrafts() async {
@@ -3065,28 +3100,26 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 }
                 guard let entry = claimed else { continue }
                 // Keep unavailable content visible instead of silently discarding intent.
-                guard let draft = await draftStagingStore?.draft(accountID: account.id, draftID: entry.draftID) else {
+                let staged = await draftStagingStore?.draft(accountID: account.id, draftID: entry.draftID)
+                guard let draft = staged, entry.matches(draft) else {
                     try await scheduledEditingLifetime.perform(generation: generation) {
                         self.scheduledSendStore.holdForReview(
                             draftID: entry.draftID,
                             accountID: self.account.id,
-                            reason: .draftUnavailable
+                            reason: staged == nil ? .draftUnavailable : .draftChanged
                         )
                     }
                     continue
                 }
                 do {
-                    _ = try await performImmediateSend(draft: draft, scheduledGeneration: generation)
+                    _ = try await performImmediateSend(
+                        draft: draft, scheduledGeneration: generation, requiresStagedRevision: true
+                    )
                     try await scheduledEditingLifetime.perform(generation: generation) {
                         self.scheduledSendStore.remove(draftID: draft.id, accountID: self.account.id)
                     }
                 } catch {
-                    let uncertain: Bool
-                    if case SMTPClientError.deliveryOutcomeUnknown = error {
-                        uncertain = true
-                    } else {
-                        uncertain = error is CancellationError || Task.isCancelled || (error as? URLError)?.code == .cancelled
-                    }
+                    let uncertain = Self.isUncertainDelivery(error)
                     try await scheduledEditingLifetime.perform(generation: generation) {
                         if uncertain {
                             // DATA may already be accepted. Outbox is the single
@@ -3126,6 +3159,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 .claimedAt == nil ? .waiting : (scheduledWorkGate.isDelivering($0.draftID) ? .delivering : .needsReview)
             let error: String?
             switch $0.reviewReason {
+            case .draftChanged: error = ScheduledSendEditingError.draftChanged.errorDescription
             case .draftUnavailable: error = String(
                     localized: "The local draft is unavailable. Restore it before retrying, or cancel the schedule.",
                     bundle: .module
@@ -3156,6 +3190,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
               var draft = await draftStagingStore?.draft(accountID: account.id, draftID: id) else {
             throw ScheduledSendEditingError.notFound
         }
+        guard entry.matches(draft) else { throw ScheduledSendEditingError.draftChanged }
         draft.scheduledFor = entry.scheduledFor
         scheduledSubjectLock.withLock { scheduledSubjects[id] = draft.subject }
         return draft
@@ -3164,19 +3199,23 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     /// Withdraws a waiting schedule, keeping its editable message content.
     public func cancelScheduledSend(id: String) async throws -> Draft? {
         try await withScheduledEditing(draftID: id) {
-            guard self.scheduledSendStore.entries(accountID: self.account.id).contains(where: { $0.draftID == id }) else {
+            let entries = self.scheduledSendStore.entries(accountID: self.account.id)
+            guard let entry = entries.first(where: { $0.draftID == id }) else {
                 throw ScheduledSendEditingError.notFound
             }
-            var draft = await self.draftStagingStore?.draft(accountID: self.account.id, draftID: id)
-            draft?.scheduledFor = nil
-            if let draft {
-                await self.draftStagingStore?.setDraft(draft, accountID: self.account.id)
-                guard await self.draftStagingStore?.draft(accountID: self.account.id, draftID: id) == draft else {
+            // Withdrawing an obsolete schedule must not edit the replacement draft.
+            var draft: Draft?
+            if let store = self.draftStagingStore,
+               let stored = await store.draft(accountID: self.account.id, draftID: id), entry.matches(stored) {
+                var editable = stored
+                editable.scheduledFor = nil
+                guard await store.stageForRetry(editable, accountID: self.account.id, ifMatching: stored) else {
                     throw ScheduledSendEditingError.stagingUnavailable
                 }
+                draft = editable
             }
             try self.scheduledSendStore.editWaiting(draftID: id, accountID: self.account.id, date: nil, allowClaimed: true)
-            if let draft { _ = await self.state.stageDraft(draft) }
+            if let draft { _ = await self.state.stageDraft(draft, assignLocalID: false) }
             _ = self.scheduledSubjectLock.withLock { self.scheduledSubjects.removeValue(forKey: id) }
             await self.emit([.outboxChanged])
             return draft
@@ -3540,9 +3579,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         guard await state.beginReplayIfIdle() else { return MutationProcessingResult() }
         do {
             try await migrateLegacyQueuedDrafts(in: offlineMutationQueue)
-            let processor = OfflineMutationProcessor(queue: offlineMutationQueue, applier: self)
+            let processor = OfflineMutationProcessor(
+                queue: offlineMutationQueue, applier: self, conflictStore: offlineMutationConflictStore
+            )
             let result = try await processor.process(processSends: processSends)
-            try await offlineMutationConflictStore?.append(result.conflicts)
             await state.recordMutationProcessingResult(result)
             await state.endReplay()
             return result
@@ -3640,6 +3680,34 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     public func syncConflicts(for sourceID: MailSourceID) async throws -> [MutationConflict] {
         try validateSourceID(sourceID)
         return try await offlineMutationConflictStore?.conflicts() ?? []
+    }
+
+    /// Returns the account's replay failures for the Settings review list.
+    public func replayConflicts(for sourceID: MailSourceID) async -> [ReplayConflict] {
+        let conflicts = await (try? syncConflicts(for: sourceID)) ?? []
+        return conflicts.map {
+            ReplayConflict(
+                id: $0.id,
+                folderName: account.emailAddress,
+                operationDescription: $0.mutation.kind.operationDescription,
+                failureReason: $0.message,
+                detectedAt: $0.detectedAt
+            )
+        }
+    }
+
+    /// Dismisses one warning without sending or deleting its draft.
+    public func dismissConflict(id: UUID, sourceID: MailSourceID) async {
+        do {
+            try validateSourceID(sourceID)
+            try await offlineMutationConflictStore?.remove(id: id)
+            await state.clearReplayConflictDescription()
+        } catch { return }
+    }
+
+    /// Clears all reviewed warnings for this mailbox.
+    public func dismissAllConflicts(for sourceID: MailSourceID) async {
+        try? await clearSyncConflicts(for: sourceID)
     }
 
     // MARK: OutboxManaging
@@ -4053,8 +4121,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             _ = try await validatedStagedDraft(draftID, for: retryMutation)
         }
         retryMutation.attempt = 0
+        retryMutation.deliveryHeldForReview = nil
         try await queue.enqueue(retryMutation)
         try await store.remove(id: id)
+        await state.clearReplayConflictDescription()
     }
 
     public func apply(_ mutation: PendingMutation) async throws {
@@ -4083,7 +4153,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             try await replaySendDraft(draft)
         case .sendStagedDraft(let stagedDraftID):
             let draft = try await validatedStagedDraft(stagedDraftID, for: mutation)
-            try await replaySendDraft(draft)
+            try await replaySendDraft(draft, requiresStagedRevision: true)
         }
     }
 
@@ -4097,7 +4167,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         return draft
     }
 
-    private func replaySendDraft(_ draft: Draft) async throws {
+    private func replaySendDraft(_ draft: Draft, requiresStagedRevision: Bool = false) async throws {
         // A scheduled send composed while offline is queued here with its
         // future delivery time intact (scheduleSend threw at requireConnected
         // before it could register the schedule). Replaying it on reconnect
@@ -4105,9 +4175,13 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         // at the intended time. Only an overdue (past-due) schedule, or an
         // unscheduled send, goes out now.
         if let scheduledFor = draft.scheduledFor, scheduledFor > Date() {
-            _ = try await scheduleSend(draft: draft)
+            _ = try await scheduleSend(draft: draft, requiresStagedRevision: requiresStagedRevision)
         } else {
-            _ = try await performImmediateSend(draft: draft)
+            do {
+                _ = try await performImmediateSend(draft: draft, requiresStagedRevision: requiresStagedRevision)
+            } catch where Self.isUncertainDelivery(error) {
+                throw MutationReplayError.deliveryUncertain
+            }
         }
     }
 
@@ -4182,6 +4256,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             return self as? Service
         case ObjectIdentifier(SyncHealthReporting.self),
              ObjectIdentifier(SyncConflictReviewing.self),
+             ObjectIdentifier(SyncConflictManaging.self),
              ObjectIdentifier(SyncHealthRepairing.self):
             return self as? Service
         case ObjectIdentifier(MailboxBackgroundRefreshing.self):

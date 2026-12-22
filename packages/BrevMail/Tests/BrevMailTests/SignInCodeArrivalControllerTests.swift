@@ -37,7 +37,7 @@ struct SignInCodeArrivalControllerTests {
 
     /// Gmail-shaped stub: advertises the capability, answers the trust
     /// assessment from a table, and counts body reads.
-    private final class TrustedBackend: MailBackend, SignInTrustAssessing, @unchecked Sendable {
+    private final class TrustedBackend: MailBackend, SignInTrustAssessing, CachedMessageHeaderProviding, @unchecked Sendable {
         let account = BrevAccount(id: "acct", displayName: "QA", emailAddress: "qa@example.test")
         let capabilities: BackendCapabilities = []
         var extendedCapabilities: BackendExtendedCapabilities = [.trustedSignInAssessment]
@@ -58,6 +58,18 @@ struct SignInCodeArrivalControllerTests {
         var onAssess: (@Sendable () -> Void)?
         var onHeaders: (@Sendable () -> Void)?
         var beforeBody: (@Sendable (String) async -> Void)?
+
+        var cachedHeader: MessageHeader?
+
+        func extensionService<Service>(_ type: Service.Type) -> Service? {
+            guard ObjectIdentifier(type) == ObjectIdentifier(CachedMessageHeaderProviding.self) else { return nil }
+            return self as? Service
+        }
+
+        func cachedMessageHeader(messageID: MessageHeader.ID, folderID: Folder.ID) async -> MessageHeader? {
+            guard cachedHeader?.id == messageID, cachedHeader?.folderID == folderID else { return nil }
+            return cachedHeader
+        }
 
         func signInTrustAssessment(for messageID: String) async -> SignInTrustAssessment {
             onAssess?()
@@ -114,8 +126,6 @@ struct SignInCodeArrivalControllerTests {
         func sourceID(for mailbox: Mailbox) -> MailSourceID {
             MailSourceID(accountID: account.id, mailboxID: mailbox.id)
         }
-
-        func extensionService<Service>(_ type: Service.Type) -> Service? { nil }
     }
 
     /// Settings can be mutated from the stub's non-isolated assessment
@@ -142,7 +152,7 @@ struct SignInCodeArrivalControllerTests {
             MessageHeader(
                 id: "m1", threadID: "t1", folderID: "inbox",
                 from: Correspondent(name: "Example Login", email: "no-reply@example.test"),
-                subject: "Code", snippet: "", date: Date()
+                subject: "Code", snippet: "", date: Date(), internalDate: Date()
             ),
         ]
         let box = ConsentBox()
@@ -167,6 +177,37 @@ struct SignInCodeArrivalControllerTests {
         #expect(controller.pendingInspectionCount == 0)
     }
 
+    @Test("a trusted notice retains the provider receipt time and cannot renew stale mail",
+          arguments: [480.0, 601.0, -3600.0, nil] as [TimeInterval?])
+    func receiptTime(age: TimeInterval?) async {
+        let (backend, box) = makeBackend()
+        let received = age.map { Date().addingTimeInterval(-$0) }
+        backend.headers[0].internalDate = received
+        let presenter = SpyPresenter()
+        let controller = SignInCodeArrivalController(settings: { box.settings }, presenter: presenter)
+        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: ["m1"]), from: backend)
+        await controller.settle()
+        if age == 480 {
+            #expect(presenter.presented.first?.receivedAt == received)
+        } else {
+            #expect(presenter.presented.isEmpty)
+        }
+    }
+
+    @Test("a trusted arrival beyond the first page uses the exact cached header")
+    func receiptOutsideFirstPage() async {
+        let (backend, box) = makeBackend()
+        backend.extendedCapabilities.insert(.cachedMessageHeaders)
+        backend.cachedHeader = backend.headers.removeFirst()
+        backend.onHeaders = { Issue.record("Should not request the first page for an exact cache hit") }
+        let presenter = SpyPresenter()
+        let controller = SignInCodeArrivalController(settings: { box.settings }, presenter: presenter)
+        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: ["m1"]), from: backend)
+        await controller.settle()
+        #expect(presenter.presented.first?.sender == "Example Login")
+        #expect(presenter.presented.first?.receivedAt == backend.cachedHeader?.internalDate)
+    }
+
     @Test("only notices from the same name and domain replace each other", arguments: [false, true], [false, true])
     func lateInspection(sameSender: Bool, sameDomain: Bool) async {
         let (backend, box) = makeBackend()
@@ -176,7 +217,7 @@ struct SignInCodeArrivalControllerTests {
         backend.headers.append(MessageHeader(
             id: "m2", threadID: "t2", folderID: "inbox",
             from: Correspondent(name: sameSender ? "example LOGIN" : "Other", email: "login@\(domain)"),
-            subject: "Code", snippet: "", date: .distantPast
+            subject: "Code", snippet: "", date: .distantPast, internalDate: Date()
         ))
         let (gate, release) = AsyncStream<Void>.makeStream()
         backend.beforeBody = { id in
@@ -199,11 +240,12 @@ struct SignInCodeArrivalControllerTests {
     @Test("a single refresh keeps the newest eligible code by delivery date", arguments: [false, true], [false, true])
     func simultaneousArrivals(newestFirst: Bool, newestTrusted: Bool) async {
         let (backend, box) = makeBackend()
-        backend.headers[0].internalDate = Date(timeIntervalSince1970: 100)
+        let now = Date()
+        backend.headers[0].internalDate = now.addingTimeInterval(-2)
         backend.headers.append(MessageHeader(
             id: "m2", threadID: "t2", folderID: "inbox",
             from: backend.headers[0].from, subject: "Code", snippet: "", date: .distantPast,
-            internalDate: Date(timeIntervalSince1970: 101)
+            internalDate: now.addingTimeInterval(-1)
         ))
         if newestTrusted { backend.assessments["m2"] = .pass(fromDomain: "example.test") }
         backend.bodies["m2"] = backend.bodies["m1"]
@@ -520,6 +562,7 @@ struct SignInCodeArrivalControllerTests {
         #expect(presenter.presented.first?.messageID == "INBOX:13")
         #expect(presenter.presented.first?.content == .code(Self.code))
         #expect(presenter.presented.first?.sender == "Bank Login")
+        #expect(presenter.presented.first?.receivedAt == now)
         #expect(stateBox.reads() == [13])
     }
 

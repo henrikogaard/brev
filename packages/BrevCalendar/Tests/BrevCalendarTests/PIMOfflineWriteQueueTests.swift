@@ -307,6 +307,46 @@ struct PIMOfflineWriteQueueTests {
         #expect(!FileManager.default.fileExists(atPath: localData.writeQueueDirectory(for: srcA.id).path))
     }
 
+    @Test("identical event IDs in different calendars keep independent versions after replay and restart")
+    func calendarScopedReplay() async throws {
+        let root = try Self.makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = FilePIMSourceLocalDataStore(rootURL: root)
+        let queue = PIMOfflineWriteQueue(localDataStore: data)
+        let source = Self.davSource(id: "owner", kind: .calendar)
+        let first = Self.collection(source: source, key: "work")
+        let second = Self.collection(source: source, key: "personal")
+        for book in [first, second] {
+            let event = PIMEvent(
+                id: PIMEvent.makeID(collectionID: book.id, providerItemKey: "same-id"),
+                sourceID: source.id, collectionID: book.id, providerItemKey: "same-id",
+                providerVersion: book == first ? "work-v1" : "personal-v1", summary: "Meeting"
+            )
+            try await queue.enqueue(PIMOfflineWriteOperation(
+                sourceID: source.id, payload: .updateEvent(event: event, collection: book),
+                localItemID: event.id, itemTitle: "Meeting"
+            ))
+        }
+        let result = await queue.replayPendingWrites(for: source.id) { operation, context in
+            guard case .updateEvent(let event, let book) = operation.payload else {
+                return .deferred(errorMessage: "unexpected operation")
+            }
+            if book == first { return .succeeded(updatedVersion: "work-v2") }
+            #expect(context.updatedVersion == nil)
+            #expect(event.providerVersion == "personal-v1")
+            return .deferred(errorMessage: "offline")
+        }
+        #expect(result.succeededCount == 1)
+        #expect(result.deferredCount == 1)
+        let restarted = PIMOfflineWriteQueue(localDataStore: data)
+        let pending = try #require(await restarted.pendingWrites(for: source.id).first)
+        guard case .updateEvent(let event, _) = pending.payload else {
+            Issue.record("Expected the personal calendar edit")
+            return
+        }
+        #expect(event.providerVersion == "personal-v1")
+    }
+
     // MARK: - Optimistic cache + FIFO replay + re-keying + ETag chaining
 
     @Test("offline calendar creates queue only for independent events", arguments: [false, true])

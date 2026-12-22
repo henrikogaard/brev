@@ -198,7 +198,8 @@ struct PIMContactWriteTests {
         source: PIMSource,
         googleTransport: ScriptedTransport? = nil,
         davTransport: ScriptedTransport? = nil,
-        contactStore: InMemoryContactStore = InMemoryContactStore()
+        contactStore: InMemoryContactStore = InMemoryContactStore(),
+        offlineQueue: PIMOfflineWriteQueue? = nil
     ) async throws -> PIMContactWriteService {
         let sourceStore = InMemorySourceStore()
         try await sourceStore.save(source)
@@ -231,6 +232,7 @@ struct PIMContactWriteTests {
                 }
                 return try await davTransport.send(request)
             },
+            offlineQueue: offlineQueue,
             googleAccessToken: { _ in "token" },
             now: { Self.fixedNow }
         )
@@ -575,6 +577,84 @@ struct PIMContactWriteTests {
         let cached = try await store.contacts(for: "pim-test")
         #expect(cached.count == 1)
         #expect(cached.first?.providerItemKey == "people/c9")
+    }
+
+    @Test("a pending CardDAV creation cannot authorize removing the original")
+    func pendingContactCreation() async throws {
+        let transport = ScriptedTransport(steps: [.response(202)])
+        let writer = PIMDAVContactWriter(transport: { try await transport.send($0) })
+        await #expect(throws: PIMDAVContactWriter.WriteError.invalidResponse) {
+            try await writer.create(Self.contact(), vcard: "BEGIN:VCARD\r\nEND:VCARD\r\n", in: Self.collection(),
+                                    credential: .bearer(token: "pw"))
+        }
+        #expect(transport.requests.count == 1)
+    }
+
+    @Test("moving a contact requires a completed copy and a conditional delete", arguments: [0, 202, 204, 412])
+    func moveContact(status: Int) async throws {
+        let source = Self.source()
+        let store = InMemoryContactStore()
+        let queue = PIMOfflineWriteQueue.inMemory()
+        let original = Self.contact(rawPayload: "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:uid-c@brev\r\nX-KEEP:yes\r\nEND:VCARD\r\n")
+        try await store.saveContacts([original], for: source.id)
+        var edited = original
+        edited.displayName = "New Name"
+        let target = Self.collection(id: "book2", providerKey: "https://dav.example.com/contacts/henrik/other/")
+        let transport = ScriptedTransport(steps: status == 0 ? [] : [
+            .response(status == 202 ? 202 : 201, headers: ["ETag": "\"v2\""]), .response(status),
+        ])
+        let service = try await makeService(source: source, davTransport: transport, contactStore: store, offlineQueue: queue)
+        do {
+            let moved = try await service.move(edited, from: Self.collection(), to: target, source: source)
+            #expect(status == 204)
+            #expect(moved.collectionID == target.id)
+            #expect(moved.uid == original.uid)
+        } catch {
+            #expect(status != 204)
+        }
+        let cached = try await store.contacts(for: source.id)
+        #expect(cached.contains(original) == (status != 204))
+        #expect(cached.count == (status == 412 ? 2 : 1))
+        #expect(try await queue.pendingWriteCount(for: source.id) == 0)
+        let put = try #require(transport.requests.first)
+        #expect(put.httpMethod == "PUT")
+        #expect(put.value(forHTTPHeaderField: "If-None-Match") == "*")
+        let body = try String(decoding: #require(put.httpBody), as: UTF8.self)
+        #expect(body.contains("X-KEEP:yes"))
+        #expect(body.contains("FN:New Name"))
+        if status == 0 || status == 202 {
+            #expect(transport.requests.count == 1)
+        } else {
+            let delete = try #require(transport.requests.last)
+            #expect(delete.httpMethod == "DELETE")
+            #expect(delete.url?.absoluteString == original.providerItemKey)
+            #expect(delete.value(forHTTPHeaderField: "If-Match") == original.providerVersion)
+        }
+    }
+
+    @Test("contact moves stop before PUT for stale or queued changes", arguments: [false, true])
+    func rejectUnconfirmedMove(queued: Bool) async throws {
+        let source = Self.source()
+        let store = InMemoryContactStore()
+        let queue = PIMOfflineWriteQueue.inMemory()
+        let original = Self.contact()
+        let cached = queued ? original : Self.contact(etag: "new-version")
+        try await store.saveContacts([cached], for: source.id)
+        if queued {
+            try await queue.enqueue(PIMOfflineWriteOperation(
+                sourceID: source.id, payload: .updateContact(contact: cached),
+                localItemID: cached.id, itemTitle: cached.displayName
+            ))
+        }
+        let target = Self.collection(id: "book2", providerKey: "https://dav.example.com/contacts/henrik/other/")
+        let transport = ScriptedTransport(steps: [])
+        let service = try await makeService(source: source, davTransport: transport, contactStore: store, offlineQueue: queue)
+        await #expect(throws: PIMContactWriteService.WriteError.conflict) {
+            try await service.move(original, from: Self.collection(), to: target, source: source)
+        }
+        #expect(transport.requests.isEmpty)
+        #expect(try await store.contacts(for: source.id) == [cached])
+        #expect(try await queue.pendingWriteCount(for: source.id) == (queued ? 1 : 0))
     }
 
     @Test("CardDAV create PUTs and caches the provider identity")

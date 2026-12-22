@@ -336,6 +336,27 @@ struct PIMTaskWriteTests {
 
     // MARK: - Google writer
 
+    @Test("a pending task creation cannot authorize removing the original")
+    func pendingTaskCreation() async throws {
+        let transport = ScriptedTransport(steps: [
+            .response(202),
+            .response(202, body: #"{"id":"pending"}"#),
+        ])
+        let collection = Self.collection()
+        let task = Self.task(collectionID: collection.id)
+        let dav = PIMDAVTaskWriter(transport: { try await transport.send($0) })
+        await #expect(throws: PIMDAVTaskWriter.WriteError.invalidResponse) {
+            try await dav.create(
+                task, ics: PIMTaskICSWriter.vcalendar(for: task), in: collection, credential: .bearer(token: "pw")
+            )
+        }
+        let google = GoogleTaskWriter(transport: { try await transport.send($0) })
+        await #expect(throws: GoogleTaskWriter.WriteError.invalidResponse) {
+            try await google.insert(task, into: Self.collection(providerKey: "list-1"), accessToken: "token")
+        }
+        #expect(transport.requests.count == 2)
+    }
+
     @Test("Google insert POSTs the mapped body to the list tasks URL")
     func googleInsert() async throws {
         let transport = ScriptedTransport(steps: [

@@ -1,5 +1,12 @@
 # Worklog
 
+## 2026-12-22 — Recovering interrupted writes (#278, #281, #284, #239, #3)
+
+- A queued or scheduled IMAP send needs evidence of the exact draft the user submitted. Leave older schedules without a revision available for cancellation and manual review. Keep the scheduled time separate so changing it does not rewrite the draft.
+- When an offline send loses its acknowledgement, persist a hold in the queue before writing the conflict. If that write fails, the next replay retries recording the warning. Only a deliberate retry of a matching draft clears the hold.
+- Moving a CardDAV contact requires a connection and the original version. A queued creation cannot establish that the destination has a copy. If the source deletion fails after a confirmed copy, both records can remain.
+- Verify provider receipt time again after fetching a sign-in message. The sender’s Date header and the time the body finishes loading cannot establish freshness.
+
 ## 2026-12-21 — Draft dismissal and display preferences (#278)
 
 - A window closing before restoration succeeds cannot authorize a save or removal of its recovery hint. On refusal, keep the hint and give the blank editor a separate identity. This permits retry after local data becomes available. Until a new save replaces the hint, another New Message may show the same notice.

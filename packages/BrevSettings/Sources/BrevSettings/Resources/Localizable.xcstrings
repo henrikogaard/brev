@@ -14659,13 +14659,13 @@
         }
       }
     },
-    "These changes couldn't be applied to the server. Dismiss individual conflicts once you've reviewed them, or dismiss all to clear the list.": {
+    "Review each change before retrying. If a message may have been sent, check Sent first. Dismissing a warning clears it from this list.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Disse endringene kunne ikke brukes på serveren. Lukk enkeltkonflikter når du har gjennomgått dem, eller lukk alle for å tømme listen."
+            "value": "Se gjennom hver endring før du prøver på nytt. Hvis en melding kan ha blitt sendt, sjekk Sendt først. Når du lukker en advarsel, fjernes den fra listen."
           }
         }
       }

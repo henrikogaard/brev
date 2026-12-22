@@ -4,6 +4,10 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Send Later now holds changed or unverifiable IMAP drafts for review. Canceling a schedule keeps newer edits intact (#278, #284).
+- If the connection drops before a queued send is confirmed, Brev asks you to check Sent before trying again. Settings keeps the warning visible if a retry fails (#281, #284).
+- Brev checks the original delivery time before showing a sign-in code or link, even when downloading the message takes a while (#239).
+- Moving a contact or task waits for the destination to confirm the copy. Offline edits keep separate versions for items with the same ID in different calendars, address books or task lists (#3).
 - Compose keeps your latest edits and inline images when you pause typing during an autosave (#278, #281).
 - Gmail sends your current recipients, text and attachments even if the last autosave is out of date (#284).
 - Sending an IMAP draft preserves edits made during delivery. If a queued draft changed or an older queue entry can’t verify its contents, Brev leaves the draft for you to review and send again (#278, #284).

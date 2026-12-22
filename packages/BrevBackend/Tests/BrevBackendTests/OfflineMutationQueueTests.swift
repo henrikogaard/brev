@@ -274,6 +274,29 @@ struct OfflineMutationQueueTests {
         #expect(conflicts.first?.reason == .rejectedByServer)
     }
 
+    @Test("a later edit of the same draft cannot erase an unreviewed delivery warning")
+    func preserveUncertainSubmission() async throws {
+        let suite = "OfflineConflictTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = UserDefaultsMutationConflictStore(defaults: defaults, storageKey: "conflicts")
+        let kind = PendingMutation.Kind.sendStagedDraft(stagedDraftID: "reused")
+        let first = PendingMutation(kind: kind, messageIDs: [])
+        let later = PendingMutation(kind: kind, messageIDs: [])
+        let uncertain = MutationConflict(mutation: first, reason: .deliveryUncertain, message: "Check Sent")
+        let changed = MutationConflict(mutation: later, reason: .targetMissing, message: "Review draft")
+        try await store.append([uncertain])
+        try await store.append([uncertain])
+        try await store.append([changed])
+
+        let reopened = UserDefaultsMutationConflictStore(defaults: defaults, storageKey: "conflicts")
+        let warnings = try await reopened.conflicts()
+        #expect(warnings.count == 2)
+        #expect(Set(warnings.map(\.id)) == [uncertain.id, changed.id])
+        try await reopened.remove(id: changed.id)
+        #expect(try await reopened.conflicts().map(\.id) == [uncertain.id])
+    }
+
     @Test("legacy conflict reads rewrite plaintext send drafts")
     func legacyConflictSendIsSanitizedOnRead() async throws {
         let suite = "OfflineConflictLegacyTests-\(UUID().uuidString)"

@@ -242,7 +242,8 @@ public actor PIMContactWriteService {
         _ contact: PIMContact,
         in collection: PIMCollection?,
         source: PIMSource,
-        supersedingLocalID: PIMContact.ID?
+        supersedingLocalID: PIMContact.ID?,
+        preserveCard: Bool = false
     ) async throws -> PIMContact {
         var draft = contact
         draft.uid = contact.uid ?? UUID().uuidString + "@brev"
@@ -282,10 +283,9 @@ public actor PIMContactWriteService {
                 throw WriteError.notWritable
             }
             let credential = try await davCredential(for: source)
-            let vcard = PIMVCardWriter.vcard(
-                for: draft,
-                revisedAt: now()
-            )
+            let vcard = preserveCard
+                ? PIMVCardWriter.mergedVCard(for: draft, revisedAt: now())
+                : PIMVCardWriter.vcard(for: draft, revisedAt: now())
             let result = try await mapDAVError {
                 try await davWriter.create(
                     draft,
@@ -335,6 +335,49 @@ public actor PIMContactWriteService {
         )
         try await store(stored, superseding: supersedingLocalID)
         return stored
+    }
+
+    /// Moves a synced card between writable books on one account. Neither half can
+    /// be queued independently. A failed conditional delete leaves both copies.
+    @discardableResult
+    public func move(
+        _ contact: PIMContact,
+        from origin: PIMCollection,
+        to destination: PIMCollection,
+        source: PIMSource
+    ) async throws -> PIMContact {
+        guard source.provider == .cardDAV, contact.sourceID == source.id, contact.collectionID == origin.id,
+              origin.id != destination.id, origin.providerKey != destination.providerKey,
+              canWrite(source: source, collection: origin), canWrite(source: source, collection: destination)
+        else { throw WriteError.notWritable }
+        guard let stored = try await storedRecord(matching: contact, source: source),
+              stored.providerItemKey == contact.providerItemKey,
+              !PIMOfflineWriteOperation.isOfflinePendingKey(stored.providerItemKey),
+              let version = stored.providerVersion, version == contact.providerVersion,
+              !version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, version != "*"
+        else { throw WriteError.conflict }
+        try await checkMoveSource(stored, source: source)
+        var copy = contact
+        copy.collectionID = destination.id
+        copy.rawPayload = stored.rawPayload ?? contact.rawPayload
+        let created = try await performCreate(
+            copy, in: destination, source: source, supersedingLocalID: nil, preserveCard: true
+        )
+        guard created.id != stored.id else { throw WriteError.conflict }
+        try await checkMoveSource(stored, source: source)
+        try await performDelete(stored, extraRemovedIDs: [], source: source, preserveReplacement: true)
+        return created
+    }
+
+    private func checkMoveSource(_ stored: PIMContact, source: PIMSource) async throws {
+        // An optimistic edit can retain the same ETag until replay succeeds.
+        if let pending = try await offlineQueue?.pendingWrites(for: source.id),
+           pending.contains(where: {
+               $0.localItemID == stored.id || $0.payload.targetProviderItemKey == stored.providerItemKey
+           }) {
+            throw WriteError.conflict
+        }
+        guard try await storedRecord(matching: stored, source: source) == stored else { throw WriteError.conflict }
     }
 
     // MARK: - Update
@@ -573,7 +616,8 @@ public actor PIMContactWriteService {
     private func performDelete(
         _ target: PIMContact,
         extraRemovedIDs: [PIMContact.ID],
-        source: PIMSource
+        source: PIMSource,
+        preserveReplacement: Bool = false
     ) async throws {
         switch source.provider {
         case .google:
@@ -600,15 +644,16 @@ public actor PIMContactWriteService {
                 providerItemKey: target.providerItemKey
             )
         )
-        try await removeFromCache(ids: removedIDs, sourceID: source.id)
+        try await removeFromCache(ids: removedIDs, sourceID: source.id, matching: preserveReplacement ? target : nil)
     }
 
     private func removeFromCache(
         ids: [PIMContact.ID],
-        sourceID: PIMSource.ID
+        sourceID: PIMSource.ID,
+        matching expected: PIMContact? = nil
     ) async throws {
         var remaining = try await contactStore.contacts(for: sourceID)
-        remaining.removeAll { ids.contains($0.id) }
+        remaining.removeAll { ids.contains($0.id) && (expected == nil || $0 == expected) }
         try await contactStore.saveContacts(remaining, for: sourceID)
         NotificationCenter.default.post(name: .pimContactsCacheDidChange, object: nil)
     }

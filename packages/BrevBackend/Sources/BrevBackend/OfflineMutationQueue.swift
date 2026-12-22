@@ -60,7 +60,7 @@ public struct PendingMutation: Codable, Sendable, Identifiable, Equatable {
             case .setLabels(let labels, let isEnabled):
                 let joined = labels.joined(separator: ", ")
                 return isEnabled ? "Add label \(joined)" : "Remove label \(joined)"
-            case .send(draft:), .sendStagedDraft: return "Send draft"
+            case .send(draft:), .sendStagedDraft: return String(localized: "Send draft", bundle: .module)
             }
         }
 
@@ -226,6 +226,8 @@ public struct PendingMutation: Codable, Sendable, Identifiable, Equatable {
     public var attempt: Int
     /// Exact staged send revision. Absent on older queues and non-send operations.
     var stagedDraftRevision: Data?
+    /// A lost delivery acknowledgement must survive a failed conflict-store write.
+    var deliveryHeldForReview: Bool?
 
     public init(
         id: UUID = UUID(),
@@ -285,6 +287,8 @@ public struct MutationConflict: Codable, Sendable, Equatable, Identifiable {
         case rejectedByServer
         /// Retries were exhausted without success.
         case retriesExhausted
+        /// Delivery may have succeeded. Only a reviewed retry may submit again.
+        case deliveryUncertain
     }
 
     public let id: UUID
@@ -445,9 +449,11 @@ public actor UserDefaultsMutationConflictStore: OfflineMutationConflictStore {
             newIDs.contains($0.id)
                 || newMutationIDs.contains($0.mutation.id)
                 || {
-                    guard case .sendStagedDraft(let stagedDraftID) = $0.mutation.kind else {
-                        return false
-                    }
+                    // A later edit can reuse the local ID, but it cannot establish
+                    // whether an earlier submission reached the recipient.
+                    guard $0.reason != .deliveryUncertain,
+                          case .sendStagedDraft(let stagedDraftID) = $0.mutation.kind
+                    else { return false }
                     return newStagedDraftIDs.contains(stagedDraftID)
                 }($0)
         }
