@@ -1288,6 +1288,8 @@ public enum MailEvent: Sendable, Hashable {
     case messagesRemoved(folderID: String, messageIDs: [String])
     case messagesUpdated(folderID: String, messageIDs: [String])
     case accountConnected(accountID: String)
+    /// Brev closed this backend because the user removed the account, signed out or signed in again. It says
+    /// nothing about the sign-in itself, so it must never lead to signing an account out.
     case accountDisconnected(accountID: String)
     case mailboxChanged(mailboxID: String)
     /// Pending delivery or offline-work metadata changed for the emitting account.

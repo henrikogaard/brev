@@ -165,6 +165,36 @@ struct GmailOfflineReplayTests {
         #expect(try await queue.pending().isEmpty)
     }
 
+    @Test("scheduled messages and queued changes count as only on this device")
+    func countsScheduledMessagesAndQueuedChanges() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-unsynced-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = try SQLiteGmailAccountStore(databaseURL: url)
+        let queue = InMemoryMutationQueue()
+        let connected = try await Self.backend(client: OfflineClient(failure: .transportFailure), store: store, queue: queue)
+        // Settings asks through the protocol, where a missing implementation answers 0.
+        let backend: any MailBackend = connected
+        #expect(await backend.unsyncedChangeCount() == 0)
+
+        _ = try await backend.send(draft: Draft(
+            id: "later", to: [.init(email: "to@example.org")], subject: "Later",
+            scheduledFor: Date().addingTimeInterval(3600)
+        ))
+        #expect(await backend.unsyncedChangeCount() == 1)
+        try await backend.setRead(false, for: ["m1"])
+        #expect(await backend.unsyncedChangeCount() == 2)
+
+        // A backend that has not loaded its Outbox yet must not answer from an empty list.
+        let starting: any MailBackend = GmailAPIBackend(
+            account: Self.account, transport: OfflineClient(), store: store, offlineMutationQueue: queue
+        )
+        #expect(await starting.unsyncedChangeCount() == 2)
+
+        await connected.discardAllMutations()
+        #expect(await backend.unsyncedChangeCount() == 1)
+        await connected.disconnect()
+    }
+
     private static let account = BrevAccount(
         id: "gmail-api:offline-subject",
         displayName: "Offline User",
@@ -175,7 +205,7 @@ struct GmailOfflineReplayTests {
 
     private static func backend(
         client: OfflineClient,
-        store: InMemoryGmailAccountStore,
+        store: any GmailAccountStore,
         queue: InMemoryMutationQueue,
         conflicts: InMemoryConflictStore = InMemoryConflictStore(),
         messageLabels: [String] = ["INBOX"],

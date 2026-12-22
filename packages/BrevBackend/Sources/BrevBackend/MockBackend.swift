@@ -555,6 +555,9 @@ public final class MockBackend: MailBackend, AutoReplyManaging, ServerRuleManagi
         scheduledSendSnapshot.read()
     }
 
+    /// The scheduled messages in this fixture's journal. Everything else is seeded content.
+    public func unsyncedChangeCount() async -> Int { pendingScheduledSends().count }
+
     public func scheduledDraft(id: String) async throws -> Draft {
         guard let draft = try await store.scheduledDraft(id: id) else { throw ScheduledSendEditingError.notFound }
         return draft

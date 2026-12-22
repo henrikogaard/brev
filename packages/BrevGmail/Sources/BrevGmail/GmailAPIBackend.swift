@@ -2797,6 +2797,14 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     /// Cached metadata supports the synchronous native quit warning without reading MIME content.
     public func pendingScheduledSends() -> [PendingScheduledSend] { lock.withLock { scheduledSummary } }
 
+    /// Scheduled messages and queued offline changes. Read from storage, because `scheduledSummary` is empty
+    /// until the backend has connected.
+    public func unsyncedChangeCount() async -> Int {
+        let scheduled = await (try? scheduledStore?.scheduledSends(accountID: account.id).count) ?? 0
+        let queued = await (try? offlineMutationQueue?.pending().count) ?? 0
+        return scheduled + queued
+    }
+
     /// Concurrent poller/background/manual requests join one delivery pass.
     public func deliverDueScheduledSends() async {
         await scheduledDelivery.run { [weak self] in await self?.deliverScheduledBatch() }

@@ -923,6 +923,23 @@ struct MockScheduledSendTests {
         #expect(try #require(restoredCanceledHeaders.first { $0.id == queued.id }).date == savedCanceled.date)
     }
 
+    @Test("a scheduled message counts as only on this device")
+    func countsScheduledMessages() async throws {
+        let mock = Self.backend(persistenceDirectory: nil)
+        // Settings asks through the protocol, where a missing implementation answers 0.
+        let backend: any MailBackend = mock
+        #expect(await backend.unsyncedChangeCount() == 0)
+
+        _ = try await mock.send(
+            draft: Draft(id: "later", scheduledFor: Self.now.addingTimeInterval(3600)), sourceID: Self.sourceA
+        )
+        #expect(await backend.unsyncedChangeCount() == 1)
+
+        let entry = try #require(mock.pendingScheduledSends().first)
+        _ = try await mock.cancelScheduledSend(id: entry.id)
+        #expect(await backend.unsyncedChangeCount() == 0)
+    }
+
     @Test("persistent writes fail closed before accepting a schedule")
     func failedPersistentWriteDoesNotAcceptSchedule() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

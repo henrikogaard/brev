@@ -26,39 +26,17 @@ struct MailRootAccountEventPolicyTests {
         #expect(effects.refreshVisibleContent == false)
         #expect(effects.refreshBackgroundAccountState == false)
         #expect(effects.postNewMailNotification == false)
-        #expect(MailRootAccountEventPolicy.action(for: .outboxChanged, currentAccountID: "a", hasSignOutHandler: true) == .ignore)
     }
 
-    @Test("current account disconnect signs out when a sign-out handler exists")
-    func currentAccountDisconnectSignsOutWhenHandlerExists() {
-        #expect(MailRootAccountEventPolicy.action(
-            for: .accountDisconnected(accountID: "account-1"),
-            currentAccountID: "account-1",
-            hasSignOutHandler: true
-        ) == .signOut)
-    }
-
-    @Test("non-disconnect and stale account events are ignored")
-    func nonDisconnectAndStaleAccountEventsAreIgnored() {
-        #expect(MailRootAccountEventPolicy.action(
-            for: .accountConnected(accountID: "account-1"),
-            currentAccountID: "account-1",
-            hasSignOutHandler: true
-        ) == .ignore)
-        #expect(MailRootAccountEventPolicy.action(
-            for: .accountDisconnected(accountID: "account-2"),
-            currentAccountID: "account-1",
-            hasSignOutHandler: true
-        ) == .ignore)
-    }
-
-    @Test("disconnect without a sign-out handler is ignored")
-    func disconnectWithoutSignOutHandlerIsIgnored() {
-        #expect(MailRootAccountEventPolicy.action(
-            for: .accountDisconnected(accountID: "account-1"),
-            currentAccountID: "account-1",
-            hasSignOutHandler: false
-        ) == .ignore)
+    @Test("an account that connects or disconnects changes nothing in the mail window", arguments: [
+        MailEvent.accountConnected(accountID: "a"), .accountDisconnected(accountID: "a")
+    ])
+    func connectionEventsHaveNoEffect(event: MailEvent) {
+        for selectedAccountID in ["a", "b"] {
+            #expect(MailRootAccountEventPolicy.mailboxEventEffects(
+                for: event, eventAccountID: "a", selectedAccountID: selectedAccountID
+            ) == .init(refreshVisibleContent: false, refreshBackgroundAccountState: false, postNewMailNotification: false))
+        }
     }
 
     @Test("background message events still notify and refresh badge state")

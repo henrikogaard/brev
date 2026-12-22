@@ -547,7 +547,6 @@ public struct BrevMailRootView: View {
     private let aiBackendsGeneration: Int
     @State private var onDeviceThreadTriageStore: OnDeviceThreadTriageStore
     private let settingsStore: SettingsPersistenceStore
-    private let onSignOut: (() async -> Void)?
     private let onChangeTheme: (BrevTheme) -> Void
     private let onOpenSettings: (() -> Void)?
     private let onOpenAISettings: (() -> Void)?
@@ -707,7 +706,6 @@ public struct BrevMailRootView: View {
         backend: any MailBackend,
         aiBackend: (any AIBackend)? = nil,
         settingsStore: SettingsPersistenceStore = .standard,
-        onSignOut: (() async -> Void)? = nil,
         onChangeTheme: @escaping (BrevTheme) -> Void = { _ in },
         onOpenSettings: (() -> Void)? = nil,
         onOpenAISettings: (() -> Void)? = nil,
@@ -751,7 +749,6 @@ public struct BrevMailRootView: View {
             backends: [backend],
             aiBackend: aiBackend,
             settingsStore: settingsStore,
-            onSignOut: onSignOut,
             onChangeTheme: onChangeTheme,
             onOpenSettings: onOpenSettings,
             onOpenAISettings: onOpenAISettings,
@@ -806,7 +803,6 @@ public struct BrevMailRootView: View {
         aiBackendsGeneration: Int = 0,
         onDeviceThreadTriageStore: OnDeviceThreadTriageStore? = nil,
         settingsStore: SettingsPersistenceStore = .standard,
-        onSignOut: (() async -> Void)? = nil,
         onChangeTheme: @escaping (BrevTheme) -> Void = { _ in },
         onOpenSettings: (() -> Void)? = nil,
         onOpenAISettings: (() -> Void)? = nil,
@@ -865,7 +861,6 @@ public struct BrevMailRootView: View {
         _cachedLocalMessageWorkflowState = State(
             initialValue: LocalMessageWorkflowStateStorage.decode(workflowStateData) ?? .defaults
         )
-        self.onSignOut = onSignOut
         self.onChangeTheme = onChangeTheme
         self.onOpenSettings = onOpenSettings
         self.onOpenAISettings = onOpenAISettings
@@ -11525,14 +11520,9 @@ public struct BrevMailRootView: View {
             activeMailboxSwitchRequest = nil
             await loadFolders()
         case .accountConnected, .accountDisconnected:
-            guard MailRootAccountEventPolicy.action(
-                for: event,
-                currentAccountID: backend.account.id,
-                hasSignOutHandler: onSignOut != nil
-            ) == .signOut else {
-                break
-            }
-            await onSignOut?()
+            // `AppSession` starts every disconnect, also when the user signs in again, and has already
+            // handled it. A mail window must never sign an account out.
+            break
         case .syncProgress(let completed, let total):
             // Only reflect progress for the account whose list is on screen,
             // so a background sync of another account doesn't show a bar over
