@@ -279,8 +279,9 @@ struct CompactSettingsHostedIOSTests {
         #expect(row.maxY <= visible.maxY, "Row \(row) ends below \(visible)")
         // A long footer after the last row can push the top of the row off the
         // screen at the very end. People scroll back up to it, so do the same.
+        // Offsets round to whole pixels, so aim a point below the edge.
         for _ in 0 ..< 10 where row.minY < visible.minY && row.height <= visible.height {
-            list.setContentOffset(CGPoint(x: 0, y: list.contentOffset.y + row.minY - visible.minY), animated: false)
+            list.setContentOffset(CGPoint(x: 0, y: list.contentOffset.y + row.minY - visible.minY - 1), animated: false)
             window.layoutIfNeeded()
             try await Task.sleep(for: .milliseconds(50))
             row = try lastRow()
