@@ -29,20 +29,38 @@ actor FakeJMAPServer {
     static let sourceID = MailSourceID(accountID: account.id, mailboxID: account.id)
     static let inbox = Folder(id: "mb-inbox", name: "Inbox", role: .inbox)
     static let drafts = Folder(id: "mb-drafts", name: "Drafts", role: .drafts)
+    static let sent = Folder(id: "mb-sent", name: "Sent", role: .sent)
     static let trash = Folder(id: "mb-trash", name: "Trash", role: .trash)
+    static let archive = Folder(id: "mb-archive", name: "Archive", role: .archive)
 
-    private(set) var emails: [String: [String: JMAPJSONValue]] = [:]
+    private let mailboxRoles: [String]
+    private(set) var emails: [String: [String: JMAPJSONValue]] = [:] {
+        didSet { emailState += 1 }
+    }
+
+    /// Account-wide `Email` state, so mail arriving anywhere changes it.
+    private var emailState = 0
     private(set) var calls: [JMAPInvocation] = []
     /// Applied before the server acts on a request, to model a request that never arrives.
     private var requestFailure: (@Sendable (JMAPRequest) throws -> Void)?
     /// Applied after the server has acted, to model a lost or damaged reply.
     private var replyFailure: (@Sendable (JMAPRequest, JMAPHTTPResponse) throws -> JMAPHTTPResponse)?
-    /// Runs once, while the next destroy is on its way to the server.
+    /// Runs while a destroy is on its way to the server, once for each of `interruptionsLeft`.
     private var destroyInterruption: (@Sendable () async throws -> Void)?
+    private var interruptionsLeft = 0
+    /// IDs a lagging query index still lists in every mailbox, and how many more queries it answers.
+    private var staleQuery: (ids: [String], answersLeft: Int)?
+    /// `SetError` type for every submission, which then delivers nothing.
+    private var submissionRejection: String?
     private var nextID = 1
+
+    init(mailboxRoles: [String] = ["inbox", "drafts", "sent", "trash"]) {
+        self.mailboxRoles = mailboxRoles
+    }
 
     var submissions: [JMAPInvocation] { calls.filter { $0.name == "EmailSubmission/set" } }
 
+    /// IDs in every destroy that reached the server, including one refused with `stateMismatch`.
     var destroyedIDs: [String] {
         calls.filter { $0.name == "Email/set" }.flatMap { call -> [String] in
             guard case .array(let ids) = call.arguments["destroy"] else { return [] }
@@ -52,11 +70,19 @@ actor FakeJMAPServer {
 
     func failRequests(_ failure: (@Sendable (JMAPRequest) throws -> Void)?) { requestFailure = failure }
 
+    func rejectSubmissions(type: String) { submissionRejection = type }
+
     func alterReplies(_ failure: (@Sendable (JMAPRequest, JMAPHTTPResponse) throws -> JMAPHTTPResponse)?) {
         replyFailure = failure
     }
 
-    func interruptNextDestroy(_ action: @escaping @Sendable () async throws -> Void) { destroyInterruption = action }
+    func interruptDestroys(_ count: Int = 1, with action: @escaping @Sendable () async throws -> Void) {
+        destroyInterruption = action
+        interruptionsLeft = count
+    }
+
+    /// Models a lagging query index. It fails after ten queries, so a client that never stops fails its test.
+    func keepInQueryIndex(_ ids: [String]) { staleQuery = (ids, 10) }
 
     func mailboxes(of id: String) -> Set<String>? {
         emails[id].map { Set($0["mailboxIds"]?.objectValue?.keys.map { $0 } ?? []) }
@@ -78,6 +104,12 @@ actor FakeJMAPServer {
         emails[id]?["mailboxIds"] = .object(Dictionary(uniqueKeysWithValues: mailboxes.map { ($0, .bool(true)) }))
     }
 
+    /// Sends a draft, as webmail would: the same email ID moves to Sent and loses `$draft`.
+    func sendElsewhere(id: String) {
+        refile(id: id, in: ["mb-sent"])
+        emails[id]?["keywords"] = .object(["$seen": .bool(true)])
+    }
+
     /// Deletes an email permanently, as another device would.
     func remove(id: String) { emails[id] = nil }
 
@@ -92,10 +124,10 @@ actor FakeJMAPServer {
     }
 
     private func serve(_ request: JMAPHTTPRequest) async throws -> JMAPHTTPResponse {
-        if let interruption = destroyInterruption,
+        if interruptionsLeft > 0, let interruption = destroyInterruption,
            let decoded = try? JSONDecoder().decode(JMAPRequest.self, from: request.body ?? Data()),
            decoded.methodCalls.contains(where: { $0.arguments["destroy"] != nil }) {
-            destroyInterruption = nil
+            interruptionsLeft -= 1
             try await interruption()
         }
         return try respond(to: request)
@@ -133,7 +165,7 @@ actor FakeJMAPServer {
         var arguments: [String: JMAPJSONValue] = ["accountId": .string("u1"), "state": .string("s1")]
         switch call.name {
         case "Mailbox/get":
-            arguments["list"] = .array(["inbox", "drafts", "sent", "trash"].map {
+            arguments["list"] = .array(mailboxRoles.map {
                 .object(["id": .string("mb-\($0)"), "name": .string($0.capitalized), "role": .string($0)])
             })
         case "Identity/get":
@@ -142,24 +174,41 @@ actor FakeJMAPServer {
             ])
         case "Email/query":
             let mailbox = call.arguments["filter"]?.objectValue?["inMailbox"]?.stringValue ?? ""
-            let ids = emails.keys.sorted().filter { mailboxes(of: $0)?.contains(mailbox) == true }
+            var ids = emails.keys.sorted().filter { mailboxes(of: $0)?.contains(mailbox) == true }
+            if let stale = staleQuery {
+                guard stale.answersLeft > 0 else {
+                    return [
+                        JMAPInvocation(name: "error", arguments: ["type": .string("limit")], callID: call.callID)
+                    ]
+                }
+                staleQuery?.answersLeft -= 1
+                ids += stale.ids
+            }
             arguments["ids"] = .array(ids.map { .string($0) })
             arguments["position"] = .int(0)
             arguments["total"] = .int(ids.count)
         case "Email/get":
+            arguments["state"] = .string("e\(emailState)")
             var ids = emails.keys.sorted()
             if case .array(let requested) = call.arguments["ids"] { ids = requested.compactMap(\.stringValue) }
             arguments["list"] = .array(ids.compactMap { emails[$0].map { .object($0) } })
             arguments["notFound"] = .array(ids.filter { emails[$0] == nil }.map { .string($0) })
         case "Email/set":
+            if let expected = call.arguments["ifInState"]?.stringValue, expected != "e\(emailState)" {
+                return [
+                    JMAPInvocation(name: "error", arguments: ["type": .string("stateMismatch")], callID: call.callID)
+                ]
+            }
             arguments.merge(setEmails(call.arguments, createdIDs: &createdIDs)) { _, new in new }
         case "EmailSubmission/set":
             let submission = call.arguments["create"]?.objectValue?["send"]?.objectValue
             let reference = submission?["emailId"]?.stringValue?.dropFirst() ?? ""
-            guard let emailID = createdIDs[String(reference)],
+            guard submissionRejection == nil, let emailID = createdIDs[String(reference)],
                   let patch = call.arguments["onSuccessUpdateEmail"]?.objectValue?["#send"]?.objectValue
             else {
-                arguments["notCreated"] = .object(["send": .object(["type": .string("invalidProperties")])])
+                arguments["notCreated"] = .object([
+                    "send": .object(["type": .string(submissionRejection ?? "invalidProperties")])
+                ])
                 break
             }
             arguments["created"] = .object(["send": .object(["id": .string(makeID("sub"))])])

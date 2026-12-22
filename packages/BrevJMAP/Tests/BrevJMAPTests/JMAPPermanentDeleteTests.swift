@@ -108,4 +108,119 @@ struct JMAPPermanentDeleteTests {
         #expect(try await Self.cachedIDs(in: FakeJMAPServer.inbox, backend: backend, store: store) == ["receipt"])
         #expect(try await Self.cachedIDs(in: FakeJMAPServer.trash, backend: backend, store: store).isEmpty)
     }
+
+    @Test("the first delete moves a message to Trash and the second destroys it")
+    func secondDeleteDestroys() async throws {
+        let server = FakeJMAPServer()
+        let store = try SQLiteJMAPAccountStore.inMemory()
+        await server.seed(id: "newsletter", in: ["mb-inbox"])
+        let backend = try await Self.loadedBackend(on: server, store: store)
+
+        try await backend.delete(messageIDs: ["newsletter"], sourceID: FakeJMAPServer.sourceID)
+        #expect(await server.mailboxes(of: "newsletter") == ["mb-trash"])
+        let trashed = try await backend.messages(in: FakeJMAPServer.trash, pageToken: nil).headers
+        #expect(trashed.map(\.id) == ["newsletter"])
+
+        try await backend.delete(messageIDs: ["newsletter"], sourceID: FakeJMAPServer.sourceID)
+        #expect(await server.mailboxes(of: "newsletter") == nil)
+        #expect(try await Self.cachedIDs(in: FakeJMAPServer.trash, backend: backend, store: store).isEmpty)
+    }
+
+    @Test("without a Trash mailbox, a message that is also filed elsewhere is kept and reported")
+    func deleteWithoutTrashKeepsMessageFiledElsewhere() async throws {
+        let server = FakeJMAPServer(mailboxRoles: ["inbox", "drafts", "sent", "archive"])
+        let store = try SQLiteJMAPAccountStore.inMemory()
+        await server.seed(id: "newsletter", in: ["mb-inbox"])
+        await server.seed(id: "receipt", in: ["mb-inbox", "mb-archive"])
+        let backend = server.makeBackend(store: store)
+        try await backend.connect()
+        _ = try await backend.messages(in: FakeJMAPServer.inbox, pageToken: nil)
+        _ = try await backend.messages(in: FakeJMAPServer.archive, pageToken: nil)
+
+        let error = await #expect(throws: MailBackendError.self) {
+            try await backend.delete(messageIDs: ["receipt", "newsletter"], sourceID: FakeJMAPServer.sourceID)
+        }
+
+        #expect(error?.localizedDescription.contains("also in another folder") == true)
+        #expect(await server.mailboxes(of: "receipt") == ["mb-inbox", "mb-archive"])
+        #expect(await server.mailboxes(of: "newsletter") == nil)
+        for folder in [FakeJMAPServer.inbox, FakeJMAPServer.archive] {
+            #expect(try await Self.cachedIDs(in: folder, backend: backend, store: store) == ["receipt"])
+        }
+
+        // The way out that the error names.
+        try await backend.move(messageIDs: ["receipt"], to: FakeJMAPServer.archive)
+        try await backend.delete(messageIDs: ["receipt"], sourceID: FakeJMAPServer.sourceID)
+        #expect(await server.mailboxes(of: "receipt") == nil)
+        #expect(try await Self.cachedIDs(in: FakeJMAPServer.archive, backend: backend, store: store).isEmpty)
+    }
+
+    @Test("a message restored while the delete is on its way to the server is kept")
+    func messageRestoredDuringDeleteIsKept() async throws {
+        let server = FakeJMAPServer()
+        let store = try SQLiteJMAPAccountStore.inMemory()
+        await server.seed(id: "receipt", in: ["mb-trash"])
+        let backend = try await Self.loadedBackend(on: server, store: store)
+        await server.interruptDestroys { await server.refile(id: "receipt", in: ["mb-inbox"]) }
+
+        let error = await #expect(throws: MailBackendError.self) {
+            try await backend.delete(messageIDs: ["receipt"], sourceID: FakeJMAPServer.sourceID)
+        }
+
+        #expect(error?.localizedDescription.contains("no longer in Trash") == true)
+        #expect(await server.mailboxes(of: "receipt") == ["mb-inbox"])
+        #expect(try await Self.cachedIDs(in: FakeJMAPServer.inbox, backend: backend, store: store) == ["receipt"])
+    }
+
+    @Test("other changes in the account delay a permanent delete, and one that never settles changes nothing",
+          arguments: [2, 3])
+    func unrelatedChangesAreReadAgain(interruptions: Int) async throws {
+        let server = FakeJMAPServer()
+        let store = try SQLiteJMAPAccountStore.inMemory()
+        await server.seed(id: "newsletter", in: ["mb-trash"])
+        let backend = try await Self.loadedBackend(on: server, store: store)
+        await server.interruptDestroys(interruptions) { await server.seed(id: "new", in: ["mb-inbox"]) }
+
+        if interruptions < 3 {
+            try await backend.flushFolder(id: FakeJMAPServer.trash.id)
+            #expect(await server.mailboxes(of: "newsletter") == nil)
+        } else {
+            let error = await #expect(throws: MailBackendError.self) {
+                try await backend.flushFolder(id: FakeJMAPServer.trash.id)
+            }
+            #expect(error?.localizedDescription.contains("not deleted") == true)
+            #expect(await server.mailboxes(of: "newsletter") == ["mb-trash"])
+            #expect(try await Self.cachedIDs(in: FakeJMAPServer.trash, backend: backend, store: store) == ["newsletter"])
+        }
+    }
+
+    @Test("emptying Trash finishes when the query index still lists a deleted message")
+    func emptyingTrashStopsOnStaleIndex() async throws {
+        let server = FakeJMAPServer()
+        let store = try SQLiteJMAPAccountStore.inMemory()
+        await server.seed(id: "newsletter", in: ["mb-trash"])
+        let backend = try await Self.loadedBackend(on: server, store: store)
+        await server.keepInQueryIndex(["ghost"])
+
+        try await backend.flushFolder(id: FakeJMAPServer.trash.id)
+
+        #expect(await server.destroyedIDs == ["newsletter"])
+        #expect(try await Self.cachedIDs(in: FakeJMAPServer.trash, backend: backend, store: store).isEmpty)
+    }
+
+    @Test("emptying Trash reports messages the server lists there but files elsewhere")
+    func emptyingTrashReportsMessagesFiledElsewhere() async throws {
+        let server = FakeJMAPServer()
+        let store = try SQLiteJMAPAccountStore.inMemory()
+        await server.seed(id: "restored", in: ["mb-inbox"])
+        let backend = try await Self.loadedBackend(on: server, store: store)
+        await server.keepInQueryIndex(["restored", "ghost"])
+
+        let error = await #expect(throws: MailBackendError.self) {
+            try await backend.flushFolder(id: FakeJMAPServer.trash.id)
+        }
+
+        #expect(error?.localizedDescription.contains("serverFail") == true)
+        #expect(await server.mailboxes(of: "restored") == ["mb-inbox"])
+    }
 }

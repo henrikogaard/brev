@@ -561,6 +561,40 @@
           }
         }
       }
+    },
+    "At least one message is also in another folder, so Brev did not delete it. To delete it everywhere, move it to one folder first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "At least one message is also in another folder, so Brev did not delete it. To delete it everywhere, move it to one folder first."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minst én melding ligger også i en annen mappe, så Brev slettet den ikke. Flytt den til én mappe først hvis du vil slette den overalt."
+          }
+        }
+      }
+    },
+    "New changes kept arriving while Brev was deleting, so at least one message was not deleted. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New changes kept arriving while Brev was deleting, so at least one message was not deleted. Try again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det kom stadig nye endringer mens Brev slettet, så minst én melding ble ikke slettet. Prøv igjen."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -139,6 +139,10 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
     case cannotCalculateChanges
     /// A message to delete permanently had been moved out of Trash on the server.
     case noLongerInTrash
+    /// A message to delete permanently, on an account without Trash, is filed in more than one mailbox.
+    case filedElsewhere
+    /// Other changes kept arriving on the server, so a permanent delete was never safe to make.
+    case accountKeptChanging
     /// Referenced mailbox, message, or blob could not be found.
     case notFound(id: String)
     /// Attachment or blob exceeded the server's advertised `maxSizeUpload`.
@@ -220,6 +224,16 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
             String(localized: "The JMAP mailbox needs a full refresh.", bundle: .module)
         case .noLongerInTrash:
             String(localized: "At least one message was no longer in Trash, so Brev did not delete it.", bundle: .module)
+        case .filedElsewhere:
+            String(
+                localized: "At least one message is also in another folder, so Brev did not delete it. To delete it everywhere, move it to one folder first.",
+                bundle: .module
+            )
+        case .accountKeptChanging:
+            String(
+                localized: "New changes kept arriving while Brev was deleting, so at least one message was not deleted. Try again.",
+                bundle: .module
+            )
         case .notFound:
             String(localized: "The requested JMAP item could not be found.", bundle: .module)
         case .uploadTooLarge(let limit):
