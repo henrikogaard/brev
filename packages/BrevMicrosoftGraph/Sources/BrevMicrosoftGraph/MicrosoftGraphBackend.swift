@@ -1047,9 +1047,16 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             try await stageDraft(updatedDraft, scope: scope)
             try requireConnected()
 
+            if existingRemoteID == nil, let replyDraft = try await createReplyDraft(for: draft, scope: scope) {
+                // Record the server draft before filling it in, so a retry updates it instead of creating another.
+                updatedDraft.remoteID = replyDraft.id
+                try await stageDraft(updatedDraft, scope: scope)
+            }
+
             let savedMessage: MicrosoftGraphMessage
-            if let existingRemoteID {
-                savedMessage = try await client.updateDraft(id: existingRemoteID, payload: payload, scope: scope)
+            let startedFromServerDraft = updatedDraft.remoteID != nil
+            if let remoteID = updatedDraft.remoteID {
+                savedMessage = try await client.updateDraft(id: remoteID, payload: payload, scope: scope)
             } else {
                 savedMessage = try await client.createDraft(payload, scope: scope)
             }
@@ -1066,8 +1073,9 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             let wantedIDSet = Set(wantedIDs)
 
             // Reconcile remote attachments when updating an existing remote draft so
-            // attachments/inline images removed by the user are deleted server-side.
-            if existingRemoteID != nil {
+            // attachments/inline images removed by the user are deleted server-side. A new reply
+            // draft may hold inline images that Graph copied from the parent.
+            if startedFromServerDraft {
                 var keptRemoteAttachmentIDs = Set<String>()
                 for id in wantedIDs {
                     if let staged = stagedByID[id] {
@@ -1403,11 +1411,12 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                 )?.remoteID
             }
 
-            if let existingRemoteID {
+            // `sendMail` cannot name a parent, so a reply is always sent from a saved draft.
+            if existingRemoteID != nil || draft.inReplyToMessageID?.isEmpty == false {
                 let updated = try await save(draft: draft, sourceID: sourceID)
-                let sendID = updated.remoteID ?? existingRemoteID
+                guard let sendID = updated.remoteID else { throw MicrosoftGraphError.invalidResponse }
                 try await client.sendDraft(id: sendID, scope: scope)
-                let draftKeys: Set<String> = [draft.id, existingRemoteID, sendID]
+                let draftKeys = Set([draft.id, existingRemoteID, sendID].compactMap { $0 })
                 lock.withLock {
                     draftRemoteIDByLocalID.removeValue(forKey: draft.id)
                     stagedDraftsByRemoteID.removeValue(forKey: sendID)
@@ -2292,15 +2301,36 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         }
     }
 
+    /// Creates the server draft for a new reply from its cached parent, or returns `nil` when the draft is not a
+    /// reply or the parent is unavailable. The caller then sends the threading data itself.
+    private func createReplyDraft(
+        for draft: Draft,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws -> MicrosoftGraphMessage? {
+        let brackets = CharacterSet(charactersIn: "<>").union(.whitespacesAndNewlines)
+        guard let replyID = draft.inReplyToMessageID?.trimmingCharacters(in: brackets), !replyID.isEmpty else { return nil }
+        var parent = try await store.message(accountID: account.id, mailboxKey: scope.mailboxKey, messageID: replyID)
+        if parent == nil, let threadID = draft.threadID, !threadID.isEmpty {
+            parent = try await store.conversationMessages(
+                accountID: account.id, mailboxKey: scope.mailboxKey, conversationID: threadID
+            ).first { $0.rfcMessageID == replyID }
+        }
+        guard let parent else { return nil }
+        do {
+            return try await client.createReply(messageID: parent.id, scope: scope)
+        } catch MicrosoftGraphError.notFound {
+            return nil
+        }
+    }
+
     private func buildDraftPayload(
         from draft: Draft,
         stagedUploads: [MicrosoftGraphStagedAttachment]
     ) -> MicrosoftGraphDraftPayload {
-        var headers: [MicrosoftGraphInternetMessageHeader] = []
+        var threading: [MicrosoftGraphExtendedProperty]?
         if let inReplyTo = draft.inReplyToMessageID?.trimmingCharacters(in: .whitespacesAndNewlines), !inReplyTo.isEmpty {
             let formatted = inReplyTo.hasPrefix("<") ? inReplyTo : "<\(inReplyTo)>"
-            headers.append(MicrosoftGraphInternetMessageHeader(name: "In-Reply-To", value: formatted))
-            headers.append(MicrosoftGraphInternetMessageHeader(name: "References", value: formatted))
+            threading = [.inReplyTo(formatted), .references(formatted)]
         }
         let uploads: [MicrosoftGraphFileAttachmentUpload]? = stagedUploads.isEmpty
             ? nil
@@ -2319,7 +2349,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             toRecipients: draft.to.map(MicrosoftGraphRecipient.init(correspondent:)),
             ccRecipients: draft.cc.map(MicrosoftGraphRecipient.init(correspondent:)),
             bccRecipients: draft.bcc.map(MicrosoftGraphRecipient.init(correspondent:)),
-            internetMessageHeaders: headers.isEmpty ? nil : headers,
+            singleValueExtendedProperties: threading,
             attachments: uploads
         )
     }

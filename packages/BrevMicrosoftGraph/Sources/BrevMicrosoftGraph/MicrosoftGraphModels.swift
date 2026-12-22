@@ -1165,8 +1165,9 @@ public struct MicrosoftGraphDraftPayload: Sendable, Hashable, Codable {
     public let ccRecipients: [MicrosoftGraphRecipient]
     /// `Bcc` recipients.
     public let bccRecipients: [MicrosoftGraphRecipient]
-    /// Optional custom/threading headers.
-    public let internetMessageHeaders: [MicrosoftGraphInternetMessageHeader]?
+    /// Reply threading data for a new draft. Graph's `internetMessageHeaders` only accepts custom `x-` names, so
+    /// `In-Reply-To` and `References` must be set as Outlook properties.
+    public let singleValueExtendedProperties: [MicrosoftGraphExtendedProperty]?
     /// Optional inline/file attachments (supported inline in `sendMail` or draft creation).
     public let attachments: [MicrosoftGraphFileAttachmentUpload]?
 
@@ -1177,7 +1178,7 @@ public struct MicrosoftGraphDraftPayload: Sendable, Hashable, Codable {
         toRecipients: [MicrosoftGraphRecipient] = [],
         ccRecipients: [MicrosoftGraphRecipient] = [],
         bccRecipients: [MicrosoftGraphRecipient] = [],
-        internetMessageHeaders: [MicrosoftGraphInternetMessageHeader]? = nil,
+        singleValueExtendedProperties: [MicrosoftGraphExtendedProperty]? = nil,
         attachments: [MicrosoftGraphFileAttachmentUpload]? = nil
     ) {
         self.subject = subject
@@ -1185,9 +1186,29 @@ public struct MicrosoftGraphDraftPayload: Sendable, Hashable, Codable {
         self.toRecipients = toRecipients
         self.ccRecipients = ccRecipients
         self.bccRecipients = bccRecipients
-        self.internetMessageHeaders = internetMessageHeaders
+        self.singleValueExtendedProperties = singleValueExtendedProperties
         self.attachments = attachments
     }
+}
+
+/// Single-value extended property, addressed by its Outlook property tag.
+public struct MicrosoftGraphExtendedProperty: Sendable, Hashable, Codable {
+    /// Property type and tag, for example `"String 0x1042"`.
+    public let id: String
+    /// Property value.
+    public let value: String
+
+    /// Creates an extended property.
+    public init(id: String, value: String) {
+        self.id = id
+        self.value = value
+    }
+
+    /// `PidTagInReplyToId`, which Exchange writes as the `In-Reply-To` header.
+    static func inReplyTo(_ messageID: String) -> Self { Self(id: "String 0x1042", value: messageID) }
+
+    /// `PidTagInternetReferences`, which Exchange writes as the `References` header.
+    static func references(_ messageIDs: String) -> Self { Self(id: "String 0x1039", value: messageIDs) }
 }
 
 /// Request body for `POST /sendMail`.

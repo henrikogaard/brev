@@ -466,6 +466,9 @@ public protocol MicrosoftGraphClientProtocol: Sendable {
         scope: MicrosoftGraphMailboxScope
     ) async throws -> MicrosoftGraphMessage
 
+    /// Creates a draft reply to an existing message via `POST /messages/{id}/createReply`.
+    func createReply(messageID: String, scope: MicrosoftGraphMailboxScope) async throws -> MicrosoftGraphMessage
+
     /// Updates an existing draft message via `PATCH /messages/{id}`.
     func updateDraft(
         id: String,
@@ -968,6 +971,17 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
         let url = try endpointURL(path: "\(prefix)/messages")
         let body = try JSONEncoder().encode(payload)
         return try await sendJSON(url: url, method: "POST", body: body)
+    }
+
+    /// Creates a draft reply that Graph links to its parent. The draft holds Graph's own quoted text and
+    /// recipients until `updateDraft` replaces them.
+    public func createReply(
+        messageID: String,
+        scope: MicrosoftGraphMailboxScope = .me
+    ) async throws -> MicrosoftGraphMessage {
+        let prefix = try scopePathPrefix(for: scope)
+        let encodedID = MicrosoftGraphURLValidator.percentEncodePathSegment(messageID)
+        return try await sendJSON(url: endpointURL(path: "\(prefix)/messages/\(encodedID)/createReply"), method: "POST")
     }
 
     /// Updates an existing draft message via `PATCH /messages/{id}`.

@@ -96,6 +96,8 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
     private var nextIDCounter = 1
     private var deltaCounter = 0
     private(set) var requestedDeltaLinks: [String?] = []
+    private(set) var createdDraftPayloads: [MicrosoftGraphDraftPayload] = []
+    private(set) var updatedDraftPayloads: [MicrosoftGraphDraftPayload] = []
     private var queuedDeltas: [MicrosoftGraphMessageDeltaResult] = []
     private var queuedUploadFailures: [String: MicrosoftGraphError] = [:]
     private var queuedFailures: [(callPrefix: String, error: MicrosoftGraphError)] = []
@@ -349,6 +351,7 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
 
     func createDraft(_ payload: MicrosoftGraphDraftPayload,
                      scope: MicrosoftGraphMailboxScope) async throws -> MicrosoftGraphMessage {
+        createdDraftPayloads.append(payload)
         try guardOnline("createDraft:\(scope.mailboxKey)")
         nextIDCounter += 1
         return MicrosoftGraphMessage(
@@ -362,8 +365,23 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         )
     }
 
+    /// Answers like Graph: a new draft with the parent's quoted text and its inline images.
+    func createReply(messageID: String, scope: MicrosoftGraphMailboxScope) async throws -> MicrosoftGraphMessage {
+        try guardOnline("createReply:\(scope.mailboxKey):\(messageID)")
+        nextIDCounter += 1
+        let id = "reply-\(nextIDCounter)"
+        attachmentsByMessageID[id] = [
+            MicrosoftGraphAttachment(id: "copied-\(id)", name: "logo.png", isInline: true, contentId: "logo")
+        ]
+        return MicrosoftGraphMessage(
+            id: id, conversationId: "conv-\(messageID)", parentFolderId: "drafts", subject: "RE: parent", isDraft: true,
+            hasAttachments: true
+        )
+    }
+
     func updateDraft(id: String, payload: MicrosoftGraphDraftPayload,
                      scope: MicrosoftGraphMailboxScope) async throws -> MicrosoftGraphMessage {
+        updatedDraftPayloads.append(payload)
         try guardOnline("updateDraft:\(scope.mailboxKey):\(id)")
         return MicrosoftGraphMessage(
             id: id,

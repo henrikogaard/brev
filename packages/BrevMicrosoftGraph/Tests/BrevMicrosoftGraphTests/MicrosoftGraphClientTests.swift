@@ -398,6 +398,21 @@ struct MicrosoftGraphClientTests {
         }
     }
 
+    @Test("creates a reply draft from its parent in the right mailbox")
+    func createReplyRequest() async throws {
+        let (client, transport) = try Self.makeClient { request in
+            Self.jsonResponse(#"{"id":"reply-1","isDraft":true}"#, statusCode: 201, url: request.url)
+        }
+        #expect(try await client.createReply(messageID: "AAMk/1=").id == "reply-1")
+        _ = try await client.createReply(messageID: "m1", scope: .shared(email: "team@contoso.com"))
+        let requests = await transport.recordedRequests
+        #expect(requests.map(\.method) == ["POST", "POST"])
+        #expect(requests.map(\.url.absoluteString) == [
+            "https://graph.microsoft.com/v1.0/me/messages/AAMk%2F1%3D/createReply",
+            "https://graph.microsoft.com/v1.0/users/team%40contoso.com/messages/m1/createReply"
+        ])
+    }
+
     @Test("a folder longer than one run stops at the page cap and hands back where to continue")
     func messageDeltaReportsUnfinishedRun() async throws {
         let base = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta"

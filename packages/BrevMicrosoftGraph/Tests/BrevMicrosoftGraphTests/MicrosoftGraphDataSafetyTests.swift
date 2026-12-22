@@ -518,4 +518,84 @@ struct MicrosoftGraphDataSafetyTests {
         #expect(header?.subject == "Subject m2")
         #expect(header?.from.email == "alex@contoso.com")
     }
+
+    // MARK: Replies
+
+    private static func cachedParent(in fixture: Fixture) async throws -> MessageHeader {
+        let parent = MicrosoftGraphMessage(
+            id: "m1", conversationId: "conv-m1", parentFolderId: "inbox", subject: "Quote",
+            receivedDateTime: "2026-12-01T10:00:00Z", internetMessageId: "<quote-1@contoso.com>"
+        ).toMessageHeader(fallbackFolderID: "inbox")
+        try await fixture.store.upsertMessages([parent], accountID: fixture.accountID, mailboxKey: "me")
+        return parent
+    }
+
+    private static func reply(to parent: MessageHeader, attachmentIDs: [String] = []) -> Draft {
+        Draft(
+            id: "local", threadID: parent.threadID, inReplyToMessageID: parent.rfcMessageID,
+            to: [Correspondent(email: "alex@contoso.com")], subject: "Re: Quote", htmlBody: "<p>Yes</p>",
+            attachmentIDs: attachmentIDs
+        )
+    }
+
+    @Test("a reply is created from its parent, so Graph threads it, and carries only the user's content")
+    func replyIsCreatedFromParent() async throws {
+        let fixture = try await Self.makeFixture()
+        let parent = try await Self.cachedParent(in: fixture)
+        let ids = try await Self.stageImages(["chart"], in: fixture)
+        let draft = Self.reply(to: parent, attachmentIDs: ids)
+        let saved = try await fixture.backend.save(draft: draft, sourceID: fixture.source)
+        let remoteID = try #require(saved.remoteID)
+        #expect(await fixture.client.calls("createReply") == ["createReply:me:m1"])
+        #expect(await fixture.client.calls("createDraft").isEmpty)
+        #expect(await fixture.client.calls("updateDraft") == ["updateDraft:me:\(remoteID)"])
+        let content = try #require(await fixture.client.updatedDraftPayloads.first)
+        #expect(content.subject == "Re: Quote")
+        #expect(content.body.content == "<p>Yes</p>")
+        #expect(content.toRecipients.map(\.emailAddress.address) == ["alex@contoso.com"])
+        #expect(await fixture.client.attachments(for: remoteID).map(\.name) == ["chart.png"])
+
+        // The saved draft keeps what a later save or send needs to stay in the conversation.
+        #expect(saved.threadID == parent.threadID)
+        #expect(saved.inReplyToMessageID == parent.rfcMessageID)
+        _ = try await fixture.backend.send(draft: saved, sourceID: fixture.source)
+        #expect(await fixture.client.calls("createReply").count == 1)
+        #expect(await fixture.client.calls("sendDraft") == ["sendDraft:me:\(remoteID)"])
+    }
+
+    @Test("a reply sent without an autosave still goes through the parent, and a failed update reuses it")
+    func directReplySendRetriesOnSameDraft() async throws {
+        let fixture = try await Self.makeFixture()
+        let draft = try await Self.reply(to: Self.cachedParent(in: fixture))
+        await fixture.client.failNext("updateDraft", with: .networkFailure)
+        let error = await Self.backendError {
+            _ = try await fixture.backend.send(draft: draft, sourceID: fixture.source)
+        }
+        #expect(error?.isNetwork == true)
+        _ = try await fixture.backend.send(draft: draft, sourceID: fixture.source)
+        #expect(await fixture.client.calls("createReply").count == 1)
+        #expect(await fixture.client.calls("sendDraft").count == 1)
+        #expect(await fixture.client.calls("sendMail").isEmpty)
+    }
+
+    @Test("a reply without a usable parent keeps its threading data and no forbidden header name", arguments: [true, false])
+    func replyWithoutParentUsesExtendedProperties(parentIsCached: Bool) async throws {
+        let fixture = try await Self.makeFixture()
+        let parent = try await Self.cachedParent(in: fixture)
+        if parentIsCached {
+            await fixture.client.failNext("createReply", with: .notFound("m1"))
+        } else {
+            try await fixture.store.removeMessages(ids: ["m1"], accountID: fixture.accountID, mailboxKey: "me")
+        }
+        _ = try await fixture.backend.save(draft: Self.reply(to: parent), sourceID: fixture.source)
+        let payload = try #require(await fixture.client.createdDraftPayloads.first)
+        let json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(payload)) as? [String: Any])
+        let headerNames = (json["internetMessageHeaders"] as? [[String: String]] ?? []).compactMap { $0["name"] }
+        #expect(headerNames.allSatisfy { $0.lowercased().hasPrefix("x-") })
+        let properties = json["singleValueExtendedProperties"] as? [[String: String]]
+        #expect(properties == [
+            ["id": "String 0x1042", "value": "<quote-1@contoso.com>"],
+            ["id": "String 0x1039", "value": "<quote-1@contoso.com>"]
+        ])
+    }
 }
