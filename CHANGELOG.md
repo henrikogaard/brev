@@ -64,6 +64,7 @@ All notable changes to Brev are documented here.
 - On JMAP accounts, Brev checks where a message is before it deletes it for good. It keeps a message that is also in another mailbox, that another device moved out of Trash, or that you already sent from another app. Emptying Trash or Junk removes everything that was there when you confirmed and keeps mail that arrives meanwhile.
 - When a server renumbers a folder, Brev loads it again and shows queued changes as conflicts, so an action can't reach the wrong message.
 - Report Junk, Block Sender, Archive and label menus work on Gmail. Gmail attachments open again.
+- The warning about an unverified sender always shows its full advice.
 - Emails with inline images, wide receipts and dark backgrounds are easier to read. Remote images stay blocked until you allow them.
 - Opt in to index cached mail in Spotlight. Continue reading or writing on another device with Handoff. Share attachments from iPhone.
 

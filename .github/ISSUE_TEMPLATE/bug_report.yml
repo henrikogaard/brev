@@ -1,0 +1,61 @@
+name: Report a problem
+description: Something in Brev is wrong, missing or crashes.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public. Do not share mail content.** Leave out message text, subjects, names, email addresses, attachments, sign-in codes, links, passwords and tokens. Check screenshots, logs and crash reports for the same things before you add them.
+
+        Report security problems [privately](https://github.com/henrikogaard/brev/security/advisories/new) instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what Brev did instead. Describe the message, do not quote it.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen again
+      placeholder: |
+        1. Open ...
+        2. Click ...
+  - type: input
+    id: version
+    attributes:
+      label: Brev version
+      description: Find it in Settings > About.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Device and system version
+      placeholder: MacBook Air, macOS 26.1
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Type of mail account
+      description: Do not write the address.
+      options:
+        - Gmail or Google Workspace
+        - Outlook or Microsoft 365
+        - iCloud
+        - Other IMAP account
+        - JMAP
+        - Not related to an account
+  - type: textarea
+    id: crash-report
+    attributes:
+      label: Crash report or log (optional)
+      description: "[How to find one](https://github.com/henrikogaard/brev/blob/main/docs/support.md). Read it and remove private details first."
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Private content
+      options:
+        - label: I checked that this report holds no mail content, addresses, codes, passwords or tokens.
+          required: true

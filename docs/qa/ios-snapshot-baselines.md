@@ -1,10 +1,18 @@
 # iOS snapshot baseline policy
 
-The required iOS snapshot lane uses `scripts/ios-simulator-destination.sh`
-with `BREV_IOS_RUNTIME=27.0` and `BREV_IOS_DEVICE="iPhone 17 Pro"`. CI fixes
-the test language and region to `en` / `en_US` so host locale settings cannot
-change dates, number formatting, or localized controls. The current toolchain
-is Xcode 27.0 (`27A5237l`) and the iOS 27.0 simulator runtime.
+No pull request check fails on an iOS pixel difference today. The non-blocking
+`iOS pixel comparison` job in `.github/workflows/snapshot-review.yml` compares
+the suites in `.github/snapshots/ios.txt` on GitHub's `xcode-27` runner with
+Xcode 27.2, iOS 27.2 and an iPhone 17 Pro simulator that the job creates, the
+setup most references were recorded on. It fixes the test language and region
+to `en` / `en_US` so host locale settings cannot change dates, number formatting
+or localized controls. The job never records. It uploads the expected, actual
+and difference image of every mismatch as `ios-pixel-mismatches`.
+
+The job becomes a gate when every mismatch has been explained and the
+maintainer has accepted the references. Until then, a red job means "look at
+the images", not "the change is wrong". The Build workflow only checks that the
+required reference files and this metadata exist.
 
 References are not refreshed merely because pixels differ. A refresh requires
 visual inspection that explains every change: platform rendering drift, or an
@@ -13,7 +21,7 @@ accept unrelated text, ordering, spacing, or state changes. Commit reviewed
 PNGs with this metadata updated. Under `xcodebuild`, prefix recording variables
 with `TEST_RUNNER_` so they reach the test process; compare again without them.
 
-## Required iOS 27 lane
+## Compared on iOS 27.2
 
 The Home pass uses Xcode 27.2 and the iPhone 17 Pro simulator on iOS 27.2 in English (US). Check the new Home row above Favorites, including large text and the iPad sidebar. On this runtime the compact setup block sits four points higher in the native list. Two captures matched, and correcting for that offset left the block pixel-identical. The dock and toolbar stay fixed.
 
@@ -78,9 +86,9 @@ row. `MessageDetailViewSnapshotTests/headerPresentRendersSubjectAndSender()`,
 suite `CompactReaderSnapshotTests` (expanded card light and dark, collapsed card
 at AX3, quick-reply bar light and dark, undo toast) joins the required lane.
 
-The required lane intentionally stays small and deterministic. It is the
-blocking signal for stable UIKit snapshots, not a claim that every snapshot
-suite is currently baseline-complete.
+The list intentionally stays small and deterministic. It is not a claim that
+every snapshot suite is baseline-complete. The dated notes below call it the
+required lane, which was the plan before the comparison ran in hosted CI.
 
 The seven formerly WebKit-backed cases now use the injected
 `HTMLBodyRenderTarget.staticSnapshot` target for their UIKit chrome checks in
@@ -96,27 +104,28 @@ semantic tests.
 These references were visually inspected and are now part of the required
 lane; the previously pending references are no longer deferred debt.
 
-The macOS snapshot lane also runs the stable AppKit suites that are compiled
-out of an iOS destination: `FolderSidebarSnapshotTests`,
-`MailRootStatusRailSnapshotTests`, `MessageListRowSnapshotTests`,
-`ThreadInlineChildRowSnapshotTests`, and all nine `MailContextColumnSnapshotTests`
-cases. This prevents an iOS job from reporting success after selecting only
-macOS tests (zero executed tests).
+The AppKit suites that are compiled out of an iOS destination are listed in
+`.github/snapshots/macos.txt` and compared on `macos-26`. Both comparisons fail
+when a listed suite runs no tests, so neither job can report success for
+comparing nothing.
 
 ## Explicitly deferred suites
 
 These tests remain in the source tree and are probed separately or require a
 semantic baseline decision. They must not be silently added to (or removed
-from) the required lane.
+from) `.github/snapshots/ios.txt`.
 
 | Suite | Reason it is deferred | Next action |
 | --- | --- | --- |
 | `BrevMailSnapshotTests` | Remaining folder/theme cases still have fixture text/order differences from older references (English folder names versus the older Norwegian reference). | Resolve the intended fixture semantics before refreshing the remaining cases. |
 | `BrevMailViewSnapshotTests` | UIKit tests have no committed references; first-run recording is not platform drift evidence. | Review and record deterministic iOS 27 references as a dedicated baseline change. |
 | `MessageNoteSheetSnapshotTests` | Existing references show semantic/layout differences on the current branch. | Review product intent before recording. |
-| `AllAttachmentsViewSnapshotTests`, `ImportProgressBannerSnapshotTests`, `SavedSearchEditorViewSnapshotTests`, `MessageRawSourceSheetSnapshotTests` | No committed UIKit references. | Add reviewed references in separate focused changes. |
+| `AllAttachmentsViewSnapshotTests`, `SavedSearchEditorViewSnapshotTests`, `MessageRawSourceSheetSnapshotTests` | No committed UIKit references. | Add reviewed references in separate focused changes. |
 
-Run `scripts/check-ios-snapshot-baselines.sh` before changing the lane. It
+`ImportProgressBannerSnapshotTests` left this table when its four references were
+committed, and `ios.txt` compares it.
+
+Run `scripts/check-ios-snapshot-baselines.sh` before changing the list. It
 fails if required references disappear or a deferred suite is no longer
 documented, preventing a failing suite from being dropped just to make CI
 green.

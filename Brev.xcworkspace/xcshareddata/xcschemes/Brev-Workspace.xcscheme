@@ -56,6 +56,20 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "B932CFEB3058ACC589CD0171"
+               BuildableName = "BrevIOSUITests.xctest"
+               BlueprintName = "BrevIOSUITests"
+               ReferencedContainer = "container:apps/iOS/BrevIOS.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "D29CC5CF84F63B82E59B1F70"
                BuildableName = "brev-mcp"
                BlueprintName = "BrevMCPHelper"
@@ -148,6 +162,17 @@
                BlueprintIdentifier = "622E4B2D82365E42D6AAE248"
                BuildableName = "BrevIOSTests.xctest"
                BlueprintName = "BrevIOSTests"
+               ReferencedContainer = "container:apps/iOS/BrevIOS.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "B932CFEB3058ACC589CD0171"
+               BuildableName = "BrevIOSUITests.xctest"
+               BlueprintName = "BrevIOSUITests"
                ReferencedContainer = "container:apps/iOS/BrevIOS.xcodeproj">
             </BuildableReference>
          </TestableReference>

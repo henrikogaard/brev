@@ -42,6 +42,7 @@
 		914EB2AE074C239C4819310B /* BrevJMAP in Frameworks */ = {isa = PBXBuildFile; productRef = 60AD3096618BFC1F353DA815 /* BrevJMAP */; };
 		97E8B9A73CE3C49104E9E480 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F9D32B7AF5A8CA2C3491139F /* Localizable.xcstrings */; };
 		9B50D7400765786055C06C4C /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = E2C9F3AD1AA9A3CE9AA027DE /* InfoPlist.xcstrings */; };
+		9D48EBC32F51D0106B1BE88C /* MailWalkthroughUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14CEDCC3816F5F113FBDE97B /* MailWalkthroughUITests.swift */; };
 		A73147BC7BF7CD9687F737CB /* BrevTap.wav in Resources */ = {isa = PBXBuildFile; fileRef = DDE20FC31C64B14EFFA9B251 /* BrevTap.wav */; };
 		A837F3710A9902F0D5357D65 /* BrevAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83F0C7EECBA2A83982634351 /* BrevAppIntents.swift */; };
 		B83BC6C731F1584C4D2435D2 /* BrevShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5ECBA4DE24AA203E58BBEB53 /* BrevShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -67,6 +68,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 7238174561A47C740611C319;
 			remoteInfo = BrevMailWidgets;
+		};
+		C0D2FCA73731A60795F741D5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 2FA44AB20DE0B263EE06CD9B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 321E62F0C3254D3D45A8656D;
+			remoteInfo = BrevIOS;
 		};
 		DE81CD67EB895A8DD6641DC2 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -147,6 +155,16 @@
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F423B695689D47599EB32196 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
@@ -154,6 +172,7 @@
 		04D3EE8D685B58BCA01BA663 /* ShareHandoffURLTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareHandoffURLTests.swift; sourceTree = "<group>"; };
 		053EB55930B230F768FBD2F2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		0791E9C1AC925806B7125E8E /* BrevIOSTests-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "BrevIOSTests-Info.plist"; sourceTree = "<group>"; };
+		14CEDCC3816F5F113FBDE97B /* MailWalkthroughUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MailWalkthroughUITests.swift; sourceTree = "<group>"; };
 		1C149F622479D42ECA8E905D /* BrevNotificationContent.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BrevNotificationContent.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		21BECFDD5FDB1B32607E6AF3 /* BrevMail */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevMail; path = ../../packages/BrevMail; sourceTree = "<group>"; };
 		25AFC6AC1E45B89DDB1F4A91 /* BrevWidgets */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevWidgets; path = ../../packages/BrevWidgets; sourceTree = "<group>"; };
@@ -169,6 +188,7 @@
 		4A4C4C04CF2DAD5FCB45C594 /* Localizable.xcstrings */ = {isa = PBXFileReference; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		511B79CD0A90461BB1A8EA07 /* ShareSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareSheetView.swift; sourceTree = "<group>"; };
 		5420FB4291F54876178211F3 /* BrevApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrevApp.swift; sourceTree = "<group>"; };
+		56A5057EB9D135299CBD498B /* BrevIOSUITests-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "BrevIOSUITests-Info.plist"; sourceTree = "<group>"; };
 		5ECBA4DE24AA203E58BBEB53 /* BrevShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BrevShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		5F06A8720CE4881145FB09A5 /* BrevIOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BrevIOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		661BFD8D32960BA9040B4864 /* BrevExamplePlugin */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevExamplePlugin; path = ../../Plugins/BrevExamplePlugin; sourceTree = "<group>"; };
@@ -198,6 +218,7 @@
 		DC45F622958C083E3821858F /* BrevMailWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BrevMailWidgets.entitlements; sourceTree = "<group>"; };
 		DDE20FC31C64B14EFFA9B251 /* BrevTap.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = BrevTap.wav; sourceTree = "<group>"; };
 		E2C9F3AD1AA9A3CE9AA027DE /* InfoPlist.xcstrings */ = {isa = PBXFileReference; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
+		E7ECB5C8C1633A1634190513 /* BrevIOSUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BrevIOSUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		E81E65672F968524853B60D2 /* BrevThemes */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BrevThemes; path = ../../packages/BrevThemes; sourceTree = "<group>"; };
 		F1C0D12AB02F942862F9D352 /* BrevStoreProtectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrevStoreProtectionTests.swift; sourceTree = "<group>"; };
 		F9D32B7AF5A8CA2C3491139F /* Localizable.xcstrings */ = {isa = PBXFileReference; path = Localizable.xcstrings; sourceTree = "<group>"; };
@@ -237,6 +258,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				8B6BDAFBD8761D249F089904 /* BrevMail in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6CFA7B7CAC05127EE1D293E5 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -334,6 +362,7 @@
 			children = (
 				A956B530854D11D456894175 /* BrevIOS.app */,
 				5F06A8720CE4881145FB09A5 /* BrevIOSTests.xctest */,
+				E7ECB5C8C1633A1634190513 /* BrevIOSUITests.xctest */,
 				2DF7D97D906ACC34010FFE99 /* BrevMailWidgets.appex */,
 				1C149F622479D42ECA8E905D /* BrevNotificationContent.appex */,
 				5ECBA4DE24AA203E58BBEB53 /* BrevShareExtension.appex */,
@@ -358,6 +387,7 @@
 				149434B5B11EBC70DC38A03E /* BrevShareExtension */,
 				D1E3A61DB6AE6C7FB0AC6C0C /* Derived */,
 				FE5454FE16A773F16CC9D102 /* iOSTests */,
+				BB008DA4EB807A6BAAEA40D6 /* iOSUITests */,
 				EE2575284FDD9B28D2092051 /* packages */,
 				263B4A9B97696514567C851A /* Resources */,
 				4146703B25419533C54B4DEB /* Shared */,
@@ -401,6 +431,15 @@
 				B003066EF060E98686AC7133 /* NotificationViewController.swift */,
 			);
 			path = BrevNotificationContent;
+			sourceTree = "<group>";
+		};
+		BB008DA4EB807A6BAAEA40D6 /* iOSUITests */ = {
+			isa = PBXGroup;
+			children = (
+				14CEDCC3816F5F113FBDE97B /* MailWalkthroughUITests.swift */,
+			);
+			name = iOSUITests;
+			path = ../iOSUITests;
 			sourceTree = "<group>";
 		};
 		CB901645B9745E3BD2F5CFAA /* Packages */ = {
@@ -454,6 +493,7 @@
 			isa = PBXGroup;
 			children = (
 				0791E9C1AC925806B7125E8E /* BrevIOSTests-Info.plist */,
+				56A5057EB9D135299CBD498B /* BrevIOSUITests-Info.plist */,
 			);
 			path = InfoPlists;
 			sourceTree = "<group>";
@@ -554,6 +594,27 @@
 			productReference = 2DF7D97D906ACC34010FFE99 /* BrevMailWidgets.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		B932CFEB3058ACC589CD0171 /* BrevIOSUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D90895367B2B5A4D7E2F9BEC /* Build configuration list for PBXNativeTarget "BrevIOSUITests" */;
+			buildPhases = (
+				A435C3D26E435F1F6B597122 /* Sources */,
+				3F74116C6547BB32D538E0B7 /* Resources */,
+				6CFA7B7CAC05127EE1D293E5 /* Frameworks */,
+				F423B695689D47599EB32196 /* Embed Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				FFAEAC64D05B7BD9868E6929 /* PBXTargetDependency */,
+			);
+			name = BrevIOSUITests;
+			packageProductDependencies = (
+			);
+			productName = BrevIOSUITests;
+			productReference = E7ECB5C8C1633A1634190513 /* BrevIOSUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		B9E47609F4D07E2061D02481 /* BrevShareExtension */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 7B462AFFF5783296560D7881 /* Build configuration list for PBXNativeTarget "BrevShareExtension" */;
@@ -606,6 +667,9 @@
 					622E4B2D82365E42D6AAE248 = {
 						TestTargetID = 321E62F0C3254D3D45A8656D;
 					};
+					B932CFEB3058ACC589CD0171 = {
+						TestTargetID = 321E62F0C3254D3D45A8656D;
+					};
 				};
 			};
 			buildConfigurationList = 05A1536F3D570E7E94F6A8BC /* Build configuration list for PBXProject "BrevIOS" */;
@@ -640,6 +704,7 @@
 			targets = (
 				321E62F0C3254D3D45A8656D /* BrevIOS */,
 				622E4B2D82365E42D6AAE248 /* BrevIOSTests */,
+				B932CFEB3058ACC589CD0171 /* BrevIOSUITests */,
 				7238174561A47C740611C319 /* BrevMailWidgets */,
 				CA041A51381AF252E1367B59 /* BrevNotificationContent */,
 				B9E47609F4D07E2061D02481 /* BrevShareExtension */,
@@ -664,6 +729,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		28BD9FFE982CBA8569050F9C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3F74116C6547BB32D538E0B7 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -736,6 +808,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A435C3D26E435F1F6B597122 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9D48EBC32F51D0106B1BE88C /* MailWalkthroughUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		C43C0B41F216FE316278DF50 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -773,6 +853,12 @@
 			name = BrevShareExtension;
 			target = B9E47609F4D07E2061D02481 /* BrevShareExtension */;
 			targetProxy = 752D502A07A5E1922C99F763 /* PBXContainerItemProxy */;
+		};
+		FFAEAC64D05B7BD9868E6929 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = BrevIOS;
+			target = 321E62F0C3254D3D45A8656D /* BrevIOS */;
+			targetProxy = C0D2FCA73731A60795F741D5 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -928,6 +1014,30 @@
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		689B085AF2A24053F0D9D49E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = "Derived/InfoPlists/BrevIOSUITests-Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = eu.brevmail.brev.ios.uitests;
+				PRODUCT_NAME = BrevIOSUITests;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = BrevIOS;
 			};
 			name = Release;
 		};
@@ -1139,6 +1249,34 @@
 			};
 			name = Debug;
 		};
+		D641B440A7F2CE65DBD6709A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = "Derived/InfoPlists/BrevIOSUITests-Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = eu.brevmail.brev.ios.uitests;
+				PRODUCT_NAME = BrevIOSUITests;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = (
+					"$(inherited)",
+					DEBUG,
+				);
+				SWIFT_COMPILATION_MODE = singlefile;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = BrevIOS;
+			};
+			name = Debug;
+		};
 		EB5AF41AC0EB36EA8257772E /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1228,6 +1366,15 @@
 			buildConfigurations = (
 				24BEF1F97670A288DA6A08A3 /* Debug */,
 				A998F2AD663F86A86156D3FD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D90895367B2B5A4D7E2F9BEC /* Build configuration list for PBXNativeTarget "BrevIOSUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D641B440A7F2CE65DBD6709A /* Debug */,
+				689B085AF2A24053F0D9D49E /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

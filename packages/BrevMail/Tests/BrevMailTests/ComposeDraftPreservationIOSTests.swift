@@ -495,6 +495,94 @@ struct ComposeDraftPreservationIOSTests {
         #expect(try await backend.draft(for: hint.remoteID ?? hint.id) == original)
     }
 
+    @Test(
+        "cancelling a pending restore on iOS writes nothing and keeps the recovery hint",
+        arguments: ["close", "teardown", "task"], [false, true]
+    )
+    func cancellationDuringLookup(path: String, missing: Bool) async throws {
+        let draft = Draft(id: "delayed", remoteID: "remote-delayed", subject: "Delayed", htmlBody: "<strong>Original</strong>")
+        let backend = DraftLookupProbe(canonical: missing ? nil : draft, holdsLookup: true)
+        let harness = try Harness(backend: backend, original: draft, recovery: true)
+        defer { harness.dispose() }
+        let hint = try #require(harness.storedRecovery)
+        let mounted = try #require(harness.mounted)
+        let task = Task { await mounted.restoreDraftIfNeeded() }
+        await backend.waitForLookup()
+        await mounted.saveDraft()
+        await mounted.send(bypassingSendGuard: true)
+        await mounted.autoSaveDraftAfterInactivity()
+        switch path {
+        case "close": mounted.close()
+        case "teardown": harness.removeComposer()
+        default: task.cancel()
+        }
+        #expect(!mounted.isDismissalSaveInFlight)
+        await backend.releaseLookup()
+        await task.value
+        harness.layout()
+        #expect(harness.editor == nil)
+        #expect(harness.closeCount == (path == "close" ? 1 : 0))
+        await mounted.saveDraft()
+        await mounted.autoSaveDraftOnDismiss()
+        await mounted.send(bypassingSendGuard: true)
+        #expect(await backend.writeCount == 0)
+        #expect(await backend.bodyReadCount == 0)
+        #expect(harness.storedRecovery == hint)
+    }
+
+    @Test("an inline image and a file survive an edit, Save and reopen on iOS", arguments: [false, true])
+    func inlineImageAndFile(fileFirst: Bool) async throws {
+        let backend = MockBackend(automaticDeliveryEnabled: false)
+        let source = try await backend.sourceID(for: backend.currentMailbox())
+        let id = UUID().uuidString
+        let cid = "photo@brev.inline"
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).pngData { context in
+            context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+        }
+        let text = Data("Separate file".utf8)
+        let inline = try await backend.stageInlineAttachment(
+            draftID: id, contentID: cid, filename: "photo.png", mimeType: "image/png", data: png, sourceID: source
+        )
+        let file = try await backend.uploadAttachment(
+            draftID: id, data: text, filename: "note.txt", mimeType: "text/plain", sourceID: source
+        )
+        let original = try await backend.save(draft: Draft(
+            id: id,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Photo and file",
+            htmlBody: "<strong>Photo</strong> <img src=\"cid:\(cid)\">",
+            attachmentIDs: fileFirst ? [file, inline] : [inline, file]
+        ), sourceID: source)
+
+        let staged = try await backend.localDraftAttachments(for: original, sourceID: source)
+        let first = try Harness(backend: backend, original: original, sourceID: source, attachments: staged)
+        defer { first.dispose() }
+        try await first.prepare()
+        await first.render { first.editor != nil }
+        let editor = try #require(first.editor)
+        editor.selectedRange = NSRange(location: 5, length: 0)
+        editor.insertText("s")
+        first.layout()
+        await first.mounted?.saveDraft()
+        first.dispose()
+
+        let saved = try #require(await backend.draft(for: original.remoteID ?? original.id, sourceID: source))
+        #expect(saved.htmlBody.contains("<strong>Photo"))
+        #expect(saved.htmlBody != original.htmlBody)
+        #expect(saved.htmlBody.contains("src=\"cid:\(cid)\""))
+        let payloads = try await backend.localDraftAttachments(for: saved, sourceID: source)
+        #expect(Set(payloads.map(\.data)) == [png, text])
+
+        let second = try Harness(backend: backend, original: saved, sourceID: source, attachments: payloads)
+        defer { second.dispose() }
+        try await second.prepare()
+        await second.render { second.editor != nil }
+        let reopened = try #require(second.editor)
+        #expect(ComposeRichTextHTMLSerializer.html(from: reopened.attributedText).contains("src=\"cid:\(cid)\""))
+        await second.mounted?.saveDraft()
+        #expect(try await backend.draft(for: saved.remoteID ?? saved.id, sourceID: source) == saved)
+    }
+
     private static func emphasizedFont(
         _ traits: UIFontDescriptor.SymbolicTraits,
         base: UIFont
@@ -624,9 +712,13 @@ struct ComposeDraftPreservationIOSTests {
             return view.subviews.lazy.compactMap { editor(in: $0) }.first
         }
 
-        func dispose(removeDefaults: Bool = true) {
+        func removeComposer() {
             host?.rootView = AnyView(EmptyView())
             layout()
+        }
+
+        func dispose(removeDefaults: Bool = true) {
+            removeComposer()
             window?.isHidden = true
             window?.rootViewController = nil
             window = nil

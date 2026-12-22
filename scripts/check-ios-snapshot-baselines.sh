@@ -7,6 +7,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 snapshot_root="$repo_root/packages/BrevMail/Tests/BrevMailTests/__Snapshots__"
 metadata="$repo_root/docs/qa/ios-snapshot-baselines.md"
 workflow="$repo_root/.github/workflows/build.yml"
+pixel_suites="$repo_root/.github/snapshots/ios.txt"
 
 required=(
   "$snapshot_root/ComposeViewSnapshotTests/longRecipientAddress.long-recipient-compose.png"
@@ -120,8 +121,8 @@ fi
 # A removed/renamed suite must be accounted for in the metadata before it can
 # disappear from the required lane. This catches stale workflow selectors such
 # as the retired BrevMailV2SnapshotTests target.
-if grep -Fq 'BrevMailV2SnapshotTests' "$workflow"; then
-  echo "ios-snapshot-baselines: workflow still selects retired BrevMailV2SnapshotTests" >&2
+if grep -Fq 'BrevMailV2SnapshotTests' "$workflow" "$pixel_suites"; then
+  echo "ios-snapshot-baselines: build.yml or ios.txt still selects retired BrevMailV2SnapshotTests" >&2
   exit 1
 fi
 

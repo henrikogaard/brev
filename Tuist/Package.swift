@@ -18,6 +18,8 @@ let packageSettings = PackageSettings(
 let package = Package(
     name: "BrevDependencies",
     dependencies: [
-        .package(url: "https://github.com/sparkle-project/Sparkle", .upToNextMajor(from: "2.9.2"))
+        // Sparkle installs updates in signed builds and Package.resolved is not
+        // committed, so pin one version here and in THIRD_PARTY_LICENSES.md.
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0")
     ]
 )
