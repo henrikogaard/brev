@@ -73,6 +73,7 @@ private struct SenderWarningBannerCard: View {
             DisclosureGroup(isExpanded: $isExpanded) {
                 VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                     Text(verbatim: explanation(for: warning))
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(verbatim: String(localized: "Sender address: \(header.from.email)", bundle: .module))
                 }
                 .foregroundStyle(theme.textSecondary.color)

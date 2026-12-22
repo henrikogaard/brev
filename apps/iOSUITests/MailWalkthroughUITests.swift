@@ -1,0 +1,343 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+import XCTest
+
+/// Walks the iPhone app on the in-memory demo accounts (`BREV_USE_MOCK=1`).
+///
+/// Every screen it reaches is attached to the result as a screenshot, the
+/// accessibility tree and the findings of Apple's accessibility audit. Findings
+/// about contrast, hit areas, clipping and Dynamic Type are recorded for review.
+/// Elements without a usable name or trait fail the test.
+@MainActor
+final class MailWalkthroughUITests: XCTestCase {
+    private struct Labels {
+        var allInboxes = "All Inboxes"
+        var cancel = "Cancel"
+        var compose = "Compose"
+        var inbox = "Inbox"
+        var settings = "Settings"
+
+        static let norwegian = Labels(
+            allInboxes: "Alle innbokser",
+            cancel: "Avbryt",
+            compose: "Ny melding",
+            inbox: "Innboks",
+            settings: "Innstillinger"
+        )
+    }
+
+    private enum TextSize: String {
+        case standard = "UICTContentSizeCategoryL"
+        case accessibility3 = "UICTContentSizeCategoryAccessibilityXL"
+    }
+
+    /// The four-message thread in the private demo account.
+    private static let threadSubject = "Hytte weekend in Hemsedal"
+
+    private var app = XCUIApplication()
+    private var unnamedElements: [String] = []
+
+    // MARK: - Tests
+
+    func testFoldersThreadRotationAndSearch() throws {
+        launch()
+        try openFolder("Inbox")
+        XCTAssertTrue(row(containing: "Your July electricity bill").waitForExistence(timeout: 10))
+        XCTAssertFalse(row(containing: "Stavanger rollout").exists, "The private Inbox shows work mail")
+
+        try openFolder("All Inboxes")
+        XCTAssertTrue(row(containing: "Stavanger rollout").waitForExistence(timeout: 10))
+        try capture("unified-inbox")
+
+        try openFolder("Inbox")
+        openMessage(containing: Self.threadSubject)
+        let collapsed = app.buttons.matching(NSPredicate(format: "value == 'Collapsed message'"))
+        let expanded = app.buttons.matching(NSPredicate(format: "value == 'Expanded message'"))
+        XCTAssertTrue(expanded.firstMatch.waitForExistence(timeout: 15), "No message in the thread is open")
+        let child = collapsed.firstMatch
+        XCTAssertTrue(child.waitForExistence(timeout: 5), "The thread has no collapsed message")
+        // The label also holds the preview while collapsed. The sender and date come first and stay.
+        let heading = try XCTUnwrap(child.label.components(separatedBy: ". ").first)
+        child.tap()
+        let opened = expanded.matching(NSPredicate(format: "label BEGINSWITH %@", heading)).firstMatch
+        XCTAssertTrue(opened.waitForExistence(timeout: 10), "Tapping a collapsed message does not open it")
+        try capture("thread")
+
+        rotate(to: .landscapeLeft)
+        XCTAssertTrue(expanded.firstMatch.waitForExistence(timeout: 10), "Rotation closes the reader")
+        try capture("thread-landscape")
+        rotate(to: .portrait)
+        XCTAssertTrue(expanded.firstMatch.waitForExistence(timeout: 10), "Rotating back closes the reader")
+
+        try openFolder("Inbox")
+        try search(for: "electricity")
+        XCTAssertTrue(row(containing: "Your July electricity bill").waitForExistence(timeout: 20))
+        XCTAssertTrue(row(containing: Self.threadSubject).waitForNonExistence(timeout: 10))
+        try capture("search-results")
+        assertEveryElementIsNamed()
+    }
+
+    func testMessageIsSentOnceAcrossBackgroundAndRelaunch() throws {
+        let subject = "Walkthrough \(UUID().uuidString.prefix(8))"
+        launch()
+        try openFolder("Inbox")
+        try startMessage(subject: subject)
+
+        let body = app.textViews["Message body"]
+        body.tap()
+        app.buttons["Format"].firstMatch.tap()
+        let bold = app.buttons["Bold"].firstMatch
+        XCTAssertTrue(bold.waitForExistence(timeout: 5))
+        bold.tap()
+        body.typeText("bold words")
+        try capture("compose-filled")
+        app.buttons["Send"].firstMatch.tap()
+        // The recipient is outside the demo account's domain, so Brev asks first.
+        let sendAnyway = app.alerts.buttons["Send Anyway"]
+        XCTAssertTrue(sendAnyway.waitForExistence(timeout: 10), "Brev does not ask about an external recipient")
+        sendAnyway.tap()
+        // Undo Send holds the message for five seconds first.
+        XCTAssertTrue(field("Subject").waitForNonExistence(timeout: 40), "Compose stays open after Send")
+
+        try openFolder("Sent")
+        XCTAssertTrue(row(containing: subject).waitForExistence(timeout: 20), "The message is not in Sent")
+        XCTAssertEqual(rows(containing: subject).count, 1)
+        try capture("sent")
+
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+        app.activate()
+        XCTAssertTrue(row(containing: subject).waitForExistence(timeout: 20), "Returning to the app loses the list")
+        XCTAssertEqual(rows(containing: subject).count, 1)
+
+        app.terminate()
+        launch()
+        try openFolder("Sent")
+        XCTAssertTrue(row(containing: subject).waitForExistence(timeout: 20), "A relaunch loses the sent message")
+        XCTAssertEqual(rows(containing: subject).count, 1, "A relaunch sends the message again")
+        openMessage(containing: subject)
+        XCTAssertTrue(row(containing: subject).waitForNonExistence(timeout: 15), "The sent message does not open")
+        let text = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'bold words'")).firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 15), "The sent message lost its text")
+        try capture("sent-message")
+        try openFolder("Drafts")
+        XCTAssertFalse(row(containing: subject).waitForExistence(timeout: 5), "The sent message is still a draft")
+        assertEveryElementIsNamed()
+    }
+
+    func testCancellingTheFilePickerKeepsTheDraft() throws {
+        let subject = "Walkthrough \(UUID().uuidString.prefix(8))"
+        launch()
+        try openFolder("Inbox")
+        try startMessage(subject: subject)
+        app.buttons["Attach"].firstMatch.tap()
+        let attachFile = app.buttons["Attach File"].firstMatch
+        XCTAssertTrue(attachFile.waitForExistence(timeout: 5))
+        attachFile.tap()
+
+        let picker = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 20), "The system file picker does not open")
+        picker.buttons.matching(NSPredicate(format: "label IN {'Cancel', 'Close'}")).firstMatch.tap()
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(field("Subject").value as? String, subject, "Cancelling the picker changes the draft")
+
+        app.buttons["Cancel"].firstMatch.tap()
+        let delete = app.buttons["Delete Draft"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 5), "Cancelling an edited draft does not ask")
+        delete.tap()
+        XCTAssertTrue(field("Subject").waitForNonExistence(timeout: 15))
+    }
+
+    func testScreensInEnglish() throws {
+        try walkScreens(prefix: "en")
+    }
+
+    func testScreensInEnglishAtAccessibilitySize3() throws {
+        try walkScreens(prefix: "en-ax3", size: .accessibility3)
+    }
+
+    func testScreensInNorwegian() throws {
+        try walkScreens(prefix: "nb", language: "nb", labels: .norwegian)
+    }
+
+    func testScreensInNorwegianAtAccessibilitySize3() throws {
+        try walkScreens(prefix: "nb-ax3", language: "nb", labels: .norwegian, size: .accessibility3)
+    }
+
+    // MARK: - Steps
+
+    private func walkScreens(
+        prefix: String,
+        language: String = "en",
+        labels: Labels = Labels(),
+        size: TextSize = .standard
+    ) throws {
+        launch(language: language, size: size)
+        try showMailboxes()
+        XCTAssertTrue(app.buttons[labels.allInboxes].firstMatch.exists)
+        try capture("\(prefix)-mailboxes")
+
+        try openFolder(labels.inbox)
+        try capture("\(prefix)-inbox")
+
+        openMessage(containing: Self.threadSubject)
+        XCTAssertTrue(row(containing: Self.threadSubject).waitForNonExistence(timeout: 15), "The reader does not open")
+        try capture("\(prefix)-reader")
+
+        try showMailboxes()
+        app.buttons[labels.compose].firstMatch.tap()
+        XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 15), "Compose does not open")
+        try capture("\(prefix)-compose")
+        app.buttons[labels.cancel].firstMatch.tap()
+        XCTAssertTrue(app.textViews.firstMatch.waitForNonExistence(timeout: 10), "An empty message does not close")
+
+        try showMailboxes()
+        app.buttons[labels.settings].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars[labels.settings].waitForExistence(timeout: 15), "Settings does not open")
+        try capture("\(prefix)-settings")
+        assertEveryElementIsNamed()
+    }
+
+    private func launch(language: String = "en", size: TextSize = .standard) {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchEnvironment = [
+            "BREV_USE_MOCK": "1",
+            "BREV_UI_TESTING": "1",
+            // XCTest logs every accessibility read and copies the app's log to the console. On a busy runner
+            // the console falls behind, the app waits for it and queries time out.
+            "OS_ACTIVITY_MODE": "disable"
+        ]
+        app.launchArguments = [
+            "-AppleLanguages", "(\(language))",
+            "-AppleLocale", language == "nb" ? "nb_NO" : "en_US",
+            "-UIPreferredContentSizeCategoryName", size.rawValue,
+            "-mail.home.openAtLaunch", "NO"
+        ]
+        app.launch()
+    }
+
+    /// Goes back until the mailbox list is on screen.
+    private func showMailboxes() throws {
+        let home = app.descendants(matching: .any)["mail.home"].firstMatch
+        for _ in 0 ..< 5 {
+            if home.waitForExistence(timeout: 8) { return }
+            let back = app.navigationBars.buttons.firstMatch
+            guard back.waitForExistence(timeout: 5) else { break }
+            back.tap()
+        }
+        XCTAssertTrue(home.exists, "The mailbox list is not reachable")
+    }
+
+    /// Opens a mailbox by its exact name. The private account comes first and starts expanded.
+    private func openFolder(_ name: String) throws {
+        try showMailboxes()
+        let folder = app.buttons[name].firstMatch
+        for _ in 0 ..< 6 where !folder.exists || !folder.isHittable {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(folder.isHittable, "\(name) is not in the mailbox list")
+        folder.tap()
+        let home = app.descendants(matching: .any)["mail.home"].firstMatch
+        XCTAssertTrue(home.waitForNonExistence(timeout: 10), "\(name) does not open")
+    }
+
+    private func openMessage(containing text: String) {
+        XCTAssertTrue(row(containing: text).waitForExistence(timeout: 15), "\(text) is not in the list")
+        // The upper half of a thread row also holds the message count, which expands the thread. Tap the preview.
+        row(containing: text).coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.8)).tap()
+    }
+
+    private func startMessage(subject: String) throws {
+        app.buttons["Compose"].firstMatch.tap()
+        let recipients = field("To")
+        XCTAssertTrue(recipients.waitForExistence(timeout: 15), "Compose does not open")
+        recipients.tap()
+        recipients.typeText("walkthrough@example.org\n")
+        field("Subject").tap()
+        field("Subject").typeText(subject)
+    }
+
+    private func search(for text: String) throws {
+        if !app.searchFields.firstMatch.waitForExistence(timeout: 5) {
+            app.buttons["Search"].firstMatch.tap()
+        }
+        let searchField = app.searchFields.firstMatch
+        XCTAssertTrue(searchField.waitForExistence(timeout: 5))
+        searchField.tap()
+        searchField.typeText("\(text)\n")
+    }
+
+    private func rotate(to orientation: UIDeviceOrientation) {
+        XCUIDevice.shared.orientation = orientation
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        let window = app.windows.firstMatch
+        let turned = expectation(for: NSPredicate { _, _ in
+            MainActor.assumeIsolated { (window.frame.width > window.frame.height) == orientation.isLandscape }
+        }, evaluatedWith: nil)
+        wait(for: [turned], timeout: 10)
+    }
+
+    // MARK: - Elements
+
+    private func field(_ label: String) -> XCUIElement {
+        let types = [XCUIElement.ElementType.textField, .textView].map(\.rawValue)
+        return app.descendants(matching: .any)
+            .matching(NSPredicate(format: "elementType IN %@ AND label == %@", types, label)).firstMatch
+    }
+
+    private func rows(containing text: String) -> XCUIElementQuery {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text))
+    }
+
+    private func row(containing text: String) -> XCUIElement {
+        rows(containing: text).firstMatch
+    }
+
+    // MARK: - Evidence
+
+    private func capture(_ name: String) throws {
+        attach(XCTAttachment(screenshot: app.screenshot()), name: name)
+        attach(XCTAttachment(string: app.debugDescription), name: "\(name).tree")
+
+        let nameless: XCUIAccessibilityAuditType = [.elementDetection, .sufficientElementDescription, .trait]
+        var findings: [String] = []
+        try app.performAccessibilityAudit(for: .all) { issue in
+            let element = issue.element.map { "'\($0.label)' \($0.frame)" } ?? "no element"
+            let finding = "\(issue.compactDescription) | \(issue.detailedDescription) | \(element)"
+            findings.append(finding)
+            if nameless.contains(issue.auditType), !Self.isFalseAlarm(issue) {
+                self.unnamedElements.append("\(name): \(finding)")
+            }
+            return true
+        }
+        attach(XCTAttachment(string: findings.joined(separator: "\n")), name: "\(name).audit")
+    }
+
+    /// The audit calls a mail address unreadable, although it is the right name for a recipient without one.
+    /// It can also report text without saying where it is. Both stay in the attached findings.
+    private static func isFalseAlarm(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
+        guard let element = issue.element else { return true }
+        return issue.auditType == .sufficientElementDescription && element.label.contains("@")
+    }
+
+    private func attach(_ attachment: XCTAttachment, name: String) {
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func assertEveryElementIsNamed() {
+        XCTAssertEqual(unnamedElements, [], "The accessibility audit found elements without a name or trait")
+    }
+}

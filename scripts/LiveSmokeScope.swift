@@ -25,7 +25,12 @@ enum GmailSmokeScope {
 
 struct IMAPSmokeFixture {
     let subject: String
-    let messageID = "<brev-live-\(UUID().uuidString)@brev.local>"
+    let messageID: String
+
+    init(subject: String, messageID: String = "<brev-live-\(UUID().uuidString)@brev.local>") {
+        self.subject = subject
+        self.messageID = messageID
+    }
 
     func matchingUID(in listings: [(uid: Int, subject: String, messageID: String)]) throws -> Int? {
         let candidates = listings.filter { $0.subject == subject }
@@ -33,6 +38,12 @@ struct IMAPSmokeFixture {
         let matches = candidates.filter { $0.messageID == messageID }
         guard matches.count == 1, let uid = matches.first?.uid else { throw SmokeScopeError.unverifiedTarget }
         return uid
+    }
+
+    /// Every copy of a message this run submitted. A duplicate delivery repeats the
+    /// Message-ID, so all exact matches belong to the run and a near match never does.
+    func ownedUIDs(in listings: [(uid: Int, subject: String, messageID: String)]) -> [Int] {
+        listings.filter { $0.subject == subject && $0.messageID == messageID }.map(\.uid)
     }
 }
 

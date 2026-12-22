@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Opt-in live IMAP/SMTP smoke runner for disposable provider QA.
-# No network calls are made unless the required BREV_LIVE_* variables are set.
+# No network calls are made without --require-live and the required BREV_LIVE_* variables.
 
 set -euo pipefail
 
@@ -9,7 +9,7 @@ cd "$ROOT"
 
 usage() {
   cat <<'EOF'
-usage: scripts/imap-smtp-live-smoke.sh [--require-live] [--compile-only] [--daily-driver] [--validate-smtp-setup] [--send-test-message] [--require-body-fetch] [--exercise-body-fetch] [--require-attachment-download] [--exercise-attachment-download] [--exercise-folder-management] [--exercise-folder-flush] [--exercise-server-search] [--exercise-cross-folder-server-search] [--exercise-full-index] [--exercise-message-mutations] [--exercise-compose-lifecycle] [--exercise-idle-event] [--provider <name>]
+usage: scripts/imap-smtp-live-smoke.sh [--require-live] [--compile-only] [--daily-driver] [--validate-smtp-setup] [--send-test-message] [--require-body-fetch] [--exercise-body-fetch] [--require-attachment-download] [--exercise-attachment-download] [--exercise-folder-management] [--exercise-folder-flush] [--exercise-server-search] [--exercise-cross-folder-server-search] [--exercise-full-index] [--exercise-message-mutations] [--exercise-compose-lifecycle] [--exercise-delivery] [--exercise-idle-event] [--provider <name>]
 
 Runs a standards-first IMAP smoke test against a disposable live account.
 The smoke provisions the account, disconnects it, restores it through the
@@ -17,7 +17,10 @@ same app-facing connector path, and then exercises the mailbox through the
 restored backend. The restored backend is wired with the same IDLE event
 operation used by the app so live QA covers the notification-capable backend
 surface even when no external new-mail event is injected during the smoke.
-By default, missing live credentials produce a clean skip and exit 0.
+Missing live credentials produce a clean skip and exit 0, or exit 2 with
+--require-live. With credentials the run still refuses to start without
+--require-live. The file .env.local is read only when no BREV_LIVE_* variable
+is set.
 
 Required for IMAP smoke:
   BREV_LIVE_MAIL_EMAIL
@@ -40,13 +43,30 @@ Daily-driver proof is never automatic. Pass --daily-driver to enable the
 disposable live provider proof set Brev expects before calling IMAP/SMTP
 daily-driver-ready: SMTP setup validation, disposable body fetch, attachment
 download, folder management, folder flush, server search, cross-folder server
-search, message mutations, and compose lifecycle. It intentionally does not
-require the IDLE event proof; add --exercise-idle-event when the provider is
+search, message mutations, compose lifecycle, and delivery. It intentionally
+does not require the IDLE event proof; add --exercise-idle-event when the provider is
 expected to emit same-account APPEND notifications.
 
-To send a disposable test message, pass --send-test-message and set:
+Sending is never automatic. --send-test-message sends one message with an
+attachment. --exercise-delivery sends that message, a reply, a reply to all, a
+forward, a Send Later message, a cancelled Send Later and a send cancelled
+midway (at most six messages reach the recipient). Both go through
+IMAPAccountConnector.standard and fail unless every message arrives exactly
+once and intact, Sent holds exactly one copy, no draft is left and the send
+returned no warning. Counts are taken again after a pause, which finds a second
+Sent copy filed by the provider. Copies are then removed by captured UID and
+UIDVALIDITY. Set:
   BREV_LIVE_SMTP_HOST
-  BREV_LIVE_SMOKE_SEND_TO
+  BREV_LIVE_SMOKE_SEND_TO    the account's own address, or the address below
+
+When BREV_LIVE_SMOKE_SEND_TO is another mailbox, the run must be able to read
+it to prove arrival:
+  BREV_LIVE_RECIPIENT_EMAIL (same as BREV_LIVE_SMOKE_SEND_TO)
+  BREV_LIVE_RECIPIENT_PASSWORD
+  BREV_LIVE_RECIPIENT_IMAP_HOST
+  Optional: BREV_LIVE_RECIPIENT_AUTH, _IMAP_PORT, _IMAP_TLS, _IMAP_USERNAME
+
+  BREV_LIVE_SMOKE_SETTLE_SECONDS   pause before the second count, default: 30
 
 Optional SMTP settings:
   BREV_LIVE_SMTP_PORT        default: 465 for implicit TLS, 587 for STARTTLS
@@ -121,10 +141,9 @@ fixture messages. Override the folder name prefix with
 BREV_LIVE_SMOKE_MUTATION_FOLDER_PREFIX.
 
 Compose lifecycle proof is never automatic. Pass --exercise-compose-lifecycle
-to stage a text attachment, save a server Drafts copy, send the attachment
-message through SMTP, clean up the sent draft, save a second Drafts copy, and
-discard it. This requires the SMTP variables above and a provider Drafts
-mailbox that returns IMAP UIDPLUS APPENDUID for APPEND.
+to save a server Drafts copy with a text attachment and discard it, and to run
+the --send-test-message proof. This requires the SMTP variables above and a
+provider Drafts mailbox that returns IMAP UIDPLUS APPENDUID for APPEND.
 
 IDLE event proof is never automatic. Pass --exercise-idle-event to subscribe
 through MailBackend.subscribeToChanges, append one disposable message to the
@@ -156,6 +175,7 @@ Examples:
   scripts/imap-smtp-live-smoke.sh --require-live --validate-smtp-setup
   scripts/imap-smtp-live-smoke.sh --require-live --send-test-message
   scripts/imap-smtp-live-smoke.sh --require-live --exercise-compose-lifecycle
+  scripts/imap-smtp-live-smoke.sh --require-live --exercise-delivery
   scripts/imap-smtp-live-smoke.sh --require-live --exercise-idle-event
   scripts/imap-smtp-live-smoke.sh --require-live --provider fastmail
   scripts/imap-smtp-live-smoke.sh --require-live --provider gmail --exercise-idle-event
@@ -179,6 +199,7 @@ exercise_cross_folder_server_search=0
 exercise_full_index=0
 exercise_message_mutations=0
 exercise_compose_lifecycle=0
+exercise_delivery=0
 exercise_idle_event=0
 provider=""
 
@@ -203,6 +224,7 @@ while [[ $# -gt 0 ]]; do
       exercise_cross_folder_server_search=1
       exercise_message_mutations=1
       exercise_compose_lifecycle=1
+      exercise_delivery=1
       shift
       ;;
     --validate-smtp-setup)
@@ -257,6 +279,10 @@ while [[ $# -gt 0 ]]; do
       exercise_compose_lifecycle=1
       shift
       ;;
+    --exercise-delivery)
+      exercise_delivery=1
+      shift
+      ;;
     --exercise-idle-event)
       exercise_idle_event=1
       shift
@@ -305,7 +331,8 @@ missing_required_vars() {
 }
 
 if [[ $compile_only -eq 0 ]]; then
-  if [[ -f "$ROOT/.env.local" ]]; then
+  # .env.local must not replace or complete the account chosen for this run.
+  if [[ -z "$(compgen -v BREV_LIVE_)" && -f "$ROOT/.env.local" ]]; then
     set -a
     # shellcheck disable=SC1091
     source "$ROOT/.env.local"
@@ -328,6 +355,11 @@ if [[ $compile_only -eq 0 ]]; then
     exit 0
   fi
 
+  if [[ $require_live -eq 0 ]]; then
+    echo "imap-smtp-live-smoke: credentials are set; pass --require-live to contact the live account" >&2
+    exit 2
+  fi
+
   if [[ $validate_smtp_setup -eq 1 ]]; then
     smtp_setup_missing=()
     while IFS= read -r missing_var; do
@@ -340,7 +372,7 @@ if [[ $compile_only -eq 0 ]]; then
     fi
   fi
 
-  if [[ $send_test_message -eq 1 || $exercise_compose_lifecycle -eq 1 ]]; then
+  if [[ $send_test_message -eq 1 || $exercise_compose_lifecycle -eq 1 || $exercise_delivery -eq 1 ]]; then
     smtp_missing=()
     while IFS= read -r missing_var; do
       [[ -n "$missing_var" ]] && smtp_missing+=("$missing_var")
@@ -351,12 +383,23 @@ if [[ $compile_only -eq 0 ]]; then
       echo "imap-smtp-live-smoke: SMTP submission requested but required SMTP variables are missing: ${smtp_missing[*]}" >&2
       exit 2
     fi
+    own_address="$(tr '[:upper:]' '[:lower:]' <<<"$BREV_LIVE_MAIL_EMAIL")"
+    send_to="$(tr '[:upper:]' '[:lower:]' <<<"$BREV_LIVE_SMOKE_SEND_TO")"
+    if [[ "$send_to" != "$own_address" ]]; then
+      if [[ "$send_to" != "$(tr '[:upper:]' '[:lower:]' <<<"${BREV_LIVE_RECIPIENT_EMAIL:-}")" ||
+        -z "${BREV_LIVE_RECIPIENT_PASSWORD:-}" || -z "${BREV_LIVE_RECIPIENT_IMAP_HOST:-}" ]]; then
+        echo "imap-smtp-live-smoke: BREV_LIVE_SMOKE_SEND_TO must be the test account itself, or a mailbox described by BREV_LIVE_RECIPIENT_EMAIL, BREV_LIVE_RECIPIENT_PASSWORD and BREV_LIVE_RECIPIENT_IMAP_HOST" >&2
+        exit 2
+      fi
+    fi
   fi
 
-  if [[ $send_test_message -eq 1 ]]; then
-    export BREV_LIVE_SMOKE_ENABLE_SEND=1
+  if [[ $exercise_delivery -eq 1 ]]; then
+    export BREV_LIVE_SMOKE_DELIVERY=all
+  elif [[ $send_test_message -eq 1 || $exercise_compose_lifecycle -eq 1 ]]; then
+    export BREV_LIVE_SMOKE_DELIVERY=new
   else
-    export BREV_LIVE_SMOKE_ENABLE_SEND=0
+    export BREV_LIVE_SMOKE_DELIVERY=none
   fi
 
   if [[ $validate_smtp_setup -eq 1 ]]; then
@@ -446,7 +489,9 @@ INDEX_DIR="$WORK_DIR/index"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 mkdir -p "$WORK_DIR/Sources/BrevIMAPSMTPLiveSmoke" "$CACHE_DIR" "$INDEX_DIR"
-cp "$ROOT/scripts/LiveSmokeScope.swift" "$WORK_DIR/Sources/BrevIMAPSMTPLiveSmoke/"
+for source in LiveSmokeScope LiveSmokeSupport LiveMailAccount LiveDeliverySmoke; do
+  cp "$ROOT/scripts/$source.swift" "$WORK_DIR/Sources/BrevIMAPSMTPLiveSmoke/"
+done
 export BREV_LIVE_SMOKE_INDEX_DIR="$INDEX_DIR"
 
 cat >"$WORK_DIR/Package.swift" <<EOF
@@ -599,27 +644,33 @@ enum LiveSmokeError: Error, LocalizedError {
 @main
 struct BrevIMAPSMTPLiveSmoke {
     private static let scope = IMAPSmokeScope()
+    private static let reporter = Reporter()
+
+    /// Server responses can repeat addresses and AUTH data, so nothing is printed raw.
+    private static func complain(_ text: String) {
+        fputs("imap-smtp-live-smoke: \(reporter.sanitize(text))\n", stderr)
+    }
 
     static func main() async {
         do {
             try await run()
         } catch let error as IMAPClientError {
             if case .connectionLimitExceeded(let response) = error {
-                fputs("imap-smtp-live-smoke: CONNECTION_LIMIT \(response)\n", stderr)
+                complain("CONNECTION_LIMIT \(response)")
                 // Distinct non-zero exit for provider connection-slot exhaustion.
                 Foundation.exit(3)
             }
-            fputs("imap-smtp-live-smoke: IMAP error: \(error.localizedDescription)\n", stderr)
+            complain("IMAP error: \(error.localizedDescription)")
             Foundation.exit(1)
         } catch let error as LiveSmokeError {
             if case .connectionLimitExceeded(let response) = error {
-                fputs("imap-smtp-live-smoke: CONNECTION_LIMIT \(response)\n", stderr)
+                complain("CONNECTION_LIMIT \(response)")
                 Foundation.exit(3)
             }
-            fputs("imap-smtp-live-smoke: \(error.localizedDescription)\n", stderr)
+            complain(error.localizedDescription)
             Foundation.exit(1)
         } catch {
-            fputs("imap-smtp-live-smoke: \(error.localizedDescription)\n", stderr)
+            complain(error.localizedDescription)
             Foundation.exit(1)
         }
     }
@@ -628,6 +679,9 @@ struct BrevIMAPSMTPLiveSmoke {
         let environment = ProcessInfo.processInfo.environment
         let email = try required("BREV_LIVE_MAIL_EMAIL", in: environment)
         let password = try required("BREV_LIVE_MAIL_PASSWORD", in: environment)
+        reporter.protect([
+            email, password, environment["BREV_LIVE_IMAP_USERNAME"] ?? "", environment["BREV_LIVE_SMTP_USERNAME"] ?? ""
+        ])
         let imapHost = try required("BREV_LIVE_IMAP_HOST", in: environment)
         let imapTLS = try tlsMode("BREV_LIVE_IMAP_TLS", default: .implicit, in: environment)
         let imapPort = try port(
@@ -869,28 +923,14 @@ struct BrevIMAPSMTPLiveSmoke {
             print("IMAP: IDLE event proof skipped; pass --exercise-idle-event to append a disposable inbox message and require a messagesAdded event")
         }
 
-        if environment["BREV_LIVE_SMOKE_ENABLE_SEND"] == "1" {
-            let recipient = try required("BREV_LIVE_SMOKE_SEND_TO", in: environment)
-            print("SMTP: sending through MailBackend via \(smtpHost):\(smtpPort) with \(smtpTLS.rawValue)")
-            _ = try await backend.send(
-                draft: makeSmokeDraft(from: email, to: recipient),
-                sourceID: mailboxSourceID
-            )
-            print("SMTP: submitted disposable test message through MailBackend")
-        } else {
-            print("SMTP: submission skipped; pass --send-test-message and set BREV_LIVE_SMOKE_SEND_TO to exercise send")
-        }
-
         if environment["BREV_LIVE_SMOKE_ENABLE_COMPOSE_LIFECYCLE"] == "1" {
-            let recipient = try required("BREV_LIVE_SMOKE_SEND_TO", in: environment)
-            try await exerciseComposeLifecycle(
+            try await exerciseDraftDiscard(
                 in: backend,
                 sourceID: mailboxSourceID,
-                sender: email,
-                recipient: recipient
+                recipient: required("BREV_LIVE_SMOKE_SEND_TO", in: environment)
             )
         } else {
-            print("COMPOSE: lifecycle skipped; pass --exercise-compose-lifecycle to save/send/discard Drafts with an attachment")
+            print("COMPOSE: draft lifecycle skipped; pass --exercise-compose-lifecycle to save and discard a server draft with an attachment")
         }
 
         let providerName = environment["BREV_LIVE_SMOKE_PROVIDER"] ?? ""
@@ -904,6 +944,29 @@ struct BrevIMAPSMTPLiveSmoke {
             print("PROVIDER: no --provider given; provider-specific assertions skipped")
         }
 
+        let delivery = environment["BREV_LIVE_SMOKE_DELIVERY"] ?? "none"
+        if delivery == "none" {
+            print("DELIVERY: skipped; pass --exercise-delivery and set BREV_LIVE_SMOKE_SEND_TO to prove arrival, Sent and Send Later")
+        } else {
+            // Free the connection slot: this proof signs in through the app's own connector.
+            await backend.disconnect()
+            let sender = try LiveMailAccount.load(identity: "BREV_LIVE_MAIL_", servers: "BREV_LIVE_")
+            let sendsToItself = try required("BREV_LIVE_SMOKE_SEND_TO", in: environment)
+                .caseInsensitiveCompare(sender.email) == .orderedSame
+            let recipient = try sendsToItself ? sender : LiveMailAccount.load(
+                identity: "BREV_LIVE_RECIPIENT_", servers: "BREV_LIVE_RECIPIENT_", outgoing: false
+            )
+            await DeliverySmoke(
+                reporter: reporter,
+                sender: sender,
+                recipient: recipient,
+                settleSeconds: environment["BREV_LIVE_SMOKE_SETTLE_SECONDS"].flatMap(TimeInterval.init) ?? 30
+            ).run(delivery == "all" ? .all : .newMessage)
+        }
+
+        guard reporter.failures == 0 else {
+            throw SmokeError("\(reporter.failures) delivery step(s) failed")
+        }
         print("imap-smtp-live-smoke: OK")
     }
 
@@ -1207,7 +1270,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 }
                 let databaseURL = URL(fileURLWithPath: indexRoot, isDirectory: true)
                     .appendingPathComponent("\(accountID).sqlite")
-                return try? BrevSyncEngine(databaseURL: databaseURL)
+                return try? BrevSyncEngine(databaseURL: databaseURL, cipher: .processEphemeral)
             },
             draftStagingStore: InMemoryIMAPDraftStagingStore()
         )
@@ -3217,10 +3280,10 @@ struct BrevIMAPSMTPLiveSmoke {
         """.utf8)
     }
 
-    private static func exerciseComposeLifecycle(
+    /// Saves a server draft with an attachment and discards it. Sending is covered by DeliverySmoke.
+    private static func exerciseDraftDiscard(
         in backend: IMAPSMTPBackend,
         sourceID: MailSourceID,
-        sender: String,
         recipient: String
     ) async throws {
         let folders = try await backend.folders()
@@ -3229,35 +3292,6 @@ struct BrevIMAPSMTPLiveSmoke {
         }
 
         let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "")
-        let draftID = "live-smoke-compose-\(suffix)"
-        let attachmentID = try await backend.uploadAttachment(
-            draftID: draftID,
-            data: Data("Brev live smoke attachment \(suffix)\n".utf8),
-            filename: "brev-live-smoke-\(suffix).txt",
-            mimeType: "text/plain",
-            sourceID: sourceID
-        )
-        let savedDraft = try await backend.save(draft: Draft(
-            id: draftID,
-            to: [Correspondent(email: recipient)],
-            subject: "Brev live compose smoke \(suffix)",
-            htmlBody: """
-            <p>Brev live compose smoke test.</p>
-            <p>Sender: \(sender)</p>
-            <p>Attachment proof: \(suffix)</p>
-            """,
-            attachmentIDs: [attachmentID]
-        ), sourceID: sourceID)
-        guard let remoteID = savedDraft.remoteID,
-              remoteID.hasPrefix("\(draftsFolder.id):")
-        else {
-            throw LiveSmokeError.missingRemoteDraftID(draftID)
-        }
-        print("COMPOSE: saved server Drafts copy \(remoteID)")
-
-        _ = try await backend.send(draft: savedDraft, sourceID: sourceID)
-        print("COMPOSE: sent attachment draft and requested server Drafts cleanup")
-
         let discardDraftID = "live-smoke-discard-\(suffix)"
         let discardAttachmentID = try await backend.uploadAttachment(
             draftID: discardDraftID,
@@ -3368,21 +3402,6 @@ struct BrevIMAPSMTPLiveSmoke {
         default:
             throw LiveSmokeError.invalidAuthentication(key, rawValue)
         }
-    }
-
-    private static func makeSmokeDraft(from sender: String, to recipient: String) -> Draft {
-        let now = Date()
-        let isoDate = ISO8601DateFormatter().string(from: now)
-        return Draft(
-            id: "live-smoke-\(UUID().uuidString)",
-            to: [Correspondent(email: recipient)],
-            subject: "Brev live SMTP smoke \(isoDate)",
-            htmlBody: """
-            <p>Brev live SMTP smoke test.</p>
-            <p>Sender: \(sender)</p>
-            <p>Timestamp: \(isoDate)</p>
-            """
-        )
     }
 }
 EOF

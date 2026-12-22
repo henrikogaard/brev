@@ -696,6 +696,18 @@ public final class MailNavigationState {
             || isWaitingSmartViewSelected
     }
 
+    /// Whether the selected destination does not belong to one mailbox.
+    /// Reloading mailboxes or switching profile must leave it open. The unified
+    /// inbox is separate, because a profile with one mailbox has none.
+    var isMailboxIndependentDestinationSelected: Bool {
+        isSmartViewSelected
+            || isHomeSelected
+            || isAllAttachmentsSelected
+            || isSubscriptionsSelected
+            || isAssistantSelected
+            || selectedSavedSearchID != nil
+    }
+
     public func selectUnifiedInbox() {
         selectedCollectionFolderID = nil
         searchOriginSourceFolderID = nil

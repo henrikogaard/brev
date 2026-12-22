@@ -135,8 +135,17 @@ jobs:
             sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
           fi
 
+      # The newest green commit can be older than this action.
+      - name: Load Tuist install action from workflow revision
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          git fetch origin "$WORKFLOW_SHA"
+          git restore --source "$WORKFLOW_SHA" -- .github/actions/tuist-install
+
       - name: Tuist install
-        run: mise exec -- tuist install
+        uses: ./.github/actions/tuist-install
 
       - name: Tuist generate
         run: mise exec -- tuist generate --no-open

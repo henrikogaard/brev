@@ -82,7 +82,7 @@ and a read of the vacation responder.
 - Set `BREV_LIVE_GMAIL_CLIENT_ID` and `BREV_LIVE_GMAIL_REFRESH_TOKEN`, plus
   `BREV_LIVE_GMAIL_CLIENT_SECRET` when the OAuth client has one. Without the
   first two the script prints a skip line and exits 0; `--require-live` makes
-  that exit 2.
+  that exit 2. With them it refuses to run without `--require-live`.
 - Get the refresh token once with
   `scripts/gmail-live-smoke.sh --sign-in --token-file <path>`. It opens the
   consent page, requests Brev's Gmail grant plus `gmail.settings.basic`, and

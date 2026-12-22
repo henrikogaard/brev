@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Opt-in live Gmail smoke runner for a disposable Gmail account.
-# No network calls are made unless BREV_LIVE_GMAIL_REFRESH_TOKEN and
-# BREV_LIVE_GMAIL_CLIENT_ID are set.
+# No network calls are made without --require-live and the credentials
+# BREV_LIVE_GMAIL_REFRESH_TOKEN and BREV_LIVE_GMAIL_CLIENT_ID.
 
 set -euo pipefail
 
@@ -16,7 +16,8 @@ usage: scripts/gmail-live-smoke.sh [--require-live] [--require-settings] [--comp
 Runs the native Gmail API backend against a disposable live Gmail account
 through the production wiring (GmailAccountConnector.standard + provision).
 Missing credentials produce a clean skip and exit 0; --require-live makes that
-exit 2. Each step prints PASS, FAIL or SKIP; any FAIL exits 1.
+exit 2. With credentials the run still refuses to start without --require-live.
+Each step prints PASS, FAIL or SKIP; any FAIL exits 1.
 
 Required:
   BREV_LIVE_GMAIL_REFRESH_TOKEN   refresh token (see --sign-in)
@@ -38,7 +39,9 @@ Empty Trash, Empty Spam, Block Sender and cascading label deletion stay offline.
 your browser and writes BREV_LIVE_GMAIL_REFRESH_TOKEN=... to --token-file with
 mode 600. It never prints the token. It reads BREV_LIVE_GMAIL_CLIENT_ID and
 BREV_LIVE_GMAIL_CLIENT_SECRET from the environment. Pass the same file with
---token-file in a later run, or source it into .env.local.
+--token-file in a later run.
+
+.env.local is read only when no BREV_LIVE_* variable is set.
 
 --compile-only builds the generated runner and makes no network calls.
 
@@ -98,7 +101,8 @@ if [[ $compile_only -eq 1 && $sign_in -eq 1 ]]; then
   exit 2
 fi
 
-if [[ $compile_only -eq 0 && -f "$ROOT/.env.local" ]]; then
+# .env.local must not replace or complete the account chosen for this run.
+if [[ $compile_only -eq 0 && -z "$(compgen -v BREV_LIVE_)" && -f "$ROOT/.env.local" ]]; then
   set -a
   # shellcheck disable=SC1091
   source "$ROOT/.env.local"
@@ -246,6 +250,10 @@ if [[ $compile_only -eq 0 ]]; then
     fi
     exit 0
   fi
+  if [[ $require_live -eq 0 ]]; then
+    echo "gmail-live-smoke: credentials are set; pass --require-live to contact the live account" >&2
+    exit 2
+  fi
   # The production token refresher reads the client secret from this variable.
   if [[ -n "${BREV_LIVE_GMAIL_CLIENT_SECRET:-}" ]]; then
     export BREV_GOOGLE_OAUTH_CLIENT_SECRET="$BREV_LIVE_GMAIL_CLIENT_SECRET"
@@ -260,7 +268,8 @@ CACHE_DIR="${TMPDIR:-/tmp}/brev-gmail-live-smoke-cache"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 mkdir -p "$WORK_DIR/Sources/BrevGmailLiveSmoke" "$CACHE_DIR"
-cp "$ROOT/scripts/LiveSmokeScope.swift" "$WORK_DIR/Sources/BrevGmailLiveSmoke/"
+cp "$ROOT/scripts/LiveSmokeScope.swift" "$ROOT/scripts/LiveSmokeSupport.swift" "$ROOT/scripts/LiveGmailAccount.swift" \
+  "$WORK_DIR/Sources/BrevGmailLiveSmoke/"
 
 cat >"$WORK_DIR/Package.swift" <<EOF
 // swift-tools-version: 5.10
@@ -295,92 +304,10 @@ import Foundation
 
 let settingsScope = "https://www.googleapis.com/auth/gmail.settings.basic"
 
-struct SmokeError: Error, LocalizedError {
-    let message: String
-    init(_ message: String) { self.message = message }
-    var errorDescription: String? { message }
-}
-
-/// Prints step results and keeps credentials and addresses out of the output.
-final class Reporter: @unchecked Sendable {
-    var failures = 0
-    var secrets: [String] = []
-
-    func sanitize(_ text: String) -> String {
-        var output = text
-        for secret in secrets where !secret.isEmpty {
-            output = output.replacingOccurrences(of: secret, with: "<redacted>")
-        }
-        return output.replacingOccurrences(
-            of: "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+",
-            with: "<email>",
-            options: .regularExpression
-        )
-    }
-
-    func pass(_ step: String) { print("PASS \(step)") }
-    func skip(_ step: String, _ reason: String) { print("SKIP \(step): \(reason)") }
-
-    func fail(_ step: String, _ message: String) {
-        failures += 1
-        print("FAIL \(step): \(sanitize(message))")
-    }
-
-    func fail(_ step: String, _ error: Error) {
-        let detail = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
-        fail(step, "\(type(of: error)): \(detail)")
-    }
-}
-
-actor MemoryTokenStore: TokenStore {
-    private var tokens: [String: Token] = [:]
-
-    func token(for accountID: String) async -> Token? { tokens[accountID] }
-    func setToken(_ token: Token, for accountID: String) async throws { tokens[accountID] = token }
-    func clearToken(for accountID: String) async { tokens[accountID] = nil }
-}
-
-struct HTTPResult {
-    let status: Int
-    let data: Data
-
-    var json: [String: Any] {
-        (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-    }
-}
-
-func http(_ request: URLRequest) async throws -> HTTPResult {
-    let (data, response) = try await URLSession.shared.data(for: request)
-    return HTTPResult(status: (response as? HTTPURLResponse)?.statusCode ?? -1, data: data)
-}
-
-func formEncode(_ items: [String: String]) -> Data {
-    let unreserved = CharacterSet(
-        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
-    )
-    let pairs = items.sorted { $0.key < $1.key }.map { key, value in
-        "\(key)=\(value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "")"
-    }
-    return Data(pairs.joined(separator: "&").utf8)
-}
-
-func poll(_ seconds: TimeInterval, every interval: TimeInterval = 3, _ check: () async throws -> Bool) async throws -> Bool {
-    let deadline = Date().addingTimeInterval(seconds)
-    while true {
-        if try await check() { return true }
-        if Date() >= deadline { return false }
-        try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
-    }
-}
-
 func run() async -> Int32 {
     let env = ProcessInfo.processInfo.environment
     let reporter = Reporter()
-    let clientID = env["BREV_LIVE_GMAIL_CLIENT_ID"] ?? ""
-    let clientSecret = env["BREV_LIVE_GMAIL_CLIENT_SECRET"] ?? ""
-    let refreshToken = env["BREV_LIVE_GMAIL_REFRESH_TOKEN"] ?? ""
     let requireSettings = env["BREV_LIVE_GMAIL_REQUIRE_SETTINGS"] == "1"
-    reporter.secrets = [refreshToken, clientSecret]
 
     let hex = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     let tag = "Brev Smoke \(hex)"
@@ -394,67 +321,19 @@ func run() async -> Int32 {
     }
     print("Run tag: \(tag)")
 
-    // Fresh access token, granted scopes and identity, as the sign-in flow would hand over.
-    var accessToken = ""
-    var email = ""
-    var subject = ""
-    var grantedScopes = Set<String>()
-    var expiresAt = Date()
+    let account: LiveGmailAccount
     do {
-        var form = [
-            "grant_type": "refresh_token",
-            "client_id": clientID,
-            "refresh_token": refreshToken
-        ]
-        if !clientSecret.isEmpty { form["client_secret"] = clientSecret }
-        var tokenRequest = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!)
-        tokenRequest.httpMethod = "POST"
-        tokenRequest.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        tokenRequest.httpBody = formEncode(form)
-        let refreshed = try await http(tokenRequest)
-        guard refreshed.status == 200, let token = refreshed.json["access_token"] as? String else {
-            let code = refreshed.json["error"] as? String ?? "unknown"
-            throw SmokeError("Google rejected the refresh token (HTTP \(refreshed.status), \(code))")
-        }
-        accessToken = token
-        reporter.secrets.append(token)
-        expiresAt = Date().addingTimeInterval(TimeInterval(refreshed.json["expires_in"] as? Int ?? 3000))
-        grantedScopes = Set((refreshed.json["scope"] as? String ?? "").split(separator: " ").map(String.init))
-
-        var infoRequest = URLRequest(url: URL(string: "https://openidconnect.googleapis.com/v1/userinfo")!)
-        infoRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let info = try await http(infoRequest)
-        guard info.status == 200, let sub = info.json["sub"] as? String, let address = info.json["email"] as? String else {
-            throw SmokeError("Google user info failed (HTTP \(info.status))")
-        }
-        subject = sub
-        email = address
-        reporter.secrets.append(address)
+        account = try await LiveGmailAccount.signIn(reporter: reporter, workDirectory: workDir)
         reporter.pass("refresh access token")
     } catch {
         reporter.fail("refresh access token", error)
         return 1
     }
+    let (accessToken, email, grantedScopes) = (account.accessToken, account.email, account.grantedScopes)
 
-    let connector = GmailAccountConnector.standard(
-        applicationSupportURL: workDir,
-        configurationStore: InMemoryGmailAccountConfigurationStore(),
-        tokenStore: MemoryTokenStore(),
-        googleClientID: clientID,
-        relatedConversationConsent: nil,
-        attachmentIndexConsent: nil,
-        storeCipher: .processEphemeral
-    )
     let connected: GmailConnectedAccount
     do {
-        connected = try await connector.provision(GoogleOAuthResult(
-            accessToken: accessToken,
-            refreshToken: refreshToken,
-            email: email,
-            expiresAt: expiresAt,
-            subject: subject,
-            grantedScopes: grantedScopes
-        ))
+        connected = try await account.connect()
         reporter.pass("connect through GmailAccountConnector.standard")
     } catch {
         reporter.fail("connect through GmailAccountConnector.standard", error)
@@ -486,18 +365,6 @@ func run() async -> Int32 {
         return Set(response.json["labelIds"] as? [String] ?? [])
     }
 
-    @discardableResult
-    func step(_ name: String, _ body: () async throws -> Void) async -> Bool {
-        do {
-            try await body()
-            reporter.pass(name)
-            return true
-        } catch {
-            reporter.fail(name, error)
-            return false
-        }
-    }
-
     var parentFolderID: String?
     var childFolderID: String?
     var draftLocalID: String?
@@ -509,7 +376,7 @@ func run() async -> Int32 {
     var folders: [Folder] = []
 
     // 1. Folders and labels load.
-    await step("folders and labels load") {
+    await reporter.step("folders and labels load") {
         folders = try await backend.folders()
         guard folders.contains(where: { $0.role == .inbox }) else { throw SmokeError("no Inbox folder") }
         let labels = try await backend.labelCatalog(for: source)
@@ -519,12 +386,12 @@ func run() async -> Int32 {
     let trash = folders.first { $0.role == .trash }
 
     // 2. Send-as list.
-    await step("send-as list is not empty") {
+    await reporter.step("send-as list is not empty") {
         guard try await !backend.listAliases().isEmpty else { throw SmokeError("no send-as aliases") }
     }
 
     // 3. Folder-level rename/delete can cascade to labels this run never created.
-    let created = await step("labels: create top-level and nested") {
+    let created = await reporter.step("labels: create top-level and nested") {
         let parent = try await backend.createFolder(name: tag, parentID: nil)
         parentFolderID = parent.id
         let child = try await backend.createFolder(name: "Child", parentID: parent.id)
@@ -536,13 +403,13 @@ func run() async -> Int32 {
         }
     }
     if created, let childID = childFolderID, let parentID = parentFolderID {
-        await step("labels: rename nested") {
+        await reporter.step("labels: rename nested") {
             _ = try await backend.renameLabel(id: childID, name: "Renamed", sourceID: source)
             guard try await serverLabels().contains(where: { $0.id == childID && $0.name == "\(tag)/Renamed" }) else {
                 throw SmokeError("Gmail does not show the renamed label")
             }
         }
-        await step("labels: delete nested and parent by ID") {
+        await reporter.step("labels: delete nested and parent by ID") {
             try await backend.deleteLabel(id: childID, sourceID: source)
             childFolderID = nil
             try await backend.deleteLabel(id: parentID, sourceID: source)
@@ -557,7 +424,7 @@ func run() async -> Int32 {
 
     // 4. Send to the account's own address and wait for Inbox delivery.
     if let inbox {
-        await step("send to self arrives in Inbox") {
+        await reporter.step("send to self arrives in Inbox") {
             var draft = Draft(id: UUID().uuidString, to: [Correspondent(email: email)], subject: mailSubject)
             draft.htmlBody = "<p>Brev live smoke \(hex)</p>"
             let result = try await backend.send(draft: draft)
@@ -577,7 +444,7 @@ func run() async -> Int32 {
     }
 
     // 5. Draft save and delete.
-    await step("draft: save then delete") {
+    await reporter.step("draft: save then delete") {
         var draft = Draft(id: UUID().uuidString, to: [Correspondent(email: email)], subject: "\(tag) draft")
         draft.htmlBody = "<p>Brev live smoke draft \(hex)</p>"
         let saved = try await backend.save(draft: draft)
@@ -597,7 +464,7 @@ func run() async -> Int32 {
 
     // 6 and 7. Junk, not junk, Trash.
     if let messageID {
-        await step("report junk moves the message to Spam") {
+        await reporter.step("report junk moves the message to Spam") {
             try await backend.setJunk(true, for: [messageID])
             let moved = try await poll(30, every: 2) {
                 let labels = try await serverMessageLabelIDs(messageID)
@@ -605,7 +472,7 @@ func run() async -> Int32 {
             }
             guard moved else { throw SmokeError("message is not in Spam") }
         }
-        await step("not junk returns the message to Inbox") {
+        await reporter.step("not junk returns the message to Inbox") {
             try await backend.setJunk(false, for: [messageID])
             let moved = try await poll(30, every: 2) {
                 let labels = try await serverMessageLabelIDs(messageID)
@@ -614,7 +481,7 @@ func run() async -> Int32 {
             guard moved else { throw SmokeError("message is not back in Inbox") }
         }
         if let trash {
-            await step("move to Trash") {
+            await reporter.step("move to Trash") {
                 try await backend.move(messageIDs: [messageID], to: trash)
                 let moved = try await poll(30, every: 2) { try await serverMessageLabelIDs(messageID).contains("TRASH") }
                 guard moved else { throw SmokeError("message is not in Trash") }
@@ -652,9 +519,9 @@ func run() async -> Int32 {
             }
         }
         var existingIDs: Set<String>?
-        await step("rules: list") { existingIDs = try await Set(rules.serverRules(for: source).map(\.id)) }
+        await reporter.step("rules: list") { existingIDs = try await Set(rules.serverRules(for: source).map(\.id)) }
         var createdRuleID: String?
-        await step("rules: create filter and list it") {
+        await reporter.step("rules: create filter and list it") {
             let newID = UUID().uuidString
             guard let existingIDs, !existingIDs.contains(newID) else { throw SmokeScopeError.unverifiedTarget }
             let saved = try await rules.saveServerRule(
@@ -674,12 +541,12 @@ func run() async -> Int32 {
             }
         }
         if let createdRuleID {
-            await step("rules: delete filter") { try await deleteRule(createdRuleID) }
+            await reporter.step("rules: delete filter") { try await deleteRule(createdRuleID) }
         } else {
             reporter.skip("rules: delete filter", "no filter was created")
         }
         var blockRuleID: String?
-        await step("sender filter: create and list") {
+        await reporter.step("sender filter: create and list") {
             let before = try await Set(rules.serverRules(for: source).map(\.id))
             let newID = UUID().uuidString
             guard !before.contains(newID) else { throw SmokeScopeError.unverifiedTarget }
@@ -698,7 +565,7 @@ func run() async -> Int32 {
             blockRuleID = id
         }
         if let blockRuleID {
-            await step("sender filter: delete") { try await deleteRule(blockRuleID) }
+            await reporter.step("sender filter: delete") { try await deleteRule(blockRuleID) }
         } else {
             reporter.skip("sender filter: delete", "no sender filter was confirmed")
         }
@@ -708,7 +575,7 @@ func run() async -> Int32 {
 
     // 10. Vacation responder: read only.
     if let autoReply = backend.extensionService(AutoReplyManaging.self) {
-        await step("vacation responder: read") {
+        await reporter.step("vacation responder: read") {
             _ = try await autoReply.vacationResponderSettings(for: source)
         }
     } else {

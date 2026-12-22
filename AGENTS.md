@@ -43,9 +43,8 @@ Commits. Keep related steps in one PR.
 - Use `scripts/lint.sh` for Swift changes. It checks formatting too.
   For install or build environment changes, run `scripts/test-build-run-env.sh`.
 - Verify new and changed views in a rendered build and cover them with snapshot
-  tests. Register new macOS pixel suites in the pre-26 skip list and, on
-  supported hosts, in the `snapshot-macos` job’s `-only-testing` list in
-  `.github/workflows/build.yml`.
+  tests. Register new pixel suites in `.github/snapshots/macos.txt` or
+  `.github/snapshots/ios.txt`.
 - Report live-provider and device results only from actual checks. Update QA
   reports when new evidence changes the result. Update the project board only
   on request. The maintainer moves issues to Done after QA and acceptance.

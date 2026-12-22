@@ -119,7 +119,9 @@ struct BrevIMAPSMTPLocalSmoke {
             useIndex: Bool = true
         ) throws -> IMAPAccountConnector {
             let index: BrevSyncEngine? = useIndex
-                ? try BrevSyncEngine(databaseURL: persistentSmokeRoot.appendingPathComponent("index.sqlite"))
+                ? try BrevSyncEngine(
+                    databaseURL: persistentSmokeRoot.appendingPathComponent("index.sqlite"), cipher: .processEphemeral
+                )
                 : nil
             let restoredCredentialStore = KeychainMailCredentialStore(
                 service: persistentSmokeCredentialService

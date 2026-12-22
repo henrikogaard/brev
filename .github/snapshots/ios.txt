@@ -1,0 +1,31 @@
+# iOS suites and tests with references recorded on iOS 27.2 (iPhone 17 Pro).
+# The iOS pixel comparison in snapshot-review.yml runs them. Suites deferred on
+# purpose are listed in docs/qa/ios-snapshot-baselines.md.
+# Format: <package> <suite>[/<test function>].
+
+BrevMail BrevMailRootViewSnapshotTests
+BrevMail BrevMailSnapshotTests/composeViewRendersSignaturePicker()
+BrevMail BrevMailSnapshotTests/recipientSuggestionListRenders()
+BrevMail BrevMailSnapshotTests/threadConversationViewRendersDeterministically()
+BrevMail BrevMailSnapshotTests/threadMessageCardCollapsedRenders()
+BrevMail BrevMailSnapshotTests/threadMessageCardExpandedRenders()
+BrevMail CompactReaderSnapshotTests
+BrevMail ComposeNativeSheetsSnapshotTests
+BrevMail ComposeViewSnapshotTests/emptyCompose()
+BrevMail ComposeViewSnapshotTests/longRecipientAddress()
+BrevMail ComposeViewSnapshotTests/replyCompose()
+BrevMail ImportProgressBannerSnapshotTests
+BrevMail MessageDetailViewSnapshotTests/bodyLoadErrorState()
+BrevMail MessageDetailViewSnapshotTests/headerAccessibilityTextSize()
+BrevMail MessageDetailViewSnapshotTests/headerPresentRendersSubjectAndSender()
+BrevMail MessageDetailViewSnapshotTests/noSelectionPlaceholder()
+BrevMail NativeUtilitySheetsSnapshotTests
+BrevMail PIMNativeChromeSnapshotTests
+BrevMail PIMRootViewSnapshotTests
+BrevMail PhoneMailboxSnapshotTests
+BrevMail PhoneMessageListSnapshotTests
+BrevMail RelatedConversationFootnoteSnapshotTests
+BrevMail SnoozePickerSnapshotTests
+BrevSettings BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError()
+BrevSettings CompactSettingsRowSnapshotTests
+BrevSettings SettingsFormSnapshotTests
