@@ -152,7 +152,8 @@ public enum MailMessageCommandStatePolicy {
                 MailNavigationState.SelectedHeaderCommandSummary(
                     folderID: $0.folderID,
                     isRead: $0.isRead,
-                    isFlagged: $0.isFlagged
+                    isFlagged: $0.isFlagged,
+                    isOnlyOnThisDevice: $0.isOnlyOnThisDevice
                 )
             },
             folders: folders,
@@ -170,6 +171,8 @@ public enum MailMessageCommandStatePolicy {
         composePresentationAvailable: Bool
     ) -> MailMessageCommandState {
         let hasSelection = selectedSummary != nil
+        // A draft that exists only on this device has nothing on the server to file.
+        let canFile = selectedSummary?.isOnlyOnThisDevice == false && messageActionsAvailable
         let hasArchiveFolder = folders.flatMap {
             MailArchiveFolderPolicy.resolve(in: $0, capabilities: backendCapabilities)
         } != nil
@@ -202,10 +205,10 @@ public enum MailMessageCommandStatePolicy {
             canForward: hasSelection && composePresentationAvailable,
             canToggleRead: hasSelection && messageActionsAvailable,
             canToggleFlag: hasSelection && messageActionsAvailable,
-            canArchive: hasSelection && messageActionsAvailable && hasArchiveFolder,
-            canMove: hasSelection && messageActionsAvailable && canMove,
+            canArchive: canFile && hasArchiveFolder,
+            canMove: canFile && canMove,
             junkActionTitle: junkActionTitle,
-            canSetJunk: hasSelection && messageActionsAvailable && junkActionTitle != nil,
+            canSetJunk: canFile && junkActionTitle != nil,
             canDelete: hasSelection && messageActionsAvailable
         )
     }

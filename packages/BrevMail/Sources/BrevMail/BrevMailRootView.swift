@@ -1397,10 +1397,10 @@ public struct BrevMailRootView: View {
             }
             .alert(
                 String(localized: "Permanently Delete?", bundle: .module),
-                isPresented: isPermanentDeleteAlertPresented
-            ) {
+                isPresented: isPermanentDeleteAlertPresented,
+                presenting: pendingPermanentDeleteTarget
+            ) { target in
                 Button(String(localized: "Delete", bundle: .module), role: .destructive) {
-                    guard let target = pendingPermanentDeleteTarget else { return }
                     pendingPermanentDeleteTarget = nil
                     Task {
                         guard canStartCommandMutation() else {
@@ -1420,10 +1420,10 @@ public struct BrevMailRootView: View {
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
                     pendingPermanentDeleteTarget = nil
                 }
-            } message: {
-                Text(MailUndoableDelete.permanentDeleteMessage(
-                    count: 1, folders: moveFolders(for: pendingPermanentDeleteTarget?.sourceID ?? navigation.selectedSourceID)
-                ))
+            } message: { target in
+                Text(MailDeleteConfirmation(
+                    headers: [target.header], folders: moveFolders(for: target.sourceID ?? navigation.selectedSourceID)
+                ).message)
             }
             .sheet(item: $pendingReaderSnoozeTarget) { target in
                 // Snooze-time picker for detached-window / consolidated-reader
@@ -1861,7 +1861,8 @@ public struct BrevMailRootView: View {
         }
         let currentUnfilteredFolders = currentUnfilteredSection?.folders ?? folders
         let canArchive = current.map { item in
-            guard let archive = triageArchiveFolder(for: item) else { return false }
+            guard let archive = triageArchiveFolder(for: item),
+                  !item.threadHeaders.contains(where: \.isOnlyOnThisDevice) else { return false }
             return item.header.folderID != archive.id
         } ?? false
         let canReply = current != nil && currentOwner.capabilities.contains(.smtpOAuth)
@@ -5337,8 +5338,8 @@ public struct BrevMailRootView: View {
             ToolbarItemGroup(placement: placement) {
                 ForEach(
                     CompactReaderChromePolicy.bottomBarActions(
-                        hasArchiveFolder: folder(role: .archive) != nil,
-                        hasMoveTargets: !MessageCommandPresentation.moveFolderCandidates(
+                        hasArchiveFolder: folder(role: .archive) != nil && !header.isOnlyOnThisDevice,
+                        hasMoveTargets: !header.isOnlyOnThisDevice && !MessageCommandPresentation.moveFolderCandidates(
                             from: folders,
                             currentFolderID: header.folderID
                         ).isEmpty
@@ -6203,7 +6204,7 @@ public struct BrevMailRootView: View {
     }
 
     private func presentMoveToFolder(for header: MessageHeader) {
-        guard !isMessageWorkBlocked, navigation.presentedSheet == nil else { return }
+        guard !isMessageWorkBlocked, navigation.presentedSheet == nil, !blocksFiling(header) else { return }
         navigation.presentedSheet = .moveTo(
             messageIDs: [header.id],
             sourceID: navigation.selectedSourceID,
@@ -8307,6 +8308,7 @@ public struct BrevMailRootView: View {
         header: MessageHeader,
         sourceID: MailSourceID?
     ) {
+        if command.needsServerCopy, blocksFiling(header) { return }
         switch command {
         case .reply:
             presentReply(to: header, sourceID: sourceID)
@@ -9610,8 +9612,15 @@ public struct BrevMailRootView: View {
         navigation.requestReloadIfVisibleFolderChanged(MessageCommandRefreshPolicy.removed(header))
     }
 
+    /// Says why a draft that exists only on this device cannot be moved, archived or reported.
+    private func blocksFiling(_ header: MessageHeader) -> Bool {
+        guard let message = MailFilingPolicy.blockedMessage(for: [header]) else { return false }
+        rootStatus = MailRootStatus(message: message)
+        return true
+    }
+
     private func archive(header: MessageHeader) async {
-        guard canStartCommandMutation(),
+        guard canStartCommandMutation(), !blocksFiling(header),
               let archive = folder(role: .archive), header.folderID != archive.id else { return }
         let request = startCommandMutationRequest(sourceFolderID: header.folderID)
         let undoLease = undoQueue.beginMutation(navigation: navigation)
@@ -9646,7 +9655,7 @@ public struct BrevMailRootView: View {
     }
 
     private func move(header: MessageHeader, to destination: Folder) async {
-        guard header.folderID != destination.id, canStartCommandMutation() else { return }
+        guard header.folderID != destination.id, canStartCommandMutation(), !blocksFiling(header) else { return }
         let request = startCommandMutationRequest(sourceFolderID: header.folderID)
         let undoLease = undoQueue.beginMutation(navigation: navigation)
         defer { undoQueue.endMutation(undoLease) }
@@ -9690,7 +9699,7 @@ public struct BrevMailRootView: View {
     }
 
     private func setJunk(_ isJunk: Bool, for header: MessageHeader) async {
-        guard canStartCommandMutation() else { return }
+        guard canStartCommandMutation(), !blocksFiling(header) else { return }
         let request = startCommandMutationRequest(sourceFolderID: header.folderID)
         let undoLease = undoQueue.beginMutation(navigation: navigation)
         defer { undoQueue.endMutation(undoLease) }
@@ -9758,10 +9767,10 @@ public struct BrevMailRootView: View {
         guard canStartCommandMutation() else { return }
         let originalFolder = folders.first { $0.id == header.folderID }
             ?? Folder(id: header.folderID, name: header.folderID, role: .custom)
-        // Permanent deletes (no Trash on the source, or already inside Trash)
-        // require prior confirmation — there is no undo.
+        // Permanent deletes (no Trash on the source, already inside Trash, or a
+        // draft that exists only on this device) require prior confirmation.
         if !confirmedPermanent,
-           MailUndoableDelete.isPermanentDelete(from: originalFolder, folders: folders) {
+           MailUndoableDelete.isPermanentDelete(of: header, from: originalFolder.id, folders: folders) {
             pendingPermanentDeleteTarget = DetachedReaderActionTarget(header: header, sourceID: navigation.selectedSourceID)
             return
         }
@@ -10698,6 +10707,10 @@ public struct BrevMailRootView: View {
 
         guard !plan.matchingMessageIDs.isEmpty else {
             return MailboxActionAgentCompletionPresentation.message(for: plan)
+        }
+        // Checked before the first folder moves, so the action never stops halfway.
+        if let message = plan.filingBlockedMessage {
+            throw MailBackendError.backendSpecific(message: message)
         }
 
         let sourceID = plan.sourceID

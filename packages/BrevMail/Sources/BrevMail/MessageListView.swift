@@ -520,7 +520,7 @@ public struct MessageListView: View {
                     workflowSourceID: workflowSourceID,
                     resolveHeader: { id in headers.first(where: { $0.id == id }) },
                     isPermanentDelete: { isPermanentDelete(for: $0) },
-                    bulkSelectionCount: { navigation.bulkSelection.count },
+                    bulkDeleteConfirmation: { MailDeleteConfirmation(headers: selectedBulkHeaders, folders: allFolders) },
                     onConfirmDelete: { header in
                         // Dismissal clears dialog state before an asynchronous action can read it.
                         performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
@@ -1044,14 +1044,7 @@ public struct MessageListView: View {
                     }
                 },
                 onCancel: { navigation.endSelection() },
-                onMove: {
-                    performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .move))
-                    navigation.presentedSheet = .moveTo(
-                        messageIDs: Array(navigation.bulkSelection),
-                        sourceID: sourceID,
-                        currentFolderID: folder?.id
-                    )
-                },
+                onMove: presentBulkMove,
                 onArchive: {
                     performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .archive))
                     Task { await bulkArchive() }
@@ -1215,15 +1208,8 @@ public struct MessageListView: View {
                 }
                 .disabled(isMutationActionBlocked || selectedHeaders.isEmpty)
             if !moveFolderCandidates.isEmpty {
-                Button(String(localized: "move.menu", bundle: .module)) {
-                    performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .move))
-                    navigation.presentedSheet = .moveTo(
-                        messageIDs: Array(navigation.bulkSelection),
-                        sourceID: sourceID,
-                        currentFolderID: folder?.id
-                    )
-                }
-                .disabled(isMutationActionBlocked)
+                Button(String(localized: "move.menu", bundle: .module), action: presentBulkMove)
+                    .disabled(isMutationActionBlocked)
             }
         } label: {
             Image(systemName: "ellipsis.circle")
@@ -1652,10 +1638,7 @@ public struct MessageListView: View {
                 MessageCommandPresentation.trailingSwipeActions(
                     // A row already in Archive gets no Archive action;
                     // `archiveRow` would ignore it.
-                    hasArchive: MessageRowQuickActions.canArchive(
-                        folderID: header.folderID,
-                        archiveFolderID: archiveFolder?.id
-                    ),
+                    hasArchive: offersArchive(for: header),
                     isCompact: usesCompactMessageRows
                 ),
                 id: \.self
@@ -1933,10 +1916,8 @@ public struct MessageListView: View {
     private func swipeMoreActionButtons(for header: MessageHeader) -> some View {
         let menu = contextMenuPresentation(for: header)
         ForEach(
-            MessageCommandPresentation.swipeMoreActions(
-                hasArchive: MessageRowQuickActions.canArchive(folderID: header.folderID, archiveFolderID: archiveFolder?.id)
-            )
-            .compactMap { menu.action($0) },
+            MessageCommandPresentation.swipeMoreActions(hasArchive: offersArchive(for: header))
+                .compactMap { menu.action($0) },
             id: \.action
         ) { action in
             messageContextMenuButton(action, for: header)
@@ -2035,9 +2016,7 @@ public struct MessageListView: View {
     private func rowQuickActions(for header: MessageHeader) -> MessageRowQuickActions? {
         #if os(macOS)
         MessageRowQuickActions(
-            actions: MessageRowQuickActions.available(
-                canArchive: MessageRowQuickActions.canArchive(folderID: header.folderID, archiveFolderID: archiveFolder?.id)
-            ),
+            actions: MessageRowQuickActions.available(canArchive: offersArchive(for: header)),
             isEnabled: !isMutationActionBlocked
         ) { action in
             performRowQuickAction(action, for: header)
@@ -2661,7 +2640,34 @@ public struct MessageListView: View {
         }
     }
 
-    // MARK: - Bulk archive
+    // MARK: - Filing
+
+    /// Swipe and hover leave Archive out for a draft that exists only on this device;
+    /// menus show it disabled.
+    private func offersArchive(for header: MessageHeader) -> Bool {
+        !header.isOnlyOnThisDevice
+            && MessageRowQuickActions.canArchive(folderID: header.folderID, archiveFolderID: archiveFolder?.id)
+    }
+
+    /// Says why `targets` cannot be filed. The whole selection stays put, because moving
+    /// only a part of it would look as if every message had moved.
+    private func blocksFiling(_ targets: [MessageHeader]) -> Bool {
+        guard let message = MailFilingPolicy.blockedMessage(for: targets) else { return false }
+        mutationErrorStatus = MessageListPresentation.mutationErrorStatus(
+            for: MailBackendError.backendSpecific(message: message)
+        )
+        return true
+    }
+
+    private func presentBulkMove() {
+        guard !blocksFiling(selectedBulkHeaders) else { return }
+        performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .move))
+        navigation.presentedSheet = .moveTo(
+            messageIDs: Array(navigation.bulkSelection),
+            sourceID: sourceID,
+            currentFolderID: folder?.id
+        )
+    }
 
     private func bulkArchive() async {
         guard let archive = archiveFolder else { return }
@@ -2672,7 +2678,12 @@ public struct MessageListView: View {
 
     private func draggablePayload(for header: MessageHeader) -> DraggableMessageID {
         let originFolderID = folder?.id ?? header.folderID
-        if navigation.bulkSelection.contains(header.id), !navigation.bulkSelection.isEmpty {
+        let isBulk = navigation.bulkSelection.contains(header.id)
+        // Every drop target rejects a payload without IDs, also in another window.
+        guard !(isBulk ? selectedBulkHeaders : [header]).contains(where: \.isOnlyOnThisDevice) else {
+            return DraggableMessageID(ids: [])
+        }
+        if isBulk {
             return DraggableMessageID(
                 ids: Array(navigation.bulkSelection),
                 sourceID: sourceID,
@@ -4017,7 +4028,7 @@ public struct MessageListView: View {
     /// When marking as junk the message is removed from the current view
     /// (optimistically); not-junk moves the message back to the inbox.
     private func setJunk(_ isJunk: Bool, for header: MessageHeader) async {
-        guard canStartMutation() else { return }
+        guard canStartMutation(), !blocksFiling([header]) else { return }
         let request = startMutationRequest()
         let undoLease = undoQueue?.beginMutation(navigation: navigation)
         defer { if let undoLease { undoQueue?.endMutation(undoLease) } }
@@ -4090,11 +4101,10 @@ public struct MessageListView: View {
     }
 
     /// A delete is permanent when the source has no Trash (local folders,
-    /// ADR-0077) or the message is already inside Trash — confirm first.
+    /// ADR-0077), the message is already inside Trash or the draft exists only
+    /// on this device — confirm first.
     private func isPermanentDelete(for header: MessageHeader) -> Bool {
-        let origin = allFolders.first { $0.id == header.folderID }
-            ?? Folder(id: header.folderID, name: header.folderID, role: .custom)
-        return MailUndoableDelete.isPermanentDelete(from: origin, folders: allFolders)
+        MailUndoableDelete.isPermanentDelete(of: header, from: header.folderID, folders: allFolders)
     }
 
     private func deleteRow(header: MessageHeader) async {
@@ -4134,7 +4144,8 @@ public struct MessageListView: View {
 
     private func archiveRow(header: MessageHeader) async {
         guard canStartMutation(),
-              let archive = archiveFolder, header.folderID != archive.id
+              let archive = archiveFolder, header.folderID != archive.id,
+              !blocksFiling([header])
         else { return }
         let request = startMutationRequest()
         let undoLease = undoQueue?.beginMutation(navigation: navigation)
@@ -4323,6 +4334,7 @@ public struct MessageListView: View {
             ))
             return
         }
+        guard !blocksFiling(selectedHeaders) else { return }
         let originals = selectedHeaders.filter { $0.folderID != destination.id }
         let ids = originals.map(\.id)
         let idSet = Set(ids)
