@@ -75,6 +75,15 @@ if grep -Eq '_ = try await backend\.send\(draft: (saved|savedDraft)' "$ROOT/scri
 fi
 pass "delivery uses the app connector, checks warnings and deletes only through the scope"
 
+# Outside a test harness the index defaults to the installed app's Keychain key.
+# Asking for it opens a system dialog on a Mac that has Brev.
+for smoke in imap-smtp-live-smoke imap-smtp-local-smoke; do
+  opened="$(grep -c 'BrevSyncEngine(' "$ROOT/scripts/$smoke.sh")"
+  scoped="$(grep -c 'cipher: \.processEphemeral' "$ROOT/scripts/$smoke.sh")"
+  [[ "$opened" -gt 0 && "$opened" -eq "$scoped" ]] || fail "$smoke must give every index a key that ends with the run"
+done
+pass "the smokes never ask for the installed app's encryption key"
+
 # Exercise the same Swift code as the generated runner, without provider dependencies.
 cat "$ROOT/scripts/LiveSmokeScope.swift" "$ROOT/scripts/LiveSmokeSupport.swift" >"$SCRATCH/check.swift"
 cat >>"$SCRATCH/check.swift" <<'EOF'

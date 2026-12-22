@@ -1268,7 +1268,7 @@ struct BrevIMAPSMTPLiveSmoke {
                 }
                 let databaseURL = URL(fileURLWithPath: indexRoot, isDirectory: true)
                     .appendingPathComponent("\(accountID).sqlite")
-                return try? BrevSyncEngine(databaseURL: databaseURL)
+                return try? BrevSyncEngine(databaseURL: databaseURL, cipher: .processEphemeral)
             },
             draftStagingStore: InMemoryIMAPDraftStagingStore()
         )
