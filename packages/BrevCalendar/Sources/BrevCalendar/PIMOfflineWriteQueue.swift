@@ -238,6 +238,8 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
                 toKey key: inout String,
                 version currentVersion: inout String?
             ) {
+                // An event that was saved without an answer about its version has a new one that nobody knows.
+                if kind == .calendar, itemKey != nil { currentVersion = nil }
                 if let itemKey {
                     if key != itemKey {
                         key = itemKey
@@ -554,6 +556,17 @@ public struct PIMOfflineWriteConflict: Codable, Sendable, Identifiable, Equatabl
         self.reason = reason
         self.message = message
         self.detectedAt = detectedAt
+    }
+
+    /// Whether later changes to the same event wait until the user decides about this one.
+    ///
+    /// They go without it when the server has refused a Retry too, for another reason than a newer version. A
+    /// sync does not help then. The delete that ends a move only applies to the version that was moved, so
+    /// Retry never makes it overwrite anything.
+    var holdsLaterChanges: Bool {
+        // Without its create, the event has no address on the server.
+        if operation.payload.createsItem { return true }
+        return !operation.isMoveCleanup && !(operation.resolveLatestPrecondition && reason == .rejectedByServer)
     }
 }
 
@@ -899,6 +912,53 @@ public actor PIMOfflineWriteQueue {
         keepPending(list, for: operation.sourceID)
     }
 
+    /// The changes to an event, or to any occurrence of it, that the server does not have. Both lists are in the
+    /// order the user made the changes, and the refused ones are older than those that wait.
+    func unsentChanges(
+        to event: PIMEvent, in collectionID: PIMCollection.ID, for sourceID: PIMSource.ID
+    ) throws -> (refused: [PIMOfflineWriteConflict], waiting: [PIMOfflineWriteOperation]) {
+        try (
+            refused: loadConflicts(for: sourceID).filter { $0.operation.payload.changes(event, in: collectionID) },
+            waiting: loadPending(for: sourceID).filter { $0.payload.changes(event, in: collectionID) }
+        )
+    }
+
+    /// The refused changes that are settled once the server has accepted `delete`, and those that wait behind them.
+    ///
+    /// Nothing is left of what they changed, so the delete does not wait until the user decides about them. Empty
+    /// when no change was refused, or when one of them concerns something that the delete leaves in place. The
+    /// delete then waits for its turn.
+    /// - Parameter id: The queued delete. The changes behind it came later.
+    func changesSettled(
+        by delete: PIMOfflineWriteOperation.Payload, before id: UUID? = nil, for sourceID: PIMSource.ID
+    ) throws -> [PIMOfflineWriteOperation] {
+        // The server does not have the event under a temporary key.
+        guard delete.targetProviderItemKey.map(PIMOfflineWriteOperation.isOfflinePendingKey) == false else { return [] }
+        let refused = try loadConflicts(for: sourceID).map(\.operation).filter { $0.payload.changesSameEvent(as: delete) }
+        let waiting = try loadPending(for: sourceID).prefix { $0.id != id }.filter { $0.payload.changesSameEvent(as: delete) }
+        let older = refused + waiting
+        return !refused.isEmpty && older.allSatisfy { delete.deletesTarget(of: $0.payload) } ? older : []
+    }
+
+    /// Drops the changes that a delete has settled.
+    func settle(_ changes: [PIMOfflineWriteOperation], for sourceID: PIMSource.ID) {
+        guard !changes.isEmpty else { return }
+        let ids = Set(changes.map(\.id))
+        dropConflicts(of: ids, for: sourceID)
+        keepPending((pendingBySource[sourceID] ?? []).filter { !ids.contains($0.id) }, for: sourceID)
+        changeBroadcaster.emit()
+    }
+
+    /// Goes first when a delete is done. If Brev stops before the rest is saved, the delete is sent again, which
+    /// does no harm. The other way round, a refused change to a deleted event would be left.
+    private func dropConflicts(of ids: Set<UUID>, for sourceID: PIMSource.ID) {
+        let conflicts = conflictsBySource[sourceID] ?? []
+        let left = conflicts.filter { !ids.contains($0.operation.id) }
+        guard left.count != conflicts.count else { return }
+        try? saveConflicts(left, for: sourceID)
+        conflictsBySource[sourceID] = left
+    }
+
     /// Pending writes for one source, in strict FIFO order.
     public func pendingWrites(
         for sourceID: PIMSource.ID
@@ -1166,9 +1226,12 @@ public actor PIMOfflineWriteQueue {
                 continue
             }
 
-            if ((try? loadConflicts(for: sourceID)) ?? [])
-                .contains(where: { $0.operation.payload.changesSameEvent(as: op.payload) }) {
-                // The user made this change on top of one that was refused, and decides about that one first.
+            let settled = (try? changesSettled(by: op.payload, before: opID, for: sourceID)) ?? []
+            let holding = ((try? loadConflicts(for: sourceID)) ?? []).filter(\.holdsLaterChanges).map(\.operation)
+            if settled.isEmpty,
+               (holding + currentPending[..<position]).contains(where: { $0.payload.changesSameEvent(as: op.payload) }) {
+                // The user made this change on top of one that was refused, and decides about that one first. If
+                // they chose Retry during this pass, both go in the next one.
                 continue
             }
 
@@ -1181,15 +1244,11 @@ public actor PIMOfflineWriteQueue {
                 continue
             }
 
-            let hasConflictedDependency = conflictedLocalIDs.contains(op.localItemID)
-                || (op.originLocalItemID.map { conflictedLocalIDs.contains($0) } ?? false)
+            // A change to an event that has to wait was left out above.
+            let hasConflictedDependency = op.kind != .calendar && (conflictedLocalIDs.contains(op.localItemID)
+                || (op.originLocalItemID.map { conflictedLocalIDs.contains($0) } ?? false))
             if hasConflictedDependency {
-                let message = String(
-                    localized:
-                    "An earlier offline change to this item conflicted with the server. Resolve it before retrying.",
-                    bundle: .module
-                )
-                guard moveToConflicts(op, reason: .preconditionFailed, message: message) else {
+                guard moveToConflicts(op, reason: .preconditionFailed, message: Self.earlierConflictMessage) else {
                     summary.deferredCount += 1
                     break replay
                 }
@@ -1205,7 +1264,7 @@ public actor PIMOfflineWriteQueue {
             let context = PIMOfflineWriteReplayContext(
                 rekeyedItemKey: byLocal?.itemKey,
                 // Every write to the item counts here, also one to an occurrence with a local ID of its own.
-                updatedVersion: byKey?.version ?? byLocal?.version,
+                updatedVersion: op.kind == .calendar && byKey != nil ? byKey?.version : byKey?.version ?? byLocal?.version,
                 canonicalTaskState: byLocal?.canonicalTaskState ?? byKey?.canonicalTaskState,
                 resolveLatestPrecondition: op.resolveLatestPrecondition
             )
@@ -1261,7 +1320,8 @@ public actor PIMOfflineWriteQueue {
                     completed: op,
                     newKey: newKey,
                     newVersion: newVersion,
-                    canonicalTaskState: canonicalTaskState
+                    canonicalTaskState: canonicalTaskState,
+                    settling: settled
                 ) else {
                     // Memory remembers the answer. The next pass writes it before it sends more.
                     summary.succeededCount += 1
@@ -1270,7 +1330,8 @@ public actor PIMOfflineWriteQueue {
                 }
                 let existingLocal = chainedByLocalID[op.localItemID]
                 let resolvedKey = newKey ?? existingLocal?.itemKey
-                let resolvedVersion = newVersion ?? existingLocal?.version
+                let hasUnknownVersion = op.kind == .calendar && newKey != nil && newVersion == nil
+                let resolvedVersion = hasUnknownVersion ? nil : newVersion ?? existingLocal?.version
                 let resolvedTaskState = canonicalTaskState ?? existingLocal?.canonicalTaskState
                 if resolvedKey != nil || resolvedVersion != nil || resolvedTaskState != nil {
                     let state = ChainedState(
@@ -1311,12 +1372,14 @@ public actor PIMOfflineWriteQueue {
                 return summary
 
             case .conflicted(let reason, let message):
-                guard moveToConflicts(op, reason: reason, message: message) else {
+                // The changes that the delete passed keep their place in front of it.
+                let passed = settled.filter { change in afterPending.contains { $0.id == change.id } }
+                guard moveToConflicts(op, reason: reason, message: message, after: passed) else {
                     summary.deferredCount += 1
                     break replay
                 }
                 conflictedLocalIDs.insert(op.localItemID)
-                summary.conflictCount += 1
+                summary.conflictCount += passed.count + 1
                 mutated = true
             }
         }
@@ -1352,9 +1415,12 @@ public actor PIMOfflineWriteQueue {
         newKey: String?,
         newVersion: String?,
         canonicalTaskState: PIMOfflineChainedTaskState?,
-        replacingWith replacement: PIMOfflineWriteOperation? = nil
+        replacingWith replacement: PIMOfflineWriteOperation? = nil,
+        settling settled: [PIMOfflineWriteOperation] = []
     ) -> Bool {
-        var list = pendingBySource[completed.sourceID] ?? []
+        let settledIDs = Set(settled.map(\.id))
+        dropConflicts(of: settledIDs, for: completed.sourceID)
+        var list = (pendingBySource[completed.sourceID] ?? []).filter { !settledIDs.contains($0.id) }
         guard let position = list.firstIndex(where: { $0.id == completed.id }) else { return true }
         list.remove(at: position)
         if newKey != nil || newVersion != nil || canonicalTaskState != nil {
@@ -1393,22 +1459,38 @@ public actor PIMOfflineWriteQueue {
         return keepPending(list, for: completed.sourceID)
     }
 
+    private static var earlierConflictMessage: String {
+        String(
+            localized:
+            "An earlier offline change to this item conflicted with the server. Resolve it before retrying.",
+            bundle: .module
+        )
+    }
+
     /// Returns `false`, with the operation still pending, when the conflict could not be saved.
+    /// - Parameter earlier: Waiting changes from before the operation. They come along, in front of it.
     private func moveToConflicts(
         _ operation: PIMOfflineWriteOperation,
         reason: PIMOfflineWriteConflict.Reason,
-        message: String
+        message: String,
+        after earlier: [PIMOfflineWriteOperation] = []
     ) -> Bool {
         let sourceID = operation.sourceID
         guard let pending = try? loadPending(for: sourceID),
               var conflicts = try? loadConflicts(for: sourceID)
         else { return false }
-        conflicts.removeAll { $0.operation.id == operation.id }
+        let moved = Set(earlier.map(\.id)).union([operation.id])
+        conflicts.removeAll { moved.contains($0.operation.id) }
+        conflicts += earlier.map {
+            PIMOfflineWriteConflict(
+                operation: $0, reason: .preconditionFailed, message: Self.earlierConflictMessage, detectedAt: now()
+            )
+        }
         conflicts.append(
             PIMOfflineWriteConflict(operation: operation, reason: reason, message: message, detectedAt: now())
         )
         guard (try? saveConflicts(conflicts, for: sourceID)) != nil else { return false }
-        keepPending(pending.filter { $0.id != operation.id }, for: sourceID)
+        keepPending(pending.filter { !moved.contains($0.id) }, for: sourceID)
         return true
     }
 

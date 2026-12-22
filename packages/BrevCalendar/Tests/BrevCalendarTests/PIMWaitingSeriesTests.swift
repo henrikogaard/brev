@@ -268,7 +268,7 @@ struct PIMWaitingSeriesTests {
 
     @Test("a change waits until the user decides about an earlier one that was refused", arguments: [
         PIMSourceProvider.google, .calDAV,
-    ], [Change.delete, .edit, .rename, .remove])
+    ], [Change.delete, .edit, .rename])
     func waitsForRefused(provider: PIMSourceProvider, later: Change) async throws {
         let fixture = try await Fixture(provider)
         _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
@@ -291,11 +291,7 @@ struct PIMWaitingSeriesTests {
         #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).succeededCount == 2)
         #expect(try await fixture.queue.allConflicts().isEmpty)
         #expect(await fixture.writes() == sent + 2)
-        if later == .remove {
-            #expect(try await fixture.cached().isEmpty)
-        } else {
-            #expect(try await fixture.serverDeleted() == (later == .delete ? [Self.start + Self.day + 3600] : []))
-        }
+        #expect(try await fixture.serverDeleted() == (later == .delete ? [Self.start + Self.day + 3600] : []))
     }
 
     @Test("a change to a time that the series never got is not reported as done", arguments: [
@@ -421,25 +417,13 @@ struct PIMWaitingSeriesTests {
 
     @Test("Retry works for an invitation to a single date", arguments: [Change.edit, .delete], [false, true])
     func retriedInvitation(change: Change, twoDates: Bool) async throws {
-        func invitation(_ days: [Int], at place: String) -> String {
-            let events = days.flatMap { day in
-                let start = PIMEventICSWriter.utcStamp(Self.start + TimeInterval(day) * Self.day)
-                return [
-                    "BEGIN:VEVENT", "UID:standup@example.com", "DTSTAMP:20261001T000000Z", "RECURRENCE-ID:\(start)",
-                    "DTSTART:\(start)", "DURATION:PT30M", "SUMMARY:Standup", "LOCATION:\(place)", "END:VEVENT",
-                ]
-            }
-            return (["BEGIN:VCALENDAR", "VERSION:2.0"] + events + ["END:VCALENDAR", ""]).joined(separator: "\r\n")
-        }
         let fixture = try await Fixture(.calDAV)
-        let days = twoDates ? [1, 2] : [1]
-        _ = await fixture.dav.store(invitation(days, at: "Oslo"), at: fixture.href)
-        try await fixture.sync()
+        try await fixture.invite(to: twoDates ? [1, 2] : [1])
         await fixture.goOffline(true)
         try await fixture.apply(change, number: 0)
         await fixture.goOffline(false)
         // The organizer changes the place meanwhile.
-        _ = await fixture.dav.store(invitation(days, at: "Bergen"), at: fixture.href)
+        await fixture.changeElsewhere(to: "Bergen")
         #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).conflictCount == 1)
 
         try await fixture.sync()
@@ -452,36 +436,515 @@ struct PIMWaitingSeriesTests {
         #expect(left.allSatisfy { $0.location == "Bergen" })
     }
 
+    // MARK: - After a refused change
+
+    /// What the user does about a refused change.
+    enum Decision: CaseIterable {
+        case retry, discard
+    }
+
+    /// A series that another device changed while a change to it waited here. The change was refused, and a sync
+    /// has shown the newest version of the series since.
+    private func refused(_ change: Change, provider: PIMSourceProvider) async throws -> Fixture {
+        let fixture = try await Fixture(provider)
+        _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        try await fixture.sync()
+        await fixture.goOffline(true)
+        try await fixture.apply(change, number: 0)
+        await fixture.goOffline(false)
+        await fixture.changeElsewhere(to: "Bergen")
+        // Brev asks Google which version an occurrence has, so another device has to change it just after that.
+        if provider == .google, change == .edit || change == .delete {
+            await fixture.refuse(after: 1, ServerRefusal(status: 412))
+        }
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).conflictCount == 1)
+        try await fixture.sync()
+        #expect(try await fixture.cached().contains { $0.location == "Bergen" })
+        return fixture
+    }
+
+    @Test("a deleted event goes away on the server although an earlier change to it was refused", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ], Change.allCases)
+    func deletedAfterRefusal(provider: PIMSourceProvider, first: Change) async throws {
+        for isOffline in [false, true] {
+            let fixture = try await refused(first, provider: provider)
+            await fixture.goOffline(isOffline)
+            try await fixture.apply(.remove, number: 1)
+            #expect(try await fixture.cached().allSatisfy { $0.status == .cancelled })
+            // Until the server has the delete, nothing is given up.
+            #expect(try await fixture.queue.allConflicts().count == (isOffline ? 1 : 0))
+            await fixture.goOffline(false)
+            _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+
+            #expect(await !fixture.isOnServer(), "offline: \(isOffline)")
+            #expect(try await fixture.queue.allConflicts().isEmpty)
+            #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        }
+    }
+
+    @Test("a delete after a refused change keeps what another device changed since", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ], [Decision.retry, .discard])
+    func deleteOfOlderVersion(provider: PIMSourceProvider, decision: Decision) async throws {
+        let fixture = try await refused(.rename, provider: provider)
+        await fixture.changeElsewhere(to: "Tromsø")
+        // The calendar still shows Bergen.
+        await #expect(throws: PIMEventWriteService.WriteError.conflict) {
+            try await fixture.apply(.remove, number: 1)
+        }
+        #expect(try await fixture.queue.allConflicts().count == 1)
+        #expect(try await !fixture.cached().isEmpty)
+        await fixture.goOffline(true)
+        try await fixture.apply(.remove, number: 1)
+        await fixture.goOffline(false)
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).conflictCount == 1)
+        #expect(await fixture.isOnServer())
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        #expect(try await fixture.queue.allConflicts().count == 2)
+
+        // The sync brings the event back, and the user decides about the delete.
+        try await fixture.sync()
+        #expect(try await fixture.cached().contains { $0.location == "Tromsø" })
+        let delete = try #require(await fixture.queue.allConflicts().first {
+            if case .deleteEvent = $0.operation.payload { true } else { false }
+        })
+        try await fixture.decide(decision, about: delete)
+        #expect(await fixture.isOnServer() == (decision == .discard))
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        // The refused title is still there to decide about, unless its event is gone.
+        #expect(try await fixture.queue.allConflicts().count == (decision == .discard ? 1 : 0))
+    }
+
+    @Test("no change waits forever behind one that was refused", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ], Decision.allCases)
+    func nothingWaitsForever(provider: PIMSourceProvider, decision: Decision) async throws {
+        var isOffline = decision == .retry
+        for first in Change.allCases {
+            for second in Change.allCases {
+                for third in [nil, Change.rename, .edit, .delete, .remove] {
+                    // The later changes go to the queue in one half of the runs, and to the server in the other.
+                    isOffline.toggle()
+                    try await decided(
+                        decision, provider: provider, first: first, later: [second, third].compactMap { $0 },
+                        isOffline: isOffline
+                    )
+                }
+            }
+        }
+    }
+
+    private func decided(
+        _ decision: Decision, provider: PIMSourceProvider, first: Change, later: [Change], isOffline: Bool
+    ) async throws {
+        let name: Comment = "\(first), \(later), offline: \(isOffline)"
+        let fixture = try await refused(first, provider: provider)
+        await fixture.goOffline(isOffline)
+        for (index, change) in later.enumerated() {
+            try await fixture.apply(change, number: index + 1)
+        }
+        await fixture.goOffline(false)
+        _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+        if later.contains(.remove) {
+            // This needs no decision.
+            #expect(await !fixture.isOnServer(), name)
+            #expect(try await fixture.queue.allConflicts().isEmpty, name)
+        }
+        try await fixture.sync()
+        for _ in later {
+            guard let conflict = try await fixture.queue.allConflicts().first else { break }
+            try await fixture.decide(decision, about: conflict)
+            try await fixture.sync()
+        }
+        #expect(try await fixture.queue.allPendingWrites().isEmpty, name)
+
+        // A date is only missing on the server after one of these.
+        let isMoved = !Set([.moveHour, .moveDay, .endEarly, .repeatOff]).isDisjoint(with: [first] + later)
+        let refused = try await fixture.queue.allConflicts()
+        #expect(refused.isEmpty || (decision == .retry && (isMoved || first == .remove)), name)
+        if !isMoved {
+            // The user cannot change a date that the calendar has hidden. Google does not name it in the sync.
+            let left = Self.titles(
+                after: decision == .retry ? first : nil, later, hidesDate: provider == .google && first == .delete
+            )
+            #expect(try await fixture.serverTitles() == left, name)
+        }
+        for conflict in refused {
+            try await fixture.decide(.discard, about: conflict)
+        }
+        try await fixture.sync()
+        #expect(try await fixture.queue.allConflicts().isEmpty, name)
+        #expect(try await fixture.queue.allPendingWrites().isEmpty, name)
+        #expect(try await fixture.shownContent() == fixture.serverContent(), name)
+        #expect(try await fixture.serverPlaces().allSatisfy { $0 == "Bergen" }, name)
+    }
+
+    /// The titles of the dates that are left when every change reached the server.
+    private static func titles(after first: Change?, _ later: [Change], hidesDate: Bool) -> [String] {
+        var changes = first.map { [(0, $0)] } ?? []
+        var isShown = !hidesDate
+        for (index, change) in later.enumerated() where isShown || ![.edit, .delete].contains(change) {
+            changes.append((index + 1, change))
+            if change == .delete { isShown = false }
+        }
+        var series = "Standup"
+        var date: String?
+        var isDeleted = false
+        for (number, change) in changes {
+            switch change {
+            case .rename: series = "Title \(number)"
+            case .edit: (date, isDeleted) = ("Title \(number)", false)
+            case .delete: (date, isDeleted) = (nil, true)
+            case .remove: return []
+            default: break
+            }
+        }
+        return [series] + (isDeleted ? [] : [date ?? series]) + [series, series]
+    }
+
+    @Test("a guest of single dates can delete one after a refused change to it", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ], [Change.edit, .delete])
+    func deletedInvitation(provider: PIMSourceProvider, first: Change) async throws {
+        for (days, isOffline) in [([1], false), ([1], true), ([1, 2], false), ([1, 2], true)] {
+            let fixture = try await Fixture(provider)
+            try await fixture.invite(to: days)
+            await fixture.goOffline(true)
+            try await fixture.apply(first, number: 0)
+            await fixture.goOffline(false)
+            await fixture.changeElsewhere(to: "Bergen")
+            #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).conflictCount == 1)
+            try await fixture.sync()
+            #expect(try await fixture.shown().count == days.count)
+
+            await fixture.goOffline(isOffline)
+            try await fixture.apply(.delete, number: 1)
+            await fixture.goOffline(false)
+            _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+            #expect(try await fixture.queue.allConflicts().isEmpty, "\(days), offline: \(isOffline)")
+            #expect(try await fixture.queue.allPendingWrites().isEmpty, "\(days), offline: \(isOffline)")
+            #expect(try await fixture.serverTitles() == Array(repeating: "Standup", count: days.count - 1))
+            #expect(try await fixture.shown().count == days.count - 1)
+        }
+    }
+
+    @Test("Retry finds the version that the user saw when the event is gone from the calendar", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ])
+    func retriedWithoutRows(provider: PIMSourceProvider) async throws {
+        let fixture = try await Fixture(provider)
+        try await fixture.invite(to: [1, 2])
+        await fixture.goOffline(true)
+        try await fixture.apply(.edit, number: 0)
+        await fixture.goOffline(false)
+        await fixture.changeElsewhere(to: "Bergen")
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).conflictCount == 1)
+        try await fixture.sync()
+        // The first delete is of another date than the refused change, so both wait for the user.
+        for day in [2, 1] {
+            let start = Self.start + TimeInterval(day) * Self.day
+            let date = try #require(await fixture.cached().first { $0.recurrenceID == start })
+            try await fixture.events.deleteOccurrence(
+                originalStart: start, master: date, in: fixture.list, source: fixture.source
+            )
+        }
+        #expect(try await fixture.shown().isEmpty)
+        #expect(try await fixture.queue.allPendingWrites().count == 2)
+        // Nothing has changed on the server, so a sync does not bring the dates back.
+        try await fixture.sync()
+        #expect(try await fixture.shown().isEmpty)
+
+        try await fixture.decide(.retry, about: #require(await fixture.queue.allConflicts().first))
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        #expect(try await fixture.serverTitles().isEmpty)
+    }
+
+    @Test("a refused delete stays in line with the changes from before it", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ])
+    func refusedDelete(provider: PIMSourceProvider) async throws {
+        let fixture = try await refused(.rename, provider: provider)
+        try await fixture.apply(.rename, number: 1)
+        await fixture.goOffline(true)
+        try await fixture.apply(.remove, number: 2)
+        await fixture.goOffline(false)
+        let sent = await fixture.writes()
+        await fixture.refuseNext(
+            provider == .google ? .google(403, reason: "forbidden") : .dav(403, condition: "need-privileges")
+        )
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).conflictCount == 2)
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        #expect(try await fixture.queue.allConflicts().count == 3)
+        await #expect(throws: PIMEventWriteService.WriteError.eventGone) {
+            try await fixture.events.update(fixture.series(), in: fixture.list, source: fixture.source)
+        }
+
+        // The calendar does not show the event, and a sync does not bring it back.
+        try await fixture.sync()
+        try await fixture.decide(.retry, about: #require(await fixture.queue.allConflicts().last))
+        #expect(await fixture.writes() == sent + 3)
+        #expect(await !fixture.isOnServer())
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+    }
+
+    @Test("a later change waits when Retry meets a version that is newer still", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ])
+    func refusedTwice(provider: PIMSourceProvider) async throws {
+        let fixture = try await refused(.rename, provider: provider)
+        await fixture.changeElsewhere(to: "Tromsø")
+        try await fixture.apply(.rename, number: 1)
+        try await fixture.decide(.retry, about: #require(await fixture.queue.allConflicts().first))
+        #expect(try await fixture.queue.allConflicts().map(\.reason) == [.preconditionFailed])
+        #expect(try await fixture.queue.allPendingWrites().count == 1)
+
+        // After a sync Retry works, and the title that the user chose last is the one that stays.
+        try await fixture.sync()
+        try await fixture.apply(.edit, number: 2)
+        #expect(try await fixture.queue.allPendingWrites().count == 2)
+        try await fixture.decide(.retry, about: #require(await fixture.queue.allConflicts().first))
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        #expect(try await fixture.serverTitles() == ["Title 1", "Title 2", "Title 1", "Title 1"])
+    }
+
+    @Test("a change that the server never accepts does not stop a later one", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ], [Change.rename, .edit])
+    func rejectedForGood(provider: PIMSourceProvider, first: Change) async throws {
+        for later in [Change.remove, .rename] {
+            let fixture = try await Fixture(provider)
+            _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+            await fixture.google.reject("Title 0")
+            await fixture.dav.reject("Title 0")
+            await fixture.goOffline(true)
+            try await fixture.apply(first, number: 0)
+            await fixture.goOffline(false)
+            #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).conflictCount == 1)
+            try await fixture.apply(later, number: 1)
+            if later == .rename {
+                #expect(try await fixture.queue.allPendingWrites().count == 1)
+                // The server refuses the Retry too, so the later title goes without it.
+                try await fixture.decide(.retry, about: #require(await fixture.queue.allConflicts().first))
+                #expect(try await fixture.serverTitles() == Array(repeating: "Title 1", count: 4))
+                #expect(try await fixture.queue.allPendingWrites().isEmpty)
+                try await fixture.apply(later, number: 2)
+                #expect(try await fixture.serverTitles() == Array(repeating: "Title 2", count: 4))
+                try await fixture.decide(.discard, about: #require(await fixture.queue.allConflicts().first))
+                #expect(try await fixture.serverTitles() == Array(repeating: "Title 2", count: 4))
+            }
+            #expect(await fixture.isOnServer() == (later == .rename))
+            #expect(try await fixture.queue.allConflicts().isEmpty)
+            #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        }
+    }
+
+    @Test("changes to an event that the server never accepts stay with it", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ])
+    func rejectedCreate(provider: PIMSourceProvider) async throws {
+        let fixture = try await Fixture(provider)
+        await fixture.google.reject("Standup")
+        await fixture.dav.reject("Standup")
+        await fixture.goOffline(true)
+        _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        await fixture.goOffline(false)
+        _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+        try await fixture.decide(.retry, about: #require(await fixture.queue.allConflicts().first))
+        try await fixture.apply(.rename, number: 1)
+        #expect(try await fixture.shown() == Array(repeating: "Title 1", count: 4))
+        #expect(try await fixture.queue.allPendingWrites().count == 1)
+        try await fixture.decide(.discard, about: #require(await fixture.queue.allConflicts().first))
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        #expect(try await fixture.shown().isEmpty)
+    }
+
+    @Test("a delete that got through is done although its answer was lost", arguments: [false, true])
+    func lostAnswerToDelete(isInvitation: Bool) async throws {
+        let fixture = try await isInvitation ? Fixture(.calDAV) : refused(.rename, provider: .calDAV)
+        if isInvitation { try await fixture.invite(to: [1]) }
+        await fixture.dav.dropNextResponse()
+        try await fixture.apply(isInvitation ? .delete : .remove, number: 1)
+        #expect(await !fixture.isOnServer())
+        #expect(try await fixture.queue.allPendingWrites().count == 1)
+        // Many servers refuse an If-Match for something that is not there.
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).succeededCount == 1)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+    }
+
+    @Test("changes to an event that another device deleted do not wait forever", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ], Change.allCases)
+    func deletedElsewhere(provider: PIMSourceProvider, first: Change) async throws {
+        let fixture = try await Fixture(provider)
+        _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        try await fixture.sync()
+        await fixture.goOffline(true)
+        try await fixture.apply(first, number: 0)
+        await fixture.goOffline(false)
+        await fixture.google.remove("g1")
+        await fixture.dav.remove(fixture.href)
+        _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+        try await fixture.sync()
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        if first == .remove { #expect(try await fixture.queue.allConflicts().isEmpty) }
+        if let conflict = try await fixture.queue.allConflicts().first {
+            try await fixture.decide(.retry, about: conflict)
+            // There is nothing to delete, and for the rest a sync does not help.
+            #expect(try await fixture.queue.allConflicts().map(\.message) == (
+                first == .delete ? [] : [PIMEventWriteService.WriteError.eventGone.localizedDescription]
+            ))
+        }
+        for conflict in try await fixture.queue.allConflicts() {
+            try await fixture.decide(.discard, about: conflict)
+        }
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(try await fixture.shown().isEmpty)
+    }
+
+    @Test("all changes reach a server that does not tell the version it saved", arguments: [
+        Change.edit, .delete, .rename, .moveHour,
+    ], [false, true])
+    func missingETag(first: Change, isInterrupted: Bool) async throws {
+        // The calendar does not show a deleted date, so the user cannot change it.
+        let later: [Change] = first == .delete ? [.rename, .moveHour, .remove] : [.edit, .delete, .rename, .moveHour, .remove]
+        for second in later {
+            let fixture = try await Fixture(.calDAV)
+            _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+            try await fixture.sync()
+            let online = try await Fixture(.calDAV)
+            _ = try await online.events.create(online.series(), in: online.list, source: online.source)
+            await fixture.dav.alterObjects()
+            await fixture.goOffline(true)
+            for (index, change) in [first, second].enumerated() {
+                try await fixture.apply(change, number: index)
+                try await online.apply(change, number: index)
+            }
+            await fixture.goOffline(false)
+            if isInterrupted {
+                // The first change is read and saved. Then the server is busy.
+                await fixture.refuse(after: 2, ServerRefusal(status: 503))
+                #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).deferredCount == 1)
+            }
+            _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+            #expect(try await fixture.queue.allConflicts().isEmpty, "\(first), \(second)")
+            #expect(try await fixture.queue.allPendingWrites().isEmpty, "\(first), \(second)")
+            #expect(await fixture.storedLines().filter { $0 != "X-SAVED-BY:the server" } == online.storedLines())
+            #expect(await fixture.storedLines().contains("X-SAVED-BY:the server") == (second != .remove))
+        }
+    }
+
+    @Test("a version that the server left out is never replaced by an older one", arguments: [
+        [Change.rename, .rename, .rename], [.edit, .edit, .edit], [.rename, .edit, .rename], [.edit, .rename, .edit],
+    ])
+    func sometimesMissingETag(changes: [Change]) async throws {
+        let fixture = try await Fixture(.calDAV)
+        _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        try await fixture.sync()
+        // The server only alters the object of the second change.
+        await fixture.dav.alterObjects(holding: "Title 1")
+        await fixture.goOffline(true)
+        for (index, change) in changes.enumerated() {
+            try await fixture.apply(change, number: index)
+        }
+        await fixture.goOffline(false)
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).succeededCount == 3)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(try await fixture.serverTitles().contains("Title 2"))
+    }
+
     // MARK: - Fixture
 
     /// The part of the Google Calendar API that a series needs. An event ID it does not know gets a 404.
-    private actor GoogleServer {
-        /// The series by ID, as they were sent.
-        private(set) var series: [String: [String: Any]] = [:]
-        private(set) var edited: Set<String> = []
-        private(set) var cancelled: Set<String> = []
+    private actor GoogleServer: PIMDAVTransport {
+        /// Events and changed occurrences by ID, as a sync reads them. Google marks a deleted one as cancelled.
+        private var items: [String: [String: Any]] = [:]
         private(set) var writes = 0
-        private var etags: [String: String] = [:]
+        private var revisions: [String: Int] = [:]
         private var revision = 0
         private var offline = false
         private var refusals: [Int: ServerRefusal] = [:]
+        private var rejectedText: String?
 
         func goOffline(_ value: Bool) { offline = value }
         func refuse(after requests: Int, _ refusal: ServerRefusal) { refusals[requests] = refusal }
+        /// Never accepts a change that holds `text`.
+        func reject(_ text: String) { rejectedText = text }
 
-        private func nextETag(for id: String) -> String {
-            revision += 1
-            etags[id] = "\"r\(revision)\""
-            return "\"r\(revision)\""
+        /// The occurrences that were changed.
+        var edited: Set<String> {
+            Set(items.filter { $1["recurringEventId"] != nil && !isCancelled($0) }.keys)
         }
 
-        /// An instance ID is the ID of the series and the start that the series gives the occurrence, in UTC.
-        private func isKnown(_ id: String) -> Bool {
-            if series[id] != nil { return true }
+        /// What was deleted. The changed occurrences of a deleted series are not named.
+        var cancelled: Set<String> {
+            Set(items.filter { isCancelled($0) && !(($1["recurringEventId"] as? String).map(isCancelled) ?? false) }.keys)
+        }
+
+        private func isCancelled(_ id: String) -> Bool { items[id]?["status"] as? String == "cancelled" }
+
+        private func save(_ item: [String: Any], as id: String) {
+            revision += 1
+            revisions[id] = revision
+            items[id] = item.merging(["id": id, "etag": "\"r\(revision)\""]) { $1 }
+        }
+
+        /// Changes everything the way another device would.
+        func changeAll(_ fields: [String: String]) {
+            for (id, item) in items where !isCancelled(id) {
+                save(item.merging(fields) { $1 }, as: id)
+            }
+        }
+
+        /// The guest of a single date gets it without its series.
+        func invite(to occurrence: PIMEvent) {
+            let times = [occurrence.recurrenceID, occurrence.start, occurrence.end].map { date in
+                ["dateTime": ISO8601DateFormatter().string(from: date ?? .distantPast), "timeZone": "Europe/Oslo"]
+            }
+            save([
+                "iCalUID": occurrence.uid ?? "", "summary": occurrence.summary ?? "", "status": "confirmed",
+                "recurringEventId": occurrence.seriesMasterItemKey ?? "",
+                "originalStartTime": times[0], "start": times[1], "end": times[2],
+            ], as: occurrence.providerItemKey)
+        }
+
+        func remove(_ id: String) {
+            for (key, item) in items where key == id || item["recurringEventId"] as? String == id {
+                save(["status": "cancelled"].merging(item.filter {
+                    ["recurringEventId", "originalStartTime", "iCalUID"].contains($0.key)
+                }) { $1 }, as: key)
+            }
+        }
+
+        /// An occurrence as its series gives it. An instance ID is the ID of the series and the start, in UTC.
+        private func occurrence(_ id: String) -> [String: Any]? {
+            func date(_ time: Any?) -> Date? {
+                ((time as? [String: Any])?["dateTime"] as? String).flatMap(ISO8601DateFormatter().date(from:))
+            }
             let parts = id.components(separatedBy: "_")
-            guard parts.count == 2, let start = series[parts[0]]?["start"] as? [String: Any],
-                  let time = (start["dateTime"] as? String).flatMap(ISO8601DateFormatter().date(from:)) else { return false }
-            return parts[1].suffix(8) == PIMEventICSWriter.utcStamp(time).suffix(8)
+            guard parts.count == 2, let series = items[parts[0]], !isCancelled(parts[0]),
+                  let start = date(series["start"]), let end = date(series["end"]),
+                  let original = PIMEventICSWriter.parseICSDate(parts[1], isAllDay: false, tzid: nil, tzOffsets: [:]),
+                  let rule = (series["recurrence"] as? [String])?.first(where: { $0.hasPrefix("RRULE:") })
+            else { return nil }
+            let day = original.timeIntervalSince(start) / PIMWaitingSeriesTests.day
+            func limit(_ name: String) -> String? {
+                rule.components(separatedBy: "\(name)=").dropFirst().first?.components(separatedBy: ";")[0]
+            }
+            guard day >= 0, day == day.rounded(), limit("COUNT").flatMap(Double.init).map({ day < $0 }) ?? true,
+                  limit("UNTIL").map({ parts[1] <= $0 }) ?? true else { return nil }
+            func time(_ date: Date) -> [String: String] {
+                ["dateTime": ISO8601DateFormatter().string(from: date), "timeZone": "Europe/Oslo"]
+            }
+            return series.filter { $0.key != "recurrence" }.merging([
+                "id": id, "etag": "\"i\(revisions[parts[0]] ?? 0)\"", "recurringEventId": parts[0],
+                "originalStartTime": time(original), "start": time(original),
+                "end": time(original + end.timeIntervalSince(start)),
+            ]) { $1 }
         }
 
         func send(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
@@ -497,35 +960,49 @@ struct PIMWaitingSeriesTests {
                     url: url, statusCode: status, httpVersion: nil, headerFields: nil
                 )!)
             }
+            if let rejectedText, body.values.contains(where: { $0 as? String == rejectedText }) {
+                return ServerRefusal.google(400, reason: "invalid").answer(to: request)
+            }
             let id = url.lastPathComponent
             if id == "events" {
-                guard request.httpMethod == "POST" else {
-                    return try answer(200, ["items": series.values.filter { $0["iCalUID"] as? String == uid(in: url) }])
-                }
-                let new = "g\(series.count + 1)"
-                series[new] = body.merging(["id": new, "etag": nextETag(for: new)]) { $1 }
+                guard request.httpMethod == "POST" else { return try answer(200, listing(url)) }
+                let new = "g\(items.values.filter { $0["recurringEventId"] == nil }.count + 1)"
+                save(body, as: new)
                 writes += 1
-                return try answer(200, series[new] ?? [:])
+                return try answer(200, items[new] ?? [:])
             }
-            guard isKnown(id) else { return try answer(404) }
-            let etag = etags[id] ?? nextETag(for: id)
-            if let match = request.value(forHTTPHeaderField: "If-Match"), match != etag { return try answer(412) }
+            guard let item = items[id] ?? occurrence(id) else { return try answer(404) }
+            // What is gone is gone, whatever the precondition says (RFC 9110 §13.2.1).
+            if request.httpMethod == "DELETE", isCancelled(id) { return try answer(410) }
+            if let match = request.value(forHTTPHeaderField: "If-Match"), match != item["etag"] as? String {
+                return try answer(412)
+            }
             switch request.httpMethod {
             case "PATCH":
-                if series[id] == nil { edited.insert(id) } else { series[id]?.merge(body) { $1 } }
+                save(item.merging(body) { $1 }, as: id)
                 writes += 1
-                return try answer(200, ["id": id, "etag": nextETag(for: id)])
+                return try answer(200, items[id] ?? [:])
             case "DELETE":
-                guard cancelled.insert(id).inserted else { return try answer(410) }
+                items[id] = item
+                remove(id)
                 writes += 1
                 return try answer(204)
             default:
-                return try answer(200, ["id": id, "etag": etag])
+                return try answer(200, item)
             }
         }
 
-        private func uid(in url: URL) -> String? {
-            URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "iCalUID" }?.value
+        /// The events of a sync, or those with one UID. A sync token leaves out what has not changed after it.
+        private func listing(_ url: URL) -> [String: Any] {
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
+            let token = value("syncToken").flatMap { Int($0) }
+            let found = items.filter { id, item in
+                (revisions[id] ?? 0) > token ?? 0
+                    && (token != nil || value("showDeleted") == "true" || !isCancelled(id))
+                    && value("iCalUID").map { item["iCalUID"] as? String == $0 } ?? true
+            }
+            return ["items": found.keys.sorted().compactMap { items[$0] }, "nextSyncToken": "\(revision)"]
         }
     }
 
@@ -537,6 +1014,9 @@ struct PIMWaitingSeriesTests {
         let list: PIMCollection
         let store: JSONPIMEventStore
         let events: PIMEventWriteService
+        let syncing: PIMEventSyncService
+        /// Another device with the same calendar. It has made no changes and shows what the server has.
+        let otherDevice: (store: JSONPIMEventStore, syncing: PIMEventSyncService)
 
         init(_ provider: PIMSourceProvider) async throws {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -549,17 +1029,32 @@ struct PIMWaitingSeriesTests {
             let key = provider == .calDAV ? "https://dav.example.com/calendars/home/" : "primary"
             list = PIMCollection(
                 id: PIMCollection.makeID(sourceID: "calendar", providerKey: key),
-                sourceID: "calendar", kind: .calendar, displayName: "Home", providerKey: key
+                sourceID: "calendar", kind: .calendar, displayName: "Home", supportsSyncToken: true, providerKey: key
             )
             store = JSONPIMEventStore(localDataStore: localData)
             let sources = JSONPIMSourceStore(fileURL: root.appendingPathComponent("sources.json"))
             try await sources.save(source)
+            let collections = JSONPIMCollectionStore(localDataStore: localData)
+            try await collections.saveCollections([list], for: source.id)
+            let coordinator = PIMSourceCoordinator(
+                store: sources, credentials: SyntheticDAVCredentials(), localData: localData
+            )
             let (dav, google) = (dav, google)
+            func syncService(_ data: FilePIMSourceLocalDataStore, _ store: JSONPIMEventStore) -> PIMEventSyncService {
+                PIMEventSyncService(
+                    coordinator: coordinator, collectionStore: collections, eventStore: store,
+                    cursorStore: JSONPIMSyncCursorStore(localDataStore: data), credentials: SyntheticDAVCredentials(),
+                    googleSync: GoogleCalendarEventSync(transport: google), davSync: PIMDAVEventSync(transport: dav),
+                    googleAccessToken: { _ in "synthetic" }
+                )
+            }
+            syncing = syncService(localData, store)
+            let otherData = FilePIMSourceLocalDataStore(rootURL: root.appendingPathComponent("other"))
+            let otherStore = JSONPIMEventStore(localDataStore: otherData)
+            otherDevice = (otherStore, syncService(otherData, otherStore))
             events = PIMEventWriteService(
-                coordinator: PIMSourceCoordinator(
-                    store: sources, credentials: SyntheticDAVCredentials(), localData: localData
-                ),
-                collectionStore: JSONPIMCollectionStore(localDataStore: localData),
+                coordinator: coordinator,
+                collectionStore: collections,
                 eventStore: store,
                 credentials: SyntheticDAVCredentials(),
                 googleWriter: GoogleCalendarEventWriter(transport: { try await google.send($0) }),
@@ -656,11 +1151,39 @@ struct PIMWaitingSeriesTests {
         }
 
         /// What the calendar knows about each date.
-        func cachedContent() async throws -> [String] {
-            try await cached().map { event in
+        func cachedContent() async throws -> [String] { try await Self.content(cached()) }
+
+        /// Only what the calendar shows. Google keeps a mark for each deleted date.
+        func shownContent() async throws -> [String] { try await Self.content(cached().filter { $0.status != .cancelled }) }
+
+        /// The same on a device that has just been set up.
+        func serverContent() async throws -> [String] {
+            try await Self.content(serverEvents().filter { $0.status != .cancelled })
+        }
+
+        private func serverEvents() async throws -> [PIMEvent] {
+            #expect(try await otherDevice.syncing.syncNow(sourceID: source.id).failures.isEmpty)
+            return try await otherDevice.store.events(for: source.id, collectionID: list.id)
+        }
+
+        func serverTitles() async throws -> [String?] { try await titles(of: serverEvents()) }
+
+        /// Where the event takes place, apart from dates of their own.
+        func serverPlaces() async throws -> [String?] {
+            try await serverEvents().filter { $0.recurrenceID == nil }.map(\.location)
+        }
+
+        private static func content(_ events: [PIMEvent]) -> [String] {
+            events.map { event in
                 "\(event.recurrenceID as Any) \(event.start as Any) \(event.summary ?? "") \(event.recurrenceDescriptor?.exdates ?? []) "
                     + "\(event.recurrenceDescriptor?.rrules ?? [])"
             }.sorted()
+        }
+
+        /// Whether the server still has something of the event.
+        func isOnServer() async -> Bool {
+            guard source.provider == .google else { return await !dav.resources.isEmpty }
+            return await !google.cancelled.contains("g1")
         }
 
         /// How many changes the server has carried out.
@@ -669,16 +1192,52 @@ struct PIMWaitingSeriesTests {
             return await dav.bodies.count + (dav.resources.isEmpty ? 1 : 0)
         }
 
-        /// Reads the CalDAV object again when it has changed, like a sync.
+        /// Reads what has changed on the server since the last sync, and nothing else.
         func sync() async throws {
-            let object = await dav.resources[href]
-            let rows = try await cached()
-            guard rows.isEmpty || rows.contains(where: { $0.providerVersion != object?.etag }) else { return }
-            try await store.saveEvents(object.map {
-                PIMEventWriteService.mapDAVCalendarData(
-                    $0.body, href: href, etag: $0.etag, collection: list, source: source, syncedAt: Date()
-                )
-            } ?? [], for: source.id, collectionID: list.id)
+            #expect(try await syncing.syncNow(sourceID: source.id).failures.isEmpty)
+        }
+
+        /// Another device changes the place of the event.
+        func changeElsewhere(to place: String) async {
+            guard source.provider == .calDAV else { return await google.changeAll(["location": place]) }
+            for (href, object) in await dav.resources {
+                let body = object.body.replacingOccurrences(of: "LOCATION:.*\r\n", with: "", options: .regularExpression)
+                    .replacingOccurrences(of: "SUMMARY:", with: "LOCATION:\(place)\r\nSUMMARY:")
+                _ = await dav.store(body, at: href)
+            }
+        }
+
+        /// Invites the user to single dates of the series. Their calendar never gets the series itself.
+        func invite(to days: [Int]) async throws {
+            let dates = days.map { PIMWaitingSeriesTests.start + TimeInterval($0) * PIMWaitingSeriesTests.day }
+            for date in dates {
+                await google.invite(to: PIMEvent(
+                    id: "", sourceID: source.id, collectionID: list.id,
+                    providerItemKey: "g1_" + PIMEventICSWriter.utcStamp(date), uid: "standup@example.com",
+                    summary: "Standup", start: date, end: date + 1800, recurrenceID: date, seriesMasterItemKey: "g1"
+                ))
+            }
+            let events = dates.map(PIMEventICSWriter.utcStamp).flatMap { start in
+                [
+                    "BEGIN:VEVENT", "UID:standup@example.com", "DTSTAMP:20261001T000000Z", "RECURRENCE-ID:\(start)",
+                    "DTSTART:\(start)", "DURATION:PT30M", "SUMMARY:Standup", "LOCATION:Oslo", "END:VEVENT",
+                ]
+            }
+            _ = await dav.store(
+                (["BEGIN:VCALENDAR", "VERSION:2.0"] + events + ["END:VCALENDAR", ""]).joined(separator: "\r\n"), at: href
+            )
+            try await sync()
+        }
+
+        /// Tries a refused change again or gives it up, like the buttons in the calendar.
+        func decide(_ decision: Decision, about conflict: PIMOfflineWriteConflict) async throws {
+            if decision == .retry {
+                _ = try await queue.requeueConflict(id: conflict.id, for: source.id)
+            } else {
+                try await syncing.restoreServerCopy(discarding: conflict.operation)
+                try await queue.discardConflict(id: conflict.id, for: source.id)
+            }
+            _ = await events.replayPendingWrites(for: source.id)
         }
 
         func goOffline(_ value: Bool) async {
@@ -702,9 +1261,11 @@ struct PIMWaitingSeriesTests {
         }
 
         /// The titles that the calendar shows, in order.
-        func shown() async throws -> [String?] {
+        func shown() async throws -> [String?] { try await titles(of: cached()) }
+
+        private func titles(of events: [PIMEvent]) -> [String?] {
             let window = DateInterval(start: PIMWaitingSeriesTests.start - 3600, duration: 10 * PIMWaitingSeriesTests.day)
-            let projection = try await PIMOccurrenceProjector.project(cached(), in: window)
+            let projection = PIMOccurrenceProjector.project(events, in: window)
             #expect(projection.incompleteSeries.isEmpty)
             return projection.occurrences.map(\.event.summary)
         }

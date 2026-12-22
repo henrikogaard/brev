@@ -691,6 +691,17 @@
         }
       }
     },
+    "This repeating event no longer has the date you changed, so the change cannot be made.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne gjentakende hendelsen har ikke lenger datoen du endret, så endringen kan ikke gjøres."
+          }
+        }
+      }
+    },
     "This server does not support CalDAV or CardDAV.": {
       "extractionState": "manual",
       "localizations": {
