@@ -28,7 +28,10 @@ All notable changes to Brev are documented here.
 - On iPhone and iPad, Brev saves what you are writing when you leave the app. Leaving during the Undo Send countdown stops the send and keeps the message as a draft.
 - IMAP and Microsoft 365 drafts are stored on this device before they are uploaded. If the upload fails, the draft stays in Drafts, also after a restart, and you can close the compose window.
 - Deleting a draft that exists only on this device asks first, because it can't go to Trash. You can't move, archive or report such a draft until it has been saved to the server, and rules and the assistant leave it alone.
-- A quick reply that Brev saved to Drafts stays there until the full composer has saved, sent or deleted its own copy.
+- A quick reply that Brev saved to Drafts stays there until the full composer has saved, sent or deleted its own copy. The quick reply bar doesn't touch that draft while it is in Outbox, scheduled or open in another window.
+- If a Microsoft 365 draft is sent or deleted in another app while you edit it, Brev keeps your text. Before it sends, it asks you to check Sent, because the message may already have gone out.
+- A Microsoft 365 message is never sent without an image or attachment that Brev can no longer read. Brev stops and tells you which file is missing.
+- When Brev can't discard a draft, it says why.
 - After a crash, Brev reopens the latest version of a formatted draft with its text, formatting, inline images and attachments in place.
 - If the connection drops before a send is confirmed, Brev keeps the draft and asks you to check Sent before you try again. If it drops right after the server accepted the message, Brev counts it as sent and doesn't send it twice.
 - An older copy of a draft can no longer replace or delete a newer one that you saved in another window or on another device. When an IMAP server renumbers the Drafts folder, Brev no longer mixes up drafts.
@@ -50,7 +53,7 @@ All notable changes to Brev are documented here.
 - Changing an IMAP password or signing in again keeps cached mail, drafts and queued changes.
 - If the connection drops while IMAP messages are being copied, Brev asks you to check the destination folder instead of copying them again.
 - Brev recognizes Norwegian, Swedish, Danish and German names for Trash and Junk when the mail server doesn't identify those folders. It uses one folder for each, and a folder that the server identifies always wins.
-- On JMAP accounts, Brev checks where a message is before it deletes it for good. It keeps a message that is also in another mailbox, that another device moved out of Trash, or that you already sent from another app.
+- On JMAP accounts, Brev checks where a message is before it deletes it for good. It keeps a message that is also in another mailbox, that another device moved out of Trash, or that you already sent from another app. Emptying Trash or Junk removes everything that was there when you confirmed and keeps mail that arrives meanwhile.
 - When a server renumbers a folder, Brev loads it again and shows queued changes as conflicts, so an action can't reach the wrong message.
 - Report Junk, Block Sender, Archive and label menus work on Gmail. Gmail attachments open again.
 - Emails with inline images, wide receipts and dark backgrounds are easier to read. Remote images stay blocked until you allow them.
@@ -61,11 +64,14 @@ All notable changes to Brev are documented here.
 - Changes made offline wait in a queue and show **Pending sync**. If the item changed on the server, Brev asks what to keep.
 - Moving or editing an event, contact or task removes the original only after the server confirms the new copy.
 - Editing a repeating event keeps dates you changed or removed earlier, alarms, time zones and details that Brev doesn't show. **This and Future** keeps the total number of repeats.
-- Checking off or editing a CalDAV task keeps its repeat rule, alarms and other fields. Editing one date of a repeating task changes only that date.
+- Checking off or editing a CalDAV task keeps its repeat rule, alarms and other fields. Editing, moving or deleting one date of a repeating task changes only that date, and the delete dialog says what will be deleted.
+- Moving a repeating event to another calendar keeps its changed dates, deleted dates and other details. If it can't be moved to another account without losing something, Brev leaves it where it is and says why.
+- You can change single dates of a repeating event that you created offline. Brev sends those changes after the event itself.
+- Tasks without a time zone keep their time of day when you travel. An invitation to only some dates of an event keeps the other dates.
 - If a server may already have saved a new item, Brev checks for it or asks you, so you don't get two copies.
 - When a calendar, contact or task server is busy or down for a while, your changes wait and are sent later. A read-only calendar no longer asks you to sign in again.
 - Discarding a change that the server rejected brings back the server's version. Discarding a new item also removes its changed dates and any copy you moved to another list.
-- If the photo of a Google contact can't be uploaded, Brev tries again with only the photo, so your later edits are kept.
+- If the photo of a Google contact can't be uploaded or removed, Brev tries again with only the photo, so your later edits are kept. It asks before a delayed photo replaces a newer one.
 - Attach from Google Drive only offers choices that work for the file you picked.
 - All-day events stay on the same dates across time zones.
 - Pick a 12-hour or 24-hour clock. Week, Month and Agenda have new layouts on every device.
@@ -74,7 +80,8 @@ All notable changes to Brev are documented here.
 
 ### Settings and accounts
 
-- Removing an account or a connected source, or signing out, tells you how many drafts and unsynced changes will be lost. On Mac, signing out now asks first.
+- Removing an account or a connected source, or signing out, tells you how many drafts, scheduled messages and unsynced changes will be lost. On Mac, signing out now asks first.
+- Removing one account no longer signs you out of another or deletes its drafts. When a sign-in expires, the account stays in Settings, and signing in again keeps its mail and drafts on this device.
 - Settings is simpler, with search across every page and shorter text.
 - Norwegian now covers AI and agent settings, the mailbox assistant, automation, import and sign-in. Counts read correctly, and when a mail server refuses an action, Brev explains it in your language first.
 - Setup recognizes work addresses hosted by Microsoft 365 and explains why sign-in is unavailable when it is.
