@@ -1995,7 +1995,7 @@ public final class AppSession {
             return
         }
         if account.backendIdentifier == BrevAccount.demoBackendIdentifier {
-            await purgeStoredAccount(account)
+            await purgeStoredDemoAccount(account)
             canRetrySessionRestore = false
             isRestoringSession = false
             return
@@ -2032,17 +2032,10 @@ public final class AppSession {
         } catch {
             guard canApplyRestoreResponse(request) else { return }
             if Self.isAuthenticationRequired(error) {
-                if shouldPurgeStoredAccountAfterAuthenticationFailure(account) {
-                    await purgeStoredAccount(account)
-                    canRetrySessionRestore = false
-                } else {
-                    canRetrySessionRestore = true
-                    authFailedIMAPAccountEmail = account.emailAddress
-                    authFailedAccountBackendIdentifier = account.backendIdentifier
-                }
-            } else {
-                canRetrySessionRestore = true
+                authFailedIMAPAccountEmail = account.emailAddress
+                authFailedAccountBackendIdentifier = account.backendIdentifier
             }
+            canRetrySessionRestore = true
             signInError = AppSessionPresentation.restoreErrorMessage(for: error)
             finishRestore(request)
         }
@@ -2081,7 +2074,7 @@ public final class AppSession {
                 // Stale preview record (e.g. written by an older build or
                 // left over from a demo-session removal) — purge instead
                 // of surfacing a permanent restore error.
-                await purgeStoredAccount(account)
+                await purgeStoredDemoAccount(account)
             } else {
                 restorableCount += 1
                 if backends[account.id] == nil && !signingOutAccountIDs.contains(account.id) {
@@ -2173,18 +2166,11 @@ public final class AppSession {
             guard canApplyRestoreResponse(request) else { return }
             let message = AppSessionPresentation.restoreErrorMessage(for: error)
             if Self.isAuthenticationRequired(error) {
-                if shouldPurgeStoredAccountAfterAuthenticationFailure(account) {
-                    await purgeStoredAccount(account)
-                } else {
-                    authFailedIMAPAccountEmail = account.emailAddress
-                    authFailedAccountBackendIdentifier = account.backendIdentifier
-                    accountRestoreErrors[account.id] = message
-                    canRetrySessionRestore = true
-                }
-            } else {
-                accountRestoreErrors[account.id] = message
-                canRetrySessionRestore = true
+                authFailedIMAPAccountEmail = account.emailAddress
+                authFailedAccountBackendIdentifier = account.backendIdentifier
             }
+            accountRestoreErrors[account.id] = message
+            canRetrySessionRestore = true
             signInError = message
         }
     }
@@ -2212,17 +2198,9 @@ public final class AppSession {
         return false
     }
 
-    private func shouldPurgeStoredAccountAfterAuthenticationFailure(_ account: BrevAccount) -> Bool {
-        // Preserve IMAP/SMTP accounts when authentication fails so the user can
-        // fix credentials and retry without losing configuration. Legacy/remote
-        // OAuth accounts are not preserved here because they usually require a
-        // fresh sign-in flow.
-        account.backendIdentifier != BrevAccount.imapSMTPBackendIdentifier
-            && account.backendIdentifier != BrevAccount.gmailAPIBackendIdentifier
-            && account.backendIdentifier != BrevAccount.jmapBackendIdentifier
-    }
-
-    private func purgeStoredAccount(_ account: BrevAccount) async {
+    /// Drops the stored record of a demo mailbox. Every other account stays until the user signs out of it or
+    /// removes it, because its sign-in can expire while drafts and settings exist only on this device.
+    private func purgeStoredDemoAccount(_ account: BrevAccount) async {
         await widgetSnapshotPublisher?.accountRemoved(account.id)
         await accountDataCleanup(account.id)
         await tokenStore.clearToken(for: account.id)
@@ -2244,20 +2222,8 @@ public final class AppSession {
         #endif
     }
 
-    public func signOut() async {
-        guard let account = backend?.account else {
-            invalidateSignIn()
-            invalidateRestore()
-            signInError = nil
-            canRetrySessionRestore = false
-            aiBackends.removeAll()
-            builtInAIBackends.removeAll()
-            onDeviceThreadTriageStore.clearAll()
-            return
-        }
-        await signOut(account: account)
-    }
-
+    /// Signs out of the account the user chose and deletes its local data. Never call this for a backend
+    /// event or an authentication error. There is no variant for "the current account" for the same reason.
     public func signOut(account: BrevAccount) async {
         cancelSignInCodeArrival(accountID: account.id, removeConsent: false)
         backgroundIndexing.cancelAccount(account.id, clearProgress: false)

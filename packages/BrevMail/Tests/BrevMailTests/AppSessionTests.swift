@@ -13,6 +13,7 @@
 import BrevAI
 import BrevBackend
 import BrevCalendar
+import BrevJMAP
 @testable import BrevMail
 import Foundation
 import Testing
@@ -41,7 +42,7 @@ struct AppSessionTests {
         #expect(session.aiBackend?.identifier == aiBackend.identifier)
         #expect(session.aiBackends[backend.account.id]?.identifier == aiBackend.identifier)
 
-        await session.signOut()
+        await session.signOut(account: backend.account)
 
         #expect(session.backend == nil)
         #expect(session.aiBackend == nil)
@@ -183,7 +184,7 @@ struct AppSessionTests {
             }
         )
 
-        await session.signOut()
+        await session.signOut(account: backend.account)
 
         #expect(cleanedAccountIDs == [backend.account.id])
     }
@@ -228,7 +229,7 @@ struct AppSessionTests {
             tokenStore: tokenStore
         )
 
-        await session.signOut()
+        await session.signOut(account: backend.account)
 
         // The token must be gone after sign-out — explicit token-clearing proof.
         #expect(await tokenStore.token(for: backend.account.id) == nil)
@@ -726,7 +727,7 @@ struct AppSessionTests {
         #expect(session.backend?.account == googleAccount)
         #expect(session.backend?.account.backendIdentifier == "gmail-api")
 
-        await session.signOut()
+        await session.signOut(account: googleAccount)
         await session.signInWithIMAPOAuthProvider(.microsoft)
 
         #expect(fallbackAttempts == 1)
@@ -802,7 +803,7 @@ struct AppSessionTests {
 
         let signInTask = Task { await session.signInWithIMAPOAuthProvider(.google) }
         await signInGate.waitUntilStarted()
-        await session.signOut()
+        await session.signOut(account: googleAccount)
         await signInGate.resume()
         await signInTask.value
 
@@ -1129,50 +1130,65 @@ struct AppSessionTests {
     // nil error for the identical setup was removed — it contradicted both that
     // test and the restore implementation.
 
-    @Test("restoreCurrentAccount clears stale account and token when authentication is required")
-    func restoreCurrentAccountClearsStaleAuthSession() async {
-        let account = BrevAccount(
-            id: "stale",
-            displayName: "Stale",
-            emailAddress: "stale@example.org",
-            backendIdentifier: "legacy-backend",
-            backendDisplayName: "Legacy backend"
-        )
+    @Test("an expired sign-in at launch keeps the account and its data", arguments: [
+        BrevAccount.imapSMTPBackendIdentifier,
+        BrevAccount.gmailAPIBackendIdentifier,
+        BrevAccount.jmapBackendIdentifier,
+        BrevAccount.microsoftGraphBackendIdentifier,
+        "legacy-backend"
+    ], [false, true])
+    func expiredSignInAtLaunchKeepsTheAccount(backendIdentifier: String, restoresAllAccounts: Bool) async {
+        let account = Self.account("expired", backendIdentifier: backendIdentifier)
         let accountStore = InMemoryAccountStore(accounts: [account], current: account)
         let tokenStore = InMemoryTokenStore()
-        let cleanupRecorder = AccountDataCleanupRecorder()
-        await tokenStore.setToken(
-            Token(
-                accessToken: "expired",
-                refreshToken: "refresh",
-                expiresAt: Date(timeIntervalSince1970: 1)
-            ),
-            for: account.id
-        )
+        let token = Token(accessToken: "expired", refreshToken: "refresh", expiresAt: Date(timeIntervalSince1970: 1))
+        await tokenStore.setToken(token, for: account.id)
+        var cleaned: [BrevAccount.ID] = []
         let session = AppSession(
             accountStore: accountStore,
             tokenStore: tokenStore,
-            loginCoordinator: {
-                Issue.record("Interactive sign-in should not run during restore")
-                return AppSession.LoginResult(backend: MockBackend(account: account), account: account)
-            },
-            restoreCoordinator: { _ in
-                throw MailBackendError.authenticationRequired
-            },
-            accountDataCleanup: { accountID in
-                await cleanupRecorder.recordCleanup(accountID)
-            }
+            restoreCoordinator: { _ in throw MailBackendError.authenticationRequired },
+            signOutCoordinator: { cleaned.append($0.id) },
+            accountDataCleanup: { cleaned.append($0) },
+            aiProviderAssignmentCleanup: { cleaned.append($0) }
         )
 
-        await session.restoreCurrentAccount()
+        if restoresAllAccounts {
+            await session.restoreAllAccounts()
+            #expect(session.accountRestoreErrors[account.id] != nil)
+        } else {
+            await session.restoreCurrentAccount()
+        }
 
-        #expect(session.backend == nil)
+        #expect(await accountStore.accounts == [account])
+        #expect(await accountStore.current == account)
+        #expect(await tokenStore.token(for: account.id) == token)
+        #expect(cleaned.isEmpty)
+        #expect(session.canRetrySessionRestore)
+        #expect(session.authFailedIMAPAccountEmail == account.emailAddress)
         #expect(session.signInError == MailBackendError.authenticationRequired.localizedDescription)
-        #expect(await accountStore.accounts.isEmpty)
-        #expect(await accountStore.current == nil)
-        #expect(await tokenStore.token(for: account.id) == nil)
-        #expect(await cleanupRecorder.cleanedAccountIDs == [account.id])
-        #expect(session.canRetrySessionRestore == false)
+    }
+
+    @Test("removing the current account keeps the next one when its sign-in has expired")
+    func removingTheCurrentAccountKeepsAnExpiredNextAccount() async {
+        let removed = Self.account("removed")
+        let next = Self.account("next", backendIdentifier: BrevAccount.microsoftGraphBackendIdentifier)
+        let accountStore = InMemoryAccountStore(accounts: [removed, next], current: removed)
+        var signedOut: [BrevAccount.ID] = []
+        let session = AppSession(
+            backend: DisconnectTrackingBackend(account: removed),
+            accountStore: accountStore,
+            tokenStore: InMemoryTokenStore(),
+            restoreCoordinator: { _ in throw MailBackendError.authenticationRequired },
+            signOutCoordinator: { signedOut.append($0.id) },
+            aiProviderAssignmentCleanup: { _ in }
+        )
+
+        await session.removeAccount(removed)
+
+        #expect(signedOut == [removed.id])
+        #expect(await accountStore.accounts == [next])
+        #expect(session.canRetrySessionRestore)
     }
 
     @Test("restoreCurrentAccount preserves IMAP account records when credentials need attention")
@@ -2411,6 +2427,62 @@ struct AppSessionTests {
         #expect(linked.map(\.id) == ["cal"])
     }
 
+    @Test("removing one account never signs out the current account")
+    func removingOneAccountNeverSignsOutTheCurrentAccount() async throws {
+        let current = try Self.jmapBackend(for: Self.account("current", backendIdentifier: BrevAccount.jmapBackendIdentifier))
+        let removed = try Self.jmapBackend(for: Self.account("removed", backendIdentifier: BrevAccount.jmapBackendIdentifier))
+        let accountStore = InMemoryAccountStore(accounts: [current.account, removed.account], current: current.account)
+        var signedOut: [BrevAccount.ID] = []
+        let session = AppSession(
+            accountStore: accountStore,
+            tokenStore: InMemoryTokenStore(),
+            restoreCoordinator: { account in
+                AppSession.LoginResult(backend: account.id == current.account.id ? current : removed, account: account)
+            },
+            signOutCoordinator: { signedOut.append($0.id) },
+            aiProviderAssignmentCleanup: { _ in }
+        )
+        await session.restoreAllAccounts()
+        let mailWindow = Self.mailWindow(showing: session, listensTo: removed)
+
+        await session.removeAccount(removed.account)
+
+        #expect(await mailWindow.value == removed.account.id)
+        #expect(signedOut == [removed.account.id])
+        #expect(await accountStore.accounts == [current.account])
+        #expect(session.backend === current)
+        #expect(session.visibleBackends.map(\.account.id) == [current.account.id])
+    }
+
+    @Test("signing in again keeps the account and its data")
+    func signingInAgainKeepsTheAccountAndItsData() async throws {
+        let account = Self.account("renewed", backendIdentifier: BrevAccount.jmapBackendIdentifier)
+        let expired = try Self.jmapBackend(for: account)
+        let renewed = try Self.jmapBackend(for: account)
+        let accountStore = InMemoryAccountStore(accounts: [account], current: account)
+        let tokenStore = InMemoryTokenStore()
+        let token = Token(accessToken: "access", refreshToken: "refresh", expiresAt: Date(timeIntervalSinceNow: 3600))
+        await tokenStore.setToken(token, for: account.id)
+        var signedOut: [BrevAccount.ID] = []
+        let session = AppSession(
+            backend: expired,
+            accountStore: accountStore,
+            tokenStore: tokenStore,
+            loginCoordinator: { AppSession.LoginResult(backend: renewed, account: account) },
+            signOutCoordinator: { signedOut.append($0.id) },
+            aiProviderAssignmentCleanup: { _ in }
+        )
+        let mailWindow = Self.mailWindow(showing: session, listensTo: expired)
+
+        await session.signIn()
+
+        #expect(await mailWindow.value == account.id)
+        #expect(signedOut.isEmpty)
+        #expect(await accountStore.accounts == [account])
+        #expect(await tokenStore.token(for: account.id) == token)
+        #expect(session.backend === renewed)
+    }
+
     @Test("removeAccount removes linked PIM sources and deletes caches on request")
     func removeAccountRemovesLinkedSourcesDeletingCaches() async throws {
         let backend = MockBackend()
@@ -2461,6 +2533,42 @@ struct AppSessionTests {
         #expect(try await sourceStore.allSources().isEmpty)
         #expect(await localData.deletedCacheSourceIDs.isEmpty)
         #expect(await localData.disconnectedSourceIDs == ["cal"])
+    }
+
+    private static func account(
+        _ name: String,
+        backendIdentifier: String = BrevAccount.imapSMTPBackendIdentifier
+    ) -> BrevAccount {
+        BrevAccount(
+            id: "\(backendIdentifier):\(name)@example.org",
+            displayName: name,
+            emailAddress: "\(name)@example.org",
+            backendIdentifier: backendIdentifier
+        )
+    }
+
+    /// The real adapter, never connected: `disconnect()` reports `.accountDisconnected` to its subscribers.
+    private static func jmapBackend(for account: BrevAccount) throws -> JMAPBackend {
+        try JMAPBackend(
+            account: account,
+            sessionURL: #require(URL(string: "https://jmap.example.org/session")),
+            tokenProvider: StaticJMAPAccessTokenProvider(token: "token")
+        )
+    }
+
+    /// Listens like a mail window and finishes with the account the backend reported as disconnected.
+    private static func mailWindow(
+        showing session: AppSession,
+        listensTo backend: any MailBackend
+    ) -> Task<BrevAccount.ID?, Never> {
+        let events = backend.subscribeToChanges()
+        return Task { @MainActor in
+            for await event in events {
+                guard case .accountDisconnected(let accountID) = event else { continue }
+                return accountID
+            }
+            return nil
+        }
     }
 
     private static func pimSource(

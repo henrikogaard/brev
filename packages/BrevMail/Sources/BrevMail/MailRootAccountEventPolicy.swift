@@ -19,11 +19,6 @@ enum MailRootAccountEventPolicy {
         let postNewMailNotification: Bool
     }
 
-    enum Action: Equatable, Sendable {
-        case ignore
-        case signOut
-    }
-
     static func mailboxEventEffects(
         for event: MailEvent,
         eventAccountID: BrevAccount.ID,
@@ -56,29 +51,6 @@ enum MailRootAccountEventPolicy {
                 refreshBackgroundAccountState: false,
                 postNewMailNotification: false
             )
-        }
-    }
-
-    static func action(
-        for event: MailEvent,
-        currentAccountID: BrevAccount.ID,
-        hasSignOutHandler: Bool
-    ) -> Action {
-        guard hasSignOutHandler else { return .ignore }
-
-        switch event {
-        case .accountDisconnected(let accountID) where accountID == currentAccountID:
-            return .signOut
-        case .accountConnected,
-             .accountDisconnected,
-             .folderRefreshed,
-             .messagesAdded,
-             .messagesRemoved,
-             .messagesUpdated,
-             .mailboxChanged,
-             .outboxChanged,
-             .syncProgress:
-            return .ignore
         }
     }
 }
