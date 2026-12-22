@@ -4820,6 +4820,7 @@ public struct ComposeView: View {
             pendingSendGuardWarning = warning
             return
         }
+        cancelAutoSaveDraftTask()
         let request = startComposeOperation(kind: .send)
         isSending = true
         errorMessage = nil
@@ -5171,6 +5172,10 @@ public struct ComposeView: View {
     }
 
     func autoSaveDraftAfterInactivity() async {
+        // A second debounce can expire while the provider is still assigning
+        // the first draft ID. A later edit or explicit command cancels this waiter's save.
+        await inlineAttachmentSession.activeAutoSaveTask?.value
+        guard !Task.isCancelled, !isDismissalSaveInFlight, !hasCompletedExplicitOperation else { return }
         await autoSaveDraft(requireApplicableResponse: true, dismissalSnapshot: nil, isDismissal: false)
     }
 

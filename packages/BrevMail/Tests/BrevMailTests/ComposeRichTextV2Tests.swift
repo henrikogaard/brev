@@ -848,8 +848,12 @@ struct ComposeRichTextV2Tests {
         #expect(await backend.recordedSavedDrafts().count == 1)
     }
 
-    @Test("Save Draft and Close serialize new edits and images behind autosave", arguments: [false, true])
-    func closeSerializesNewerEditsBehindInFlightAutoSaveAndReusesRemoteID(explicitSave: Bool) async throws {
+    enum NextSave: CaseIterable, Sendable {
+        case close, explicit, inactivity
+    }
+
+    @Test("Save, Close and inactivity serialize edits and images behind autosave", arguments: NextSave.allCases)
+    func closeSerializesNewerEditsBehindInFlightAutoSaveAndReusesRemoteID(next: NextSave) async throws {
         let backing = MockBackend()
         let gatedBackend = GatedFirstSaveBackend(backing: backing)
         let harness = try ComposeViewHarness(backend: gatedBackend)
@@ -875,17 +879,22 @@ struct ComposeRichTextV2Tests {
         #expect(editor.brevInsertImagePayload(data: Self.minimalPNG, mimeType: "image/png"))
         await harness.render { editor.string.contains("newer edit before close") }
 
-        // 3. The explicit command must wait for the in-flight save, even while the editor is mounted.
-        if explicitSave {
-            let release = Task { @MainActor in await gatedBackend.releaseFirstSave() }
-            await mounted.saveDraft()
-            await release.value
-        } else {
+        // 3. A second inactivity timer can expire before the first save returns.
+        switch next {
+        case .close:
             mounted.close()
             await gatedBackend.releaseFirstSave()
+        case .explicit, .inactivity:
+            let release = Task { @MainActor in await gatedBackend.releaseFirstSave() }
+            if next == .explicit {
+                await mounted.saveDraft()
+            } else {
+                await mounted.autoSaveDraftAfterInactivity()
+            }
+            await release.value
         }
         await inFlightAutoSave.value
-        try #require(harness.didUnmountOnClose)
+        try #require(harness.didUnmountOnClose == (next != .inactivity))
         await harness.waitUntil {
             harness.savedDrafts.contains { $0.htmlBody.contains("newer edit before close") }
         }
