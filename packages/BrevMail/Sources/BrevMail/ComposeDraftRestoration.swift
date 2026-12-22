@@ -21,13 +21,6 @@ struct ComposeRestoredDraft: Sendable {
 }
 
 enum ComposeDraftRestoration {
-    /// A server-only edit has a synthetic local ID until its first save.
-    /// A fresh editor has neither a provider draft nor anything staged to delete.
-    static func discardID(for draft: Draft, isServerSourced: Bool, hasLocalCopy: Bool) -> String? {
-        if hasLocalCopy { return draft.id }
-        return isServerSourced ? draft.remoteID : nil
-    }
-
     static func resolveExisting(
         draft: Draft,
         isServerSourced: Bool = false,

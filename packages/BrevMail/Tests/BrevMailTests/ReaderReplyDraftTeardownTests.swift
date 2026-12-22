@@ -12,6 +12,7 @@
 
 import BrevBackend
 @testable import BrevMail
+import Foundation
 import SwiftUI
 import Testing
 
@@ -279,7 +280,7 @@ struct ReaderReplyDraftTeardownTests {
             edited.htmlBody = "Short, then several paragraphs"
             _ = try await backend.save(draft: edited)
         case "deleted": try await backend.discard(draftID: "draft-1")
-        case "open": store.openDraftID = "draft-1"
+        case "open": store.isOpenInComposer = { $0 == "draft-1" }
         default: store.storedDraft = { _ in throw Offline() }
         }
         let before = try await backend.draft(for: "draft-1")
@@ -288,6 +289,41 @@ struct ReaderReplyDraftTeardownTests {
         await save(draft, in: store) { "draft-2" }
         #expect(try await backend.draft(for: "draft-1") == before)
         #expect(try await backend.draft(for: "draft-2")?.htmlBody == "Short and changed")
+    }
+
+    @Test("a draft open in another window is left alone, also when it opens while the account answers",
+          arguments: [false, true], [false, true])
+    func openInAnotherWindow(opensWhileReading: Bool, movesToComposer: Bool) async throws {
+        let backend = MockBackend()
+        let id = UUID().uuidString
+        let newID = UUID().uuidString
+        let (draft, reply, text) = try openReply()
+        text.wrappedValue = "Hello"
+        await save(draft, in: Self.store(backend)) { id }
+        let before = try await backend.draft(for: id)
+
+        let otherWindow = NSObject()
+        var store = Self.store(backend)
+        if opensWhileReading {
+            let read = store.storedDraft
+            store.storedDraft = { draftID in
+                let stored = try await read(draftID)
+                ComposeOpenDrafts.shared.open(id, in: otherWindow)
+                return stored
+            }
+        } else {
+            ComposeOpenDrafts.shared.open(id, in: otherWindow)
+        }
+        if movesToComposer {
+            draft.moveSavedDraft(for: reply.draftID, text: "Hello", toComposer: 1)
+            await composerSaved(1, draft, in: store)
+        } else {
+            text.wrappedValue = "Hello, and a paragraph"
+            await save(draft, in: store) { newID }
+            #expect(try await backend.draft(for: newID)?.htmlBody == "Hello, and a paragraph")
+        }
+        #expect(try await backend.draft(for: id) == before)
+        ComposeOpenDrafts.shared.close(otherWindow)
     }
 
     @Test("a moved draft that was edited from Drafts is not deleted")
@@ -303,6 +339,210 @@ struct ReaderReplyDraftTeardownTests {
         draft.moveSavedDraft(for: reply.draftID, text: "Short", toComposer: 1)
         await composerSaved(1, draft, in: Self.store(backend))
         #expect(try await backend.draft(for: "draft-1") == edited)
+    }
+
+    // MARK: A saved draft whose server copy is gone
+
+    /// Like Microsoft Graph: the text is staged first, and a draft keeps its server ID. Moving or deleting the
+    /// draft gives it another ID, so writing to the old one answers 404.
+    @MainActor
+    private final class ServerIDAccount {
+        private(set) var staged: [String: Draft] = [:]
+        private(set) var server: [String: String] = [:]
+        private var lastRemoteID = 0
+        /// Keeps the text as a draft without a server copy when the server has none.
+        let letsGoOfDeadID: Bool
+
+        init(letsGoOfDeadID: Bool) { self.letsGoOfDeadID = letsGoOfDeadID }
+
+        func deleteOnServer() { server = [:] }
+
+        func save(_ draft: Draft) throws -> Draft {
+            var draft = draft
+            draft.remoteID = draft.remoteID ?? staged[draft.id]?.remoteID
+            staged[draft.id] = draft
+            if let remoteID = draft.remoteID, server[remoteID] == nil {
+                if letsGoOfDeadID { staged[draft.id]?.remoteID = nil }
+                throw MailBackendError.notFound(id: remoteID)
+            }
+            lastRemoteID += 1
+            draft.remoteID = draft.remoteID ?? "R\(lastRemoteID)"
+            staged[draft.id] = draft
+            server[draft.remoteID ?? ""] = draft.htmlBody
+            return draft
+        }
+
+        var store: QuickReplyDraftStore {
+            var store = QuickReplyDraftStore(backend: MockBackend(), sourceID: nil)
+            store.storedDraft = { self.staged[$0] }
+            store.save = { try self.save($0) }
+            return store
+        }
+    }
+
+    @Test("a reply whose server draft was deleted or moved is saved as one new draft", arguments: [false, true])
+    func goneServerDraftDoesNotTrapTheReply(letsGoOfDeadID: Bool) async throws {
+        let account = ServerIDAccount(letsGoOfDeadID: letsGoOfDeadID)
+        let (draft, _, text) = try openReply()
+        var ids = ["draft-1", "draft-2", "draft-3"]
+        text.wrappedValue = "Typed"
+        await save(draft, in: account.store) { ids.removeFirst() }
+        #expect(account.server == ["R1": "Typed"])
+        account.deleteOnServer()
+
+        text.wrappedValue = "Typed, then more"
+        await save(draft, in: account.store) { ids.removeFirst() }
+        #expect(account.server == ["R2": "Typed, then more"])
+        // Drafts lists what is on the server and what has no server copy: one row, not two.
+        #expect(account.staged.values.filter { $0.remoteID == nil }.isEmpty)
+        await save(draft, in: account.store) { ids.removeFirst() }
+        text.wrappedValue = "Typed, then more, then done"
+        await save(draft, in: account.store) { ids.removeFirst() }
+        #expect(account.server == ["R2": "Typed, then more, then done"])
+    }
+
+    @Test("a send whose server draft was deleted goes out as a new draft")
+    func goneServerDraftDoesNotStopTheSend() async throws {
+        let account = ServerIDAccount(letsGoOfDeadID: false)
+        let (draft, reply, text) = try openReply()
+        text.wrappedValue = "Typed"
+        await save(draft, in: account.store) { "draft-1" }
+        account.deleteOnServer()
+        let identity = await draft.draftIdentityForSend(of: reply.draftID, in: account.store) { "unused" }
+        #expect(identity.remoteID == "R1")
+        let saved = try await draft.saveForSend(
+            Draft(id: identity.id, remoteID: identity.remoteID, subject: "Subject", htmlBody: "Typed"),
+            text: "Typed", for: reply.draftID, in: account.store, newDraftID: { "draft-2" },
+            renamed: { Draft(id: $0, subject: "Subject", htmlBody: "Typed") }
+        )
+        // The send uses the draft the server has, and a later save the same one.
+        #expect(saved.id == "draft-2" && saved.remoteID == "R2")
+        #expect(account.server == ["R2": "Typed"])
+        #expect(await draft.draftIdentityForSend(of: reply.draftID, in: account.store) { "unused" }.id == "draft-2")
+    }
+
+    @Test("a new reply that the server refuses is not written under a second draft ID")
+    func refusedNewReplyKeepsOneDraft() async throws {
+        let (draft, _, text) = try openReply()
+        var written: [String] = []
+        var kept: Draft?
+        var store = Self.store(MockBackend())
+        store.storedDraft = { _ in kept }
+        // The message it answers is gone, so the server cannot make the reply.
+        store.save = { draft in
+            written.append(draft.id)
+            kept = draft
+            throw MailBackendError.notFound(id: "parent")
+        }
+        var ids = ["draft-1", "draft-2"]
+        text.wrappedValue = "Typed"
+        await save(draft, in: store) { ids.removeFirst() }
+        await save(draft, in: store) { ids.removeFirst() }
+        #expect(written == ["draft-1", "draft-1"])
+    }
+
+    // MARK: A saved draft that waits in the Outbox
+
+    @Test("a scheduled message counts as waiting to be sent")
+    func scheduledDraftIsWaiting() async throws {
+        let backend = MockBackend(automaticDeliveryEnabled: false)
+        _ = try await backend.send(draft: Draft(
+            id: "scheduled", to: [Correspondent(email: "alex@example.org")], scheduledFor: Date().addingTimeInterval(3600)
+        ))
+        let store = Self.store(backend)
+        #expect(await store.isWaitingToSend("scheduled"))
+        #expect(await !store.isWaitingToSend("draft-1"))
+    }
+
+    /// An IMAP server that can be unreachable.
+    private actor OfflineServer {
+        private(set) var isOffline = false
+        private(set) var sent: [String] = []
+        private var uid = 0
+
+        func setOffline(_ value: Bool) { isOffline = value }
+
+        func append() throws -> Int {
+            guard !isOffline else { throw MailBackendError.network(underlying: "offline") }
+            uid += 1
+            return uid
+        }
+
+        func send(_ body: Data) throws {
+            guard !isOffline else { throw MailBackendError.network(underlying: "offline") }
+            sent.append(String(decoding: body, as: UTF8.self))
+        }
+    }
+
+    @Test("a queued message is sent as it was, and the reply typed after it gets its own draft", arguments: [false, true])
+    func queuedDraftIsLeftAlone(movesToComposer: Bool) async throws {
+        let suite = "ReaderReplyDraftTeardown.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let queue = UserDefaultsMutationQueue(defaults: defaults, storageKey: "queue")
+        let server = OfflineServer()
+        let backend = Self.imapBackend(server, queue: queue)
+        try await backend.connect()
+        let store = QuickReplyDraftStore(backend: backend, sourceID: nil)
+        let (draft, reply, text) = try openReply()
+        text.wrappedValue = "Short"
+        await save(draft, in: store) { "draft-1" }
+
+        // Opened from Drafts and sent unchanged while offline.
+        await server.setOffline(true)
+        let opened = try #require(await backend.draft(for: "draft-1"))
+        #expect(try await backend.send(draft: opened).warnings == [.queuedForRetry])
+        if movesToComposer {
+            draft.moveSavedDraft(for: reply.draftID, text: "Short", toComposer: 1)
+            await composerSaved(1, draft, in: store)
+        } else {
+            text.wrappedValue = "Short and changed"
+            await save(draft, in: store) { "draft-2" }
+            #expect(try await backend.draft(for: "draft-2")?.htmlBody == "Short and changed")
+        }
+        #expect(try await backend.draft(for: "draft-1") == opened)
+
+        await server.setOffline(false)
+        await backend.replayOfflineMutations()
+        let sent = await server.sent
+        #expect(sent.count == 1)
+        #expect(sent.first?.contains("Short") == true && sent.first?.contains("changed") == false)
+        #expect(try await queue.pending().isEmpty)
+        await backend.disconnect()
+    }
+
+    private static func imapBackend(_ server: OfflineServer, queue: any OfflineMutationQueue) -> IMAPSMTPBackend {
+        let account = BrevAccount(
+            id: "imap-smtp:reply-\(UUID().uuidString)", displayName: "Person", emailAddress: "henrik@example.org"
+        )
+        return IMAPSMTPBackend(
+            account: account,
+            configuration: IMAPAccountConfiguration(
+                accountID: account.id, emailAddress: account.emailAddress, displayName: account.displayName,
+                incoming: MailServerSettings(
+                    kind: .imap, host: "imap.example.org", port: 993, tlsMode: .implicit, authentication: .password
+                ),
+                outgoing: MailServerSettings(
+                    kind: .smtp, host: "smtp.example.org", port: 587, tlsMode: .startTLS, authentication: .password
+                ),
+                credentialID: account.id
+            ),
+            credential: MailAccountCredential(
+                incomingUsername: "henrik@example.org", outgoingUsername: "henrik@example.org",
+                secret: "secret", authentication: .password
+            ),
+            listFolders: { _, _ in
+                [IMAPFolderListing(path: "Drafts", displayName: "Drafts", delimiter: "/", flags: [], role: .drafts)]
+            },
+            permanentlyDeleteMessages: { _, _, _, _ in },
+            sendMessage: { _, _, message in
+                try await server.send(message.messageData)
+                return SendResult(sentMessageID: "accepted")
+            },
+            appendDraftMessage: { _, _, _, _, _ in try await server.append() },
+            draftStagingStore: InMemoryIMAPDraftStagingStore(),
+            offlineMutationQueue: queue
+        )
     }
 
     private func openReply() throws -> (ReaderReplyDraft, MailRootReplyTarget, Binding<String>) {
@@ -323,7 +563,10 @@ struct ReaderReplyDraftTeardownTests {
             isTeardown: isTeardown, tracker: tracker ?? ComposeDismissalSaveTracker(),
             newDraftID: newDraftID, store: { _, _ in store }
         ) { reply in
-            Draft(id: reply.draftID, remoteID: reply.remoteID, subject: "Subject", htmlBody: reply.text)
+            Draft(
+                id: reply.draftID, remoteID: reply.remoteID, to: [Correspondent(email: "alex@example.org")],
+                subject: "Subject", htmlBody: reply.text
+            )
         }
     }
 
@@ -355,7 +598,7 @@ struct ReaderReplyDraftTeardownTests {
         _ = try await draft.saveForSend(
             Draft(id: identity.id, remoteID: identity.remoteID, subject: "Subject", htmlBody: text),
             text: text, for: reply.draftID, in: store
-        )
+        ) { Draft(id: $0, subject: "Subject", htmlBody: text) }
     }
 
     private static func store(_ backend: MockBackend) -> QuickReplyDraftStore {

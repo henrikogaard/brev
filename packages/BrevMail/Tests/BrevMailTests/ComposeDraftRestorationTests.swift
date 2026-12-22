@@ -17,23 +17,6 @@ import Testing
 
 @Suite("ComposeDraftRestoration")
 struct ComposeDraftRestorationTests {
-    @Test("discard never sends an unpersisted editor ID to a provider")
-    func discardTargets() {
-        let draft = Draft(id: "local", remoteID: "server")
-        #expect(ComposeDraftRestoration.discardID(
-            for: Draft(id: "fresh"), isServerSourced: false, hasLocalCopy: false
-        ) == nil)
-        #expect(ComposeDraftRestoration.discardID(
-            for: draft, isServerSourced: true, hasLocalCopy: false
-        ) == "server")
-        #expect(ComposeDraftRestoration.discardID(
-            for: draft, isServerSourced: true, hasLocalCopy: true
-        ) == "local")
-        #expect(ComposeDraftRestoration.discardID(
-            for: Draft(id: "staged"), isServerSourced: false, hasLocalCopy: true
-        ) == "staged")
-    }
-
     @Test("a stale draft cannot replace a different Unicode spelling of saved text", arguments: [false, true], [false, true])
     func staleLiteralText(server: Bool, subjectOnly: Bool) async throws {
         let backend = MockBackend()

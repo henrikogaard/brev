@@ -457,9 +457,12 @@ struct GmailAPIDraftBackendTests {
         let source = MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
         try await backend.discard(draftID: UUID().uuidString, confirmedRemoteID: nil, sourceID: source)
         #expect(await transport.deletedDraftIDs().isEmpty)
+        // A composer that opened a server draft and never saved it.
+        try await backend.discard(draftID: UUID().uuidString, confirmedRemoteID: "opened", sourceID: source)
+        #expect(await transport.deletedDraftIDs() == ["opened"])
         await staging.setDraft(Draft(id: "local"), accountID: backend.account.id)
         try await backend.discard(draftID: "local", confirmedRemoteID: "confirmed", sourceID: source)
-        #expect(await transport.deletedDraftIDs() == ["confirmed"])
+        #expect(await transport.deletedDraftIDs() == ["opened", "confirmed"])
         #expect(await staging.draft(accountID: backend.account.id, draftID: "local") == nil)
     }
 
