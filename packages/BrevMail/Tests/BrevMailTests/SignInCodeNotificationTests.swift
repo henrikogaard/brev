@@ -273,7 +273,9 @@ struct SignInCodeNotificationTests {
         #expect(!presenter.openConfirmedLink(first) { opened.append($0) })
         #expect(presenter.pendingLinkConfirmation == nil)
         if accepted {
-            for _ in 0 ..< 100 where used.isEmpty { await Task.yield() }
+            for _ in 0 ..< 100 where used.isEmpty {
+                await Task.yield()
+            }
             #expect(opened.map(\.absoluteString) == ["https://login.example.test/start"])
             #expect(used == ["m"])
         } else {

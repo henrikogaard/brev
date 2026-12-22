@@ -516,11 +516,11 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
         guard let provenance = loadActiveProvenance(at: now()).first(where: {
             $0.accountID == key.accountID && $0.messageID == key.messageID
         }),
-              let presentation = await backgroundReextractor?(route),
-              presentation.accountID == key.accountID, presentation.messageID == key.messageID,
-              entries[key] == nil,
-              loadActiveProvenance(at: now()).contains(provenance),
-              settings().accountOverride(for: route.accountID)[keyPath: enabled] else { return nil }
+            let presentation = await backgroundReextractor?(route),
+            presentation.accountID == key.accountID, presentation.messageID == key.messageID,
+            entries[key] == nil,
+            loadActiveProvenance(at: now()).contains(provenance),
+            settings().accountOverride(for: route.accountID)[keyPath: enabled] else { return nil }
         let receipt = min(provenance.recordedAt, presentation.receivedAt ?? provenance.recordedAt)
         guard now().timeIntervalSince(receipt) < SignInCodeNotificationPolicy.freshnessWindow else { return nil }
         // On a cold launch the old sender is unknown until re-extraction finishes.
