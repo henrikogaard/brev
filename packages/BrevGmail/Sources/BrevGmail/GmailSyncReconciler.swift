@@ -331,17 +331,12 @@ public final class GmailSyncReconciler: @unchecked Sendable {
             return Self.preservingCachedCounts(labels, existing: existing)
         }
         var hydratedByID: [String: GmailLabel] = [:]
-        await withTaskGroup(of: (String, GmailLabel?).self) { group in
-            for id in missingIDs {
-                group.addTask { [client] in
-                    let fetched = try? await client.getLabel(id: id)
-                    return (id, fetched)
-                }
-            }
-            for await (id, fetched) in group {
-                if let fetched {
-                    hydratedByID[id] = fetched
-                }
+        // Hydrate sequentially and stop immediately if the account enters a
+        // rate-limit pause rather than launching a 4-way burst right after sync.
+        for id in missingIDs {
+            guard !Task.isCancelled, (client as? any GmailAPITransporting)?.retryAvailableAt == nil else { break }
+            if let fetched = try? await client.getLabel(id: id) {
+                hydratedByID[id] = fetched
             }
         }
         return labels.map { label in

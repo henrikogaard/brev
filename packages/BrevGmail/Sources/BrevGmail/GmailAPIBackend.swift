@@ -1015,7 +1015,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         let refreshKey = syncReconciler == nil ? folder.id : "__account__"
         lock.withLock {
             let startedAt = Date()
-            guard isConnected, cachedFolderRefreshTasks[refreshKey] == nil,
+            guard isConnected, retryAvailableAt == nil, cachedFolderRefreshTasks[refreshKey] == nil,
                   startedAt.timeIntervalSince(refreshedCachedFolders[refreshKey] ?? .distantPast) >= 30 else { return }
             refreshedCachedFolders[refreshKey] = startedAt
             cachedFolderRefreshTasks[refreshKey] = Task { [weak self] in
@@ -2505,56 +2505,63 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             prefetchedFromStore = [:]
         }
 
-        return try await withThrowingTaskGroup(of: (Int, MessageHeader).self) { group in
-            var next = 0
-            var results: [Int: MessageHeader] = [:]
-            func enqueue(_ index: Int) {
-                group.addTask { [self] in
-                    try Task.checkCancellation()
-                    try requireConnectionGeneration(generation)
-                    let messageID = references[index].id
-                    let message: GmailMessage
-                    if let cached = prefetchedFromStore[messageID] {
-                        message = cached
-                    } else if let inMemory = cachedSearchMetadata(for: messageID, generation: generation) {
-                        message = inMemory
-                    } else if !(store is any GmailStoreAcceleratedRead),
-                              let cached = try await store.message(accountID: account.id, messageID: messageID) {
-                        try requireConnectionGeneration(generation)
-                        message = cached
-                    } else {
-                        // Fetch lightweight metadata headers instead of full MIME payloads;
-                        // search-only fetches stay in memory and never mutate persistent store.
-                        let fetched = try await transport.getMessage(
-                            messageID: messageID,
-                            format: .metadata,
-                            metadataHeaders: GmailAPIClient.requiredMetadataHeaders
-                        )
-                        try requireConnectionGeneration(generation)
-                        storeSearchMetadata(fetched, generation: generation)
-                        message = fetched
-                    }
-                    try Task.checkCancellation()
-                    try requireConnectionGeneration(generation)
-                    return (
-                        index,
-                        Self.header(
-                            from: message,
-                            folderID: folderID ?? Self.primaryFolderID(for: message, labels: labels),
-                            labelNameByID: labelNameByID
-                        )
-                    )
+        var resolvedByID: [String: GmailMessage] = [:]
+        var missingIDs: [String] = []
+        var missingSeen = Set<String>()
+        for reference in references {
+            try Task.checkCancellation()
+            try requireConnectionGeneration(generation)
+            let messageID = reference.id
+            if let cached = prefetchedFromStore[messageID] {
+                resolvedByID[messageID] = cached
+            } else if let inMemory = cachedSearchMetadata(for: messageID, generation: generation) {
+                resolvedByID[messageID] = inMemory
+            } else if !(store is any GmailStoreAcceleratedRead),
+                      let cached = try await store.message(accountID: account.id, messageID: messageID) {
+                try requireConnectionGeneration(generation)
+                resolvedByID[messageID] = cached
+            } else if missingSeen.insert(messageID).inserted {
+                missingIDs.append(messageID)
+            }
+        }
+
+        if !missingIDs.isEmpty {
+            // Fetch lightweight metadata headers through the transport's batch
+            // seam; search-only fetches stay in memory and never mutate the
+            // persistent store.
+            let fetched = try await transport.getMessages(
+                messageIDs: missingIDs,
+                format: .metadata,
+                metadataHeaders: GmailAPIClient.requiredMetadataHeaders,
+                maxConcurrentRequests: 4
+            )
+            try Task.checkCancellation()
+            try requireConnectionGeneration(generation)
+            for id in missingIDs {
+                switch fetched[id] {
+                case .success(let message):
+                    storeSearchMetadata(message, generation: generation)
+                    resolvedByID[id] = message
+                case .failure(.httpFailure(statusCode: 404)):
+                    // Deleted between listMessages and metadata hydration.
+                    continue
+                case .failure(let error):
+                    throw error
+                case nil:
+                    throw GmailAPIError.malformedResponse
                 }
             }
-            while next < min(4, references.count) {
-                enqueue(next); next += 1
-            }
-            while let (index, header) = try await group.next() {
-                try Task.checkCancellation()
-                results[index] = header
-                if next < references.count { enqueue(next); next += 1 }
-            }
-            return references.indices.compactMap { results[$0] }
+        }
+
+        try Task.checkCancellation()
+        try requireConnectionGeneration(generation)
+        return references.compactMap { reference -> MessageHeader? in
+            guard let message = resolvedByID[reference.id] else { return nil }
+            return Self.header(
+                from: message,
+                folderID: folderID ?? Self.primaryFolderID(for: message, labels: labels),
+                labelNameByID: labelNameByID
+            )
         }
     }
 

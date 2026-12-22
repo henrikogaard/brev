@@ -4,6 +4,7 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Gmail sync, folder scrolling, and search now pace batched requests below Gmail's per-second quota ceiling, retry brief rate limits cleanly instead of immediately locking out the account for 30 seconds, and pause background live-sync loops on iOS to prevent resume bursts.
 - The warning about an unverified sender always shows its full advice instead of cutting it off when space is tight.
 - Subscriptions, saved searches and the assistant stay open when Brev reloads your mailboxes. Before, Brev could jump back to Inbox.
 - On Mac, closing a draft with a pending file waits for the upload. If the upload fails, you can retry in the same window. Brev also remembers edits that change how an accented subject is encoded (#278, #281).

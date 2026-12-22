@@ -18,7 +18,7 @@ import Testing
 
 /// Thread-safe spy `MailBackend` recording every network call made by `BackgroundRecentIndexingCoordinator`.
 private final class IndexingSpyBackend: MailBackend, CachedMessageBodyProviding, LocalAttachmentTextIndexing,
-    BackgroundBodyIndexing, @unchecked Sendable {
+    BackgroundBodyIndexing, MailboxAvailabilityProviding, @unchecked Sendable {
     struct IndexedAttachmentRecord: Equatable, Sendable {
         let messageID: String
         let folderID: String
@@ -40,6 +40,15 @@ private final class IndexingSpyBackend: MailBackend, CachedMessageBodyProviding,
     private let attachmentPayloads: [String: Data]
     private var indexedAttachmentIDsByMessage: [String: Set<String>]
     private let supportsBackgroundBodyIndexing: Bool
+    private var pausedUntil: Date?
+
+    var retryAvailableAt: Date? { lock.withLock { pausedUntil } }
+
+    func hasIncompleteCache(in _: Folder) -> Bool { false }
+
+    func setRetryAvailableAt(_ date: Date?) {
+        lock.withLock { pausedUntil = date }
+    }
 
     var onBodyFetch: (@Sendable (String) async throws -> Void)?
     var onDownloadAttachment: (@Sendable (String) async throws -> Void)?
@@ -204,7 +213,8 @@ private final class IndexingSpyBackend: MailBackend, CachedMessageBodyProviding,
     func extensionService<Service>(_ type: Service.Type) -> Service? {
         switch ObjectIdentifier(type) {
         case ObjectIdentifier(CachedMessageBodyProviding.self),
-             ObjectIdentifier(LocalAttachmentTextIndexing.self):
+             ObjectIdentifier(LocalAttachmentTextIndexing.self),
+             ObjectIdentifier(MailboxAvailabilityProviding.self):
             return self as? Service
         case ObjectIdentifier(BackgroundBodyIndexing.self) where supportsBackgroundBodyIndexing:
             return self as? Service
@@ -1067,6 +1077,43 @@ struct BackgroundRecentIndexingCoordinatorTests {
 
         // Stale cancelled generation must NOT restore old progress after resetIndexState().
         #expect(store.load(accountID: spy.account.id) == .empty)
+    }
+
+    @Test("skips rate-limited accounts cleanly without fetching bodies or failing")
+    func skipsRateLimitedAccountsCleanly() async throws {
+        let (store, defaults, suite) = try makeStore("rate-limited-skip")
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let inbox = Folder(id: "INBOX", name: "Inbox", role: .inbox)
+        let msg = header(id: "m1", daysAgo: 1)
+        let spy = IndexingSpyBackend(
+            folders: [inbox],
+            headersByFolder: ["INBOX": [msg]],
+            bodiesByID: ["m1": body(id: "m1")]
+        )
+        spy.setRetryAvailableAt(fixedNow.addingTimeInterval(30))
+
+        let settings = BackgroundIndexingSettings(
+            isEnabled: true,
+            windowDays: .days90,
+            indexAttachments: false,
+            requireUnmeteredNetworkAndPower: false
+        )
+        let coordinator = BackgroundRecentIndexingCoordinator(
+            backendsProvider: { [spy] },
+            settingsProvider: { settings },
+            environmentProvider: { BackgroundIndexingEnvironmentSnapshot() },
+            progressStore: store,
+            now: { fixedNow },
+            pacingDelay: .zero,
+            batchInterval: .zero
+        )
+
+        await coordinator.runPassNow()
+
+        #expect(spy.bodyFetchIDs.isEmpty)
+        #expect(spy.foldersCalls == 0)
+        #expect(coordinator.state == BackgroundIndexingState.completed)
     }
 }
 
