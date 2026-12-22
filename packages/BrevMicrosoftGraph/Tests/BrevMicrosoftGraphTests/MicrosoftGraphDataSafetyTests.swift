@@ -222,15 +222,26 @@ struct MicrosoftGraphDataSafetyTests {
     @Test("delete reports an error and touches nothing when no Trash can be resolved")
     func unresolvedTrashNeverDeletes() async throws {
         let fixture = try await Self.makeFixture { client in
-            await client.setFolders([MicrosoftGraphMailFolder(id: "AAMkAG-inbox", displayName: "Posteingang")], wellKnown: [:])
-            await client.seedMessages([Self.message("m1", in: "AAMkAG-inbox")], scopeKey: "me")
+            // A folder the user named Trash is not Deleted Items, so mail in it must not be removed for good.
+            await client.setFolders([
+                MicrosoftGraphMailFolder(id: "AAMkAG-inbox", displayName: "Posteingang"),
+                MicrosoftGraphMailFolder(id: "AAMkAG-user", displayName: "Trash")
+            ], wellKnown: [:])
+            await client.seedMessages([
+                Self.message("m1", in: "AAMkAG-inbox"), Self.message("m2", in: "AAMkAG-user")
+            ], scopeKey: "me")
         }
-        let error = await Self.backendError {
-            try await fixture.backend.delete(messageIDs: ["m1"], sourceID: fixture.source)
+        for folder in try await fixture.backend.folders() {
+            _ = try await fixture.backend.messages(in: folder, pageToken: nil)
         }
-        guard case .backendSpecific = error else {
-            Issue.record("Expected a missing-Trash error, got \(String(describing: error))")
-            return
+        for id in ["m1", "m2"] {
+            let error = await Self.backendError {
+                try await fixture.backend.delete(messageIDs: [id], sourceID: fixture.source)
+            }
+            guard case .backendSpecific = error else {
+                Issue.record("Expected a missing-Trash error, got \(String(describing: error))")
+                continue
+            }
         }
         #expect(await fixture.client.calls("deleteMessage").isEmpty)
         #expect(await fixture.client.calls("moveMessage").isEmpty)

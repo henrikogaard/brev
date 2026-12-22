@@ -2091,10 +2091,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         if let folderID = try await lookUpWellKnownFolder("deleteditems", scope: scope) {
             return folderID
         }
-        let folders = try await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)
-        if let folder = folders.first(where: { $0.role == .trash }) {
-            return folder.id
-        }
+        // A folder that is only named like Trash does not count: deleting mail in it would be permanent.
         throw MailBackendError.backendSpecific(
             message: String(
                 localized: "Brev could not find the Deleted Items folder in this mailbox, so nothing was deleted.",
