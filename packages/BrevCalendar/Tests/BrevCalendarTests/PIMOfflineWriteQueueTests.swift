@@ -309,8 +309,8 @@ struct PIMOfflineWriteQueueTests {
 
     // MARK: - Optimistic cache + FIFO replay + re-keying + ETag chaining
 
-    @Test("offline Calendar create then edit applies optimistically and replays FIFO with key and ETag chaining")
-    func calendarOfflineCreateAndEditReplay() async throws {
+    @Test("offline calendar creates queue only for independent events", arguments: [false, true])
+    func calendarOfflineCreateAndEditReplay(replacement: Bool) async throws {
         let queue = PIMOfflineWriteQueue.inMemory(now: { Self.fixedNow })
         let source = Self.davSource(id: "cal-1", kind: .calendar)
         let collection = Self.collection(source: source, key: "https://dav.example.com/cal/work/")
@@ -357,6 +357,15 @@ struct PIMOfflineWriteQueueTests {
             start: Self.fixedNow,
             end: Self.fixedNow.addingTimeInterval(1800)
         )
+        if replacement {
+            await #expect(throws: PIMEventWriteService.WriteError.transportFailed) {
+                try await service.createConfirmed(draft, in: collection, source: source)
+            }
+            #expect(try await queue.pendingWriteCount(for: source.id) == 0)
+            #expect(try await eventStore.events(for: source.id, collectionID: collection.id).isEmpty)
+            #expect(transport.requests.count == 1)
+            return
+        }
         let createdOffline = try await service.create(draft, in: collection, source: source)
         #expect(createdOffline.providerItemKey.hasPrefix(PIMOfflineWriteOperation.offlinePendingKeyPrefix))
         #expect(try await eventStore.events(for: source.id, collectionID: collection.id).count == 1)

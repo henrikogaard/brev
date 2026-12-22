@@ -2735,11 +2735,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                     catch GmailAPIError.httpFailure(statusCode: 404) {}
                     catch { recordSyncFailure(error) }
                 }
-            } else if let remoteID = draft.remoteID {
-                sent = try await transport.sendDraft(id: remoteID)
             } else {
-                // `messages.send` reads recipients from the raw headers and strips Bcc
-                // on delivery, so the header must be present or Bcc recipients are lost.
+                // Both endpoints take recipients from the MIME headers. Sending just
+                // a saved ID would use the recipients and body of the last autosave.
                 let MIME = try await MIMEMessageBuilder(
                     draft: draft,
                     from: sender(for: draft),
@@ -2747,10 +2745,12 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                     includeBccHeader: true
                 ).build()
                 try await draftOperations.check(lease)
-                sent = try await transport.sendMessage(
-                    rawMIME: String(decoding: MIME, as: UTF8.self),
-                    threadID: draft.threadID
-                )
+                let raw = String(decoding: MIME, as: UTF8.self)
+                if let remoteID = draft.remoteID {
+                    sent = try await transport.sendDraft(id: remoteID, rawMIME: raw, threadID: draft.threadID)
+                } else {
+                    sent = try await transport.sendMessage(rawMIME: raw, threadID: draft.threadID)
+                }
             }
         } catch let error as GmailAPIError where error.isAmbiguousSend {
             // Keep the staged draft and attachments. Delivery may have occurred.
@@ -4627,6 +4627,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             subject: headers["subject"] ?? "",
             snippet: message.snippet ?? "",
             date: date,
+            internalDate: message.internalDate.flatMap(Double.init).flatMap {
+                $0.isFinite ? Date(timeIntervalSince1970: $0 / 1000) : nil
+            },
             isRead: !message.labelIDs.contains("UNREAD"),
             isFlagged: message.labelIDs.contains("STARRED"),
             isAnswered: message.labelIDs.contains("ANSWERED"),

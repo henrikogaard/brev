@@ -32,6 +32,13 @@ public protocol CalendarEventWriting: Sendable {
         source: PIMSource
     ) async throws -> PIMEvent
 
+    /// Creates a replacement on the provider before changing the original.
+    func createConfirmed(
+        _ event: PIMEvent,
+        in collection: PIMCollection,
+        source: PIMSource
+    ) async throws -> PIMEvent
+
     /// Replaces the writable fields of a cached event.
     @discardableResult
     func update(
@@ -83,6 +90,20 @@ public protocol CalendarEventWriting: Sendable {
 
 public extension CalendarEventWriting {
     var offlineWriteQueue: PIMOfflineWriteQueue? { nil }
+
+    /// Writers with an offline queue must explicitly support confirmed creates.
+    func createConfirmed(
+        _ event: PIMEvent,
+        in collection: PIMCollection,
+        source: PIMSource
+    ) async throws -> PIMEvent {
+        guard offlineWriteQueue == nil else { throw PIMEventWriteService.WriteError.unsupportedProvider }
+        let saved = try await create(event, in: collection, source: source)
+        guard !PIMOfflineWriteOperation.isOfflinePendingKey(saved.providerItemKey) else {
+            throw PIMEventWriteService.WriteError.transportFailed
+        }
+        return saved
+    }
 
     @discardableResult
     func updateOccurrence(
@@ -616,7 +637,7 @@ public final class CalendarEditingModel {
             standalone.repeatFrequency = .never
             standalone.recurrenceDescriptor = nil
             standalone.seriesMasterItemKey = nil
-            let created = try await writeService.create(
+            let created = try await writeService.createConfirmed(
                 standalone.makeEvent(
                     sourceID: target.source.id,
                     collectionID: target.collection.id
@@ -680,7 +701,7 @@ public final class CalendarEditingModel {
                 isCreationRequest: true
             )
         }
-        let created = try await writeService.create(
+        let created = try await writeService.createConfirmed(
             moved.makeEvent(
                 sourceID: target.source.id,
                 collectionID: target.collection.id
@@ -699,9 +720,8 @@ public final class CalendarEditingModel {
         return created
     }
 
-    /// The future scope: truncate the original series at the edited
-    /// start, then create a new series with the edited fields. The new
-    /// UID keeps the two series distinct on every provider.
+    /// Confirm the new series before shortening the original. A failed
+    /// destination write must leave all future occurrences intact.
     private func saveFutureScope(
         _ draft: CalendarEventDraft,
         from originalTarget: CalendarWriteTarget,
@@ -733,11 +753,6 @@ public final class CalendarEditingModel {
             until: boundary,
             byDay: rule.byDay
         )
-        _ = try await writeService.update(
-            master,
-            in: originalTarget.collection,
-            source: originalTarget.source
-        )
         // New series: same fields, fresh identity — uid and
         // providerItemKey reset so the provider assigns both.
         var newSeries = draft
@@ -746,7 +761,7 @@ public final class CalendarEditingModel {
         newSeries.providerVersion = nil
         newSeries.recurrenceID = nil
         newSeries.rawPayload = nil
-        return try await writeService.create(
+        let created = try await writeService.createConfirmed(
             newSeries.makeEvent(
                 sourceID: target.source.id,
                 collectionID: target.collection.id
@@ -754,5 +769,11 @@ public final class CalendarEditingModel {
             in: target.collection,
             source: target.source
         )
+        _ = try await writeService.update(
+            master,
+            in: originalTarget.collection,
+            source: originalTarget.source
+        )
+        return created
     }
 }

@@ -766,6 +766,26 @@ struct PIMEventWriteTests {
 
     // MARK: - DAV writer
 
+    @Test("a pending provider create cannot authorize removing the source event")
+    func pendingCreateIsNotConfirmed() async {
+        let collection = Self.collection()
+        let event = Self.event(collectionID: collection.id, uid: "pending@brev")
+        let transport = ScriptedTransport(steps: [
+            .response(202),
+            .response(202, body: #"{"id":"pending"}"#),
+        ])
+        let dav = PIMDAVEventWriter(transport: { try await transport.send($0) })
+        await #expect(throws: PIMDAVEventWriter.WriteError.invalidResponse) {
+            try await dav.create(event, ics: "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n", in: collection,
+                                 credential: .basic(username: "u", password: "p"))
+        }
+        let google = GoogleCalendarEventWriter(transport: { try await transport.send($0) })
+        await #expect(throws: GoogleCalendarEventWriter.WriteError.invalidResponse) {
+            try await google.insert(event, into: collection, accessToken: "token")
+        }
+        #expect(transport.requests.count == 2)
+    }
+
     @Test("DAV create PUTs ICS to the UID resource with If-None-Match")
     func davCreate() async throws {
         let transport = ScriptedTransport(steps: [

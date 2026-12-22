@@ -90,6 +90,25 @@ struct GmailAPITransportTests {
         }
     }
 
+    @Test("drafts.send includes the final base64url MIME and thread with the existing draft ID")
+    func sendsEditedDraftInOneRequest() async throws {
+        let executor = RecordingHTTPExecutor(response: .json(#"{"id":"sent","labelIds":[]}"#))
+        let transport: any GmailAPITransporting = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"), httpExecutor: executor
+        )
+        let raw = "To: current@example.org\r\nSubject: Edited\r\n\r\nFinal body"
+        _ = try await transport.sendDraft(id: "r1", rawMIME: raw, threadID: "thread")
+        let request = try #require(await executor.lastRequest())
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.path == "/gmail/v1/users/me/drafts/send")
+        let data = try #require(request.httpBody)
+        let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(body["id"] as? String == "r1")
+        let message = try #require(body["message"] as? [String: String])
+        #expect(message["raw"] == GmailRawMessage(rawMIME: raw).raw)
+        #expect(message["threadId"] == "thread")
+    }
+
     @Test("classifies 401 as reauthentication and redacts the provider body")
     func classifiesUnauthorized() async {
         let body = "{\"error\":{\"code\":401,\"message\":\"Bearer token-that-must-not-leak expired\"}}"

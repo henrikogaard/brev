@@ -36,6 +36,8 @@ public struct SignInCodePresentation: Equatable, Sendable, CustomStringConvertib
     public let folderID: String?
     /// Sender display name (falls back to the address).
     public let sender: String
+    // Keep the assessed domain in memory. It is not part of the notification payload.
+    private let senderDomain: String?
     public let content: Content
     /// How long the panel stays visible.
     public let timeout: TimeInterval
@@ -52,22 +54,29 @@ public struct SignInCodePresentation: Equatable, Sendable, CustomStringConvertib
         content: Content,
         timeout: TimeInterval,
         receivedAt: Date? = nil,
-        sourceID: MailSourceID? = nil
+        sourceID: MailSourceID? = nil,
+        senderDomain: String? = nil
     ) {
         self.accountID = accountID
         self.messageID = messageID
         self.folderID = folderID
         self.sender = sender
+        self.senderDomain = senderDomain?.lowercased()
         self.content = content
         self.timeout = timeout
         self.receivedAt = receivedAt
         self.sourceID = sourceID
     }
 
-    /// Unknown senders cannot establish that two notices belong together.
-    var replacementSender: String? {
+    struct ReplacementSender: Hashable, Sendable {
+        let name: String
+        let domain: String?
+    }
+
+    /// Unrelated services can use identical display names.
+    var replacementSender: ReplacementSender? {
         let key = sender.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return key.isEmpty ? nil : key
+        return key.isEmpty ? nil : ReplacementSender(name: key, domain: senderDomain)
     }
 
     public var description: String { "SignInCodePresentation(redacted)" }
@@ -105,7 +114,19 @@ public final class SignInCodeArrivalController {
     private var tasks: [String: [UInt64: Task<Void, Never>]] = [:]
     // Only overlapping inspections need ordering. A slow body read must not
     // replace a notice already shown for a later arrival on the same account.
-    private var lastPresented: [String: [String: UInt64]] = [:]
+    private struct Arrival {
+        let batchEnd: UInt64
+        let deliveredAt: Date
+        let inspectionID: UInt64
+
+        func isNewer(than other: Self) -> Bool {
+            if batchEnd != other.batchEnd { return batchEnd > other.batchEnd }
+            if deliveredAt != other.deliveredAt { return deliveredAt > other.deliveredAt }
+            return inspectionID < other.inspectionID
+        }
+    }
+
+    private var lastPresented: [String: [SignInCodePresentation.ReplacementSender: Arrival]] = [:]
 
     var pendingInspectionCount: Int { tasks.values.reduce(0) { $0 + $1.count } }
 
@@ -130,7 +151,9 @@ public final class SignInCodeArrivalController {
         guard backend.extendedCapabilities.contains(.trustedSignInAssessment),
               let assessor = backend as? any SignInTrustAssessing
         else { return }
-        for messageID in messageIDs.prefix(Self.maxMessagesPerEvent) {
+        let batch = messageIDs.prefix(Self.maxMessagesPerEvent)
+        let batchEnd = nextInspectionID + UInt64(batch.count)
+        for messageID in batch {
             nextInspectionID += 1
             let taskID = nextInspectionID
             let task = Task { [weak self] in
@@ -138,7 +161,7 @@ public final class SignInCodeArrivalController {
                 defer {
                     tasks[accountID]?[taskID] = nil
                     if let oldest = tasks[accountID]?.keys.min() {
-                        lastPresented[accountID] = lastPresented[accountID]?.filter { $0.value > oldest }
+                        lastPresented[accountID] = lastPresented[accountID]?.filter { $0.value.batchEnd >= oldest }
                     } else {
                         tasks[accountID] = nil
                         lastPresented[accountID] = nil
@@ -146,6 +169,7 @@ public final class SignInCodeArrivalController {
                 }
                 await inspect(
                     inspectionID: taskID,
+                    batchEnd: batchEnd,
                     messageID: messageID,
                     folderID: folderID,
                     backend: backend,
@@ -174,6 +198,7 @@ public final class SignInCodeArrivalController {
 
     private func inspect(
         inspectionID: UInt64,
+        batchEnd: UInt64,
         messageID: String,
         folderID: String,
         backend: any MailBackend,
@@ -184,7 +209,7 @@ public final class SignInCodeArrivalController {
         guard let folder = try? await backend.folders().first(where: { $0.id == folderID }),
               folder.role == .inbox
         else { return }
-        guard case .pass = await assessor.signInTrustAssessment(for: messageID) else { return }
+        guard case .pass(let domain) = await assessor.signInTrustAssessment(for: messageID) else { return }
         // Recheck consent right before the body read: the toggle may have
         // flipped while the assessment ran.
         guard !Task.isCancelled, isConsented(accountID) else { return }
@@ -217,13 +242,17 @@ public final class SignInCodeArrivalController {
             sender: metadata.sender,
             content: content,
             timeout: SignInCodeSettings.panelTimeout,
-            receivedAt: Date()
+            receivedAt: Date(),
+            senderDomain: domain
         )
-        // Order by local delivery, never by the sender's Date header. An
-        // ineligible message must not suppress a valid one still in flight.
+        // Separate events keep their local order. Within a refresh use provider
+        // delivery time, never the sender's Date header or body fetch completion order.
         if let sender = presentation.replacementSender {
-            if let newer = lastPresented[accountID]?[sender], newer > inspectionID { return }
-            lastPresented[accountID, default: [:]][sender] = inspectionID
+            let arrival = Arrival(
+                batchEnd: batchEnd, deliveredAt: metadata.receivedAt ?? .distantPast, inspectionID: inspectionID
+            )
+            if let previous = lastPresented[accountID]?[sender], previous.isNewer(than: arrival) { return }
+            lastPresented[accountID, default: [:]][sender] = arrival
         }
         presenter.present(presentation)
     }
@@ -242,6 +271,6 @@ public final class SignInCodeArrivalController {
         let headers = await (try? backend.messages(in: folder, pageToken: nil).headers) ?? []
         guard let header = headers.first(where: { $0.id == messageID }) else { return ("", nil) }
         let name = header.from.name?.trimmingCharacters(in: .whitespaces) ?? ""
-        return (name.isEmpty ? header.from.email : name, header.date)
+        return (name.isEmpty ? header.from.email : name, header.internalDate)
     }
 }

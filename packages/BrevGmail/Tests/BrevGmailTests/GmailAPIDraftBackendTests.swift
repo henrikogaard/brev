@@ -627,6 +627,38 @@ struct GmailAPIDraftBackendTests {
         #expect(raw.contains("References: <original@example.com>"))
     }
 
+    @Test("sending an edited Gmail draft uses final recipients, thread, text and attachments")
+    func sendsCurrentDraftMIME() async throws {
+        let transport = DraftBackendTransport()
+        let backend = Self.backend(transport: transport)
+        try await backend.connect()
+        let file = try await backend.uploadAttachment(
+            draftID: "edited", data: Data("attachment".utf8), filename: "note.txt", mimeType: "text/plain"
+        )
+        var draft = try await backend.save(draft: Draft(
+            id: "edited", threadID: "gmail-thread-42",
+            to: [.init(email: "old@example.org")], subject: "Old subject", htmlBody: "<p>Old body</p>",
+            attachmentIDs: [file]
+        ))
+        draft.to = [.init(email: "current@example.org")]
+        draft.bcc = [.init(email: "hidden@example.org")]
+        draft.subject = "Final subject"
+        draft.htmlBody = "<p>Final body</p>"
+        _ = try await backend.send(draft: draft)
+
+        #expect(await transport.sentDraftID() == draft.remoteID)
+        #expect(await transport.rawSendCount() == 0)
+        #expect(await transport.sentThreadID() == draft.threadID)
+        let mime = try #require(await transport.sentRawMIME())
+        #expect(mime.contains("current@example.org"))
+        #expect(mime.contains("Bcc: hidden@example.org"))
+        #expect(!mime.contains("old@example.org"))
+        #expect(mime.contains("Subject: Final subject"))
+        #expect(mime.contains("Final body"))
+        #expect(mime.contains("note.txt"))
+        await backend.disconnect()
+    }
+
     @Test("sends through Gmail and preserves staged draft on ambiguous delivery")
     func sendsAndPreservesAmbiguous() async throws {
         let transport = DraftBackendTransport()
@@ -1051,6 +1083,12 @@ actor DraftBackendTransport: GmailAPITransporting {
     func deleteDraft(id: String) async throws {
         if let deleteError { throw deleteError }
         deletedIDs.append(id)
+    }
+
+    func sendDraft(id: String, rawMIME: String, threadID: String?) async throws -> GmailMessage {
+        sentMIME = rawMIME
+        sentThread = threadID
+        return try await sendDraft(id: id)
     }
 
     func sendDraft(id: String) async throws -> GmailMessage {

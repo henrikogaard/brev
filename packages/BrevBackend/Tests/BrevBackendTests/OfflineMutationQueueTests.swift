@@ -94,7 +94,7 @@ struct OfflineMutationQueueTests {
         #expect(try await queue.pending().count == 1)
     }
 
-    @Test("queued send metadata contains only the staged draft identifier")
+    @Test("queued sends bind the intended revision without storing message content")
     func queuedSendDoesNotPersistDraftContent() async throws {
         let (queue, defaults) = try makeQueue()
         let draft = Draft(
@@ -111,7 +111,9 @@ struct OfflineMutationQueueTests {
         #expect(!encoded.contains("Private subject"))
         #expect(!encoded.contains("Private body"))
         #expect(!encoded.contains("ada@example.org"))
-        #expect(try await queue.pending().first?.kind == .sendStagedDraft(stagedDraftID: "private-draft"))
+        let saved = try #require(await queue.pending().first)
+        #expect(saved.kind == .sendStagedDraft(stagedDraftID: "private-draft"))
+        #expect(try saved.stagedDraftRevision == PendingMutation.revision(of: draft))
     }
 
     @Test("legacy plaintext send entries migrate to staged references")

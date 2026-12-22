@@ -542,16 +542,6 @@ actor IMAPSMTPBackendState {
         }
     }
 
-    func clearDraftAndAttachments(for draft: Draft) {
-        let idsToRemove = [draft.id, draft.remoteID].compactMap { $0 }
-        for id in idsToRemove {
-            stagedDraftsByID.removeValue(forKey: id)
-        }
-        stagedAttachmentsByID = stagedAttachmentsByID.filter { _, attachment in
-            !idsToRemove.contains(attachment.draftID)
-        }
-    }
-
     private var mutationRevisions = CachedFolderMutationRevisions()
 
     private var cacheResetRevision: UInt64 = 0
@@ -840,13 +830,8 @@ final class ScheduledSendStore: @unchecked Sendable {
     }
 }
 
-/// A small, persisted ledger of draft IDs whose SMTP send was confirmed
-/// (the server accepted DATA). It lets a replayed or relaunched send skip a
-/// draft that already went out — guarding the "delivered, but the queue or
-/// schedule entry wasn't cleared because of a crash/race between the send and
-/// the cleanup" duplicate. It only ever *skips* a confirmed-sent draft, so it
-/// can never drop a legitimate send. Capped to a recent window so it cannot
-/// grow without bound (#14).
+/// Bounded receipts for confirmed SMTP deliveries. A retry of an accepted
+/// IMAP revision must not redeliver it, even after restarting the app.
 public final class SentMessageLedger: @unchecked Sendable {
     private let lock = NSLock()
     private let defaults: UserDefaults
@@ -867,8 +852,21 @@ public final class SentMessageLedger: @unchecked Sendable {
         "sentMessageLedger.inFlight.\(accountID)"
     }
 
-    func contains(draftID: String, accountID: BrevAccount.ID) -> Bool {
-        lock.withLock { load(accountID: accountID).contains(draftID) }
+    // A local save can reuse a UID. Use the same revision as the send queue
+    // so a new submission is distinct from a retry of the original.
+    private static func receiptID(_ draftID: String, revision: Data?) -> String {
+        guard let revision else { return draftID }
+        return "\(draftID)#rev:\(revision.base64EncodedString())"
+    }
+
+    func contains(draftID: String, accountID: BrevAccount.ID, revision: Data? = nil) -> Bool {
+        lock.withLock {
+            let ids = load(accountID: accountID)
+            // Older receipts stored only the stable ID. Keep their duplicate protection.
+            if ids.contains(draftID) { return true }
+            guard let revision else { return ids.contains { $0.hasPrefix("\(draftID)#rev:") } }
+            return ids.contains(Self.receiptID(draftID, revision: revision))
+        }
     }
 
     func containsRecipient(
@@ -886,11 +884,12 @@ public final class SentMessageLedger: @unchecked Sendable {
         }
     }
 
-    func record(draftID: String, accountID: BrevAccount.ID) {
+    func record(draftID: String, accountID: BrevAccount.ID, revision: Data? = nil) {
+        let receipt = Self.receiptID(draftID, revision: revision)
         lock.withLock {
             var ids = load(accountID: accountID)
-            ids.removeAll { $0 == draftID }
-            ids.append(draftID)
+            ids.removeAll { $0 == receipt }
+            ids.append(receipt)
             if ids.count > maxEntries {
                 ids.removeFirst(ids.count - maxEntries)
             }

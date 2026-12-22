@@ -661,6 +661,7 @@ struct GmailAPIBackendTests {
         let first = try await backend.messages(in: folder, pageToken: "cached:0")
         let token = try #require(first.nextPageToken)
         #expect(first.headers.map(\.id) == ["old"])
+        #expect(first.headers.first?.internalDate == Date(timeIntervalSince1970: 1))
         for _ in 0 ..< 2 {
             let page = try await backend.messages(in: folder, pageToken: token)
             #expect(page.headers.map(\.id) == ["new"])

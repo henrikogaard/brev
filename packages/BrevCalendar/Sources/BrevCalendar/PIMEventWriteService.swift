@@ -162,6 +162,17 @@ public actor PIMEventWriteService {
 
     // MARK: - Create
 
+    /// Creates the destination of a move or series split. A queued create
+    /// cannot authorize deleting or shortening the original event.
+    public func createConfirmed(
+        _ event: PIMEvent,
+        in collection: PIMCollection,
+        source: PIMSource
+    ) async throws -> PIMEvent {
+        guard canWrite(source: source, collection: collection) else { throw WriteError.notWritable }
+        return try await performCreate(event, in: collection, source: source, supersedingLocalID: nil)
+    }
+
     /// Creates an event in a writable collection and stores the
     /// provider-assigned record in the cache. The new UID is generated
     /// here — callers never invent one.

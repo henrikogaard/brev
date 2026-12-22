@@ -112,6 +112,8 @@ public protocol GmailAPITransporting: Sendable {
     func deleteDraft(id: String) async throws
     /// Sends an existing Gmail draft.
     func sendDraft(id: String) async throws -> GmailMessage
+    /// Sends the current composer content and consumes the saved draft in one request.
+    func sendDraft(id: String, rawMIME: String, threadID: String?) async throws -> GmailMessage
     /// Sends raw MIME through Gmail.
     func sendMessage(rawMIME: String, threadID: String?) async throws -> GmailMessage
     /// Lists send-as aliases and signatures.
@@ -119,6 +121,11 @@ public protocol GmailAPITransporting: Sendable {
 }
 
 public extension GmailAPITransporting {
+    /// A transport that cannot send edits must never deliver the older saved message.
+    func sendDraft(id _: String, rawMIME _: String, threadID _: String?) async throws -> GmailMessage {
+        throw GmailAPIError.invalidRequest
+    }
+
     /// Custom transports default to no provider pause.
     var retryAvailableAt: Date? { nil }
 
@@ -874,6 +881,11 @@ public extension GmailAPITransport {
     /// Sends an existing Gmail draft.
     func sendDraft(id: String) async throws -> GmailMessage {
         try await GmailAPIClient(transport: self).sendDraft(id: id)
+    }
+
+    /// Sends a saved draft with the final recipients, body and attachments.
+    func sendDraft(id: String, rawMIME: String, threadID: String?) async throws -> GmailMessage {
+        try await GmailAPIClient(transport: self).sendDraft(id: id, rawMIME: rawMIME, threadID: threadID)
     }
 
     /// Sends raw MIME through Gmail.

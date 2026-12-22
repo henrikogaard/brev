@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import CryptoKit
 import Foundation
 
 // MARK: - Pending mutation
@@ -75,7 +76,7 @@ public struct PendingMutation: Codable, Sendable, Identifiable, Equatable {
             case .delete: return "delete"
             case .setJunk: return "setJunk"
             case .setLabels(let labels, _): return "setLabels:\(labels.sorted().joined(separator: ","))"
-            case .send(draft: let draft): return "send:\(draft.remoteID ?? draft.id)"
+            case .send(draft: let draft): return "send:\(draft.id)"
             case .sendStagedDraft(let stagedDraftID): return "send:\(stagedDraftID)"
             }
         }
@@ -223,6 +224,8 @@ public struct PendingMutation: Codable, Sendable, Identifiable, Equatable {
     public let createdAt: Date
     /// Number of delivery attempts so far.
     public var attempt: Int
+    /// Exact staged send revision. Absent on older queues and non-send operations.
+    var stagedDraftRevision: Data?
 
     public init(
         id: UUID = UUID(),
@@ -238,6 +241,17 @@ public struct PendingMutation: Codable, Sendable, Identifiable, Equatable {
         self.messageIDs = messageIDs
         self.createdAt = createdAt
         self.attempt = attempt
+        if case .send(draft: let draft) = kind {
+            stagedDraftRevision = try? Self.revision(of: draft)
+        }
+    }
+
+    // A later save can reuse the same ID, including for new recipients.
+    // Pin the send to its exact content without storing that content in the queue.
+    static func revision(of draft: Draft) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try Data(SHA256.hash(data: encoder.encode(draft)))
     }
 
     /// Key identifying mutations that target the same logical change.

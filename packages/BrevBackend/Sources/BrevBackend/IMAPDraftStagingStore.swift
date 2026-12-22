@@ -58,6 +58,8 @@ public struct IMAPDraftStagedAttachment: Sendable, Hashable, Codable {
 public protocol IMAPDraftStagingStore: Sendable {
     func draft(accountID: BrevAccount.ID, draftID: Draft.ID) async -> Draft?
     func setDraft(_ draft: Draft, accountID: BrevAccount.ID) async
+    /// Stage a failed send only if no other editor has changed the draft or claimed its UID.
+    func stageForRetry(_ draft: Draft, accountID: BrevAccount.ID, ifMatching expected: Draft?) async -> Bool
     func attachment(accountID: BrevAccount.ID, attachmentID: String) async -> IMAPDraftStagedAttachment?
     func setAttachment(_ attachment: IMAPDraftStagedAttachment, accountID: BrevAccount.ID) async
     func removeDraft(accountID: BrevAccount.ID, draftID: Draft.ID) async
@@ -78,6 +80,12 @@ func validateIMAPDraftRemoval(
     }
 }
 
+private func canStageRetry(_ draft: Draft, expected: Draft?, lookup: (Draft.ID) -> Draft?) -> Bool {
+    guard lookup(draft.id) == expected, expected == nil || expected?.remoteID == draft.remoteID else { return false }
+    if let uid = draft.remoteID, let owner = lookup(uid) { return owner == expected }
+    return true
+}
+
 public actor InMemoryIMAPDraftStagingStore: IMAPDraftStagingStore {
     private var draftsByIDByAccount: [BrevAccount.ID: [Draft.ID: Draft]]
     private var attachmentsByIDByAccount: [BrevAccount.ID: [String: IMAPDraftStagedAttachment]]
@@ -92,6 +100,15 @@ public actor InMemoryIMAPDraftStagingStore: IMAPDraftStagingStore {
 
     public func draft(accountID: BrevAccount.ID, draftID: Draft.ID) -> Draft? {
         draftsByIDByAccount[accountID]?[draftID]
+    }
+
+    /// Compare and stage in one actor turn, preserving concurrent edits.
+    public func stageForRetry(_ draft: Draft, accountID: BrevAccount.ID, ifMatching expected: Draft?) -> Bool {
+        guard canStageRetry(draft, expected: expected, lookup: { self.draft(accountID: accountID, draftID: $0) }) else {
+            return false
+        }
+        setDraft(draft, accountID: accountID)
+        return self.draft(accountID: accountID, draftID: draft.id) == draft
     }
 
     public func setDraft(_ draft: Draft, accountID: BrevAccount.ID) {
@@ -155,6 +172,15 @@ public actor FileIMAPDraftStagingStore: IMAPDraftStagingStore {
         let url = draftURL(accountID: accountID, draftID: draftID)
         guard let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(Draft.self, from: data)
+    }
+
+    /// Compare and stage in one actor turn, preserving concurrent edits.
+    public func stageForRetry(_ draft: Draft, accountID: BrevAccount.ID, ifMatching expected: Draft?) -> Bool {
+        guard canStageRetry(draft, expected: expected, lookup: { self.draft(accountID: accountID, draftID: $0) }) else {
+            return false
+        }
+        setDraft(draft, accountID: accountID)
+        return self.draft(accountID: accountID, draftID: draft.id) == draft
     }
 
     public func setDraft(_ draft: Draft, accountID: BrevAccount.ID) {
