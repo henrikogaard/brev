@@ -34,14 +34,19 @@ struct ComposeDraftRestorationTests {
         ) == "staged")
     }
 
-    @Test("a stale draft cannot replace a different Unicode spelling of the saved HTML", arguments: [false, true])
-    func staleLiteralHTML(server: Bool) async throws {
+    @Test("a stale draft cannot replace a different Unicode spelling of saved text", arguments: [false, true], [false, true])
+    func staleLiteralText(server: Bool, subjectOnly: Bool) async throws {
         let backend = MockBackend()
-        let saved = try await backend.save(draft: Draft(id: "literal", htmlBody: "<strong>cafe\u{301}</strong>"))
+        let saved = try await backend.save(draft: Draft(
+            id: "literal", subject: "Cafe\u{301}", htmlBody: "<strong>cafe\u{301}</strong>"
+        ))
         var stale = saved
-        stale.htmlBody = "<strong>caf\u{e9}</strong>"
+        if subjectOnly {
+            stale.subject = "Caf\u{e9}"
+        } else {
+            stale.htmlBody = "<strong>caf\u{e9}</strong>"
+        }
         #expect(stale == saved)
-        #expect(!stale.htmlBody.utf16.elementsEqual(saved.htmlBody.utf16))
         await #expect(throws: MailBackendError.self) {
             _ = try await ComposeDraftRestoration.resolveExisting(
                 draft: stale, isServerSourced: server, backend: backend, sourceID: nil

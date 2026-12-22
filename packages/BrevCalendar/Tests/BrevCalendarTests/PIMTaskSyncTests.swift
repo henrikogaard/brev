@@ -803,6 +803,32 @@ struct PIMTaskSyncTests {
         #expect(!keys.contains("t-1"))
     }
 
+    @Test("Google Tasks rejects malformed full listings after an expired cursor", arguments: [
+        #"{"items":[{}]}"#, #"{"items":[{"deleted":true}]}"#, #"{"error":{"code":503}}"#
+    ])
+    func malformedGoogleRetry(page: String) async throws {
+        let collection = Self.collection(providerKey: "list-1")
+        let transport = ScriptedTransport(steps: [.response(410), .response(200, body: page)])
+        let (service, _, taskStore, cursorStore) = try await makeService(
+            source: Self.source(provider: .google),
+            collections: [collection],
+            davTransport: ScriptedTransport(steps: []),
+            googleTransport: transport,
+            googleAccessToken: { _ in "google-token" }
+        )
+        let prior = Self.task(collectionID: collection.id, providerItemKey: "cached")
+        try await taskStore.saveTasks([prior], for: "pim-test", collectionID: collection.id)
+        try await cursorStore.saveCursor(
+            PIMSyncCursor(collectionID: collection.id, token: "stale"), for: "pim-test"
+        )
+
+        let summary = try await service.syncNow(sourceID: "pim-test")
+
+        #expect(summary.failures.count == 1)
+        #expect(try await cursorStore.cursor(for: "pim-test", collectionID: collection.id)?.token == "stale")
+        #expect(try await taskStore.tasks(for: "pim-test", collectionID: collection.id).map(\.id) == [prior.id])
+    }
+
     @Test("Google 410 retries once as a full sync")
     func googleCursorExpiry() async throws {
         let collection = Self.collection(providerKey: "list-1")

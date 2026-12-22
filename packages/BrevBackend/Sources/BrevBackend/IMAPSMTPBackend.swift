@@ -4799,9 +4799,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     private func reconcileUIDValidity(_ uidValidity: Int?, folderID: Folder.ID) async -> Bool {
         guard let uidValidity else { return false }
         let cachedUIDValidity = await cachedHeaderMetadata(folderID: folderID)?.uidValidity
-        let didCachedUIDValidityChange = cachedUIDValidity.map { $0 != uidValidity } ?? false
-        let didRecordedUIDValidityChange = await state.recordUIDValidity(uidValidity, folderID: folderID)
-        guard didRecordedUIDValidityChange || didCachedUIDValidityChange else { return false }
+        guard await state.recordUIDValidity(
+            uidValidity, folderID: folderID, cachedUIDValidity: cachedUIDValidity
+        ) else { return false }
+        freshDeliveryRegistry.removeAll(in: folderID)
         await clearLocalCaches()
         _ = await state.recordUIDValidity(uidValidity, folderID: folderID)
         // The folder's UIDs were reassigned, so any queued offline mutation
@@ -6703,7 +6704,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         )
     }
 
-    private static func messageReference(
+    static func messageReference(
         from messageID: MessageHeader.ID
     ) throws -> (folderID: Folder.ID, uid: Int) {
         guard let separator = messageID.lastIndex(of: ":") else {

@@ -282,6 +282,7 @@ struct ComposeDismissalPolicyTests {
 
     private func autoSaveSnapshot(
         identityID: String? = nil,
+        subject: String = "Re: Hi",
         bodyText: String = "Hello",
         bodyHTML: String? = nil,
         attachmentIDs: [UUID] = [],
@@ -297,7 +298,7 @@ struct ComposeDismissalPolicyTests {
             to: ["a@example.com"],
             cc: [],
             bcc: [],
-            subject: "Re: Hi",
+            subjectUTF16: Array(subject.utf16),
             body: ComposeEditorBody(text: bodyText, html: bodyHTML),
             bodyFormat: .richTextHTML,
             attachmentIDs: attachmentIDs,
@@ -332,6 +333,10 @@ struct ComposeDismissalPolicyTests {
         let before = "Cafe\u{301}"
         let after = "Caf\u{E9}"
         #expect(ComposeDismissalPolicy.isDirty(current: content(body: after), baseline: content(body: before)))
+        #expect(ComposeDismissalPolicy.isDirty(current: content(subject: after), baseline: content(subject: before)))
+        #expect(autoSaveSnapshot(subject: before) != autoSaveSnapshot(subject: after))
+        #expect(ComposeCloseBaseline(autoSaveSnapshot(subject: before))
+            .hasChanges(comparedWith: autoSaveSnapshot(subject: after)))
         #expect(autoSaveSnapshot(bodyText: before) != autoSaveSnapshot(bodyText: after))
         let baseline = ComposeCloseBaseline(autoSaveSnapshot(bodyText: before, bodyHTML: before))
         #expect(baseline.hasChanges(comparedWith: autoSaveSnapshot(bodyText: after, bodyHTML: after)))

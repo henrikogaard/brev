@@ -3131,40 +3131,74 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     public func delete(messageIDs: [String]) async throws {
-        var includesPermanentDelete = false
-        for messageID in messageIDs {
-            if try await canonicalMessage(messageID).labelIDs.contains("TRASH") {
-                includesPermanentDelete = true
-                break
-            }
+        // Freeze intent before any write can move an ID into Trash. A mixed
+        // selection can be a retry of a partially completed move to Trash.
+        var seen = Set<String>()
+        let ids = messageIDs.filter { seen.insert($0).inserted }
+        guard !ids.isEmpty else { return }
+        var toTrash: [String] = []
+        for id in ids {
+            let current = try await canonicalMessage(id)
+            if !current.labelIDs.contains("TRASH") { toTrash.append(id) }
         }
-        do { try await performDelete(messageIDs: messageIDs) }
-        catch {
-            guard !includesPermanentDelete,
-                  await enqueueIfRetryable(.delete, messageIDs: messageIDs, error: error)
-            else { throw error }
+        if toTrash.isEmpty {
+            try await permanentlyDeleteTrashedMessages(ids)
+            return
+        }
+        for (index, id) in toTrash.enumerated() {
+            var nextUnconfirmed = index
+            do {
+                let client = try mutationClient()
+                let moved = try await client.trashMessage(id: id)
+                guard moved.id == id else { throw GmailAPIError.malformedResponse }
+                nextUnconfirmed += 1
+                if moved.labelIDs.contains("TRASH") {
+                    // Gmail may return just the ID and labels. The warm search
+                    // index consumes this delta directly, before any store reread.
+                    let cached = try await canonicalMessage(id)
+                    let updated = moved.preservingCachedContent(from: cached)
+                    try await applyStoreDelta(
+                        GmailStoreDelta(accountID: account.id, upsertedMessages: [updated]),
+                        adjustsServerLabelCounts: true
+                    )
+                } else {
+                    try await refreshStoredMessages([id])
+                }
+            } catch {
+                guard nextUnconfirmed < toTrash.count,
+                      await enqueueIfRetryable(.delete, messageIDs: Array(toTrash[nextUnconfirmed...]), error: error)
+                else { throw error }
+                return
+            }
         }
     }
 
-    private func performDelete(messageIDs: [String]) async throws {
-        guard let client else { throw unsupported() }
-        try requireConnected()
-        for messageID in messageIDs {
-            let current = try await canonicalMessage(messageID)
-            if current.labelIDs.contains("TRASH") {
-                guard grantedScopes.contains("https://mail.google.com/") else {
-                    throw MailBackendError.notSupported(.providerAPI)
-                }
-                try await client.deleteMessage(id: messageID)
+    private func permanentlyDeleteTrashedMessages(_ ids: [String]) async throws {
+        let client = try mutationClient()
+        guard grantedScopes.contains("https://mail.google.com/") else {
+            throw MailBackendError.notSupported(.providerAPI)
+        }
+        for id in ids {
+            // Another device may have restored this message since the last sync.
+            let current = try await client.getMessage(
+                id: id, format: .metadata, metadataHeaders: GmailAPIClient.requiredMetadataHeaders
+            )
+            guard current.id == id else { throw GmailAPIError.malformedResponse }
+            guard current.labelIDs.contains("TRASH") else {
                 try await applyStoreDelta(
-                    GmailStoreDelta(accountID: account.id, removedMessageIDs: [messageID]),
+                    GmailStoreDelta(accountID: account.id, upsertedMessages: [current]),
                     adjustsServerLabelCounts: true
                 )
-                evictCachedBodySearchText(messageIDs: [messageID])
-            } else {
-                _ = try await client.trashMessage(id: messageID)
-                try await refreshStoredMessages([messageID])
+                throw MailBackendError.notFound(id: id)
             }
+            try Task.checkCancellation()
+            try requireConnected()
+            try await client.deleteMessage(id: id)
+            try await applyStoreDelta(
+                GmailStoreDelta(accountID: account.id, removedMessageIDs: [id]),
+                adjustsServerLabelCounts: true
+            )
+            evictCachedBodySearchText(messageIDs: [id])
         }
     }
 

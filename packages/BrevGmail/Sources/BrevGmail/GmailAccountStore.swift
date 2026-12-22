@@ -498,6 +498,7 @@ public actor InMemoryGmailAccountStore: GmailAccountStore, GmailStoreAccelerated
             labels: labels.values.sorted { $0.id < $1.id },
             messages: messages.values.sorted { $0.id < $1.id }
         )
+        removeStoredParts(accountID: delta.accountID, messageIDs: Set(delta.removedMessageIDs))
         snapshots[delta.accountID] = current
         if !delta.upsertedLabels.isEmpty
             || !delta.removedLabelIDs.isEmpty
@@ -630,8 +631,8 @@ public actor InMemoryGmailAccountStore: GmailAccountStore, GmailStoreAccelerated
         attachments[cacheKey(accountID: accountID, value: attachmentID)] = data
     }
 
-    public func removeCachedContent(accountID: String, messageIDs: Set<String>) async throws {
-        try validate(accountID: accountID)
+    private func removeStoredParts(accountID: String, messageIDs: Set<String>) {
+        guard !messageIDs.isEmpty else { return }
         let prefix = "\(accountID)|"
         bodies = bodies.filter { key, _ in
             !key.hasPrefix(prefix) || !messageIDs.contains(String(key.dropFirst(prefix.count)))
@@ -646,6 +647,11 @@ public actor InMemoryGmailAccountStore: GmailAccountStore, GmailStoreAccelerated
                 attachmentID == messageID || attachmentID.hasPrefix("gmail-attachment:\(messageID):")
             }
         }
+    }
+
+    public func removeCachedContent(accountID: String, messageIDs: Set<String>) async throws {
+        try validate(accountID: accountID)
+        removeStoredParts(accountID: accountID, messageIDs: messageIDs)
         if var current = snapshots[accountID] {
             current = GmailAccountSnapshot(
                 accountID: current.accountID,

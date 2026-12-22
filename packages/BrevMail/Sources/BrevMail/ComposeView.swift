@@ -70,7 +70,8 @@ struct ComposeAutoSaveFingerprint: Equatable {
     let to: [String]
     let cc: [String]
     let bcc: [String]
-    let subject: String
+    // A canonically equivalent subject can still be a literal edit.
+    let subjectUTF16: [UInt16]
     var body: ComposeEditorBody
     let bodyFormat: ComposeBodyFormat
     var attachmentIDs: [UUID]
@@ -427,6 +428,8 @@ public struct ComposeView: View {
     /// `@State` in `.onDisappear`.
     private final class InlineAttachmentSessionState {
         var isDismissalSaveInFlight = false
+        // The tracked save owns recovery cleanup even if it finishes before onDisappear.
+        var dismissalOwnsRecovery = false
         var staged: [String: ComposeStagedInlineAttachment] = [:]
         var activeAutoSaveTask: Task<Void, Never>?
         var latestSavedRemoteID: String?
@@ -901,7 +904,9 @@ public struct ComposeView: View {
                 // If `close()` started a dismissal save, keep inline-image state
                 // and operation validity intact until that task finishes.
                 if !isDismissalSaveInFlight {
-                    forgetNewMessageRecovery(draftID: draftID, remoteID: savedDraftRemoteID)
+                    if !inlineAttachmentSession.dismissalOwnsRecovery {
+                        forgetNewMessageRecovery(draftID: draftID, remoteID: savedDraftRemoteID)
+                    }
                     invalidateComposeOperation()
                     cleanupInlineImageSession()
                 }
@@ -1776,7 +1781,7 @@ public struct ComposeView: View {
     /// Quitting Brev and closing the main window land here with `.teardown`.
     /// - Returns: Whether the compose closed.
     @discardableResult
-    private func handleMacCloseRequest(_ reason: ComposeMacCloseReason = .window) -> Bool {
+    func handleMacCloseRequest(_ reason: ComposeMacCloseReason = .window) -> Bool {
         switch ComposeDismissalPolicy.macCloseDecision(
             for: flushedDismissalState(),
             isSendingOrSaving: isSending || isSavingDraft || isStartingImmediateSend,
@@ -1790,6 +1795,13 @@ public struct ComposeView: View {
             hasCompletedExplicitOperation = true
             close()
         case .saveAndClose:
+            // The window can still veto a close while a file needs uploading.
+            // Leave the retry controls available if the provider refuses it.
+            if reason == .window,
+               hasFailedAttachment || !ComposeAttachmentUploadState.attachmentsNeedingUpload(pendingAttachments).isEmpty {
+                Task { @MainActor in await saveDraft() }
+                return false
+            }
             close(savingWhileBusy: reason == .teardown)
         case .cancelCountdownThenSaveAndClose:
             cancelUndoSend()
@@ -5109,6 +5121,10 @@ public struct ComposeView: View {
         draftRestorationTask?.cancel()
     }
 
+    var hasFailedAttachment: Bool {
+        pendingAttachments.contains { $0.uploadErrorMessage != nil }
+    }
+
     /// True from the moment this composer queues a dismissal save until it finishes.
     var isDismissalSaveInFlight: Bool {
         inlineAttachmentSession.isDismissalSaveInFlight
@@ -5139,6 +5155,7 @@ public struct ComposeView: View {
                 pendingAttachments: pendingAttachments
             )
             let inFlightAutoSave = inlineAttachmentSession.activeAutoSaveTask
+            inlineAttachmentSession.dismissalOwnsRecovery = true
             inlineAttachmentSession.isDismissalSaveInFlight = true
             // Tracked so quitting Brev waits for this save (bounded).
             ComposeDismissalSaveTracker.shared.track { @MainActor in
@@ -5151,7 +5168,6 @@ public struct ComposeView: View {
                     await inFlightAutoSave.value
                 }
                 await autoSaveDraftOnDismiss(snapshot: dismissalSnapshot)
-                forgetNewMessageRecovery(draftID: closingDraftID, remoteID: nil)
             }
         } else {
             forgetNewMessageRecovery(draftID: closingDraftID, remoteID: savedDraftRemoteID)
@@ -5219,6 +5235,9 @@ public struct ComposeView: View {
                 inlineAttachmentSession.latestSavedRemoteID = saved.remoteID
                 hasSavedDraftInSession = true
                 await onCompletion(.savedDraft(saved))
+                if let dismissalSnapshot {
+                    forgetNewMessageRecovery(draftID: dismissalSnapshot.draft.id, remoteID: nil)
+                }
             } catch is CancellationError {
                 // Composer dismissed during auto-save — acceptable.
             } catch {
@@ -5332,6 +5351,15 @@ public struct ComposeView: View {
             htmlPublicationFlushBox.performFlush()
         }
         var attachmentsToPersist = dismissalSnapshot?.pendingAttachments ?? pendingAttachments
+        let shouldUploadAttachments = ComposeAttachmentUploadState.shouldUploadAttachments(
+            for: request.kind,
+            isDismissal: effectiveDismissal
+        )
+        if shouldUploadAttachments,
+           ComposeAttachmentUploadState.unresolvedFailureMessage(for: attachmentsToPersist) != nil {
+            throw ComposeAttachmentRetryRequiredError()
+        }
+
         // Save and autosave must persist CID parts too, not only the send path.
         // The staging method is idempotent for already-known Content-IDs.
         try await stageInlineImages(
@@ -5367,16 +5395,6 @@ public struct ComposeView: View {
         if !effectiveDismissal {
             guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
         }
-        let shouldUploadAttachments = ComposeAttachmentUploadState.shouldUploadAttachments(
-            for: request.kind,
-            isDismissal: effectiveDismissal
-        )
-        if shouldUploadAttachments,
-           !effectiveDismissal,
-           ComposeAttachmentUploadState.unresolvedFailureMessage(for: attachmentsToPersist) != nil {
-            throw ComposeAttachmentRetryRequiredError()
-        }
-
         for att in shouldUploadAttachments ? ComposeAttachmentUploadState.attachmentsNeedingUpload(attachmentsToPersist) : [] {
             do {
                 // Stage regular and inline parts against the same stable ID across provider saves.
@@ -5402,8 +5420,8 @@ public struct ComposeView: View {
                 if !effectiveDismissal {
                     guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
                     markAttachmentFailed(id: att.id, error: error)
-                    throw error
                 }
+                throw error
             }
         }
         if shouldUploadAttachments {
@@ -5538,7 +5556,7 @@ public struct ComposeView: View {
             to: to + [toInputText],
             cc: cc + [ccInputText],
             bcc: bcc + [bccInputText],
-            subject: subject,
+            subjectUTF16: Array(subject.utf16),
             body: ComposeEditorBody(text: bodyText, html: composeBodyFormat == .richTextHTML ? bodyHTML : nil),
             bodyFormat: composeBodyFormat,
             attachmentIDs: pendingAttachments.map(\.id),
@@ -5611,10 +5629,25 @@ public struct ComposeView: View {
     private func save(_ draft: Draft) async throws -> Draft {
         inlineAttachmentSession.attemptedPersistence = true
         let backend = selectedComposeBackend
-        if let sourceID = selectedComposeSourceID {
-            return try await backend.save(draft: draft, sourceID: sourceID)
+        let sourceID = selectedComposeSourceID
+        let saved: Draft
+        if let sourceID {
+            saved = try await backend.save(draft: draft, sourceID: sourceID)
+        } else {
+            saved = try await backend.save(draft: draft)
         }
-        return try await backend.save(draft: draft)
+        // An IMAP save can replace the previous UID before a later attachment
+        // upload fails. Keep only this draft's existing recovery record current.
+        if let prior = ComposeDraftRecoveryStore.load(
+            accountID: backend.account.id, sourceID: sourceID, defaults: recoveryDefaults
+        ), prior.draftID == draft.id, prior.remoteID == draft.remoteID,
+        saved.id == draft.id,
+        let snapshot = ComposeDraftRecoverySnapshot.recoverableNewMessageDraft(from: saved) {
+            ComposeDraftRecoveryStore.save(
+                snapshot, accountID: backend.account.id, sourceID: sourceID, defaults: recoveryDefaults
+            )
+        }
+        return saved
     }
 
     private func uploadAttachment(
