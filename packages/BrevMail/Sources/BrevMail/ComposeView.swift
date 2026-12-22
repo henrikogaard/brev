@@ -1828,7 +1828,7 @@ public struct ComposeView: View {
     #if os(macOS)
     /// The toolbar's Close and the window's close button, Command-W and
     /// File > Close (before the window closes) land here. Edits are saved as a
-    /// draft first, and the compose closes itself once that save succeeded; an
+    /// draft first, and the compose closes itself once Drafts holds it; an
     /// untouched compose closes without leaving a draft.
     /// Quitting Brev and closing the main window land here with `.teardown`,
     /// which closes at once and saves behind the close.
@@ -4928,7 +4928,8 @@ public struct ComposeView: View {
         }
     }
 
-    /// Saves the compose as a draft and closes it once the save succeeded. A
+    /// Saves the compose as a draft and closes it once the save succeeded, or
+    /// once a failed upload left this exact draft on this device. Any other
     /// failed save leaves it open with the error.
     /// - Parameter isClosing: The Mac window is asked to close. The save then
     ///   also runs while the mailbox refreshes or a quoted original still loads:
@@ -4984,8 +4985,26 @@ public struct ComposeView: View {
             // The composer may be dismissed while work is in flight.
         } catch {
             guard canApplyComposeOperationResponse(request) else { return }
-            errorMessage = ComposePresentation.saveDraftErrorMessage(for: error)
+            let keptDraft = await draftKeptOnDevice()
+            guard canApplyComposeOperationResponse(request) else { return }
+            guard let keptDraft else {
+                errorMessage = ComposePresentation.saveDraftErrorMessage(for: error)
+                return
+            }
+            await onCompletion(.keptDraftOnDevice(keptDraft))
+            hasCompletedExplicitOperation = true
+            close()
         }
+    }
+
+    /// What is on screen, when its upload failed but the account keeps exactly
+    /// this draft on this device and lists it in Drafts. A file that was never
+    /// uploaded exists only in this editor, so the editor must stay open.
+    private func draftKeptOnDevice() async -> Draft? {
+        guard pendingAttachments.allSatisfy({ $0.uploadedAttachmentID != nil }) else { return nil }
+        htmlPublicationFlushBox.performFlush()
+        let draft = currentDraft()
+        return await selectedComposeBackend.keepsLocalCopy(of: draft) ? draft : nil
     }
 
     /// Deletes the current draft (locally staged or remotely saved) and

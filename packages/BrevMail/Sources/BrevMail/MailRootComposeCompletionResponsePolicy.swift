@@ -23,7 +23,7 @@ enum MailRootComposeCompletionResponsePolicy {
     // its request, including when an explicit Save closes the composer.
     static func shouldFinishRequest(after completion: ComposeCompletion) -> Bool {
         switch completion {
-        case .savedDraft: false
+        case .savedDraft, .keptDraftOnDevice: false
         case .sentMessage: true
         }
     }

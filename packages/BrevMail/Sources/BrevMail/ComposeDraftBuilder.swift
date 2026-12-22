@@ -855,6 +855,9 @@ func updateComposeDraftRecovery(
             return
         }
         ComposeDraftRecoveryStore.save(snapshot, accountID: accountID, sourceID: sourceID, defaults: defaults)
+    case .keptDraftOnDevice:
+        // The compose closes right after this and ends its own recovery.
+        break
     case .sentMessage(let draft, _, _):
         guard ComposeDraftRecoverySnapshot.recoverableNewMessageDraft(from: draft) != nil else {
             return

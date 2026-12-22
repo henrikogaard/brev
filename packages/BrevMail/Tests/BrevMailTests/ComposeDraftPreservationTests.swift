@@ -1196,6 +1196,39 @@ struct ComposeDraftPreservationTests {
         #expect(await backend.saveAttemptCount() == 2)
     }
 
+    @Test("an offline window close ends once the account keeps the draft on this device, but not with a file left to upload",
+          arguments: [false, true])
+    func windowCloseAcceptsCopyOnThisDevice(hasUnsentFile: Bool) async throws {
+        let backing = MockBackend()
+        let original = try await backing.save(draft: Draft(
+            id: UUID().uuidString, subject: "Offline close", htmlBody: "<strong>Body</strong>"
+        ))
+        let backend = NormalizingDraftSaveBackend(backing: backing, behavior: .failKeepingCopy)
+        let harness = try Harness(backend: backend, original: original, recovery: true)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).txt")
+        defer { if hasUnsentFile { try? FileManager.default.removeItem(at: file) } }
+        if hasUnsentFile {
+            try Data("Only in the editor".utf8).write(to: file)
+            await mounted.importAttachments(from: [file])
+            harness.host?.layoutSubtreeIfNeeded()
+        }
+
+        #expect(!mounted.handleMacCloseRequest(.window))
+        await harness.render { harness.closeCount > 0 || mounted.currentErrorMessage != nil }
+        #expect(harness.closeCount == (hasUnsentFile ? 0 : 1))
+        #expect((mounted.currentErrorMessage != nil) == hasUnsentFile)
+        #expect((harness.storedRecovery != nil) == hasUnsentFile)
+        guard !hasUnsentFile else { return }
+        guard case .keptDraftOnDevice(let kept)? = harness.completions.first else {
+            Issue.record("Expected a notice that the draft is only on this device")
+            return
+        }
+        #expect(kept.id == original.id)
+    }
+
     @Test("the main window closing during a window close's save keeps the recovery record when that save fails")
     func teardownDuringFailingWindowCloseKeepsRecovery() async throws {
         let backing = MockBackend()
@@ -1278,6 +1311,8 @@ struct ComposeDraftPreservationTests {
             case failUpload
             case fail
             case failSlowly
+            /// Offline, but the account keeps the draft on this device and lists it in Drafts.
+            case failKeepingCopy
             /// Offline for this many saves, then back.
             case failFirstSaves(Int)
         }
@@ -1285,6 +1320,7 @@ struct ComposeDraftPreservationTests {
         private let backing: MockBackend
         private let behavior: Behavior
         private let saveAttempts = ComposeSendAttemptCounter()
+        private let keptCopy = ComposeKeptDraft()
 
         var account: BrevAccount { backing.account }
         var capabilities: BackendCapabilities { backing.capabilities }
@@ -1328,6 +1364,8 @@ struct ComposeDraftPreservationTests {
             await saveAttempts.record()
             return try await normalizedSave(draft) { try await backing.save(draft: $0) }
         }
+
+        func keepsLocalCopy(of draft: Draft) async -> Bool { await keptCopy.draft == draft }
 
         func draft(for messageID: String) async throws -> Draft? {
             try await backing.draft(for: messageID)
@@ -1383,6 +1421,10 @@ struct ComposeDraftPreservationTests {
             save: (Draft) async throws -> Draft
         ) async throws -> Draft {
             guard behavior != .fail else { throw DraftSaveFailure.failed }
+            if behavior == .failKeepingCopy {
+                await keptCopy.keep(draft)
+                throw DraftSaveFailure.failed
+            }
             if behavior == .failSlowly {
                 try await Task.sleep(for: .milliseconds(300))
                 throw DraftSaveFailure.failed
@@ -1524,6 +1566,14 @@ struct ComposeDraftPreservationTests {
 
 private enum MockComposeSendFailure: Error {
     case failed
+}
+
+private actor ComposeKeptDraft {
+    private(set) var draft: Draft?
+
+    func keep(_ draft: Draft) {
+        self.draft = draft
+    }
 }
 
 private actor ComposeSendAttemptCounter {

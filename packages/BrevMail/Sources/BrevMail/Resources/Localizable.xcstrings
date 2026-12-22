@@ -17974,6 +17974,17 @@
         }
       }
     },
+    "The draft is stored on this device and not uploaded yet. Open it from Drafts and save it again to upload it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utkastet er lagret på denne enheten og ikke lastet opp ennå. Åpne det fra Utkast og lagre det på nytt for å laste det opp."
+          }
+        }
+      }
+    },
     "The event attachment can only be saved as a new copy.": {
       "extractionState": "manual",
       "localizations": {

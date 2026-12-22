@@ -9066,6 +9066,12 @@ public struct BrevMailRootView: View {
         case .topStatus(let status):
             clearEphemeralToast()
             rootStatus = status
+        case .toastAndTopStatus(let status):
+            rootStatus = status
+            toastState.show(
+                MailRootEphemeralToast(message: status.message, tone: status.tone),
+                for: MailRootToastState.warningDismissDelay
+            )
         case .toast(let message, let tone):
             presentEphemeralToast(MailRootEphemeralToast(message: message, tone: tone))
         case nil:
@@ -10318,7 +10324,10 @@ public struct BrevMailRootView: View {
     /// their benign feedback so the user sees "Draft saved." Send results
     /// stay request-gated: they must not disturb a newer presentation.
     private func applyOrphanedDraftSaveFeedbackIfNeeded(_ completion: ComposeCompletion) {
-        guard case .savedDraft = completion else { return }
+        switch completion {
+        case .savedDraft, .keptDraftOnDevice: break
+        case .sentMessage: return
+        }
         applyComposeCompletionFeedback(ComposeCompletionPresentation.feedback(for: completion))
     }
 
