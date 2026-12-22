@@ -290,6 +290,11 @@ public protocol MailBackend: AnyObject, Sendable {
     /// Persist a draft remotely (if supported) or just locally.
     func save(draft: Draft) async throws -> Draft
 
+    /// Whether exactly this draft is stored on this device and listed in Drafts, so the
+    /// compose window may close although `save` could not upload it. `false` unless the
+    /// backend keeps failed uploads.
+    func keepsLocalCopy(of draft: Draft) async -> Bool
+
     /// The backend's staged copy of a draft for `messageID`, when it keeps
     /// one (for example an IMAP draft saved on this device). `messageID` is
     /// the message header id shown in the drafts folder. `nil` means there is
@@ -988,6 +993,8 @@ public extension MailBackend {
             data: data
         )
     }
+
+    func keepsLocalCopy(of _: Draft) async -> Bool { false }
 
     func discard(draftID: String, confirmedRemoteID _: String?, sourceID: MailSourceID?) async throws {
         if let sourceID {
