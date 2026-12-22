@@ -132,7 +132,7 @@ public struct GoogleTaskWriter: Sendable {
         )
         request.httpBody = try body(for: task)
         let (data, response) = try await send(request)
-        try requireSuccess(response, allowed: 200 ..< 300)
+        try requireSuccess(response, allowed: [200, 201])
         return try parseResult(data)
     }
 

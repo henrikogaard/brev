@@ -40,6 +40,15 @@ public protocol ContactWriting: Sendable {
         source: PIMSource
     ) async throws -> PIMContact
 
+    /// Copies a CardDAV contact into another book before conditionally removing the original.
+    @discardableResult
+    func move(
+        _ contact: PIMContact,
+        from origin: PIMCollection,
+        to destination: PIMCollection,
+        source: PIMSource
+    ) async throws -> PIMContact
+
     /// Deletes the contact remotely and from the cache.
     func delete(
         _ contact: PIMContact,
@@ -463,11 +472,7 @@ public final class ContactsEditingModel {
         )
     }
 
-    /// Moves a CardDAV contact between address books: create in the
-    /// target (same UID, fresh href), then delete the original record.
-    /// A delete failure after a successful create surfaces as an
-    /// error — the contact exists in both books until the next sync
-    /// reconciles, which is safer than losing it.
+    /// A failed source deletion can leave both copies in their respective books.
     private func move(
         _ draft: ContactDraft,
         to target: ContactWriteTarget,
@@ -477,31 +482,17 @@ public final class ContactsEditingModel {
               let originalTarget = targets(for: draft).first(where: {
                   $0.collection?.id == originalID
               }),
+              originalTarget.source.id == target.source.id,
+              let destination = target.collection,
               let originalCollection = originalTarget.collection
         else {
             throw PIMContactWriteService.WriteError.notWritable
         }
-        var moved = draft
-        // Fresh provider identity in the new book; the UID stays so
-        // the contact remains the same logical record.
-        moved.providerItemKey = nil
-        moved.providerVersion = nil
-        moved.rawPayload = nil
-        let created = try await writeService.create(
-            moved.makeContact(
-                sourceID: target.source.id,
-                collectionID: target.collection?.id
-            ),
-            in: target.collection,
+        return try await writeService.move(
+            draft.makeContact(sourceID: target.source.id, collectionID: originalCollection.id),
+            from: originalCollection,
+            to: destination,
             source: target.source
         )
-        try await writeService.delete(
-            draft.makeContact(
-                sourceID: originalTarget.source.id,
-                collectionID: originalCollection.id
-            ),
-            source: originalTarget.source
-        )
-        return created
     }
 }

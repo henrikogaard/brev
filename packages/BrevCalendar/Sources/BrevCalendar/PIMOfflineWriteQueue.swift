@@ -130,6 +130,21 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
             }
         }
 
+        // Provider IDs can recur in different calendars, books, and task lists.
+        var targetCollectionID: PIMCollection.ID? {
+            switch self {
+            case .createEvent(_, let collection), .updateEvent(_, let collection), .deleteEvent(_, let collection),
+                 .updateEventOccurrence(_, _, _, let collection), .deleteEventOccurrence(_, _, let collection),
+                 .createTask(_, let collection), .updateTask(_, let collection), .deleteTask(_, let collection),
+                 .moveTask(_, _, _, let collection), .moveTaskCollection(_, _, let collection):
+                collection.id
+            case .createContact(let contact, let collection):
+                collection?.id ?? contact.collectionID
+            case .updateContact(let contact), .deleteContact(let contact):
+                contact.collectionID
+            }
+        }
+
         /// The provider item key targeted at enqueue time, when the operation
         /// mutates an existing record.
         public var targetProviderItemKey: String? {
@@ -862,7 +877,18 @@ public actor PIMOfflineWriteQueue {
 
         var summary = PIMOfflineWriteReplaySummary()
         var chainedByLocalID: [String: ChainedState] = [:]
-        var chainedByItemKey: [String: ChainedState] = [:]
+        struct ScopedKey: Hashable {
+            let kind: PIMSourceKind
+            let collectionID: PIMCollection.ID?
+            let key: String
+
+            init(_ key: String, in payload: PIMOfflineWriteOperation.Payload) {
+                kind = payload.kind
+                collectionID = payload.targetCollectionID
+                self.key = key
+            }
+        }
+        var chainedByItemKey: [ScopedKey: ChainedState] = [:]
         var conflictedLocalIDs: Set<String> = []
         var mutated = false
 
@@ -901,7 +927,7 @@ public actor PIMOfflineWriteQueue {
 
             let byLocal = op.originLocalItemID.flatMap { chainedByLocalID[$0] }
                 ?? chainedByLocalID[op.localItemID]
-            let byKey = op.payload.targetProviderItemKey.flatMap { chainedByItemKey[$0] }
+            let byKey = op.payload.targetProviderItemKey.flatMap { chainedByItemKey[ScopedKey($0, in: op.payload)] }
             let context = PIMOfflineWriteReplayContext(
                 rekeyedItemKey: byLocal?.itemKey,
                 updatedVersion: byLocal?.version ?? byKey?.version,
@@ -939,8 +965,9 @@ public actor PIMOfflineWriteQueue {
                         canonicalTaskState: resolvedTaskState
                     )
                     chainedByLocalID[op.localItemID] = state
-                    if let keyForMap = resolvedKey ?? op.payload.targetProviderItemKey {
-                        chainedByItemKey[keyForMap] = state
+                    // A move connects its two identities through the explicit local ID chain.
+                    if !op.payload.isCrossItemMove, let keyForMap = resolvedKey ?? op.payload.targetProviderItemKey {
+                        chainedByItemKey[ScopedKey(keyForMap, in: op.payload)] = state
                     }
                 }
                 summary.succeededCount += 1
@@ -1025,6 +1052,8 @@ public actor PIMOfflineWriteQueue {
                 let matchesOriginID = candidate.originLocalItemID == completed.localItemID
                 let matchesProviderKey: Bool = {
                     guard !isCrossItemMove,
+                          candidate.payload.kind == completed.payload.kind,
+                          candidate.payload.targetCollectionID == completed.payload.targetCollectionID,
                           let candidateKey = candidate.payload.targetProviderItemKey
                     else { return false }
                     if let previousKey, candidateKey == previousKey {
