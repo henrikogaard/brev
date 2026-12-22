@@ -635,7 +635,7 @@ struct CalendarEditingModelTests {
 
         try await model.delete(
             master,
-            occurrence: try Self.occurrence(2, of: master),
+            occurrence: Self.occurrence(2, of: master),
             scope: .future
         )
 
@@ -687,7 +687,7 @@ struct CalendarEditingModelTests {
             rule: "FREQ=DAILY;COUNT=5",
             excluding: excluded
         )
-        var draft = CalendarEventDraft(occurrence: try Self.occurrence(split, of: master))
+        var draft = try CalendarEventDraft(occurrence: Self.occurrence(split, of: master))
         draft.summary = "Renamed"
 
         _ = try await model.save(draft, scope: .future)
@@ -711,7 +711,7 @@ struct CalendarEditingModelTests {
         )
         await model.load()
         let master = Self.series(start: Self.fixedNow, rule: "FREQ=DAILY;COUNT=5")
-        var draft = CalendarEventDraft(occurrence: try Self.occurrence(2, of: master))
+        var draft = try CalendarEventDraft(occurrence: Self.occurrence(2, of: master))
         draft.repeatCount = 8
 
         _ = try await model.save(draft, scope: .future)
@@ -735,7 +735,7 @@ struct CalendarEditingModelTests {
             rule: "FREQ=DAILY;COUNT=5",
             excluding: [0]
         )
-        let draft = CalendarEventDraft(occurrence: try Self.occurrence(1, of: master))
+        let draft = try CalendarEventDraft(occurrence: Self.occurrence(1, of: master))
 
         let created = try await model.save(draft, scope: .future)
 
