@@ -56,22 +56,24 @@ if not paths:
     print("%s: no evidence paths given" % NAME, file=sys.stderr)
     sys.exit(2)
 
-environment = {
-    key: value for key, value in os.environ.items()
+credentials = [
+    (key, value) for key, value in os.environ.items()
     if (key.startswith("BREV_LIVE_") and SECRET_NAME.search(key)) or key == "BREV_GOOGLE_OAUTH_CLIENT_SECRET"
-}
+]
+# As the shell reads it: a comment after the value is not part of it, but a `#` inside a word is.
+ASSIGNMENT = re.compile(r"""\s*(?:export\s+)?(\w+)=(?:"([^"]*)"|'([^']*)'|(\S*))""")
 for env_file in env_files:
     try:
         with open(env_file, encoding="utf-8") as handle:
             for line in handle:
-                match = re.match(r"\s*(?:export\s+)?(\w+)\s*=\s*(.*?)\s*$", line)
+                match = ASSIGNMENT.match(line)
                 if match and SECRET_NAME.search(match.group(1)):
-                    environment[match.group(1)] = match.group(2).strip("'\"")
+                    credentials.append((match.group(1), match.group(2) or match.group(3) or match.group(4) or ""))
     except OSError as error:
         print("%s: cannot read env file: %s" % (NAME, error.strerror), file=sys.stderr)
         sys.exit(2)
 literals = {}
-for key, value in environment.items():
+for key, value in credentials:
     if len(value) >= 6:
         literals[value] = key
         literals[base64.b64encode(value.encode()).decode().rstrip("=")] = key
@@ -88,19 +90,22 @@ SIGN_IN = re.compile(
     r"|engangskode|bekreftelseskode|verifiseringskode|innlogging(?:skode)?|\bkode\b|\bcode\b", re.I)
 # 4 to 8 characters with a digit, or two short groups. Dates, versions, SHAs and years are not codes.
 CODE = re.compile(r"(?<![\w./:#+\-])(?:\d{4,8}|(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6,8}|\d{3}[ \-]\d{3}|[A-Z0-9]{4}-[A-Z0-9]{4})(?![\w/:%\-]|\.\w)")
+# The label right before a code, also as a JSON key. CODE leaves these out, because `:1234` is often a line or a port.
+LABELLED_CODE = re.compile(r"(?:code|kode|otp|passcode)[\"']?\s*[:=]\s*[\"']?#?(\d{4,8})\b", re.I)
 YEAR = re.compile(r"^(19|20)\d\d$")
 DATE = re.compile(r"^(19|20)\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")
 
 VALUE_RULES = [
-    ("OAuth token", re.compile(r"(?:access_token|refresh_token|id_token|authorization_code)\s*[:=]\s*[\"']?([A-Za-z0-9._~+/\-=]{8,})")),
-    ("credential variable", re.compile(r"\b(?:BREV_\w*(?:PASSWORD|TOKEN|SECRET|EMAIL|USERNAME|CLIENT_ID|ADDRESS|SEND_TO)\w*)\s*[:=]\s*[\"']?([^\s\"'`,;)]{4,})")),
+    ("OAuth token", re.compile(r"(?:access_token|refresh_token|id_token|authorization_code)[\"']?\s*[:=]\s*[\"']?([A-Za-z0-9._~+/\-=]{8,})")),
+    ("credential variable", re.compile(r"\b(?:BREV_\w*(?:PASSWORD|TOKEN|SECRET|EMAIL|USERNAME|CLIENT_ID|ADDRESS|SEND_TO)\w*)[\"']?\s*[:=]\s*[\"']?([^\s\"'`,;)]{4,})")),
     ("Bearer token", re.compile(r"\bBearer\s+([A-Za-z0-9._~+/\-=]{12,})")),
+    ("Basic credentials", re.compile(r"\bAuthorization[\"']?\s*:\s*[\"']?Basic\s+([A-Za-z0-9+/=]{8,})", re.I)),
     ("OAuth callback", re.compile(r"(?:app\.brev://oauth/callback|http://127\.0\.0\.1:\d+)\S*[?&]code=([^\s&]+)")),
     ("JWT", re.compile(r"(eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})")),
     ("provider token", re.compile(r"(\bya29\.[\w.\-]{10,}|\b1//0[\w\-]{16,}|\bGOCSPX-[\w\-]{10,}|\bfmu1-[\w\-]{10,})")),
     ("AUTH payload", re.compile(r"\bAUTH(?:ENTICATE)?\s+(?:PLAIN|LOGIN|XOAUTH2|OAUTHBEARER)\s+((?=\S*[A-Z0-9=])[A-Za-z0-9+/]{8,}={0,2})(?![\w])")),
     ("LOGIN command", re.compile(r"\bLOGIN\s+(\"[^\"]+\"|\S+@\S+)\s+\S+")),
-    ("password", re.compile(r"\b(?:password|passord|passwd|passphrase)\s*[:=]\s*[\"']?((?=\S*\d)[^\s\"'`,;)]{6,})", re.I)),
+    ("password", re.compile(r"\b(?:password|passord|passwd|passphrase)[\"']?\s*[:=]\s*[\"']?((?=\S*\d)[^\s\"'`,;)]{6,})", re.I)),
     ("app password", re.compile(r"(?<![\w\-])([a-z]{4}-[a-z]{4}-[a-z]{4}-[a-z]{4})(?![\w\-])")),
     ("app password", re.compile(r"\b(?:app|application)[ -](?:specific[ -])?password\b.{0,24}?\b((?:[a-z]{4} ){3}[a-z]{4})\b", re.I)),
     ("sign-in link", re.compile(r"https?://\S+[?&](?:code|token|otp|ticket|key|sig|signature|oobCode)=([^\s&]{6,})", re.I)),
@@ -119,7 +124,12 @@ def is_auth_payload(token):
     return len(parts) == 3 and all(len(part) >= 3 and part.isascii() and part.decode().isprintable() for part in parts[1:])
 
 
-def kinds(line):
+def is_code(text):
+    return not YEAR.match(text) and not DATE.match(text)
+
+
+def kinds(line, previous):
+    """The kinds of leak in `line`. `previous` is the last line before it with text."""
     found = set()
     for value, key in literals.items():
         if value in line:
@@ -132,10 +142,15 @@ def kinds(line):
             found.add("email address")
     if any(is_auth_payload(match.group(0).rstrip("=")) for match in BASE64.finditer(line)):
         found.add("AUTH payload")
+    codes = LABELLED_CODE.findall(line)
     for word in SIGN_IN.finditer(line):
-        nearby = line[max(0, word.start() - 48):word.end() + 48]
-        if any(not YEAR.match(match.group(0)) and not DATE.match(match.group(0)) for match in CODE.finditer(nearby)):
-            found.add("possible sign-in code")
+        codes += CODE.findall(line[max(0, word.start() - 48):word.end() + 48])
+    # Mail often puts the code on a line of its own, below the label.
+    alone = line.strip(" \t>*`\"'")
+    if CODE.fullmatch(alone) and SIGN_IN.search(previous):
+        codes.append(alone)
+    if any(is_code(code) for code in codes):
+        found.add("possible sign-in code")
     return sorted(found)
 
 
@@ -159,10 +174,13 @@ for path in files:
         binary += 1
         continue
     scanned += 1
+    previous = ""
     for number, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
-        for kind in kinds(line):
+        for kind in kinds(line, previous):
             print("%s:%d: %s" % (path, number, kind))
             failures += 1
+        if line.strip():
+            previous = line
 
 if binary:
     print("%s: %d binary file(s) not scanned; check them by eye" % (NAME, binary))

@@ -52,16 +52,44 @@ rejects "a sign-in link" "sign-in link" "https://login.example.com/verify?to""ke
 rejects "a refresh token" "OAuth token" "refresh_to""ken=1a2b3c4d5e6f7g8h"
 rejects "a Google access token" "provider token" "ya29"".a0AfB_byC1234567890"
 rejects "a bearer token" "Bearer token" "Authorization: Bearer ""abcdefghijklmnop"
+rejects "HTTP Basic credentials" "Basic credentials" "Authorization: Basic $(b64 'kari:hunter2hunter2')"
+rejects "a JSON access token" "OAuth token" "{\"access_to""ken\": \"1a2b3c4d5e6f7g8h\", \"expires_in\": 3599}"
+rejects "a JSON refresh token" "OAuth token" "{\"refresh_to""ken\":\"M.C513_BL2.0.U.-abcdefg\"}"
+rejects "a JSON password" "password" '"password": "hunter2hunter2"'
+rejects "a JSON credential variable" "credential variable" '{"BREV_LIVE_MAIL_PASSWORD": "correcthorse"}'
+rejects "a sign-in code without a space" "possible sign-in code" "Verification code:482913"
+rejects "a sign-in code after a number sign" "possible sign-in code" "Your sign-in code: #482913"
+rejects "a JSON sign-in code" "possible sign-in code" '{"sign_in_code":482913}'
+
+printf 'Your sign-in code is\n\n> 482913\n' >"$SCRATCH/evidence.md"
+status=0
+output="$("$CHECK" "$SCRATCH/evidence.md" 2>&1)" || status=$?
+[[ $status -eq 1 ]] || fail "a code on its own line should be rejected; got: $output"
+grep -Fq "evidence.md:3: possible sign-in code" <<<"$output" || fail "the line with the code should be named; got: $output"
+pass "rejects a sign-in code on the line after its label"
 
 export BREV_LIVE_MAIL_PASSWORD="plainwordsecret"
 rejects "a credential value from this shell" "value of BREV_LIVE_MAIL_PASSWORD" "connected with plainwordsecret"
 unset BREV_LIVE_MAIL_PASSWORD
-printf 'export BREV_LIVE_JMAP_TOKEN="anotherplainsecret"\ntouch %s/executed\n' "$SCRATCH" >"$SCRATCH/live.env"
-printf 'token anotherplainsecret was used\n' >"$SCRATCH/evidence.md"
+cat >"$SCRATCH/live.env" <<EOF
+export BREV_LIVE_JMAP_TOKEN="anotherplainsecret"
+BREV_LIVE_GMAIL_CLIENT_ID=madeup-client        # A. Also the secret
+BREV_LIVE_MAIL_PASSWORD="two plain words"   # app password
+BREV_LIVE_E4_PASSWORD=plain#secret
+BREV_LIVE_SMOKE_SEND_TO=          # B's own address
+touch $SCRATCH/executed
+EOF
+printf '%s\n' "token anotherplainsecret was used" "client madeup-client" "sent two plain words" "sent plain#secret" \
+  "the value from the shell" "B's own address" >"$SCRATCH/evidence.md"
 status=0
-output="$("$CHECK" --env-file "$SCRATCH/live.env" "$SCRATCH/evidence.md" 2>&1)" || status=$?
+output="$(BREV_LIVE_MAIL_PASSWORD="value from the shell" \
+  "$CHECK" --env-file "$SCRATCH/live.env" "$SCRATCH/evidence.md" 2>&1)" || status=$?
 [[ $status -eq 1 ]] || fail "a value from --env-file should be rejected; got: $output"
-grep -q "value of BREV_LIVE_JMAP_TOKEN" <<<"$output" || fail "the variable should be named; got: $output"
+for finding in "1: value of BREV_LIVE_JMAP_TOKEN" "2: value of BREV_LIVE_GMAIL_CLIENT_ID" "3: value of BREV_LIVE_MAIL_PASSWORD" \
+  "4: value of BREV_LIVE_E4_PASSWORD" "5: value of BREV_LIVE_MAIL_PASSWORD"; do
+  grep -Fq "evidence.md:$finding" <<<"$output" || fail "expected '$finding'; got: $output"
+done
+if grep -Fq "evidence.md:6:" <<<"$output"; then fail "a comment in --env-file is not a value; got: $output"; fi
 [[ ! -e "$SCRATCH/executed" ]] || fail "--env-file must not be executed"
 pass "rejects a credential value from --env-file without running the file"
 
@@ -75,7 +103,10 @@ accepts "ordinary evidence" "Source: 1c00e4479, macOS 27.3 (26D5034), run 510586
 E1 gmail expected=pass observed=pass latency=4s result=MATCH
 Sign-in panel closed after 60 s. exit code 1. HTTP 404. PR #516, issue #284.
 SMTP AUTH PLAIN and AUTH LOGIN exchange accepted; IMAP LOGIN command was rejected
-Icon@2x.png and actions/checkout@v4 are not addresses"
+Icon@2x.png and actions/checkout@v4 are not addresses
+The code at File.swift:1234 listens on localhost:8080, see issue #1234. Code: 2026-12-22
+Sign-in cases
+1234 messages were listed"
 
 printf 'PNG\0kari' >"$SCRATCH/shot.png"
 printf 'PASS\n' >"$SCRATCH/evidence.md"
