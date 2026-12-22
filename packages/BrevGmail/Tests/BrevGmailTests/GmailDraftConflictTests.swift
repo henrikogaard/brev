@@ -651,6 +651,107 @@ struct GmailDraftConflictTests {
         #expect(await Self.notices(in: events, after: backend) == (gmailDraft == "changed" ? 1 : 0))
     }
 
+    @Test("a later edit that Gmail has goes with its Gmail draft and leaves the scheduled message", arguments: [
+        "deleted", "deleted elsewhere", "changed elsewhere"
+    ])
+    func savedEditOfScheduled(_ gmailDraft: String) async throws {
+        let mailbox = try TestMailbox()
+        defer { mailbox.remove() }
+        let backend = try await mailbox.connect()
+        var draft = try await Self.savedDraft(backend)
+        let remoteID = try #require(draft.remoteID)
+        draft.scheduledFor = Date().addingTimeInterval(3600)
+        _ = try await backend.send(draft: draft)
+        let row = try #require(try await mailbox.rows(backend).first)
+        var opened = try #require(try await mailbox.open(row.id, backend: backend))
+        opened.htmlBody = "<p>Typed later</p>"
+        _ = try await backend.save(draft: opened)
+
+        let events = backend.subscribeToChanges()
+        switch gmailDraft {
+        case "deleted":
+            let edited = try #require(try await mailbox.rows(backend).first)
+            try await backend.move(messageIDs: [edited.id], to: TestMailbox.trash)
+        case "deleted elsewhere": await mailbox.server.removeElsewhere(draftID: remoteID, sends: false)
+        default: await mailbox.server.editElsewhere(draftID: remoteID, html: Self.newer)
+        }
+        try await backend.refresh(folder: TestMailbox.drafts)
+        let rows = try await mailbox.rows(backend)
+        #expect(rows.filter(\.isOnlyOnThisDevice).isEmpty)
+        #expect(rows.count == (gmailDraft == "changed elsewhere" ? 1 : 0))
+
+        try await backend.rescheduleSend(id: "local", for: .distantPast)
+        await backend.deliverDueScheduledSends()
+        if gmailDraft == "deleted elsewhere" {
+            // That draft may have been sent, so the message first waits for review.
+            #expect(backend.pendingScheduledSends().map(\.state) == [.needsReview])
+            try await backend.retryReviewedScheduledSend(id: "local", for: .distantPast)
+            await backend.deliverDueScheduledSends()
+        }
+        #expect(await mailbox.server.sent.map { $0.contains("First") } == [true])
+        #expect(await backend.unsyncedChangeCount() == 0)
+        #expect(await Self.notices(in: events, after: backend) == 0)
+    }
+
+    @Test("a later edit of a scheduled message that 0.3.0 stored stays, because it may never have reached Gmail")
+    func earlierEditOfScheduled() async throws {
+        let mailbox = try TestMailbox()
+        defer { mailbox.remove() }
+        let first = try await mailbox.connect()
+        var draft = try await Self.savedDraft(first)
+        draft.scheduledFor = Date().addingTimeInterval(3600)
+        _ = try await first.send(draft: draft)
+        await first.disconnect()
+        draft.htmlBody = "<p>Typed later</p>"
+        try await mailbox.store.setStagedDraft(GmailStagedDraft(draft: draft), accountID: TestMailbox.account.id)
+        try await mailbox.server.removeElsewhere(draftID: #require(draft.remoteID), sends: false)
+
+        let backend = try await mailbox.connect()
+        let rows = try await mailbox.rows(backend)
+        #expect(rows.map(\.id) == ["local"])
+        #expect(try await mailbox.open("local", backend: backend)?.htmlBody == "<p>Typed later</p>")
+        await backend.disconnect()
+    }
+
+    @Test("a message that could not be scheduled stays in Drafts when its Gmail draft was removed elsewhere")
+    func failedScheduleAfterRemoval() async throws {
+        let mailbox = try TestMailbox()
+        defer { mailbox.remove() }
+        let backend = try await mailbox.connect()
+        let first = try await Self.savedDraft(backend)
+        try await mailbox.server.removeElsewhere(draftID: #require(first.remoteID), sends: true)
+        // The first Gmail draft may have been sent, and the second is removed before Brev hears about it.
+        var draft = try await backend.save(draft: first)
+        try await mailbox.server.trashElsewhere(draftID: #require(draft.remoteID))
+        draft.scheduledFor = Date().addingTimeInterval(3600)
+        let scheduled = draft
+        await #expect(throws: MailBackendError.self) { _ = try await backend.send(draft: scheduled) }
+        try await backend.refresh(folder: TestMailbox.drafts)
+        #expect(try await mailbox.rows(backend).map(\.id) == ["local"])
+        #expect(await backend.unsyncedChangeCount() == 1)
+        await backend.disconnect()
+    }
+
+    @Test("a draft that was only opened after a delete without a network is deleted")
+    func opensAfterQueuedDelete() async throws {
+        let mailbox = try TestMailbox()
+        defer { mailbox.remove() }
+        let backend = try await mailbox.connect()
+        let draft = try await Self.savedDraft(backend)
+        try await mailbox.server.editElsewhere(draftID: #require(draft.remoteID), html: Self.newer)
+        try await backend.refresh(folder: TestMailbox.drafts)
+        let row = try #require(try await mailbox.rows(backend).first)
+        await mailbox.server.setOffline(true)
+        try await backend.move(messageIDs: [row.id], to: TestMailbox.trash)
+        await mailbox.server.setOffline(false)
+        #expect(try await mailbox.open(row.id, backend: backend)?.htmlBody == Self.newer)
+        await backend.replayOfflineMutations()
+        try await backend.refresh(folder: TestMailbox.drafts)
+        #expect(try await mailbox.rows(backend).isEmpty)
+        #expect(await backend.unsyncedChangeCount() == 0)
+        await backend.disconnect()
+    }
+
     @Test("a delete that waited for a network leaves a message that was canceled after it", arguments: [false, true])
     func cancelAfterQueuedDelete(cancelsOffline: Bool) async throws {
         let mailbox = try TestMailbox()

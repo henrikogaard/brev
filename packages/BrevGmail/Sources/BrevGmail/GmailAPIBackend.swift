@@ -2926,7 +2926,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     private func schedule(draft: Draft, lease: GmailDraftOperationCoordinator.Lease) async throws -> SendResult {
         guard let scheduledStore else { throw unsupported() }
-        let staged = try await stageForSubmission(draft, lease: lease)
+        let staged = try await stageForSubmission(draft, isForSending: true, lease: lease)
         if staged.isSeparated { throw Self.changedElsewhereSendError }
         try await requireNoLostCopy(of: staged.record, lease: lease)
         // Protected drafts store plaintext MIME and are prepared at delivery time, as on IMAP.
@@ -4077,8 +4077,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     /// Stores what is about to be saved or sent, with the Gmail draft it belongs to. It counts as unsynced until
-    /// Gmail has exactly this text, and before a send until Gmail has confirmed that: when a send fails, the user
-    /// expects the message in Drafts, whatever happened to its Gmail draft.
+    /// Gmail has exactly this text, and before a send until Gmail has confirmed that: when a send or schedule fails,
+    /// the user expects the message in Drafts, whatever happened to its Gmail draft.
     private func stageForSubmission(
         _ draft: Draft, isForSending: Bool = false, lease: GmailDraftOperationCoordinator.Lease
     ) async throws -> StagedSubmission {
@@ -4393,16 +4393,30 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         _ = try? await draftOperations.withOperation(identifiers: [draftID, id]) { lease in
             guard var stored = try await self.draftStaging.stagedDraft(accountID: self.account.id, draftID: draftID),
                   stored.draft.remoteID == id else { return }
-            let isNewer = requestedAt.map { $0 < stored.savedAt ?? .distantPast } ?? false
+            // Opening a version from Gmail stores it, but that is not a change.
+            let isNewer = !stored.isServerCopy && requestedAt.map { $0 < stored.savedAt ?? .distantPast } ?? false
             guard stored.isUnsynced || isScheduled || isNewer else { return }
-            if !isScheduled, !isNewer, await stored.serverTexts == [self.text(of: stored)] {
+            if !isNewer, await stored.serverTexts == [self.text(of: stored)] {
                 // The user deleted exactly this text, although an action with it had failed.
                 stored.isUnsynced = false
-                try await self.setStored(stored, lease: lease)
-            } else {
-                _ = try await self.release(stored, lease: lease)
+                guard isScheduled else { return try await self.setStored(stored, lease: lease) }
+                stored = try await self.withoutSyncedEdit(stored, lease: lease)
             }
+            _ = try await self.release(stored, lease: lease)
         }
+    }
+
+    /// Text that was in Gmail goes with its Gmail draft. For a scheduled message, that leaves what was scheduled.
+    /// Earlier builds did not record whether Gmail got the text, so theirs stays.
+    private func withoutSyncedEdit(
+        _ record: GmailStagedDraft, lease: GmailDraftOperationCoordinator.Lease
+    ) async throws -> GmailStagedDraft {
+        guard !record.isUnsynced, record.serverTexts != nil, let submitted = try await scheduledStore?.scheduledDraft(
+            accountID: account.id, draftID: record.draft.id
+        ), !submitted.hasSameContent(as: record.draft) else { return record }
+        let kept = record.holding(submitted)
+        try await setStored(kept, lease: lease)
+        return kept
     }
 
     private func restoredFromTrash(_ messageIDs: [String]) {
@@ -4467,11 +4481,12 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             try await setStored(known, lease: lease)
             refreshDraftsList()
         case .gone(let id):
+            _ = try await withoutSyncedEdit(record, lease: lease)
             await serverDraftIsGone(id, mayBeSent: true, lease: lease)
         case .changed:
-            _ = try await separate(record, lease: lease)
+            let kept = try await separate(withoutSyncedEdit(record, lease: lease), lease: lease)
             // A scheduled message still goes out as it is.
-            if await !isInOutbox(record) { emit(.draftKeptSeparately) }
+            if await !isInOutbox(kept) { emit(.draftKeptSeparately) }
         }
     }
 
@@ -4528,8 +4543,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             if let old {
                 let isScheduled = await self.scheduledDraftIDs().contains(old.draft.id)
                 if old.isUnsynced || old.serverTexts == nil || isScheduled {
-                    _ = try await self.separate(old, lease: lease)
-                    if await !self.isInOutbox(old) { self.emit(.draftKeptSeparately) }
+                    let kept = try await self.separate(self.withoutSyncedEdit(old, lease: lease), lease: lease)
+                    if await !self.isInOutbox(kept) { self.emit(.draftKeptSeparately) }
                 } else {
                     replaced = await RemovedDraft(record: old, files: self.ownedFiles(of: old))
                     try await self.draftOperations.withStaging(lease) {
