@@ -118,20 +118,7 @@ struct JMAPSendOutcomeTests {
         let server = FakeJMAPServer()
         let backend = try await Self.connectedBackend(to: server)
         let saved = try await Self.savedDraft(on: backend)
-        await server.alterReplies { request, reply in
-            guard Self.isSubmission(request) else { return reply }
-            let accepted = try JSONDecoder().decode(JMAPResponse.self, from: reply.body)
-            let rejected = JMAPInvocation(
-                name: "EmailSubmission/set",
-                arguments: [
-                    "accountId": .string("u1"),
-                    "notCreated": .object(["send": .object(["type": .string("forbiddenToSend")])])
-                ],
-                callID: "sub0"
-            )
-            let body = JMAPResponse(methodResponses: [accepted.methodResponses[0], rejected], sessionState: "s1")
-            return try JMAPHTTPResponse(statusCode: 200, body: JSONEncoder().encode(body), finalURL: reply.finalURL)
-        }
+        await server.rejectSubmissions(type: "forbiddenToSend")
 
         let error = await #expect(throws: MailBackendError.self) { _ = try await backend.send(draft: saved) }
 
@@ -140,5 +127,6 @@ struct JMAPSendOutcomeTests {
         let destroyed = await server.destroyedIDs
         #expect(destroyed.count == 1)
         #expect(destroyed.first != saved.remoteID)
+        #expect(await server.emails.keys.map { $0 } == [saved.remoteID])
     }
 }

@@ -590,6 +590,11 @@ struct JMAPBackendTests {
             if firstMethod == "Mailbox/get" {
                 return try Self.jsonResponse(Self.initialBootstrapResponse())
             }
+            if firstMethod == "Email/get" {
+                return try Self.jsonResponse(
+                    Self.emailsResponse(to: decoded, mailboxID: "mb-drafts", keywords: ["$draft": .bool(true)])
+                )
+            }
             if decoded.methodCalls.count == 2, decoded.methodCalls[1].name == "EmailSubmission/set" {
                 return try Self.jsonResponse(
                     JMAPResponse(
@@ -1674,6 +1679,11 @@ struct JMAPBackendTests {
             if first == "Mailbox/get" {
                 return try Self.jsonResponse(Self.initialBootstrapResponse())
             }
+            if first == "Email/get" {
+                return try Self.jsonResponse(
+                    Self.emailsResponse(to: decoded, mailboxID: "mb-drafts", keywords: ["$draft": .bool(true)])
+                )
+            }
             let call = decoded.methodCalls[0]
             if case .array(let ids) = call.arguments["destroy"] {
                 for id in ids {
@@ -1790,6 +1800,11 @@ struct JMAPBackendTests {
             let first = decoded.methodCalls.first?.name ?? ""
             if first == "Mailbox/get" {
                 return try Self.jsonResponse(Self.initialBootstrapResponse())
+            }
+            if first == "Email/get" {
+                return try Self.jsonResponse(
+                    Self.emailsResponse(to: decoded, mailboxID: "mb-drafts", keywords: ["$draft": .bool(true)])
+                )
             }
             if decoded.methodCalls.count == 2, decoded.methodCalls[1].name == "EmailSubmission/set" {
                 let currentPhase = await phase.phase
@@ -2031,10 +2046,23 @@ struct JMAPBackendTests {
 
     /// `Email/get` answer where every requested email is filed in Trash only.
     private static func trashedEmailsResponse(to request: JMAPRequest) -> JMAPResponse {
+        emailsResponse(to: request, mailboxID: "mb-trash")
+    }
+
+    /// Answers `Email/get` as if every requested email is filed in `mailboxID`.
+    private static func emailsResponse(
+        to request: JMAPRequest,
+        mailboxID: String,
+        keywords: [String: JMAPJSONValue] = [:]
+    ) -> JMAPResponse {
         var ids: [JMAPJSONValue] = []
         if case .array(let requested) = request.methodCalls.first?.arguments["ids"] { ids = requested }
         let list: [JMAPJSONValue] = ids.map { id in
-            .object(["id": id, "mailboxIds": .object(["mb-trash": .bool(true)])])
+            .object([
+                "id": id,
+                "mailboxIds": .object([mailboxID: .bool(true)]),
+                "keywords": .object(keywords)
+            ])
         }
         return JMAPResponse(
             methodResponses: [

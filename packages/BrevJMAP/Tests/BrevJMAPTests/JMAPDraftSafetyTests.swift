@@ -111,7 +111,7 @@ struct JMAPDraftSafetyTests {
         var edit = first
         edit.htmlBody = "<p>Second</p>"
         let edited = edit
-        await server.interruptNextDestroy { _ = try await backend.save(draft: edited) }
+        await server.interruptDestroys { _ = try await backend.save(draft: edited) }
 
         try await backend.discard(draftID: "draft-1", confirmedRemoteID: firstID, sourceID: Self.sourceID)
 
@@ -133,5 +133,122 @@ struct JMAPDraftSafetyTests {
         try await backend.discard(draftID: "draft-1", confirmedRemoteID: remoteID, sourceID: Self.sourceID)
 
         #expect(await server.mailboxes(of: remoteID) == nil)
+    }
+
+    /// The three ways Brev removes an earlier server version of a draft.
+    enum Cleanup: CaseIterable, Sendable {
+        case discard, save, send
+
+        func run(on backend: JMAPBackend, draft: Draft) async throws {
+            switch self {
+            case .discard:
+                try await backend.discard(
+                    draftID: draft.id, confirmedRemoteID: draft.remoteID, sourceID: FakeJMAPServer.sourceID
+                )
+            case .save:
+                var edited = draft
+                edited.htmlBody = "<p>Second</p>"
+                #expect(try await backend.save(draft: edited).remoteID != draft.remoteID)
+            case .send:
+                #expect(try await backend.send(draft: draft).warnings.isEmpty)
+            }
+        }
+    }
+
+    @Test("a draft already sent from another client stays in Sent", arguments: Cleanup.allCases)
+    func draftSentElsewhereIsKept(_ cleanup: Cleanup) async throws {
+        let server = FakeJMAPServer()
+        let store = try SQLiteJMAPAccountStore.inMemory()
+        let backend = server.makeBackend(store: store)
+        try await backend.connect()
+        let draft = try await backend.save(draft: Self.newDraft(on: backend))
+        let remoteID = try #require(draft.remoteID)
+        await server.sendElsewhere(id: remoteID)
+        _ = try await backend.messages(in: FakeJMAPServer.sent, pageToken: nil)
+
+        try await cleanup.run(on: backend, draft: draft)
+
+        #expect(await server.mailboxes(of: remoteID) == ["mb-sent"])
+        #expect(await !server.destroyedIDs.contains(remoteID))
+        for (folder, isListed) in [(FakeJMAPServer.sent, true), (FakeJMAPServer.drafts, false)] {
+            let memory = try await backend.cachedMessageHeaders(in: folder, sourceID: Self.sourceID).map(\.id)
+            let disk = try await store.headers(accountID: backend.account.id, folderID: folder.id, limit: nil, since: nil)
+            #expect(memory.contains(remoteID) == isListed)
+            #expect(disk.contains { $0.id == remoteID } == isListed)
+        }
+        if cleanup != .save {
+            #expect(try await backend.draft(for: draft.id, sourceID: Self.sourceID) == nil)
+        }
+    }
+
+    @Test("a draft sent from another client while Brev removes it stays in Sent", arguments: Cleanup.allCases)
+    func draftSentDuringCleanupIsKept(_ cleanup: Cleanup) async throws {
+        let server = FakeJMAPServer()
+        let backend = server.makeBackend()
+        try await backend.connect()
+        let draft = try await backend.save(draft: Self.newDraft(on: backend))
+        let remoteID = try #require(draft.remoteID)
+        await server.interruptDestroys { await server.sendElsewhere(id: remoteID) }
+
+        try await cleanup.run(on: backend, draft: draft)
+
+        #expect(await server.mailboxes(of: remoteID) == ["mb-sent"])
+    }
+
+    @Test("a draft that is also filed elsewhere is still replaced, discarded and cleaned up", arguments: Cleanup.allCases)
+    func labelledDraftIsRemoved(_ cleanup: Cleanup) async throws {
+        let server = FakeJMAPServer()
+        let backend = server.makeBackend()
+        try await backend.connect()
+        let draft = try await backend.save(draft: Self.newDraft(on: backend))
+        let remoteID = try #require(draft.remoteID)
+        await server.refile(id: remoteID, in: ["mb-drafts", "mb-archive"])
+        // Mail arriving meanwhile must not make the cleanup fail.
+        await server.interruptDestroys { await server.seed(id: "newsletter", in: ["mb-inbox"]) }
+
+        try await cleanup.run(on: backend, draft: draft)
+
+        #expect(await server.mailboxes(of: remoteID) == nil)
+        #expect(await server.mailboxes(of: "newsletter") == ["mb-inbox"])
+    }
+
+    @Test("sending says so when the older version stays in Drafts because it is not marked as a draft")
+    func unmarkedDraftIsKeptAndReported() async throws {
+        let server = FakeJMAPServer()
+        let backend = server.makeBackend()
+        try await backend.connect()
+        await server.seed(id: "unmarked", in: ["mb-drafts"])
+        var draft = try #require(await backend.draft(for: "unmarked", sourceID: Self.sourceID))
+        draft.to = [Correspondent(email: "ola@example.net")]
+
+        let result = try await backend.send(draft: draft)
+
+        #expect(result.warnings == [.remoteDraftCleanupFailed])
+        #expect(await server.mailboxes(of: "unmarked") == ["mb-drafts"])
+    }
+
+    @Test("a failed cleanup keeps the older draft listed, since the server still has it")
+    func failedCleanupKeepsOlderDraftListed() async throws {
+        let server = FakeJMAPServer()
+        let store = try SQLiteJMAPAccountStore.inMemory()
+        let backend = server.makeBackend(store: store)
+        try await backend.connect()
+        _ = try await backend.messages(in: FakeJMAPServer.drafts, pageToken: nil)
+        let draft = try await backend.save(draft: Self.newDraft(on: backend))
+        let remoteID = try #require(draft.remoteID)
+        await server.failRequests { request in
+            if request.methodCalls.first?.name == "Email/get" { throw JMAPError.networkFailure }
+        }
+
+        let saved = try await backend.save(draft: draft)
+
+        let expected = try [remoteID, #require(saved.remoteID)].sorted()
+        #expect(await server.emails.keys.sorted() == expected)
+        let memory = try await backend.cachedMessageHeaders(in: FakeJMAPServer.drafts, sourceID: Self.sourceID)
+        #expect(memory.map(\.id).sorted() == expected)
+        let disk = try await store.headers(
+            accountID: backend.account.id, folderID: FakeJMAPServer.drafts.id, limit: nil, since: nil
+        )
+        #expect(disk.map(\.id).sorted() == expected)
     }
 }

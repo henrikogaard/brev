@@ -365,16 +365,21 @@ public struct JMAPClient: Sendable {
     /// Creates, updates, or destroys emails (`Email/set`).
     ///
     /// Pass `validateResult: false` when the caller needs to inspect partial `destroyed`/`notDestroyed`
-    /// results before surfacing errors.
+    /// results before surfacing errors. With `ifInState` the server changes nothing, and answers
+    /// `stateMismatch`, unless its `Email` state is still the given one. Destroy through `removeEmails`.
     public func setEmails(
         session: JMAPSession,
         accountId: String,
         create: [String: [String: JMAPJSONValue]]? = nil,
         update: [String: [String: JMAPJSONValue]]? = nil,
         destroy: [String]? = nil,
+        ifInState: String? = nil,
         validateResult: Bool = true
     ) async throws -> JMAPSetResponse {
         var arguments: [String: JMAPJSONValue] = ["accountId": .string(accountId)]
+        if let ifInState {
+            arguments["ifInState"] = .string(ifInState)
+        }
         if let create, !create.isEmpty {
             arguments["create"] = .object(create.mapValues { .object($0) })
         }
@@ -396,6 +401,92 @@ public struct JMAPClient: Sendable {
             try validateSetResponse(result)
         }
         return result
+    }
+
+    /// What to do with an email, decided from where the server files it now.
+    enum EmailRemoval: Sendable {
+        case destroy
+        case takeOut(mailboxID: String)
+        case keep
+    }
+
+    /// What the server holds after `removeEmails`.
+    struct EmailRemovalResult: Sendable {
+        /// Emails that no longer exist.
+        var goneIDs: [String] = []
+        /// Emails taken out of one mailbox, with the mailboxes they are still in.
+        var takenOut: [JMAPEmail] = []
+        /// Emails left as they were.
+        var kept: [JMAPEmail] = []
+        /// The first change the server refused.
+        var failure: JMAPError?
+    }
+
+    /// Reads `ids` and then removes only what `decide` allows. Every email Brev destroys goes through here.
+    ///
+    /// One email ID covers every mailbox, so a remembered ID may by now be a restored or sent message. The
+    /// change is tied to the `Email` state of the read. If anything in the account has changed since, the
+    /// server refuses it and the emails are read again. After three refusals this throws
+    /// `accountKeptChanging`, and nothing in `ids` has been changed.
+    func removeEmails(
+        session: JMAPSession,
+        accountId: String,
+        ids: [String],
+        decide: @Sendable (JMAPEmail) -> EmailRemoval
+    ) async throws -> EmailRemovalResult {
+        let requested = Set(ids)
+        for _ in 0 ..< 3 {
+            let current = try await getEmails(
+                session: session,
+                accountId: accountId,
+                ids: ids,
+                properties: Self.headerProperties
+            )
+            guard requested.isSubset(of: current.list.map(\.id) + current.notFound) else {
+                throw JMAPError.invalidResponse
+            }
+            var result = EmailRemovalResult(goneIDs: current.notFound.filter(requested.contains))
+            var destroyIDs: [String] = []
+            var updates: [String: [String: JMAPJSONValue]] = [:]
+            for var email in current.list where requested.contains(email.id) {
+                switch decide(email) {
+                case .destroy:
+                    destroyIDs.append(email.id)
+                case .takeOut(let mailboxID):
+                    updates[email.id] = ["mailboxIds/\(mailboxID)": .null]
+                    email.mailboxIds[mailboxID] = nil
+                    result.takenOut.append(email)
+                case .keep:
+                    result.kept.append(email)
+                }
+            }
+            guard !destroyIDs.isEmpty || !updates.isEmpty else { return result }
+
+            let response: JMAPSetResponse
+            do {
+                response = try await setEmails(
+                    session: session,
+                    accountId: accountId,
+                    update: updates,
+                    destroy: destroyIDs,
+                    ifInState: current.state,
+                    validateResult: false
+                )
+            } catch JMAPError.methodError(type: "stateMismatch", description: _) {
+                continue
+            }
+            let destroyed = Set(response.destroyed ?? [])
+            let goneIDs = destroyIDs.filter {
+                destroyed.contains($0) || response.notDestroyed?[$0]?.type == "notFound"
+            }
+            result.goneIDs += goneIDs
+            result.takenOut.removeAll { response.notUpdated?[$0.id] != nil }
+            if goneIDs.count < destroyIDs.count || result.takenOut.count < updates.count {
+                result.failure = Self.firstSetError(in: response) ?? .invalidResponse
+            }
+            return result
+        }
+        throw JMAPError.accountKeptChanging
     }
 
     /// Fetches sending identities (`Identity/get`).
@@ -542,7 +633,9 @@ public struct JMAPClient: Sendable {
             // without touching any previously saved draft so retries stay clean. With an unknown outcome
             // the copy may be the delivered message.
             if failure != .deliveryOutcomeUnknown, let createdEmailID, !createdEmailID.isEmpty {
-                _ = try? await setEmails(session: session, accountId: accountId, destroy: [createdEmailID])
+                _ = try? await removeEmails(session: session, accountId: accountId, ids: [createdEmailID]) {
+                    $0.keywords["$draft"] == true ? .destroy : .keep
+                }
             }
             throw failure
         }

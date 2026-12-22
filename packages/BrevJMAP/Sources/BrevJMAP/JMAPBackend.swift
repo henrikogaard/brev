@@ -507,11 +507,13 @@ public final class JMAPBackend: MailBackend,
     /// Empties a mailbox (such as Trash or Junk), destroying the emails that are filed nowhere else.
     ///
     /// Respects server-advertised batch limits, loops from position 0 until the folder is genuinely
-    /// empty (even when the server caps query pages), and verifies progress in every round.
+    /// empty (even when the server caps query pages), and verifies progress in every round. A query index
+    /// that lags behind can keep listing an email Brev has handled, so only an email not seen before counts.
     public func flushFolder(id: Folder.ID) async throws {
         let (session, accountId) = try requireConnectedSession()
         let batchLimit = Self.purgeBatchLimit(for: session)
         do {
+            var handledIDs: Set<String> = []
             while true {
                 try Task.checkCancellation()
                 let query = try await client.queryEmailIDs(
@@ -523,17 +525,19 @@ public final class JMAPBackend: MailBackend,
                 )
                 guard !query.ids.isEmpty else { break }
 
-                var madeProgress = false
+                let handledBefore = handledIDs.count
                 for chunk in Self.chunked(query.ids, maxSize: batchLimit) {
                     let leftAlone = try await purge(chunk, from: id, session: session, accountId: accountId)
-                    if leftAlone.count < chunk.count { madeProgress = true }
+                    handledIDs.formUnion(Set(chunk).subtracting(leftAlone))
                 }
-                guard madeProgress else {
+                if handledIDs.count > handledBefore { continue }
+                guard handledIDs.isSuperset(of: query.ids) else {
                     throw JMAPError.methodError(
                         type: "serverFail",
                         description: "Email/set destroy made no progress"
                     )
                 }
+                break
             }
             lock.withLock {
                 headersByFolderID[id] = []
@@ -901,7 +905,8 @@ public final class JMAPBackend: MailBackend,
     /// Moves messages to the Trash mailbox, or permanently deletes them if already in Trash (or no Trash exists).
     ///
     /// A cached Trash row only starts a permanent delete. The server's current mailboxes decide what is
-    /// destroyed, and a message that has left Trash is kept and reported as an error.
+    /// destroyed. A message that has left Trash, or that an account without Trash files in several
+    /// mailboxes, is kept and reported as an error.
     public func delete(messageIDs requestedIDs: [String]) async throws {
         var seenIDs: Set<String> = []
         let messageIDs = requestedIDs.filter { seenIDs.insert($0).inserted }
@@ -944,55 +949,18 @@ public final class JMAPBackend: MailBackend,
             try await move(messageIDs: messageIDs, to: trashMailbox.toFolder())
             return
         }
-        if let trashMailbox {
-            var leftAlone: [String] = []
-            do {
-                for chunk in Self.chunked(messageIDs, maxSize: Self.purgeBatchLimit(for: session)) {
-                    try Task.checkCancellation()
-                    leftAlone += try await purge(chunk, from: trashMailbox.id, session: session, accountId: accountId)
-                }
-            } catch let error as JMAPError {
-                recordSyncFailure(error)
-                throw error.asMailBackendError()
-            }
-            guard leftAlone.isEmpty else { throw JMAPError.noLongerInTrash.asMailBackendError() }
-            return
-        }
-
+        var leftAlone: [String] = []
         do {
-            _ = try await client.setEmails(
-                session: session,
-                accountId: accountId,
-                destroy: messageIDs
-            )
-            let idSet = Set(messageIDs)
-            var removedFromFolders: [String: [String]] = [:]
-            lock.withLock {
-                for id in messageIDs {
-                    emailsByID.removeValue(forKey: id)
-                    bodiesByID.removeValue(forKey: id)
-                    rawSourceDataByID.removeValue(forKey: id)
-                }
-                for (folderID, list) in headersByFolderID {
-                    let removed = list.filter { idSet.contains($0.id) }.map(\.id)
-                    if !removed.isEmpty {
-                        removedFromFolders[folderID] = removed
-                        headersByFolderID[folderID] = list.filter { !idSet.contains($0.id) }
-                    }
-                }
-            }
-            if let storeRemoved = try await store?.removeMessages(accountID: account.id, messageIDs: messageIDs) {
-                for (folderID, ids) in storeRemoved {
-                    let merged = Set(removedFromFolders[folderID] ?? []).union(ids)
-                    removedFromFolders[folderID] = Array(merged).sorted()
-                }
-            }
-            for (folderID, removedIDs) in removedFromFolders {
-                broadcast(.messagesRemoved(folderID: folderID, messageIDs: removedIDs))
+            for chunk in Self.chunked(messageIDs, maxSize: Self.purgeBatchLimit(for: session)) {
+                try Task.checkCancellation()
+                leftAlone += try await purge(chunk, from: trashMailbox?.id, session: session, accountId: accountId)
             }
         } catch let error as JMAPError {
             recordSyncFailure(error)
             throw error.asMailBackendError()
+        }
+        guard leftAlone.isEmpty else {
+            throw (trashMailbox == nil ? JMAPError.filedElsewhere : .noLongerInTrash).asMailBackendError()
         }
     }
 
@@ -1002,62 +970,34 @@ public final class JMAPBackend: MailBackend,
 
     /// Takes emails out of `mailboxID`, destroying only those the server files nowhere else.
     ///
-    /// One email ID covers every mailbox, so a stale row, or Brev's own `copy`, could otherwise destroy
-    /// a message that is also in Inbox. The memberships are therefore read again just before the change.
-    /// - Returns: IDs that had already left `mailboxID` and were not changed.
+    /// Without a `mailboxID` the caller does not know which membership to remove, so an email filed in
+    /// several mailboxes is not changed.
+    /// - Returns: IDs that were not in `mailboxID`, or are filed in several mailboxes, and were not changed.
     private func purge(
         _ messageIDs: [String],
-        from mailboxID: String,
+        from mailboxID: String?,
         session: JMAPSession,
         accountId: String
     ) async throws -> [String] {
-        let current = try await client.getEmails(
-            session: session,
-            accountId: accountId,
-            ids: messageIDs,
-            properties: JMAPClient.headerProperties
-        )
-        let requested = Set(messageIDs)
-        guard requested.isSubset(of: current.list.map(\.id) + current.notFound) else {
-            throw JMAPError.invalidResponse
+        let result = try await client.removeEmails(session: session, accountId: accountId, ids: messageIDs) { email in
+            let mailboxIDs = email.mailboxIds.filter(\.value).keys
+            guard let mailboxID else { return mailboxIDs.count == 1 ? .destroy : .keep }
+            guard mailboxIDs.contains(mailboxID) else { return .keep }
+            return mailboxIDs.count == 1 ? .destroy : .takeOut(mailboxID: mailboxID)
         }
-        var goneIDs = current.notFound.filter(requested.contains)
-        var destroyIDs: [String] = []
-        var refiled: [JMAPEmail] = []
-        var leftAlone: [JMAPEmail] = []
-        for var email in current.list where requested.contains(email.id) {
-            guard email.mailboxIds[mailboxID] == true else {
-                leftAlone.append(email)
-                continue
-            }
-            email.mailboxIds[mailboxID] = nil
-            if email.mailboxIds.values.contains(true) {
-                refiled.append(email)
-            } else {
-                destroyIDs.append(email.id)
-            }
-        }
+        try await cache(result, leaving: mailboxID)
+        if let failure = result.failure { throw failure }
+        return result.kept.map(\.id)
+    }
 
-        var failure: JMAPError?
-        if !destroyIDs.isEmpty || !refiled.isEmpty {
-            let patch: [String: JMAPJSONValue] = ["mailboxIds/\(mailboxID)": .null]
-            let result = try await client.setEmails(
-                session: session,
-                accountId: accountId,
-                update: Dictionary(uniqueKeysWithValues: refiled.map { ($0.id, patch) }),
-                destroy: destroyIDs,
-                validateResult: false
-            )
-            let destroyed = Set(result.destroyed ?? [])
-            goneIDs += destroyIDs.filter(destroyed.contains)
-            refiled.removeAll { result.notUpdated?[$0.id] != nil }
-            failure = JMAPClient.firstSetError(in: result)
-                ?? (destroyed.isSuperset(of: destroyIDs) ? nil : .invalidResponse)
-        }
-
-        let gone = Set(goneIDs)
+    /// Applies what the server holds after a removal to memory, disk and open lists.
+    /// - Parameter mailboxID: Mailbox whose open list must drop the emails no longer in it, even when
+    ///   their rows were only on disk.
+    private func cache(_ result: JMAPClient.EmailRemovalResult, leaving mailboxID: String? = nil) async throws {
+        let gone = Set(result.goneIDs)
+        let remaining = result.takenOut + result.kept
         var rows = lock.withLock {
-            var rows = fileCachedEmailsUnlocked(refiled + leftAlone)
+            var rows = fileCachedEmailsUnlocked(remaining)
             for id in gone {
                 emailsByID.removeValue(forKey: id)
                 bodiesByID.removeValue(forKey: id)
@@ -1071,7 +1011,7 @@ public final class JMAPBackend: MailBackend,
             }
             return rows
         }
-        for (folderID, ids) in try await store?.removeMessages(accountID: account.id, messageIDs: goneIDs) ?? [:] {
+        for (folderID, ids) in try await store?.removeMessages(accountID: account.id, messageIDs: result.goneIDs) ?? [:] {
             rows.removed[folderID] = Set(rows.removed[folderID] ?? []).union(ids).sorted()
         }
         try await store?.applyEmailChanges(
@@ -1080,12 +1020,11 @@ public final class JMAPBackend: MailBackend,
             upsertedEmails: rows.upserts,
             destroyedIDs: []
         )
-        // A row that was only on disk still has to leave the open list.
-        let removedHere = gone.union((refiled + leftAlone).map(\.id))
-        rows.removed[mailboxID] = removedHere.isEmpty ? nil : removedHere.sorted()
+        if let mailboxID {
+            let removedHere = gone.union(remaining.map(\.id))
+            rows.removed[mailboxID] = removedHere.isEmpty ? nil : removedHere.sorted()
+        }
         broadcast(rows)
-        if let failure { throw failure }
-        return leftAlone.map(\.id)
     }
 
     // MARK: - Drafts & Outbound Send
@@ -1211,10 +1150,6 @@ public final class JMAPBackend: MailBackend,
             lock.withLock {
                 if let oldRemote = draft.remoteID, oldRemote != createdID {
                     stagedDraftsByRemoteID.removeValue(forKey: oldRemote)
-                    if var existingDrafts = headersByFolderID[draftsMailbox.id] {
-                        existingDrafts.removeAll { $0.id == oldRemote }
-                        headersByFolderID[draftsMailbox.id] = existingDrafts
-                    }
                 }
                 if var existingDrafts = headersByFolderID[draftsMailbox.id] {
                     existingDrafts.removeAll { $0.id == createdID }
@@ -1233,14 +1168,9 @@ public final class JMAPBackend: MailBackend,
                 pruneFolderID: nil,
                 pruneStrictlyNewerThanServerReceivedAt: nil
             )
-            // Destroy the superseded remote draft separately; cleanup failure must not lose the new remoteID.
+            // Remove the superseded remote draft separately; cleanup failure must not lose the new remoteID.
             if let existingRemoteID = draft.remoteID, !existingRemoteID.isEmpty, existingRemoteID != createdID {
-                _ = try? await client.setEmails(
-                    session: session,
-                    accountId: accountId,
-                    destroy: [existingRemoteID]
-                )
-                _ = try? await store?.removeMessages(accountID: account.id, messageIDs: [existingRemoteID])
+                _ = try? await removeServerDraft(existingRemoteID, session: session, accountId: accountId)
             }
             broadcast(.folderRefreshed(folderID: draftsMailbox.id))
             return updatedDraft
@@ -1408,6 +1338,8 @@ public final class JMAPBackend: MailBackend,
     }
 
     /// Destroys a remote JMAP draft (resolving restored local draft IDs to their canonical server ID) and clears staging.
+    ///
+    /// If another client has sent the draft, only the staging is cleared.
     public func discard(draftID: String) async throws {
         enum DiscardTarget {
             case remote(remoteID: String, localID: String?)
@@ -1436,7 +1368,7 @@ public final class JMAPBackend: MailBackend,
         case .localOnly(let localID):
             lock.withLock { clearStagedDraftUnlocked(localID) }
         case .remote(let remoteID, let localID):
-            try await destroyDraft(remoteID: remoteID, localID: localID ?? draftID)
+            try await discardDraft(remoteID: remoteID, localID: localID ?? draftID)
         }
     }
 
@@ -1453,7 +1385,7 @@ public final class JMAPBackend: MailBackend,
             return localID
         }
         guard let confirmedID else { return }
-        try await destroyDraft(remoteID: confirmedID, localID: localID)
+        try await discardDraft(remoteID: confirmedID, localID: localID)
     }
 
     /// Call with `lock` held.
@@ -1463,45 +1395,47 @@ public final class JMAPBackend: MailBackend,
         stagedAttachmentsByID = stagedAttachmentsByID.filter { $0.value.draftID != localID }
     }
 
-    private func destroyDraft(remoteID: String, localID: String) async throws {
+    private func discardDraft(remoteID: String, localID: String) async throws {
         let (session, accountId) = try requireConnectedSession()
         let discarded = lock.withLock { stagedDraftsByLocalID[localID] }
         do {
-            _ = try await client.setEmails(
-                session: session,
-                accountId: accountId,
-                destroy: [remoteID]
-            )
+            try await removeServerDraft(remoteID, session: session, accountId: accountId)
         } catch let error as JMAPError {
-            if case .notFound = error {
-                // Remote draft was already removed on the server; proceed to clear local staging.
-            } else {
-                recordSyncFailure(error)
-                throw error.asMailBackendError()
-            }
+            recordSyncFailure(error)
+            throw error.asMailBackendError()
         }
-        var removedFromFolders: [String] = []
         lock.withLock {
             // Another editor may have staged a newer version while the server worked.
             if stagedDraftsByLocalID[localID] == discarded {
                 stagedDraftsByRemoteID.removeValue(forKey: remoteID)
                 clearStagedDraftUnlocked(localID)
             }
-            emailsByID.removeValue(forKey: remoteID)
-            bodiesByID.removeValue(forKey: remoteID)
-            rawSourceDataByID.removeValue(forKey: remoteID)
-            for (folderID, list) in headersByFolderID where list.contains(where: { $0.id == remoteID }) {
-                headersByFolderID[folderID] = list.filter { $0.id != remoteID }
-                removedFromFolders.append(folderID)
-            }
-        }
-        _ = try? await store?.removeMessages(accountID: account.id, messageIDs: [remoteID])
-        for folderID in removedFromFolders {
-            broadcast(.messagesRemoved(folderID: folderID, messageIDs: [remoteID]))
         }
         if let draftsMailboxID = lock.withLock({ mailboxesByID.values.first(where: { $0.folderRole == .drafts })?.id }) {
             broadcast(.folderRefreshed(folderID: draftsMailboxID))
         }
+    }
+
+    /// Removes an earlier version of a draft from the server after a discard, save or send.
+    ///
+    /// Another client that sends the draft moves the same email ID from Drafts to Sent and clears `$draft`.
+    /// Such an email is kept without an error, and its cached rows follow it.
+    /// - Returns: `false` when the email is still in Drafts, because it is not marked as a draft.
+    @discardableResult
+    private func removeServerDraft(_ remoteID: String, session: JMAPSession, accountId: String) async throws -> Bool {
+        let draftsMailboxIDs = lock.withLock {
+            mailboxesByID.values.filter { $0.folderRole == .drafts }.map(\.id)
+        }
+        let isInDrafts: @Sendable (JMAPEmail) -> Bool = { email in
+            draftsMailboxIDs.contains { email.mailboxIds[$0] == true }
+        }
+        let result = try await client.removeEmails(session: session, accountId: accountId, ids: [remoteID]) {
+            $0.keywords["$draft"] == true && isInDrafts($0) ? .destroy : .keep
+        }
+        // The server is already done, so a failed cache write must not fail the caller.
+        try? await cache(result)
+        if let failure = result.failure { throw failure }
+        return !result.kept.contains(where: isInDrafts)
     }
 
     /// Source-scoped draft discard validating account ownership.
@@ -1608,22 +1542,12 @@ public final class JMAPBackend: MailBackend,
                 warnings.append(.sentCopyAppendFailed)
             }
 
-            // Destroy the prior saved draft only AFTER submission is confirmed.
+            // Remove the prior saved draft only AFTER submission is confirmed.
             // Never turn a post-delivery cleanup error into a failed send.
             let priorRemoteID = draft.remoteID ?? lock.withLock { remoteDraftIDByLocalID[draft.id] }
             if let priorRemoteID, !priorRemoteID.isEmpty, priorRemoteID != sentMessageID {
                 do {
-                    _ = try await client.setEmails(
-                        session: session,
-                        accountId: accountId,
-                        destroy: [priorRemoteID]
-                    )
-                    _ = try? await store?.removeMessages(accountID: account.id, messageIDs: [priorRemoteID])
-                } catch let error as JMAPError {
-                    if case .notFound = error {
-                        // Already deleted on the server.
-                        _ = try? await store?.removeMessages(accountID: account.id, messageIDs: [priorRemoteID])
-                    } else {
+                    if try await !removeServerDraft(priorRemoteID, session: session, accountId: accountId) {
                         warnings.append(.remoteDraftCleanupFailed)
                     }
                 } catch {
@@ -1632,12 +1556,7 @@ public final class JMAPBackend: MailBackend,
             }
 
             lock.withLock {
-                if let priorRemoteID {
-                    stagedDraftsByRemoteID.removeValue(forKey: priorRemoteID)
-                    for (folderID, list) in headersByFolderID where list.contains(where: { $0.id == priorRemoteID }) {
-                        headersByFolderID[folderID] = list.filter { $0.id != priorRemoteID }
-                    }
-                }
+                if let priorRemoteID { stagedDraftsByRemoteID.removeValue(forKey: priorRemoteID) }
                 stagedDraftsByLocalID.removeValue(forKey: draft.id)
                 remoteDraftIDByLocalID.removeValue(forKey: draft.id)
                 stagedAttachmentsByID = stagedAttachmentsByID.filter { $0.value.draftID != draft.id }
