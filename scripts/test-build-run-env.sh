@@ -116,7 +116,8 @@ if ! grep -q 'IMAPAccountConnector(' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
     ! grep -q 'backend.search(' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
     ! grep -q 'allFoldersQuery' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
     ! grep -q 'backend.body(for:' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
-    ! grep -q 'backend.send(draft:' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
+    ! grep -q 'DeliverySmoke(' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
+    ! grep -q 'backend.send(draft:' "$ROOT/scripts/LiveDeliverySmoke.swift" ||
     ! grep -q 'backend.setRead' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
     ! grep -q 'backend.setFlagged' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
     ! grep -q 'backend.move' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
