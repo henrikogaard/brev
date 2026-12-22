@@ -137,6 +137,32 @@ struct ComposeRecoveryProofTests {
         #expect(await probe.bodyReadCount == 0)
     }
 
+    @Test("a stored draft whose last file was removed opens while the server still has the file", arguments: [
+        "stored", "other files", "not stored"
+    ])
+    func removedLastFile(_ state: String) async throws {
+        let header = MessageHeader(
+            id: "message", threadID: "thread", folderID: "DRAFT", from: Correspondent(email: "me@example.org"),
+            subject: "File", snippet: "", date: Date(timeIntervalSince1970: 0), hasAttachments: true
+        )
+        let saved = Draft(id: "local", remoteID: "provider-draft", htmlBody: "Without the file")
+        let file = MIMEMessageAttachment(id: "file", filename: "file.bin", mimeType: "text/plain", data: Data([7]))
+        // The probe has no service for stored files without provider IDs.
+        let probe = DraftLookupProbe(
+            canonical: saved, providerDraftIDs: state == "not stored" ? nil : [:],
+            payloads: state == "other files" ? [file] : []
+        )
+        if state == "stored" {
+            let restored = try await ComposeDraftRestoration.resolve(header: header, backend: probe, sourceID: nil)
+            #expect(restored.draft == saved)
+            #expect(restored.attachments.isEmpty)
+        } else {
+            await #expect(throws: MailBackendError.self) {
+                _ = try await ComposeDraftRestoration.resolve(header: header, backend: probe, sourceID: nil)
+            }
+        }
+    }
+
     @Test("a message the provider no longer lists as a draft is refused without a body read")
     func unmappedDraftRefused() async throws {
         let header = try await Self.inboxHeader()

@@ -364,9 +364,13 @@ public struct GmailMessageHeader: Codable, Sendable, Equatable {
 }
 
 extension GmailMessagePart {
-    /// Gmail can identify a PDF solely by its media type, without a filename.
+    /// Whether this part is another message, with its own text and files.
+    var isAttachedMessage: Bool { mimeType?.caseInsensitiveCompare("message/rfc822") == .orderedSame }
+
+    /// Gmail can identify a PDF or an attached message solely by its media type, without a filename.
     var attachmentFilename: String? {
         if let filename, !filename.isEmpty { return filename }
+        if isAttachedMessage, body?.attachmentID?.isEmpty == false { return "message.eml" }
         return mimeType?.caseInsensitiveCompare("application/pdf") == .orderedSame ? "attachment.pdf" : nil
     }
 

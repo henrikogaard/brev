@@ -2987,8 +2987,17 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             }
             // While it was scheduled, its Gmail draft may have been removed or changed. The message must be found in
             // Drafts either way.
-            guard let record = try? await self.draftStaging.stagedDraft(accountID: self.account.id, draftID: id),
-                  let version = await self.promptServerVersion(of: record) else { return draft }
+            guard var record = try? await self.draftStaging.stagedDraft(accountID: self.account.id, draftID: id) else {
+                return draft
+            }
+            guard let version = await self.promptServerVersion(of: record) else {
+                // The next sync finds out. Until then nobody knows whether Gmail still has this text.
+                if self.liveServerDraftID(of: record) != nil, record.serverTexts != nil, !record.isUnsynced {
+                    record.isUnsynced = true
+                    try? await self.setStored(record, lease: lease)
+                }
+                return draft
+            }
             _ = try? await self.settle(record, as: version, lease: lease)
             return await (try? self.draftStaging.draft(accountID: self.account.id, draftID: id)) ?? draft
         }
@@ -3311,6 +3320,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         for id in messageIDs {
             originals[id] = try await Set(canonicalMessage(id).labelIDs)
         }
+        let drafts = destination.role == .trash ? await storedDrafts(behind: messageIDs) : []
         var queued: PendingMutation?
         var moved: [String] = []
         do {
@@ -3346,6 +3356,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 }
             }
             restoredFromTrash(restored)
+            await putBack(drafts)
             try await refreshStoredMessages(restored)
             return Dictionary(messageIDs.map { ($0, $0) }, uniquingKeysWith: { first, _ in first })
         }
@@ -4227,10 +4238,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 let texts = record.serverTexts ?? [own]
                 if let given = texts.last(where: { $0.message == digest }) {
                     known.serverTexts = [given]
-                } else if digest == own.message {
-                    known.serverTexts = [GmailServerText(message: digest, draft: "")]
                 } else {
-                    return .changed(message)
+                    let isOwn = digest == own.message ? true : await isWritten(message, from: record)
+                    guard isOwn else { return .changed(message) }
+                    known.serverTexts = [GmailServerText(message: digest, draft: "")]
                 }
                 known.messageID = messageID
                 found = message
@@ -4240,6 +4251,25 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             return .known(known, found)
         }
         throw GmailAPIError.transportFailure
+    }
+
+    /// Whether Brev on this device gave Gmail this version of a draft whose stored version is unknown. 0.3.0 recorded
+    /// neither the version nor a failed edit, so only the message itself can tell.
+    ///
+    /// Brev names every message after the local ID of its draft and marks where the text begins in its own way. Another
+    /// app writes both anew. Gmail may replace the name. For a scheduled message the mark is then enough, because the
+    /// text was finished.
+    private func isWritten(_ message: GmailMessage, from record: GmailStagedDraft) async -> Bool {
+        guard record.messageID == nil, let payload = message.payload,
+              ([payload] + payload.parts.prefix(1)).contains(where: { part in
+                  part.mimeType?.lowercased() == "multipart/alternative"
+                      && Self.headerMap(part.headers)["content-type"]?.contains("boundary=\"text-") == true
+              }) else { return false }
+        let header = Self.header(from: message, folderID: Self.draftsFolder.id, labels: [])
+        let name = MIMEMessageBuilder.messageIDHeaderValue(draftID: record.draft.id, fromEmail: header.from.email)
+        if header.messageID == name { return true }
+        guard header.messageID?.hasPrefix("<brev-") != true else { return false }
+        return await scheduledDraftIDs().contains(record.draft.id)
     }
 
     /// The version when Gmail answers soon, for an action that must not wait for it.
@@ -4257,7 +4287,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     private static func textDigest(of message: GmailMessage) -> String {
-        GmailServerText.message(header: header(from: message, folderID: draftsFolder.id, labels: []), body: body(from: message))
+        GmailServerText.message(
+            header: header(from: message, folderID: draftsFolder.id, labels: []), body: body(from: message, isDraft: true)
+        )
     }
 
     /// Records a text right before Gmail gets it, so Brev recognizes its own version when the answer is lost.
@@ -4376,9 +4408,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         ))
     }
 
-    /// Moving a draft to Trash ends the Gmail draft. Text that Gmail lacks stays as a draft on this device, and a
-    /// scheduled message still goes out. A move can have waited for a network since `requestedAt`. Text that was
-    /// saved, or whose schedule was canceled, after that stays too.
+    /// Moving a draft to Trash ends the Gmail draft, and its text and files leave this device. Text that Gmail lacks
+    /// stays as a draft here, and a scheduled message still goes out. A move can have waited for a network since
+    /// `requestedAt`. Text that was saved, or whose schedule was canceled, after that stays too.
     private func movedToTrash(_ messageID: String, requestedAt: Date? = nil) async {
         let records = await (try? draftStaging.stagedDrafts(accountID: account.id)) ?? []
         let known = lock.withLock { draftMessageIDs.first { $0.value.contains(messageID) }?.key }
@@ -4393,11 +4425,15 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                   stored.draft.remoteID == id else { return }
             // Opening a version from Gmail stores it, but that is not a change.
             let isNewer = !stored.isServerCopy && requestedAt.map { $0 < stored.savedAt ?? .distantPast } ?? false
-            guard stored.isUnsynced || isScheduled || isNewer else { return }
+            guard stored.isUnsynced || isScheduled || isNewer else {
+                // An earlier build did not record a failed edit, so its text stays.
+                if stored.serverTexts != nil { try await self.removeStored(stored, lease: lease) }
+                return
+            }
             if !isNewer, await stored.serverTexts == [self.text(of: stored)] {
                 // The user deleted exactly this text, although an action with it had failed.
                 stored.isUnsynced = false
-                guard isScheduled else { return try await self.setStored(stored, lease: lease) }
+                guard isScheduled else { return try await self.removeStored(stored, lease: lease) }
                 stored = try await self.withoutSyncedEdit(stored, lease: lease)
             }
             _ = try await self.release(stored, lease: lease)
@@ -4417,6 +4453,40 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         return kept
     }
 
+    /// The stored drafts of these messages, so Undo of a move to Trash can put them back as they were.
+    private func storedDrafts(behind messageIDs: [String]) async -> [RemovedDraft] {
+        let ids = lock.withLock { draftMessageIDs.filter { !Set($0.value).isDisjoint(with: messageIDs) }.map(\.key) }
+        var drafts: [RemovedDraft] = []
+        for record in await (try? draftStaging.stagedDrafts(accountID: account.id)) ?? [] {
+            guard ids.contains(record.draft.remoteID ?? "") || messageIDs.contains(record.messageID ?? "") else { continue }
+            await drafts.append(RemovedDraft(record: record, files: ownedFiles(of: record)))
+        }
+        return drafts
+    }
+
+    /// Undoes the removal of stored drafts, unless something newer is stored for the same draft. If this fails, opening
+    /// the row downloads the draft again.
+    private func putBack(_ drafts: [RemovedDraft]) async {
+        for removed in drafts {
+            let draft = removed.record.draft
+            let identifiers = [draft.id, draft.remoteID ?? ""]
+            _ = try? await draftOperations.withOperation(identifiers: identifiers) { lease in
+                for id in identifiers where !id.isEmpty {
+                    guard try await self.draftStaging.stagedDraft(accountID: self.account.id, draftID: id) == nil else { return }
+                }
+                try await self.draftOperations.withStaging(lease) { try await self.put(removed.files, removed.record) }
+            }
+        }
+    }
+
+    private func removeStored(_ record: GmailStagedDraft, lease: GmailDraftOperationCoordinator.Lease) async throws {
+        // A window can still hold this text, and an earlier Gmail draft of it may have been sent.
+        if record.lostRemoteID != nil, let id = record.draft.remoteID { lock.withLock { goneServerDrafts[id] = true } }
+        try await draftOperations.withStaging(lease) {
+            try await self.draftStaging.removeDraft(accountID: self.account.id, draftID: record.draft.id)
+        }
+    }
+
     private func restoredFromTrash(_ messageIDs: [String]) {
         lock.withLock {
             for (id, known) in draftMessageIDs where !Set(known).isDisjoint(with: messageIDs) {
@@ -4426,7 +4496,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     /// After a sync, finds out what happened to the Gmail drafts of text that waits here, and of scheduled messages.
-    /// Without this, text whose Gmail draft was deleted or sent elsewhere could be missing from Drafts.
+    /// Without this, text whose Gmail draft was deleted or sent elsewhere could be missing from Drafts. Text that was in
+    /// Gmail is removed here with its files once its draft there is gone.
     ///
     /// Gmail is asked only when Drafts has no row for the stored version: about the drafts whose message just changed,
     /// and in the first sync about all of them. That happens before the draft is locked, so a save never waits for it.
@@ -4436,34 +4507,31 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             guard let remoteID = liveServerDraftID(of: record) else { continue }
             let isScheduled = scheduled.contains(record.draft.id)
             let isWaiting = record.isUnsynced || isScheduled
-            guard isWaiting || record.isServerCopy else { continue }
+            // An earlier build did not record a failed edit, so its text stays until the draft is opened.
+            guard isWaiting || record.serverTexts != nil else { continue }
             let hasChanged = changedIDs == nil || record.messageID.map { changedIDs?.contains($0) == true } ?? false
-            var version: ServerVersion?
+            let version: ServerVersion
             if await hasRow(record) {
                 // Gmail still has the version this text builds on. That can be this very text.
                 guard record.isUnsynced, record.serverTexts?.count == 1 else { continue }
                 var known = record
                 known.isUnsynced = await record.serverTexts != [text(of: record)]
                 version = .known(known)
-            } else if isWaiting, hasChanged || isFirstSync {
-                version = try? await serverVersion(of: record)
-            } else if isWaiting || changedIDs == nil || !hasChanged {
-                continue
-            }
-            let found = version
+            } else if hasChanged || isFirstSync, let found = try? await serverVersion(of: record) {
+                version = found
+            } else { continue }
             // A composer that owns the draft right now finds out by itself.
             _ = try? await draftOperations.withOperation(identifiers: [record.draft.id, remoteID]) { lease in
-                if let found {
-                    try await self.settle(record, as: found, lease: lease)
-                } else if !isWaiting,
-                          try await self.draftStaging.stagedDraft(
-                              accountID: self.account.id, draftID: record.draft.id
-                          ) == record {
-                    // Gmail replaced or removed a version that was only opened here, so nothing needs its files.
-                    try await self.draftOperations.withStaging(lease) {
-                        try await self.draftStaging.removeDraft(accountID: self.account.id, draftID: record.draft.id)
-                    }
+                if isWaiting { return try await self.settle(record, as: version, lease: lease) }
+                switch version {
+                case .gone: break
+                // A version that was only opened here holds nothing that Gmail lacks.
+                case .changed where record.isServerCopy: break
+                case .known, .changed: return
                 }
+                guard try await self.draftStaging.stagedDraft(accountID: self.account.id, draftID: record.draft.id) == record
+                else { return }
+                try await self.removeStored(record, lease: lease)
             }
         }
     }
@@ -4494,10 +4562,11 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                                    replacing old: GmailStagedDraft?) async throws -> Draft {
         guard let payload = message.payload else { throw GmailAPIError.malformedResponse }
         let header = Self.header(from: message, folderID: Self.draftsFolder.id, labels: [])
-        let body = Self.body(from: message)
-        // Never show an empty draft for a text that Gmail did not hand over.
-        guard body.html != nil || body.plainText != nil || !Self.hasUnreadText(payload) else {
-            throw GmailAPIError.malformedResponse
+        let body = Self.body(from: message, isDraft: true)
+        // Saving replaces the whole message, so nothing in it may be missing from the editor.
+        let pieces = Self.unlistedPieces(payload)
+        guard pieces == 0 || pieces == 1 && (body.html != nil || body.plainText != nil) else {
+            throw Self.unreadableDraftError
         }
         let html = body.html ?? GmailServerText.html(fromPlainText: body.plainText ?? "")
         let localID = UUID().uuidString
@@ -4568,16 +4637,28 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     private func put(_ files: [GmailStagedAttachment], _ record: GmailStagedDraft) async throws {
-        for file in files {
-            try await draftStaging.setAttachment(file, accountID: account.id)
-        }
-        try await draftStaging.setStagedDraft(record, accountID: account.id)
+        try await draftStaging.setStagedDraft(record, files: files, accountID: account.id)
     }
 
-    /// Whether a text part came without its text.
-    private static func hasUnreadText(_ part: GmailMessagePart) -> Bool {
-        let isText = part.mimeType?.lowercased().hasPrefix("text/") == true && part.resolvedAttachmentFilename == nil
-        return isText && part.body?.data == nil && (part.body?.size ?? 0) > 0 || part.parts.contains(where: hasUnreadText)
+    /// How many pieces of a message are not listed as files. `MessageBody` holds the text of one such piece. An app that
+    /// puts a file between two paragraphs makes two, and an attached message that cannot be downloaded counts as two.
+    private static func unlistedPieces(_ part: GmailMessagePart) -> Int {
+        if part.resolvedAttachmentFilename != nil { return 0 }
+        if part.isAttachedMessage { return 2 }
+        let isContainer = part.mimeType?.lowercased().hasPrefix("multipart/") == true
+        guard isContainer || !part.parts.isEmpty else {
+            return part.body?.data?.isEmpty == false || (part.body?.size ?? 0) > 0 ? 1 : 0
+        }
+        let pieces = part.parts.map(unlistedPieces)
+        // The alternatives are versions of the same text.
+        return part.mimeType?.lowercased() == "multipart/alternative" ? pieces.max() ?? 0 : pieces.reduce(0, +)
+    }
+
+    private static var unreadableDraftError: MailBackendError {
+        .backendSpecific(message: String(
+            localized: "Brev can't show everything in this draft, and saving it here would remove the rest. The draft was left unchanged. Continue in the app you wrote it in.",
+            bundle: .module
+        ))
     }
 
     // MARK: Rows of stored drafts
@@ -5725,14 +5806,22 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         )
     }
 
-    private static func body(from message: GmailMessage) -> MessageBody {
+    /// The reader also lists the files inside an attached message. In a draft they belong to the attached message alone.
+    private static func body(from message: GmailMessage, isDraft: Bool = false) -> MessageBody {
         guard let payload = message.payload else {
             return MessageBody(messageID: message.id)
         }
         var plain: String?
         var html: String?
         var attachments: [Attachment] = []
-        collectParts(payload, messageID: message.id, plain: &plain, html: &html, attachments: &attachments)
+        collectParts(
+            payload, messageID: message.id, plain: &plain, html: &html, attachments: &attachments, opensMessages: !isDraft
+        )
+        if !isDraft, plain == nil, html == nil {
+            // A message without text of its own shows the text of what comes with it, when Gmail sent that along.
+            var listed: [Attachment] = []
+            collectParts(payload, messageID: message.id, plain: &plain, html: &html, attachments: &listed, readsFiles: true)
+        }
         let headers = headerMap(payload.headers)
         let parsedUnsubscribe = ListUnsubscribeOptions.parse(
             listUnsubscribe: headers["list-unsubscribe"],
@@ -5761,11 +5850,17 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         html: inout String?,
         attachments: inout [Attachment],
         path: String = "mime:0",
-        inRelatedContainer: Bool = false
+        inRelatedContainer: Bool = false,
+        inFile: Bool = false,
+        opensMessages: Bool = true,
+        readsFiles: Bool = false
     ) {
         let mimeType = part.mimeType?.lowercased() ?? ""
         let childInRelated = inRelatedContainer || mimeType == "multipart/related"
-        for (index, child) in part.parts.enumerated() {
+        // The text in a file or an attached message is not the text of this message.
+        let isFile = inFile || part.isAttachedMessage || part.attachmentFilename != nil
+        let children = part.isAttachedMessage && !opensMessages ? [] : part.parts
+        for (index, child) in children.enumerated() {
             collectParts(
                 child,
                 messageID: messageID,
@@ -5773,12 +5868,19 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 html: &html,
                 attachments: &attachments,
                 path: "\(path).\(index)",
-                inRelatedContainer: childInRelated
+                inRelatedContainer: childInRelated,
+                inFile: isFile,
+                opensMessages: opensMessages,
+                readsFiles: readsFiles
             )
         }
-        if mimeType == "text/plain", let data = part.body?.data.flatMap(decodeBase64URL) {
+        if isFile, !readsFiles {
+            // Listed below.
+        } else if mimeType == "text/plain", let data = part.body?.data.flatMap(decodeBase64URL),
+                  !data.isEmpty || plain == nil {
             plain = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
-        } else if mimeType == "text/html", let data = part.body?.data.flatMap(decodeBase64URL) {
+        } else if mimeType == "text/html", let data = part.body?.data.flatMap(decodeBase64URL),
+                  !data.isEmpty || html == nil {
             html = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
         }
         if let filename = part.resolvedAttachmentFilename, let key = part.attachmentKey(at: path) {
@@ -6055,8 +6157,16 @@ extension GmailAPIBackend: DraftIdentityResolving {
         let message: GmailMessage?
         let stored = try await draftStaging.stagedDraft(accountID: account.id, draftID: id)
         if let stored {
-            guard stored.messageID != messageID, case .changed(let changed) = try await serverVersion(of: stored)
-            else { return }
+            guard stored.messageID != messageID else { return }
+            let version = try await serverVersion(of: stored)
+            guard case .changed(let changed) = version else {
+                guard case .known = version else { return }
+                // Remember the version, so Drafts keeps one row when a later edit fails.
+                _ = try? await draftOperations.withOperation(identifiers: [stored.draft.id, id]) { lease in
+                    try await self.settle(stored, as: version, lease: lease)
+                }
+                return
+            }
             message = changed
         } else {
             message = try await transport.getMessage(messageID: messageID, format: .full)

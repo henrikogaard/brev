@@ -30,7 +30,7 @@ enum ComposeCompletionPresentation {
     static var draftKeptSeparatelyStatus: MailRootStatus {
         MailRootStatus(
             message: String(
-                localized: "A draft was changed in another app. Brev saved your text as a separate draft and left the other version unchanged.",
+                localized: "A draft has another version on the server, probably from another app. Brev saved your text as a separate draft and left the other version unchanged.",
                 bundle: .module
             ),
             tone: .warning

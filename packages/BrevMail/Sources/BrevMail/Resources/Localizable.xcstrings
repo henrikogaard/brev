@@ -7972,13 +7972,13 @@
         }
       }
     },
-    "A draft was changed in another app. Brev saved your text as a separate draft and left the other version unchanged.": {
+    "A draft has another version on the server, probably from another app. Brev saved your text as a separate draft and left the other version unchanged.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Et utkast ble endret i en annen app. Brev lagret teksten din som et eget utkast og lot den andre versjonen være uendret."
+            "value": "Et utkast har en annen versjon på serveren, trolig fra en annen app. Brev lagret teksten din som et eget utkast og lot den andre versjonen være uendret."
           }
         }
       }

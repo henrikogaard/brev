@@ -149,9 +149,18 @@ enum ComposeDraftRestoration {
                 // The row can be older than the draft, which may have lost its files in another app since.
                 let current = await backend.extensionService(CachedMessageHeaderProviding.self)?
                     .cachedMessageHeader(messageID: header.id, folderID: header.folderID)
-                guard current?.hasAttachments == false else {
-                    throw MailBackendError.backendSpecific(message: unavailableMessage)
+                var hasNoFiles = current?.hasAttachments == false
+                if !hasNoFiles, let service = backend.extensionService(LocalDraftAttachmentProviding.self) {
+                    // The server can also still have a file that was removed here in a save that failed. The backend
+                    // answers only for a draft that is stored here in full.
+                    let files = if let sourceID {
+                        try? await service.localDraftAttachments(for: staged, sourceID: sourceID)
+                    } else {
+                        try? await service.localDraftAttachments(for: staged)
+                    }
+                    hasNoFiles = files?.isEmpty == true
                 }
+                guard hasNoFiles else { throw MailBackendError.backendSpecific(message: unavailableMessage) }
             }
             if let message = validationError(draft: staged, attachments: attachments) {
                 throw MailBackendError.backendSpecific(message: message)

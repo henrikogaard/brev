@@ -638,6 +638,23 @@
         }
       }
     },
+    "Brev can't show everything in this draft, and saving it here would remove the rest. The draft was left unchanged. Continue in the app you wrote it in.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev can't show everything in this draft, and saving it here would remove the rest. The draft was left unchanged. Continue in the app you wrote it in."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kan ikke vise alt i dette utkastet, og resten ville forsvinne om du lagret det her. Utkastet er uendret. Fortsett i appen du skrev det i."
+          }
+        }
+      }
+    },
     "This draft was changed in another app, so that version was not deleted. Discard again to remove only the text you see here.": {
       "extractionState": "manual",
       "localizations": {

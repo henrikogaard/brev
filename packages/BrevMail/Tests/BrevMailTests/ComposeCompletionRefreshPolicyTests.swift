@@ -193,7 +193,8 @@ struct ComposeCompletionRefreshPolicyTests {
     func separateDraftIsTold() {
         let status = ComposeCompletionPresentation.draftKeptSeparatelyStatus
         #expect(status.tone == .warning)
-        #expect(status.message.contains("changed in another app"))
+        // Brev does not always know who wrote the other version.
+        #expect(status.message.contains("another version on the server, probably from another app"))
         #expect(status.message.contains("separate draft"))
     }
 

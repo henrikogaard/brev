@@ -94,6 +94,23 @@ public struct GmailStagedDraft: Codable, Sendable, Equatable {
         try container.encodeIfPresent(savedAt, forKey: .savedAt)
     }
 
+    /// Whether a file fits beside the stored ones, given with their sizes. Files of other drafts that Gmail has too do
+    /// not count, so a draft that was only opened or saved never keeps a new message from getting its file.
+    static func hasRoom(
+        for file: GmailStagedAttachment, among sizes: [String: Int], limit: Int, records: () throws -> [Self]
+    ) rethrows -> Bool {
+        // The same file under another draft takes no more room.
+        if let old = sizes[file.id], old >= file.data.count { return true }
+        let others = sizes.filter { $0.key != file.id }
+        let room = limit - file.data.count
+        if others.values.reduce(0, +) <= room { return true }
+        let synced = try records().filter {
+            !$0.isUnsynced && $0.draft.id != file.draftID && $0.draft.remoteID != file.draftID
+        }
+        let inGmail = Set(synced.flatMap(\.draft.attachmentIDs))
+        return others.filter { !inGmail.contains($0.key) }.values.reduce(0, +) <= room
+    }
+
     /// Another text for the same Gmail draft and schedule. Gmail may lack it.
     func holding(_ text: Draft) -> Self {
         var record = self
@@ -201,13 +218,16 @@ public protocol GmailDraftStagingStore: Sendable {
     func stagedDraft(accountID: String, draftID: String) async throws -> GmailStagedDraft?
     /// Persists a draft under its local and remote IDs.
     func setStagedDraft(_ record: GmailStagedDraft, accountID: String) async throws
+    /// Persists a draft together with all its files, or nothing. Only the files of this draft count toward the byte cap.
+    func setStagedDraft(_ record: GmailStagedDraft, files: [GmailStagedAttachment], accountID: String) async throws
     /// Returns every stored draft that can be read.
     func stagedDrafts(accountID: String) async throws -> [GmailStagedDraft]
     /// Returns the local IDs of the drafts with text or files that Gmail may lack, also those that cannot be read.
     func unsyncedDraftIDs(accountID: String) async throws -> Set<String>
     /// Returns one staged attachment.
     func attachment(accountID: String, attachmentID: String) async throws -> GmailStagedAttachment?
-    /// Stores one staged attachment or throws when the byte cap is exceeded.
+    /// Stores one staged attachment or throws when the byte cap is exceeded. Files of other drafts that Gmail has too
+    /// do not count.
     func setAttachment(_ attachment: GmailStagedAttachment, accountID: String) async throws
     /// Removes a draft and all attachments owned by it.
     func removeDraft(accountID: String, draftID: String) async throws
@@ -232,7 +252,6 @@ public actor InMemoryGmailDraftStagingStore: GmailDraftStagingStore {
     private let maxBytes: Int
     private var drafts: [String: [String: GmailStagedDraft]] = [:]
     private var attachments: [String: [String: GmailStagedAttachment]] = [:]
-    private var byteCounts: [String: Int] = [:]
 
     /// Creates staging with a 25 MiB aggregate attachment limit by default.
     public init(maxBytes: Int = 25 * 1024 * 1024) {
@@ -248,6 +267,19 @@ public actor InMemoryGmailDraftStagingStore: GmailDraftStagingStore {
         accountDrafts[record.draft.id] = record
         if let remoteID = record.draft.remoteID { accountDrafts[remoteID] = record }
         drafts[accountID] = accountDrafts
+    }
+
+    public func setStagedDraft(_ record: GmailStagedDraft, files: [GmailStagedAttachment], accountID: String) throws {
+        guard files.allSatisfy({ !$0.id.isEmpty && !$0.draftID.isEmpty }) else {
+            throw GmailDraftStagingError.invalidIdentifier
+        }
+        guard files.reduce(0, { $0 + $1.data.count }) <= maxBytes else {
+            throw GmailDraftStagingError.capacityExceeded(limit: maxBytes)
+        }
+        for file in files {
+            attachments[accountID, default: [:]][file.id] = file
+        }
+        setStagedDraft(record, accountID: accountID)
     }
 
     public func stagedDrafts(accountID: String) -> [GmailStagedDraft] {
@@ -276,13 +308,11 @@ public actor InMemoryGmailDraftStagingStore: GmailDraftStagingStore {
         guard !attachment.id.isEmpty, !attachment.draftID.isEmpty else {
             throw GmailDraftStagingError.invalidIdentifier
         }
-        let oldSize = attachments[accountID]?[attachment.id]?.data.count ?? 0
-        let nextCount = (byteCounts[accountID] ?? 0) - oldSize + attachment.data.count
-        guard nextCount <= maxBytes else {
-            throw GmailDraftStagingError.capacityExceeded(limit: maxBytes)
-        }
+        let sizes = (attachments[accountID] ?? [:]).mapValues(\.data.count)
+        guard GmailStagedDraft.hasRoom(for: attachment, among: sizes, limit: maxBytes, records: {
+            stagedDrafts(accountID: accountID)
+        }) else { throw GmailDraftStagingError.capacityExceeded(limit: maxBytes) }
         attachments[accountID, default: [:]][attachment.id] = attachment
-        byteCounts[accountID] = nextCount
     }
 
     public func removeDraft(accountID: String, draftID: String) {
@@ -290,14 +320,11 @@ public actor InMemoryGmailDraftStagingStore: GmailDraftStagingStore {
         let stored = accountDrafts[draftID]
         let IDs = Set([draftID, stored?.draft.id, stored?.draft.remoteID].compactMap { $0 })
         drafts[accountID] = accountDrafts.filter { !IDs.contains($0.key) && !IDs.contains($0.value.draft.id) }
-        let owned = attachments[accountID]?.filter { IDs.contains($0.value.draftID) } ?? [:]
-        byteCounts[accountID] = max(0, (byteCounts[accountID] ?? 0) - owned.values.reduce(0) { $0 + $1.data.count })
         attachments[accountID] = attachments[accountID]?.filter { !IDs.contains($0.value.draftID) }
     }
 
     public func clear(accountID: String) {
         drafts[accountID] = nil
         attachments[accountID] = nil
-        byteCounts[accountID] = nil
     }
 }
