@@ -26,7 +26,7 @@ struct ComposeOpenDraftsTests {
         }
     }
 
-    private static let source = MailSourceID(accountID: "account", mailboxID: "account")
+    private nonisolated static let source = MailSourceID(accountID: "account", mailboxID: "account")
 
     private func serverID(_ remoteID: String, in source: MailSourceID = source) -> ComposeOpenDrafts.ServerID {
         ComposeOpenDrafts.ServerID(sourceID: source, remoteID: remoteID)
