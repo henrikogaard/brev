@@ -109,6 +109,55 @@ struct GmailSyncReconcilerTests {
         #expect(await client.requestedMessageIDs().sorted() == ["m1", "m2"])
     }
 
+    @Test("a bounded resync preserves older mail until Gmail confirms removal", arguments: [false, true])
+    func boundedResync(sqlite: Bool) async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store: any GmailReadCacheStore
+        if sqlite {
+            store = try SQLiteGmailAccountStore(databaseURL: url)
+        } else {
+            store = InMemoryGmailAccountStore()
+        }
+        let profile = GmailProfile(emailAddress: "user@example.com", historyID: "30")
+        let fresh = GmailMessage(id: "new", labelIDs: ["INBOX"])
+        let labels = [GmailLabel(id: "INBOX", name: "Inbox", type: "system")]
+        try await store.replaceSnapshot(GmailAccountSnapshot(
+            accountID: "acct", state: GmailAccountState(accountID: "acct", emailAddress: profile.emailAddress, historyID: "1"),
+            labels: labels + [GmailLabel(id: "gone", name: "Gone", type: "user")],
+            messages: [GmailMessage(id: "old", labelIDs: ["INBOX", "gone"]), GmailMessage(id: "missing")]
+        ))
+        try await store.storeRawSource("Saved source", accountID: "acct", messageID: "old")
+        try await store.storeRawSource("Removed source", accountID: "acct", messageID: "missing")
+        let part = "gmail-attachment:missing:part-1"
+        try await store.storeAttachment(Data([1, 2]), accountID: "acct", attachmentID: part)
+        let client = FakeGmailClient(
+            profile: profile, labels: labels,
+            messagePages: [GmailMessagePage(messages: [.init(id: "new"), .init(id: "missing")], nextPageToken: "more")],
+            messages: ["new": fresh], detailErrors: ["missing": .httpFailure(statusCode: 404)]
+        )
+        let reconciler = GmailSyncReconciler(
+            client: client, store: store, accountID: "acct", configuration: GmailSyncConfiguration(maxInitialMessages: 2)
+        )
+        let outcome = try await reconciler.fullSyncWithCoverage()
+        #expect(!outcome.complete)
+        #expect(try await store.accountState(accountID: "acct") == outcome.state)
+        #expect(outcome.state.historyID == "30")
+        #expect(try await store.messages(accountID: "acct").map(\.id).sorted() == ["new", "old"])
+        #expect(try await store.message(accountID: "acct", messageID: "old")?.labelIDs == ["INBOX"])
+        #expect(try await store.cachedRawSource(accountID: "acct", messageID: "old") == "Saved source")
+        #expect(try await store.cachedRawSource(accountID: "acct", messageID: "missing") == nil)
+        #expect(try await store.cachedAttachment(accountID: "acct", attachmentID: part) == nil)
+        #expect(await client.listMessageRequestCount() == 1)
+
+        let complete = FakeGmailClient(profile: profile, labels: labels, messagePages: [
+            GmailMessagePage(messages: [.init(id: "new")])
+        ], messages: ["new": fresh])
+        _ = try await GmailSyncReconciler(client: complete, store: store, accountID: "acct").fullSync()
+        #expect(try await store.messages(accountID: "acct").map(\.id) == ["new"])
+        #expect(try await store.cachedRawSource(accountID: "acct", messageID: "old") == nil)
+    }
+
     @Test("full sync requests the metadata headers needed by cached headers")
     func fullSyncRequestsRequiredMetadataHeaders() async throws {
         let client = FakeGmailClient(

@@ -366,6 +366,60 @@ struct GmailAPIMutationTests {
         #expect(await client.deleteCount() == 0)
     }
 
+    @Test("repeated Inbox IDs are trashed once and never permanently deleted")
+    func duplicateTrashTargets() async throws {
+        let client = MutationClient(messages: [Self.message(labels: ["INBOX"])])
+        let store = InMemoryGmailAccountStore()
+        let backend = try await Self.backend(client: client, store: store)
+        try await backend.delete(messageIDs: ["m1", "m1"])
+        #expect(await client.trashCount() == 1)
+        #expect(await client.deleteCount() == 0)
+        #expect(try await store.messageLabelIDs(accountID: Self.account.id, messageID: "m1") == ["TRASH"])
+    }
+
+    @Test("a complete trash acknowledgement needs no second network request")
+    func acknowledgedTrash() async throws {
+        let second = GmailMessage(id: "m2", labelIDs: ["INBOX"])
+        let client = MutationClient(messages: [Self.message(labels: ["INBOX"]), second])
+        let store = InMemoryGmailAccountStore()
+        let backend = try await Self.backend(client: client, store: store)
+        try await store.apply(GmailStoreDelta(accountID: Self.account.id, upsertedMessages: [second]))
+        await client.rejectReads()
+        try await backend.delete(messageIDs: ["m1", "m2"])
+        #expect(await client.trashCount() == 2)
+        for id in ["m1", "m2"] {
+            #expect(try await store.messageLabelIDs(accountID: Self.account.id, messageID: id) == ["TRASH"])
+        }
+    }
+
+    @Test("retrying a mixed selection only trashes the outstanding messages")
+    func partialTrashRetry() async throws {
+        let prior = Self.message(labels: ["TRASH"])
+        let inbox = GmailMessage(id: "m2", labelIDs: ["INBOX"])
+        let client = MutationClient(messages: [prior, inbox])
+        let store = InMemoryGmailAccountStore()
+        let backend = try await Self.backend(client: client, store: store)
+        try await store.apply(GmailStoreDelta(accountID: Self.account.id, upsertedMessages: [inbox]))
+        try await backend.delete(messageIDs: ["m1", "m2", "m1"])
+        #expect(await client.deleteCount() == 0)
+        #expect(await client.trashCount() == 1)
+        for id in ["m1", "m2"] {
+            #expect(try await store.messageLabelIDs(accountID: Self.account.id, messageID: id) == ["TRASH"])
+        }
+    }
+
+    @Test("a message restored on another device cannot be deleted from a stale Trash view")
+    func restoredBeforeDelete() async throws {
+        let client = MutationClient(messages: [Self.message(labels: ["TRASH"])])
+        let store = InMemoryGmailAccountStore()
+        let backend = try await Self.backend(client: client, store: store)
+        _ = try await client.untrashMessage(id: "m1")
+        await #expect(throws: MailBackendError.self) { try await backend.delete(messageIDs: ["m1"]) }
+        #expect(await client.deleteCount() == 0)
+        #expect(await client.trashCount() == 0)
+        #expect(try await store.messageLabelIDs(accountID: Self.account.id, messageID: "m1") == ["INBOX"])
+    }
+
     @Test("junk, trash, restore, and scope-gated permanent delete are native")
     func junkTrashRestoreAndPermanentDelete() async throws {
         let client = MutationClient(messages: [Self.message(labels: ["INBOX"])])
@@ -796,6 +850,7 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
     let labelCatalog: [GmailLabel]
     let messageSnapshot: GmailMessage?
     private let shouldFailWrites: Bool
+    private var readsRejected = false
     private var trashOperations = 0
     private var permanentDeletes = 0
     private var createdNames: [String] = []
@@ -884,8 +939,14 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
         return GmailMessagePage()
     }
 
+    func rejectReads() { readsRejected = true }
+
     func getMessage(id: String, format: GmailMessageFormat,
-                    metadataHeaders: [String]) async throws -> GmailMessage { try message(id: id) }
+                    metadataHeaders: [String]) async throws -> GmailMessage {
+        if readsRejected { throw URLError(.timedOut) }
+        return try message(id: id)
+    }
+
     func getMessage(messageID: String, format: GmailMessageFormat) async throws -> GmailMessage { try message(id: messageID) }
     func getAttachment(messageID: String, attachmentID: String) async throws -> GmailAttachment { GmailAttachment(
         id: attachmentID,

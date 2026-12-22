@@ -973,6 +973,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                         bindings: [.text(delta.accountID), .text(messageID)]
                     )
                 }
+                try removeStoredParts(accountID: delta.accountID, messageIDs: Set(delta.removedMessageIDs))
                 try updateState(
                     accountID: delta.accountID,
                     historyID: delta.historyID,
@@ -1377,37 +1378,42 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         )
     }
 
+    /// Runs inside the caller's transaction, alongside the message and cursor update.
+    private func removeStoredParts(accountID: String, messageIDs: Set<String>) throws {
+        let sortedIDs = messageIDs.sorted()
+        // Delete in bounded 200-ID batches inside one transaction so retention
+        // sweeps over 500+ messages stay constant-depth in SQLite's parser.
+        for start in stride(from: 0, to: sortedIDs.count, by: Self.sqlBatchSize) {
+            let slice = sortedIDs[start ..< min(start + Self.sqlBatchSize, sortedIDs.count)]
+            let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+            var bindings: [Binding] = [.text(accountID)]
+            bindings.append(contentsOf: slice.map { .text($0) })
+            try execute(
+                "DELETE FROM gmail_bodies WHERE account_id = ? AND message_id IN (\(placeholders));",
+                bindings: bindings
+            )
+            try execute(
+                "DELETE FROM gmail_raw_sources WHERE account_id = ? AND message_id IN (\(placeholders));",
+                bindings: bindings
+            )
+            var attachmentBindings: [Binding] = [.text(accountID)]
+            attachmentBindings.append(contentsOf: slice.map { .text($0) })
+            attachmentBindings.append(contentsOf: slice.map { .text($0) })
+            try execute("""
+            DELETE FROM gmail_attachments
+            WHERE account_id = ?
+              AND (attachment_id IN (\(placeholders)) OR message_id IN (\(placeholders)));
+            """, bindings: attachmentBindings)
+        }
+    }
+
     public func removeCachedContent(accountID: String, messageIDs: Set<String>) async throws {
         try validate(accountID: accountID)
         try lock.withLock {
             guard !messageIDs.isEmpty else { return }
-            let sortedIDs = messageIDs.sorted()
             try begin()
             do {
-                // Delete in bounded 200-ID batches inside one transaction so retention
-                // sweeps over 500+ messages stay constant-depth in SQLite's parser.
-                for start in stride(from: 0, to: sortedIDs.count, by: Self.sqlBatchSize) {
-                    let slice = sortedIDs[start ..< min(start + Self.sqlBatchSize, sortedIDs.count)]
-                    let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ", ")
-                    var bindings: [Binding] = [.text(accountID)]
-                    bindings.append(contentsOf: slice.map { .text($0) })
-                    try execute(
-                        "DELETE FROM gmail_bodies WHERE account_id = ? AND message_id IN (\(placeholders));",
-                        bindings: bindings
-                    )
-                    try execute(
-                        "DELETE FROM gmail_raw_sources WHERE account_id = ? AND message_id IN (\(placeholders));",
-                        bindings: bindings
-                    )
-                    var attachmentBindings: [Binding] = [.text(accountID)]
-                    attachmentBindings.append(contentsOf: slice.map { .text($0) })
-                    attachmentBindings.append(contentsOf: slice.map { .text($0) })
-                    try execute("""
-                    DELETE FROM gmail_attachments
-                    WHERE account_id = ?
-                      AND (attachment_id IN (\(placeholders)) OR message_id IN (\(placeholders)));
-                    """, bindings: attachmentBindings)
-                }
+                try removeStoredParts(accountID: accountID, messageIDs: messageIDs)
                 try scrubContentFromMessages(accountID: accountID, messageIDs: messageIDs)
                 try commit()
             } catch {
