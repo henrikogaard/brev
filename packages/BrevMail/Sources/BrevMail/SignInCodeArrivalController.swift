@@ -232,7 +232,7 @@ public final class SignInCodeArrivalController {
         }
         guard !Task.isCancelled else { return }
         // A slow body fetch must not restart the provider's freshness window.
-        guard let metadata = await senderMetadata(for: messageID, in: folder, backend: backend),
+        guard let metadata = await Self.senderMetadata(for: messageID, in: folder, backend: backend),
               !Task.isCancelled else { return }
         let receivedAt = min(metadata.receivedAt, observedAt)
         let now = Date()
@@ -271,7 +271,7 @@ public final class SignInCodeArrivalController {
     }
 
     /// Look up the exact delivery first. The sender-supplied Date header is never a freshness signal.
-    private func senderMetadata(
+    static func senderMetadata(
         for messageID: String,
         in folder: Folder,
         backend: any MailBackend

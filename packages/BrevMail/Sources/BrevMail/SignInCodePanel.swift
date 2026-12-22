@@ -124,6 +124,7 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
     private let pasteboard: any SignInCodePasteboardWriting
     private let clipboardClearDelay: Duration?
     private let copiedDismissDelay: Duration
+    private let now: @MainActor () -> Date
     private let isAppActive: @MainActor () -> Bool
     private var timeoutTask: Task<Void, Never>?
     private var copiedDismissTask: Task<Void, Never>?
@@ -139,6 +140,7 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
         pasteboard: any SignInCodePasteboardWriting = SystemSignInCodePasteboard(),
         clipboardClearDelay: Duration? = .seconds(60),
         copiedDismissDelay: Duration = .milliseconds(700),
+        now: @escaping @MainActor () -> Date = Date.init,
         isAppActive: @escaping @MainActor () -> Bool = {
             #if os(macOS)
             NSApp.isActive
@@ -150,10 +152,13 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
         self.pasteboard = pasteboard
         self.clipboardClearDelay = clipboardClearDelay
         self.copiedDismissDelay = copiedDismissDelay
+        self.now = now
         self.isAppActive = isAppActive
     }
 
     public func present(_ presentation: SignInCodePresentation) {
+        guard lifetime(of: presentation) > 0 else { return }
+        queue = queue.filter { lifetime(of: $0) > 0 }
         // ADR-0088 §9: a newer code/link from the same account and sender
         // replaces the older one instead of stacking.
         if let sender = presentation.replacementSender {
@@ -188,13 +193,14 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
         copiedDismissTask?.cancel()
         copiedDismissTask = nil
         didCopyActiveCode = false
-        if !queue.isEmpty {
+        while !queue.isEmpty {
             let next = queue.removeFirst()
+            guard lifetime(of: next) > 0 else { continue }
             activate(next)
-        } else {
-            presentationID = UUID()
-            activePresentation = nil
+            return
         }
+        presentationID = UUID()
+        activePresentation = nil
     }
 
     /// ADR-0088 §9: Escape dismisses the panel ONLY while Brev is the active app.
@@ -212,6 +218,7 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
         // A second click during the confirmation must not repeat the after-use action.
         guard !didCopyActiveCode, let active = activePresentation,
               case .code(let rawCode) = active.content else { return }
+        guard ensureFresh(active) else { return }
         let changeCount = pasteboard.writeConcealed(rawCode)
         didCopyActiveCode = true
 
@@ -236,7 +243,7 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
 
     /// Reports the active message as used (Copy or Open) so the after-use action can run.
     public func noteActiveUsed() {
-        guard let active = activePresentation else { return }
+        guard let active = activePresentation, ensureFresh(active) else { return }
         noteUsed(active)
     }
 
@@ -258,18 +265,33 @@ public final class SignInCodePanelStateController: CustomStringConvertible,
         await clearTask?.value
     }
 
+    private func lifetime(of presentation: SignInCodePresentation) -> TimeInterval {
+        let displayTime = max(1, presentation.timeout)
+        guard let receipt = presentation.receivedAt else { return displayTime }
+        return min(displayTime, SignInCodeNotificationPolicy.freshnessWindow - now().timeIntervalSince(receipt))
+    }
+
+    // The timer may not have run yet after the Mac wakes.
+    fileprivate func ensureFresh(_ presentation: SignInCodePresentation) -> Bool {
+        guard lifetime(of: presentation) > 0 else {
+            dismissActive()
+            return false
+        }
+        return true
+    }
+
     private func activate(_ presentation: SignInCodePresentation) {
         copiedDismissTask?.cancel()
         copiedDismissTask = nil
         didCopyActiveCode = false
         presentationID = UUID()
         activePresentation = presentation
-        scheduleTimeout(seconds: presentation.timeout)
+        scheduleTimeout(seconds: lifetime(of: presentation))
     }
 
     private func scheduleTimeout(seconds: TimeInterval) {
         timeoutTask?.cancel()
-        let clamped = max(1, seconds)
+        let clamped = max(0, seconds)
         timeoutTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(clamped))
             guard let self, !Task.isCancelled else { return }
@@ -587,7 +609,8 @@ struct SignInCodePanelHostView: View {
             onOpenLink: { url in
                 guard id == stateController.presentationID,
                       case .link(let destination, _) = active.content,
-                      url.scheme?.lowercased() == "https", URL(string: destination) == url else { return }
+                      url.scheme?.lowercased() == "https", URL(string: destination) == url,
+                      stateController.ensureFresh(active) else { return }
                 // Consume this action before handing control to the system or the after-use callback.
                 stateController.dismissActive()
                 if openURL(url) {
