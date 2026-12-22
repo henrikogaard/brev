@@ -178,7 +178,7 @@ public struct TasksRootView: View {
                     },
                     onDiscardConflict: { conflict in
                         Task {
-                            await editing.discardConflict(conflict)
+                            await editing.discardConflict(conflict, restoringWith: model.taskSyncService)
                             await model.load()
                         }
                     }

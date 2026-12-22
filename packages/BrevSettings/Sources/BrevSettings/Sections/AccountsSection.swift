@@ -143,7 +143,7 @@ enum AccountsSectionPresentation {
     /// Removal-dialog copy. Lists linked PIM sources so the user sees what
     /// is removed with the account; the empty case keeps the historical
     /// single-line message (ADR-0072).
-    static func removalMessage(linkedSources: [PIMSource]) -> String {
+    static func removalMessage(linkedSources: [PIMSource], unsyncedChangeCount: Int = 0) -> String {
         guard !linkedSources.isEmpty else {
             return String(
                 localized: "Brev removes this account from the local app. Server mail is not deleted.",
@@ -151,10 +151,11 @@ enum AccountsSectionPresentation {
             )
         }
         let names = linkedSources.map(\.displayName).joined(separator: ", ")
-        return String(
+        let message = String(
             localized: "Brev removes this account from the local app. Server mail is not deleted. Linked sources: \(names). They and their unsent drafts are removed too; provider data is never deleted.",
             bundle: .module
         )
+        return PIMSourceRemovalPresentation.appendingUnsyncedChanges(unsyncedChangeCount, to: message)
     }
 }
 
@@ -231,6 +232,8 @@ struct AccountsSection: View {
     /// Lists PIM sources linked to an account so the removal dialog can
     /// name them instead of silently orphaning them (ADR-0072).
     let linkedSourcesProvider: @MainActor (BrevAccount.ID) async -> [PIMSource]
+    /// Counts the offline changes that removing these sources would delete.
+    let unsyncedChangeCountProvider: @MainActor ([PIMSource.ID]) async -> Int
     /// Invoked when the user chooses Sign in on a restored account row; the
     /// app wires this to the add-account flow prefilled with the entry's
     /// email/server settings where a prefill seam exists.
@@ -255,6 +258,8 @@ struct AccountsSection: View {
     /// Sources linked to `accountPendingRemoval`, loaded before the
     /// removal dialog opens so the dialog can name them.
     @State private var linkedSourcesForRemoval: [PIMSource] = []
+    /// Offline changes in `linkedSourcesForRemoval` that would be deleted.
+    @State private var unsyncedChangeCountForRemoval = 0
     /// Per-account undismissed replay conflicts. Keyed by `BrevAccount.ID`.
     @State private var conflictsByAccountID: [BrevAccount.ID: [ReplayConflict]] = [:]
     /// The account whose conflict review sheet is currently open.
@@ -271,6 +276,7 @@ struct AccountsSection: View {
         onSignOut: @escaping (BrevAccount) async -> Void,
         onRemoveAccount: @escaping (BrevAccount, Bool) async -> Void,
         linkedSourcesProvider: @MainActor @escaping (BrevAccount.ID) async -> [PIMSource] = { _ in [] },
+        unsyncedChangeCountProvider: @MainActor @escaping ([PIMSource.ID]) async -> Int = { _ in 0 },
         pendingRestoredStore: PendingRestoredAccountsStore = .init(),
         onSignInRestoredAccount: @escaping (AccountBackupEntry) -> Void = { _ in }
     ) {
@@ -284,6 +290,7 @@ struct AccountsSection: View {
         self.onSignOut = onSignOut
         self.onRemoveAccount = onRemoveAccount
         self.linkedSourcesProvider = linkedSourcesProvider
+        self.unsyncedChangeCountProvider = unsyncedChangeCountProvider
         self.pendingRestoredStore = pendingRestoredStore
         self.onSignInRestoredAccount = onSignInRestoredAccount
         _fetchSettings = State(initialValue: settingsStore.fetchScheduleSettings())
@@ -320,8 +327,11 @@ struct AccountsSection: View {
             }
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: { account in
-            Text(AccountsSectionPresentation.removalMessage(linkedSources: linkedSourcesForRemoval))
-                .accessibilityLabel(String(localized: "Remove account \(account.emailAddress) from Brev", bundle: .module))
+            Text(AccountsSectionPresentation.removalMessage(
+                linkedSources: linkedSourcesForRemoval,
+                unsyncedChangeCount: unsyncedChangeCountForRemoval
+            ))
+            .accessibilityLabel(String(localized: "Remove account \(account.emailAddress) from Brev", bundle: .module))
         }
         #if os(iOS)
         .confirmationDialog(
@@ -887,6 +897,7 @@ struct AccountsSection: View {
                 if !isPresented {
                     accountPendingRemoval = nil
                     linkedSourcesForRemoval = []
+                    unsyncedChangeCountForRemoval = 0
                 }
             }
         )
@@ -936,6 +947,7 @@ struct AccountsSection: View {
     private func prepareRemoval(_ account: BrevAccount) {
         Task { @MainActor in
             linkedSourcesForRemoval = await linkedSourcesProvider(account.id)
+            unsyncedChangeCountForRemoval = await unsyncedChangeCountProvider(linkedSourcesForRemoval.map(\.id))
             accountPendingRemoval = account
         }
     }

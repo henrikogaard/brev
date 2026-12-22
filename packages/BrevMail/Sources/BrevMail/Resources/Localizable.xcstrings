@@ -21238,6 +21238,28 @@
           }
         }
       }
+    },
+    "Download and attach": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last ned og legg ved"
+          }
+        }
+      }
+    },
+    "The change could not be discarded. %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Endringen kunne ikke forkastes. %@"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

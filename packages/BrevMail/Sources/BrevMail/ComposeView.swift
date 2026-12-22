@@ -5878,50 +5878,21 @@ public struct ComposeView: View {
         let accountID = selectedComposeBackend.account.id
         switch result {
         case .attachLink(let pick):
-            guard let url = pick.url else { return }
-            if !bodyText.isEmpty,
-               !bodyText.hasSuffix("\n") {
-                bodyText += "\n"
-            }
-            bodyText += pick.name + " — " + url + "\n"
+            bodyText = GoogleDriveAttachModel.body(bodyText, addingLinkTo: pick)
         case .attachFile(let pick, let export):
             guard let files = driveFeature?.files else { return }
             do {
-                let data: Data
-                let filename: String
-                let mimeType: String
-                if let export {
-                    data = try await files.export(
-                        fileID: pick.id,
-                        mimeType: export.mimeType,
-                        accountID: accountID
-                    )
-                    filename = GoogleDriveExportFormats.exportedFilename(
-                        for: pick.name, format: export
-                    )
-                    mimeType = export.mimeType
-                } else {
-                    data = try await files.download(
-                        fileID: pick.id,
-                        accountID: accountID
-                    )
-                    filename = pick.name
-                    mimeType = pick.mimeType
-                }
-                guard data.count <= ComposeAttachmentImport.maxAttachmentByteCount
+                let attachment = try await GoogleDriveAttachModel.attachment(
+                    for: pick, export: export, files: files, accountID: accountID
+                )
+                guard attachment.data.count <= ComposeAttachmentImport.maxAttachmentByteCount
                     - (restoredDraft == nil ? 0 : pendingAttachments.reduce(0) { $0 + $1.data.count }) else {
                     errorMessage = ComposeAttachmentImport.attachmentBudgetExceededMessage(
-                        filename: filename
+                        filename: attachment.filename
                     )
                     return
                 }
-                pendingAttachments.append(
-                    PendingAttachment(
-                        filename: filename,
-                        mimeType: mimeType,
-                        data: data
-                    )
-                )
+                pendingAttachments.append(attachment)
             } catch {
                 errorMessage = (error as? LocalizedError)?.errorDescription
                     ?? error.localizedDescription

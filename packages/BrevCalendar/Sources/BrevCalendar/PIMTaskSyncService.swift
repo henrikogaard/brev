@@ -214,6 +214,83 @@ public actor PIMTaskSyncService {
         return summary
     }
 
+    // MARK: - Discarding an offline change
+
+    /// Puts the server's copy back when the user discards a rejected
+    /// offline change. A task the server never received is removed, and a
+    /// moved task returns to its original list.
+    ///
+    /// Throws before changing the cache when the server copy cannot be
+    /// read, so the change can stay listed.
+    public func restoreServerCopy(
+        discarding operation: PIMOfflineWriteOperation
+    ) async throws {
+        guard operation.kind == .tasks, let collectionID = operation.payload.targetCollectionID
+        else { throw PIMTaskSyncServiceError.unsupportedKind }
+        let itemKey = operation.payload.targetProviderItemKey
+        var current: [PIMTask] = []
+        if let itemKey {
+            if !PIMOfflineWriteOperation.isOfflinePendingKey(itemKey) {
+                current = try await serverTasks(
+                    itemKey: itemKey,
+                    collectionID: collectionID,
+                    sourceID: operation.sourceID
+                )
+            } else if !operation.payload.isCrossItemMove {
+                // The unsent create still owns a task the server never had.
+                return
+            }
+        }
+        if case .moveTaskCollection(_, let destination, _) = operation.payload {
+            try await replaceTask(
+                localItemID: operation.localItemID, itemKey: nil, with: [],
+                sourceID: operation.sourceID, collectionID: destination.id
+            )
+        }
+        try await replaceTask(
+            localItemID: operation.localItemID, itemKey: itemKey, with: current,
+            sourceID: operation.sourceID, collectionID: collectionID
+        )
+    }
+
+    private func replaceTask(
+        localItemID: String,
+        itemKey: String?,
+        with current: [PIMTask],
+        sourceID: PIMSource.ID,
+        collectionID: PIMCollection.ID
+    ) async throws {
+        let others = try await taskStore
+            .tasks(for: sourceID, collectionID: collectionID)
+            .filter { $0.id != localItemID && $0.providerItemKey != itemKey }
+        try await taskStore.saveTasks(others + current, for: sourceID, collectionID: collectionID)
+    }
+
+    /// Lists the whole collection because Google's incremental feed cannot
+    /// return a task that has not changed there.
+    private func serverTasks(
+        itemKey: String,
+        collectionID: PIMCollection.ID,
+        sourceID: PIMSource.ID
+    ) async throws -> [PIMTask] {
+        guard let source = try await coordinator.source(id: sourceID) else {
+            throw PIMTaskSyncServiceError.unknownSource
+        }
+        guard Self.syncableStatuses.contains(source.status) else {
+            throw PIMTaskSyncServiceError.sourceNotReady
+        }
+        // The task list itself can be gone from the server.
+        guard let collection = try await collectionStore.collections(for: sourceID)
+            .first(where: { $0.id == collectionID })
+        else { return [] }
+        return try await adapterSync(
+            collection: collection,
+            source: source,
+            cursorToken: nil,
+            cachedVersions: [:]
+        ).tasks.filter { $0.providerItemKey == itemKey }
+    }
+
     // MARK: - Per-collection sync
 
     private func syncCollection(

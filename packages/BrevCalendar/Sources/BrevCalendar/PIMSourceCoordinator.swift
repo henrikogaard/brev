@@ -301,6 +301,18 @@ public actor PIMSourceCoordinator {
 
     // MARK: - Removal
 
+    /// Number of offline changes that have not reached the server,
+    /// including rejected ones. Removing the sources deletes them all.
+    public func unsyncedChangeCount(for sourceIDs: [PIMSource.ID]) async throws -> Int {
+        guard let offlineWriteQueue else { return 0 }
+        var count = 0
+        for sourceID in sourceIDs {
+            count += try await offlineWriteQueue.pendingWriteCount(for: sourceID)
+            count += try await offlineWriteQueue.conflicts(for: sourceID).count
+        }
+        return count
+    }
+
     /// Removes a source. Always deletes the credential reference, sync
     /// cursors and unsent drafts; deletes the readable cache only when
     /// requested, otherwise marks it disconnected and read-only. Never

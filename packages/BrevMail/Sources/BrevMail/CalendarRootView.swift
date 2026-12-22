@@ -235,7 +235,7 @@ public struct CalendarRootView: View {
                     },
                     onDiscardConflict: { conflict in
                         Task {
-                            await editing.discardConflict(conflict)
+                            await editing.discardConflict(conflict, restoringWith: model.eventSyncService)
                             await model.load()
                         }
                     }

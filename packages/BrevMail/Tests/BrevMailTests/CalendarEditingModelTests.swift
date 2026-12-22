@@ -631,12 +631,11 @@ struct CalendarEditingModelTests {
             ]
         )
         await model.load()
+        let master = Self.series(start: Self.fixedNow, rule: "FREQ=DAILY")
 
         try await model.delete(
-            Self.event(
-                collectionID: "c1",
-                recurrenceRule: Self.dailyRule()
-            ),
+            master,
+            occurrence: Self.occurrence(2, of: master),
             scope: .future
         )
 
@@ -645,13 +644,196 @@ struct CalendarEditingModelTests {
             Issue.record("expected a truncating update call")
             return
         }
-        let expectedUntil = Calendar.current.date(
-            byAdding: .day,
-            value: -1,
-            to: Self.fixedNow
-        )
-        #expect(truncated.recurrenceRule?.until == expectedUntil)
+        #expect(Self.starts(of: truncated) == [0, 1].map { Self.day($0) })
         #expect(writer.calls.count == 1)
+    }
+
+    @Test("future delete at the first occurrence deletes the series", arguments: [false, true])
+    func deleteFutureFromFirst(earlierSlotExcluded: Bool) async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]]
+        )
+        await model.load()
+        // Deleting the first occurrence on its own leaves only an EXDATE
+        // before the second, so nothing survives from there either.
+        let master = Self.series(
+            start: Self.fixedNow,
+            rule: "FREQ=DAILY;COUNT=5",
+            excluding: earlierSlotExcluded ? [0] : []
+        )
+        let first = try #require(Self.project(master).first)
+
+        try await model.delete(master, occurrence: first, scope: .future)
+
+        #expect(first.start == Self.day(earlierSlotExcluded ? 1 : 0))
+        #expect(writer.calls == [.delete(master, "c1")])
+    }
+
+    @Test("splitting a counted series keeps its total", arguments: [
+        (split: 2, excluded: [Int](), kept: [0, 1], added: [2, 3, 4]),
+        // An EXDATE slot still uses one of the five repeats.
+        (split: 2, excluded: [1], kept: [0], added: [2, 3, 4]),
+        (split: 4, excluded: [], kept: [0, 1, 2, 3], added: [4]),
+    ])
+    func splitCountedSeries(split: Int, excluded: [Int], kept: [Int], added: [Int]) async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]]
+        )
+        await model.load()
+        let master = Self.series(
+            start: Self.fixedNow,
+            rule: "FREQ=DAILY;COUNT=5",
+            excluding: excluded
+        )
+        var draft = try CalendarEventDraft(occurrence: Self.occurrence(split, of: master))
+        draft.summary = "Renamed"
+
+        _ = try await model.save(draft, scope: .future)
+
+        try #require(writer.calls.count == 2)
+        guard case .create(let newSeries, _) = writer.calls[0],
+              case .update(let truncated, _) = writer.calls[1]
+        else {
+            Issue.record("expected create(series) then update(master)")
+            return
+        }
+        #expect(Self.starts(of: truncated) == kept.map { Self.day($0) })
+        #expect(Self.starts(of: newSeries) == added.map { Self.day($0) })
+    }
+
+    @Test("a repeat count changed in the editor applies to the new series as entered")
+    func splitWithEditedCount() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]]
+        )
+        await model.load()
+        let master = Self.series(start: Self.fixedNow, rule: "FREQ=DAILY;COUNT=5")
+        var draft = try CalendarEventDraft(occurrence: Self.occurrence(2, of: master))
+        draft.repeatCount = 8
+
+        _ = try await model.save(draft, scope: .future)
+
+        guard case .create(let newSeries, _) = writer.calls.first else {
+            Issue.record("expected the new series first")
+            return
+        }
+        #expect(newSeries.recurrenceRule?.count == 8)
+    }
+
+    @Test("splitting after only excluded slots removes the empty original")
+    func splitWithNothingBefore() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]]
+        )
+        await model.load()
+        let master = Self.series(
+            start: Self.fixedNow,
+            rule: "FREQ=DAILY;COUNT=5",
+            excluding: [0]
+        )
+        let draft = try CalendarEventDraft(occurrence: Self.occurrence(1, of: master))
+
+        let created = try await model.save(draft, scope: .future)
+
+        #expect(created.recurrenceRule?.count == 4)
+        #expect(writer.calls == [.create(created, "c1"), .delete(master, "c1")])
+    }
+
+    /// The day before each split has 25 hours, first in the US and then in
+    /// Europe. Local arithmetic on a UTC-midnight date lands a day early.
+    @Test("all-day series keep the day before the split across a clock change", arguments: [
+        "2026-10-31T00:00:00Z",
+        "2026-10-24T00:00:00Z",
+    ])
+    func splitAllDaySeries(start: String) async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]]
+        )
+        await model.load()
+        let firstDay = try Date(start, strategy: .iso8601)
+        let master = Self.series(start: firstDay, rule: "FREQ=DAILY;COUNT=5", isAllDay: true)
+        let third = try Self.occurrence(2, of: master)
+
+        _ = try await model.save(CalendarEventDraft(occurrence: third), scope: .future)
+        try await model.delete(master, occurrence: third, scope: .future)
+
+        try #require(writer.calls.count == 3)
+        guard case .create(let newSeries, _) = writer.calls[0],
+              case .update(let split, _) = writer.calls[1],
+              case .update(let truncated, _) = writer.calls[2]
+        else {
+            Issue.record("expected create, update, then a truncating update")
+            return
+        }
+        #expect(Self.starts(of: newSeries) == [2, 3, 4].map { Self.day($0, from: firstDay) })
+        #expect(Self.starts(of: split) == [0, 1].map { Self.day($0, from: firstDay) })
+        #expect(Self.starts(of: truncated) == [0, 1].map { Self.day($0, from: firstDay) })
+    }
+
+    // MARK: - Series fixtures
+
+    private static func day(_ offset: Int, from start: Date = fixedNow) -> Date {
+        start.addingTimeInterval(TimeInterval(offset) * 86400)
+    }
+
+    /// A synced daily series carrying the lossless metadata a provider sends.
+    private static func series(
+        start: Date,
+        rule: String,
+        excluding excluded: [Int] = [],
+        isAllDay: Bool = false
+    ) -> PIMEvent {
+        let basis: PIMRecurrenceDescriptor.StartBasis = isAllDay ? .dateOnly : .utc
+        return PIMEvent(
+            id: "series",
+            sourceID: "s1",
+            collectionID: "c1",
+            providerItemKey: "https://dav.example.com/calendars/work/series.ics",
+            providerVersion: "\"etag-1\"",
+            uid: "series@example.com",
+            summary: "Standup",
+            start: start,
+            end: start.addingTimeInterval(isAllDay ? 86400 : 1800),
+            isAllDay: isAllDay,
+            recurrenceRule: ICSParser.parseRecurrenceRule(rule),
+            syncedAt: fixedNow,
+            recurrenceDescriptor: PIMRecurrenceDescriptor(
+                rrules: [rule],
+                hasExDate: !excluded.isEmpty,
+                exdates: excluded.map {
+                    PIMEventICSWriter.exdateDescriptorBody(for: day($0, from: start), basis: basis)
+                },
+                startBasis: basis
+            )
+        )
+    }
+
+    /// Projects the series as stored after the write service rebuilds its RRULE.
+    private static func project(_ event: PIMEvent) -> [PIMEventOccurrence] {
+        var stored = event
+        if let rule = event.recurrenceRule {
+            stored.recurrenceDescriptor?.rrules = [
+                PIMEventICSWriter.rruleValue(for: rule, isAllDay: event.isAllDay),
+            ]
+        }
+        return PIMOccurrenceProjector.project(
+            [stored],
+            in: DateInterval(start: day(-10, from: event.start ?? fixedNow), duration: 60 * 86400)
+        ).occurrences
+    }
+
+    private static func starts(of event: PIMEvent) -> [Date] {
+        project(event).compactMap(\.start)
+    }
+
+    /// The projected row for one daily slot, as the calendar presents it.
+    private static func occurrence(_ slot: Int, of event: PIMEvent) throws -> PIMEventOccurrence {
+        try #require(project(event).first { $0.start == day(slot, from: event.start ?? fixedNow) })
     }
 
     @Test("Moving one occurrence requires its original calendar to remain writable")
@@ -940,7 +1122,7 @@ struct CalendarEditingModelTests {
         #expect(model.conflicts.count == 1)
         #expect(model.hasConflicts)
 
-        await model.discardConflict(model.conflicts[0])
+        await model.discardConflict(model.conflicts[0], restoringWith: nil)
         #expect(model.conflicts.isEmpty)
         #expect(!model.hasConflicts)
     }

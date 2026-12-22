@@ -109,7 +109,7 @@ public final class CalendarBrowsingModel {
 
     private let coordinator: PIMSourceCoordinator?
     private let collectionService: PIMCollectionService?
-    private let eventSyncService: PIMEventSyncService?
+    let eventSyncService: PIMEventSyncService?
     private let now: () -> Date
     private let calendar: Calendar
     /// Whether load() finished at least once — deep links ensure the

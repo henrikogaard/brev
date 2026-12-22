@@ -229,6 +229,44 @@ public struct PIMDAVEventSync: Sendable {
 
     // MARK: - calendar-multiget
 
+    /// Reads one calendar resource again. Returns nothing only when the
+    /// server reports the resource as gone.
+    func currentEvents(
+        itemKey: String,
+        collection: PIMCollection,
+        source: PIMSource,
+        credential: CalDAVCredential
+    ) async throws -> [PIMEvent] {
+        guard let collectionURL = URL(string: collection.providerKey) else {
+            throw PIMEventSyncError.invalidResponse
+        }
+        let (data, response) = try await send(
+            Self.multigetRequest(collectionURL, hrefs: [itemKey]),
+            credential: credential
+        )
+        switch response.statusCode {
+        case 207:
+            break
+        case 401, 403:
+            throw PIMEventSyncError.authenticationRequired
+        default:
+            throw PIMEventSyncError.invalidResponse
+        }
+        guard let report = PIMDAVSyncReportParser.parse(data, relativeTo: collectionURL, kind: .calendar)
+        else { throw PIMEventSyncError.invalidResponse }
+        if report.members.isEmpty, report.removedHrefs == [itemKey] { return [] }
+        guard report.members.count == 1, let member = report.members.first,
+              member.href == itemKey, let calendarData = member.payload
+        else { throw PIMEventSyncError.invalidResponse }
+        return mapCalendarData(
+            calendarData,
+            href: itemKey,
+            etag: member.etag,
+            collection: collection,
+            source: source
+        )
+    }
+
     private func multiget(
         hrefs: [String],
         collectionURL: URL,
