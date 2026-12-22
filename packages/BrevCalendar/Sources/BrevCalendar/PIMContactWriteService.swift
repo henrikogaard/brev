@@ -175,7 +175,8 @@ public actor PIMContactWriteService {
                 draft,
                 in: collection,
                 source: source,
-                supersedingLocalID: nil
+                supersedingLocalID: nil,
+                existing: .conflict
             )
         } catch {
             guard let offlineQueue,
@@ -224,16 +225,20 @@ public actor PIMContactWriteService {
                 syncedAt: now()
             )
             try await store(optimistic)
-            try await offlineQueue.enqueue(
-                PIMOfflineWriteOperation(
-                    id: operationID,
-                    sourceID: source.id,
-                    payload: .createContact(contact: optimistic, collection: collection),
-                    localItemID: optimistic.id,
-                    itemTitle: optimistic.displayName,
-                    createdAt: now()
-                )
+            let operation = PIMOfflineWriteOperation(
+                id: operationID,
+                sourceID: source.id,
+                payload: .createContact(contact: optimistic, collection: collection),
+                localItemID: optimistic.id,
+                itemTitle: optimistic.displayName,
+                createdAt: now()
             )
+            if source.provider == .google, PIMOfflineWriteErrorClassifier.mayHaveBeenSaved(error) {
+                // Google cannot look up an earlier attempt, so the user must check before a repeat.
+                try await offlineQueue.hold(operation)
+            } else {
+                try await offlineQueue.enqueue(operation)
+            }
             return optimistic
         }
     }
@@ -243,9 +248,11 @@ public actor PIMContactWriteService {
         in collection: PIMCollection?,
         source: PIMSource,
         supersedingLocalID: PIMContact.ID?,
+        existing policy: PIMExistingItemPolicy,
         preserveCard: Bool = false
     ) async throws -> PIMContact {
         var draft = contact
+        var photoFailure: (any Error)?
         draft.uid = contact.uid ?? UUID().uuidString + "@brev"
         switch source.provider {
         case .google:
@@ -268,15 +275,20 @@ public actor PIMContactWriteService {
             // Photo bytes ride their own endpoint — never the fields
             // mask. Runs after create so the resourceName exists.
             if let photoData = draft.photoData, !photoData.isEmpty {
-                let photo = try await mapGoogleError {
-                    try await googleWriter.updatePhoto(
-                        draft,
-                        photoData: photoData,
-                        accessToken: token
-                    )
+                do {
+                    let photo = try await mapGoogleError {
+                        try await googleWriter.updatePhoto(
+                            draft,
+                            photoData: photoData,
+                            accessToken: token
+                        )
+                    }
+                    draft.providerVersion = photo.etag ?? draft.providerVersion
+                    draft.photoURL = photo.photoURL
+                } catch {
+                    // The contact exists now. Save it first, then deal with the photo alone.
+                    photoFailure = error
                 }
-                draft.providerVersion = photo.etag
-                draft.photoURL = photo.photoURL
             }
         case .cardDAV:
             guard let collection else {
@@ -286,13 +298,23 @@ public actor PIMContactWriteService {
             let vcard = preserveCard
                 ? PIMVCardWriter.mergedVCard(for: draft, revisedAt: now())
                 : PIMVCardWriter.vcard(for: draft, revisedAt: now())
-            let result = try await mapDAVError {
-                try await davWriter.create(
-                    draft,
-                    vcard: vcard,
-                    in: collection,
-                    credential: credential
-                )
+            let result: PIMDAVContactWriter.WriteResult
+            do {
+                result = try await mapDAVError {
+                    try await davWriter.create(
+                        draft,
+                        vcard: vcard,
+                        in: collection,
+                        credential: credential
+                    )
+                }
+            } catch {
+                guard let saved = try await savedContact(
+                    draft, vcard: vcard, in: collection, source: source, credential: credential,
+                    after: error, existing: policy
+                ) else { throw error }
+                try await store(saved, superseding: supersedingLocalID)
+                return saved
             }
             draft.providerItemKey = result.resourceURL.absoluteString
             draft.providerVersion = result.etag
@@ -334,7 +356,64 @@ public actor PIMContactWriteService {
             syncedAt: now()
         )
         try await store(stored, superseding: supersedingLocalID)
+        if let photoFailure { try await finishPhotoLater(for: stored, after: photoFailure) }
         return stored
+    }
+
+    /// Sends the photo of a new Google contact again without creating the contact again.
+    private func finishPhotoLater(for contact: PIMContact, after error: any Error) async throws {
+        guard let offlineQueue else { throw error }
+        let operation = PIMOfflineWriteOperation(
+            sourceID: contact.sourceID,
+            payload: .updateContact(contact: contact),
+            localItemID: contact.id,
+            itemTitle: contact.displayName,
+            createdAt: now()
+        )
+        if case .conflicted(let reason, let message) = Self.mapReplayError(error) {
+            try await offlineQueue.recordConflict(PIMOfflineWriteConflict(
+                operation: operation, reason: reason, message: message, detectedAt: now()
+            ))
+        } else {
+            try await offlineQueue.enqueue(operation)
+        }
+    }
+
+    /// The card an earlier or interrupted create left on the server, when `policy` allows taking it over.
+    private func savedContact(
+        _ contact: PIMContact,
+        vcard: String,
+        in collection: PIMCollection,
+        source: PIMSource,
+        credential: CalDAVCredential,
+        after error: any Error,
+        existing policy: PIMExistingItemPolicy
+    ) async throws -> PIMContact? {
+        let isTaken = error as? WriteError == .conflict
+        let isUnclear = policy == .adoptSameContent && PIMOfflineWriteErrorClassifier.mayHaveBeenSaved(error)
+        guard policy != .conflict, isTaken || isUnclear else { return nil }
+        let saved: (body: String, etag: String?, resourceURL: URL)?
+        do {
+            saved = try await mapDAVError { try await davWriter.existing(contact, in: collection, credential: credential) }
+        } catch let lookupError {
+            throw isTaken ? lookupError : error
+        }
+        guard let saved, var record = PIMDAVContactSync.record(
+            from: saved.body, href: saved.resourceURL.absoluteString, etag: saved.etag, collection: collection, source: source
+        ), record.uid == contact.uid else { return nil }
+        if policy == .adoptSameContent {
+            // Servers may convert the photo and stamp their own revision.
+            let cards = [vcard, saved.body].map { text -> PIMVCardParser.ParsedContact? in
+                var card = PIMVCardParser.parse(text)
+                card?.revisedAt = nil
+                card?.photoData = nil
+                card?.photoURL = nil
+                return card
+            }
+            guard cards[0] == cards[1] else { return nil }
+        }
+        record.syncedAt = now()
+        return record
     }
 
     /// Moves a synced card between writable books on one account. Neither half can
@@ -361,7 +440,7 @@ public actor PIMContactWriteService {
         copy.collectionID = destination.id
         copy.rawPayload = stored.rawPayload ?? contact.rawPayload
         let created = try await performCreate(
-            copy, in: destination, source: source, supersedingLocalID: nil, preserveCard: true
+            copy, in: destination, source: source, supersedingLocalID: nil, existing: .adoptSameContent, preserveCard: true
         )
         guard created.id != stored.id else { throw WriteError.conflict }
         try await checkMoveSource(stored, source: source)
@@ -705,7 +784,8 @@ public actor PIMContactWriteService {
                     contact,
                     in: collection,
                     source: source,
-                    supersedingLocalID: operation.localItemID
+                    supersedingLocalID: operation.localItemID,
+                    existing: .adoptSameUID
                 )
                 return .succeeded(
                     rekeyedItemKey: created.providerItemKey,
@@ -740,6 +820,11 @@ public actor PIMContactWriteService {
                 )
             }
         } catch {
+            if operation.payload.createsItem, PIMOfflineWriteErrorClassifier.mayHaveBeenSaved(error),
+               await (try? coordinator.source(id: operation.sourceID))?.provider == .google {
+                // Google cannot tell whether this attempt got through, so do not repeat it.
+                return .conflicted(reason: .outcomeUnknown, message: PIMWriteInterruption.outcomeUnknown.localizedDescription)
+            }
             return Self.mapReplayError(error)
         }
     }

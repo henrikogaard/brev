@@ -32,7 +32,7 @@ public struct GoogleCalendarEventWriter: Sendable {
         case conflict
         /// The provider answered with a status or body Brev cannot use.
         case invalidResponse
-        /// Connectivity or an unspecified transport failure.
+        /// The server could not be reached, so nothing was sent.
         case transportFailed
 
         public var errorDescription: String? {
@@ -215,6 +215,32 @@ public struct GoogleCalendarEventWriter: Sendable {
         }
         try requireSuccess(response, allowed: 200 ..< 300)
         return try parseResult(data)
+    }
+
+    /// Finds an event by its iCalendar UID, to learn whether an earlier insert got through.
+    func findEvent(
+        uid: String,
+        in collection: PIMCollection,
+        accessToken: String
+    ) async throws -> WriteResult? {
+        let events = try eventsURL(collection: collection, notifyGuests: false)
+        var query = URLComponents()
+        query.queryItems = [URLQueryItem(name: "iCalUID", value: uid)]
+        // URLComponents leaves "+" alone, and Google would read it as a space.
+        let encoded = (query.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+        guard let url = URL(string: events.absoluteString + "?" + encoded) else { throw WriteError.invalidResponse }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await send(request)
+        try requireSuccess(response, allowed: [200])
+        guard let page = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw WriteError.invalidResponse
+        }
+        // Changed occurrences share the UID of their series.
+        let event = (page["items"] as? [[String: Any]])?.first {
+            $0["recurringEventId"] == nil && $0["status"] as? String != "cancelled"
+        }
+        return try event.map { try parseResult(JSONSerialization.data(withJSONObject: $0)) }
     }
 
     /// Computes Google Calendar's deterministic recurring instance ID for an
@@ -527,6 +553,7 @@ public struct GoogleCalendarEventWriter: Sendable {
         } catch let error as WriteError {
             throw error
         } catch {
+            if let interruption = PIMWriteInterruption(transportError: error) { throw interruption }
             throw WriteError.transportFailed
         }
     }

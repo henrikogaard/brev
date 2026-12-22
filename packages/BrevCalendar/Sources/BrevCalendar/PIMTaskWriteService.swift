@@ -187,12 +187,16 @@ public actor PIMTaskWriteService {
         guard canWrite(task, in: collection, source: source) else {
             throw WriteError.notWritable
         }
+        var task = task
+        // A replay finds its own earlier attempt by this UID.
+        if source.provider == .calDAV { task.uid = task.uid ?? "\(UUID().uuidString)@brev" }
         do {
             return try await performCreate(
                 task,
                 in: collection,
                 source: source,
-                supersedingLocalID: nil
+                supersedingLocalID: nil,
+                existing: .conflict
             )
         } catch {
             guard let offlineQueue,
@@ -231,7 +235,7 @@ public actor PIMTaskWriteService {
                 Self.normalizeGoogleDueForWrite(&optimistic, localTimeZone: localTimeZone())
             }
             try await store(optimistic, in: collection)
-            try await offlineQueue.enqueue(
+            try await enqueueCreate(
                 PIMOfflineWriteOperation(
                     id: operationID,
                     sourceID: source.id,
@@ -239,9 +243,25 @@ public actor PIMTaskWriteService {
                     localItemID: optimistic.id,
                     itemTitle: optimistic.title ?? "",
                     createdAt: now()
-                )
+                ),
+                after: error, source: source, queue: offlineQueue
             )
             return optimistic
+        }
+    }
+
+    /// Queues a create or list move that failed with `error`. Google Tasks cannot look up an
+    /// earlier attempt, so one that may have got through waits for the user instead.
+    private func enqueueCreate(
+        _ operation: PIMOfflineWriteOperation,
+        after error: (any Error)?,
+        source: PIMSource,
+        queue: PIMOfflineWriteQueue
+    ) async throws {
+        if source.provider == .google, let error, PIMOfflineWriteErrorClassifier.mayHaveBeenSaved(error) {
+            try await queue.hold(operation)
+        } else {
+            try await queue.enqueue(operation)
         }
     }
 
@@ -250,6 +270,7 @@ public actor PIMTaskWriteService {
         in collection: PIMCollection,
         source: PIMSource,
         supersedingLocalID: PIMTask.ID?,
+        existing policy: PIMExistingItemPolicy,
         copying document: String? = nil
     ) async throws -> PIMTask {
         var draft = task
@@ -294,12 +315,26 @@ public actor PIMTaskWriteService {
                 for: draft,
                 dtstamp: now()
             )
-            let result = try await mapDAVError {
-                try await davWriter.create(
-                    draft,
-                    ics: ics,
-                    in: collection,
-                    credential: credential
+            let result: PIMDAVTaskWriter.WriteResult
+            do {
+                result = try await mapDAVError {
+                    try await davWriter.create(
+                        draft,
+                        ics: ics,
+                        in: collection,
+                        credential: credential
+                    )
+                }
+            } catch WriteError.conflict where policy == .adoptSameUID {
+                // An earlier attempt got through. Use what it saved.
+                let saved = try await mapDAVError {
+                    try await davWriter.existing(draft, in: collection, credential: credential)
+                }
+                guard let saved, let index = ICSParser.parseTasks(from: saved.body).firstIndex(where: { $0.uid == draft.uid })
+                else { throw WriteError.conflict }
+                return try await storeResource(
+                    (saved.body, index), href: saved.resourceURL.absoluteString, etag: saved.etag,
+                    in: collection, source: source, superseding: supersedingLocalID
                 )
             }
             if let copy {
@@ -761,10 +796,12 @@ public actor PIMTaskWriteService {
             provider: source.provider,
             localTimeZone: localTimeZone()
         )
+        let operationID = UUID()
         if let offlineQueue,
            PIMOfflineWriteOperation.isOfflinePendingKey(resolvedTask.providerItemKey) {
             return try await enqueueOptimisticCrossCollectionMove(
                 resolvedTask,
+                operationID: operationID,
                 originIDs: originIDs,
                 originLocalItemID: originLocalItemID,
                 to: target,
@@ -776,7 +813,8 @@ public actor PIMTaskWriteService {
         }
         do {
             let created = try await copyForMove(
-                resolvedTask, stored: stored, to: target, in: collection, source: source, supersedingTargetID: nil
+                resolvedTask, operationID: operationID, stored: stored, to: target, in: collection, source: source,
+                supersedingTargetID: nil
             )
             do {
                 try await validateMoveSource(resolvedTask, in: collection, source: source)
@@ -794,6 +832,8 @@ public actor PIMTaskWriteService {
             else { throw error }
             return try await enqueueOptimisticCrossCollectionMove(
                 resolvedTask,
+                operationID: operationID,
+                after: error,
                 originIDs: originIDs,
                 originLocalItemID: originLocalItemID,
                 to: target,
@@ -807,6 +847,8 @@ public actor PIMTaskWriteService {
 
     private func enqueueOptimisticCrossCollectionMove(
         _ resolvedTask: PIMTask,
+        operationID: UUID,
+        after error: (any Error)? = nil,
         originIDs: [PIMTask.ID],
         originLocalItemID: String,
         to target: PIMCollection,
@@ -815,7 +857,6 @@ public actor PIMTaskWriteService {
         preservedUnchangedTaskFields: Set<PIMOfflinePreservedTaskField>,
         queue: PIMOfflineWriteQueue
     ) async throws -> PIMTask {
-        let operationID = UUID()
         let pendingKey = PIMOfflineWriteOperation.makeOfflinePendingKey(
             operationID: operationID
         )
@@ -854,7 +895,7 @@ public actor PIMTaskWriteService {
             sourceID: source.id,
             collectionID: collection.id
         )
-        try await queue.enqueue(
+        try await enqueueCreate(
             PIMOfflineWriteOperation(
                 id: operationID,
                 sourceID: source.id,
@@ -868,9 +909,16 @@ public actor PIMTaskWriteService {
                 itemTitle: queuedTask.title ?? "",
                 createdAt: now(),
                 preservedUnchangedTaskFields: preservedUnchangedTaskFields
-            )
+            ),
+            after: error, source: source, queue: queue
         )
         return optimistic
+    }
+
+    /// The UID of the copy a list move makes. Every attempt uses the same one, so a repeat finds
+    /// the copy that an earlier attempt saved.
+    private static func copyUID(_ operationID: UUID) -> String {
+        "\(operationID.uuidString)@brev"
     }
 
     private func validateMoveSource(
@@ -890,6 +938,7 @@ public actor PIMTaskWriteService {
 
     private func copyForMove(
         _ task: PIMTask,
+        operationID: UUID,
         stored: PIMTask?,
         to target: PIMCollection,
         in collection: PIMCollection,
@@ -903,7 +952,7 @@ public actor PIMTaskWriteService {
         // on Google and UID-scoped on DAV — a moved task re-roots.
         var draft = task
         draft.dueIsDateOnly = task.isDueDateOnly
-        draft.uid = nil
+        draft.uid = source.provider == .calDAV ? Self.copyUID(operationID) : nil
         draft.providerItemKey = ""
         draft.providerVersion = nil
         draft.parentKey = nil
@@ -913,6 +962,7 @@ public actor PIMTaskWriteService {
             in: target,
             source: source,
             supersedingLocalID: supersedingTargetID,
+            existing: .adoptSameUID,
             copying: Self.document(for: task, stored: stored)
         )
     }
@@ -1103,7 +1153,8 @@ public actor PIMTaskWriteService {
                     task,
                     in: collection,
                     source: source,
-                    supersedingLocalID: operation.localItemID
+                    supersedingLocalID: operation.localItemID,
+                    existing: .adoptSameUID
                 )
                 return .succeeded(
                     rekeyedItemKey: created.providerItemKey,
@@ -1166,7 +1217,8 @@ public actor PIMTaskWriteService {
                     preservedFields: operation.preservedUnchangedTaskFields, allowRetryRebase: false
                 )
                 let created = try await copyForMove(
-                    targetTask, stored: stored, to: target, in: origin, source: source, supersedingTargetID: operation.localItemID
+                    targetTask, operationID: operation.id, stored: stored, to: target, in: origin, source: source,
+                    supersedingTargetID: operation.localItemID
                 )
                 return .taskCopied(original: targetTask, created: created)
 
@@ -1198,6 +1250,11 @@ public actor PIMTaskWriteService {
                 )
             }
         } catch {
+            if operation.payload.createsItem, PIMOfflineWriteErrorClassifier.mayHaveBeenSaved(error),
+               await (try? coordinator.source(id: operation.sourceID))?.provider == .google {
+                // Google Tasks cannot tell whether this attempt got through, so do not repeat it.
+                return .conflicted(reason: .outcomeUnknown, message: PIMWriteInterruption.outcomeUnknown.localizedDescription)
+            }
             return Self.mapReplayError(error)
         }
     }

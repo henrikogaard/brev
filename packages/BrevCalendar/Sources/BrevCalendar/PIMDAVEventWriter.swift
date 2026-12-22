@@ -36,7 +36,7 @@ public struct PIMDAVEventWriter: Sendable {
         case conflict
         /// The server answered with a status Brev cannot use.
         case invalidResponse
-        /// Connectivity or an unspecified transport failure.
+        /// The server could not be reached, so nothing was sent.
         case transportFailed
         /// The collection's provider key is not a usable URL.
         case invalidCollection
@@ -170,6 +170,21 @@ public struct PIMDAVEventWriter: Sendable {
         try requireSuccess(response, allowed: [200, 204, 404])
     }
 
+    /// Reads what is stored where a create would put this event, or `nil` when nothing is.
+    func existing(
+        _ event: PIMEvent,
+        in collection: PIMCollection,
+        credential: CalDAVCredential
+    ) async throws -> (body: String, etag: String?, resourceURL: URL)? {
+        let resourceURL = try Self.resourceURL(forUID: event.uid ?? event.providerItemKey, collection: collection)
+        var request = URLRequest(url: resourceURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.setValue(credential.authorizationHeaderValue, forHTTPHeaderField: "Authorization")
+        let (data, response) = try await send(request)
+        if response.statusCode == 404 { return nil }
+        try requireSuccess(response, allowed: [200])
+        return (String(decoding: data, as: UTF8.self), response.value(forHTTPHeaderField: "ETag"), resourceURL)
+    }
+
     // MARK: - PUT
 
     private enum Precondition {
@@ -258,6 +273,7 @@ public struct PIMDAVEventWriter: Sendable {
         } catch let error as WriteError {
             throw error
         } catch {
+            if let interruption = PIMWriteInterruption(transportError: error) { throw interruption }
             throw WriteError.transportFailed
         }
     }

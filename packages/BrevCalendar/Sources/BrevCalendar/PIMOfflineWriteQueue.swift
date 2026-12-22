@@ -20,10 +20,14 @@ public enum PIMOfflineWriteErrorClassifier {
     /// Returns `true` only when `error` represents an offline or unreachable
     /// transport failure that should be queued for replay on reconnect.
     ///
+    /// This includes a lost answer: edits and deletes carry a precondition, so a repeat is safe.
+    /// A create must also check `mayHaveBeenSaved(_:)`.
+    ///
     /// Authentication (401/403), validation/bad-request (400 / invalidResponse),
     /// conflict (409/412), missing-credential, unsupported-provider, and read-only
     /// errors always return `false` so they surface immediately and are never queued.
     public static func shouldQueueOffline(_ error: any Error) -> Bool {
+        if error is PIMWriteInterruption { return true }
         if let eventError = error as? PIMEventWriteService.WriteError {
             return eventError == .transportFailed
         }
@@ -57,17 +61,12 @@ public enum PIMOfflineWriteErrorClassifier {
         return false
     }
 
-    private static let offlineURLErrorCodes: Set<URLError.Code> = [
-        .notConnectedToInternet,
-        .networkConnectionLost,
-        .timedOut,
-        .cannotFindHost,
-        .cannotConnectToHost,
-        .dnsLookupFailed,
-        .internationalRoamingOff,
-        .dataNotAllowed,
-        .callIsActive,
-    ]
+    /// Whether the server may have carried out the request that failed with `error`.
+    static func mayHaveBeenSaved(_ error: any Error) -> Bool {
+        error is PIMWriteInterruption
+    }
+
+    private static let offlineURLErrorCodes = PIMWriteInterruption.neverSent.union([.networkConnectionLost, .timedOut])
 }
 
 // MARK: - Queued operation & conflict models
@@ -163,6 +162,14 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
                  .moveTask(let task, _, _, _),
                  .moveTaskCollection(let task, _, _):
                 task.providerItemKey
+            }
+        }
+
+        /// True when sending the operation twice could leave two items on the server.
+        var createsItem: Bool {
+            switch self {
+            case .createEvent, .createContact, .createTask, .moveTaskCollection: true
+            default: false
             }
         }
 
@@ -421,6 +428,11 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         )
     }
 
+    /// Whether the operation changes one of these local items, or moves it on.
+    func depends(on localItemIDs: Set<String>) -> Bool {
+        localItemIDs.contains(localItemID) || originLocalItemID.map(localItemIDs.contains) == true
+    }
+
     /// Prefix used for temporary local provider keys assigned to offline creates
     /// before replay receives a server-assigned ID/href.
     public static let offlinePendingKeyPrefix = "offline-pending-"
@@ -448,6 +460,9 @@ public struct PIMOfflineWriteConflict: Codable, Sendable, Identifiable, Equatabl
         case rejectedByServer
         /// Source credentials or scopes were rejected during replay.
         case authenticationRequired
+        /// The answer to a create was lost and the provider offers no way to look the item up.
+        /// It may already be saved, so only the user can decide to send it again.
+        case outcomeUnknown
     }
 
     public let id: UUID
@@ -775,6 +790,16 @@ public actor PIMOfflineWriteQueue {
         changeBroadcaster.emit()
     }
 
+    /// Holds a create that may already be saved until the user has checked. Replay never sends it.
+    func hold(_ operation: PIMOfflineWriteOperation) async throws {
+        try await recordConflict(PIMOfflineWriteConflict(
+            operation: operation,
+            reason: .outcomeUnknown,
+            message: PIMWriteInterruption.outcomeUnknown.localizedDescription,
+            detectedAt: now()
+        ))
+    }
+
     /// Surfaced conflicts for one source, newest first.
     public func conflicts(
         for sourceID: PIMSource.ID
@@ -799,16 +824,26 @@ public actor PIMOfflineWriteQueue {
         return result.sorted { $0.detectedAt > $1.detectedAt }
     }
 
-    /// Permanently discards a surfaced conflict (explicit user action).
+    /// Permanently discards a surfaced conflict (explicit user action). Discarding a create also
+    /// drops the queued changes to that item, which have nothing left to change.
     public func discardConflict(
         id: UUID,
         for sourceID: PIMSource.ID
     ) async throws {
         var list = try loadConflicts(for: sourceID)
-        let before = list.count
-        list.removeAll { $0.id == id }
-        guard list.count != before else { return }
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+        let operation = list.remove(at: index).operation
         try saveConflicts(list, for: sourceID)
+        if operation.payload.createsItem {
+            var items: Set<String> = [operation.localItemID]
+            var pending = try loadPending(for: sourceID)
+            pending.removeAll { candidate in
+                guard candidate.depends(on: items) else { return false }
+                items.insert(candidate.localItemID)
+                return true
+            }
+            try savePending(pending, for: sourceID)
+        }
         changeBroadcaster.emit()
     }
 
@@ -830,7 +865,9 @@ public actor PIMOfflineWriteQueue {
         op.resolveLatestPrecondition = !op.isMoveCleanup && !op.payload.isCrossItemMove
         op.lastError = nil
         var pending = try loadPending(for: sourceID)
-        pending.append(op)
+        // Later changes to a new item may already be waiting for it.
+        let position = op.payload.createsItem ? pending.firstIndex { $0.depends(on: [op.localItemID]) } : nil
+        pending.insert(op, at: position ?? pending.endIndex)
         try savePending(pending, for: sourceID)
         changeBroadcaster.emit()
         return op
@@ -907,6 +944,15 @@ public actor PIMOfflineWriteQueue {
             let currentPending = (try? loadPending(for: sourceID)) ?? []
             guard var op = currentPending.first(where: { $0.id == opID }) else {
                 break
+            }
+
+            let waitsForCreate = op.payload.targetProviderItemKey.map(PIMOfflineWriteOperation.isOfflinePendingKey) == true
+                && ((try? loadConflicts(for: sourceID)) ?? []).contains {
+                    $0.operation.payload.createsItem && op.depends(on: [$0.operation.localItemID])
+                }
+            if waitsForCreate {
+                // The item has no server identity until the user resolves its create.
+                continue
             }
 
             let hasConflictedDependency = conflictedLocalIDs.contains(op.localItemID)

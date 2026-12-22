@@ -19,6 +19,7 @@ actor DAVMemoryServer {
     /// Every object a PUT stored, in order.
     private(set) var bodies: [String] = []
     private var offline = false
+    private var dropsNextResponse = false
     private var version = 0
 
     /// Saves an object the way another client would.
@@ -30,15 +31,30 @@ actor DAVMemoryServer {
 
     func goOffline(_ value: Bool) { offline = value }
 
+    /// The next request is carried out, but its answer never arrives.
+    func dropNextResponse() { dropsNextResponse = true }
+
     func send(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
         if offline { throw URLError(.notConnectedToInternet) }
+        defer { dropsNextResponse = false }
+        let response = answer(request)
+        if dropsNextResponse { throw URLError(.timedOut) }
+        return response
+    }
+
+    private func answer(_ request: URLRequest) -> (Data, HTTPURLResponse) {
         let href = request.url!.absoluteString
         var status = 204
         var etag: String?
+        var content = Data()
         let match = request.value(forHTTPHeaderField: "If-Match")
         if (match != nil && match != resources[href]?.etag)
             || (request.value(forHTTPHeaderField: "If-None-Match") == "*" && resources[href] != nil) {
             status = 412
+        } else if request.httpMethod == "GET" {
+            status = resources[href] == nil ? 404 : 200
+            etag = resources[href]?.etag
+            content = Data((resources[href]?.body ?? "").utf8)
         } else if request.httpMethod == "DELETE" {
             resources[href] = nil
         } else {
@@ -46,7 +62,7 @@ actor DAVMemoryServer {
             bodies.append(body)
             etag = store(body, at: href)
         }
-        return (Data(), HTTPURLResponse(
+        return (content, HTTPURLResponse(
             url: request.url!, statusCode: status, httpVersion: nil,
             headerFields: etag.map { ["ETag": $0] } ?? [:]
         )!)
