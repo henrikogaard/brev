@@ -644,6 +644,43 @@ struct IMAPDraftIdentityTests {
         await backend.disconnect()
     }
 
+    @Test("an editor that never saved discards the server draft it opened, unless another editor saved it",
+          arguments: ["none", "placeholder from 0.3.0", "edited offline", "saved"])
+    func unsavedEditorDiscards(otherEditor: String) async throws {
+        let server = DraftsServer([Message(uid: 77, subject: "Report")], nextUID: 78)
+        let store = InMemoryIMAPDraftStagingStore()
+        let backend = makeBackend(server, store: store)
+        try await backend.connect()
+        let theirs = Self.draft("Their edit", id: "their-editor", remoteID: "Drafts:77")
+        switch otherEditor {
+        case "placeholder from 0.3.0":
+            // That version stored one without a body for every draft it listed.
+            let placeholder = Draft(id: "remote-77-Drafts", remoteID: "Drafts:77", subject: "Report")
+            await store.setDraft(placeholder, accountID: account.id)
+        case "edited offline":
+            await server.setFailing(true)
+            await #expect(throws: DraftsServer.offline) { _ = try await backend.save(draft: theirs) }
+            await server.setFailing(false)
+        case "saved": _ = try await backend.save(draft: theirs)
+        default: break
+        }
+
+        let isTheirs = otherEditor == "edited offline" || otherEditor == "saved"
+        if isTheirs {
+            await #expect(throws: MailBackendError.self) {
+                try await backend.discard(draftID: "my-editor", confirmedRemoteID: "Drafts:77", sourceID: sourceID)
+            }
+        } else {
+            #expect(try await backend.draft(for: "Drafts:77") == nil)
+            try await backend.discard(draftID: "my-editor", confirmedRemoteID: "Drafts:77", sourceID: sourceID)
+        }
+        // An offline edit exists only here, and Drafts lists it through the server copy.
+        #expect(await server.subjects == (isTheirs ? [otherEditor == "saved" ? "Their edit" : "Report"] : []))
+        #expect(try await backend.draft(for: "their-editor")?.subject == (isTheirs ? "Their edit" : nil))
+        #expect(await store.draft(accountID: account.id, draftID: "remote-77-Drafts") == nil)
+        await backend.disconnect()
+    }
+
     @Test("a queued send whose server draft is gone stays in Outbox and is sent once")
     func queuedSendKeepsItsRevision() async throws {
         let suite = "IMAPDraftIdentity.\(UUID().uuidString)"

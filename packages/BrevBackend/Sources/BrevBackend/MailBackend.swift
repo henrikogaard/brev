@@ -339,6 +339,11 @@ public protocol MailBackend: AnyObject, Sendable {
 
     /// Discard a composer draft with its last confirmed remote identity. A nil remote ID
     /// must never promote a failed first save's local staging ID to a server ID.
+    ///
+    /// `draftID` is always the composer's own. The account does not know it when the composer opened
+    /// a draft that exists only on the server and never saved it. The server draft is then deleted,
+    /// unless another draft on this device has that remote ID: another window has saved it, so this
+    /// throws and deletes nothing.
     func discard(draftID: String, confirmedRemoteID: String?, sourceID: MailSourceID?) async throws
 
     /// Send a draft. Returns the resulting message id (or scheduled
@@ -1002,7 +1007,16 @@ public extension MailBackend {
 
     func unsyncedChangeCount() async -> Int { 0 }
 
-    func discard(draftID: String, confirmedRemoteID _: String?, sourceID: MailSourceID?) async throws {
+    func discard(draftID: String, confirmedRemoteID: String?, sourceID: MailSourceID?) async throws {
+        func stored(_ id: String) async throws -> Draft? {
+            guard let sourceID else { return try await draft(for: id) }
+            return try await draft(for: id, sourceID: sourceID)
+        }
+        var draftID = draftID
+        if let confirmedRemoteID, try await stored(draftID) == nil {
+            guard try await stored(confirmedRemoteID) == nil else { throw MailBackendError.notFound(id: draftID) }
+            draftID = confirmedRemoteID
+        }
         if let sourceID {
             try await discard(draftID: draftID, sourceID: sourceID)
         } else {

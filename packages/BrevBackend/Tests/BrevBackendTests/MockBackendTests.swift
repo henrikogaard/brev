@@ -704,6 +704,27 @@ import Testing
         #expect(!headers.contains { $0.id == "draft-local-discard" })
     }
 
+    @Test("an unsaved editor discards the server draft it opened, but never one another editor saved", arguments: [false, true])
+    func unsavedEditorDiscards(savedByOther: Bool) async throws {
+        let drafts = Folder(id: "drafts", name: "Drafts", role: .drafts)
+        let row = MessageHeader(
+            id: "server", threadID: "server", folderID: drafts.id,
+            from: Correspondent(email: "me@example.test"), subject: "Report", snippet: "", date: .distantPast
+        )
+        let backend = MockBackend(folders: [drafts], messagesByFolder: [drafts.id: [row]])
+        if savedByOther { _ = try await backend.save(draft: Draft(id: "other", remoteID: row.id, htmlBody: "New")) }
+
+        if savedByOther {
+            await #expect(throws: MailBackendError.self) {
+                try await backend.discard(draftID: "this", confirmedRemoteID: row.id, sourceID: nil)
+            }
+        } else {
+            try await backend.discard(draftID: "this", confirmedRemoteID: row.id, sourceID: nil)
+        }
+        let left = try await backend.messages(in: drafts, pageToken: nil).headers.map(\.id)
+        #expect(left == (savedByOther ? [row.id] : []))
+    }
+
     @Test("send removes a saved draft from Drafts")
     func sendRemovesSavedDraftFromDrafts() async throws {
         let backend = MockBackend()

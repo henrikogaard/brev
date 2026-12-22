@@ -2788,6 +2788,8 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         let remoteID: Draft.ID?
         let staged: Draft?
         let stored: Draft?
+        /// The empty record that 0.3.0 kept under the UID of every listed draft. It is no other editor's text.
+        let placeholder: Draft?
         /// False when the UID now names another message, whose own local copy must stay.
         let ownsUID: Bool
 
@@ -2797,11 +2799,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         }
     }
 
-    private func draftRemovalSnapshot(
-        draftID: Draft.ID,
-        confirmedRemoteID: Draft.ID?,
-        allowUnstaged: Bool = false
-    ) async throws -> DraftRemovalSnapshot {
+    private func draftRemovalSnapshot(draftID: Draft.ID, confirmedRemoteID: Draft.ID?) async throws -> DraftRemovalSnapshot {
         func copies(of id: Draft.ID) async -> (staged: Draft?, stored: Draft?) {
             let staged = await state.draft(for: id)
             let stored = await draftStagingStore?.draft(accountID: account.id, draftID: id)
@@ -2813,20 +2811,24 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         let localID = requested.stored?.id ?? requested.staged?.id ?? draftID
         let local = localID == draftID ? requested : await copies(of: localID)
         let known = [requested.staged, requested.stored, local.staged, local.stored].compactMap { $0 }
+        // Nothing is known about an editor that never saved the server draft it opened. The check
+        // below then refuses when another draft on this device has the UID.
         guard requested.staged == nil || local.staged != nil, requested.stored == nil || local.stored != nil,
-              allowUnstaged || confirmedRemoteID == nil || draftID == confirmedRemoteID || !known.isEmpty,
               known.allSatisfy({ $0.id == localID && $0.remoteID == confirmedRemoteID })
         else { throw MailBackendError.notFound(id: draftID) }
 
         let ownsUID = await uidOwner(confirmedRemoteID, draftID: localID) != .otherMessage
+        var placeholder: Draft?
         if ownsUID, let confirmedRemoteID, (try? Self.messageReference(from: confirmedRemoteID)) != nil {
             let alias = confirmedRemoteID == draftID ? requested : await copies(of: confirmedRemoteID)
+            if local.stored == nil, let stored = alias.stored, isIMAPListingPlaceholder(stored) { placeholder = stored }
             guard alias.staged == nil || sameIMAPDraft(alias.staged, local.staged),
-                  alias.stored == nil || sameIMAPDraft(alias.stored, local.stored)
+                  alias.stored == nil || placeholder != nil || sameIMAPDraft(alias.stored, local.stored)
             else { throw MailBackendError.notFound(id: draftID) }
         }
         return DraftRemovalSnapshot(
-            id: localID, remoteID: confirmedRemoteID, staged: local.staged, stored: local.stored, ownsUID: ownsUID
+            id: localID, remoteID: confirmedRemoteID, staged: local.staged, stored: local.stored,
+            placeholder: placeholder, ownsUID: ownsUID
         )
     }
 
@@ -2840,7 +2842,9 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             try await state.discardDraft(draftID: remoteID, ifMatching: nil)
         }
         if snapshot.stored == nil {
-            try await draftStagingStore?.removeDraft(accountID: account.id, draftID: remoteID, ifMatching: nil)
+            try await draftStagingStore?.removeDraft(
+                accountID: account.id, draftID: remoteID, ifMatching: snapshot.placeholder
+            )
         }
     }
 
@@ -2907,9 +2911,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     ) async throws -> SendResult {
         // Capture staged content before SMTP. The submitted draft can contain
         // legitimate last-minute edits that have not yet been autosaved.
-        let snapshot = try? await draftRemovalSnapshot(
-            draftID: draft.id, confirmedRemoteID: draft.remoteID, allowUnstaged: true
-        )
+        let snapshot = try? await draftRemovalSnapshot(draftID: draft.id, confirmedRemoteID: draft.remoteID)
         if requiresStagedRevision {
             // The durable stage owns the send. A stale in-memory alias can block
             // cleanup without invalidating that exact submitted revision.
@@ -3075,7 +3077,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     ) async -> SendResultWarning? {
         // After SMTP accepts, cleanup can warn but must never trigger another send.
         guard let snapshot, let current = try? await draftRemovalSnapshot(
-            draftID: draft.id, confirmedRemoteID: draft.remoteID, allowUnstaged: true
+            draftID: draft.id, confirmedRemoteID: draft.remoteID
         ), current == snapshot else { return .remoteDraftCleanupFailed }
 
         if let scheduledGeneration, await !scheduledEditingLifetime.isCurrent(scheduledGeneration) { return nil }
