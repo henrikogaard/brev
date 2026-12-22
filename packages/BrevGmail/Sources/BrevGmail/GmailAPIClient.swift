@@ -524,27 +524,34 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
 
     private func sendDraft(id: String, message: GmailRawMessage?) async throws -> GmailMessage {
         try validateID(id)
-        return try await transport.send(
+        return try await sendForAcknowledgement(
             GmailAPIRequest(
                 method: .post,
                 path: "/users/\(Self.pathComponent(userID))/drafts/send",
                 body: Self.encode(GmailDraftSendRequest(id: id, message: message))
-            ),
-            decoding: GmailMessage.self
+            )
         )
     }
 
     /// Sends an RFC 2822 message and returns Gmail's created message.
     public func sendMessage(rawMIME: String, threadID: String? = nil) async throws -> GmailMessage {
         try validateRawMIME(rawMIME)
-        return try await transport.send(
+        return try await sendForAcknowledgement(
             GmailAPIRequest(
                 method: .post,
                 path: "/users/\(Self.pathComponent(userID))/messages/send",
                 body: Self.encode(GmailRawMessage(rawMIME: rawMIME, threadID: threadID))
-            ),
-            decoding: GmailMessage.self
+            )
         )
+    }
+
+    private func sendForAcknowledgement(_ request: GmailAPIRequest) async throws -> GmailMessage {
+        do {
+            return try await transport.send(request, decoding: GmailMessage.self).confirmedDelivery()
+        } catch GmailAPIError.malformedResponse {
+            // A successful HTTP submission can outlive its response. Retrying could send twice.
+            throw GmailAPIError.ambiguousSendOutcome
+        }
     }
 
     /// Lists configured send-as identities and signature/default metadata.
@@ -803,5 +810,14 @@ extension GmailAPIClient: GmailAPITransporting {
     /// Loads one thread in metadata format through the wrapped transport.
     public func getThread(threadID: String, metadataHeaders: [String]) async throws -> GmailThread {
         try await transport.getThread(threadID: threadID, metadataHeaders: metadataHeaders)
+    }
+}
+
+extension GmailMessage {
+    func confirmedDelivery() throws -> GmailMessage {
+        guard !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw GmailAPIError.ambiguousSendOutcome
+        }
+        return self
     }
 }

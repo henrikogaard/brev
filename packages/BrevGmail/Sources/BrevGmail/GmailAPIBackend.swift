@@ -2576,11 +2576,11 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     private func performSave(draft: Draft, lease: GmailDraftOperationCoordinator.Lease) async throws -> Draft {
-        try await draftOperations.withStaging(lease) { try await self.draftStaging.setDraft(draft, accountID: self.account.id) }
+        let attachments = try await stageForSubmission(draft, lease: lease)
         let MIME = try await MIMEMessageBuilder(
             draft: draft,
             from: sender(for: draft),
-            attachments: stagedMIMEAttachments(for: draft),
+            attachments: attachments,
             includeBccHeader: true
         ).build()
         try await draftOperations.check(lease)
@@ -2670,7 +2670,11 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     public func discard(draftID: String) async throws {
         let stored = try await draftStaging.draft(accountID: account.id, draftID: draftID)
-        try await discard(draftID: draftID, confirmedRemoteID: stored == nil ? draftID : nil, sourceID: nil)
+        try await discard(
+            draftID: stored?.id ?? draftID,
+            confirmedRemoteID: stored == nil ? draftID : stored?.remoteID,
+            sourceID: nil
+        )
     }
 
     /// Keep the confirmed ID even when recording Gmail's acknowledgement locally failed.
@@ -2688,12 +2692,20 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         draftID: String, confirmedRemoteID: String?, lease: GmailDraftOperationCoordinator.Lease
     ) async throws {
         let stored = try await draftStaging.draft(accountID: account.id, draftID: draftID)
+        guard stored == nil || stored?.id == draftID,
+              stored?.remoteID == nil || stored?.remoteID == confirmedRemoteID else {
+            throw MailBackendError.notFound(id: draftID)
+        }
+        if let confirmedRemoteID {
+            guard !confirmedRemoteID.isEmpty else { throw MailBackendError.notFound(id: draftID) }
+            _ = try await verifiedRemoteOwner(id: confirmedRemoteID, localID: draftID)
+        }
         if let scheduledStore,
            try await scheduledStore.scheduledDraft(accountID: account.id, draftID: stored?.id ?? draftID) != nil {
             throw GmailScheduledSendError.inFlight
         }
         try await draftOperations.check(lease)
-        if let remoteID = stored?.remoteID ?? confirmedRemoteID {
+        if let remoteID = confirmedRemoteID {
             do { try await transport.deleteDraft(id: remoteID) }
             catch GmailAPIError.httpFailure(statusCode: 404) {
                 // A prior discard may have succeeded remotely before local cleanup failed.
@@ -2717,19 +2729,19 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         if let scheduledStore, try await scheduledStore.scheduledDraft(accountID: account.id, draftID: draft.id) != nil {
             throw GmailScheduledSendError.inFlight
         }
-        try await draftOperations.withStaging(lease) { try await self.draftStaging.setDraft(draft, accountID: self.account.id) }
+        let attachments = try await stageForSubmission(draft, lease: lease)
         try await draftOperations.check(lease)
         let sent: GmailMessage
         do {
             if draft.securityMode != .none {
                 // `drafts.send` would deliver the unprotected stored draft, so protected
                 // mail is prepared locally and sent raw; the stale remote draft is removed after.
-                let prepared = try await preparedProtectedMIME(for: draft)
+                let prepared = try await preparedProtectedMIME(for: draft, attachments: attachments)
                 try await draftOperations.check(lease)
                 sent = try await transport.sendMessage(
                     rawMIME: String(decoding: prepared, as: UTF8.self),
                     threadID: draft.threadID
-                )
+                ).confirmedDelivery()
                 if let remoteID = draft.remoteID {
                     do { try await transport.deleteDraft(id: remoteID) }
                     catch GmailAPIError.httpFailure(statusCode: 404) {}
@@ -2741,15 +2753,16 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 let MIME = try await MIMEMessageBuilder(
                     draft: draft,
                     from: sender(for: draft),
-                    attachments: stagedMIMEAttachments(for: draft),
+                    attachments: attachments,
                     includeBccHeader: true
                 ).build()
                 try await draftOperations.check(lease)
                 let raw = String(decoding: MIME, as: UTF8.self)
                 if let remoteID = draft.remoteID {
                     sent = try await transport.sendDraft(id: remoteID, rawMIME: raw, threadID: draft.threadID)
+                        .confirmedDelivery()
                 } else {
-                    sent = try await transport.sendMessage(rawMIME: raw, threadID: draft.threadID)
+                    sent = try await transport.sendMessage(rawMIME: raw, threadID: draft.threadID).confirmedDelivery()
                 }
             }
         } catch let error as GmailAPIError where error.isAmbiguousSend {
@@ -2767,11 +2780,11 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     private func schedule(draft: Draft, lease: GmailDraftOperationCoordinator.Lease) async throws -> SendResult {
         guard let scheduledStore else { throw unsupported() }
-        try await draftOperations.withStaging(lease) { try await self.draftStaging.setDraft(draft, accountID: self.account.id) }
+        let attachments = try await stageForSubmission(draft, lease: lease)
         // Protected drafts store plaintext MIME and are prepared at delivery time, as on IMAP.
         // Delivery uses `messages.send`, which needs the Bcc header to reach Bcc recipients.
         let mime = try await MIMEMessageBuilder(draft: draft, from: sender(for: draft),
-                                                attachments: stagedMIMEAttachments(for: draft),
+                                                attachments: attachments,
                                                 includeBccHeader: true).build()
         try await draftOperations.withStaging(lease) {
             try await scheduledStore.enqueueScheduledSend(draft, rawMIME: mime, accountID: self.account.id)
@@ -2932,7 +2945,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                             }
                             let result = try await self.transport.sendMessage(rawMIME: source,
                                                                               threadID: attempt.draft.threadID)
-                            guard !result.id.isEmpty else { throw GmailAPIError.malformedResponse }
+                            _ = try result.confirmedDelivery()
                         } catch {
                             let retryAt = GmailScheduledRetryPolicy.retryDate(
                                 for: error,
@@ -3708,12 +3721,14 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     /// Builds the draft's MIME (with Bcc header, which Gmail strips on delivery) and prepares it once.
-    private func preparedProtectedMIME(for draft: Draft) async throws -> Data {
+    private func preparedProtectedMIME(
+        for draft: Draft, attachments: [MIMEMessageAttachment]
+    ) async throws -> Data {
         let from = try await sender(for: draft)
-        let mime = try await MIMEMessageBuilder(
+        let mime = try MIMEMessageBuilder(
             draft: draft,
             from: from,
-            attachments: stagedMIMEAttachments(for: draft),
+            attachments: attachments,
             includeBccHeader: true
         ).build()
         return try await prepareProtected(mime: mime, draft: draft, senderEmail: from.email)
@@ -3733,13 +3748,38 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         return try await outboundMessagePreparer.prepare(mimeData: mime, request: request)
     }
 
+    private func stageForSubmission(
+        _ draft: Draft, lease: GmailDraftOperationCoordinator.Lease
+    ) async throws -> [MIMEMessageAttachment] {
+        // Reject stale or foreign parts before replacing the last recoverable draft.
+        if let current = try await draftStaging.draft(accountID: account.id, draftID: draft.id) {
+            guard current.id == draft.id,
+                  draft.remoteID == nil || current.remoteID == nil || draft.remoteID == current.remoteID else {
+                throw MailBackendError.notFound(id: draft.id)
+            }
+        }
+        let attachments = try await stagedMIMEAttachments(for: draft)
+        try await draftOperations.withStaging(lease) { try await self.draftStaging.setDraft(draft, accountID: self.account.id) }
+        return attachments
+    }
+
+    private func verifiedRemoteOwner(id: String, localID: String) async throws -> Draft? {
+        guard let owner = try await draftStaging.draft(accountID: account.id, draftID: id) else { return nil }
+        guard owner.id == localID, owner.remoteID == id else { throw MailBackendError.notFound(id: id) }
+        return owner
+    }
+
     private func stagedMIMEAttachments(for draft: Draft) async throws -> [MIMEMessageAttachment] {
+        var remoteOwner: Draft?
+        if let remoteID = draft.remoteID {
+            remoteOwner = try await verifiedRemoteOwner(id: remoteID, localID: draft.id)
+        }
         var result: [MIMEMessageAttachment] = []
         for attachmentID in draft.attachmentIDs {
             guard let attachment = try await draftStaging.attachment(
                 accountID: account.id,
                 attachmentID: attachmentID
-            ) else {
+            ), attachment.draftID == draft.id || attachment.draftID == remoteOwner?.remoteID else {
                 throw MailBackendError.notFound(id: attachmentID)
             }
             result.append(MIMEMessageAttachment(
@@ -4919,25 +4959,11 @@ private actor GmailMoveUndoProgress {
 extension GmailAPIBackend: LocalDraftAttachmentProviding {
     /// Reads complete payloads owned by the canonical staged Draft, without network.
     public func localDraftAttachments(for draft: Draft) async throws -> [MIMEMessageAttachment] {
-        guard try await draftStaging.draft(accountID: account.id, draftID: draft.id) == draft else {
+        guard let staged = try await draftStaging.draft(accountID: account.id, draftID: draft.id),
+              sameGmailDraft(staged, draft) else {
             throw MailBackendError.notFound(id: draft.id)
         }
-        var result: [MIMEMessageAttachment] = []
-        for id in draft.attachmentIDs {
-            guard let attachment = try await draftStaging.attachment(accountID: account.id, attachmentID: id),
-                  attachment.draftID == draft.id else {
-                throw MailBackendError.notFound(id: id)
-            }
-            result.append(MIMEMessageAttachment(
-                id: attachment.id,
-                filename: attachment.filename,
-                mimeType: attachment.mimeType,
-                data: attachment.data,
-                isInline: attachment.isInline,
-                contentID: attachment.contentID
-            ))
-        }
-        return result
+        return try await stagedMIMEAttachments(for: draft)
     }
 
     /// Rejects a foreign source before reading the account's staging store.
