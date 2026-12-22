@@ -435,6 +435,34 @@ struct MacMailAuxiliaryWindowCloseRoutingTests {
         #expect(requests == 1)
     }
 
+    @Test("closing a compose window asks its delegate once and closes only when it agrees")
+    @MainActor
+    func composePerformCloseFollowsTheDelegate() {
+        final class Delegate: NSObject, NSWindowDelegate {
+            var allowsClose = false
+            var requests = 0
+            var closes = 0
+            func windowShouldClose(_: NSWindow) -> Bool {
+                requests += 1
+                return allowsClose
+            }
+
+            func windowWillClose(_: Notification) { closes += 1 }
+        }
+        let fixture = ComposeAcceleratorFixture {}
+        defer { fixture.window.close() }
+        let delegate = Delegate()
+        fixture.window.delegate = delegate
+        fixture.window.performClose(nil)
+        #expect(delegate.requests == 1)
+        #expect(delegate.closes == 0)
+        delegate.allowsClose = true
+        fixture.window.performClose(nil)
+        #expect(delegate.requests == 2)
+        #expect(delegate.closes == 1)
+        fixture.window.delegate = nil
+    }
+
     @Test("quit and main-window teardown reach the content as a teardown close")
     @MainActor
     func teardownReasonReachesContent() {

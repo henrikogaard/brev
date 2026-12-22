@@ -167,14 +167,14 @@ struct ComposeDismissalPolicyTests {
         #expect(macDecision(state()) == .closeWithoutSaving)
     }
 
-    @Test("closing an edited compose on Mac saves it as a draft")
+    @Test("closing an edited compose on Mac closes only after it was saved as a draft")
     func macCloseOfDirtyComposeSaves() {
-        #expect(macDecision(state(isDirty: true)) == .saveAndClose)
+        #expect(macDecision(state(isDirty: true)) == .saveThenClose)
     }
 
     @Test("a compose an autosave already wrote is saved again on close, even when it matches the opening state")
     func macCloseAfterAutosaveSaves() {
-        #expect(macDecision(state(), written: true) == .saveAndClose)
+        #expect(macDecision(state(), written: true) == .saveThenClose)
     }
 
     @Test("a finished send, save or discard closes without saving again")
@@ -215,8 +215,8 @@ struct ComposeDismissalPolicyTests {
         ) == .ignore)
     }
 
-    @Test("quitting closes clean composes without a draft and saves edited ones, like a window close")
-    func teardownOfIdleComposeMatchesWindowClose() {
+    @Test("quitting closes clean composes without a draft and saves edited ones behind the close")
+    func teardownOfIdleComposeSavesBehindTheClose() {
         #expect(macDecision(state(), reason: .teardown) == .closeWithoutSaving)
         #expect(macDecision(state(isDirty: true), reason: .teardown) == .saveAndClose)
         #expect(macDecision(state(), written: true, reason: .teardown) == .saveAndClose)
