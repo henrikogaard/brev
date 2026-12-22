@@ -47,7 +47,7 @@ expect "--token-file supplies the refresh token" 2 "pass --require-live" \
 
 # Every request must go through the network that asks the scope.
 RUNNER="$ROOT/scripts/LiveGooglePIMSmoke.swift"
-[[ $(grep -c 'URLSession\.shared' "$RUNNER") -eq 1 ]] || fail "only LiveNetwork may use URLSession"
+[[ $(grep -Ec 'URLSession(\(|\.)' "$RUNNER") -eq 1 ]] || fail "only LiveNetwork may use URLSession"
 if grep -Eq 'Google[A-Za-z]+\(\)|KeychainCredentialStore|attendees|PIMEventPerson' "$RUNNER"; then
   fail "the smoke must not use a service outside LiveNetwork, the Keychain or guests"
 fi

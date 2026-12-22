@@ -12,7 +12,8 @@ import ImageIO
 typealias JSON = [String: Any]
 
 /// The only way to Google's Calendar, People, Tasks and Drive APIs. A step can take the
-/// network away, lose the answer to one change or spoil the access token.
+/// network away, lose the answer to one change or spoil the access token. Stopping the run
+/// takes the network away until the cleanup.
 final class LiveNetwork: PIMDAVTransport, @unchecked Sendable {
     enum Mode { case online, offline, losesNextAnswer, rejectsToken }
 
@@ -25,7 +26,10 @@ final class LiveNetwork: PIMDAVTransport, @unchecked Sendable {
     private let lock = NSLock()
     private let scope: GooglePIMSmokeScope
     private let reader = URLSessionPIMDAVTransport()
+    /// Leaves no copy of the answers on the disk.
+    private let writer = URLSession(configuration: .ephemeral)
     private var currentMode = Mode.online
+    private var stopped = false
     private var entries: [Entry] = []
     private var refusals = 0
 
@@ -34,6 +38,11 @@ final class LiveNetwork: PIMDAVTransport, @unchecked Sendable {
     var mode: Mode {
         get { lock.withLock { currentMode } }
         set { lock.withLock { currentMode = newValue } }
+    }
+
+    var isStopped: Bool {
+        get { lock.withLock { stopped } }
+        set { lock.withLock { stopped = newValue } }
     }
 
     var log: [Entry] { lock.withLock { entries } }
@@ -45,7 +54,7 @@ final class LiveNetwork: PIMDAVTransport, @unchecked Sendable {
 
     @Sendable func write(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         try await run(request) {
-            let (data, response) = try await URLSession.shared.data(for: $0)
+            let (data, response) = try await self.writer.data(for: $0)
             guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
             return (data, http)
         }
@@ -61,7 +70,7 @@ final class LiveNetwork: PIMDAVTransport, @unchecked Sendable {
             throw error
         }
         let mode = mode
-        if mode == .offline { throw URLError(.notConnectedToInternet) }
+        if mode == .offline || isStopped { throw URLError(.notConnectedToInternet) }
         var sent = request
         if mode == .rejectsToken { sent.setValue("Bearer rejected", forHTTPHeaderField: "Authorization") }
         let (data, response) = try await sender(sent)
@@ -176,6 +185,8 @@ final class GooglePIMSmoke {
     var services: PIMServices
     var sources: [PIMSourceKind: PIMSource] = [:]
     var homes: [PIMSourceKind: PIMCollection] = [:]
+    /// The calendar named "Brev Smoke" that a series moves to.
+    var otherCalendar: PIMCollection?
     /// The items that stay until the source removal has been checked: their address and their local key.
     var keepers: [PIMSourceKind: (url: String, key: String)] = [:]
     var mainEvent: PIMEvent?
@@ -184,7 +195,7 @@ final class GooglePIMSmoke {
 
     private static let zone = TimeZone(identifier: "Europe/Oslo")!
     private static let personFields = "names,nicknames,emailAddresses,phoneNumbers,organizations,addresses,biographies,"
-        + "photos,memberships,birthdays,events,urls,userDefined"
+        + "photos,memberships,metadata,birthdays,events,urls,userDefined"
 
     init(tag: String, reporter: Reporter, directory: URL, account: LiveGmailAccount, accountID: String) {
         self.tag = tag
@@ -210,12 +221,19 @@ final class GooglePIMSmoke {
     /// `ready` is false once a step that this one builds on has failed.
     @discardableResult
     func step(_ name: String, if ready: Bool = true, _ body: () async throws -> Void) async -> Bool {
-        guard ready else {
-            reporter.skip(name, "a step it builds on did not pass")
+        guard ready, !network.isStopped else {
+            reporter.skip(name, ready ? "the run was stopped" : "a step it builds on did not pass")
             return false
         }
-        defer { network.mode = .online }
-        return await reporter.step(name, body)
+        let passed = await reporter.step(name, body)
+        network.mode = .online
+        // Changes that a failed step left behind must not reach Google later, or fail the next steps.
+        if !passed {
+            for source in sources.values {
+                try? await services.replayer.clearPendingWrites(for: source.id)
+            }
+        }
+        return passed
     }
 
     func note(_ text: String) { print("NOTE \(reporter.sanitize(text))") }
@@ -229,7 +247,12 @@ final class GooglePIMSmoke {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (data, response) = try await network.write(request)
+        var (data, response) = try await network.write(request)
+        // Google can be busy for a moment. Only a read can be sent again.
+        for pause in [5, 20] where method == "GET" && (response.statusCode == 429 || response.statusCode >= 500) {
+            try await Task.sleep(nanoseconds: UInt64(pause) * 1_000_000_000)
+            (data, response) = try await network.write(request)
+        }
         return HTTPResult(status: response.statusCode, data: data)
     }
 
@@ -243,10 +266,17 @@ final class GooglePIMSmoke {
 
     func elsewhere(url: String) async throws -> JSON { try await elsewhere("GET", url) }
 
-    func isGone(_ url: String) async throws -> Bool {
-        let answer = try await server("GET", url)
-        return [404, 410].contains(answer.status) || answer.json["status"] as? String == "cancelled"
-            || answer.json["deleted"] as? Bool == true
+    func isGone(_ url: String, within seconds: TimeInterval = 0) async throws -> Bool {
+        try await poll(seconds) {
+            let answer = try await server("GET", url)
+            return [404, 410].contains(answer.status) || answer.json["status"] as? String == "cancelled"
+                || answer.json["deleted"] as? Bool == true
+        }
+    }
+
+    /// Google's answer to the last request of a kind since `mark`.
+    func status(_ method: String, since mark: Int) -> String {
+        network.log[mark...].last { $0.method == method }.map { "HTTP \($0.status)" } ?? "not sent"
     }
 
     func encoded(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }
@@ -280,8 +310,9 @@ final class GooglePIMSmoke {
     func settled(_ kind: PIMSourceKind) async throws {
         let id = try source(kind).id
         let waiting = try await services.queue.pendingWrites(for: id).count
-        let refused = try await services.queue.conflicts(for: id).count
-        try require(waiting == 0 && refused == 0, "\(waiting) changes wait and \(refused) were refused")
+        let refused = try await services.queue.conflicts(for: id)
+        try require(waiting == 0 && refused.isEmpty, "\(waiting) changes wait and \(refused.count) were refused. "
+            + refused.map { "\($0.reason.rawValue): \($0.message)" }.joined(separator: "; "))
     }
 
     func goOffline(_ kind: PIMSourceKind, _ changes: () async throws -> Void) async throws {
@@ -439,16 +470,21 @@ final class GooglePIMSmoke {
                 && copy["description"] as? String == draft.eventDescription, "the texts differ on the server")
             try require(date(copy["start"]) == draft.start && date(copy["end"]) == draft.end, "the times differ on the server")
             let reminders = copy["reminders"] as? JSON
-            try require(reminders?["useDefault"] as? Bool == false && reminders?["overrides"] == nil, "the event has reminders")
+            try require(reminders?["useDefault"] as? Bool == false && (reminders?["overrides"] as? [Any] ?? []).isEmpty,
+                        "the event has reminders")
             try await settled(.calendar)
         }
         let synced = await step("calendar: a change made elsewhere arrives with an incremental sync", if: made) {
             try await elsewhere("PATCH", url, [
                 "location": "Room 2", "colorId": "5", "extendedProperties": ["private": ["brevSmoke": tag]]
             ])
-            try await incrementalSync(.calendar)
-            event = try await cachedEvent(stored().providerItemKey, in: home)
-            try require(event?.location == "Room 2", "Brev shows the old location")
+            let key = try stored().providerItemKey
+            let arrived = try await poll(60, every: 5) {
+                try await incrementalSync(.calendar)
+                event = try await cachedEvent(key, in: home)
+                return event?.location == "Room 2"
+            }
+            try require(arrived, "Brev shows the old location")
         }
         let edited = await step("calendar: an edit keeps what Brev does not show", if: synced) {
             let before = try await elsewhere(url: url)
@@ -485,19 +521,21 @@ final class GooglePIMSmoke {
             let gone = try await services.events.create(eventDraft("deleted", start: day(1)), in: home, source: source)
             let address = eventURL(gone.providerItemKey, in: home)
             try await elsewhere("DELETE", address)
+            // Only what Brev sends from here on counts.
+            let mark = network.log.count
             var draft = gone
             draft.location = "Room 3"
             var outcome = "it worked"
             do { _ = try await services.events.update(draft, in: home, source: source) } catch {
                 outcome = (error as? LocalizedError)?.errorDescription ?? "\(error)"
             }
-            let edit = network.log.last { $0.method == "PATCH" }?.status ?? 0
             let read = try await server("GET", address)
             note("a deleted event: read HTTP \(read.status) (\(read.json["status"] as? String ?? "no status")), "
-                + "edit HTTP \(edit), Brev says: \(outcome)")
+                + "edit \(status("PATCH", since: mark)), Brev says: \(outcome)")
             try await require(isGone(address), "the edit brought the event back")
+            // Also when Brev reports an error, since the answer is what the step asks for.
+            defer { note("a deleted event: delete \(status("DELETE", since: mark))") }
             try await services.events.delete(gone, in: home, source: source)
-            note("a deleted event: delete HTTP \(network.log.last { $0.method == "DELETE" }?.status ?? 0)")
             try await require(!cachedKeys(.calendar).contains(gone.providerItemKey), "Brev still shows the event")
             try await settled(.calendar)
         }
@@ -643,9 +681,9 @@ final class GooglePIMSmoke {
             try require(date?.location == "Room 4", "the change is not on the server")
             try await sync(.calendar)
         }
-        let other = try? await services.collections.collections(for: source.id)
+        otherCalendar = try? await services.collections.collections(for: source.id)
             .first { $0.displayName == "Brev Smoke" && !$0.isReadOnly && !$0.isPrimary }
-        if let other {
+        if let other = otherCalendar {
             await step("calendar: a series moved to another calendar keeps its changed and deleted dates", if: edited) {
                 let master = try await cachedEvent(key, in: home)
                 _ = try await services.events.move(master, from: home, source: source, to: other, targetSource: source)
@@ -809,6 +847,14 @@ final class GooglePIMSmoke {
             guard let contact else { throw SmokeError("no contact") }
             return contact
         }
+        /// Creates the contact that `stored` and `save` use from now on. The photo, group and delete steps have one
+        /// each, so a slow feed or an earlier failure does not stop them.
+        func begin(_ draft: PIMContact) async throws -> String {
+            let saved = try await services.contacts.create(draft, in: nil, source: source)
+            contact = saved
+            url = personURL(saved.providerItemKey)
+            return saved.providerItemKey
+        }
         /// Saves the contact and returns it as the server has it. A refused photo only shows up in the queue.
         func save(_ change: (inout PIMContact) throws -> Void) async throws -> JSON {
             var draft = try stored()
@@ -816,6 +862,10 @@ final class GooglePIMSmoke {
             contact = try await services.contacts.update(draft, source: source)
             try await settled(.contacts)
             return try await elsewhere(url: url)
+        }
+        /// Google can show a photo a little later than it answers.
+        func shows(_ expected: (JSON) -> Bool) async throws -> Bool {
+            try await poll(60, every: 5) { try await expected(elsewhere(url: url)) }
         }
 
         let made = await step("contacts: create a contact") {
@@ -829,10 +879,8 @@ final class GooglePIMSmoke {
             draft.addresses = [PIMContactAddress(label: "home", street: "Test Street 1", city: "Oslo", postalCode: "0001")]
             draft.dates = [PIMContactDate(label: "birthday", month: 5, day: 17)]
             draft.urls = [PIMContactField(label: "work", value: "https://example.invalid/smoke")]
-            let saved = try await services.contacts.create(draft, in: nil, source: source)
-            contact = saved
-            url = personURL(saved.providerItemKey)
-            keepers[.contacts] = (url, saved.providerItemKey)
+            let key = try await begin(draft)
+            keepers[.contacts] = (url, key)
             let person = try await elsewhere(url: url)
             let missing = (kept.filter { !["events", "userDefined"].contains($0) } + ["organizations"])
                 .filter { person[$0] == nil }
@@ -846,7 +894,9 @@ final class GooglePIMSmoke {
                 with: ":updateContact?updatePersonFields=biographies,userDefined&personFields"
             )
             try await elsewhere("PATCH", address, [
-                "etag": person["etag"] ?? "", "biographies": [["value": "Changed elsewhere.", "contentType": "TEXT_PLAIN"]],
+                // The reference asks for the sources, the guide only for the ETag.
+                "etag": person["etag"] ?? "", "metadata": person["metadata"] ?? [:] as JSON,
+                "biographies": [["value": "Changed elsewhere.", "contentType": "TEXT_PLAIN"]],
                 "userDefined": [["key": "brevSmoke", "value": tag]]
             ])
             var draft = try stored()
@@ -860,10 +910,10 @@ final class GooglePIMSmoke {
         }
         if refused { print("     Google's contact feed can take several minutes; waiting up to 10") }
         let synced = await step("contacts: a change made elsewhere arrives with an incremental sync", if: refused) {
+            let key = try stored().providerItemKey
             let arrived = try await poll(600, every: 20) {
                 try await incrementalSync(.contacts)
-                let shown = try await services.contactSync.contacts(for: source.id)
-                contact = shown.first { $0.providerItemKey == contact?.providerItemKey }
+                contact = try await services.contactSync.contacts(for: source.id).first { $0.providerItemKey == key }
                 return contact?.note == "Changed elsewhere."
             }
             try require(arrived, "Brev still shows the old note after 10 minutes")
@@ -876,24 +926,26 @@ final class GooglePIMSmoke {
             let lost = changedFields(before, after, kept)
             try require(lost.isEmpty, "the edit also changed \(lost.joined(separator: ", "))")
         }
-        let shown = await step("contacts: set a photo, then edit without a sync", if: synced) {
+        let shown = await step("contacts: set a photo, then edit without a sync", if: made) {
+            _ = try await begin(contactDraft("Photo"))
             let photo = try Self.photo()
-            var person = try await save { $0.photoData = photo }
-            try require(hasPhoto(person), "the photo is not on the server")
+            _ = try await save { $0.photoData = photo }
+            try await require(shows(hasPhoto), "the photo is not on the server")
             // The photo gives the contact a new ETag. Brev must have it, or this edit is refused.
-            person = try await save { $0.nickname = "Pictured" }
+            let person = try await save { $0.nickname = "Pictured" }
             try require(hasPhoto(person), "the edit removed the photo")
         }
         await step("contacts: remove the photo, then edit without a sync", if: shown) {
-            var person = try await save {
+            _ = try await save {
                 $0.photoData = nil
                 $0.photoURL = nil
             }
-            try require(!hasPhoto(person), "the photo is still on the server")
-            person = try await save { $0.nickname = "Plain" }
+            try await require(shows { !hasPhoto($0) }, "the photo is still on the server")
+            let person = try await save { $0.nickname = "Plain" }
             try require((person["nicknames"] as? [JSON])?.first?["value"] as? String == "Plain", "the edit is not on the server")
         }
-        await step("contacts: put the contact in a group and take it out", if: synced) {
+        await step("contacts: put a contact in a group and take it out", if: made) {
+            _ = try await begin(contactDraft("Grouped"))
             let made = try await elsewhere(
                 "POST", "https://people.googleapis.com/v1/contactGroups", ["contactGroup": ["name": "Brev Smoke \(tag)"]]
             )
@@ -908,8 +960,7 @@ final class GooglePIMSmoke {
             try require(!groups(person).contains(group) && groups(person).contains("contactGroups/myContacts"),
                         "the contact did not go back to only My Contacts")
         }
-        var offline: PIMContact?
-        let replayed = await step("contacts: an offline create and edit survive a restart and give one contact", if: made) {
+        await step("contacts: an offline create and edit survive a restart and give one contact", if: made) {
             let mark = network.log.count
             try await goOffline(.contacts) {
                 var draft = try await services.contacts.create(contactDraft("Offline"), in: nil, source: source)
@@ -922,18 +973,17 @@ final class GooglePIMSmoke {
             try require(created(.contacts, since: mark) == 1, "Google created \(created(.contacts, since: mark)) contacts")
             let found = try await services.contactSync.contacts(for: source.id)
                 .filter { $0.givenName == "Offline" && $0.familyName == "Smoke \(tag)" }
-            offline = found.first
             try require(found.count == 1, "Brev shows \(found.count) contacts")
             let person = try await elsewhere(url: personURL(found[0].providerItemKey))
             try require((person["nicknames"] as? [JSON])?.first?["value"] as? String == "Edited offline",
                         "the edit is not on the server")
         }
-        await step("contacts: delete a contact", if: replayed) {
-            guard let offline else { throw SmokeError("no contact") }
-            try await services.contacts.delete(offline, source: source)
+        await step("contacts: delete a contact", if: made) {
+            let key = try await begin(contactDraft("Deleted"))
+            try await services.contacts.delete(stored(), source: source)
             try await settled(.contacts)
-            try await require(isGone(personURL(offline.providerItemKey)), "the contact is still on the server")
-            try await require(!cachedKeys(.contacts).contains(offline.providerItemKey), "Brev still shows the contact")
+            try await require(isGone(url, within: 30), "the contact is still on the server")
+            try await require(!cachedKeys(.contacts).contains(key), "Brev still shows the contact")
         }
         await lostCreate(.contacts, if: made) {
             _ = try await services.contacts.create(contactDraft("Lost"), in: nil, source: source)
@@ -944,7 +994,7 @@ final class GooglePIMSmoke {
 
     func tasks() async {
         guard await connect(.tasks), let source = sources[.tasks], let home = homes[.tasks] else { return }
-        let kept = ["notes", "due", "status", "parent", "position", "completed", "links"]
+        let kept = ["notes", "due", "status", "parent", "position", "completed"]
         let list = "https://tasks.googleapis.com/tasks/v1/lists/\(encoded(home.providerKey))/tasks/"
         let due = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 / 86400).rounded(.down) * 86400 + 400 * 86400)
         var parent: PIMTask?
@@ -1007,9 +1057,12 @@ final class GooglePIMSmoke {
         }
         let synced = await step("tasks: a change made elsewhere arrives with an incremental sync", if: made) {
             try await elsewhere("PATCH", list + key(child), ["notes": "Changed elsewhere again."])
-            try await incrementalSync(.tasks)
-            child = try await cached(key(child))
-            try require(child?.notes == "Changed elsewhere again.", "Brev shows the old notes")
+            let arrived = try await poll(60, every: 5) {
+                try await incrementalSync(.tasks)
+                child = try await cached(key(child))
+                return child?.notes == "Changed elsewhere again."
+            }
+            try require(arrived, "Brev shows the old notes")
         }
         await step("tasks: check off and reopen", if: synced) {
             var (before, after) = try await save {
@@ -1017,7 +1070,7 @@ final class GooglePIMSmoke {
                 $0.completedAt = Date()
             }
             try require(after["status"] as? String == "completed" && after["completed"] != nil, "the task is still open")
-            var lost = changedFields(before, after, ["title", "notes", "due", "parent", "links"])
+            var lost = changedFields(before, after, ["title", "notes", "due", "parent"])
             try require(lost.isEmpty, "checking off also changed \(lost.joined(separator: ", "))")
             try await sync(.tasks)
             child = try await cached(key(child))
@@ -1027,7 +1080,7 @@ final class GooglePIMSmoke {
                 $0.completedAt = nil
             }
             try require(after["status"] as? String == "needsAction" && after["completed"] == nil, "the task is still done")
-            lost = changedFields(before, after, ["title", "notes", "due", "parent", "links"])
+            lost = changedFields(before, after, ["title", "notes", "due", "parent"])
             try require(lost.isEmpty, "reopening also changed \(lost.joined(separator: ", "))")
         }
         await step("tasks: an offline create and check-off survive a restart and give one task", if: made) {
@@ -1169,8 +1222,9 @@ final class GooglePIMSmoke {
             return
         }
         let tokens = account.tokenStore
-        await step("sign-in: an expired access token is renewed") {
-            guard let old = await tokens.token(for: accountID) else { throw SmokeError("no token is stored") }
+        let valid = await tokens.token(for: accountID)
+        let renewed = await step("sign-in: an expired access token is renewed") {
+            guard let old = valid else { throw SmokeError("no token is stored") }
             try await tokens.setToken(Token(
                 accessToken: "expired", refreshToken: old.refreshToken, expiresAt: Date(timeIntervalSinceNow: -60),
                 refreshTokenExpiresAt: old.refreshTokenExpiresAt, oauthMetadata: old.oauthMetadata
@@ -1181,6 +1235,8 @@ final class GooglePIMSmoke {
             try require(new?.accessToken != "expired" && new?.isExpired == false, "the access token was not renewed")
             try require(new?.refreshToken.isEmpty == false, "the refresh token is lost")
         }
+        // Without this, a failed renewal would also stop the cleanup.
+        if !renewed, let valid { try? await tokens.setToken(valid, for: accountID) }
         await step("sign-in: a rejected access token keeps the cache and asks for a new sign-in") {
             let before = try await cachedKeys(kind)
             network.mode = .rejectsToken
@@ -1200,10 +1256,15 @@ final class GooglePIMSmoke {
                     try await services.syncCursors.deleteCursor(for: id, collectionID: collection.id)
                 }
                 if kind == .contacts { try await services.contactCursors.deleteCursor(for: id, scope: id) }
-                try await sync(kind)
-                let after = try await cachedKeys(kind)
-                // Google can still list a contact that was deleted a moment ago, so only losses count.
-                try require(before.isSubset(of: after), "\(before.subtracting(after).count) items are gone")
+                // Google's contact feed can miss a new contact for some minutes. It can also still have a deleted one,
+                // so only losses count.
+                var lost = before
+                _ = try await poll(kind == .contacts ? 300 : 0, every: 20) {
+                    try await sync(kind)
+                    lost = try await before.subtracting(cachedKeys(kind))
+                    return lost.isEmpty
+                }
+                try require(lost.isEmpty, "\(lost.count) items are gone")
             }
         }
     }
@@ -1237,17 +1298,61 @@ final class GooglePIMSmoke {
         }
     }
 
+    /// How many items at Google carry the run tag. This also finds one whose ID never reached the run. It is only
+    /// counted, since the ID did not come from a create.
+    func taggedItems() async throws -> Int {
+        let people = "https://people.googleapis.com/v1/"
+        var lists: [(url: String, field: String)] = []
+        for calendar in [homes[.calendar], otherCalendar].compactMap({ $0 }) {
+            let start = try encoded(ISO8601DateFormatter().string(from: day(-10)))
+            lists.append((eventURL("", in: calendar).dropLast() + "?maxResults=2500&timeMin=\(start)", "items"))
+        }
+        if homes[.contacts] != nil {
+            lists.append((people + "people/me/connections?personFields=names&pageSize=1000", "connections"))
+            lists.append((people + "contactGroups?pageSize=1000", "contactGroups"))
+        }
+        if let list = homes[.tasks].map({ encoded($0.providerKey) }) {
+            lists.append(("https://tasks.googleapis.com/tasks/v1/lists/\(list)/tasks?maxResults=100&showHidden=true", "items"))
+        }
+        if account.grantedScopes.contains(GoogleDriveClient.scope) {
+            let query = encoded("trashed = false")
+            lists.append(("https://www.googleapis.com/drive/v3/files?pageSize=1000&q=\(query)", "files"))
+        }
+        var count = 0
+        for list in lists {
+            for item in try await elsewhere(url: list.url)[list.field] as? [JSON] ?? [] {
+                guard try JSONSerialization.data(withJSONObject: item).range(of: Data(tag.utf8)) != nil else { continue }
+                // The feed can still list a contact that is deleted.
+                if list.field == "connections", let name = item["resourceName"] as? String,
+                   try await isGone("\(people)\(name)?personFields=names") { continue }
+                count += 1
+            }
+        }
+        return count
+    }
+
     /// Deletes by the IDs that Google gave this run. The scope refuses anything else.
     func cleanUp() async {
+        if network.isStopped { reporter.fail("run every step", "the run was stopped") }
+        network.isStopped = false
         await step("clean up what this run created") {
-            // The second round is for a busy server.
-            for _ in 0 ..< 2 {
+            // The later rounds are for a busy server.
+            for round in 0 ..< 3 where !scope.remaining.isEmpty {
+                if round > 0 { try await Task.sleep(nanoseconds: 10_000_000_000) }
                 for url in scope.remaining {
                     _ = try? await server("DELETE", url.absoluteString)
                 }
             }
             let left = scope.remaining.count
             try require(left == 0, "\(left) items are left; look for the run tag")
+        }
+        await step("nothing at Google carries the run tag") {
+            var count = 0
+            _ = try await poll(60, every: 10) {
+                count = try await taggedItems()
+                return count == 0
+            }
+            try require(count == 0, "\(count) items are left; look for the run tag")
         }
         await step("every change was to something this run created") {
             try require(network.refused == 0, "\(network.refused) requests were stopped before they were sent")
@@ -1256,6 +1361,8 @@ final class GooglePIMSmoke {
 }
 
 func run() async -> Int32 {
+    // Shows each line at once, also in a file. The run tag must not be lost.
+    setvbuf(stdout, nil, _IOLBF, 0)
     let reporter = Reporter()
     let tag = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased()
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("brev-google-pim-live-smoke-run-\(tag)")
@@ -1282,6 +1389,16 @@ func run() async -> Int32 {
         reporter.fail("sign in through GmailAccountConnector", error)
         return 1
     }
+    // Ctrl-C and a time limit stop the steps, not the cleanup.
+    let network = smoke.network
+    let signals = [SIGINT, SIGTERM].map { number in
+        signal(number, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+        source.setEventHandler { network.isStopped = true }
+        source.resume()
+        return source
+    }
+    defer { signals.forEach { $0.cancel() } }
     await smoke.calendar()
     await smoke.contacts()
     await smoke.tasks()

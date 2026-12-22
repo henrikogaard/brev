@@ -65,7 +65,7 @@ struct LiveGmailAccount {
         guard info.status == 200, let subject = info.json["sub"] as? String,
               let address = info.json["email"] as? String
         else { throw SmokeError("Google user info failed (HTTP \(info.status))") }
-        reporter.protect([address])
+        reporter.protect([address, subject])
 
         let tokenStore = MemoryTokenStore()
         let scopes = Set((refreshed.json["scope"] as? String ?? "").split(separator: " ").map(String.init))

@@ -38,7 +38,8 @@ moves a series needs a second calendar named "Brev Smoke", made by hand.
 
 Everything carries a random run tag. Events are more than a year away, without
 guests or reminders. Only IDs that Google gave this run are changed or deleted.
-Allow about 15 minutes, since Google's contact feed is slow.
+Allow 15 to 30 minutes, since Google's contact feed is slow. Ctrl-C stops the
+steps and still cleans up. The last steps count what still has the run tag.
 
 .env.local is read only when no BREV_LIVE_* variable is set.
 --compile-only builds the runner and makes no network calls.
