@@ -253,20 +253,38 @@ struct CompactSettingsHostedIOSTests {
         let list = try #require(lists.max { $0.contentSize.height < $1.contentSize.height })
         let rows = (0 ..< list.numberOfSections).reduce(0) { $0 + list.numberOfItems(inSection: $1) }
         #expect(rows >= minimumRows, "The list has only \(rows) rows")
+        func end() -> CGFloat {
+            max(
+                list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height,
+                -list.adjustedContentInset.top
+            )
+        }
         // Rows get their real height when they appear, so the end can move.
-        for _ in 0 ..< 10 {
-            let end = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
-            list.setContentOffset(CGPoint(x: 0, y: max(end, -list.adjustedContentInset.top)), animated: false)
+        for pass in 0 ..< 40 where pass < 10 || abs(list.contentOffset.y - end()) > 1 {
+            list.setContentOffset(CGPoint(x: 0, y: end()), animated: false)
             window.layoutIfNeeded()
             try await Task.sleep(for: .milliseconds(50))
         }
+        #expect(abs(list.contentOffset.y - end()) <= 1, "Offset \(list.contentOffset.y) is not the end \(end())")
         let section = try #require((0 ..< list.numberOfSections).last { list.numberOfItems(inSection: $0) > 0 })
         let last = IndexPath(item: list.numberOfItems(inSection: section) - 1, section: section)
-        let cell = try #require(list.cellForItem(at: last), "The last row is not on screen")
-        let row = cell.convert(cell.bounds, to: window)
         let visible = list.convert(list.bounds.inset(by: list.adjustedContentInset), to: window)
             .intersection(window.bounds)
             .insetBy(dx: -0.5, dy: -0.5)
+        func lastRow() throws -> CGRect {
+            let cell = try #require(list.cellForItem(at: last), "The last row is not on screen")
+            return cell.convert(cell.bounds, to: window)
+        }
+        var row = try lastRow()
+        #expect(row.maxY <= visible.maxY, "Row \(row) ends below \(visible)")
+        // A long footer after the last row can push the top of the row off the
+        // screen at the very end. People scroll back up to it, so do the same.
+        for _ in 0 ..< 10 where row.minY < visible.minY && row.height <= visible.height {
+            list.setContentOffset(CGPoint(x: 0, y: list.contentOffset.y + row.minY - visible.minY), animated: false)
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+            row = try lastRow()
+        }
         #expect(row.height > 0 && row.width > 0)
         #expect(row.maxY <= visible.maxY, "Row \(row) ends below \(visible)")
         #expect(row.minX >= visible.minX && row.maxX <= visible.maxX, "Row \(row) is wider than \(visible)")
