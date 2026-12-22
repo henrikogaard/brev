@@ -1178,6 +1178,17 @@
         }
       }
     },
+    "Send draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send utkast"
+          }
+        }
+      }
+    },
     "Sent": {
       "extractionState": "manual",
       "localizations": {
@@ -1350,6 +1361,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Meldingen kan ha blitt levert. Sjekk Sendte før du prøver igjen."
+          }
+        }
+      }
+    },
+    "The queued draft could not be verified. Review it in Drafts before sending again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utkastet i køen kunne ikke bekreftes. Se gjennom det i Utkast før du sender på nytt."
+          }
+        }
+      }
+    },
+    "The scheduled draft could not be verified. Cancel the schedule and review the draft before sending.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det planlagte utkastet kunne ikke bekreftes. Avbryt den planlagte sendingen og kontroller utkastet før du sender på nytt."
           }
         }
       }

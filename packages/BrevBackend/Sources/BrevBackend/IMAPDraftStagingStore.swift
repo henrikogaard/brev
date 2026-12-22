@@ -68,21 +68,30 @@ public protocol IMAPDraftStagingStore: Sendable {
     func clear(accountID: BrevAccount.ID) async
 }
 
+/// Swift String equality folds canonically equivalent spellings. Staging must
+/// preserve the literal editor content even when two edits look identical.
+func sameIMAPDraft(_ lhs: Draft?, _ rhs: Draft?) -> Bool {
+    guard let lhs, let rhs else { return lhs == nil && rhs == nil }
+    return lhs == rhs && lhs.htmlBody.utf8.elementsEqual(rhs.htmlBody.utf8) && lhs.subject.utf8.elementsEqual(rhs.subject.utf8)
+}
+
 /// Check the snapshot and UID owner in the same actor turn as removal.
 func validateIMAPDraftRemoval(
     draftID: Draft.ID,
     expected: Draft?,
     lookup: (Draft.ID) -> Draft?
 ) throws {
-    guard lookup(draftID) == expected else { throw MailBackendError.notFound(id: draftID) }
-    if let remoteID = expected?.remoteID, let owner = lookup(remoteID), owner != expected {
+    guard sameIMAPDraft(lookup(draftID), expected) else { throw MailBackendError.notFound(id: draftID) }
+    if let remoteID = expected?.remoteID, let owner = lookup(remoteID), !sameIMAPDraft(owner, expected) {
         throw MailBackendError.notFound(id: draftID)
     }
 }
 
 private func canStageRetry(_ draft: Draft, expected: Draft?, lookup: (Draft.ID) -> Draft?) -> Bool {
-    guard lookup(draft.id) == expected, expected == nil || expected?.remoteID == draft.remoteID else { return false }
-    if let uid = draft.remoteID, let owner = lookup(uid) { return owner == expected }
+    guard sameIMAPDraft(lookup(draft.id), expected),
+          expected == nil || expected?.remoteID == draft.remoteID
+    else { return false }
+    if let uid = draft.remoteID, let owner = lookup(uid) { return sameIMAPDraft(owner, expected) }
     return true
 }
 
@@ -108,7 +117,7 @@ public actor InMemoryIMAPDraftStagingStore: IMAPDraftStagingStore {
             return false
         }
         setDraft(draft, accountID: accountID)
-        return self.draft(accountID: accountID, draftID: draft.id) == draft
+        return sameIMAPDraft(self.draft(accountID: accountID, draftID: draft.id), draft)
     }
 
     public func setDraft(_ draft: Draft, accountID: BrevAccount.ID) {
@@ -180,7 +189,7 @@ public actor FileIMAPDraftStagingStore: IMAPDraftStagingStore {
             return false
         }
         setDraft(draft, accountID: accountID)
-        return self.draft(accountID: accountID, draftID: draft.id) == draft
+        return sameIMAPDraft(self.draft(accountID: accountID, draftID: draft.id), draft)
     }
 
     public func setDraft(_ draft: Draft, accountID: BrevAccount.ID) {
