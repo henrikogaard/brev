@@ -1053,7 +1053,8 @@ public actor PIMOfflineWriteQueue {
             let byKey = op.payload.targetProviderItemKey.flatMap { chainedByItemKey[ScopedKey($0, in: op.payload)] }
             let context = PIMOfflineWriteReplayContext(
                 rekeyedItemKey: byLocal?.itemKey,
-                updatedVersion: byLocal?.version ?? byKey?.version,
+                // Every write to the item counts here, also one to an occurrence with a local ID of its own.
+                updatedVersion: byKey?.version ?? byLocal?.version,
                 canonicalTaskState: byLocal?.canonicalTaskState ?? byKey?.canonicalTaskState,
                 resolveLatestPrecondition: op.resolveLatestPrecondition
             )

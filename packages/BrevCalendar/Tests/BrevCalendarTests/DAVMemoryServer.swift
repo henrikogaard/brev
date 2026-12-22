@@ -20,7 +20,8 @@ actor DAVMemoryServer {
     private(set) var bodies: [String] = []
     private var offline = false
     private var dropsNextResponse = false
-    private var refusal: ServerRefusal?
+    /// What to refuse, by the number of requests to let through first.
+    private var refusals: [Int: ServerRefusal] = [:]
     private var version = 0
 
     /// Saves an object the way another client would.
@@ -35,14 +36,15 @@ actor DAVMemoryServer {
     /// The next request is carried out, but its answer never arrives.
     func dropNextResponse() { dropsNextResponse = true }
 
-    func refuseNext(_ refusal: ServerRefusal) { self.refusal = refusal }
+    func refuseNext(_ refusal: ServerRefusal) { refuse(after: 0, refusal) }
+
+    func refuse(after requests: Int, _ refusal: ServerRefusal) { refusals[requests] = refusal }
 
     func send(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
         if offline { throw URLError(.notConnectedToInternet) }
-        defer {
-            dropsNextResponse = false
-            refusal = nil
-        }
+        defer { dropsNextResponse = false }
+        let refusal = refusals[0]
+        refusals = refusals.reduce(into: [:]) { if $1.key > 0 { $0[$1.key - 1] = $1.value } }
         if let refusal {
             if refusal.committed { _ = answer(request) }
             return refusal.answer(to: request)

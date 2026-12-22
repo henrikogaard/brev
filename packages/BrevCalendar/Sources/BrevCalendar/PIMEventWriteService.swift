@@ -641,6 +641,12 @@ public actor PIMEventWriteService {
             originalStart: originalStart,
             in: collection, source: source
         )
+        if let offlineQueue, try await isWaiting(resolved.master, in: offlineQueue) {
+            return try await enqueueOptimisticUpdateOccurrence(
+                exception, originalStart: originalStart, resolved: resolved,
+                in: collection, source: source, queue: offlineQueue
+            )
+        }
         do {
             return try await performUpdateOccurrence(
                 exception,
@@ -654,30 +660,54 @@ public actor PIMEventWriteService {
             guard let offlineQueue,
                   PIMOfflineWriteErrorClassifier.shouldQueueOffline(error)
             else { throw error }
-            let optimistic = try await applyOptimisticUpdateOccurrence(
-                exception,
-                originalStart: originalStart,
-                resolved: resolved,
-                in: collection,
-                source: source
+            return try await enqueueOptimisticUpdateOccurrence(
+                exception, originalStart: originalStart, resolved: resolved,
+                in: collection, source: source, queue: offlineQueue
             )
-            try await offlineQueue.enqueue(
-                PIMOfflineWriteOperation(
-                    sourceID: source.id,
-                    payload: .updateEventOccurrence(
-                        exception: exception,
-                        originalStart: originalStart,
-                        master: resolved.master,
-                        collection: collection
-                    ),
-                    localItemID: optimistic.id,
-                    originLocalItemID: optimistic.id == resolved.master.id ? nil : resolved.master.id,
-                    itemTitle: optimistic.summary ?? resolved.master.summary ?? "",
-                    createdAt: now()
-                )
-            )
-            return optimistic
         }
+    }
+
+    /// Whether an earlier change to the series is still in the queue. The server does not know the series
+    /// yet, or has it at another time, so a change to one occurrence sent now would miss.
+    private func isWaiting(_ series: PIMEvent, in queue: PIMOfflineWriteQueue) async throws -> Bool {
+        if PIMOfflineWriteOperation.isOfflinePendingKey(series.providerItemKey) { return true }
+        return try await queue.pendingWrites(for: series.sourceID).contains {
+            $0.payload.targetProviderItemKey == series.providerItemKey
+                && $0.payload.targetCollectionID == series.collectionID
+        }
+    }
+
+    private func enqueueOptimisticUpdateOccurrence(
+        _ exception: PIMEvent,
+        originalStart: Date,
+        resolved: ResolvedSeriesContext,
+        in collection: PIMCollection,
+        source: PIMSource,
+        queue: PIMOfflineWriteQueue
+    ) async throws -> PIMEvent {
+        let optimistic = try await applyOptimisticUpdateOccurrence(
+            exception,
+            originalStart: originalStart,
+            resolved: resolved,
+            in: collection,
+            source: source
+        )
+        try await queue.enqueue(
+            PIMOfflineWriteOperation(
+                sourceID: source.id,
+                payload: .updateEventOccurrence(
+                    exception: exception,
+                    originalStart: originalStart,
+                    master: resolved.master,
+                    collection: collection
+                ),
+                localItemID: optimistic.id,
+                originLocalItemID: optimistic.id == resolved.master.id ? nil : resolved.master.id,
+                itemTitle: optimistic.summary ?? resolved.master.summary ?? "",
+                createdAt: now()
+            )
+        )
+        return optimistic
     }
 
     /// Deletes a single occurrence of a recurring series without removing
@@ -703,6 +733,12 @@ public actor PIMEventWriteService {
             originalStart: originalStart,
             in: collection, source: source
         )
+        if let offlineQueue, try await isWaiting(resolved.master, in: offlineQueue) {
+            return try await enqueueOptimisticDeleteOccurrence(
+                originalStart: originalStart, resolved: resolved,
+                in: collection, source: source, queue: offlineQueue
+            )
+        }
         do {
             try await performDeleteOccurrence(
                 originalStart: originalStart,
@@ -715,26 +751,39 @@ public actor PIMEventWriteService {
             guard let offlineQueue,
                   PIMOfflineWriteErrorClassifier.shouldQueueOffline(error)
             else { throw error }
-            try await applyOptimisticDeleteOccurrence(
-                originalStart: originalStart,
-                resolved: resolved,
-                in: collection,
-                source: source
-            )
-            try await offlineQueue.enqueue(
-                PIMOfflineWriteOperation(
-                    sourceID: source.id,
-                    payload: .deleteEventOccurrence(
-                        originalStart: originalStart,
-                        master: resolved.master,
-                        collection: collection
-                    ),
-                    localItemID: resolved.master.id,
-                    itemTitle: resolved.master.summary ?? "",
-                    createdAt: now()
-                )
+            try await enqueueOptimisticDeleteOccurrence(
+                originalStart: originalStart, resolved: resolved,
+                in: collection, source: source, queue: offlineQueue
             )
         }
+    }
+
+    private func enqueueOptimisticDeleteOccurrence(
+        originalStart: Date,
+        resolved: ResolvedSeriesContext,
+        in collection: PIMCollection,
+        source: PIMSource,
+        queue: PIMOfflineWriteQueue
+    ) async throws {
+        try await applyOptimisticDeleteOccurrence(
+            originalStart: originalStart,
+            resolved: resolved,
+            in: collection,
+            source: source
+        )
+        try await queue.enqueue(
+            PIMOfflineWriteOperation(
+                sourceID: source.id,
+                payload: .deleteEventOccurrence(
+                    originalStart: originalStart,
+                    master: resolved.master,
+                    collection: collection
+                ),
+                localItemID: resolved.master.id,
+                itemTitle: resolved.master.summary ?? "",
+                createdAt: now()
+            )
+        )
     }
 
     // MARK: - Delete
@@ -1114,6 +1163,12 @@ public actor PIMEventWriteService {
             originalStart: originalStart,
             in: collection, source: source
         )
+        if PIMOfflineWriteOperation.isOfflinePendingKey(target.providerItemKey) {
+            // The series was sent just before this change was queued. The cache knows its real key.
+            guard !PIMOfflineWriteOperation.isOfflinePendingKey(live.master.providerItemKey)
+            else { throw WriteError.conflict }
+            return live
+        }
         if source.provider == .calDAV, !context.resolveLatestPrecondition,
            try target.canReplayRename(to: live.master, conflict: WriteError.conflict) {
             return live
@@ -1628,6 +1683,8 @@ public actor PIMEventWriteService {
         if let existing = matchingException,
            !existing.providerItemKey.isEmpty,
            existing.providerItemKey != "draft",
+           // An occurrence changed before its series was sent has a key that Google never saw.
+           !PIMOfflineWriteOperation.isOfflinePendingKey(existing.providerItemKey),
            existing.providerItemKey != master.providerItemKey {
             return existing.providerItemKey
         }
@@ -1778,7 +1835,13 @@ public actor PIMEventWriteService {
             collectionID: collection.id
         )
         if let staleID, staleID != event.id {
+            let staleKey = events.first { $0.id == staleID }?.providerItemKey
             events.removeAll { $0.id == staleID }
+            // Changed occurrences of a new CalDAV series follow it from its temporary key.
+            for index in events.indices where events[index].providerItemKey == staleKey {
+                events[index].providerItemKey = event.providerItemKey
+                events[index] = reanchored(events[index], in: collection)
+            }
         }
         if let index = events.firstIndex(where: { $0.id == event.id }) {
             events[index] = event
