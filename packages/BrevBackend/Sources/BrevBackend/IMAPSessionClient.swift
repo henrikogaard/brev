@@ -2141,7 +2141,7 @@ public actor IMAPSessionClient {
             tagCounter: &tagCounter
         )
         let nextPageToken = searchableUIDs.count > uids.count
-            ? "before:\(uids.min() ?? 0)"
+            ? Self.pageToken(before: uids.min() ?? 0)
             : nil
         return IMAPMessageListingPage(
             messages: messages,
@@ -3665,6 +3665,11 @@ public actor IMAPSessionClient {
             throw IMAPClientError.malformedResponse("Invalid IMAP page token: \(pageToken)")
         }
         return sortedUIDs.filter { $0 < boundary }
+    }
+
+    /// The page token for messages with a UID below `uid`.
+    static func pageToken(before uid: Int) -> String {
+        "before:\(uid)"
     }
 
     private static func pageBoundary(from pageToken: String) -> Int? {

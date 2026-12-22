@@ -56,6 +56,10 @@ actor IMAPSMTPBackendState {
     private var draftSyncMetadataByID: [String: DraftSyncMetadata] = [:]
     private var stagedAttachmentsByID: [String: StagedAttachment] = [:]
     private var uidValidityByFolderID: [Folder.ID: Int] = [:]
+    /// The next two outlive a disconnect, because an editor can stay open across one.
+    private var renumberedFolderIDs: Set<Folder.ID> = []
+    /// Each UIDVALIDITY under which a server draft without a local copy was opened.
+    private var openedDraftUIDValidities: [Draft.ID: Set<Int>] = [:]
     private var highestListedUID: [Folder.ID: Int] = [:]
     private var knownMessageIDsByFolderID: [Folder.ID: Set<MessageHeader.ID>] = [:]
     private var activeIdleFolderID: Folder.ID?
@@ -415,7 +419,35 @@ actor IMAPSMTPBackendState {
         knownMessageIDsByFolderID[folderID] = nil
         highestListedUID[folderID] = nil
         clearCachedPartData()
+        renumberedFolderIDs.insert(folderID)
+        // The old UIDs can belong to other drafts now, so they no longer find these.
+        stagedDraftsByID = stagedDraftsByID.filter { key, draft in
+            key == draft.id || (try? IMAPSMTPBackend.messageReference(from: key))?.folderID != folderID
+        }
         return true
+    }
+
+    func uidValidity(folderID: Folder.ID) -> Int? {
+        uidValidityByFolderID[folderID]
+    }
+
+    func recordOpenedDraft(_ remoteID: Draft.ID, uidValidity: Int) {
+        openedDraftUIDValidities[remoteID, default: []].insert(uidValidity)
+    }
+
+    /// Whether the folder was renumbered after an editor opened this server draft.
+    /// A UID opened under two numberings is ambiguous, so it counts too.
+    func namesOtherMessage(_ remoteID: Draft.ID, folderID: Folder.ID, uidValidity: Int?) -> Bool {
+        if let uidValidity, let opened = openedDraftUIDValidities[remoteID] { return opened != [uidValidity] }
+        return renumberedFolderIDs.contains(folderID)
+    }
+
+    /// Matches `IMAPDraftStagingStore.releaseUID(of:accountID:unless:)` for the copy in memory.
+    func releaseDraftUID(draftID: Draft.ID) {
+        guard var draft = stagedDraftsByID[draftID], let uid = draft.remoteID else { return }
+        draft.remoteID = nil
+        stagedDraftsByID[draftID] = draft
+        if stagedDraftsByID[uid]?.id == draftID { stagedDraftsByID.removeValue(forKey: uid) }
     }
 
     func recordListedMessageIDs(
@@ -544,9 +576,11 @@ actor IMAPSMTPBackendState {
         stagedAttachmentsByID[attachmentID]
     }
 
-    func discardDraft(draftID: String, ifMatching staged: Draft?) throws {
-        try validateIMAPDraftRemoval(draftID: draftID, expected: staged) { stagedDraftsByID[$0] }
-        let idsToRemove = [draftID, staged?.id, staged?.remoteID].compactMap { $0 }
+    /// With `ownsUID` false the draft's UID belongs to another message now, so its local copy stays.
+    func discardDraft(draftID: String, ifMatching staged: Draft?, ownsUID: Bool = true) throws {
+        let uid = ownsUID ? staged?.remoteID : nil
+        try validateIMAPDraftRemoval(draftID: draftID, expected: staged, uid: uid) { stagedDraftsByID[$0] }
+        let idsToRemove = [draftID, staged?.id, uid].compactMap { $0 }
         for id in idsToRemove {
             stagedDraftsByID.removeValue(forKey: id)
         }
