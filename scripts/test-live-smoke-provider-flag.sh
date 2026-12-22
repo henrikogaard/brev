@@ -95,6 +95,12 @@ if grep -Eq '_ = try await backend\.send\(draft: (saved|savedDraft)' "$ROOT/scri
 fi
 pass "delivery uses the app connector, checks warnings and deletes only through the scope"
 
+# A dropped connection stays open until the process ends, and Gmail refuses the sixteenth.
+[[ "$(grep -c 'IMAPSessionClient(' "$ROOT/scripts/imap-smtp-live-smoke.sh")" -eq 1 &&
+  "$(grep -A3 'IMAPSessionClient(' "$ROOT/scripts/imap-smtp-live-smoke.sh")" == *loginAndIdleEvents* ]] ||
+  fail "only the IDLE stream may open an IMAP connection outside withIMAPSession"
+pass "every IMAP command closes its connection"
+
 # Outside a test harness the index defaults to the installed app's Keychain key.
 # Asking for it opens a system dialog on a Mac that has Brev.
 for smoke in imap-smtp-live-smoke imap-smtp-local-smoke; do
@@ -157,6 +163,8 @@ for leak in ["kari", "AGthcmk", "login.example", "418302", "hunter2", "\n"] {
     precondition(!printed.contains(leak), "\(leak) was printed")
 }
 precondition(printed.contains("535"), "the server status was lost")
+precondition(SmokeRedaction.clean("application/octet-stream{data}") == "application/octet-stream{data}")
+precondition(!SmokeRedaction.clean("application/octet-stream/hunter2").contains("hunter2"))
 
 let scope = IMAPSmokeScope()
 let invalidGenerations: [Int?] = [nil, 0, -1, Int(UInt32.max) + 1]

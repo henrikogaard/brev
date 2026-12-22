@@ -14,7 +14,8 @@ enum SmokeRedaction {
     private static let rules: [(pattern: String, replacement: String)] = [
         (#"[A-Za-z][A-Za-z0-9+.\-]*://\S+"#, "<link>"),
         (#"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+"#, "<email>"),
-        (#"[A-Za-z0-9+/_\-]{24,}={0,2}"#, "<redacted>"),
+        // Any long token, except the one common MIME type of that length.
+        (#"(?!application/octet-stream\b)[A-Za-z0-9+/_\-]{24,}={0,2}"#, "<redacted>"),
         (#"(?<![\w.])[0-9]{4,8}(?![\w.])"#, "<number>")
     ]
 

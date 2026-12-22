@@ -4,6 +4,20 @@ import Foundation
 // An IMAP/SMTP test account read from the environment. Shared by the IMAP
 // delivery proof and the sign-in evidence runner.
 
+/// Runs one command on a connection of its own and closes it. Servers limit simultaneous connections, Gmail to 15,
+/// and a connection that is only dropped stays open until the process ends.
+func withIMAPSession<Value: Sendable>(_ body: (IMAPSessionClient) async throws -> Value) async throws -> Value {
+    let session = IMAPSessionClient(transport: NetworkIMAPSessionTransport())
+    do {
+        let value = try await body(session)
+        await session.disconnect()
+        return value
+    } catch {
+        await session.disconnect()
+        throw error
+    }
+}
+
 struct LiveMailAccount: Sendable {
     let email: String
     let configuration: IMAPAccountConfiguration
@@ -280,10 +294,12 @@ struct LiveMailAccount: Sendable {
 
     /// Files a message in a folder without sending it, like another mail app would.
     func file(_ message: Data, in folderPath: String, flags: Set<IMAPSystemFlag> = []) async throws {
-        _ = try await session().loginAndAppendMessage(
-            configuration: configuration, credential: credential, folderPath: folderPath,
-            messageData: message, flags: flags
-        )
+        _ = try await withSession {
+            try await $0.loginAndAppendMessage(
+                configuration: configuration, credential: credential, folderPath: folderPath,
+                messageData: message, flags: flags
+            )
+        }
     }
 
     /// Copies of `fixture` in `folderID`, matched on subject and Message-ID and
@@ -300,13 +316,15 @@ struct LiveMailAccount: Sendable {
     private func search(_ subject: String, in folderID: Folder.ID) async throws -> IMAPMessageListingPage {
         // One rare word: some servers reject searches for several words.
         let word = subject.components(separatedBy: " ").max { $0.count < $1.count } ?? subject
-        let page = try await session().loginAndSearchMessagePage(
-            configuration: configuration,
-            credential: credential,
-            folderPath: folderID,
-            query: SearchQuery(subject: word, execution: .serverOnly),
-            limit: 50
-        )
+        let page = try await withSession {
+            try await $0.loginAndSearchMessagePage(
+                configuration: configuration,
+                credential: credential,
+                folderPath: folderID,
+                query: SearchQuery(subject: word, execution: .serverOnly),
+                limit: 50
+            )
+        }
         guard page.nextPageToken == nil else { throw SmokeScopeError.unverifiedTarget }
         return page
     }
@@ -341,22 +359,26 @@ struct LiveMailAccount: Sendable {
                 guard !uids.isEmpty else { continue }
                 let validity = try await scope.consume(folder: folder.id, uids: uids)
                 if let trash, folder.id != trash.id {
-                    _ = try await session().loginAndMoveMessagesWithResult(
-                        configuration: configuration,
-                        credential: credential,
-                        sourceFolderPath: folder.id,
-                        uids: uids,
-                        destinationFolderPath: trash.id,
-                        expectedSourceUIDValidity: validity
-                    )
+                    _ = try await withSession {
+                        try await $0.loginAndMoveMessagesWithResult(
+                            configuration: configuration,
+                            credential: credential,
+                            sourceFolderPath: folder.id,
+                            uids: uids,
+                            destinationFolderPath: trash.id,
+                            expectedSourceUIDValidity: validity
+                        )
+                    }
                 } else {
-                    try await session().loginAndPermanentlyDeleteMessages(
-                        configuration: configuration,
-                        credential: credential,
-                        folderPath: folder.id,
-                        uids: uids,
-                        expectedUIDValidity: validity
-                    )
+                    try await withSession {
+                        try await $0.loginAndPermanentlyDeleteMessages(
+                            configuration: configuration,
+                            credential: credential,
+                            folderPath: folder.id,
+                            uids: uids,
+                            expectedUIDValidity: validity
+                        )
+                    }
                     removed += uids.count
                 }
             }
@@ -376,8 +398,9 @@ struct LiveMailAccount: Sendable {
         return left
     }
 
-    private func session() -> IMAPSessionClient {
-        gmailSession ?? IMAPSessionClient(transport: NetworkIMAPSessionTransport())
+    private func withSession<Value: Sendable>(_ body: (IMAPSessionClient) async throws -> Value) async throws -> Value {
+        if let gmailSession { return try await body(gmailSession) }
+        return try await withIMAPSession(body)
     }
 
     /// Closes the session the Gmail checks share. The next check opens it again.
