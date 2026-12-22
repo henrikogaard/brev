@@ -2676,7 +2676,6 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         record.draft.remoteID = remote.id
         record.messageID = remote.message?.id
         record.serverTexts = [staged.text]
-        record.isServerCopy = false
         record.isUnsynced = false
         // Preserve the confirmed remote identity so a local failure cannot make
         // the composer retry this as a new provider draft.
@@ -4110,7 +4109,6 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             draft: draft,
             messageID: remoteID == nil ? nil : current?.messageID,
             serverTexts: texts,
-            isServerCopy: isSynced && current?.isServerCopy == true,
             isUnsynced: !isSynced,
             lostRemoteID: current?.lostRemoteID ?? lostID,
             savedAt: Date()

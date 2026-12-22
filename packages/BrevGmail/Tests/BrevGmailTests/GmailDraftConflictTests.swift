@@ -732,8 +732,10 @@ struct GmailDraftConflictTests {
         await backend.disconnect()
     }
 
-    @Test("a draft that was only opened after a delete without a network is deleted")
-    func opensAfterQueuedDelete() async throws {
+    @Test("a delete without a network leaves a draft that was saved after it, not one that was only opened", arguments: [
+        false, true
+    ])
+    func opensAfterQueuedDelete(saves: Bool) async throws {
         let mailbox = try TestMailbox()
         defer { mailbox.remove() }
         let backend = try await mailbox.connect()
@@ -744,11 +746,13 @@ struct GmailDraftConflictTests {
         await mailbox.server.setOffline(true)
         try await backend.move(messageIDs: [row.id], to: TestMailbox.trash)
         await mailbox.server.setOffline(false)
-        #expect(try await mailbox.open(row.id, backend: backend)?.htmlBody == Self.newer)
+        let opened = try #require(try await mailbox.open(row.id, backend: backend))
+        #expect(opened.htmlBody == Self.newer)
+        if saves { _ = try await backend.save(draft: opened) }
         await backend.replayOfflineMutations()
         try await backend.refresh(folder: TestMailbox.drafts)
-        #expect(try await mailbox.rows(backend).isEmpty)
-        #expect(await backend.unsyncedChangeCount() == 0)
+        #expect(try await mailbox.rows(backend).map(\.id) == (saves ? [opened.id] : []))
+        #expect(await backend.unsyncedChangeCount() == (saves ? 1 : 0))
         await backend.disconnect()
     }
 
