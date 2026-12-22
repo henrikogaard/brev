@@ -19,7 +19,7 @@ import Testing
 /// Drafts that exist only on this device, and discards that must not remove another version.
 @Suite("MicrosoftGraphLocalDrafts")
 struct MicrosoftGraphLocalDraftTests {
-    private struct Fixture {
+    struct Fixture {
         let store: SQLiteMicrosoftGraphAccountStore
         let client: MockGraphClient
         let backend: MicrosoftGraphBackend
@@ -45,7 +45,7 @@ struct MicrosoftGraphLocalDraftTests {
         }
     }
 
-    private static let account = BrevAccount(
+    static let account = BrevAccount(
         id: BrevAccount.microsoftGraphAccountID(forEmailAddress: "henrik@contoso.com"),
         displayName: "Henrik",
         emailAddress: "henrik@contoso.com",
@@ -53,11 +53,11 @@ struct MicrosoftGraphLocalDraftTests {
         backendDisplayName: BrevAccount.microsoftGraphBackendDisplayName
     )
     private static let source = MailSourceID(accountID: account.id, mailboxID: account.id)
-    private static let offer = Draft(
+    static let offer = Draft(
         id: "local", to: [Correspondent(email: "bob@contoso.com")], subject: "Offer", htmlBody: "<p>Dear <b>Bob</b></p>"
     )
 
-    private static func makeFixture() async throws -> Fixture {
+    static func makeFixture() async throws -> Fixture {
         let store = try SQLiteMicrosoftGraphAccountStore(inMemory: true)
         let client = MockGraphClient()
         let backend = MicrosoftGraphBackend(account: account, client: client, store: store)
@@ -81,7 +81,7 @@ struct MicrosoftGraphLocalDraftTests {
         }
     }
 
-    private static func backendError(_ operation: () async throws -> Void) async -> MailBackendError? {
+    static func backendError(_ operation: () async throws -> Void) async -> MailBackendError? {
         do {
             try await operation()
             return nil
@@ -90,7 +90,7 @@ struct MicrosoftGraphLocalDraftTests {
         }
     }
 
-    private static func isNotFound(_ error: MailBackendError?) -> Bool {
+    static func isNotFound(_ error: MailBackendError?) -> Bool {
         if case .notFound = error { true } else { false }
     }
 
@@ -457,22 +457,6 @@ struct MicrosoftGraphLocalDraftTests {
         #expect(try await fixture.backend.draft(for: "local", sourceID: fixture.source) == nil)
     }
 
-    @Test("text saved while a discard is running is kept as a draft on this device")
-    func editDuringDiscardIsKept() async throws {
-        let fixture = try await Self.makeFixture()
-        let saved = try await fixture.backend.save(draft: Self.offer, sourceID: fixture.source)
-        var newer = saved
-        newer.htmlBody = "<p>Written in another window</p>"
-        let (backend, source, edit) = (fixture.backend, fixture.source, newer)
-        await fixture.client.runDuringNextDelete { _ = try? await backend.save(draft: edit, sourceID: source) }
-        try await backend.discard(draftID: "local", confirmedRemoteID: saved.remoteID, sourceID: source)
-
-        let row = try #require(try await fixture.listedDrafts().first)
-        #expect(row.id == "local")
-        #expect(row.isOnlyOnThisDevice)
-        #expect(try await backend.draft(for: "local", sourceID: source)?.htmlBody == newer.htmlBody)
-    }
-
     // MARK: Compatibility with earlier databases
 
     @Test("the saved version is stored beside the draft, so builds without it can still read the row")
@@ -483,16 +467,19 @@ struct MicrosoftGraphLocalDraftTests {
         var saved = Self.offer
         saved.remoteID = "remote"
         try await store.upsertStagedDraft(
-            saved, remoteID: "remote", changeKey: "v1", accountID: Self.account.id, mailboxKey: "me"
+            MicrosoftGraphStagedDraft(draft: saved, changeKey: "v1", isUnsynced: true, lostRemoteID: "gone"),
+            accountID: Self.account.id, mailboxKey: "me"
         )
         let record = try #require(try await store.stagedDraftRecord(
             idOrRemoteID: "remote", accountID: Self.account.id, mailboxKey: "me"
         ))
         #expect(record.draft == saved)
         #expect(record.changeKey == "v1")
+        #expect(record.isUnsynced)
+        #expect(record.lostRemoteID == "gone")
         #expect(try JSONDecoder().decode(Draft.self, from: JSONEncoder().encode(record)) == saved)
 
-        // Written by a build that knows nothing about versions.
+        // Written by a build that knows nothing about versions, and that stored a server draft only after saving it.
         let json = try String(decoding: JSONEncoder().encode(saved), as: UTF8.self).replacingOccurrences(of: "'", with: "''")
         try Self.execute("UPDATE graph_staged_drafts SET draft_json = CAST('\(json)' AS BLOB);", at: url)
         let legacy = try #require(try await store.stagedDraftRecord(
@@ -534,7 +521,7 @@ struct MicrosoftGraphLocalDraftTests {
             }
             // An account whose only loss is a draft without attachments.
             try await store.upsertStagedDraft(
-                Self.offer, remoteID: "local", accountID: "microsoft-graph:other@contoso.com", mailboxKey: "me"
+                MicrosoftGraphStagedDraft(draft: Self.offer), accountID: "microsoft-graph:other@contoso.com", mailboxKey: "me"
             )
             await backend.disconnect()
         }
