@@ -175,7 +175,7 @@ struct PIMTaskPreservationTests {
             "RECURRENCE-ID;TZID=Europe/Oslo:20261110T090000", "SUMMARY:Water the orchids",
             "DUE;TZID=Europe/Oslo:20261110T170000", "STATUS:NEEDS-ACTION", "END:VTODO",
         ]
-        let fixture = try await Fixture(original: Self.original.dropLast() + exception + ["END:VCALENDAR"])
+        let fixture = try await Fixture(original: Self.calendar(adding: exception))
         var task = try #require(await fixture.cachedTasks().last)
         task.status = .completed
         task.completedAt = Self.now
@@ -193,7 +193,7 @@ struct PIMTaskPreservationTests {
             "RECURRENCE-ID;TZID=Europe/Oslo:20261110T090000", "SUMMARY:Water the orchids",
             "DUE;TZID=Europe/Oslo:20261110T170000", "STATUS:NEEDS-ACTION", "END:VTODO",
         ]
-        let fixture = try await Fixture(original: Self.original.dropLast() + exception + ["END:VCALENDAR"])
+        let fixture = try await Fixture(original: Self.calendar(adding: exception))
         let cached = try await fixture.cachedTasks()
         var task = try #require(cached.last)
         if cachedByOlderVersion {
@@ -213,6 +213,13 @@ struct PIMTaskPreservationTests {
     }
 
     // MARK: - Expectations
+
+    /// The original calendar with one more component before its end.
+    private static func calendar(adding component: [String]) -> [String] {
+        var lines = original
+        lines.insert(contentsOf: component, at: lines.count - 1)
+        return lines
+    }
 
     /// The original with some lines replaced. DTSTAMP records when the item was revised.
     private static func edited(_ changes: [String: [String]], adding added: [String] = []) -> [String] {
