@@ -673,6 +673,9 @@ public enum PIMOfflineWriteReplayOutcome: Sendable, Equatable {
     /// queued and stops FIFO replay for this source until the next reconnect or
     /// sync, and for at least `retryAfter` seconds.
     case deferred(errorMessage: String, retryAfter: TimeInterval? = nil)
+    /// Not sent, because another request about the same item is still on its way. Keeps the op queued
+    /// and goes on with the next one.
+    case waiting
     /// Auth/credential failure; keeps the op queued and stops replay for this
     /// source until re-authenticated.
     case pausedForAuthentication(errorMessage: String)
@@ -819,12 +822,31 @@ public actor PIMOfflineWriteQueue {
         return target.providerItemKey == contact.providerItemKey || operation.localItemID == localItemID
     }
 
-    private func photoChanges(of contact: PIMContact) -> [PIMOfflineWriteOperation] {
+    /// The photo choices that wait, oldest first. A contact that waits to be created can hold the first one.
+    private func photoChanges(of contact: PIMContact, localItemID: String? = nil) -> [PIMOfflineWriteOperation] {
         let waiting = (try? loadPending(for: contact.sourceID)) ?? []
         let refused = (try? loadConflicts(for: contact.sourceID)) ?? []
         return (refused.map(\.operation) + waiting)
-            .filter { Self.changesPhoto($0, of: contact) }
+            .filter { operation in
+                if case .createContact(let created, _) = operation.payload {
+                    return created.providerItemKey == contact.providerItemKey
+                }
+                return Self.changesPhoto(operation, of: contact, localItemID: localItemID)
+            }
             .sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// The photo that the user chose last, when that was after `date` and it still waits. `nil` in `photo`
+    /// is a removal. `replacedURL` is the address of the photo that the user saw then.
+    func newestPhotoChoice(
+        for contact: PIMContact,
+        localItemID: String? = nil,
+        after date: Date
+    ) -> (photo: Data?, replacedURL: String?)? {
+        guard let newest = photoChanges(of: contact, localItemID: localItemID).last, newest.createdAt > date,
+              let change = newest.photoChange, case .updateContact(let choice) = newest.payload
+        else { return nil }
+        return (choice.photoData, change.replacedPhotoURL)
     }
 
     /// The time to record for a photo the user chooses now. It is later than that of every other choice
@@ -850,16 +872,20 @@ public actor PIMOfflineWriteQueue {
 
     /// Settles the other photo choices for a contact when the one the user made at `date` has reached
     /// the server or waits as `waitingID`. Older ones are not sent any more, only the other fields of
-    /// their changes. Newer ones stay and replace the photo that is on the server now.
+    /// their changes. Newer ones stay and replace the photo that is on the server now. The one that
+    /// waits is dropped if a newer one took its place while it was on its way.
     func settlePhotoChoices(
         of contact: PIMContact,
         localItemID: String? = nil,
         madeAt date: Date,
         waitingID: UUID? = nil
     ) {
+        let choices = photoChanges(of: contact, localItemID: localItemID)
+        let mayHaveSentOlder = choices.contains { $0.id == waitingID && $0.mayHaveSentPhoto }
+        let isReplaced = choices.contains { $0.isPhotoOnly && $0.createdAt > date }
         func settled(_ operation: PIMOfflineWriteOperation) -> PIMOfflineWriteOperation? {
-            guard operation.id != waitingID, Self.changesPhoto(operation, of: contact, localItemID: localItemID)
-            else { return operation }
+            guard Self.changesPhoto(operation, of: contact, localItemID: localItemID) else { return operation }
+            if operation.id == waitingID { return isReplaced ? nil : operation }
             var updated = operation
             if operation.createdAt < date {
                 if operation.isPhotoOnly { return nil }
@@ -869,6 +895,8 @@ public actor PIMOfflineWriteQueue {
                 updated.photoChange = operation.photoChange?.replacing(contact.photoURL)
                 // Without an address in the answer, the next sync shows a photo that Brev has sent.
                 updated.mayHaveSentPhoto = contact.photoURL == nil && contact.photoData != nil
+            } else if mayHaveSentOlder, operation.createdAt > date {
+                updated.mayHaveSentPhoto = true
             }
             return updated
         }
@@ -1309,6 +1337,9 @@ public actor PIMOfflineWriteQueue {
                 mutated = true
                 if mutated { changeBroadcaster.emit() }
                 return summary
+
+            case .waiting:
+                continue
 
             case .conflicted(let reason, let message):
                 guard moveToConflicts(op, reason: reason, message: message) else {
