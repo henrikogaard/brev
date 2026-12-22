@@ -494,6 +494,16 @@ public actor PIMContactSyncService {
         scopeFilter: (PIMContact) -> Bool
     ) async throws -> (upserted: Int, removed: Int) {
         let all = try await contactStore.contacts(for: source.id)
+        var result = result
+        if source.provider == .google {
+            // Google never returns the bytes of a photo. When it has no photo either, the cached
+            // bytes still wait to be sent.
+            let unsent = all.filter { $0.photoURL == nil && $0.photoData != nil }
+            for index in result.contacts.indices where result.contacts[index].photoURL == nil {
+                let key = result.contacts[index].providerItemKey
+                result.contacts[index].photoData = unsent.first { $0.providerItemKey == key }?.photoData
+            }
+        }
         let inScope = all.filter(scopeFilter)
         let outOfScope = all.filter { !scopeFilter($0) }
 

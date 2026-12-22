@@ -73,7 +73,7 @@ public struct GoogleCalendarEventSync: Sendable {
             mapItem(item, collection: collection, source: source, into: &result)
             return result.events
         }
-        return try await syncCollection(
+        let series = try await syncCollection(
             collection,
             source: source,
             cursorToken: nil,
@@ -81,7 +81,10 @@ public struct GoogleCalendarEventSync: Sendable {
             windowEnd: .distantFuture,
             accessToken: accessToken,
             uid: uid
-        ).events
+        )
+        // Google just returned the event, so an empty answer does not mean that it is gone.
+        guard !series.events.isEmpty || !series.removedItemKeys.isEmpty else { throw PIMEventSyncError.invalidResponse }
+        return series.events
     }
 
     /// Syncs one collection. `cursorToken` selects incremental mode;
@@ -187,6 +190,7 @@ public struct GoogleCalendarEventSync: Sendable {
             query.append(URLQueryItem(name: "pageToken", value: pageToken))
         }
         components?.queryItems = query
+        components?.encodePlusSigns()
         guard let url = components?.url else {
             throw PIMEventSyncError.invalidResponse
         }

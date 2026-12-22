@@ -952,6 +952,39 @@ struct PIMEventSyncTests {
 
     // MARK: - Service behavior
 
+    @Test("Reading a Google series again finds a UID with a plus sign and never mistakes a gap for a deletion")
+    func googleSeriesReadAgain() async throws {
+        /// Decodes queries as Google does, where a bare "+" means a space.
+        struct Google: PIMDAVTransport {
+            static let master = """
+            {"id":"m","etag":"v1","status":"confirmed","iCalUID":"a+b@example.com","summary":"Standup",
+             "start":{"dateTime":"2026-10-16T09:00:00Z","timeZone":"UTC"},
+             "end":{"dateTime":"2026-10-16T09:30:00Z","timeZone":"UTC"},"recurrence":["RRULE:FREQ=DAILY"]}
+            """
+            var listed = Google.master
+
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                let url = request.url!
+                var body = Self.master
+                if url.lastPathComponent == "events" {
+                    let query = (url.query ?? "").replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? ""
+                    body = #"{"items":[\#(query.contains("iCalUID=a+b@example.com") ? listed : "")]}"#
+                }
+                return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        func read(_ google: Google) async throws -> [PIMEvent] {
+            try await GoogleCalendarEventSync(transport: google).currentEvents(
+                itemKey: "m", collection: Self.collection(providerKey: "primary"),
+                source: Self.source(provider: .google), accessToken: "token"
+            )
+        }
+        #expect(try await read(Google()).map(\.providerItemKey) == ["m"])
+        // The series was cancelled after the first read.
+        #expect(try await read(Google(listed: #"{"id":"m","status":"cancelled"}"#)).isEmpty)
+        await #expect(throws: PIMEventSyncError.invalidResponse) { try await read(Google(listed: "")) }
+    }
+
     @Test("Hidden collections keep their cache but skip the provider")
     func hiddenCollectionSkipped() async throws {
         let visible = Self.collection()

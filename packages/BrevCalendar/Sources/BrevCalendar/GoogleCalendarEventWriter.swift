@@ -164,6 +164,9 @@ public struct GoogleCalendarEventWriter: Sendable {
         return try parseResult(data)
     }
 
+    /// The answers to a delete that leave nothing to do. A 410 means that an earlier attempt got through.
+    private static let deleted = [200, 204, 404, 410]
+
     /// Deletes an event. The cached etag rides as `If-Match` when
     /// present — a 412 means the remote changed first.
     public func delete(
@@ -186,7 +189,7 @@ public struct GoogleCalendarEventWriter: Sendable {
             request.setValue(etag, forHTTPHeaderField: "If-Match")
         }
         let (_, response) = try await send(request)
-        try requireSuccess(response, allowed: [200, 204, 404])
+        try requireSuccess(response, allowed: Self.deleted)
     }
 
     // MARK: - Single-occurrence instance writes
@@ -224,11 +227,10 @@ public struct GoogleCalendarEventWriter: Sendable {
         accessToken: String
     ) async throws -> WriteResult? {
         let events = try eventsURL(collection: collection, notifyGuests: false)
-        var query = URLComponents()
-        query.queryItems = [URLQueryItem(name: "iCalUID", value: uid)]
-        // URLComponents leaves "+" alone, and Google would read it as a space.
-        let encoded = (query.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
-        guard let url = URL(string: events.absoluteString + "?" + encoded) else { throw WriteError.invalidResponse }
+        var components = URLComponents(url: events, resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "iCalUID", value: uid)]
+        components?.encodePlusSigns()
+        guard let url = components?.url else { throw WriteError.invalidResponse }
         var request = URLRequest(url: url)
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await send(request)
@@ -294,7 +296,7 @@ public struct GoogleCalendarEventWriter: Sendable {
     /// Deletes a single recurring event instance via Google Calendar's
     /// concrete instance ID endpoint with an `If-Match` ETag precondition.
     /// Google records the deletion as a cancelled instance marker on the
-    /// series; a 404 counts as already deleted.
+    /// series; a 404 or 410 counts as already deleted.
     public func deleteInstance(
         instanceID: String,
         etag: String?,
@@ -316,7 +318,7 @@ public struct GoogleCalendarEventWriter: Sendable {
             request.setValue(etag, forHTTPHeaderField: "If-Match")
         }
         let (_, response) = try await send(request)
-        try requireSuccess(response, allowed: [200, 204, 404])
+        try requireSuccess(response, allowed: Self.deleted)
     }
 
     // MARK: - Body mapping
@@ -687,5 +689,12 @@ public struct GoogleCalendarEventWriter: Sendable {
             format: "%04d%02d%02d",
             c.year ?? 0, c.month ?? 0, c.day ?? 0
         )
+    }
+}
+
+extension URLComponents {
+    /// Encodes "+" in the query. `queryItems` leaves it alone, and Google would read it as a space.
+    mutating func encodePlusSigns() {
+        percentEncodedQuery = percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     }
 }

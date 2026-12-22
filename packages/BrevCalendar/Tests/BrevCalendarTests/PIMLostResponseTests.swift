@@ -144,6 +144,29 @@ struct PIMLostResponseTests {
         }
     }
 
+    @Test("an edit made after a held task moved to another list waits for it too")
+    func heldTaskMoveAndEdit() async throws {
+        let fixture = try await Fixture(.tasks, .google)
+        await fixture.google.interruptNextCreate(committed: false)
+        let task = try await fixture.tasks.create(fixture.task(), in: fixture.list, source: fixture.source)
+        var moved = try await fixture.tasks.move(
+            task, to: fixture.otherList, in: fixture.list, source: fixture.source
+        )
+        moved.title = "Buy oat milk"
+        _ = try await fixture.tasks.update(moved, in: fixture.otherList, source: fixture.source)
+
+        #expect(await fixture.replay() == PIMOfflineWriteReplaySummary())
+        let held = try #require(await fixture.queue.allConflicts().first)
+        try await fixture.queue.requeueConflict(id: held.id, for: fixture.source.id)
+        _ = await fixture.replay()
+
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        let saved = try await fixture.taskStore.tasks(for: fixture.source.id)
+        #expect(saved.map(\.title) == ["Buy oat milk"])
+        #expect(saved.map(\.collectionID) == [fixture.otherList.id])
+    }
+
     @Test("a Google item created offline is still sent once", arguments: [
         PIMSourceKind.calendar, .tasks, .contacts,
     ])
@@ -196,7 +219,7 @@ struct PIMLostResponseTests {
     @Test("a failed photo upload never creates the contact twice", arguments: [URLError.Code.notConnectedToInternet, .timedOut])
     func contactPhoto(code: URLError.Code) async throws {
         let fixture = try await Fixture(.contacts, .google)
-        await fixture.google.failNextPhoto(code)
+        await fixture.google.failPhotos(code)
         var contact = fixture.contact()
         contact.photoData = Data([1, 2, 3])
         let created = try await fixture.contacts.create(contact, in: nil, source: fixture.source)
@@ -207,6 +230,203 @@ struct PIMLostResponseTests {
         #expect(await fixture.google.creates == 1)
         #expect(await fixture.google.photos == 1)
         #expect(try await fixture.contactStore.contacts(for: fixture.source.id).count == 1)
+    }
+
+    @Test("a photo that is sent later leaves newer edits alone", arguments: [1, 2])
+    func photoAfterOfflineEdit(failures: Int) async throws {
+        let fixture = try await Fixture(.contacts, .google)
+        await fixture.goOffline(true)
+        let photo = try await fixture.createContactWithPhoto()
+        try await fixture.editItem()
+        await fixture.goOffline(false)
+        if failures == 1 { await fixture.google.failPhotos(.timedOut) }
+        if failures == 2 { await fixture.google.failPhotos(.timedOut, .timedOut) }
+
+        // The create and the edit get through, and only the photo is left.
+        #expect(await fixture.replay().succeededCount == 2)
+        _ = await fixture.replay()
+
+        #expect(await fixture.google.familyNames == ["Hansen"])
+        #expect(await fixture.google.photo == photo)
+        let contact = try await fixture.cachedContact()
+        #expect(contact.familyName == "Hansen")
+        #expect(contact.photoURL != nil)
+        #expect(await contact.providerVersion == fixture.google.contactVersion)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+    }
+
+    @Test("an edit made while the photo waits is neither undone nor refused", arguments: [false, true])
+    func editWhilePhotoWaits(offline: Bool) async throws {
+        let fixture = try await Fixture(.contacts, .google)
+        await fixture.google.failPhotos(.timedOut)
+        let photo = try await fixture.createContactWithPhoto()
+        await fixture.goOffline(offline)
+        try await fixture.editItem()
+        await fixture.goOffline(false)
+        _ = await fixture.replay()
+
+        #expect(await fixture.google.familyNames == ["Hansen"])
+        #expect(await fixture.google.photo == photo)
+        let contact = try await fixture.cachedContact()
+        #expect(contact.familyName == "Hansen")
+        #expect(await contact.providerVersion == fixture.google.contactVersion)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+    }
+
+    @Test("a waiting photo never hides a change from another device")
+    func photoAndRemoteChange() async throws {
+        let fixture = try await Fixture(.contacts, .google)
+        await fixture.google.failPhotos(.timedOut)
+        _ = try await fixture.createContactWithPhoto()
+        await fixture.goOffline(true)
+        try await fixture.editItem()
+        await fixture.goOffline(false)
+        await fixture.google.changeContact()
+        _ = await fixture.replay()
+
+        #expect(await fixture.google.familyNames.isEmpty)
+        #expect(try await fixture.queue.allConflicts().contains {
+            $0.reason == .preconditionFailed && !$0.operation.isPhotoOnly
+        })
+    }
+
+    enum PhotoChange: CaseIterable {
+        case online, offline, beforeCreateIsSent
+    }
+
+    @Test("a waiting photo gives way to the user's later choice", arguments: [nil, Data([9])], PhotoChange.allCases)
+    func photoChangedWhileWaiting(choice: Data?, change: PhotoChange) async throws {
+        let fixture = try await Fixture(.contacts, .google)
+        await fixture.google.failPhotos(.timedOut)
+        await fixture.goOffline(change == .beforeCreateIsSent)
+        _ = try await fixture.createContactWithPhoto()
+        await fixture.goOffline(change != .online)
+        var contact = try await fixture.cachedContact()
+        contact.photoData = choice
+        _ = try await fixture.contacts.update(contact, source: fixture.source)
+        await fixture.goOffline(false)
+        _ = await fixture.replay()
+        _ = await fixture.replay()
+
+        #expect(await fixture.google.photo == choice)
+        #expect(await fixture.google.photos == (choice == nil ? 0 : 1))
+        #expect(try await fixture.cachedContact().photoData == choice)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+    }
+
+    @Test("a waiting photo goes away with its contact")
+    func photoOfDeletedContact() async throws {
+        let fixture = try await Fixture(.contacts, .google)
+        await fixture.google.failPhotos(.timedOut)
+        _ = try await fixture.createContactWithPhoto()
+        await fixture.goOffline(true)
+        try await fixture.contacts.delete(fixture.cachedContact(), source: fixture.source)
+        await fixture.goOffline(false)
+        #expect(await fixture.replay().succeededCount == 2)
+        #expect(await fixture.google.photos == 0)
+        #expect(try await fixture.contactStore.contacts(for: fixture.source.id).isEmpty)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+    }
+
+    @Test("a waiting photo is not sent again once a sync shows that the new contact has one")
+    func photoAlreadySaved() async throws {
+        let fixture = try await Fixture(.contacts, .google)
+        await fixture.google.failPhotos(.timedOut)
+        _ = try await fixture.createContactWithPhoto()
+        var synced = try await fixture.cachedContact()
+        synced.photoData = nil
+        synced.photoURL = "https://photos.example.com/1"
+        try await fixture.contactStore.saveContacts([synced], for: fixture.source.id)
+        #expect(await fixture.replay().succeededCount == 1)
+        #expect(await fixture.google.photos == 0)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+    }
+
+    @Test("a new photo still replaces the old one after a sync, unless the server has another by then", arguments: [
+        "https://photos.example.com/old", "https://photos.example.com/other-device",
+    ])
+    func photoAfterSync(serverPhoto: String) async throws {
+        let fixture = try await Fixture(.contacts, .google)
+        try await fixture.createItem()
+        var contact = try await fixture.cachedContact()
+        contact.photoURL = "https://photos.example.com/old"
+        try await fixture.contactStore.saveContacts([contact], for: fixture.source.id)
+        contact.photoData = Data([7])
+        await fixture.google.failPhotos(.timedOut)
+        _ = try await fixture.contacts.update(contact, source: fixture.source)
+        // A sync stores the server's record, which never has the bytes.
+        var synced = try await fixture.cachedContact()
+        synced.photoData = nil
+        synced.photoURL = serverPhoto
+        try await fixture.contactStore.saveContacts([synced], for: fixture.source.id)
+
+        let result = await fixture.replay()
+        if serverPhoto.hasSuffix("other-device") {
+            #expect(result.conflictCount == 1)
+            #expect(await fixture.google.photos == 0)
+            let conflict = try #require(await fixture.queue.allConflicts().first)
+            try await fixture.queue.requeueConflict(id: conflict.id, for: fixture.source.id)
+            #expect(await fixture.replay().succeededCount == 1)
+        }
+        #expect(await fixture.google.photo == Data([7]))
+        #expect(await fixture.google.familyNames.count == 1)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+    }
+
+    @Test("an edit whose photo fails sends its other fields only once")
+    func photoOfEditedContact() async throws {
+        let fixture = try await Fixture(.contacts, .google)
+        try await fixture.createItem()
+        await fixture.google.failPhotos(.timedOut)
+        var contact = try await fixture.cachedContact()
+        contact.familyName = "Hansen"
+        contact.photoData = Data([7])
+        _ = try await fixture.contacts.update(contact, source: fixture.source)
+        #expect(await fixture.replay().succeededCount == 1)
+        #expect(await fixture.google.familyNames == ["Hansen"])
+        #expect(await fixture.google.photo == Data([7]))
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+    }
+
+    @Test("a waiting photo stays a photo on disk, and older queue files still open")
+    func photoOperationCoding() throws {
+        let contact = PIMContact(
+            id: "source:people/g-1", sourceID: "source", collectionID: nil, providerItemKey: "people/g-1",
+            displayName: "Kari Nordmann"
+        )
+        var operation = PIMOfflineWriteOperation(
+            sourceID: "source", payload: .updateContact(contact: contact), localItemID: contact.id, itemTitle: "Kari"
+        )
+        let older = try JSONDecoder().decode(PIMOfflineWriteOperation.self, from: JSONEncoder().encode(operation))
+        #expect(!older.isPhotoOnly)
+        operation.isPhotoOnly = true
+        let saved = try JSONDecoder().decode(PIMOfflineWriteOperation.self, from: JSONEncoder().encode(operation))
+        #expect(saved.isPhotoOnly)
+        #expect(saved.applyingChainedIdentity(itemKey: "people/g-2", version: "r2").isPhotoOnly)
+    }
+
+    @Test("a repeated Google delete accepts that the event is already gone")
+    func deleteOfDeletedEvent() async throws {
+        let fixture = try await Fixture(.calendar, .google)
+        try await fixture.createItem()
+        let event = try #require(await fixture.eventStore.events(for: fixture.source.id).first)
+        await fixture.goOffline(true)
+        try await fixture.events.delete(event, in: fixture.list, source: fixture.source)
+        await fixture.goOffline(false)
+        await fixture.refuseNext(.google(410, reason: "deleted"))
+        #expect(await fixture.replay().succeededCount == 1)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+
+        let gone = GoogleCalendarEventWriter(transport: { ServerRefusal(status: 410).answer(to: $0) })
+        try await gone.deleteInstance(instanceID: "g-1_20261021", etag: nil, in: fixture.list, accessToken: "synthetic")
+        // A change to an event that is gone must still fail.
+        await #expect(throws: GoogleCalendarEventWriter.WriteError.invalidResponse) {
+            try await gone.patch(event, in: fixture.list, accessToken: "synthetic")
+        }
     }
 
     // MARK: - Refused requests
@@ -323,15 +543,29 @@ struct PIMLostResponseTests {
         private(set) var items: [String: [String: Any]] = [:]
         private(set) var creates = 0
         private(set) var photos = 0
+        private(set) var photo: Data?
+        /// The family names that contact edits have sent.
+        private(set) var familyNames: [String?] = []
+        private var revision = 0
         private var offline = false
         private var interruptedCreate: Bool?
-        private var photoFailure: URLError.Code?
+        private var photoFailures: [URLError.Code] = []
         private var refusal: ServerRefusal?
 
         func refuseNext(_ refusal: ServerRefusal) { self.refusal = refusal }
         func goOffline(_ value: Bool) { offline = value }
         func interruptNextCreate(committed: Bool) { interruptedCreate = committed }
-        func failNextPhoto(_ code: URLError.Code) { photoFailure = code }
+        func failPhotos(_ codes: URLError.Code...) { photoFailures = codes }
+        /// The ETag that a change to the first contact must carry.
+        var contactVersion: String? { items["g-1"]?["etag"] as? String }
+
+        /// Another device or this request changes the first contact.
+        @discardableResult
+        func changeContact() -> String {
+            revision += 1
+            items["g-1"]?["etag"] = "r\(revision)"
+            return "r\(revision)"
+        }
 
         func send(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
             if offline { throw URLError(.notConnectedToInternet) }
@@ -343,11 +577,20 @@ struct PIMLostResponseTests {
             let url = request.url!
             var answer: [String: Any] = [:]
             let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-            if url.lastPathComponent.hasSuffix(":updateContactPhoto") {
-                defer { photoFailure = nil }
-                if let photoFailure { throw URLError(photoFailure) }
-                photos += 1
-                answer = ["person": ["resourceName": "people/g-1", "etag": "photo"]]
+            if url.lastPathComponent.hasSuffix("ContactPhoto") {
+                if !photoFailures.isEmpty { throw URLError(photoFailures.removeFirst()) }
+                photo = (body["photoBytes"] as? String).flatMap { Data(base64Encoded: $0) }
+                if photo != nil { photos += 1 }
+                answer = ["person": [
+                    "resourceName": "people/g-1", "etag": changeContact(),
+                    "photos": photo == nil ? [] : [["url": "https://photos.example.com/\(photos)"]],
+                ]]
+            } else if url.lastPathComponent.hasSuffix(":updateContact") {
+                guard body["etag"] as? String == contactVersion else {
+                    return ServerRefusal(status: 412).answer(to: request)
+                }
+                familyNames.append((body["names"] as? [[String: Any]])?.first?["familyName"] as? String)
+                answer = ["resourceName": "people/g-1", "etag": changeContact()]
             } else if request.httpMethod == "POST" {
                 creates += 1
                 defer { interruptedCreate = nil }
@@ -462,6 +705,18 @@ struct PIMLostResponseTests {
                 id: "draft", sourceID: source.id, collectionID: nil, providerItemKey: "draft",
                 displayName: "Kari Nordmann", givenName: "Kari", familyName: "Nordmann"
             )
+        }
+
+        /// Creates a contact with a photo and returns the photo.
+        func createContactWithPhoto() async throws -> Data {
+            var contact = contact()
+            contact.photoData = Data([1, 2, 3])
+            _ = try await contacts.create(contact, in: nil, source: source)
+            return Data([1, 2, 3])
+        }
+
+        func cachedContact() async throws -> PIMContact {
+            try #require(await contactStore.contacts(for: source.id).first)
         }
 
         func createItem() async throws {

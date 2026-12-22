@@ -366,6 +366,49 @@ struct PIMDiscardConflictTests {
         #expect(model.pendingWriteCount == 1)
     }
 
+    @Test("a discarded new series takes its changed occurrences with it")
+    func discardSeriesWithChangedOccurrences() async throws {
+        let session = try await Session(kind: .calendar, provider: .google)
+        defer { session.removeFiles() }
+        let (store, sync, writer) = eventServices(session)
+        try await sync.syncNow(sourceID: session.source.id)
+        let synced = try await store.events(for: session.source.id)
+        let start = try #require(synced.first?.start)
+        func draft(_ summary: String, repeats: Bool = false) -> PIMEvent {
+            PIMEvent(
+                id: summary, sourceID: session.source.id, collectionID: session.collection.id,
+                providerItemKey: "draft", summary: summary, start: start, end: start.addingTimeInterval(3600),
+                recurrenceRule: repeats ? ICSParser.RecurrenceRule(frequency: .daily) : nil
+            )
+        }
+        await session.server.setOnline(false)
+        let series = try await writer.create(draft("Lunch", repeats: true), in: session.collection, source: session.source)
+        var moved = series
+        moved.summary = "Moved lunch"
+        try await writer.updateOccurrence(
+            moved, originalStart: start.addingTimeInterval(86400), master: series,
+            in: session.collection, source: session.source
+        )
+        try await writer.deleteOccurrence(
+            originalStart: start.addingTimeInterval(2 * 86400), master: series,
+            in: session.collection, source: session.source
+        )
+        let model = CalendarEditingModel(writeService: writer, coordinator: session.coordinator)
+        await session.server.setOnline(true)
+        await model.replayPendingWrites()
+        // Another unsent event must stay.
+        await session.server.setOnline(false)
+        let other = try await writer.create(draft("Dinner"), in: session.collection, source: session.source)
+        await session.server.setOnline(true)
+
+        try await model.discardConflict(#require(model.conflicts.first), restoringWith: sync)
+
+        let remaining = try await store.events(for: session.source.id)
+        #expect(Set(remaining.map(\.id)) == Set(synced.map(\.id) + [other.id]))
+        #expect(model.conflicts.isEmpty)
+        #expect(model.pendingWriteCount == 1)
+    }
+
     private func eventServices(
         _ session: Session
     ) -> (JSONPIMEventStore, PIMEventSyncService, PIMEventWriteService) {
@@ -516,6 +559,43 @@ struct PIMDiscardConflictTests {
 
         #expect(try await store.tasks(for: session.source.id).map(\.unstamped) == synced.map(\.unstamped))
         #expect(model.conflicts.isEmpty)
+    }
+
+    @Test("a discarded new task is gone from the list it was moved to", arguments: Provider.allCases)
+    func discardMovedNewTask(provider: Provider) async throws {
+        let session = try await Session(kind: .tasks, provider: provider)
+        defer { session.removeFiles() }
+        let (store, sync, writer) = taskServices(session)
+        try await sync.syncNow(sourceID: session.source.id)
+        let synced = try await store.tasks(for: session.source.id)
+        func draft(_ title: String, in list: PIMCollection) -> PIMTask {
+            PIMTask(id: title, sourceID: session.source.id, collectionID: list.id, providerItemKey: "draft", title: title)
+        }
+        await session.server.setOnline(false)
+        let created = try await writer.create(
+            draft("Book a room", in: session.collection), in: session.collection, source: session.source
+        )
+        var moved = try await writer.move(
+            created, to: session.archive, in: session.collection, source: session.source
+        )
+        moved.notes = "For ten people"
+        try await writer.update(moved, in: session.archive, source: session.source)
+        let model = TasksEditingModel(writeService: writer, coordinator: session.coordinator)
+        await session.server.setOnline(true)
+        await model.replayPendingWrites()
+        // Another unsent task in the same list must stay.
+        await session.server.setOnline(false)
+        let other = try await writer.create(
+            draft("Order food", in: session.archive), in: session.archive, source: session.source
+        )
+        await session.server.setOnline(true)
+
+        try await model.discardConflict(#require(model.conflicts.first), restoringWith: sync)
+
+        let remaining = try await store.tasks(for: session.source.id)
+        #expect(Set(remaining.map(\.id)) == Set(synced.map(\.id) + [other.id]))
+        #expect(model.conflicts.isEmpty)
+        #expect(model.pendingWriteCount == 1)
     }
 
     private func taskServices(
