@@ -99,6 +99,26 @@ struct PIMSourceRowPresentation: Sendable, Hashable, Identifiable {
     }
 }
 
+/// Copy for the dialogs that remove a source or an account with sources.
+enum PIMSourceRemovalPresentation {
+    static func message(for source: PIMSource, unsyncedChangeCount: Int) -> String {
+        let message = String(
+            localized: "Brev stops all work for \(source.displayName) and deletes its unsent drafts. Provider data is never deleted. A kept cache stays readable but disconnected.",
+            bundle: .module
+        )
+        return appendingUnsyncedChanges(unsyncedChangeCount, to: message)
+    }
+
+    /// Adds how many offline changes the removal deletes, if any.
+    static func appendingUnsyncedChanges(_ count: Int, to message: String) -> String {
+        guard count > 0 else { return message }
+        let loss = count == 1
+            ? String(localized: "1 unsynced change will be lost.", bundle: .module)
+            : String(localized: "\(count) unsynced changes will be lost.", bundle: .module)
+        return message + " " + loss
+    }
+}
+
 // MARK: - Sources group
 
 /// The connected-source list for calendars, contacts and tasks.
@@ -119,6 +139,9 @@ struct PIMSourcesSettingsView: View {
 
     @State private var isShowingConnectSheet = false
     @State private var removalCandidate: PIMSource?
+    /// Offline changes that removing `removalCandidate` would delete,
+    /// loaded before the dialog opens.
+    @State private var removalUnsyncedChangeCount = 0
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
@@ -219,9 +242,9 @@ struct PIMSourcesSettingsView: View {
             }
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: { source in
-            Text(String(
-                localized: "Brev stops all work for \(source.displayName) and deletes its unsent drafts. Provider data is never deleted. A kept cache stays readable but disconnected.",
-                bundle: .module
+            Text(PIMSourceRemovalPresentation.message(
+                for: source,
+                unsyncedChangeCount: removalUnsyncedChangeCount
             ))
         }
     }
@@ -544,7 +567,10 @@ struct PIMSourcesSettingsView: View {
                 Divider()
                 Button(role: .destructive) {
                     if let source = model.sources.first(where: { $0.id == row.id }) {
-                        removalCandidate = source
+                        Task {
+                            removalUnsyncedChangeCount = await model.unsyncedChangeCount(for: [source.id])
+                            removalCandidate = source
+                        }
                     }
                 } label: {
                     Label(String(localized: "removeSource.menu", bundle: .module), systemImage: "trash")

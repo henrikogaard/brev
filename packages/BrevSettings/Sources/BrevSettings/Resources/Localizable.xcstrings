@@ -308,6 +308,23 @@
         }
       }
     },
+    "%lld unsynced changes will be lost.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld unsynced changes will be lost."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld usynkroniserte endringer går tapt."
+          }
+        }
+      }
+    },
     "%lld%% opaque": {
       "extractionState": "manual",
       "localizations": {
@@ -354,6 +371,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 objekt"
+          }
+        }
+      }
+    },
+    "1 unsynced change will be lost.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 unsynced change will be lost."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 usynkronisert endring går tapt."
           }
         }
       }
