@@ -178,6 +178,280 @@ struct PIMWaitingSeriesTests {
         #expect(await fixture.google.cancelled == (provider == .google ? ["g1"] : []))
     }
 
+    // MARK: - Order
+
+    /// One change to the series, as the calendar offers it.
+    enum Change: CaseIterable {
+        case edit, delete, rename, moveHour, moveDay, endEarly, repeatOff, remove
+    }
+
+    /// When the series reaches the server: before the changes, with them, or between the first and the second.
+    enum Sent: CaseIterable {
+        case before, together, between
+    }
+
+    @Test("changes made offline end up on the server as if they were made online", arguments: Change.allCases, Sent.allCases)
+    func sameAsOnline(first: Change, sent: Sent) async throws {
+        for second in Change.allCases {
+            for third in [Change.rename, .edit, .delete] {
+                let changes = [first, second, third]
+                let online = try await Fixture(.calDAV)
+                _ = try await online.events.create(online.series(), in: online.list, source: online.source)
+                for (index, change) in changes.enumerated() {
+                    try await online.apply(change, number: index)
+                }
+
+                let offline = try await Fixture(.calDAV)
+                await offline.goOffline(sent != .before)
+                _ = try await offline.events.create(offline.series(), in: offline.list, source: offline.source)
+                await offline.goOffline(true)
+                for (index, change) in changes.enumerated() {
+                    if index == 1, sent == .between {
+                        // The server takes the series and is busy after that.
+                        await offline.goOffline(false)
+                        await offline.refuse(after: 1, ServerRefusal(status: 503))
+                        #expect(await offline.events.replayPendingWrites(for: offline.source.id).succeededCount == 1)
+                        await offline.goOffline(true)
+                    }
+                    try await offline.apply(change, number: index)
+                }
+                let shown = try await offline.cachedContent()
+                await offline.goOffline(false)
+                _ = await offline.events.replayPendingWrites(for: offline.source.id)
+
+                #expect(try await offline.queue.allPendingWrites().isEmpty, "\(changes)")
+                #expect(try await offline.queue.allConflicts().isEmpty, "\(changes)")
+                #expect(await offline.storedLines() == online.storedLines(), "\(changes)")
+                #expect(try await offline.cachedContent() == online.cachedContent(), "\(changes)")
+                #expect(try await shown == (online.cachedContent()), "\(changes)")
+            }
+        }
+    }
+
+    @Test("a change to a series waits for an earlier change to an occurrence, and the other way round", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ], [
+        [Change.delete, .rename],
+        [.delete, .moveHour],
+        [.rename, .edit],
+        [.moveHour, .delete],
+        [.edit, .remove],
+        [.rename, .remove]
+    ])
+    func waitsInOrder(provider: PIMSourceProvider, changes: [Change]) async throws {
+        let fixture = try await Fixture(provider)
+        _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        let sent = await fixture.writes()
+        // Google is asked for the occurrence before it is changed.
+        await fixture.refuseNext(ServerRefusal(status: 503))
+        try await fixture.apply(changes[0], number: 0)
+        // The server answers again, but the first change has not reached it.
+        try await fixture.apply(changes[1], number: 1)
+        #expect(await fixture.writes() == sent)
+        #expect(try await fixture.queue.allPendingWrites().count == 2)
+
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).succeededCount == 2)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(await fixture.writes() == sent + 2)
+        switch changes[1] {
+        case .remove:
+            #expect(try await fixture.cached().isEmpty)
+        case .rename:
+            #expect(try await fixture.shown() == ["Title 1", "Title 1", "Title 1"])
+        default:
+            // CalDAV keeps the deleted dates in the series, so they move with it.
+            let isMoved = changes[0] == .moveHour || (changes[1] == .moveHour && provider == .calDAV)
+            let deleted = Self.start + Self.day + (isMoved ? 3600 : 0)
+            #expect(try await fixture.serverDeleted() == (changes.contains(.delete) ? [deleted] : []))
+        }
+    }
+
+    @Test("a change waits until the user decides about an earlier one that was refused", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ], [Change.delete, .edit, .rename, .remove])
+    func waitsForRefused(provider: PIMSourceProvider, later: Change) async throws {
+        let fixture = try await Fixture(provider)
+        _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        await fixture.goOffline(true)
+        try await fixture.apply(.moveHour, number: 0)
+        await fixture.goOffline(false)
+        await fixture.refuse(after: provider == .google ? 0 : 1, ServerRefusal(status: 412))
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).conflictCount == 1)
+        let sent = await fixture.writes()
+
+        // The calendar shows the new time, which the server does not have.
+        try await fixture.apply(later, number: 1)
+        _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+        #expect(await fixture.writes() == sent)
+        #expect(try await fixture.queue.allPendingWrites().count == 1)
+        #expect(try await fixture.queue.allConflicts().count == 1)
+
+        let conflict = try #require(await fixture.queue.allConflicts().first)
+        _ = try await fixture.queue.requeueConflict(id: conflict.id, for: fixture.source.id)
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).succeededCount == 2)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(await fixture.writes() == sent + 2)
+        if later == .remove {
+            #expect(try await fixture.cached().isEmpty)
+        } else {
+            #expect(try await fixture.serverDeleted() == (later == .delete ? [Self.start + Self.day + 3600] : []))
+        }
+    }
+
+    @Test("a change to a time that the series never got is not reported as done", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ], [Change.delete, .edit])
+    func discardedMove(provider: PIMSourceProvider, later: Change) async throws {
+        let fixture = try await Fixture(provider)
+        _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        await fixture.goOffline(true)
+        try await fixture.apply(.moveHour, number: 0)
+        try await fixture.apply(later, number: 1)
+        await fixture.goOffline(false)
+        await fixture.refuse(after: provider == .google ? 0 : 1, ServerRefusal(status: 400))
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).conflictCount == 1)
+        let conflict = try #require(await fixture.queue.allConflicts().first)
+        try await fixture.queue.discardConflict(id: conflict.id, for: fixture.source.id)
+
+        _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+        #expect(try await fixture.queue.allConflicts().count == 1)
+        #expect(try await fixture.serverDeleted().isEmpty)
+        #expect(try await fixture.serverEdited().isEmpty)
+    }
+
+    @Test("nothing is left in the calendar of a deleted series", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ], [false, true])
+    func nothingLeft(provider: PIMSourceProvider, isSent: Bool) async throws {
+        let fixture = try await Fixture(provider)
+        await fixture.goOffline(!isSent)
+        let series = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        await fixture.goOffline(true)
+        try await fixture.editOccurrence(of: series, day: 1)
+        let changed = try #require(await fixture.cached().first { $0.recurrenceID != nil })
+        try await fixture.events.delete(series, in: fixture.list, source: fixture.source)
+        #expect(try await fixture.cached().isEmpty)
+        let waiting = try await fixture.queue.allPendingWrites()
+
+        // A view that still shows the series must not bring it back.
+        await #expect(throws: PIMEventWriteService.WriteError.eventGone) {
+            try await fixture.editOccurrence(of: series, day: 2)
+        }
+        await #expect(throws: PIMEventWriteService.WriteError.eventGone) {
+            try await fixture.events.update(series, in: fixture.list, source: fixture.source)
+        }
+        try await fixture.events.delete(series, in: fixture.list, source: fixture.source)
+        #expect(try await fixture.cached().isEmpty)
+        #expect(try await fixture.queue.allPendingWrites() == waiting)
+
+        await fixture.goOffline(false)
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).succeededCount == waiting.count)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(try await fixture.cached().isEmpty)
+        #expect(await fixture.dav.resources.isEmpty)
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+
+        guard !isSent else { return }
+        // An earlier version left the changed occurrence of an unsent series behind.
+        try await fixture.store.saveEvents([changed], for: fixture.source.id, collectionID: fixture.list.id)
+        try await fixture.events.deleteOccurrence(
+            originalStart: Self.start + Self.day, master: changed, in: fixture.list, source: fixture.source
+        )
+        #expect(try await fixture.cached().isEmpty)
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+    }
+
+    @Test("an occurrence can change offline when the series was saved without its object", arguments: [Change.edit, .delete])
+    func missingObject(change: Change) async throws {
+        let fixture = try await Fixture(.calDAV)
+        var series = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        // Another program added this, and Brev 0.3.0 kept no copy of the object.
+        let body = try #require(await fixture.dav.resources[series.providerItemKey]?.body)
+            .replacingOccurrences(of: "SUMMARY:", with: "X-ROOM:Library\r\nSUMMARY:")
+        series.providerVersion = await fixture.dav.store(body, at: series.providerItemKey)
+        series.rawPayload = nil
+        try await fixture.store.saveEvents([series], for: fixture.source.id, collectionID: fixture.list.id)
+
+        await fixture.goOffline(true)
+        try await fixture.apply(change, number: 0)
+        try await fixture.apply(.rename, number: 1)
+        #expect(try await fixture.shown().count == (change == .delete ? 3 : 4))
+        await fixture.goOffline(false)
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).succeededCount == 2)
+        #expect(await fixture.storedLines().contains("X-ROOM:Library"))
+        #expect(await fixture.storedLines().contains("SUMMARY:Title 1"))
+        #expect(try await fixture.serverDeleted() == (change == .delete ? [Self.start + Self.day] : []))
+        #expect(try await fixture.serverEdited() == (change == .edit ? [Self.start + Self.day] : []))
+    }
+
+    @Test("a queue from an earlier version still finds the occurrence in a moved series")
+    func earlierQueue() async throws {
+        let fixture = try await Fixture(.calDAV)
+        var moved = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        // Earlier versions kept the object from before the move with the moved series.
+        moved.start = Self.start + 3600
+        moved.end = Self.start + 5400
+        try await fixture.store.saveEvents([moved], for: fixture.source.id, collectionID: fixture.list.id)
+        try await fixture.enqueue(.updateEvent(event: moved, collection: fixture.list))
+        try await fixture.enqueue(.deleteEventOccurrence(
+            originalStart: Self.start + Self.day + 3600, master: moved, collection: fixture.list
+        ))
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).succeededCount == 2)
+        #expect(try await fixture.serverDeleted() == [Self.start + Self.day + 3600])
+        #expect(try await fixture.shown() == ["Standup", "Standup", "Standup"])
+    }
+
+    @Test("a waiting change to a series without a zone does not hit another occurrence after travel")
+    func travel() async throws {
+        let fixture = try await Fixture(.calDAV)
+        let body = [
+            "BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:standup@example.com", "DTSTAMP:20261001T000000Z",
+            "DTSTART:20261020T124000", "DURATION:PT5M", "RRULE:FREQ=HOURLY;COUNT=9", "END:VEVENT", "END:VCALENDAR", "",
+        ].joined(separator: "\r\n")
+        _ = await fixture.dav.store(body, at: fixture.href)
+        try await fixture.sync()
+        // It was one hour later where the user made the change.
+        var series = try #require(await fixture.cached().first)
+        series.start = series.start?.addingTimeInterval(-3600)
+        let originalStart = try #require(series.start) + 4 * 3600
+        try await fixture.enqueue(.deleteEventOccurrence(originalStart: originalStart, master: series, collection: fixture.list))
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).conflictCount == 1)
+        #expect(await fixture.dav.resources[fixture.href]?.body == body)
+    }
+
+    @Test("Retry works for an invitation to a single date", arguments: [Change.edit, .delete], [false, true])
+    func retriedInvitation(change: Change, twoDates: Bool) async throws {
+        func invitation(_ days: [Int], at place: String) -> String {
+            let events = days.flatMap { day in
+                let start = PIMEventICSWriter.utcStamp(Self.start + TimeInterval(day) * Self.day)
+                return [
+                    "BEGIN:VEVENT", "UID:standup@example.com", "DTSTAMP:20261001T000000Z", "RECURRENCE-ID:\(start)",
+                    "DTSTART:\(start)", "DURATION:PT30M", "SUMMARY:Standup", "LOCATION:\(place)", "END:VEVENT",
+                ]
+            }
+            return (["BEGIN:VCALENDAR", "VERSION:2.0"] + events + ["END:VCALENDAR", ""]).joined(separator: "\r\n")
+        }
+        let fixture = try await Fixture(.calDAV)
+        let days = twoDates ? [1, 2] : [1]
+        _ = await fixture.dav.store(invitation(days, at: "Oslo"), at: fixture.href)
+        try await fixture.sync()
+        await fixture.goOffline(true)
+        try await fixture.apply(change, number: 0)
+        await fixture.goOffline(false)
+        // The organizer changes the place meanwhile.
+        _ = await fixture.dav.store(invitation(days, at: "Bergen"), at: fixture.href)
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).conflictCount == 1)
+
+        try await fixture.sync()
+        let conflict = try #require(await fixture.queue.allConflicts().first)
+        _ = try await fixture.queue.requeueConflict(id: conflict.id, for: fixture.source.id)
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).succeededCount == 1)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        let left = await fixture.dav.resources[fixture.href].map { ICSParser.parseEvents(from: $0.body) } ?? []
+        #expect(left.map(\.summary) == (change == .edit ? ["Title 0"] : []) + (twoDates ? ["Standup"] : []))
+        #expect(left.allSatisfy { $0.location == "Bergen" })
+    }
+
     // MARK: - Fixture
 
     /// The part of the Google Calendar API that a series needs. An event ID it does not know gets a 404.
@@ -186,6 +460,7 @@ struct PIMWaitingSeriesTests {
         private(set) var series: [String: [String: Any]] = [:]
         private(set) var edited: Set<String> = []
         private(set) var cancelled: Set<String> = []
+        private(set) var writes = 0
         private var etags: [String: String] = [:]
         private var revision = 0
         private var offline = false
@@ -229,6 +504,7 @@ struct PIMWaitingSeriesTests {
                 }
                 let new = "g\(series.count + 1)"
                 series[new] = body.merging(["id": new, "etag": nextETag(for: new)]) { $1 }
+                writes += 1
                 return try answer(200, series[new] ?? [:])
             }
             guard isKnown(id) else { return try answer(404) }
@@ -237,9 +513,11 @@ struct PIMWaitingSeriesTests {
             switch request.httpMethod {
             case "PATCH":
                 if series[id] == nil { edited.insert(id) } else { series[id]?.merge(body) { $1 } }
+                writes += 1
                 return try answer(200, ["id": id, "etag": nextETag(for: id)])
             case "DELETE":
                 guard cancelled.insert(id).inserted else { return try answer(410) }
+                writes += 1
                 return try answer(204)
             default:
                 return try answer(200, ["id": id, "etag": etag])
@@ -313,6 +591,94 @@ struct PIMWaitingSeriesTests {
             _ = try await events.updateOccurrence(
                 occurrence, originalStart: originalStart, master: series, in: list, source: source
             )
+        }
+
+        /// Makes one change to what the calendar shows. `number` tells the changes apart.
+        func apply(_ change: Change, number: Int) async throws {
+            let rows = try await cached()
+            let series = rows.first { $0.recurrenceID == nil }
+            let day = PIMWaitingSeriesTests.day
+            switch change {
+            case .edit, .delete:
+                // The calendar offers a changed occurrence as an item of its own.
+                let originalStart = (series?.start ?? PIMWaitingSeriesTests.start) + day
+                let window = DateInterval(start: originalStart, duration: 1)
+                guard let item = PIMOccurrenceProjector.project(rows, in: window).occurrences
+                    .first(where: { $0.originalStart == originalStart })?.event else { return }
+                guard change == .edit else {
+                    return try await events.deleteOccurrence(
+                        originalStart: originalStart, master: item, in: list, source: source
+                    )
+                }
+                var occurrence = item
+                occurrence.summary = "Title \(number)"
+                if item.recurrenceID == nil {
+                    occurrence.start = originalStart
+                    occurrence.end = originalStart + 1800
+                }
+                occurrence.recurrenceRule = nil
+                occurrence.recurrenceDescriptor = nil
+                occurrence.recurrenceID = originalStart
+                _ = try await events.updateOccurrence(
+                    occurrence, originalStart: originalStart, master: item, in: list, source: source
+                )
+            case .remove:
+                guard let series else { return }
+                try await events.delete(series, in: list, source: source)
+            case .rename, .moveHour, .moveDay, .endEarly, .repeatOff:
+                guard var series, let start = series.start else { return }
+                if change == .rename { series.summary = "Title \(number)" }
+                if change == .moveHour || change == .moveDay {
+                    series.start = start + (change == .moveHour ? 3600 : day)
+                    series.end = series.start.map { $0 + 1800 }
+                }
+                if change == .endEarly, series.recurrenceRule != nil {
+                    // Only the first date is left, as after "delete this and future events".
+                    series.recurrenceRule = .init(frequency: .daily, until: start + 3600)
+                }
+                if change == .repeatOff { series.recurrenceRule = nil }
+                _ = try await events.update(series, in: list, source: source)
+            }
+        }
+
+        /// Puts a change in the queue as if it was made before the app started.
+        func enqueue(_ payload: PIMOfflineWriteOperation.Payload) async throws {
+            try await queue.enqueue(PIMOfflineWriteOperation(
+                sourceID: source.id, payload: payload, localItemID: payload.targetProviderItemKey ?? "", itemTitle: "Standup"
+            ))
+        }
+
+        var href: String { list.providerKey + "standup-example.com.ics" }
+
+        /// What the server has stored, without the time of the last write.
+        func storedLines() async -> [String] {
+            await dav.resources.values.flatMap { $0.body.components(separatedBy: "\r\n") }.filter { !$0.hasPrefix("DTSTAMP") }
+        }
+
+        /// What the calendar knows about each date.
+        func cachedContent() async throws -> [String] {
+            try await cached().map { event in
+                "\(event.recurrenceID as Any) \(event.start as Any) \(event.summary ?? "") \(event.recurrenceDescriptor?.exdates ?? []) "
+                    + "\(event.recurrenceDescriptor?.rrules ?? [])"
+            }.sorted()
+        }
+
+        /// How many changes the server has carried out.
+        func writes() async -> Int {
+            guard source.provider == .calDAV else { return await google.writes }
+            return await dav.bodies.count + (dav.resources.isEmpty ? 1 : 0)
+        }
+
+        /// Reads the CalDAV object again when it has changed, like a sync.
+        func sync() async throws {
+            let object = await dav.resources[href]
+            let rows = try await cached()
+            guard rows.isEmpty || rows.contains(where: { $0.providerVersion != object?.etag }) else { return }
+            try await store.saveEvents(object.map {
+                PIMEventWriteService.mapDAVCalendarData(
+                    $0.body, href: href, etag: $0.etag, collection: list, source: source, syncedAt: Date()
+                )
+            } ?? [], for: source.id, collectionID: list.id)
         }
 
         func goOffline(_ value: Bool) async {

@@ -55,6 +55,39 @@ struct PIMOfflineQueueDurabilityTests {
         }
     }
 
+    @Test("Retry sends the refused changes to one event in the order they were made", arguments: [0, 1])
+    func retryKeepsOrder(chosen: Int) async throws {
+        // An earlier version refused every change to an event after the first one.
+        func change(_ title: String, to key: String = "lunch") -> PIMOfflineWriteOperation {
+            let calendar = PIMCollection(
+                id: "home", sourceID: Self.sourceID, kind: .calendar, displayName: "Home", providerKey: "home"
+            )
+            let event = PIMEvent(id: key, sourceID: Self.sourceID, collectionID: "home", providerItemKey: key, summary: title)
+            return PIMOfflineWriteOperation(
+                sourceID: Self.sourceID, payload: .updateEvent(event: event, collection: calendar), localItemID: key,
+                itemTitle: title
+            )
+        }
+        let disk = try Disk()
+        let titles = ["Lunch at 12", "Lunch at 13", "Lunch at 14"]
+        let conflicts = titles.dropLast().map {
+            PIMOfflineWriteConflict(operation: change($0), reason: .preconditionFailed, message: "Changed")
+        }
+        for conflict in conflicts {
+            try await disk.queue().recordConflict(conflict)
+        }
+        try await disk.queue().recordConflict(
+            PIMOfflineWriteConflict(operation: change("Walk", to: "walk"), reason: .preconditionFailed, message: "Changed")
+        )
+        let queue = disk.queue()
+        try await queue.enqueue(change(titles[2]))
+
+        #expect(try await queue.requeueConflict(id: conflicts[chosen].id, for: Self.sourceID)?.itemTitle == titles[chosen])
+        #expect(try await queue.pendingWrites(for: Self.sourceID).map(\.itemTitle) == titles)
+        #expect(try await queue.pendingWrites(for: Self.sourceID).map(\.resolveLatestPrecondition) == [true, true, false])
+        #expect(try await queue.conflicts(for: Self.sourceID).map(\.operation.itemTitle) == ["Walk"])
+    }
+
     @Test("an unreadable queue file is left alone and stops only its own source", arguments: ["pending.json", "conflicts.json"])
     func unreadableFile(file: String) async throws {
         let disk = try Disk()

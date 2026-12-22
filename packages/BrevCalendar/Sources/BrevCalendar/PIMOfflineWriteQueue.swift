@@ -950,26 +950,35 @@ public actor PIMOfflineWriteQueue {
 
     /// Retries against the latest synced ETag except for a cross-list task move.
     /// Its copy and cleanup must both refer to the original version.
+    ///
+    /// Other refused changes to the same event come along, so that the server gets all of them in order.
     @discardableResult
     public func requeueConflict(
         id: UUID,
         for sourceID: PIMSource.ID
     ) async throws -> PIMOfflineWriteOperation? {
         var conflicts = try loadConflicts(for: sourceID)
-        guard let index = conflicts.firstIndex(where: { $0.id == id }) else {
+        guard let chosen = conflicts.first(where: { $0.id == id })?.operation else {
             return nil
         }
-        var op = conflicts.remove(at: index).operation
-        op.resolveLatestPrecondition = !op.isMoveCleanup && !op.payload.isCrossItemMove
-        op.lastError = nil
-        op.isSending = false
+        var retried: [PIMOfflineWriteOperation] = []
+        conflicts.removeAll { conflict in
+            guard conflict.id == id || conflict.operation.payload.changesSameEvent(as: chosen.payload) else { return false }
+            retried.append(conflict.operation)
+            return true
+        }
+        for index in retried.indices {
+            retried[index].resolveLatestPrecondition = !retried[index].isMoveCleanup && !retried[index].payload.isCrossItemMove
+            retried[index].lastError = nil
+            retried[index].isSending = false
+        }
         let previous = try loadPending(for: sourceID)
         var pending = previous
-        // Later changes to a new item may already be waiting for it.
-        let position = op.payload.createsItem
-            ? pending.firstIndex { $0.depends(on: [op.localItemID]) }
-            : Self.photoPosition(for: op, in: pending)
-        pending.insert(op, at: position ?? pending.endIndex)
+        // Later changes to the same event, or to a new item, may already be waiting for it.
+        let position = pending.firstIndex { $0.payload.changesSameEvent(as: chosen.payload) } ?? (chosen.payload.createsItem
+            ? pending.firstIndex { $0.depends(on: [chosen.localItemID]) }
+            : Self.photoPosition(for: chosen, in: pending))
+        pending.insert(contentsOf: retried, at: position ?? pending.endIndex)
         try savePending(pending, for: sourceID)
         do {
             try saveConflicts(conflicts, for: sourceID)
@@ -978,7 +987,7 @@ public actor PIMOfflineWriteQueue {
             throw error
         }
         changeBroadcaster.emit()
-        return op
+        return retried.first { $0.id == chosen.id }
     }
 
     // MARK: - Source removal purge
@@ -1062,6 +1071,12 @@ public actor PIMOfflineWriteQueue {
             var op = currentPending[position]
             if op.isPhotoOnly, currentPending[..<position].contains(where: { Self.photoPosition(for: $0, in: [op]) != nil }) {
                 // An edit to the contact came in during this pass. The photo follows it in the next one.
+                continue
+            }
+
+            if ((try? loadConflicts(for: sourceID)) ?? [])
+                .contains(where: { $0.operation.payload.changesSameEvent(as: op.payload) }) {
+                // The user made this change on top of one that was refused, and decides about that one first.
                 continue
             }
 

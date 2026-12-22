@@ -382,6 +382,7 @@ struct PIMOfflineWriteQueueTests {
         let transport = ScriptedTransport(steps: [
             .error(URLError(.notConnectedToInternet)),
             .response(201, headers: ["ETag": "\"etag-1\""]),
+            .stored(byRequest: 1, etag: "\"etag-1\""),
             .response(204, headers: ["ETag": "\"etag-2\""]),
         ])
         let service = PIMEventWriteService(
@@ -436,7 +437,7 @@ struct PIMOfflineWriteQueueTests {
         #expect(try await queue.pendingWriteCount(for: source.id) == 0)
 
         let replayCreate = transport.requests[1]
-        let replayUpdate = transport.requests[2]
+        let replayUpdate = transport.requests[3]
         #expect(replayCreate.value(forHTTPHeaderField: "If-None-Match") == "*")
         #expect(replayUpdate.url == replayCreate.url)
         #expect(replayUpdate.value(forHTTPHeaderField: "If-Match") == "\"etag-1\"")
@@ -534,9 +535,14 @@ struct PIMOfflineWriteQueueTests {
         existing.rawPayload = PIMEventICSWriter.vcalendar(for: existing)
         try await eventStore.saveEvents([existing], for: source.id, collectionID: collection.id)
 
+        let onServer = ScriptedTransport.Step.response(
+            200, headers: ["ETag": "\"etag-9\""], body: existing.rawPayload ?? ""
+        )
         let transport = ScriptedTransport(steps: [
             .error(URLError(.notConnectedToInternet)), // offline edit
+            onServer,
             .response(412), // replay hits remote change
+            onServer,
             .response(204, headers: ["ETag": "\"etag-10\""]), // retry with refreshed ETag
         ])
         let service = PIMEventWriteService(
@@ -575,7 +581,7 @@ struct PIMOfflineWriteQueueTests {
         let retrySummary = await replayer.retryConflict(id: conflicts[0].id, for: source.id)
         if reusedURL {
             #expect(retrySummary.conflictCount == 1)
-            #expect(transport.requests.count == 2)
+            #expect(transport.requests.count == 3)
             let unresolved = try await queue.conflicts(for: source.id)
             #expect(unresolved.first?.operation.itemTitle == "My Important Local Edit")
             #expect(try await eventStore.events(for: source.id, collectionID: collection.id) == [syncedRemote])
@@ -583,7 +589,8 @@ struct PIMOfflineWriteQueueTests {
         }
         #expect(retrySummary == PIMOfflineWriteReplaySummary(succeededCount: 1, deferredCount: 0, conflictCount: 0))
         #expect(try await queue.conflicts(for: source.id).isEmpty)
-        #expect(transport.requests[2].value(forHTTPHeaderField: "If-Match") == "\"etag-9\"")
+        #expect(transport.requests[2].value(forHTTPHeaderField: "If-Match") == "\"etag-1\"")
+        #expect(transport.requests[4].value(forHTTPHeaderField: "If-Match") == "\"etag-9\"")
         let finalStored = try await eventStore.events(for: source.id, collectionID: collection.id)
         #expect(finalStored.first?.summary == "My Important Local Edit")
         #expect(finalStored.first?.providerVersion == "\"etag-10\"")
@@ -788,12 +795,13 @@ struct PIMOfflineWriteQueueTests {
         // Step 1: initial create fails offline.
         // Step 2: replay pass 1 create succeeds (201 + etag-1).
         // Step 3: replay pass 1 update defers offline -> pass 1 stops.
-        // Step 4: after restart, pass 2 update succeeds (204 + etag-2).
-        // Step 5: pass 2 delete succeeds (204).
+        // Steps 4-5: after restart, pass 2 reads the event and the update succeeds (204 + etag-2).
+        // Step 6: pass 2 delete succeeds (204).
         let transport = ScriptedTransport(steps: [
             .error(URLError(.notConnectedToInternet)),
             .response(201, headers: ["ETag": "\"etag-1\""]),
             .error(URLError(.networkConnectionLost)),
+            .stored(byRequest: 1, etag: "\"etag-1\""),
             .response(204, headers: ["ETag": "\"etag-2\""]),
             .response(204),
         ])
@@ -877,8 +885,8 @@ struct PIMOfflineWriteQueueTests {
         #expect(pass2 == PIMOfflineWriteReplaySummary(succeededCount: 2, deferredCount: 0, conflictCount: 0))
         #expect(try await queue2.pendingWriteCount(for: source.id) == 0)
 
-        let updateReq = transport.requests[3]
-        let deleteReq = transport.requests[4]
+        let updateReq = transport.requests[4]
+        let deleteReq = transport.requests[5]
         #expect(updateReq.httpMethod == "PUT")
         #expect(updateReq.url?.absoluteString == serverHref)
         #expect(updateReq.value(forHTTPHeaderField: "If-Match") == "\"etag-1\"")
