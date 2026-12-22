@@ -427,6 +427,17 @@
         }
       }
     },
+    "The photo Google has now may be one that Brev sent earlier, or one from another device. Check it in Google Contacts before you try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bildet Google har nå, kan være et som Brev sendte tidligere, eller et fra en annen enhet. Kontroller det i Google Kontakter før du prøver igjen."
+          }
+        }
+      }
+    },
     "The provider returned a response Brev could not use.": {
       "extractionState": "manual",
       "localizations": {

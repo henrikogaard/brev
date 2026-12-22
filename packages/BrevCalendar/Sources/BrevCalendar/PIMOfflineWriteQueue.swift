@@ -90,7 +90,8 @@ public enum PIMOfflineWriteErrorClassifier {
 // MARK: - Queued operation & conflict models
 
 /// What an edit does to the photo of a Google contact, which goes to Google in a request of its own.
-/// `replacing` is the address of the server's photo when the user made the change.
+/// `replacing` is the address of the photo on the server that it replaces or removes: the one the user
+/// saw, or one that Brev has sent since.
 enum PIMContactPhotoChange: Codable, Sendable, Equatable {
     case keep
     case set(replacing: String?)
@@ -100,6 +101,14 @@ enum PIMContactPhotoChange: Codable, Sendable, Equatable {
         switch self {
         case .keep: nil
         case .set(let url), .remove(let url): url
+        }
+    }
+
+    func replacing(_ url: String?) -> PIMContactPhotoChange {
+        switch self {
+        case .keep: .keep
+        case .set: .set(replacing: url)
+        case .remove: .remove(replacing: url)
         }
     }
 }
@@ -336,6 +345,9 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
     /// What an `.updateContact` does to the photo. The payload cannot tell, because a contact without a
     /// photo may never have had one. `nil` in queue files from before Brev recorded it.
     var photoChange: PIMContactPhotoChange?
+    /// Whether an earlier attempt may have put a photo on the server that Brev never heard about. Set on
+    /// disk before a waiting photo is sent, because Brev can quit before the answer.
+    var mayHaveSentPhoto = false
     /// Writable task content fields that this offline operation left unchanged
     /// relative to the cached record at enqueue time, so replay preserves any
     /// canonical updates produced by earlier queued operations on those fields.
@@ -394,6 +406,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         case isSending
         case isPhotoOnly
         case photoChange
+        case mayHaveSentPhoto
         case preservedUnchangedTaskFields
         case preservesUnchangedDueOnReplay
     }
@@ -414,6 +427,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         isSending = try container.decodeIfPresent(Bool.self, forKey: .isSending) ?? false
         isPhotoOnly = try container.decodeIfPresent(Bool.self, forKey: .isPhotoOnly) ?? false
         photoChange = try container.decodeIfPresent(PIMContactPhotoChange.self, forKey: .photoChange)
+        mayHaveSentPhoto = try container.decodeIfPresent(Bool.self, forKey: .mayHaveSentPhoto) ?? false
         resolveLatestPrecondition = try container.decodeIfPresent(Bool.self, forKey: .resolveLatestPrecondition) ?? false
         var fields = try container.decodeIfPresent(
             Set<PIMOfflinePreservedTaskField>.self,
@@ -441,6 +455,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         if isSending { try container.encode(true, forKey: .isSending) }
         if isPhotoOnly { try container.encode(true, forKey: .isPhotoOnly) }
         try container.encodeIfPresent(photoChange, forKey: .photoChange)
+        if mayHaveSentPhoto { try container.encode(true, forKey: .mayHaveSentPhoto) }
         try container.encode(resolveLatestPrecondition, forKey: .resolveLatestPrecondition)
         try container.encode(preservedUnchangedTaskFields, forKey: .preservedUnchangedTaskFields)
         try container.encode(preservesUnchangedDueOnReplay, forKey: .preservesUnchangedDueOnReplay)
@@ -478,6 +493,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         )
         updated.isPhotoOnly = isPhotoOnly
         updated.photoChange = photoChange
+        updated.mayHaveSentPhoto = mayHaveSentPhoto
         return updated
     }
 
@@ -514,7 +530,8 @@ public struct PIMOfflineWriteConflict: Codable, Sendable, Identifiable, Equatabl
         /// Source credentials or scopes were rejected during replay.
         case authenticationRequired
         /// The answer to a create was lost and the provider offers no way to look the item up.
-        /// It may already be saved, so only the user can decide to send it again.
+        /// It may already be saved, so only the user can decide to send it again. Also a photo that waits
+        /// for a contact whose photo on the server may come from an earlier attempt.
         case outcomeUnknown
     }
 
@@ -791,20 +808,95 @@ public actor PIMOfflineWriteQueue {
         return list.firstIndex { $0.isPhotoOnly && $0.payload.targetProviderItemKey == key }
     }
 
-    /// Drops the photo changes that wait or were refused for the contact, because the user has made
-    /// another choice since. `latest` is that choice when it waits too.
-    func dropPhotoChanges(of contact: PIMContact, except latest: UUID?) {
-        func isReplaced(_ operation: PIMOfflineWriteOperation) -> Bool {
-            operation.isPhotoOnly && operation.id != latest
-                && operation.payload.targetProviderItemKey == contact.providerItemKey
+    /// Whether `operation` holds a photo choice for the contact. `localItemID` finds the changes to a
+    /// contact that was created just now, which still have its temporary key.
+    private static func changesPhoto(
+        _ operation: PIMOfflineWriteOperation,
+        of contact: PIMContact,
+        localItemID: String? = nil
+    ) -> Bool {
+        guard case .updateContact(let target) = operation.payload, operation.photoChange != .keep else { return false }
+        return target.providerItemKey == contact.providerItemKey || operation.localItemID == localItemID
+    }
+
+    private func photoChanges(of contact: PIMContact) -> [PIMOfflineWriteOperation] {
+        let waiting = (try? loadPending(for: contact.sourceID)) ?? []
+        let refused = (try? loadConflicts(for: contact.sourceID)) ?? []
+        return (refused.map(\.operation) + waiting)
+            .filter { Self.changesPhoto($0, of: contact) }
+            .sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// The time to record for a photo the user chooses now. It is later than that of every other choice
+    /// that waits, also when the clock was set back. The files hold whole seconds.
+    func photoChoiceDate(for contact: PIMContact, now: Date) -> Date {
+        max(now, photoChanges(of: contact).last?.createdAt.addingTimeInterval(1) ?? now)
+    }
+
+    /// `operation` with what the older changes to the contact know about the photo on the server. The
+    /// cache has no address for it while another photo waits.
+    func withKnownServerPhoto(
+        _ operation: PIMOfflineWriteOperation,
+        of contact: PIMContact
+    ) -> PIMOfflineWriteOperation {
+        guard let change = operation.photoChange, change != .keep else { return operation }
+        let older = photoChanges(of: contact).filter { $0.createdAt <= operation.createdAt }
+        var updated = operation
+        let address = change.replacedPhotoURL ?? older.compactMap { $0.photoChange?.replacedPhotoURL }.last
+        updated.photoChange = change.replacing(address)
+        updated.mayHaveSentPhoto = operation.mayHaveSentPhoto || older.contains(where: \.mayHaveSentPhoto)
+        return updated
+    }
+
+    /// Settles the other photo choices for a contact when the one the user made at `date` has reached
+    /// the server or waits as `waitingID`. Older ones are not sent any more, only the other fields of
+    /// their changes. Newer ones stay and replace the photo that is on the server now.
+    func settlePhotoChoices(
+        of contact: PIMContact,
+        localItemID: String? = nil,
+        madeAt date: Date,
+        waitingID: UUID? = nil
+    ) {
+        func settled(_ operation: PIMOfflineWriteOperation) -> PIMOfflineWriteOperation? {
+            guard operation.id != waitingID, Self.changesPhoto(operation, of: contact, localItemID: localItemID)
+            else { return operation }
+            var updated = operation
+            if operation.createdAt < date {
+                if operation.isPhotoOnly { return nil }
+                updated.photoChange = .keep
+                updated.mayHaveSentPhoto = false
+            } else if waitingID == nil, operation.createdAt > date {
+                updated.photoChange = operation.photoChange?.replacing(contact.photoURL)
+                // Without an address in the answer, the next sync shows a photo that Brev has sent.
+                updated.mayHaveSentPhoto = contact.photoURL == nil && contact.photoData != nil
+            }
+            return updated
         }
         guard let pending = try? loadPending(for: contact.sourceID),
-              let conflicts = try? loadConflicts(for: contact.sourceID),
-              pending.contains(where: isReplaced) || conflicts.contains(where: { isReplaced($0.operation) })
+              let conflicts = try? loadConflicts(for: contact.sourceID)
         else { return }
-        keepPending(pending.filter { !isReplaced($0) }, for: contact.sourceID)
-        try? saveConflicts(conflicts.filter { !isReplaced($0.operation) }, for: contact.sourceID)
+        let newPending = pending.compactMap(settled)
+        let newConflicts = conflicts.compactMap { conflict in
+            settled(conflict.operation).map {
+                PIMOfflineWriteConflict(
+                    id: conflict.id, operation: $0, reason: conflict.reason, message: conflict.message,
+                    detectedAt: conflict.detectedAt
+                )
+            }
+        }
+        guard newPending != pending || newConflicts != conflicts else { return }
+        keepPending(newPending, for: contact.sourceID)
+        try? saveConflicts(newConflicts, for: contact.sourceID)
         changeBroadcaster.emit()
+    }
+
+    /// Records whether a photo that is about to be sent, or has just failed, may be on the server.
+    func setMayHaveSentPhoto(_ value: Bool, for operation: PIMOfflineWriteOperation) {
+        guard var list = try? loadPending(for: operation.sourceID),
+              let index = list.firstIndex(where: { $0.id == operation.id }), list[index].mayHaveSentPhoto != value
+        else { return }
+        list[index].mayHaveSentPhoto = value
+        keepPending(list, for: operation.sourceID)
     }
 
     /// Pending writes for one source, in strict FIFO order.
@@ -1118,9 +1210,13 @@ public actor PIMOfflineWriteQueue {
             let outcome = await executor(op, context)
             // Re-check source purge after awaiting network.
             let afterPending = (try? loadPending(for: sourceID)) ?? []
-            guard afterPending.contains(where: { $0.id == op.id }) else {
-                break
+            guard let current = afterPending.first(where: { $0.id == op.id }) else {
+                // Another photo has taken its place meanwhile, or the source is gone with its whole queue.
+                continue
             }
+            // A photo choice can change while it is on its way.
+            op.photoChange = current.photoChange
+            op.mayHaveSentPhoto = current.mayHaveSentPhoto
 
             switch outcome {
             case .taskCopied(let original, let created):
