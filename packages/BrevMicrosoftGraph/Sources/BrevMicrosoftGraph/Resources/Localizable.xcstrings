@@ -256,6 +256,40 @@
         }
       }
     },
+    "A draft that is only on this device can't be moved. Open it and save it first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A draft that is only on this device can't be moved. Open it and save it first."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Et utkast som bare finnes på denne enheten, kan ikke flyttes. Åpne det og lagre det først."
+          }
+        }
+      }
+    },
+    "This draft was changed in another app after Brev last saved it, so it was not deleted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This draft was changed in another app after Brev last saved it, so it was not deleted."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette utkastet ble endret i en annen app etter at Brev sist lagret det, så det ble ikke slettet."
+          }
+        }
+      }
+    },
     "Brev could not find the Deleted Items folder in this mailbox, so nothing was deleted.": {
       "extractionState": "manual",
       "localizations": {

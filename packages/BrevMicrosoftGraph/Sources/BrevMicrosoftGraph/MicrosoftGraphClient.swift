@@ -861,7 +861,8 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
     ) async throws -> MicrosoftGraphMessage {
         let prefix = try scopePathPrefix(for: scope)
         let encodedID = MicrosoftGraphURLValidator.percentEncodePathSegment(id)
-        let select = includeBody ? Self.messageBodySelectFields : Self.messageHeaderSelectFields
+        // Only here: in a delta query, the version would report every message again on any change.
+        let select = (includeBody ? Self.messageBodySelectFields : Self.messageHeaderSelectFields) + ",changeKey"
         let url = try endpointURL(
             path: "\(prefix)/messages/\(encodedID)",
             queryItems: [URLQueryItem(name: "$select", value: select)]

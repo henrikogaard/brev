@@ -1121,6 +1121,7 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
     public func upsertStagedDraft(
         _ draft: Draft,
         remoteID: String,
+        changeKey: String? = nil,
         accountID: String,
         mailboxKey: String
     ) async throws {
@@ -1128,7 +1129,8 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try validate(mailboxKey)
         try validate(remoteID)
         try validate(draft.id)
-        let data = try cipher.seal(JSONEncoder().encode(draft))
+        let record = MicrosoftGraphStagedDraft(draft: draft, changeKey: changeKey, savedAt: Date())
+        let data = try cipher.seal(JSONEncoder().encode(record))
         try lock.withLock {
             try begin()
             do {
@@ -1158,36 +1160,107 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         }
     }
 
-    public func stagedDraft(
+    public func setStagedDraftChangeKey(
+        _ changeKey: String?,
+        for draft: Draft,
+        accountID: String,
+        mailboxKey: String
+    ) async throws {
+        try validate(accountID)
+        try validate(mailboxKey)
+        try validate(draft.id)
+        try lock.withLock {
+            guard var record = try readStagedDraft(idOrRemoteID: draft.id, accountID: accountID, mailboxKey: mailboxKey),
+                  record.draft.isIdentical(to: draft) else { return }
+            record.changeKey = changeKey
+            try execute(
+                "UPDATE graph_staged_drafts SET draft_json = ? WHERE account_id = ? AND mailbox_key = ? AND local_id = ?;",
+                bindings: [
+                    .blob(cipher.seal(JSONEncoder().encode(record))), .text(accountID), .text(mailboxKey), .text(draft.id)
+                ]
+            )
+        }
+    }
+
+    public func stagedDraftRecord(
         idOrRemoteID: String,
         accountID: String,
         mailboxKey: String
-    ) async throws -> Draft? {
+    ) async throws -> MicrosoftGraphStagedDraft? {
         try validate(accountID)
         try validate(mailboxKey)
         try validate(idOrRemoteID)
         return try lock.withLock {
+            try readStagedDraft(idOrRemoteID: idOrRemoteID, accountID: accountID, mailboxKey: mailboxKey)
+        }
+    }
+
+    public func localOnlyDrafts(accountID: String, mailboxKey: String) async throws -> [MicrosoftGraphStagedDraft] {
+        try validate(accountID)
+        try validate(mailboxKey)
+        return try lock.withLock {
             let statement = try prepare("""
             SELECT draft_json FROM graph_staged_drafts
-            WHERE account_id = ? AND mailbox_key = ? AND (remote_id = ? OR local_id = ?)
-            LIMIT 1;
+            WHERE account_id = ? AND mailbox_key = ? AND remote_id = local_id;
             """)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             bind(mailboxKey, to: statement, at: 2)
-            bind(idOrRemoteID, to: statement, at: 3)
-            bind(idOrRemoteID, to: statement, at: 4)
-            let step = sqlite3_step(statement)
-            if step == SQLITE_DONE { return nil }
-            guard step == SQLITE_ROW, let rawData = blob(statement, column: 0) else {
-                throw MicrosoftGraphAccountStoreError.malformedStoredRecord
+            var records: [MicrosoftGraphStagedDraft] = []
+            var step = sqlite3_step(statement)
+            while step == SQLITE_ROW {
+                // One damaged row must not hide the other drafts.
+                if let record = try? decodeStagedDraftRow(statement), record.draft.remoteID == nil { records.append(record) }
+                step = sqlite3_step(statement)
             }
-            let data = try cipher.open(rawData)
-            guard let draft = try? JSONDecoder().decode(Draft.self, from: data) else {
-                throw MicrosoftGraphAccountStoreError.malformedStoredRecord
-            }
-            return draft
+            guard step == SQLITE_DONE else { throw MicrosoftGraphAccountStoreError.databaseFailure }
+            return records.sorted { ($0.savedAt ?? .distantPast) > ($1.savedAt ?? .distantPast) }
         }
+    }
+
+    public func localOnlyDraftCount(accountID: String) async throws -> Int {
+        try validate(accountID)
+        return try lock.withLock {
+            let statement = try prepare(
+                "SELECT COUNT(*) FROM graph_staged_drafts WHERE account_id = ? AND remote_id = local_id;"
+            )
+            defer { sqlite3_finalize(statement) }
+            bind(accountID, to: statement, at: 1)
+            guard sqlite3_step(statement) == SQLITE_ROW else { throw MicrosoftGraphAccountStoreError.databaseFailure }
+            return Int(sqlite3_column_int64(statement, 0))
+        }
+    }
+
+    private func readStagedDraft(
+        idOrRemoteID: String,
+        accountID: String,
+        mailboxKey: String
+    ) throws -> MicrosoftGraphStagedDraft? {
+        let statement = try prepare("""
+        SELECT draft_json FROM graph_staged_drafts
+        WHERE account_id = ? AND mailbox_key = ? AND (remote_id = ? OR local_id = ?)
+        LIMIT 1;
+        """)
+        defer { sqlite3_finalize(statement) }
+        bind(accountID, to: statement, at: 1)
+        bind(mailboxKey, to: statement, at: 2)
+        bind(idOrRemoteID, to: statement, at: 3)
+        bind(idOrRemoteID, to: statement, at: 4)
+        let step = sqlite3_step(statement)
+        if step == SQLITE_DONE { return nil }
+        guard step == SQLITE_ROW else { throw MicrosoftGraphAccountStoreError.malformedStoredRecord }
+        return try decodeStagedDraftRow(statement)
+    }
+
+    private func decodeStagedDraftRow(_ statement: OpaquePointer) throws -> MicrosoftGraphStagedDraft {
+        guard let rawData = blob(statement, column: 0) else {
+            throw MicrosoftGraphAccountStoreError.malformedStoredRecord
+        }
+        let data = try cipher.open(rawData)
+        guard let record = try? JSONDecoder().decode(MicrosoftGraphStagedDraft.self, from: data) else {
+            throw MicrosoftGraphAccountStoreError.malformedStoredRecord
+        }
+        return record
     }
 
     public func removeStagedDraft(
