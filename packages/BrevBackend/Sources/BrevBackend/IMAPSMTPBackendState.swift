@@ -247,9 +247,10 @@ actor IMAPSMTPBackendState {
         indexStatus = .ready(messageCount: messageCount)
         searchIndexProgress = nil
         lastSuccessfulSyncAt = Date()
-        let noun = failureCount == 1 ? "message body" : "message bodies"
-        lastErrorDescription =
-            "\(failureCount) \(noun) couldn't be cached during the index rebuild."
+        lastErrorDescription = String(
+            localized: "\(failureCount) message bodies couldn't be cached during the index rebuild.",
+            bundle: .module
+        )
         lastErrorRequiresReauthentication = false
     }
 
@@ -291,11 +292,12 @@ actor IMAPSMTPBackendState {
             return
         }
 
-        let noun = result.conflicts.count == 1 ? "change" : "changes"
         let firstMessage = result.conflicts[0].message
         lastReplayConflictCount = result.conflicts.count
-        lastReplayConflictDescription =
-            "\(result.conflicts.count) queued mail \(noun) needs review: \(firstMessage)"
+        lastReplayConflictDescription = String(
+            localized: "\(result.conflicts.count) queued mail changes needs review: \(firstMessage)",
+            bundle: .module
+        )
     }
 
     func clearReplayConflictDescription() {
@@ -309,9 +311,10 @@ actor IMAPSMTPBackendState {
     func recordReplayConflictDescription(_ message: String, count: Int) {
         guard count > 0 else { return }
         lastReplayConflictCount += count
-        let noun = lastReplayConflictCount == 1 ? "change" : "changes"
-        lastReplayConflictDescription =
-            "\(lastReplayConflictCount) queued mail \(noun) needs review: \(message)"
+        lastReplayConflictDescription = String(
+            localized: "\(lastReplayConflictCount) queued mail changes needs review: \(message)",
+            bundle: .module
+        )
     }
 
     func syncHealthSnapshot() -> IMAPSyncHealthSnapshot {

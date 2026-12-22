@@ -149,8 +149,10 @@ public actor OfflineMutationProcessor {
                     let conflict = MutationConflict(
                         mutation: mutation,
                         reason: .retriesExhausted,
-                        message: "Gave up after \(mutation.attempt) attempts: "
-                            + error.userFacingMessage
+                        message: String(
+                            localized: "Gave up after \(mutation.attempt) attempts: \(error.localizedDescription)",
+                            bundle: .module
+                        )
                     )
                     try await record(conflict)
                     result.conflicts.append(conflict)
@@ -165,7 +167,10 @@ public actor OfflineMutationProcessor {
                     let conflict = MutationConflict(
                         mutation: mutation,
                         reason: .retriesExhausted,
-                        message: "Gave up after \(mutation.attempt) attempts."
+                        message: String(
+                            localized: "Gave up after \(mutation.attempt) attempts.",
+                            bundle: .module
+                        )
                     )
                     try await record(conflict)
                     result.conflicts.append(conflict)
@@ -204,48 +209,30 @@ public actor OfflineMutationProcessor {
             return MutationConflict(
                 mutation: mutation,
                 reason: .targetMissing,
-                message: "The item no longer exists on the server (\(id))."
+                message: String(localized: "The item no longer exists on the server (\(id)).", bundle: .module)
             )
-        case .permissionDenied(let message):
+        case .permissionDenied:
             return MutationConflict(
                 mutation: mutation,
                 reason: .rejectedByServer,
-                message: message
+                message: error.localizedDescription
             )
         case .quotaExceeded:
             return MutationConflict(
                 mutation: mutation,
                 reason: .rejectedByServer,
-                message: "The server rejected the change: quota exceeded."
+                message: String(localized: "The server rejected the change: quota exceeded.", bundle: .module)
             )
         case .notSupported:
             return MutationConflict(
                 mutation: mutation,
                 reason: .rejectedByServer,
-                message: "This backend does not support the requested change."
+                message: String(localized: "This account does not support the requested change.", bundle: .module)
             )
         case .notConnected, .authenticationRequired, .rateLimited, .network,
              .credentialStoreUnavailable, .backendSpecific:
             // Transient — worth retrying when connectivity/auth/Keychain recovers.
             return nil
-        }
-    }
-}
-
-private extension MailBackendError {
-    /// A short, user-safe description for conflict messages.
-    var userFacingMessage: String {
-        switch self {
-        case .notConnected: return "not connected"
-        case .authenticationRequired: return "authentication required"
-        case .notSupported: return "not supported"
-        case .notFound(let id): return "not found (\(id))"
-        case .permissionDenied(let message): return message
-        case .quotaExceeded: return "quota exceeded"
-        case .rateLimited: return "rate limited"
-        case .network(let underlying): return underlying
-        case .credentialStoreUnavailable: return "credential store unavailable"
-        case .backendSpecific(let message): return message
         }
     }
 }

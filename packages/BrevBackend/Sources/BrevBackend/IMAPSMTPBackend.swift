@@ -1018,7 +1018,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             if let pageToken,
                !visitedPageTokens.insert(pageToken).inserted {
                 throw MailBackendError.backendSpecific(
-                    message: "IMAP folder flush did not advance the page cursor."
+                    message: String(
+                        localized: "The mail server repeated a page of messages. Refresh the mailbox and try again.",
+                        bundle: .module
+                    )
                 )
             }
             let page = try await listMessagesWithAuthenticatedOAuthRetry(
@@ -3819,7 +3822,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 if let pageToken,
                    !visitedPageTokens.insert(pageToken).inserted {
                     throw MailBackendError.backendSpecific(
-                        message: "IMAP index rebuild did not advance the page cursor."
+                        message: String(
+                            localized: "The mail server repeated a page of messages. Refresh the mailbox and try again.",
+                            bundle: .module
+                        )
                     )
                 }
 
@@ -3979,12 +3985,14 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             throw MailBackendError.notSupported(capabilities)
         }
         guard localSearchIndex != nil else {
-            let message = "Local search index storage is unavailable."
+            let message = String(localized: "Local search index storage is unavailable.", bundle: .module)
             await state.recordIndexingFailed(message)
             throw MailBackendError.backendSpecific(message: message)
         }
         guard await state.beginIndexingIfIdle() else {
-            throw MailBackendError.backendSpecific(message: "Mail download is already running.")
+            throw MailBackendError.backendSpecific(
+                message: String(localized: "Mail download is already running.", bundle: .module)
+            )
         }
         do {
             try await connect()
@@ -4012,12 +4020,15 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
               metrics.searchDocumentCount >= summary.indexedMessageCount
         else {
             throw MailBackendError.backendSpecific(
-                message: "Local search index rebuild did not persist all indexed messages."
+                message: String(localized: "Local search index rebuild did not persist all indexed messages.", bundle: .module)
             )
         }
         guard metrics.cachedBodyCount >= summary.cachedBodyMessageIDs.count else {
             throw MailBackendError.backendSpecific(
-                message: "Local search index rebuild did not persist all cached message bodies."
+                message: String(
+                    localized: "Local search index rebuild did not persist all cached message bodies.",
+                    bundle: .module
+                )
             )
         }
         for messageID in summary.cachedBodyMessageIDs {
@@ -4026,7 +4037,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 account: account
             ) != nil else {
                 throw MailBackendError.backendSpecific(
-                    message: "Local search index rebuild did not persist all cached message bodies."
+                    message: String(
+                        localized: "Local search index rebuild did not persist all cached message bodies.",
+                        bundle: .module
+                    )
                 )
             }
         }
@@ -4040,7 +4054,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         ) ?? []
         guard results.contains(where: { $0.id == validationHeader.id }) else {
             throw MailBackendError.backendSpecific(
-                message: "Local search index rebuild did not make indexed messages searchable."
+                message: String(
+                    localized: "Local search index rebuild did not make indexed messages searchable.",
+                    bundle: .module
+                )
             )
         }
     }
@@ -4085,7 +4102,9 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     public func resetLocalCacheAndIndex(for sourceID: MailSourceID) async throws {
         try validateSourceID(sourceID)
         guard await state.beginLocalResetIfIdle() else {
-            throw MailBackendError.backendSpecific(message: "Mail download is already running.")
+            throw MailBackendError.backendSpecific(
+                message: String(localized: "Mail download is already running.", bundle: .module)
+            )
         }
         await clearLocalCaches()
         await draftStagingStore?.clear(accountID: account.id)
@@ -4836,8 +4855,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             conflicts.append(MutationConflict(
                 mutation: mutation,
                 reason: .targetMissing,
-                message: "“\(mutation.kind.operationDescription)” could not be applied: the folder was "
-                    + "resynced (its message IDs changed), so the original messages can no longer be located."
+                message: String(
+                    localized: "“\(mutation.kind.operationDescription)” could not be applied: the folder was resynced (its message IDs changed), so the original messages can no longer be located.",
+                    bundle: .module
+                )
             ))
         }
 
@@ -5887,12 +5908,6 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         let sorted = conflicts.sorted { $0.detectedAt > $1.detectedAt }
         let firstMessage = sorted.first?.message
             ?? String(localized: "Review the queued mail action.", bundle: .module)
-        if conflicts.count == 1 {
-            return String(
-                localized: "1 queued mail change needs review: \(firstMessage)",
-                bundle: .module
-            )
-        }
         return String(
             localized: "\(conflicts.count) queued mail changes needs review: \(firstMessage)",
             bundle: .module
