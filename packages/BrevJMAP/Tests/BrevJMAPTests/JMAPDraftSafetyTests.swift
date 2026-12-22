@@ -252,4 +252,173 @@ struct JMAPDraftSafetyTests {
         )
         #expect(disk.map(\.id).sorted() == expected)
     }
+
+    // MARK: - Signing in again
+
+    /// Signing in again puts a new backend in place of the old one. Staged files live in memory only.
+    private static func signInAgain(to server: FakeJMAPServer) async throws -> JMAPBackend {
+        let backend = server.makeBackend()
+        try await backend.connect()
+        return backend
+    }
+
+    @Test("a save or send stops when the account no longer has an attachment", arguments: [false, true])
+    func missingAttachmentStopsSaveAndSend(sends: Bool) async throws {
+        let server = FakeJMAPServer()
+        let earlier = try await Self.signInAgain(to: server)
+        let saved = try await earlier.save(draft: Self.newDraft(on: earlier))
+        let missingID = try #require(saved.attachmentIDs.first)
+        let backend = try await Self.signInAgain(to: server)
+        let kept = try await backend.uploadAttachment(
+            draftID: saved.id, data: Data("agenda".utf8), filename: "agenda.txt", mimeType: "text/plain"
+        )
+        var edited = saved
+        edited.attachmentIDs = [kept, missingID]
+        let draft = edited
+        let before = await server.emails
+
+        do {
+            if sends { _ = try await backend.send(draft: draft) } else { _ = try await backend.save(draft: draft) }
+            Issue.record("The missing attachment was left out without an error")
+        } catch MailBackendError.notFound(let id) {
+            #expect(id == missingID)
+        }
+
+        #expect(await server.emails == before)
+        #expect(await server.submissions.isEmpty)
+    }
+
+    @Test("only text the server does not have counts as unsynced")
+    func unsyncedChangeCount() async throws {
+        let server = FakeJMAPServer()
+        let backend = try await Self.signInAgain(to: server)
+        let draft = try await Self.newDraft(on: backend)
+        #expect(await backend.unsyncedChangeCount() == 0)
+
+        await server.failRequests { _ in throw JMAPError.networkFailure }
+        for _ in 1 ... 2 {
+            await #expect(throws: MailBackendError.self) { try await backend.save(draft: draft) }
+            #expect(await backend.unsyncedChangeCount() == 1)
+        }
+        await server.failRequests(nil)
+        let saved = try await backend.save(draft: draft)
+        #expect(await backend.unsyncedChangeCount() == 0)
+
+        // Saving the same text again loses nothing when it fails.
+        await server.failRequests { _ in throw JMAPError.networkFailure }
+        await #expect(throws: MailBackendError.self) { try await backend.save(draft: saved) }
+        #expect(await backend.unsyncedChangeCount() == 0)
+        var changed = saved
+        changed.htmlBody = "<p>Second</p>"
+        let edited = changed
+        await #expect(throws: MailBackendError.self) { try await backend.save(draft: edited) }
+        #expect(await backend.unsyncedChangeCount() == 1)
+
+        await server.failRequests(nil)
+        _ = try await backend.send(draft: edited)
+        #expect(await backend.unsyncedChangeCount() == 0)
+    }
+
+    @Test("discarding a draft the server never got leaves nothing unsynced")
+    func discardClearsUnsyncedChange() async throws {
+        let backend = FakeJMAPServer().makeBackend()
+        let draft = try await Self.newDraft(on: backend)
+        await #expect(throws: MailBackendError.self) { try await backend.save(draft: draft) }
+        #expect(await backend.unsyncedChangeCount() == 1)
+
+        try await backend.discard(draftID: draft.id, confirmedRemoteID: nil, sourceID: Self.sourceID)
+
+        #expect(await backend.unsyncedChangeCount() == 0)
+    }
+
+    @Test("a slower save does not hide newer text that could not be saved")
+    func slowerSaveKeepsNewerUnsavedText() async throws {
+        let server = FakeJMAPServer()
+        let backend = try await Self.signInAgain(to: server)
+        let first = try await backend.save(draft: Self.newDraft(on: backend))
+        var second = first
+        second.htmlBody = "<p>Second</p>"
+        var third = first
+        third.htmlBody = "<p>Third</p>"
+        let (slower, newer) = (second, third)
+        await server.interruptNextCreate {
+            await server.failRequests { _ in throw JMAPError.networkFailure }
+            await #expect(throws: MailBackendError.self) { try await backend.save(draft: newer) }
+            await server.failRequests(nil)
+        }
+
+        let saved = try await backend.save(draft: slower)
+
+        #expect(saved.htmlBody == "<p>Second</p>")
+        #expect(await backend.unsyncedChangeCount() == 1)
+        #expect(try await backend.draft(for: first.id, sourceID: Self.sourceID) == newer)
+        #expect(try await backend.draft(for: #require(saved.remoteID), sourceID: Self.sourceID) == newer)
+        #expect(try await backend.localDraftAttachments(for: newer, sourceID: Self.sourceID).count == 1)
+    }
+
+    @Test("signing in again keeps staged drafts, unsaved text and attachments")
+    func adoptsStagedDrafts() async throws {
+        let server = FakeJMAPServer()
+        let earlier = try await Self.signInAgain(to: server)
+        let first = try await earlier.save(draft: Self.newDraft(on: earlier))
+        let firstID = try #require(first.remoteID)
+        let synced = try await earlier.save(draft: Draft(id: "draft-2", subject: "Synced", htmlBody: "<p>Synced</p>"))
+        var changed = first
+        changed.htmlBody = "<p>Second</p>"
+        let edited = changed
+        await server.failRequests { _ in throw MailBackendError.authenticationRequired }
+        await #expect(throws: MailBackendError.self) { try await earlier.save(draft: edited) }
+        await server.failRequests(nil)
+        await earlier.disconnect()
+
+        let backend = try await Self.signInAgain(to: server)
+        let adopter = try #require(backend.extensionService(StagedDraftAdopting.self))
+        adopter.adoptStagedDrafts(from: earlier)
+
+        #expect(await backend.unsyncedChangeCount() == 1)
+        #expect(try await backend.draft(for: firstID, sourceID: Self.sourceID) == edited)
+        let files = try await backend.localDraftAttachments(for: edited, sourceID: Self.sourceID)
+        #expect(files.map(\.data) == [Data("minutes".utf8)])
+        // An open quick reply or composer knows this one by its local ID.
+        #expect(try await backend.draft(for: synced.id, sourceID: Self.sourceID) == synced)
+
+        let saved = try await backend.save(draft: edited)
+        #expect(await backend.unsyncedChangeCount() == 0)
+        #expect(await server.mailboxes(of: firstID) == nil)
+        let savedID = try #require(saved.remoteID)
+        guard case .array(let attachments)? = await server.emails[savedID]?["attachments"] else {
+            Issue.record("The adopted attachment was not saved")
+            return
+        }
+        #expect(attachments.count == 1)
+    }
+
+    @Test("unsaved text becomes a new draft when the address signs in to another server")
+    func adoptsUnsavedTextAcrossServers() async throws {
+        let server = FakeJMAPServer()
+        let earlier = try await Self.signInAgain(to: server)
+        var changed = try await earlier.save(draft: Self.newDraft(on: earlier))
+        let foreignID = try #require(changed.remoteID)
+        let synced = try await earlier.save(draft: Draft(id: "draft-2", subject: "Synced", htmlBody: "<p>Synced</p>"))
+        changed.htmlBody = "<p>Second</p>"
+        let edited = changed
+        await server.failRequests { _ in throw JMAPError.networkFailure }
+        await #expect(throws: MailBackendError.self) { try await earlier.save(draft: edited) }
+
+        let backend = try JMAPBackend(
+            account: FakeJMAPServer.account,
+            sessionURL: #require(URL(string: "https://other.example.org/jmap/session")),
+            tokenProvider: StaticJMAPAccessTokenProvider(token: "test-token"),
+            transport: MockJMAPHTTPTransport { _ in throw JMAPError.networkFailure }
+        )
+        backend.adoptStagedDrafts(from: earlier)
+
+        let adopted = try #require(await backend.draft(for: edited.id, sourceID: Self.sourceID))
+        #expect(adopted.htmlBody == "<p>Second</p>")
+        #expect(adopted.remoteID == nil)
+        #expect(try await backend.draft(for: foreignID, sourceID: Self.sourceID) == nil)
+        #expect(try await backend.draft(for: synced.id, sourceID: Self.sourceID) == nil)
+        #expect(try await backend.localDraftAttachments(for: adopted, sourceID: Self.sourceID).count == 1)
+        #expect(await backend.unsyncedChangeCount() == 1)
+    }
 }

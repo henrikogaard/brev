@@ -73,14 +73,17 @@ public final class AppSession {
     /// The optional source step must finish before the privacy walkthrough starts.
     public var pendingSourceSetupAccountID: BrevAccount.ID? { pendingSourceSetup?.id }
 
-    /// Set to the email address of an IMAP/SMTP account that failed to restore
+    /// The account whose latest sign-in was rejected. Forgotten when that account is removed, signed out
+    /// or signed in again.
+    private var authFailedAccount: BrevAccount?
+    /// The email address of an account of any kind that failed to restore
     /// due to an authentication error. Used by `LoginView` to surface an
     /// "Update password" affordance pre-filled with the account's email.
-    public private(set) var authFailedIMAPAccountEmail: String?
+    public var authFailedIMAPAccountEmail: String? { authFailedAccount?.emailAddress }
     /// Backend identifier of the account recorded in
     /// `authFailedIMAPAccountEmail`. Lets the recovery UI offer Google sign-in
     /// for native Gmail accounts instead of the IMAP password sheet.
-    public private(set) var authFailedAccountBackendIdentifier: String?
+    public var authFailedAccountBackendIdentifier: String? { authFailedAccount?.backendIdentifier }
     /// Per-account restore error messages for accounts that failed to restore
     /// while at least one other account connected successfully.
     public private(set) var accountRestoreErrors: [BrevAccount.ID: String] = [:]
@@ -2032,8 +2035,7 @@ public final class AppSession {
         } catch {
             guard canApplyRestoreResponse(request) else { return }
             if Self.isAuthenticationRequired(error) {
-                authFailedIMAPAccountEmail = account.emailAddress
-                authFailedAccountBackendIdentifier = account.backendIdentifier
+                authFailedAccount = account
             }
             canRetrySessionRestore = true
             signInError = AppSessionPresentation.restoreErrorMessage(for: error)
@@ -2166,8 +2168,7 @@ public final class AppSession {
             guard canApplyRestoreResponse(request) else { return }
             let message = AppSessionPresentation.restoreErrorMessage(for: error)
             if Self.isAuthenticationRequired(error) {
-                authFailedIMAPAccountEmail = account.emailAddress
-                authFailedAccountBackendIdentifier = account.backendIdentifier
+                authFailedAccount = account
             }
             accountRestoreErrors[account.id] = message
             canRetrySessionRestore = true
@@ -2600,8 +2601,7 @@ public final class AppSession {
     /// - Returns: the repair surface the caller must present.
     @discardableResult
     public func reauthenticate(account: BrevAccount) -> ReauthenticationRecovery {
-        authFailedIMAPAccountEmail = account.emailAddress
-        authFailedAccountBackendIdentifier = account.backendIdentifier
+        authFailedAccount = account
         if canStartGoogleReauthentication {
             Task { await signInWithIMAPOAuthProvider(.google) }
             return .googleSignInStarted
@@ -2644,6 +2644,7 @@ public final class AppSession {
         signInError = nil
         canRetrySessionRestore = false
         accountRestoreErrors[account.id] = nil
+        if authFailedAccount?.id == account.id { authFailedAccount = nil }
         let shouldRestoreNextAccount = backend?.account.id == account.id
         if let existing = backends.removeValue(forKey: account.id) {
             await existing.disconnect()
@@ -2745,6 +2746,10 @@ public final class AppSession {
         if result.account.backendIdentifier != BrevAccount.demoBackendIdentifier {
             await accountStore.add(result.account)
         }
+        // Last before the swap, so a save that fails until then is not missed.
+        if let existing = backends[result.account.id] {
+            result.backend.extensionService(StagedDraftAdopting.self)?.adoptStagedDrafts(from: existing)
+        }
         backends[result.account.id] = result.backend
         widgetSnapshotPublisher?.accountAdded(result.account.id)
         #if os(macOS)
@@ -2767,10 +2772,7 @@ public final class AppSession {
         }
         canRetrySessionRestore = false
         accountRestoreErrors[result.account.id] = nil
-        if authFailedIMAPAccountEmail == result.account.emailAddress {
-            authFailedIMAPAccountEmail = nil
-            authFailedAccountBackendIdentifier = nil
-        }
+        if authFailedAccount?.id == result.account.id { authFailedAccount = nil }
         injectCardDAVContactSync(result.backend)
         #if os(macOS)
         syncSignInCodeArrivalSubscriptions()

@@ -47,6 +47,7 @@ Optional provider capabilities extend `MailBackend` through `backend.extensionSe
 - **Progressive search (`MailProgressiveSearchProviding`):** Streams cached hits first, then server pages, without destabilizing the active reader.
 - `MailboxAvailabilityProviding` exposes an optional account retry deadline and per-folder cache coverage. Views can distinguish a partial cache from an empty mailbox without contacting the provider.
 - `MailBackend.visitCachedAttachmentMessages` enumerates a single source's cached messages with attachments. IMAP and Gmail await the consumer before continuing. The default implementation visits the existing cache-only array for other providers. Cancellation stops delivery without fetching mail.
+- **Drafts held in memory (`StagedDraftAdopting`):** `AppSession` calls it when a new sign-in replaces an account's backend. Only an account that keeps staged drafts in memory needs it.
 - **Cross-folder conversations, drafts, scheduled send, sign-in trust:** Exposed via dedicated extension protocols queried through `extensionService(_:)`.
 
 ## Settings Surface (`BrevSettings`)

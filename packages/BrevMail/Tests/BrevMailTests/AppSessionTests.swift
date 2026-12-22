@@ -2483,6 +2483,85 @@ struct AppSessionTests {
         #expect(session.backend === renewed)
     }
 
+    @Test("signing in again keeps a draft that only the replaced session holds")
+    func signingInAgainKeepsAnUnsavedDraft() async throws {
+        let account = Self.account("renewed", backendIdentifier: BrevAccount.jmapBackendIdentifier)
+        let expired = try Self.jmapBackend(for: account)
+        let renewed = try Self.jmapBackend(for: account)
+        let draft = Draft(id: "draft-1", subject: "Minutes", htmlBody: "<p>Unsaved</p>")
+        await #expect(throws: MailBackendError.self) { try await expired.save(draft: draft) }
+        let session = AppSession(
+            backend: expired,
+            accountStore: InMemoryAccountStore(accounts: [account], current: account),
+            tokenStore: InMemoryTokenStore(),
+            loginCoordinator: { AppSession.LoginResult(backend: renewed, account: account) },
+            aiProviderAssignmentCleanup: { _ in }
+        )
+
+        await session.signIn()
+
+        #expect(session.backend === renewed)
+        #expect(try await renewed.draft(for: draft.id) == draft)
+        #expect(await renewed.unsyncedChangeCount() == 1)
+    }
+
+    /// The ways a failed sign-in stops being true.
+    enum FailedSignInEnd: CaseIterable, Sendable {
+        case removed, signedOut, signedInAgain
+    }
+
+    @Test("a failed sign-in is forgotten together with its account", arguments: FailedSignInEnd.allCases)
+    func failedSignInIsForgottenWithItsAccount(end: FailedSignInEnd) async {
+        let expired = Self.account("expired", backendIdentifier: BrevAccount.microsoftGraphBackendIdentifier)
+        // The provider can report another primary address for the same account.
+        let renewed = BrevAccount(
+            id: expired.id,
+            displayName: "Renewed",
+            emailAddress: "renewed@example.org",
+            backendIdentifier: expired.backendIdentifier
+        )
+        let session = AppSession(
+            accountStore: InMemoryAccountStore(accounts: [expired], current: expired),
+            tokenStore: InMemoryTokenStore(),
+            loginCoordinator: { AppSession.LoginResult(backend: MockBackend(account: renewed), account: renewed) },
+            restoreCoordinator: { _ in throw MailBackendError.authenticationRequired },
+            aiProviderAssignmentCleanup: { _ in }
+        )
+        await session.restoreAllAccounts()
+        #expect(session.authFailedIMAPAccountEmail == expired.emailAddress)
+        #expect(session.authFailureRequiresMicrosoftSignIn)
+
+        switch end {
+        case .removed: await session.removeAccount(expired)
+        case .signedOut: await session.signOut(account: expired)
+        case .signedInAgain: await session.signIn()
+        }
+
+        #expect(session.authFailedIMAPAccountEmail == nil)
+        #expect(!session.authFailureRequiresMicrosoftSignIn)
+    }
+
+    @Test("a failed sign-in stays when another account with the same address comes and goes")
+    func failedSignInStaysWithItsAccount() async {
+        let expired = Self.account("shared", backendIdentifier: BrevAccount.microsoftGraphBackendIdentifier)
+        let other = Self.account("shared")
+        let session = AppSession(
+            accountStore: InMemoryAccountStore(accounts: [expired], current: expired),
+            tokenStore: InMemoryTokenStore(),
+            loginCoordinator: { AppSession.LoginResult(backend: MockBackend(account: other), account: other) },
+            restoreCoordinator: { _ in throw MailBackendError.authenticationRequired },
+            aiProviderAssignmentCleanup: { _ in }
+        )
+        await session.restoreAllAccounts()
+
+        await session.signIn()
+        #expect(session.authFailureRequiresMicrosoftSignIn)
+        await session.removeAccount(other)
+
+        #expect(session.authFailedIMAPAccountEmail == expired.emailAddress)
+        #expect(session.authFailureRequiresMicrosoftSignIn)
+    }
+
     @Test("removeAccount removes linked PIM sources and deletes caches on request")
     func removeAccountRemovesLinkedSourcesDeletingCaches() async throws {
         let backend = MockBackend()

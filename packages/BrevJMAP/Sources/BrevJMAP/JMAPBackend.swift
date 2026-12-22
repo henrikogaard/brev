@@ -27,6 +27,7 @@ public final class JMAPBackend: MailBackend,
     CachedListUnsubscribeProviding,
     CachedConversationProviding,
     LocalDraftAttachmentProviding,
+    StagedDraftAdopting,
     SyncHealthReporting,
     ScheduledSendManaging,
     @unchecked Sendable {
@@ -74,6 +75,8 @@ public final class JMAPBackend: MailBackend,
     private var stagedDraftsByRemoteID: [String: Draft] = [:]
     private var stagedDraftsByLocalID: [String: Draft] = [:]
     private var remoteDraftIDByLocalID: [String: String] = [:]
+    /// Local IDs in `stagedDraftsByLocalID` whose text no save has brought to the server yet.
+    private var unsavedDraftIDs: Set<String> = []
     private var subscribers: [UUID: AsyncStream<MailEvent>.Continuation] = [:]
     private var eventSourceTask: Task<Void, Never>?
     private var lastSuccessfulSyncAt: Date?
@@ -213,6 +216,7 @@ public final class JMAPBackend: MailBackend,
         if type == CachedListUnsubscribeProviding.self { return self as? Service }
         if type == CachedConversationProviding.self { return self as? Service }
         if type == LocalDraftAttachmentProviding.self { return self as? Service }
+        if type == StagedDraftAdopting.self { return self as? Service }
         if type == SyncHealthReporting.self { return self as? Service }
         if type == ScheduledSendManaging.self {
             return supportsDelayedSend ? (self as? Service) : nil
@@ -327,6 +331,7 @@ public final class JMAPBackend: MailBackend,
             stagedDraftsByRemoteID.removeAll()
             stagedDraftsByLocalID.removeAll()
             remoteDraftIDByLocalID.removeAll()
+            unsavedDraftIDs.removeAll()
             lastSuccessfulSyncAt = nil
         }
         try await store?.removeAccount(accountID: account.id)
@@ -1006,6 +1011,49 @@ public final class JMAPBackend: MailBackend,
 
     // MARK: - Drafts & Outbound Send
 
+    /// Drafts whose latest text is only in this object's memory, because no save has brought it to the server.
+    /// They are lost when the account is signed out or Brev quits.
+    public func unsyncedChangeCount() async -> Int {
+        lock.withLock { unsavedDraftIDs.count }
+    }
+
+    /// Copies the staged drafts and attachments of `previous` when the account is signed in again.
+    ///
+    /// Email IDs belong to one server account. If the address now signs in to another one, only unsaved text
+    /// comes along, as a new draft, so a save never replaces a foreign email.
+    public func adoptStagedDrafts(from previous: any MailBackend) {
+        guard let previous = previous as? JMAPBackend, previous !== self else { return }
+        let staged = previous.lock.withLock {
+            (
+                drafts: previous.stagedDraftsByLocalID,
+                remoteIDs: previous.remoteDraftIDByLocalID,
+                unsavedIDs: previous.unsavedDraftIDs,
+                attachments: previous.stagedAttachmentsByID,
+                accountID: previous.primaryAccountID
+            )
+        }
+        lock.withLock {
+            let isSameServerAccount = previous.sessionURL == sessionURL && staged.accountID == primaryAccountID
+            for var draft in staged.drafts.values {
+                let isUnsaved = staged.unsavedIDs.contains(draft.id)
+                guard isSameServerAccount || isUnsaved else { continue }
+                if !isSameServerAccount {
+                    draft.remoteID = nil
+                } else if let remoteID = staged.remoteIDs[draft.id] {
+                    stagedDraftsByRemoteID[remoteID] = draft
+                    remoteDraftIDByLocalID[draft.id] = remoteID
+                }
+                stagedDraftsByLocalID[draft.id] = draft
+                if isUnsaved { unsavedDraftIDs.insert(draft.id) }
+            }
+            for var attachment in staged.attachments.values {
+                // The server may have dropped a blob that no email refers to, so the file is uploaded again.
+                attachment.uploadedBlobID = nil
+                stagedAttachmentsByID[attachment.id] = attachment
+            }
+        }
+    }
+
     /// Stages an attachment for `draftID` (uploaded via `Blob/upload` when saving or sending).
     public func uploadAttachment(
         draftID: String,
@@ -1056,9 +1104,10 @@ public final class JMAPBackend: MailBackend,
     /// Saves or replaces a draft in the Drafts mailbox via `Email/set` (uploading any attachments via `Blob/upload`).
     ///
     /// The draft is staged in memory before any network call, so a failed save throws but `draft(for:)` and
-    /// `localDraftAttachments(for:)` still return the attempted version.
+    /// `localDraftAttachments(for:)` still return the attempted version. The staged version is lost when Brev quits.
     public func save(draft: Draft) async throws -> Draft {
         lock.withLock {
+            if stagedDraftsByLocalID[draft.id] != draft { unsavedDraftIDs.insert(draft.id) }
             stagedDraftsByLocalID[draft.id] = draft
             if let remoteID = draft.remoteID, !remoteID.isEmpty {
                 stagedDraftsByRemoteID[remoteID] = draft
@@ -1133,9 +1182,15 @@ public final class JMAPBackend: MailBackend,
                     existingDrafts.insert(cachedDraftHeader, at: 0)
                     headersByFolderID[draftsMailbox.id] = existingDrafts
                 }
-                stagedDraftsByRemoteID[createdID] = updatedDraft
-                stagedDraftsByLocalID[updatedDraft.id] = updatedDraft
-                remoteDraftIDByLocalID[updatedDraft.id] = createdID
+                // Another save may have staged newer text while the server worked. That text is still unsaved.
+                if let staged = stagedDraftsByLocalID[draft.id], staged != draft, unsavedDraftIDs.contains(draft.id) {
+                    stagedDraftsByRemoteID[createdID] = staged
+                } else {
+                    stagedDraftsByRemoteID[createdID] = updatedDraft
+                    stagedDraftsByLocalID[draft.id] = updatedDraft
+                    unsavedDraftIDs.remove(draft.id)
+                }
+                remoteDraftIDByLocalID[draft.id] = createdID
             }
             try await store?.upsertHeaders(
                 [cachedDraftHeader],
@@ -1369,6 +1424,7 @@ public final class JMAPBackend: MailBackend,
     private func clearStagedDraftUnlocked(_ localID: String) {
         stagedDraftsByLocalID.removeValue(forKey: localID)
         remoteDraftIDByLocalID.removeValue(forKey: localID)
+        unsavedDraftIDs.remove(localID)
         stagedAttachmentsByID = stagedAttachmentsByID.filter { $0.value.draftID != localID }
     }
 
@@ -1534,9 +1590,7 @@ public final class JMAPBackend: MailBackend,
 
             lock.withLock {
                 if let priorRemoteID { stagedDraftsByRemoteID.removeValue(forKey: priorRemoteID) }
-                stagedDraftsByLocalID.removeValue(forKey: draft.id)
-                remoteDraftIDByLocalID.removeValue(forKey: draft.id)
-                stagedAttachmentsByID = stagedAttachmentsByID.filter { $0.value.draftID != draft.id }
+                clearStagedDraftUnlocked(draft.id)
             }
             broadcast(.folderRefreshed(folderID: destinationMailbox.id))
             return SendResult(
@@ -2658,9 +2712,15 @@ public final class JMAPBackend: MailBackend,
         session: JMAPSession,
         accountId: String
     ) async throws -> [(attachment: StagedAttachment, blobId: String)] {
+        // A save replaces the server draft and a send delivers it, so neither may leave a file out.
+        let stagedAttachments = try lock.withLock {
+            try draft.attachmentIDs.map { id in
+                guard let staged = stagedAttachmentsByID[id] else { throw MailBackendError.notFound(id: id) }
+                return staged
+            }
+        }
         var uploaded: [(StagedAttachment, String)] = []
-        for attachmentID in draft.attachmentIDs {
-            guard let staged = lock.withLock({ stagedAttachmentsByID[attachmentID] }) else { continue }
+        for staged in stagedAttachments {
             if let existingBlob = staged.uploadedBlobID {
                 uploaded.append((staged, existingBlob))
                 continue
@@ -2672,7 +2732,7 @@ public final class JMAPBackend: MailBackend,
                 mimeType: staged.mimeType
             )
             lock.withLock {
-                stagedAttachmentsByID[attachmentID]?.uploadedBlobID = response.blobId
+                stagedAttachmentsByID[staged.id]?.uploadedBlobID = response.blobId
             }
             uploaded.append((staged, response.blobId))
         }

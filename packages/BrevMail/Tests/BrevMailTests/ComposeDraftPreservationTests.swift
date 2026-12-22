@@ -1358,12 +1358,141 @@ struct ComposeDraftPreservationTests {
         #expect(reopened.draft.htmlBody == "<strong>Body</strong>")
     }
 
+    // MARK: - Signing in again while a composer is open
+
+    /// What the composer does after the account was signed in again.
+    enum StepAfterSignIn: CaseIterable, Sendable {
+        case save, autosave, send, close
+    }
+
+    private static let text = Data("Separate file".utf8)
+    private static let photo = ComposeRichTextV2Tests.minimalPNG
+
+    /// A draft with a file and an inline image, saved by the first session of an account.
+    private static func draftWithFiles(on backend: any MailBackend) async throws -> Draft {
+        let id = UUID().uuidString
+        let file = try await backend.uploadAttachment(draftID: id, data: text, filename: "note.txt", mimeType: "text/plain")
+        let inline = try await backend.stageInlineAttachment(
+            draftID: id, contentID: "photo@brev.inline", filename: "photo.png", mimeType: "image/png", data: photo
+        )
+        return try await backend.save(draft: Draft(
+            id: id,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Two files",
+            htmlBody: "Photo <img src=\"cid:photo@brev.inline\">",
+            attachmentIDs: [file, inline]
+        ))
+    }
+
+    @Test("an open composer stages its files again only when the account no longer has them",
+          arguments: StepAfterSignIn.allCases, [false, true])
+    func signingInAgainKeepsFilesOfAnOpenComposer(step: StepAfterSignIn, keepsFilesOnDisk: Bool) async throws {
+        let server = MockBackend()
+        let filesOnDisk = ComposeStagedFiles()
+        let expired = NormalizingDraftSaveBackend(backing: server, behavior: .normal, files: filesOnDisk)
+        let original = try await Self.draftWithFiles(on: expired)
+        let attachments = try await server.localDraftAttachments(for: original)
+        let sessions = ComposeAccountSessions(current: expired)
+        let harness = try Harness(
+            backend: expired, original: original, attachments: attachments, currentBackend: { sessions.current }
+        )
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+
+        let files = keepsFilesOnDisk ? filesOnDisk : ComposeStagedFiles()
+        let renewed = NormalizingDraftSaveBackend(backing: server, behavior: .normal, files: files)
+        let stagedBefore = await files.stagedCount
+        sessions.current = renewed
+        switch step {
+        case .save: await mounted.saveDraft()
+        case .autosave: await mounted.autoSaveDraftAfterInactivity()
+        case .send: await mounted.send()
+        case .close:
+            mounted.close()
+            await harness.render { !harness.completions.isEmpty }
+        }
+        // A second save must not stage them once more.
+        if step == .autosave { await mounted.saveDraft() }
+
+        #expect(await files.stagedCount - stagedBefore == (keepsFilesOnDisk ? 0 : 2))
+        if step == .send {
+            let (sent, result, _, _) = try #require(harness.acceptedSends.first)
+            #expect(sent.attachmentIDs.count == 2)
+            #expect(await files.has(sent.attachmentIDs))
+            let body = try await server.body(for: #require(result.sentMessageID))
+            #expect(body.attachments.map(\.name) == ["note.txt", "photo.png"])
+        } else {
+            let saved = try #require(await server.draft(for: original.id))
+            #expect(await files.has(saved.attachmentIDs))
+            #expect(try await server.localDraftAttachments(for: saved).map(\.data) == [Self.text, Self.photo])
+        }
+    }
+
+    @Test("a send that failed because the sign-in expired includes its file after signing in again")
+    func sendAfterSigningInAgainIncludesTheUploadedFile() async throws {
+        let server = MockBackend()
+        let expired = NormalizingDraftSaveBackend(backing: server, behavior: .failSend, files: ComposeStagedFiles())
+        let original = try await expired.save(draft: Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "One file",
+            htmlBody: "Body"
+        ))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).txt")
+        try Self.text.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let sessions = ComposeAccountSessions(current: expired)
+        let harness = try Harness(backend: expired, original: original, currentBackend: { sessions.current })
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        await mounted.importAttachments(from: [url])
+        await mounted.send()
+        #expect(harness.acceptedSends.isEmpty)
+        #expect(harness.closeCount == 0)
+
+        let files = ComposeStagedFiles()
+        sessions.current = NormalizingDraftSaveBackend(backing: server, behavior: .normal, files: files)
+        await mounted.send()
+
+        #expect(await files.stagedCount == 1)
+        let result = try #require(harness.acceptedSends.first?.1)
+        let body = try await server.body(for: #require(result.sentMessageID))
+        #expect(body.attachments.map(\.name) == [url.lastPathComponent])
+    }
+
+    @Test("a file the account keeps losing stops the save with a clear message", arguments: [false, true])
+    func repeatedlyMissingFileStops(sends: Bool) async throws {
+        let server = MockBackend()
+        let first = NormalizingDraftSaveBackend(backing: server, behavior: .normal, files: ComposeStagedFiles())
+        let original = try await Self.draftWithFiles(on: first)
+        let attachments = try await server.localDraftAttachments(for: original)
+        let files = ComposeStagedFiles(isForgetful: true)
+        let forgetful = NormalizingDraftSaveBackend(backing: server, behavior: .normal, files: files)
+        let harness = try Harness(backend: forgetful, original: original, attachments: attachments)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+
+        if sends { await mounted.send() } else { await mounted.saveDraft() }
+
+        #expect(await files.stagedCount == 1)
+        #expect(harness.completions.isEmpty)
+        #expect(harness.closeCount == 0)
+        #expect(mounted.errorMessage?.contains("no longer on this device") == true)
+        #expect(try await server.draft(for: original.id) == original)
+    }
+
     private enum DraftSaveFailure: Error {
         case failed
     }
 
     private final class NormalizingDraftSaveBackend: MailBackend, ScheduledSendManaging, @unchecked Sendable {
         enum Behavior: Equatable {
+            case normal
+            /// The sign-in expired after the draft was saved.
+            case failSend
             case stripIntentFromResponse
             case failUpload
             case fail
@@ -1383,14 +1512,17 @@ struct ComposeDraftPreservationTests {
         private let saveAttempts = ComposeSendAttemptCounter()
         private let keptCopy = ComposeKeptDraft()
         private let discards = ComposeDiscardLog()
+        /// Set when a test needs the account to know which staged files it still has.
+        private let files: ComposeStagedFiles?
 
         var account: BrevAccount { backing.account }
         var capabilities: BackendCapabilities { backing.capabilities }
         var extendedCapabilities: BackendExtendedCapabilities { backing.extendedCapabilities }
 
-        init(backing: MockBackend, behavior: Behavior) {
+        init(backing: MockBackend, behavior: Behavior, files: ComposeStagedFiles? = nil) {
             self.backing = backing
             self.behavior = behavior
+            self.files = files
         }
 
         func connect() async throws { try await backing.connect() }
@@ -1435,7 +1567,19 @@ struct ComposeDraftPreservationTests {
 
         func uploadAttachment(draftID: String, data: Data, filename: String, mimeType: String) async throws -> String {
             if behavior == .failUpload { throw DraftSaveFailure.failed }
-            return try await backing.uploadAttachment(draftID: draftID, data: data, filename: filename, mimeType: mimeType)
+            let id = try await backing.uploadAttachment(draftID: draftID, data: data, filename: filename, mimeType: mimeType)
+            await files?.stage(id)
+            return id
+        }
+
+        func stageInlineAttachment(
+            draftID: String, contentID: String, filename: String, mimeType: String, data: Data
+        ) async throws -> String {
+            let id = try await backing.stageInlineAttachment(
+                draftID: draftID, contentID: contentID, filename: filename, mimeType: mimeType, data: data
+            )
+            await files?.stage(id)
+            return id
         }
 
         func discard(draftID: String) async throws { try await backing.discard(draftID: draftID) }
@@ -1448,7 +1592,11 @@ struct ComposeDraftPreservationTests {
 
         func recordedDiscards() async -> [String] { await discards.entries }
 
-        func send(draft: Draft) async throws -> SendResult { try await backing.send(draft: draft) }
+        func send(draft: Draft) async throws -> SendResult {
+            if behavior == .failSend { throw MailBackendError.authenticationRequired }
+            try await files?.requireAll(of: draft)
+            return try await backing.send(draft: draft)
+        }
 
         func search(_ query: SearchQuery) async throws -> [MessageHeader] { try await backing.search(query) }
 
@@ -1491,6 +1639,7 @@ struct ComposeDraftPreservationTests {
             save: (Draft) async throws -> Draft
         ) async throws -> Draft {
             guard behavior != .fail else { throw DraftSaveFailure.failed }
+            try await files?.requireAll(of: draft)
             if behavior == .failKeepingCopy {
                 await keptCopy.keep(draft)
                 throw DraftSaveFailure.failed
@@ -1554,7 +1703,8 @@ struct ComposeDraftPreservationTests {
             sourceID: MailSourceID? = nil,
             attachments: [MIMEMessageAttachment] = [],
             isServerSourced: Bool = false,
-            sharedDefaults: UserDefaults? = nil
+            sharedDefaults: UserDefaults? = nil,
+            currentBackend: (@MainActor () -> any MailBackend)? = nil
         ) throws {
             if let sharedDefaults {
                 defaults = sharedDefaults
@@ -1574,6 +1724,7 @@ struct ComposeDraftPreservationTests {
                 sourceID: sourceID,
                 from: Correspondent(email: "sender@example.invalid"),
                 senderOptions: [],
+                backendForSenderSource: { _ in currentBackend?() ?? backend },
                 prefill: prefill,
                 recoveredDraft: recovery ? storedRecovery : nil,
                 existingDraft: recovery ? nil : original,
@@ -1643,6 +1794,40 @@ private actor ComposeKeptDraft {
 
     func keep(_ draft: Draft) {
         self.draft = draft
+    }
+}
+
+/// The account object in use. Signing in again replaces it while a composer stays open.
+@MainActor
+private final class ComposeAccountSessions {
+    var current: any MailBackend
+
+    init(current: any MailBackend) {
+        self.current = current
+    }
+}
+
+/// The staged files one account object has. Like Gmail, IMAP and JMAP, it names the first missing one.
+private actor ComposeStagedFiles {
+    private var ids: Set<String> = []
+    private let isForgetful: Bool
+    private(set) var stagedCount = 0
+
+    init(isForgetful: Bool = false) {
+        self.isForgetful = isForgetful
+    }
+
+    func stage(_ id: String) {
+        stagedCount += 1
+        if !isForgetful { ids.insert(id) }
+    }
+
+    func has(_ ids: [String]) -> Bool { self.ids.isSuperset(of: ids) }
+
+    func requireAll(of draft: Draft) throws {
+        if let missing = draft.attachmentIDs.first(where: { !ids.contains($0) }) {
+            throw MailBackendError.notFound(id: missing)
+        }
     }
 }
 
