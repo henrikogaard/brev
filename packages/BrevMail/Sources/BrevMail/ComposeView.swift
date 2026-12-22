@@ -88,6 +88,16 @@ private struct ComposeAttachmentRetryRequiredError: LocalizedError {
     }
 }
 
+/// The account no longer has a file of this message, and staging it again did not help.
+private struct ComposeMissingFileError: LocalizedError {
+    var errorDescription: String? {
+        String(
+            localized: "An image or attachment in this message is no longer on this device. Remove it, add it again and try once more.",
+            bundle: .module
+        )
+    }
+}
+
 enum ComposeRichTextCommand: CaseIterable {
     case bold
     case italic
@@ -335,7 +345,7 @@ public struct ComposeView: View {
     @State private var bodyInsertionPoint: ComposeBodyInsertionPoint?
     @State private var isSending = false
     @State private var isSavingDraft = false
-    @State private var errorMessage: String?
+    @State private(set) var errorMessage: String?
     @State private var draftID = UUID().uuidString
     @State private var savedDraftRemoteID: String?
     @State private var hasCompletedExplicitOperation = false
@@ -434,11 +444,22 @@ public struct ComposeView: View {
         /// The editor went away; a save still running then does its cleanup.
         var isEditorGone = false
         var staged: [String: ComposeStagedInlineAttachment] = [:]
+        /// The new ID of each file that was staged again because the account no longer had it.
+        var restagedIDs: [String: String] = [:]
         var activeAutoSaveTask: Task<Void, Never>?
         var latestSavedRemoteID: String?
         var attemptedPersistence = false
         /// What the draft held after the last save that kept this compose open.
         var lastSavedFingerprint: ComposeAutoSaveFingerprint?
+
+        /// The ID the account now has for the file first staged as `id`.
+        func currentAttachmentID(_ id: String) -> String {
+            var id = id
+            while let newer = restagedIDs[id] {
+                id = newer
+            }
+            return id
+        }
     }
 
     /// Synchronously captured editor/draft state at `close()` time so a dismissal
@@ -4917,12 +4938,12 @@ public struct ComposeView: View {
             let draft = try await draftForSend(request: request)
             let backend = selectedComposeBackend
             let sourceID = selectedComposeSourceID
-            let result = try await send(draft, using: backend, sourceID: sourceID)
-            await onAcceptedSend?(draft, result, sourceID, backend)
+            let (sentDraft, result) = try await send(draft, using: backend, sourceID: sourceID)
+            await onAcceptedSend?(sentDraft, result, sourceID, backend)
             guard canApplyComposeOperationResponse(request) else { return }
-            RecentRecipientStore().recordDelivery(of: draft, result: result, accountID: selectedComposeBackend.account.id)
+            RecentRecipientStore().recordDelivery(of: sentDraft, result: result, accountID: selectedComposeBackend.account.id)
             await onCompletion(.sentMessage(
-                draft: draft,
+                draft: sentDraft,
                 result: result,
                 relatedHeader: replyingTo ?? forwardingFrom
             ))
@@ -5438,30 +5459,84 @@ public struct ComposeView: View {
                 for: stagingSourceID
             ) else { continue }
             inlineAttachmentSession.attemptedPersistence = true
-            let attID: String
-            if let sourceID {
-                attID = try await backend.stageInlineAttachment(
-                    draftID: draftID,
-                    contentID: image.contentID,
-                    filename: image.filename,
-                    mimeType: image.mimeType,
-                    data: image.data,
-                    sourceID: sourceID
-                )
-            } else {
-                attID = try await backend.stageInlineAttachment(
-                    draftID: draftID,
-                    contentID: image.contentID,
-                    filename: image.filename,
-                    mimeType: image.mimeType,
-                    data: image.data
-                )
-            }
+            let attID = try await stageInlineImage(image, on: backend, sourceID: sourceID)
             inlineAttachmentSession.staged[image.contentID] = ComposeStagedInlineAttachment(
                 attachmentID: attID,
                 sourceID: stagingSourceID
             )
         }
+    }
+
+    private func stageInlineImage(
+        _ image: ComposeInlineImage,
+        on backend: any MailBackend,
+        sourceID: MailSourceID?
+    ) async throws -> String {
+        if let sourceID {
+            return try await backend.stageInlineAttachment(
+                draftID: draftID,
+                contentID: image.contentID,
+                filename: image.filename,
+                mimeType: image.mimeType,
+                data: image.data,
+                sourceID: sourceID
+            )
+        }
+        return try await backend.stageInlineAttachment(
+            draftID: draftID,
+            contentID: image.contentID,
+            filename: image.filename,
+            mimeType: image.mimeType,
+            data: image.data
+        )
+    }
+
+    /// Runs a save or send, and stages again every file the account says it no longer has.
+    ///
+    /// Signing in again replaces the account object, and some accounts keep staged files in memory only.
+    /// An account names a missing file before it saves or sends anything, so the attempt can be repeated.
+    /// - Returns: The draft with the IDs the account accepted, and the result.
+    private func withStagedFiles<Output>(
+        of draft: Draft,
+        in files: [PendingAttachment],
+        on backend: any MailBackend,
+        sourceID: MailSourceID?,
+        perform: @MainActor (Draft) async throws -> Output
+    ) async throws -> (Draft, Output) {
+        let session = inlineAttachmentSession
+        var draft = draft
+        var stagedNow: Set<String> = []
+        while true {
+            do {
+                return try await (draft, perform(draft))
+            } catch MailBackendError.notFound(let missingID) where draft.attachmentIDs.contains(missingID) {
+                guard !stagedNow.contains(missingID),
+                      let newID = try await stageAgain(missingID, in: files, on: backend, sourceID: sourceID)
+                else { throw ComposeMissingFileError() }
+                stagedNow.insert(newID)
+                if newID != missingID { session.restagedIDs[missingID] = newID }
+                draft.attachmentIDs = draft.attachmentIDs.map(session.currentAttachmentID)
+            }
+        }
+    }
+
+    /// Returns `nil` when this composer does not hold the file either.
+    private func stageAgain(
+        _ missingID: String,
+        in files: [PendingAttachment],
+        on backend: any MailBackend,
+        sourceID: MailSourceID?
+    ) async throws -> String? {
+        let session = inlineAttachmentSession
+        if let file = files.first(where: { $0.uploadedAttachmentID.map(session.currentAttachmentID) == missingID }) {
+            return try await uploadAttachment(
+                draftID: draftID, data: file.data, filename: file.filename, mimeType: file.mimeType,
+                on: backend, sourceID: sourceID
+            )
+        }
+        let contentID = session.staged.first { session.currentAttachmentID($0.value.attachmentID) == missingID }?.key
+        guard let image = inlineImageRegistry.staged.first(where: { $0.contentID == contentID }) else { return nil }
+        return try await stageInlineImage(image, on: backend, sourceID: sourceID)
     }
 
     private func persistDraft(
@@ -5496,7 +5571,7 @@ public struct ComposeView: View {
             snapshotDraft.remoteID = inlineAttachmentSession.latestSavedRemoteID
                 ?? savedDraftRemoteID
                 ?? snapshotDraft.remoteID
-            snapshotDraft.attachmentIDs = ComposeAttachmentUploadState.mergedAttachmentIDs(
+            snapshotDraft.attachmentIDs = mergedAttachmentIDs(
                 inline: ComposeAttachmentUploadState.inlineAttachmentIDs(
                     from: inlineAttachmentSession.staged,
                     for: activeComposeSourceID,
@@ -5509,7 +5584,7 @@ public struct ComposeView: View {
         } else {
             draft = currentDraft()
         }
-        var saved = try await save(draft)
+        var saved = try await save(draft, files: attachmentsToPersist)
         // Record the server-assigned id before any bail-out: if the request was
         // superseded by a newer keystroke, the draft we just saved still exists
         // on the server, so the next save must reuse this id to supersede it
@@ -5531,7 +5606,9 @@ public struct ComposeView: View {
                     draftID: saved.id,
                     data: att.data,
                     filename: att.filename,
-                    mimeType: att.mimeType
+                    mimeType: att.mimeType,
+                    on: selectedComposeBackend,
+                    sourceID: selectedComposeSourceID
                 )
                 if let index = attachmentsToPersist.firstIndex(where: { $0.id == att.id }) {
                     attachmentsToPersist[index] = ComposeAttachmentUploadState.markUploaded(
@@ -5560,7 +5637,7 @@ public struct ComposeView: View {
             let reconciledAttachmentIDs = currentAttachmentIDs
             let targetAttachmentIDs: [String]
             if let snapshot = dismissalSnapshot {
-                targetAttachmentIDs = ComposeAttachmentUploadState.mergedAttachmentIDs(
+                targetAttachmentIDs = mergedAttachmentIDs(
                     inline: ComposeAttachmentUploadState.inlineAttachmentIDs(
                         from: inlineAttachmentSession.staged,
                         for: activeComposeSourceID,
@@ -5570,7 +5647,7 @@ public struct ComposeView: View {
                     preserving: snapshot.draft.attachmentIDs
                 )
             } else if effectiveDismissal {
-                targetAttachmentIDs = ComposeAttachmentUploadState.mergedAttachmentIDs(
+                targetAttachmentIDs = mergedAttachmentIDs(
                     inline: currentInlineAttachmentIDs,
                     regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: attachmentsToPersist),
                     preserving: restoredDraft?.attachmentIDs ?? []
@@ -5583,7 +5660,7 @@ public struct ComposeView: View {
                 reconciledAttachmentIDs: targetAttachmentIDs
             ) {
                 saved.attachmentIDs = targetAttachmentIDs
-                saved = try await save(saved)
+                saved = try await save(saved, files: attachmentsToPersist)
                 // As above, record the server id before cancellation checks so
                 // a newer operation supersedes the actual latest remote draft.
                 savedDraftRemoteID = saved.remoteID
@@ -5605,10 +5682,24 @@ public struct ComposeView: View {
     }
 
     private var currentAttachmentIDs: [String] {
-        ComposeAttachmentUploadState.mergedAttachmentIDs(
+        mergedAttachmentIDs(
             inline: currentInlineAttachmentIDs,
             regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: pendingAttachments),
             preserving: restoredDraft?.attachmentIDs ?? []
+        )
+    }
+
+    /// Every list keeps the ID a file was first staged with. The draft gets the ID the account has now.
+    private func mergedAttachmentIDs(
+        inline: [String],
+        regular: [String],
+        preserving originalOrder: [String]
+    ) -> [String] {
+        let session = inlineAttachmentSession
+        return ComposeAttachmentUploadState.mergedAttachmentIDs(
+            inline: inline.map(session.currentAttachmentID),
+            regular: regular.map(session.currentAttachmentID),
+            preserving: originalOrder.map(session.currentAttachmentID)
         )
     }
 
@@ -5755,15 +5846,16 @@ public struct ComposeView: View {
         )
     }
 
-    private func save(_ draft: Draft) async throws -> Draft {
+    /// - Parameter files: The regular attachments of `draft`, with the bytes to stage again if the account lost them.
+    private func save(_ draft: Draft, files: [PendingAttachment]) async throws -> Draft {
         inlineAttachmentSession.attemptedPersistence = true
         let backend = selectedComposeBackend
         let sourceID = selectedComposeSourceID
-        let saved: Draft
-        if let sourceID {
-            saved = try await backend.save(draft: draft, sourceID: sourceID)
-        } else {
-            saved = try await backend.save(draft: draft)
+        let (_, saved) = try await withStagedFiles(of: draft, in: files, on: backend, sourceID: sourceID) { draft in
+            if let sourceID {
+                return try await backend.save(draft: draft, sourceID: sourceID)
+            }
+            return try await backend.save(draft: draft)
         }
         // An IMAP save can replace the previous UID before a later attachment
         // upload fails. Keep only this draft's existing recovery record current.
@@ -5783,10 +5875,11 @@ public struct ComposeView: View {
         draftID: String,
         data: Data,
         filename: String,
-        mimeType: String
+        mimeType: String,
+        on backend: any MailBackend,
+        sourceID: MailSourceID?
     ) async throws -> String {
-        let backend = selectedComposeBackend
-        if let sourceID = selectedComposeSourceID {
+        if let sourceID {
             return try await backend.uploadAttachment(
                 draftID: draftID,
                 data: data,
@@ -5807,12 +5900,14 @@ public struct ComposeView: View {
         _ draft: Draft,
         using backend: any MailBackend,
         sourceID: MailSourceID?
-    ) async throws -> SendResult {
+    ) async throws -> (draft: Draft, result: SendResult) {
         inlineAttachmentSession.attemptedPersistence = true
-        if let sourceID {
-            return try await backend.send(draft: draft, sourceID: sourceID)
+        return try await withStagedFiles(of: draft, in: pendingAttachments, on: backend, sourceID: sourceID) { draft in
+            if let sourceID {
+                return try await backend.send(draft: draft, sourceID: sourceID)
+            }
+            return try await backend.send(draft: draft)
         }
-        return try await backend.send(draft: draft)
     }
 
     private func startComposeOperation(kind: ComposeOperationKind) -> ComposeOperationRequest {

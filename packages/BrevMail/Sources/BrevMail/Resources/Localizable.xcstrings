@@ -3735,6 +3735,23 @@
         }
       }
     },
+    "An image or attachment in this message is no longer on this device. Remove it, add it again and try once more.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An image or attachment in this message is no longer on this device. Remove it, add it again and try once more."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Et bilde eller vedlegg i denne meldingen finnes ikke lenger på denne enheten. Fjern det, legg det til på nytt og prøv igjen."
+          }
+        }
+      }
+    },
     "Another mail action is still running. Wait for it to finish and try again.": {
       "extractionState": "manual",
       "localizations": {
