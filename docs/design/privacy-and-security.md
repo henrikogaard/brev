@@ -108,6 +108,25 @@ Hybrid TLS key exchange (`X25519MLKEM768`, group `0x11EC`) protects mail in tran
 - Each macOS panel presentation has a fresh, in-memory identifier. Copy, Open and Dismiss ignore callbacks from older presentations, even when the replacement has identical content. Open consumes the presentation before handing the URL to macOS and reports use of the original message only on success.
 - **Generic IMAP support (shipped, #5):** Public-hostname generic IMAP/SMTP accounts (such as Fastmail, iCloud IMAP, Gmail IMAP, Outlook/Exchange IMAP, Migadu, Mailbox.org, and custom domains) with established non-local receiving-server provenance and header-only `BODY.PEEK[HEADER]` support advertise `.trustedSignInAssessment`, while remaining **off by default** per account. Loopback and IP-literal IMAP hosts (such as default Proton Bridge on `127.0.0.1`) fail closed and do not advertise `.trustedSignInAssessment` because receiving-server provenance cannot be verified from a loopback host. Before reading a message body, Brev checks live Inbox fresh-delivery provenance, enforces the 10-minute freshness window against IMAP server `INTERNALDATE`, fetches only raw RFC 5322 headers (`BODY.PEEK[HEADER]` when not already cached; never falls back to full `BODY.PEEK[]`), and verifies the top-most receiving-server `Authentication-Results` header (RFC 8601) at the top receiving boundary (only trusted delivery hops above it, `authserv-id` matching the account's trusted receiver boundary): requiring `dmarc=pass` with `header.from` matching a single RFC 5322 `From` mailbox domain plus at least one aligned `dkim=pass` (`header.d`/`header.i`) or `spf=pass` (`smtp.mailfrom`/`smtp.helo`). Messages that fail, lack authentication headers, come from an untrusted `authserv-id`, or fail header fetch are dropped closed without reading the body.
 
+### Live evidence and native Gmail
+
+Native Gmail API accounts do not advertise `.trustedSignInAssessment`, so they
+never show a sign-in notice. The assessor exists (`GmailSignInTrustAssessor`),
+but detection stays off until cases E1 to E5 are recorded against a real Gmail
+account. IMAP offers the setting today without that evidence.
+
+| Case | Message | Expected |
+| --- | --- | --- |
+| E1 | Genuine mail from a domain that publishes DMARC, with an aligned From address | Pass |
+| E2 | The sender inserts a result with the receiving server's own `authserv-id` | Unavailable (conflicting headers). Record whether the server removed the forged one |
+| E3 | The sender inserts a result with a different `authserv-id` | Decided by the receiving server's topmost header only |
+| E4 | Mail from a domain without DMARC, or that fails it | Unavailable |
+| E5 | An old message that a full listing brings in after the history position expired | Not a fresh delivery, so no assessment |
+
+Sending E2 and E3 needs the maintainer's approval for each run. Accounts,
+commands, stop rules and results are in
+[Live mail acceptance](../qa/live-mail-acceptance.md).
+
 ## Local MCP Agent Access Security
 
 - Transport is strictly a user-private `0600` `AF_UNIX` socket scoped per app bundle identity (Stable, Nightly, Test) with `getpeereid` same-UID verification on **both** the server and the bundled `brev-mcp` stdio helper. Zero TCP or UDP ports.
