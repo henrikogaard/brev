@@ -7337,6 +7337,17 @@
         }
       }
     },
+    "Delete %lld messages from %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett %lld meldinger fra %@?"
+          }
+        }
+      }
+    },
     "Delete %lld permanently": {
       "extractionState": "manual",
       "localizations": {
@@ -7344,6 +7355,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Slett %lld permanent"
+          }
+        }
+      }
+    },
+    "Delete 1 message from %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett 1 melding fra %@?"
           }
         }
       }
@@ -11547,6 +11569,17 @@
         }
       }
     },
+    "Messages already in Trash will be deleted permanently. This cannot be undone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldinger som allerede ligger i Søppel, slettes for godt. Dette kan ikke angres."
+          }
+        }
+      }
+    },
     "Messages": {
       "extractionState": "manual",
       "localizations": {
@@ -13756,6 +13789,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Slett «%@» og e-posten du valgte å beholde i den, for godt? Dette kan ikke angres."
+          }
+        }
+      }
+    },
+    "Permanently delete 1 message from %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett 1 melding fra %@ for godt?"
+          }
+        }
+      }
+    },
+    "Permanently delete %lld messages from %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett %lld meldinger fra %@ for godt?"
           }
         }
       }
@@ -18289,6 +18344,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Disse postkassene vises i sidepanelet og i samlet innboks. Du kan alltid bytte tilbake til Alle postkasser."
+          }
+        }
+      }
+    },
+    "This cannot be undone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette kan ikke angres."
+          }
+        }
+      }
+    },
+    "This cannot be undone from Brev once it reaches the server.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette kan ikke angres fra Brev når det har nådd serveren."
           }
         }
       }

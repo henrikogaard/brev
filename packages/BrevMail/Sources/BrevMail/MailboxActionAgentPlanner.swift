@@ -543,7 +543,7 @@ struct MailboxActionAgentReviewPresentation: Equatable, Sendable {
         let message: String
         switch plan.operation {
         case .delete:
-            message = "\(messagePrefix) Delete \(objectPronoun)?"
+            message = MailboxActionAgentDeletePrompt.question(for: plan)
         case .move(let folder):
             message = "\(messagePrefix) Move \(objectPronoun) to \(folder.name)?"
         case .archive:
@@ -563,7 +563,7 @@ struct MailboxActionAgentReviewPresentation: Equatable, Sendable {
             message: message,
             detailRows: detailRows(for: plan),
             sampleRows: sampleRows(for: plan.sampleMessages),
-            warningMessage: warningMessage(for: plan.operation),
+            warningMessage: warningMessage(for: plan),
             confirmButtonTitle: "\(plan.operation.promptVerb) \(titleCaseCountLabel(count: count))",
             cancelButtonTitle: "Cancel",
             requiredPhrase: plan.confirmationChallenge.requiredPhrase,
@@ -642,11 +642,11 @@ struct MailboxActionAgentReviewPresentation: Equatable, Sendable {
     }
 
     private static func warningMessage(
-        for operation: MailboxActionAgentOperation
+        for plan: MailboxActionAgentPlan
     ) -> String? {
-        switch operation {
+        switch plan.operation {
         case .delete:
-            return "This cannot be undone from Brev once it reaches the server."
+            return MailboxActionAgentDeletePrompt.warning(for: plan)
         case .move, .archive, .markRead, .markUnread, .flag, .unflag:
             return nil
         }
@@ -722,6 +722,48 @@ enum MailboxActionAgentCompletionPresentation {
     }
 }
 
+/// Delete wording shared by every surface that asks for the typed confirmation.
+/// Deleting skips Trash when the account has none or the message is already there.
+enum MailboxActionAgentDeletePrompt {
+    static func question(for plan: MailboxActionAgentPlan) -> String {
+        question(count: plan.matchingMessageIDs.count, sender: plan.senderEmail, permanentCount: plan.permanentDeleteCount)
+    }
+
+    static func warning(for plan: MailboxActionAgentPlan) -> String {
+        warning(count: plan.matchingMessageIDs.count, permanentCount: plan.permanentDeleteCount)
+            ?? String(localized: "This cannot be undone from Brev once it reaches the server.", bundle: .module)
+    }
+
+    static func prompt(count: Int, sender: String, permanentCount: Int) -> String {
+        [
+            question(count: count, sender: sender, permanentCount: permanentCount),
+            warning(count: count, permanentCount: permanentCount)
+        ]
+        .compactMap { $0 }.joined(separator: " ")
+    }
+
+    private static func question(count: Int, sender: String, permanentCount: Int) -> String {
+        if count > 0, permanentCount == count {
+            return count == 1
+                ? String(localized: "Permanently delete 1 message from \(sender)?", bundle: .module)
+                : String(localized: "Permanently delete \(count) messages from \(sender)?", bundle: .module)
+        }
+        return count == 1
+            ? String(localized: "Delete 1 message from \(sender)?", bundle: .module)
+            : String(localized: "Delete \(count) messages from \(sender)?", bundle: .module)
+    }
+
+    private static func warning(count: Int, permanentCount: Int) -> String? {
+        guard permanentCount > 0 else { return nil }
+        return permanentCount == count
+            ? String(localized: "This cannot be undone.", bundle: .module)
+            : String(
+                localized: "Messages already in Trash will be deleted permanently. This cannot be undone.",
+                bundle: .module
+            )
+    }
+}
+
 struct MailboxActionAgentPlan: Equatable, Identifiable, Sendable {
     let id: UUID
     let request: String
@@ -735,6 +777,8 @@ struct MailboxActionAgentPlan: Equatable, Identifiable, Sendable {
     let sourceScope: MailboxActionAgentSourceScope
     let refinements: MailboxActionAgentRefinements
     let confirmationChallenge: MailboxActionAgentConfirmationChallenge
+    /// Matched messages that a delete removes without moving them to Trash.
+    var permanentDeleteCount = 0
 
     var sourceID: MailSourceID? {
         sourceScope.sourceID
@@ -1041,11 +1085,15 @@ struct MailboxActionAgentPlanner: Sendable {
             .prefix(Self.maxSampleMessageCount)
             .map(MailboxActionAgentMessageSample.init(header:))
         let id = idGenerator()
+        let permanentDeleteCount = operation == .delete ? matchingHeaders.filter {
+            MailUndoableDelete.isPermanentDelete(fromFolderID: $0.folderID, folders: folders)
+        }.count : 0
         let challenge = Self.confirmationChallenge(
             id: id,
             senderEmail: senderEmail,
             operation: operation,
-            count: messageIDs.count
+            count: messageIDs.count,
+            permanentDeleteCount: permanentDeleteCount
         )
 
         return .planned(
@@ -1066,7 +1114,8 @@ struct MailboxActionAgentPlanner: Sendable {
                 sampleMessages: sampleMessages,
                 sourceScope: sourceScope,
                 refinements: refinements,
-                confirmationChallenge: challenge
+                confirmationChallenge: challenge,
+                permanentDeleteCount: permanentDeleteCount
             )
         )
     }
@@ -1467,13 +1516,16 @@ struct MailboxActionAgentPlanner: Sendable {
         id: UUID,
         senderEmail: String,
         operation: MailboxActionAgentOperation,
-        count: Int
+        count: Int,
+        permanentDeleteCount: Int = 0
     ) -> MailboxActionAgentConfirmationChallenge {
         let countLabel = "\(count) \(count == 1 ? "message" : "messages")"
         let prompt: String
         switch operation {
         case .delete:
-            prompt = "\(operation.promptVerb) \(countLabel) from \(senderEmail)?"
+            prompt = MailboxActionAgentDeletePrompt.prompt(
+                count: count, sender: senderEmail, permanentCount: permanentDeleteCount
+            )
         case .move(let folder):
             prompt = "\(operation.promptVerb) \(countLabel) from \(senderEmail) to \(folder.name)?"
         case .archive:

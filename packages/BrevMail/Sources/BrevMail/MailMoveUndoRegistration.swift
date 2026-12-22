@@ -109,8 +109,12 @@ enum MailUndoableDelete {
     /// message is already inside Trash. Permanent deletes require prior user
     /// confirmation; callers funnel through this predicate before `perform`.
     static func isPermanentDelete(from folder: Folder, folders: [Folder]) -> Bool {
+        isPermanentDelete(fromFolderID: folder.id, folders: folders)
+    }
+
+    static func isPermanentDelete(fromFolderID folderID: Folder.ID, folders: [Folder]) -> Bool {
         guard let trash = folders.first(where: { $0.role == .trash }) else { return true }
-        return folder.id == trash.id
+        return folderID == trash.id
     }
 
     /// Alert copy for a permanent delete confirmation.
