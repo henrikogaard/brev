@@ -56,6 +56,7 @@ actor IMAPSMTPBackendState {
     private var draftSyncMetadataByID: [String: DraftSyncMetadata] = [:]
     private var stagedAttachmentsByID: [String: StagedAttachment] = [:]
     private var uidValidityByFolderID: [Folder.ID: Int] = [:]
+    private var highestListedUID: [Folder.ID: Int] = [:]
     private var knownMessageIDsByFolderID: [Folder.ID: Set<MessageHeader.ID>] = [:]
     private var activeIdleFolderID: Folder.ID?
     private var cachedPartDataByKey: [String: Data] = [:]
@@ -119,6 +120,7 @@ actor IMAPSMTPBackendState {
         stagedAttachmentsByID = [:]
         uidValidityByFolderID = [:]
         knownMessageIDsByFolderID = [:]
+        highestListedUID = [:]
         activeIdleFolderID = nil
         clearCachedPartData()
     }
@@ -397,18 +399,18 @@ actor IMAPSMTPBackendState {
         remoteAvailabilityBroadcaster.stream()
     }
 
-    func recordUIDValidity(_ uidValidity: Int?, folderID: Folder.ID) -> Bool {
+    func recordUIDValidity(_ uidValidity: Int?, folderID: Folder.ID, cachedUIDValidity: Int? = nil) -> Bool {
         guard let uidValidity else { return false }
         defer {
             uidValidityByFolderID[folderID] = uidValidity
         }
-        guard let previousUIDValidity = uidValidityByFolderID[folderID] else {
-            return false
-        }
-        guard previousUIDValidity != uidValidity else {
-            return false
-        }
+        // A restored header page can seed arrival tracking before the first
+        // connection establishes an in-memory UIDVALIDITY.
+        let recordedChanged = uidValidityByFolderID[folderID].map { $0 != uidValidity } ?? false
+        let cachedChanged = cachedUIDValidity.map { $0 != uidValidity } ?? false
+        guard recordedChanged || cachedChanged else { return false }
         knownMessageIDsByFolderID[folderID] = nil
+        highestListedUID[folderID] = nil
         clearCachedPartData()
         return true
     }
@@ -420,17 +422,25 @@ actor IMAPSMTPBackendState {
         emitAddedEvents: Bool = true,
         onFreshlyAdded: (([MessageHeader.ID]) -> Void)? = nil
     ) {
+        let knownIDs = knownMessageIDsByFolderID[folderID]
         let currentIDs = Set(messageIDs)
-        guard let knownIDs = knownMessageIDsByFolderID[folderID] else {
-            knownMessageIDsByFolderID[folderID] = currentIDs
-            return
-        }
-        let addedIDs = messageIDs.filter { !knownIDs.contains($0) }
+        let addedIDs = messageIDs.filter { knownIDs?.contains($0) != true }
         knownMessageIDsByFolderID[folderID] = isCompleteFolderWindow
             ? currentIDs
-            : knownIDs.union(currentIDs)
-        guard emitAddedEvents, !addedIDs.isEmpty else { return }
-        onFreshlyAdded?(addedIDs)
+            : (knownIDs ?? []).union(currentIDs)
+
+        // Expunging a recent message can expose an older UID on the first page.
+        // Only UIDs above the prior maximum can be new deliveries, even after the folder shrinks.
+        let priorMaximum = highestListedUID[folderID] ?? 0
+        var maximum = priorMaximum
+        let arrivals = addedIDs.filter { id in
+            guard let ref = try? IMAPSMTPBackend.messageReference(from: id), ref.folderID == folderID else { return false }
+            maximum = max(maximum, ref.uid)
+            return ref.uid > priorMaximum
+        }
+        highestListedUID[folderID] = maximum
+        guard knownIDs != nil, emitAddedEvents, !addedIDs.isEmpty else { return }
+        if !arrivals.isEmpty { onFreshlyAdded?(arrivals) }
         emit(.messagesAdded(folderID: folderID, messageIDs: addedIDs))
     }
 
