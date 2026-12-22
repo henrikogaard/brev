@@ -83,6 +83,37 @@ struct MailNavigationStateAttachmentSavedSearchTests {
         #expect(nav.isAllAttachmentsSelected == false)
     }
 
+    @Test("only destinations outside a single mailbox stay open when mailboxes reload", arguments: [
+        (MailNavigationState.todaySmartViewFolderID, true),
+        (MailNavigationState.flaggedSmartViewFolderID, true),
+        (MailNavigationState.snoozedSmartViewFolderID, true),
+        (MailNavigationState.doneSmartViewFolderID, true),
+        (MailNavigationState.vipSmartViewFolderID, true),
+        (MailNavigationState.waitingSmartViewFolderID, true),
+        (MailNavigationState.subscriptionsSmartViewFolderID, true),
+        (MailNavigationState.allAttachmentsSmartViewFolderID, true),
+        (MailNavigationState.assistantDestinationFolderID, true),
+        (MailNavigationState.unifiedInboxFolderID, false),
+        ("inbox", false)
+    ])
+    func mailboxIndependentDestinations(folderID: String, staysOpen: Bool) {
+        let nav = MailNavigationState()
+        nav.selectSmartView(folderID: folderID)
+        #expect(nav.isMailboxIndependentDestinationSelected == staysOpen)
+    }
+
+    @Test("Home and saved searches stay open when mailboxes reload")
+    func homeAndSavedSearchStayOpen() {
+        let nav = MailNavigationState()
+        #expect(!nav.isMailboxIndependentDestinationSelected)
+        nav.selectHome()
+        #expect(nav.isMailboxIndependentDestinationSelected)
+        nav.selectSavedSearch(id: "s1")
+        #expect(nav.isMailboxIndependentDestinationSelected)
+        nav.selectFolder("inbox", in: MailSourceID(accountID: "work", mailboxID: "work"))
+        #expect(!nav.isMailboxIndependentDestinationSelected)
+    }
+
     @Test("selecting the unified inbox clears a previously selected saved search")
     func unifiedInboxClearsSavedSearch() {
         let nav = MailNavigationState()

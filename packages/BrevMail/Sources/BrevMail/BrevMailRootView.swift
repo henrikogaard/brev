@@ -8036,15 +8036,7 @@ public struct BrevMailRootView: View {
             return
         }
 
-        if navigation.isSmartViewSelected || navigation.isHomeSelected {
-            folders = []
-            folderLoadError = nil
-            mailboxes = visibleSections.map(\.mailbox)
-            activeMailboxID = nil
-            return
-        }
-
-        if navigation.isAllAttachmentsSelected {
+        if navigation.isMailboxIndependentDestinationSelected {
             folders = []
             folderLoadError = nil
             mailboxes = visibleSections.map(\.mailbox)
@@ -8983,14 +8975,7 @@ public struct BrevMailRootView: View {
             applySelectedSourceSection(selected)
             return
         }
-        if navigation.isSmartViewSelected || navigation.isHomeSelected {
-            folders = []
-            folderLoadError = nil
-            mailboxes = visibleSections.map(\.mailbox)
-            activeMailboxID = nil
-            return
-        }
-        if navigation.isAllAttachmentsSelected {
+        if navigation.isMailboxIndependentDestinationSelected {
             folders = []
             folderLoadError = nil
             mailboxes = visibleSections.map(\.mailbox)
