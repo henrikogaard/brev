@@ -39,7 +39,7 @@ RUNNER="$ROOT/scripts/LiveJMAPSmoke.swift"
 if grep -Eq 'flushFolder|\.standard\(' "$RUNNER"; then
   fail "the JMAP smoke must not empty folders or use the app's own Keychain and cache"
 fi
-if grep -E 'deleteFolder\(id:' "$RUNNER" | grep -Evq 'deleteFolder\(id: (created\.)?id\)'; then
+if grep -E 'deleteFolder\(id:' "$RUNNER" | grep -Ev 'deleteFolder\(id: (created\.)?id\)' >/dev/null; then
   fail "the JMAP smoke may only delete folders it created"
 fi
 pass "no folder-wide mutations and no shared app state"
