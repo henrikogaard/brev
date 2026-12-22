@@ -334,14 +334,17 @@ public struct GoogleTaskWriter: Sendable {
     private func send(
         _ request: URLRequest
     ) async throws -> (Data, HTTPURLResponse) {
+        let (data, response): (Data, HTTPURLResponse)
         do {
-            return try await transport(request)
+            (data, response) = try await transport(request)
         } catch let error as WriteError {
             throw error
         } catch {
             if let interruption = PIMWriteInterruption(transportError: error) { throw interruption }
             throw WriteError.transportFailed
         }
+        if let interruption = PIMWriteInterruption(googleResponse: response, body: data) { throw interruption }
+        return (data, response)
     }
 
     private func requireSuccess(

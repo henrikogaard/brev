@@ -427,6 +427,23 @@
         }
       }
     },
+    "The server does not allow this change. The item may be read-only.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server does not allow this change. The item may be read-only."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren tillater ikke denne endringen. Elementet kan være skrivebeskyttet."
+          }
+        }
+      }
+    },
     "The server does not support calendar sync.": {
       "extractionState": "manual",
       "localizations": {
@@ -460,6 +477,40 @@
         }
       }
     },
+    "The server had a problem and may already have saved the change. Sync and check before you try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server had a problem and may already have saved the change. Sync and check before you try again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren hadde et problem og kan allerede ha lagret endringen. Synkroniser og sjekk før du prøver igjen."
+          }
+        }
+      }
+    },
+    "The server is busy. Try again in a few minutes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server is busy. Try again in a few minutes."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren er opptatt. Prøv igjen om noen minutter."
+          }
+        }
+      }
+    },
     "The server redirects to a different host. Enter that server address manually.": {
       "extractionState": "manual",
       "localizations": {
@@ -467,6 +518,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Serveren omdirigerer til en annen vert. Skriv inn den serveradressen manuelt."
+          }
+        }
+      }
+    },
+    "The server rejected the change (%@).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server rejected the change (%@)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren avviste endringen (%@)."
           }
         }
       }

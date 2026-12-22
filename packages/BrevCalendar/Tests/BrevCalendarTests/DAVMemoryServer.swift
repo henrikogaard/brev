@@ -20,6 +20,7 @@ actor DAVMemoryServer {
     private(set) var bodies: [String] = []
     private var offline = false
     private var dropsNextResponse = false
+    private var refusal: ServerRefusal?
     private var version = 0
 
     /// Saves an object the way another client would.
@@ -34,9 +35,18 @@ actor DAVMemoryServer {
     /// The next request is carried out, but its answer never arrives.
     func dropNextResponse() { dropsNextResponse = true }
 
+    func refuseNext(_ refusal: ServerRefusal) { self.refusal = refusal }
+
     func send(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
         if offline { throw URLError(.notConnectedToInternet) }
-        defer { dropsNextResponse = false }
+        defer {
+            dropsNextResponse = false
+            refusal = nil
+        }
+        if let refusal {
+            if refusal.committed { _ = answer(request) }
+            return refusal.answer(to: request)
+        }
         let response = answer(request)
         if dropsNextResponse { throw URLError(.timedOut) }
         return response
@@ -65,6 +75,32 @@ actor DAVMemoryServer {
         return (content, HTTPURLResponse(
             url: request.url!, statusCode: status, httpVersion: nil,
             headerFields: etag.map { ["ETag": $0] } ?? [:]
+        )!)
+    }
+}
+
+/// An error answer. `committed` carries out the request anyway, as a proxy that gave up waiting does.
+struct ServerRefusal {
+    var status: Int
+    var body = ""
+    var headers: [String: String] = [:]
+    var committed = false
+
+    static func google(_ status: Int, reason: String) -> ServerRefusal {
+        ServerRefusal(status: status, body: """
+        {"error": {"code": \(status), "message": "Kari Nordmann cannot do this", "errors": [{"reason": "\(reason)"}]}}
+        """)
+    }
+
+    static func dav(_ status: Int, condition: String) -> ServerRefusal {
+        ServerRefusal(status: status, body: """
+        <?xml version="1.0"?><D:error xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><\(condition)/></D:error>
+        """)
+    }
+
+    func answer(to request: URLRequest) -> (Data, HTTPURLResponse) {
+        (Data(body.utf8), HTTPURLResponse(
+            url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers
         )!)
     }
 }

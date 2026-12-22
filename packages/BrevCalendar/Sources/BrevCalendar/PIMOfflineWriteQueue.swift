@@ -18,16 +18,22 @@ import Foundation
 /// immediate non-retryable failures (auth, 400 validation, 412 conflict, read-only).
 public enum PIMOfflineWriteErrorClassifier {
     /// Returns `true` only when `error` represents an offline or unreachable
-    /// transport failure that should be queued for replay on reconnect.
+    /// transport failure, or a server that is busy or failing for now, so the
+    /// write should be queued for replay.
     ///
-    /// This includes a lost answer: edits and deletes carry a precondition, so a repeat is safe.
+    /// This includes a lost answer and a 5xx: edits and deletes carry a precondition, so a repeat is safe.
     /// A create must also check `mayHaveBeenSaved(_:)`.
     ///
     /// Authentication (401/403), validation/bad-request (400 / invalidResponse),
     /// conflict (409/412), missing-credential, unsupported-provider, and read-only
     /// errors always return `false` so they surface immediately and are never queued.
     public static func shouldQueueOffline(_ error: any Error) -> Bool {
-        if error is PIMWriteInterruption { return true }
+        if let interruption = error as? PIMWriteInterruption {
+            switch interruption {
+            case .outcomeUnknown, .serverError, .rateLimited: return true
+            case .notAllowed, .rejected: return false
+            }
+        }
         if let eventError = error as? PIMEventWriteService.WriteError {
             return eventError == .transportFailed
         }
@@ -63,7 +69,19 @@ public enum PIMOfflineWriteErrorClassifier {
 
     /// Whether the server may have carried out the request that failed with `error`.
     static func mayHaveBeenSaved(_ error: any Error) -> Bool {
-        error is PIMWriteInterruption
+        switch error as? PIMWriteInterruption {
+        case .outcomeUnknown, .serverError: true
+        case .rateLimited, .notAllowed, .rejected, nil: false
+        }
+    }
+
+    /// The outcome of a replay that failed with `error` for now, or `nil` when the error needs the user.
+    static func deferral(for error: any Error, of operation: PIMOfflineWriteOperation) -> PIMOfflineWriteReplayOutcome? {
+        guard shouldQueueOffline(error) else { return nil }
+        let interruption = error as? PIMWriteInterruption
+        // Some servers answer 500 to one object they cannot handle. It must not block the rest for good.
+        if case .serverError = interruption, operation.attemptCount >= 10 { return nil }
+        return .deferred(errorMessage: error.localizedDescription, retryAfter: interruption?.retryAfter)
     }
 
     private static let offlineURLErrorCodes = PIMWriteInterruption.neverSent.union([.networkConnectionLost, .timedOut])
@@ -605,9 +623,10 @@ public enum PIMOfflineWriteReplayOutcome: Sendable, Equatable {
     )
     /// The destination committed a task copy. Persist its identity and the remaining conditional delete together.
     case taskCopied(original: PIMTask, created: PIMTask)
-    /// Still offline or transient transport error; keeps the op queued and
-    /// stops FIFO replay for this source until next reconnect.
-    case deferred(errorMessage: String)
+    /// Still offline, transient transport error or busy server; keeps the op
+    /// queued and stops FIFO replay for this source until the next reconnect or
+    /// sync, and for at least `retryAfter` seconds.
+    case deferred(errorMessage: String, retryAfter: TimeInterval? = nil)
     /// Auth/credential failure; keeps the op queued and stops replay for this
     /// source until re-authenticated.
     case pausedForAuthentication(errorMessage: String)
@@ -665,6 +684,8 @@ public actor PIMOfflineWriteQueue {
     private var loadedSources: Set<PIMSource.ID> = []
     /// Sources whose pending list in memory is newer than `pending.json`.
     private var unsavedPendingSources: Set<PIMSource.ID> = []
+    /// When each source may be contacted again after its server asked Brev to wait.
+    private var retryDates: [PIMSource.ID: Date] = [:]
     private var replayingSourceIDs: Set<PIMSource.ID> = []
 
     /// File-backed queue sharing the per-source directory layout owned by
@@ -807,11 +828,11 @@ public actor PIMOfflineWriteQueue {
     }
 
     /// Holds a create that may already be saved until the user has checked. Replay never sends it.
-    func hold(_ operation: PIMOfflineWriteOperation) async throws {
+    func hold(_ operation: PIMOfflineWriteOperation, after error: any Error) async throws {
         try await recordConflict(PIMOfflineWriteConflict(
             operation: operation,
             reason: .outcomeUnknown,
-            message: PIMWriteInterruption.outcomeUnknown.localizedDescription,
+            message: error.localizedDescription,
             detectedAt: now()
         ))
     }
@@ -933,7 +954,8 @@ public actor PIMOfflineWriteQueue {
         defer { replayingSourceIDs.remove(sourceID) }
 
         // An answer from an earlier pass must reach the disk before anything else is sent.
-        guard let snapshot = try? loadPending(for: sourceID),
+        guard retryDates[sourceID].map({ $0 <= now() }) ?? true,
+              let snapshot = try? loadPending(for: sourceID),
               (try? savePendingIfNeeded(for: sourceID)) != nil,
               !snapshot.isEmpty
         else {
@@ -1083,7 +1105,9 @@ public actor PIMOfflineWriteQueue {
                 summary.succeededCount += 1
                 mutated = true
 
-            case .deferred(let errorMessage):
+            case .deferred(let errorMessage, let retryAfter):
+                // An hour at most, so that a strange answer cannot stop the queue.
+                if let retryAfter { retryDates[sourceID] = now().addingTimeInterval(min(retryAfter, 3600)) }
                 op.attemptCount += 1
                 op.lastError = errorMessage
                 op.isSending = false

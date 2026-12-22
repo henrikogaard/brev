@@ -996,17 +996,15 @@ public actor PIMEventWriteService {
                 )
             }
         } catch {
-            return Self.mapReplayError(error)
+            return Self.mapReplayError(error, of: operation)
         }
     }
 
-    private static func mapReplayError(_ error: any Error) -> PIMOfflineWriteReplayOutcome {
-        if PIMOfflineWriteErrorClassifier.shouldQueueOffline(error) {
-            return .deferred(
-                errorMessage: (error as? LocalizedError)?.errorDescription
-                    ?? error.localizedDescription
-            )
-        }
+    private static func mapReplayError(
+        _ error: any Error,
+        of operation: PIMOfflineWriteOperation
+    ) -> PIMOfflineWriteReplayOutcome {
+        if let deferral = PIMOfflineWriteErrorClassifier.deferral(for: error, of: operation) { return deferral }
         if let writeError = error as? WriteError {
             switch writeError {
             case .conflict:

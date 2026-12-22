@@ -235,7 +235,7 @@ public actor PIMContactWriteService {
             )
             if source.provider == .google, PIMOfflineWriteErrorClassifier.mayHaveBeenSaved(error) {
                 // Google cannot look up an earlier attempt, so the user must check before a repeat.
-                try await offlineQueue.hold(operation)
+                try await offlineQueue.hold(operation, after: error)
             } else {
                 try await offlineQueue.enqueue(operation)
             }
@@ -370,7 +370,7 @@ public actor PIMContactWriteService {
             itemTitle: contact.displayName,
             createdAt: now()
         )
-        if case .conflicted(let reason, let message) = Self.mapReplayError(error) {
+        if case .conflicted(let reason, let message) = Self.mapReplayError(error, of: operation) {
             try await offlineQueue.recordConflict(PIMOfflineWriteConflict(
                 operation: operation, reason: reason, message: message, detectedAt: now()
             ))
@@ -825,19 +825,17 @@ public actor PIMContactWriteService {
             if operation.payload.createsItem, PIMOfflineWriteErrorClassifier.mayHaveBeenSaved(error),
                await (try? coordinator.source(id: operation.sourceID))?.provider == .google {
                 // Google cannot tell whether this attempt got through, so do not repeat it.
-                return .conflicted(reason: .outcomeUnknown, message: PIMWriteInterruption.outcomeUnknown.localizedDescription)
+                return .conflicted(reason: .outcomeUnknown, message: error.localizedDescription)
             }
-            return Self.mapReplayError(error)
+            return Self.mapReplayError(error, of: operation)
         }
     }
 
-    private static func mapReplayError(_ error: any Error) -> PIMOfflineWriteReplayOutcome {
-        if PIMOfflineWriteErrorClassifier.shouldQueueOffline(error) {
-            return .deferred(
-                errorMessage: (error as? LocalizedError)?.errorDescription
-                    ?? error.localizedDescription
-            )
-        }
+    private static func mapReplayError(
+        _ error: any Error,
+        of operation: PIMOfflineWriteOperation
+    ) -> PIMOfflineWriteReplayOutcome {
+        if let deferral = PIMOfflineWriteErrorClassifier.deferral(for: error, of: operation) { return deferral }
         if let writeError = error as? WriteError {
             switch writeError {
             case .conflict:
