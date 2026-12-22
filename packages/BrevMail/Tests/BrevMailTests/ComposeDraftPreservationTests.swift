@@ -1161,6 +1161,31 @@ struct ComposeDraftPreservationTests {
         }
     }
 
+    @Test("a reply stays untouched when the full quote arrives while the editor's first HTML is on its way",
+          arguments: [0, 20, 30, 40, 45, 50])
+    func fullQuoteDuringFirstHTML(delay: Int) async throws {
+        let arrival = ComposeWriteGate()
+        let backend = NormalizingDraftSaveBackend(
+            backing: MockBackend(), behavior: .normal, quotedText: "Can you come?\nWhich day?", arrival: arrival
+        )
+        let harness = try Harness(
+            backend: backend, format: "richText", replyingTo: Self.received(snippet: "Can you come?")
+        )
+        defer { harness.dispose() }
+        await harness.render { harness.editor != nil }
+        let mounted = try #require(harness.mounted)
+        try await Task.sleep(for: .milliseconds(delay))
+        await arrival.open()
+        // No layout here: the first HTML comes due before the editor shows the full quote.
+        try await Task.sleep(for: .milliseconds(100))
+        await harness.render { harness.editor?.string.contains("Which day?") == true }
+        await settle(harness)
+        #expect(!mounted.flushedDismissalState().isDirty)
+        #expect(!mounted.isAutoSaveScheduled)
+        #expect(mounted.handleMacCloseRequest(.window))
+        #expect(await backend.saveAttemptCount() == 0)
+    }
+
     @Test("text typed below the quote before the signature or the full quote arrives still counts",
           arguments: ["plainText", "richText"], ["signature", "quote"])
     func textBelowQuoteSurvivesLateRewrite(format: String, late: String) async throws {

@@ -1032,6 +1032,10 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
         /// Last handled one-shot focus request id.
         var lastHandledFocusRequestID: Int?
         private lazy var htmlPublicationController = ComposeHTMLPublicationController<NSAttributedString>(
+            isCurrent: { [weak self] in
+                guard let self, let textView else { return true }
+                return (textView.string as NSString).isEqual(to: text)
+            },
             serialize: { ComposeRichTextHTMLSerializer.html(from: $0) },
             publish: { [weak self] html in self?.richHTML = html }
         )
@@ -2222,6 +2226,10 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
         /// Read-only quoted-original region; edits inside it are refused.
         var quoteProtection: ComposeQuoteProtection?
         private lazy var htmlPublicationController = ComposeHTMLPublicationController<NSAttributedString>(
+            isCurrent: { [weak self] in
+                guard let self, let textView else { return true }
+                return ((textView.text ?? "") as NSString).isEqual(to: text)
+            },
             serialize: { ComposeRichTextHTMLSerializer.html(from: $0) },
             publish: { [weak self] html in self?.richHTML = html }
         )

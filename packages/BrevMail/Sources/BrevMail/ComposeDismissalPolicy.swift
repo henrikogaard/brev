@@ -220,7 +220,10 @@ struct ComposeCloseBaseline: Equatable {
     /// original arriving after a reply opened, or the account's signature
     /// loading). The editor's next HTML for exactly that text is adopted as
     /// opening HTML, once.
-    mutating func expectBodyRewrite(to text: String) {
+    /// - Parameter current: The fingerprint before the rewrite. SwiftUI can report the editor's HTML for the old
+    ///   text together with the new text, and that HTML must not be taken for the new one.
+    mutating func expectBodyRewrite(to text: String, from current: ComposeAutoSaveFingerprint) {
+        observe(current)
         brevRewrittenBodyText = text
     }
 

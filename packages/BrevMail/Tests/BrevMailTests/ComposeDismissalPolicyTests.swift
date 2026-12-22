@@ -447,8 +447,11 @@ struct ComposeDismissalPolicyTests {
     @Test("the editor's HTML for a body Brev rewrote itself, such as a quote arriving, is not a change")
     func bodyRewriteByBrevIsAdopted() {
         var baseline = ComposeCloseBaseline(autoSaveSnapshot(bodyText: "\n\n> provisional"))
-        baseline.observe(autoSaveSnapshot(bodyText: "\n\n> provisional", bodyHTML: "<p>provisional</p>"))
-        baseline.expectBodyRewrite(to: "\n\n> full quote")
+        // The view may not have reported the first HTML yet when the full quote arrives.
+        baseline.expectBodyRewrite(
+            to: "\n\n> full quote",
+            from: autoSaveSnapshot(bodyText: "\n\n> provisional", bodyHTML: "<p>provisional</p>")
+        )
         // The text changes first; the editor's HTML for it follows.
         baseline.observe(autoSaveSnapshot(bodyText: "\n\n> full quote", bodyHTML: "<p>provisional</p>"))
         let upgraded = autoSaveSnapshot(bodyText: "\n\n> full quote", bodyHTML: "<p>full quote</p>")

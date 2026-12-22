@@ -130,6 +130,37 @@ struct ComposeHTMLPublicationTests {
         #expect(published == ["html:body", "html:body"])
     }
 
+    @Test("HTML for text that Brev has just replaced is dropped, and the replacement is published")
+    @MainActor
+    func staleTextIsNotPublished() async throws {
+        var showsNewText = false
+        var checks = 0
+        var published: [String] = []
+        let controller = ComposeHTMLPublicationController<String>(
+            delayNanoseconds: 0,
+            isCurrent: {
+                checks += 1
+                return showsNewText
+            },
+            serialize: { $0 },
+            publish: { published.append($0) }
+        )
+        controller.schedule("snippet")
+        // Publishing would follow the check at once, before this test runs again.
+        for _ in 0 ..< 400 where checks == 0 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(checks == 1)
+        #expect(published.isEmpty)
+
+        showsNewText = true
+        controller.schedule("full quote")
+        for _ in 0 ..< 200 where published.isEmpty {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(published == ["full quote"])
+    }
+
     @Test("publication debounce stays below one interactive frame budget")
     func publicationDebounceStaysBounded() {
         #expect(ComposeHTMLPublicationPolicy.debounceNanoseconds <= 100_000_000)

@@ -6322,7 +6322,7 @@ public struct ComposeView: View {
 
         guard bodyText.utf16.elementsEqual(provisionalSignedBody.utf16) else { return }
         if !upgraded.utf16.elementsEqual(bodyText.utf16) {
-            closeBaseline?.expectBodyRewrite(to: upgraded)
+            closeBaseline?.expectBodyRewrite(to: upgraded, from: autoSaveFingerprint)
         }
         bodyText = upgraded
         // A forwarded message that ends with this same signature lost it to the one above the quote.
@@ -6458,7 +6458,7 @@ public struct ComposeView: View {
                 replacing: insertedSignatureBody
             )
             if signedBody != bodyText {
-                closeBaseline?.expectBodyRewrite(to: signedBody)
+                closeBaseline?.expectBodyRewrite(to: signedBody, from: autoSaveFingerprint)
             }
             applySignatureSelection(selected)
         }
