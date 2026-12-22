@@ -83,6 +83,9 @@ struct PIMEventPreservationTests {
         "END:VTIMEZONE",
     ] + master + november + january + ["END:VCALENDAR"]
 
+    /// The same calendar for a guest who was invited to two of the dates, and not to the series.
+    private static let invitations = Array(original.prefix(13)) + november + january + ["END:VCALENDAR"]
+
     private static let now = Date(timeIntervalSince1970: 1_792_500_000) // 2026-10-20T12:40:00Z
 
     @Test("a title edit keeps exceptions, dates, time zones, the full rule and unknown properties")
@@ -217,6 +220,101 @@ struct PIMEventPreservationTests {
         ]))
     }
 
+    /// What Brev may no longer find in the object it is about to replace.
+    enum Missing: CaseIterable {
+        /// The cache has the occurrence at another time, as after travel with a time that has no zone.
+        case occurrence, series
+    }
+
+    @Test("an event that Brev cannot find in the stored object never replaces it", arguments: Missing.allCases, [false, true])
+    func unknownEvent(missing: Missing, offline: Bool) async throws {
+        let fixture = try await Fixture(original: missing == .series ? Self.invitations : Self.original)
+        var records = try await fixture.cachedEvents()
+        for index in records.indices where missing == .occurrence {
+            if let date = records[index].recurrenceID {
+                records[index] = Self.copy(of: records[index], recurrenceID: date + 6 * 3600)
+            }
+        }
+        try await fixture.store.saveEvents(records, for: fixture.source.id, collectionID: fixture.collection.id)
+        await fixture.server.goOffline(offline)
+
+        var event = try await fixture.cached(at: missing == .occurrence ? 1 : 0)
+        event.summary = "Edited"
+        if missing == .series { event.recurrenceID = nil }
+        await #expect(throws: PIMEventWriteService.WriteError.conflict) {
+            try await fixture.service.update(event, in: fixture.collection, source: fixture.source)
+        }
+        if missing == .occurrence {
+            let date = try #require(await fixture.cached(at: 1).recurrenceID)
+            await #expect(throws: PIMEventWriteService.WriteError.conflict) {
+                try await fixture.service.updateOccurrence(
+                    event, originalStart: date, master: event, in: fixture.collection, source: fixture.source
+                )
+            }
+            await #expect(throws: PIMEventWriteService.WriteError.conflict) {
+                try await fixture.service.deleteOccurrence(
+                    originalStart: date, master: event, in: fixture.collection, source: fixture.source
+                )
+            }
+        }
+        #expect(await fixture.server.bodies.isEmpty)
+        #expect(await fixture.server.resources.count == 1)
+        #expect(try await fixture.cachedEvents() == records)
+    }
+
+    @Test("an edit without a copy of the stored object reads it first", arguments: [false, true])
+    func missingObject(changedOnServer: Bool) async throws {
+        let fixture = try await Fixture(original: Self.original)
+        var event = try await fixture.cached()
+        event.rawPayload = nil
+        try await fixture.store.saveEvents([event], for: fixture.source.id, collectionID: fixture.collection.id)
+        event.summary = "Board"
+        if changedOnServer {
+            _ = await fixture.server.store(Self.original.joined(separator: "\r\n") + "\r\n", at: href)
+            await #expect(throws: PIMEventWriteService.WriteError.conflict) {
+                try await fixture.service.update(event, in: fixture.collection, source: fixture.source)
+            }
+            #expect(await fixture.server.bodies.isEmpty)
+        } else {
+            _ = try await fixture.service.update(event, in: fixture.collection, source: fixture.source)
+            #expect(try await fixture.lastBody() == Self.edited([
+                "SUMMARY;LANGUAGE=en:Board meeting": ["SUMMARY:Board"],
+            ]))
+            #expect(try await fixture.cachedEvents().count == 3)
+        }
+    }
+
+    @Test("a guest invited to two dates of a series changes one without touching the other")
+    func invitationsToOccurrences() async throws {
+        let fixture = try await Fixture(original: Self.invitations)
+        var event = try await fixture.cached()
+        let (november, january) = try await (#require(event.recurrenceID), #require(fixture.cached(at: 1).recurrenceID))
+        event.summary = "Board, extended"
+        _ = try await fixture.service.updateOccurrence(
+            event, originalStart: november, master: event, in: fixture.collection, source: fixture.source
+        )
+        var body = try await fixture.lastBody()
+        #expect(body.contains("SUMMARY:Board\\, extended"))
+        #expect(body.contains("X-LIC-LOCATION:Europe/Oslo"))
+        #expect(body.suffix(Self.january.count + 1) == Self.january + ["END:VCALENDAR"])
+        #expect(ICSParser.parseEvents(from: body.joined(separator: "\r\n")).map(\.recurrenceID) == [november, january])
+
+        try await fixture.service.deleteOccurrence(
+            originalStart: november, master: fixture.cached(), in: fixture.collection, source: fixture.source
+        )
+        body = try await fixture.lastBody()
+        #expect(body.suffix(Self.january.count + 1) == Self.january + ["END:VCALENDAR"])
+        #expect(try await fixture.cachedEvents().map(\.recurrenceID) == [january])
+
+        // A calendar object without an event is not allowed, so the last one takes the object with it.
+        try await fixture.service.deleteOccurrence(
+            originalStart: january, master: fixture.cached(), in: fixture.collection, source: fixture.source
+        )
+        #expect(await fixture.server.resources.isEmpty)
+        #expect(await fixture.server.bodies.count == 2)
+        #expect(try await fixture.cachedEvents().isEmpty)
+    }
+
     // MARK: - Google
 
     @Test("a Google title edit leaves the repeat rule out, and a changed rule keeps its other parts")
@@ -248,7 +346,7 @@ struct PIMEventPreservationTests {
 
         event.recurrenceRule = nil
         event = try await fixture.service.update(event, in: fixture.collection, source: fixture.source)
-        #expect(try await fixture.lastJSON()["recurrence"] as? [String] == [])
+        #expect(try await (fixture.lastJSON()["recurrence"] as? [String])?.isEmpty == true)
         #expect(event.recurrenceDescriptor == nil)
     }
 
@@ -265,6 +363,19 @@ struct PIMEventPreservationTests {
             if line.hasPrefix("DTSTAMP"), events == position { return ["DTSTAMP:20261020T124000Z"] }
             return changes[line] ?? [line]
         }
+    }
+
+    /// The same record with another recurrence ID, which is part of its cache ID.
+    private static func copy(of event: PIMEvent, recurrenceID: Date) -> PIMEvent {
+        PIMEvent(
+            id: PIMEvent.makeID(
+                collectionID: event.collectionID, providerItemKey: event.providerItemKey, recurrenceID: recurrenceID
+            ),
+            sourceID: event.sourceID, collectionID: event.collectionID, providerItemKey: event.providerItemKey,
+            providerVersion: event.providerVersion, uid: event.uid, summary: event.summary, start: event.start,
+            end: event.end, timeZoneIdentifier: event.timeZoneIdentifier, attendees: event.attendees,
+            recurrenceID: recurrenceID, rawPayload: event.rawPayload, syncedAt: event.syncedAt
+        )
     }
 
     private struct Fixture {

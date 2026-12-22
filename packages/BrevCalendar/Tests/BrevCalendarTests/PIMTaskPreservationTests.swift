@@ -55,6 +55,18 @@ struct PIMTaskPreservationTests {
         "END:VCALENDAR",
     ]
 
+    /// November's occurrence, changed by another client.
+    private static let orchids = [
+        "BEGIN:VTODO",
+        "UID:water-plants@example.com",
+        "DTSTAMP:20261001T080000Z",
+        "RECURRENCE-ID;TZID=Europe/Oslo:20261110T090000",
+        "SUMMARY:Water the orchids",
+        "DUE;TZID=Europe/Oslo:20261110T170000",
+        "STATUS:NEEDS-ACTION",
+        "END:VTODO",
+    ]
+
     private static let now = Date(timeIntervalSince1970: 1_792_500_000) // 2026-10-20T12:40:00Z
 
     @Test("completing and reopening a repeating task changes only its completion")
@@ -170,12 +182,7 @@ struct PIMTaskPreservationTests {
 
     @Test("a completed exception never overwrites the repeating task")
     func exceptionComponent() async throws {
-        let exception = [
-            "BEGIN:VTODO", "UID:water-plants@example.com", "DTSTAMP:20261001T080000Z",
-            "RECURRENCE-ID;TZID=Europe/Oslo:20261110T090000", "SUMMARY:Water the orchids",
-            "DUE;TZID=Europe/Oslo:20261110T170000", "STATUS:NEEDS-ACTION", "END:VTODO",
-        ]
-        let fixture = try await Fixture(original: Self.calendar(adding: exception))
+        let fixture = try await Fixture(original: Self.calendar(adding: Self.orchids))
         var task = try #require(await fixture.cachedTasks().last)
         task.status = .completed
         task.completedAt = Self.now
@@ -188,12 +195,7 @@ struct PIMTaskPreservationTests {
 
     @Test("an exception edited to look like the series is still the one that changes", arguments: [false, true])
     func exceptionWithSeriesTitle(cachedByOlderVersion: Bool) async throws {
-        let exception = [
-            "BEGIN:VTODO", "UID:water-plants@example.com", "DTSTAMP:20261001T080000Z",
-            "RECURRENCE-ID;TZID=Europe/Oslo:20261110T090000", "SUMMARY:Water the orchids",
-            "DUE;TZID=Europe/Oslo:20261110T170000", "STATUS:NEEDS-ACTION", "END:VTODO",
-        ]
-        let fixture = try await Fixture(original: Self.calendar(adding: exception))
+        let fixture = try await Fixture(original: Self.calendar(adding: Self.orchids))
         let cached = try await fixture.cachedTasks()
         var task = try #require(cached.last)
         if cachedByOlderVersion {
@@ -212,7 +214,129 @@ struct PIMTaskPreservationTests {
         #expect(saved.recurrenceID == cached.last?.recurrenceID)
     }
 
+    @Test("a task that Brev cannot find in the stored object never replaces it", arguments: [false, true])
+    func unknownTask(offline: Bool) async throws {
+        let fixture = try await Fixture(original: Self.calendar(adding: Self.orchids))
+        var records = try await fixture.cachedTasks()
+        // Another date than in the object, which is what a cache from before `localTimeZone` has after travel.
+        records[1].recurrenceID?.addTimeInterval(6 * 3600)
+        try await fixture.store.saveTasks(records, for: fixture.source.id, collectionID: fixture.home.id)
+        await fixture.server.goOffline(offline)
+
+        var task = records[1]
+        task.title = "Feed the orchids"
+        await #expect(throws: PIMTaskWriteService.WriteError.conflict) {
+            try await fixture.service.update(task, in: fixture.home, source: fixture.source)
+        }
+        await #expect(throws: PIMTaskWriteService.WriteError.conflict) {
+            try await fixture.service.move(task, to: fixture.work, in: fixture.home, source: fixture.source)
+        }
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        #expect(try await fixture.cachedTasks() == records)
+
+        // Changes that an earlier version queued.
+        await fixture.server.goOffline(false)
+        for payload in [
+            PIMOfflineWriteOperation.Payload.updateTask(task: records[1], collection: fixture.home),
+            .moveTaskCollection(task: records[1], to: fixture.work, from: fixture.home),
+        ] {
+            try await fixture.queue.enqueue(PIMOfflineWriteOperation(
+                sourceID: fixture.source.id, payload: payload, localItemID: UUID().uuidString, itemTitle: "Orchids"
+            ))
+        }
+        #expect(await fixture.service.replayPendingWrites(for: fixture.source.id).conflictCount == 2)
+        #expect(await fixture.server.bodies.isEmpty)
+        #expect(await Array(fixture.server.resources.keys) == [href])
+    }
+
+    @Test("a change without a copy of the stored object reads it first", arguments: [false, true], [false, true])
+    func missingObject(moved: Bool, changedOnServer: Bool) async throws {
+        let original = Self.calendar(adding: Self.orchids)
+        let fixture = try await Fixture(original: original)
+        var task = try await fixture.cachedTask()
+        task.rawPayload = nil
+        try await fixture.store.saveTasks([task], for: fixture.source.id, collectionID: fixture.home.id)
+        if changedOnServer { try await fixture.serverChanged(original, sync: false) }
+        task.title = "Water, then feed"
+        do {
+            if moved {
+                _ = try await fixture.service.move(task, to: fixture.work, in: fixture.home, source: fixture.source)
+            } else {
+                _ = try await fixture.service.update(task, in: fixture.home, source: fixture.source)
+            }
+            #expect(!changedOnServer)
+            let body = try await fixture.lastBody()
+            #expect(body.count == original.count - (moved ? 1 : 0)) // The copy has no order.
+            #expect(body.contains("RRULE:FREQ=MONTHLY;BYDAY=2TU"))
+            #expect(body.contains("SUMMARY:Water\\, then feed"))
+            #expect(body.contains("SUMMARY:Water the orchids"))
+        } catch PIMTaskWriteService.WriteError.conflict {
+            #expect(changedOnServer)
+            #expect(await fixture.server.bodies.isEmpty)
+        }
+        #expect(await fixture.server.resources.count == 1)
+    }
+
+    @Test("a time without a zone stays the same after travel", arguments: [false, true], [false, true])
+    func travel(onOccurrence: Bool, moved: Bool) async throws {
+        func local(_ lines: [String]) -> [String] {
+            lines.map { $0.replacingOccurrences(of: ";TZID=Europe/Oslo:", with: ":") }
+        }
+        let original = local(Self.calendar(adding: Self.orchids))
+        let fixture = try await Fixture(original: original)
+        let here = try await fixture.cachedTasks()
+        // What Brev saved before the device came here. The server object did not change since.
+        let there = try here.map { try Self.savedElsewhere($0) }
+        #expect(there == here)
+        try await fixture.store.saveTasks(there, for: fixture.source.id, collectionID: fixture.home.id)
+
+        var task = there[onOccurrence ? 1 : 0]
+        if moved {
+            _ = try await fixture.service.move(task, to: fixture.work, in: fixture.home, source: fixture.source)
+            #expect(await fixture.server.resources[href] == nil)
+            let dates = try await fixture.lastBody().filter { $0.hasPrefix("DUE") || $0.hasPrefix("RECURRENCE-ID") }
+            #expect(dates == original.filter { $0.hasPrefix("DUE") || $0.hasPrefix("RECURRENCE-ID") })
+        } else {
+            task.title = "Water, then feed"
+            _ = try await fixture.service.update(task, in: fixture.home, source: fixture.source)
+            let changed = onOccurrence ? "SUMMARY:Water the orchids" : "SUMMARY;LANGUAGE=en:Water the plants"
+            #expect(try await fixture.lastBody().filter { !$0.hasPrefix("DTSTAMP") } == original
+                .filter { !$0.hasPrefix("DTSTAMP") }.map { $0 == changed ? "SUMMARY:Water\\, then feed" : $0 })
+        }
+    }
+
+    @Test("a new due time that waits in the queue stays the same after travel")
+    func queuedTravel() async throws {
+        let original = Self.original.map { $0.replacingOccurrences(of: ";TZID=Europe/Oslo:", with: ":") }
+        let fixture = try await Fixture(original: original)
+        var task = try await fixture.cachedTask()
+        task.due = task.due?.addingTimeInterval(3600)
+        #expect(try Self.savedElsewhere(task) == task)
+        // A time with a zone, and a date without a time, do not follow the device.
+        for due in ["DUE;TZID=Europe/Oslo:20261020T170000", "DUE;VALUE=DATE:20261020"] {
+            let fixture = try await Fixture(original: original.map { $0.hasPrefix("DUE") ? due : $0 })
+            let task = try await fixture.cachedTask()
+            #expect(try Self.savedElsewhere(task, shifting: false) == task)
+        }
+    }
+
     // MARK: - Expectations
+
+    /// A task as Brev reads it now, saved while the device was in another time zone.
+    private static func savedElsewhere(_ task: PIMTask, shifting: Bool = true) throws -> PIMTask {
+        let elsewhere = try #require(TimeZone(identifier: "Pacific/Auckland") == .current
+            ? TimeZone(identifier: "America/New_York") : TimeZone(identifier: "Pacific/Auckland"))
+        var record = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(task)) as? [String: Any])
+        record["localTimeZone"] = elsewhere.identifier
+        for key in ["due", "recurrenceID"] where shifting {
+            guard let time = record[key] as? Double else { continue }
+            let clock = PIMEventICSWriter.zonedStamp(Date(timeIntervalSinceReferenceDate: time), in: .current)
+            record[key] = PIMEventICSWriter.parseICSDate(
+                clock, isAllDay: false, tzid: elsewhere.identifier, tzOffsets: [:]
+            )?.timeIntervalSinceReferenceDate
+        }
+        return try JSONDecoder().decode(PIMTask.self, from: JSONSerialization.data(withJSONObject: record))
+    }
 
     /// The original calendar with one more component before its end.
     private static func calendar(adding component: [String]) -> [String] {

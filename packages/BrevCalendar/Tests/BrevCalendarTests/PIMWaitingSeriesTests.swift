@@ -66,6 +66,10 @@ struct PIMWaitingSeriesTests {
             // The series gets through, and the changed occurrence does not.
             await fixture.refuse(after: provider == .google ? 2 : 1, ServerRefusal(status: 503))
             #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).deferredCount == 1)
+            if provider == .calDAV {
+                // One object has one version. Without it, a write would replace the object unchecked.
+                #expect(try await Set(fixture.cached().map(\.providerVersion)) == ["\"v1\""])
+            }
         }
         // The calendar offers a changed occurrence as an item of its own.
         let changed = try #require(await fixture.cached().first { $0.recurrenceID != nil })
@@ -146,6 +150,32 @@ struct PIMWaitingSeriesTests {
         #expect(try await fixture.queue.allPendingWrites().isEmpty)
         #expect(await fixture.events.replayPendingWrites(for: fixture.source.id) == PIMOfflineWriteReplaySummary())
         #expect(try await fixture.serverEdited().isEmpty)
+    }
+
+    @Test("changes that wait for a series do not stop the user from deleting it", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ])
+    func deletedSeries(provider: PIMSourceProvider) async throws {
+        let fixture = try await Fixture(provider)
+        await fixture.goOffline(true)
+        var series = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        series.location = "Oslo"
+        series = try await fixture.events.update(series, in: fixture.list, source: fixture.source)
+        try await fixture.editOccurrence(of: series, day: 1)
+        await fixture.goOffline(false)
+        // Only the series itself gets through.
+        await fixture.refuse(after: provider == .google ? 2 : 1, ServerRefusal(status: 503))
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).succeededCount == 1)
+        await fixture.goOffline(true)
+        series = try #require(await fixture.cached().first { $0.recurrenceID == nil })
+        try await fixture.events.delete(series, in: fixture.list, source: fixture.source)
+        await fixture.goOffline(false)
+        _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(await fixture.dav.resources.isEmpty)
+        #expect(await fixture.google.cancelled == (provider == .google ? ["g1"] : []))
     }
 
     // MARK: - Fixture

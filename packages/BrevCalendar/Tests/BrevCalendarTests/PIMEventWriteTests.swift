@@ -211,7 +211,7 @@ struct PIMEventWriteTests {
         isAllDay: Bool = false,
         timeZoneIdentifier: String? = nil
     ) -> PIMEvent {
-        PIMEvent(
+        var event = PIMEvent(
             id: PIMEvent.makeID(
                 collectionID: collectionID,
                 providerItemKey: providerItemKey
@@ -227,6 +227,9 @@ struct PIMEventWriteTests {
             isAllDay: isAllDay,
             timeZoneIdentifier: timeZoneIdentifier
         )
+        // A cached CalDAV event always keeps the object it was read from.
+        if providerItemKey.hasPrefix("https://") { event.rawPayload = PIMEventICSWriter.vcalendar(for: event) }
+        return event
     }
 
     private static func makeService(

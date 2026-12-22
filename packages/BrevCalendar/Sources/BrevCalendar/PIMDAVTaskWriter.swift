@@ -175,7 +175,16 @@ public struct PIMDAVTaskWriter: Sendable {
         in collection: PIMCollection,
         credential: CalDAVCredential
     ) async throws -> (body: String, etag: String?, resourceURL: URL)? {
-        let resourceURL = try Self.resourceURL(forUID: task.uid ?? task.providerItemKey, collection: collection)
+        try await object(
+            at: Self.resourceURL(forUID: task.uid ?? task.providerItemKey, collection: collection), credential: credential
+        )
+    }
+
+    /// Reads the object at `resourceURL`, or `nil` when nothing is there.
+    func object(
+        at resourceURL: URL,
+        credential: CalDAVCredential
+    ) async throws -> (body: String, etag: String?, resourceURL: URL)? {
         var request = URLRequest(url: resourceURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue(credential.authorizationHeaderValue, forHTTPHeaderField: "Authorization")
         let (data, response) = try await send(request)

@@ -205,6 +205,8 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         case rawPayload
         case providerUpdatedAt
         case syncedAt
+        /// The zone that times without one were read in.
+        case localTimeZone
     }
 
     public init(from decoder: Decoder) throws {
@@ -231,6 +233,27 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         syncedAt = try container.decode(Date.self, forKey: .syncedAt)
         recurrenceID = try container.decodeIfPresent(Date.self, forKey: .recurrenceID)
         if !container.contains(.recurrenceID) { recurrenceID = recurrenceIDFromPayload }
+        if let name = try container.decodeIfPresent(String.self, forKey: .localTimeZone),
+           name != ICSParser.localTimeZone.identifier, let zone = TimeZone(identifier: name) {
+            moveLocalTimes(from: zone)
+        }
+    }
+
+    /// A time without a zone follows the device. A record from before the device moved would otherwise name
+    /// an occurrence that its payload no longer has, and a due time that looks edited.
+    private mutating func moveLocalTimes(from zone: TimeZone) {
+        guard let rawPayload, rawPayload.contains("BEGIN:VTODO") else { return }
+        let before = ICSParser.parseTasks(from: rawPayload, localTimeZone: zone)
+        guard let index = PIMTaskICSWriter.editedComponent(for: self, in: before) else { return }
+        let now = ICSParser.parseTasks(from: rawPayload)[index]
+        recurrenceID = now.recurrenceID ?? recurrenceID
+        guard let due, !isDueDateOnly, now.due != before[index].due else { return }
+        // The due time may be an edit that waits in the queue. It keeps its time of day too.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let clock = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: due)
+        calendar.timeZone = ICSParser.localTimeZone
+        self.due = calendar.date(from: clock) ?? due
     }
 
     /// Records cached before `recurrenceID` was stored still have the values they were read with,
@@ -264,6 +287,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         try container.encodeIfPresent(rawPayload, forKey: .rawPayload)
         try container.encodeIfPresent(providerUpdatedAt, forKey: .providerUpdatedAt)
         try container.encode(syncedAt, forKey: .syncedAt)
+        try container.encode(ICSParser.localTimeZone.identifier, forKey: .localTimeZone)
     }
 
     public static func == (lhs: PIMTask, rhs: PIMTask) -> Bool {

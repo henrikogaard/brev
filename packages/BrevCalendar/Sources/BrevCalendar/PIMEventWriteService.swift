@@ -498,7 +498,7 @@ public actor PIMEventWriteService {
             // user's changes from later ones on the server.
             queued.rawPayload = target.rawPayload ?? document
             record = try await storeResource(
-                PIMEventICSWriter.calendarData(for: target, into: document, dtstamp: now()),
+                calendarData(for: target, into: document, stored: stored),
                 for: target, etag: target.providerVersion,
                 in: collection, source: source, superseding: supersedingID
             )
@@ -524,6 +524,27 @@ public actor PIMEventWriteService {
         guard let stored, stored.providerVersion == event.providerVersion, let raw = stored.rawPayload
         else { return event.rawPayload }
         return raw
+    }
+
+    /// The object to edit. A change that was queued before its event was sent comes without one, so it is read
+    /// from the server. Writing the event without its object would replace everything else in there.
+    private func document(for event: PIMEvent, stored: PIMEvent?, credential: CalDAVCredential) async throws -> String {
+        if let document = Self.document(for: event, stored: stored) { return document }
+        let saved = try await mapDAVError {
+            try await davWriter.object(at: PIMDAVEventWriter.hrefURL(for: event), credential: credential)
+        }
+        guard let saved, event.providerVersion == nil || event.providerVersion == saved.etag else { throw WriteError.conflict }
+        return saved.body
+    }
+
+    /// The stored object with an edited event in it. Throws when the object does not hold the event.
+    private func calendarData(for event: PIMEvent, into document: String, stored: PIMEvent?) throws -> String {
+        guard let ics = PIMEventICSWriter.calendarData(
+            for: event, into: document,
+            // An occurrence that was read as a changed one has to be there. Adding it would give it two.
+            addingOccurrence: stored?.recurrenceID == nil, dtstamp: now()
+        ) else { throw WriteError.conflict }
+        return ics
     }
 
     /// Caches every event in a written object, since one resource holds a series and its changed
@@ -586,8 +607,8 @@ public actor PIMEventWriteService {
                     credential: credential
                 )
             }
-            let ics = PIMEventICSWriter.calendarData(
-                for: updated, into: Self.document(for: updated, stored: stored), dtstamp: now()
+            let ics = try await calendarData(
+                for: updated, into: document(for: updated, stored: stored, credential: credential), stored: stored
             )
             let result = try await mapDAVError {
                 try await davWriter.update(
@@ -1085,7 +1106,7 @@ public actor PIMEventWriteService {
     // MARK: - Single-occurrence internals
 
     private struct ResolvedSeriesContext {
-        let master: PIMEvent
+        var master: PIMEvent
         let existingExceptions: [PIMEvent]
         let matchingException: PIMEvent?
     }
@@ -1203,6 +1224,48 @@ public actor PIMEventWriteService {
         )
     }
 
+    /// The stored object with one occurrence changed.
+    private func calendarData(
+        changing occurrence: PIMEvent, originalStart: Date, in resolved: ResolvedSeriesContext
+    ) throws -> String {
+        guard try !Self.holdsOnlyOccurrence(originalStart, in: resolved) else {
+            guard let ics = PIMEventICSWriter.calendarData(
+                for: occurrence, into: resolved.master.rawPayload ?? "", dtstamp: now()
+            ) else { throw WriteError.conflict }
+            return ics
+        }
+        return PIMEventICSWriter.upsertingOccurrenceException(
+            occurrence, originalStart: originalStart, in: resolved.master,
+            existingExceptions: resolved.existingExceptions, dtstamp: now()
+        )
+    }
+
+    /// The stored object without one occurrence.
+    private func calendarData(excluding originalStart: Date, in resolved: ResolvedSeriesContext) throws -> String {
+        _ = try Self.holdsOnlyOccurrence(originalStart, in: resolved)
+        return PIMEventICSWriter.excludingOccurrence(
+            originalStart: originalStart, in: resolved.master,
+            existingExceptions: resolved.existingExceptions, dtstamp: now()
+        )
+    }
+
+    /// Whether the stored object holds this occurrence without its series, as for a guest who was invited to it
+    /// alone. Throws when the change has no place in the object: a rebuilt series would replace everything
+    /// in it, and a changed occurrence that is no longer found would be there twice.
+    private static func holdsOnlyOccurrence(_ originalStart: Date, in resolved: ResolvedSeriesContext) throws -> Bool {
+        let master = resolved.master
+        // A series that was never sent has no object on the server yet.
+        guard !PIMOfflineWriteOperation.isOfflinePendingKey(master.providerItemKey) else { return false }
+        let stored = (master.rawPayload.map(ICSParser.parseEvents) ?? []).filter { $0.uid == master.uid }
+        let hasSeries = stored.contains { $0.recurrenceID == nil }
+        let hasOccurrence = stored.contains { event in
+            event.recurrenceID.map { occurrenceDatesMatch($0, originalStart, isAllDay: master.isAllDay) } ?? false
+        }
+        let wasReadFromObject = resolved.matchingException.map { $0.rawPayload == master.rawPayload } ?? false
+        guard hasOccurrence || (hasSeries && !wasReadFromObject) else { throw WriteError.conflict }
+        return !hasSeries
+    }
+
     private func performUpdateOccurrence(
         _ exception: PIMEvent,
         originalStart: Date,
@@ -1216,6 +1279,8 @@ public actor PIMEventWriteService {
         switch source.provider {
         case .calDAV:
             let credential = try await davCredential(for: source)
+            var resolved = resolved
+            resolved.master.rawPayload = try await document(for: master, stored: nil, credential: credential)
             var normalized = exception
             normalized.uid = master.uid ?? exception.uid ?? master.providerItemKey
             normalized.recurrenceRule = nil
@@ -1230,13 +1295,7 @@ public actor PIMEventWriteService {
                     credential: credential
                 )
             }
-            let updatedICS = PIMEventICSWriter.upsertingOccurrenceException(
-                normalized,
-                originalStart: originalStart,
-                in: master,
-                existingExceptions: resolved.existingExceptions,
-                dtstamp: now()
-            )
+            let updatedICS = try calendarData(changing: normalized, originalStart: originalStart, in: resolved)
             var davTarget = master
             if let preconditionOverride {
                 davTarget.providerVersion = preconditionOverride
@@ -1396,15 +1455,22 @@ public actor PIMEventWriteService {
         switch source.provider {
         case .calDAV:
             let credential = try await davCredential(for: source)
-            let updatedICS = PIMEventICSWriter.excludingOccurrence(
-                originalStart: originalStart,
-                in: master,
-                existingExceptions: resolved.existingExceptions,
-                dtstamp: now()
-            )
+            var resolved = resolved
+            resolved.master.rawPayload = try await document(for: master, stored: nil, credential: credential)
+            let updatedICS = try calendarData(excluding: originalStart, in: resolved)
             var davTarget = master
             if let preconditionOverride {
                 davTarget.providerVersion = preconditionOverride
+            }
+            if ICSParser.parseEvents(from: updatedICS).isEmpty {
+                // RFC 4791 §4.1: an object holds at least one event, so it goes with the last one.
+                try await mapDAVError {
+                    try await davWriter.delete(davTarget, in: collection, credential: credential)
+                }
+                try await replaceItemGroup(
+                    providerItemKey: master.providerItemKey, with: [], sourceID: source.id, collectionID: collection.id
+                )
+                return nil
             }
             let result = try await mapDAVError {
                 try await davWriter.update(
@@ -1498,13 +1564,7 @@ public actor PIMEventWriteService {
             normalized.recurrenceRule = nil
             normalized.recurrenceDescriptor = nil
             normalized.recurrenceID = originalStart
-            let updatedICS = PIMEventICSWriter.upsertingOccurrenceException(
-                normalized,
-                originalStart: originalStart,
-                in: master,
-                existingExceptions: resolved.existingExceptions,
-                dtstamp: now()
-            )
+            let updatedICS = try calendarData(changing: normalized, originalStart: originalStart, in: resolved)
             let mapped = Self.mapDAVCalendarData(
                 updatedICS,
                 href: master.providerItemKey,
@@ -1589,12 +1649,7 @@ public actor PIMEventWriteService {
         let master = resolved.master
         switch source.provider {
         case .calDAV:
-            let updatedICS = PIMEventICSWriter.excludingOccurrence(
-                originalStart: originalStart,
-                in: master,
-                existingExceptions: resolved.existingExceptions,
-                dtstamp: now()
-            )
+            let updatedICS = try calendarData(excluding: originalStart, in: resolved)
             let mapped = Self.mapDAVCalendarData(
                 updatedICS,
                 href: master.providerItemKey,
@@ -1840,6 +1895,7 @@ public actor PIMEventWriteService {
             // Changed occurrences of a new CalDAV series follow it from its temporary key.
             for index in events.indices where events[index].providerItemKey == staleKey {
                 events[index].providerItemKey = event.providerItemKey
+                events[index].providerVersion = event.providerVersion
                 events[index] = reanchored(events[index], in: collection)
             }
         }

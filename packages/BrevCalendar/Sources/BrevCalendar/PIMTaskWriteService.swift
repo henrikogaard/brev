@@ -311,6 +311,8 @@ public actor PIMTaskWriteService {
             let copy = document.flatMap {
                 PIMTaskICSWriter.mergedCalendar(for: draft, into: $0, replacementUID: draft.uid, dtstamp: now())
             }
+            // A list move deletes the original next, so a copy without the rest of it is no copy.
+            if document != nil, copy == nil { throw WriteError.conflict }
             let ics = copy?.ics ?? PIMTaskICSWriter.vcalendar(
                 for: draft,
                 dtstamp: now()
@@ -547,27 +549,16 @@ public actor PIMTaskWriteService {
         var updated = task
         updated.dueIsDateOnly = updated.isDueDateOnly
         let credential = try await davCredential(for: source)
-        let merged = Self.document(for: task, stored: stored).flatMap {
-            PIMTaskICSWriter.mergedCalendar(for: updated, into: $0, dtstamp: now())
-        }
-        // Writing one occurrence on its own would replace the whole series.
-        if merged == nil, task.recurrenceID != nil { throw WriteError.conflict }
-        let ics = merged?.ics ?? PIMTaskICSWriter.vcalendar(for: updated, dtstamp: now())
+        let document = try await document(for: task, stored: stored, credential: credential)
+        guard let merged = PIMTaskICSWriter.mergedCalendar(for: updated, into: document, dtstamp: now())
+        else { throw WriteError.conflict }
         let result = try await mapDAVError {
-            try await davWriter.update(updated, ics: ics, in: collection, credential: credential)
+            try await davWriter.update(updated, ics: merged.ics, in: collection, credential: credential)
         }
-        if let merged {
-            return try await storeResource(
-                merged, href: task.providerItemKey, etag: result.etag,
-                in: collection, source: source, superseding: staleID
-            )
-        }
-        updated.providerVersion = result.etag
-        updated.rawPayload = ics
-        updated.syncedAt = now()
-        let record = reanchored(updated, in: collection)
-        try await store(record, in: collection, superseding: staleID)
-        return record
+        return try await storeResource(
+            merged, href: task.providerItemKey, etag: result.etag,
+            in: collection, source: source, superseding: staleID
+        )
     }
 
     /// The object to edit: the cached one when it has the version this write expects,
@@ -576,6 +567,17 @@ public actor PIMTaskWriteService {
         guard let stored, stored.providerVersion == task.providerVersion, let raw = stored.rawPayload
         else { return task.rawPayload }
         return raw
+    }
+
+    /// The object to edit. A change that was queued before its task was sent comes without one, so it is read
+    /// from the server. Writing the task without its object would replace everything else in there.
+    private func document(for task: PIMTask, stored: PIMTask?, credential: CalDAVCredential) async throws -> String {
+        if let document = Self.document(for: task, stored: stored) { return document }
+        let saved = try await mapDAVError {
+            try await davWriter.object(at: PIMDAVTaskWriter.hrefURL(for: task), credential: credential)
+        }
+        guard let saved, task.providerVersion == nil || task.providerVersion == saved.etag else { throw WriteError.conflict }
+        return saved.body
     }
 
     /// Shows an offline edit in the cache. The queued copy keeps the object the edit started
@@ -949,6 +951,10 @@ public actor PIMTaskWriteService {
     ) async throws -> PIMTask {
         guard target.id != collection.id, target.providerKey != collection.providerKey else { throw WriteError.notWritable }
         try await validateMoveSource(task, in: collection, source: source, replay: supersedingTargetID != nil)
+        var document: String?
+        if source.provider == .calDAV {
+            document = try await self.document(for: task, stored: stored, credential: davCredential(for: source))
+        }
         // A fresh record in the target: provider identity fields reset,
         // user-facing fields carry over. Parent links are list-scoped
         // on Google and UID-scoped on DAV — a moved task re-roots.
@@ -965,7 +971,7 @@ public actor PIMTaskWriteService {
             source: source,
             supersedingLocalID: supersedingTargetID,
             existing: .adoptSameUID,
-            copying: Self.document(for: task, stored: stored)
+            copying: document
         )
     }
 
