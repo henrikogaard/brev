@@ -56,3 +56,6 @@ All visual colors flow through `@Environment(\.brevTheme)` (`BrevTheme` in `pack
 
 - Every user-visible string uses Xcode String Catalogs (`Localizable.xcstrings`): `String(localized:)` / `Text(_:)` in app targets and `String(localized:bundle:.module)` / `Text(_:bundle:.module)` in SPM packages.
 - Bare string literals in `Text`, `NSAlert`, `LocalizedError.errorDescription`, or accessibility labels are prohibited. Every shipped key carries both English (`en`) and Norwegian Bokmål (`nb`) translations without xcstringstool symbol collisions.
+- `scripts/test-localization-coverage.py` (part of `scripts/test.sh --self-tests-only`) compares every literal key with its own module’s catalog. It fails on a missing key or `nb` text, a package call without `bundle: .module`, colliding symbols, or an English singular/plural pair chosen in Swift. Only brand names and sample values are exempt.
+- Counted nouns use plural variations in the catalog. Pass the number, never an English noun or suffix. A sentence with two counted nouns uses one substitution per noun.
+- Errors lead with a localized message. Server or provider text follows only as detail. Backends localize the text they put in `MailBackendError.backendSpecific`.

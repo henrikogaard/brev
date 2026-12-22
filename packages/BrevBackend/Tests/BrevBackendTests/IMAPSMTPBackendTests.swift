@@ -7103,7 +7103,8 @@ struct IMAPSMTPBackendTests {
         #expect(missingSource == nil)
         #expect(health.indexStatus == .ready(messageCount: 2))
         #expect(health.state == .degraded)
-        #expect(health.lastErrorDescription?.contains("1 message body") == true)
+        // CI leaves the catalog uncompiled and gets the key's plural noun, "bodies".
+        #expect(health.lastErrorDescription?.contains("1 message bod") == true)
     }
 
     @Test("rebuild search index backfills duplicate paged messages once")

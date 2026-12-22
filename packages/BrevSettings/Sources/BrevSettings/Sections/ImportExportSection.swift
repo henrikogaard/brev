@@ -393,16 +393,13 @@ struct ImportExportSection: View {
             VStack(alignment: .leading, spacing: BrevSpacing.xs) {
                 SettingsInfoCallout(
                     symbolName: "checkmark.circle",
-                    message: String(localized: "Imported \(count) message\(count == 1 ? "" : "s").", bundle: .module),
+                    message: String(localized: "Imported \(count) messages.", bundle: .module),
                     tone: .success
                 )
                 if !errors.isEmpty {
                     SettingsInfoCallout(
                         symbolName: "exclamationmark.triangle",
-                        message: String(
-                            localized: "\(errors.count) parse error\(errors.count == 1 ? "" : "s") encountered.",
-                            bundle: .module
-                        ),
+                        message: String(localized: "\(errors.count) parse errors encountered.", bundle: .module),
                         tone: .warning
                     )
                 }

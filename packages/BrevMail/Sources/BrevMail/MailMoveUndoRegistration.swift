@@ -119,15 +119,14 @@ enum MailUndoableDelete {
 
     /// Alert copy for a permanent delete confirmation.
     static func permanentDeleteMessage(count: Int, folders: [Folder]) -> String {
-        let noun = count == 1 ? "message" : "messages"
         if folders.contains(where: { $0.role == .trash }) {
             return String(
-                localized: "Permanently delete \(count) \(noun)? They are already in Trash, so this cannot be undone.",
+                localized: "Permanently delete \(count) messages? They are already in Trash, so this cannot be undone.",
                 bundle: .module
             )
         }
         return String(
-            localized: "Permanently delete \(count) \(noun)? There is no Trash for this folder, so this cannot be undone.",
+            localized: "Permanently delete \(count) messages? There is no Trash for this folder, so this cannot be undone.",
             bundle: .module
         )
     }

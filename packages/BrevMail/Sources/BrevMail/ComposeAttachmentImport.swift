@@ -194,8 +194,7 @@ enum ComposeAttachmentImport {
         guard errors.count > 1 else { return first }
 
         let remaining = errors.count - 1
-        let fileLabel = remaining == 1 ? "file" : "files"
-        return "\(first) \(remaining) more \(fileLabel) couldn't be added."
+        return String(localized: "\(first) \(remaining) more files couldn't be added.", bundle: .module)
     }
 
     private static func localizedMessage(for error: any Error, fallback: String) -> String {

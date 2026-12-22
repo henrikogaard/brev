@@ -50,6 +50,8 @@ public enum MailBackendError: Error, Sendable {
     case authenticationRequired
     case notSupported(BackendCapabilities)
     case notFound(id: String)
+    /// The server refused the action. `message` is the provider's own text and is
+    /// shown only as a detail after a localized explanation.
     case permissionDenied(message: String)
     case quotaExceeded
     case rateLimited(retryAfter: TimeInterval?)
@@ -58,6 +60,8 @@ public enum MailBackendError: Error, Sendable {
     /// is locked before first unlock at launch). Distinct from
     /// `authenticationRequired` so callers retry instead of forcing re-sign-in.
     case credentialStoreUnavailable
+    /// Anything else. `message` is shown as is, so pass a localized sentence and
+    /// add raw provider text only as a detail within it.
     case backendSpecific(message: String)
 }
 
@@ -91,7 +95,11 @@ extension MailBackendError: LocalizedError {
         case .notFound(let id):
             String(localized: "Couldn't find \(id).", bundle: .module)
         case .permissionDenied(let message):
-            message
+            if message.isEmpty {
+                String(localized: "The mail server didn't allow this action.", bundle: .module)
+            } else {
+                String(localized: "The mail server didn't allow this action. \(message)", bundle: .module)
+            }
         case .quotaExceeded:
             String(localized: "Mailbox quota exceeded.", bundle: .module)
         case .rateLimited(let retryAfter):
@@ -108,7 +116,7 @@ extension MailBackendError: LocalizedError {
                 bundle: .module
             )
         case .backendSpecific(let message):
-            message
+            message.isEmpty ? String(localized: "The mail account couldn't complete this action.", bundle: .module) : message
         }
     }
 }

@@ -723,6 +723,23 @@
           }
         }
       }
+    },
+    "The Google API this source uses (Calendar, People, or Tasks) is not enabled for Brev's sign-in project. Enable it in Google Cloud Console — reconnecting cannot fix this.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Google API this source uses (Calendar, People, or Tasks) is not enabled for Brev's sign-in project. Enable it in Google Cloud Console — reconnecting cannot fix this."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google-API-et denne kilden bruker (Calendar, People eller Tasks), er ikke slått på for innloggingsprosjektet til Brev. Slå det på i Google Cloud Console. Dette kan ikke løses ved å koble til på nytt."
+          }
+        }
+      }
     }
   },
   "version": "1.0"
