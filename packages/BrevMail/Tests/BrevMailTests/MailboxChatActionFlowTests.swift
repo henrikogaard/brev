@@ -104,7 +104,7 @@ struct MailboxChatActionFlowTests {
         #expect(await executionSpy.callCount == 1)
         #expect(await executionSpy.lastPlanID == plan.id)
         #expect(controller.turns.last == MailboxChatTurnKind.clarification(
-            text: "Deleted 1 message from ada@example.com.",
+            text: oneMessage("Deleted 1 message from ada@example.com."),
             providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
         ))
     }
@@ -142,7 +142,7 @@ struct MailboxChatActionFlowTests {
         #expect(controller.turns == [
             .user("delete all mail from ada@example.com"),
             .clarification(
-                text: "Deleted 1 message from ada@example.com.",
+                text: oneMessage("Deleted 1 message from ada@example.com."),
                 providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
             )
         ])
@@ -156,7 +156,7 @@ struct MailboxChatActionFlowTests {
         #expect(controller.turns == [
             .user("delete all mail from ada@example.com"),
             .clarification(
-                text: "Deleted 1 message from ada@example.com.",
+                text: oneMessage("Deleted 1 message from ada@example.com."),
                 providerLabel: MailboxChatProviderLabelPolicy.actionPlanner()
             )
         ])

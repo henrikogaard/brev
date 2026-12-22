@@ -1342,7 +1342,7 @@ struct SmartMailboxWorkflowsTests {
             if case .clarification(let text, _) = turn { return text }
             return nil
         }
-        #expect(clarificationTexts.contains { $0.contains("Filed 1 receipts") && $0.contains("Receipts") })
+        #expect(clarificationTexts.contains { $0.contains("Filed 1 receipt") && $0.contains("Receipts") })
     }
 
     @Test(

@@ -66,3 +66,12 @@ enum LocalizationCatalogTestSupport {
 
     private struct CatalogNotFound: Error {}
 }
+
+/// The English text about one message. CI leaves the String Catalog uncompiled,
+/// and a lookup there returns the source key with its plural noun.
+func oneMessage(_ text: String) -> String {
+    LocalizationCatalogTestSupport.english(
+        text,
+        uncompiled: text.replacingOccurrences(of: "1 message", with: "1 messages")
+    )
+}
