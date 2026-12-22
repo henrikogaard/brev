@@ -84,6 +84,9 @@ scripts/test-live-smoke-provider-flag.sh
 echo "── Gmail live smoke opt-in ──"
 scripts/test-gmail-live-smoke.sh
 
+echo "── live evidence redaction ──"
+scripts/test-live-evidence-redaction.sh
+
 echo "── synthetic selection profiling harness ──"
 /bin/bash scripts/test-profile-navigation-selection.sh
 

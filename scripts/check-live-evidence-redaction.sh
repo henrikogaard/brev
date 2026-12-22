@@ -1,50 +1,176 @@
 #!/usr/bin/env bash
-# Scan QA evidence files for obvious token/code leaks before sharing.
+# Scan live QA evidence for credentials, addresses and sign-in codes before it
+# is saved, committed or shared. Findings name the file, line and kind only, so
+# the output of this check never repeats the secret it found.
 
 set -euo pipefail
 
+usage() {
+  cat <<'USAGE'
+usage: scripts/check-live-evidence-redaction.sh [--env-file <path>]... <file-or-dir> [more paths...]
+
+Fails (exit 1) when evidence contains OAuth or API tokens, SMTP/IMAP AUTH
+payloads, app passwords, sign-in codes or links, email addresses outside the
+reserved example domains, or the value of a credential variable that is set in
+this shell (BREV_LIVE_*, BREV_GOOGLE_OAUTH_CLIENT_SECRET) or listed in
+--env-file. The env file is read as text and never executed.
+
+Write <redacted>, <hidden> or <email> in place of removed values. Binary files
+are counted but not scanned: look at every screenshot yourself.
+USAGE
+}
+
 if [[ $# -eq 0 ]]; then
-  echo "usage: scripts/check-live-evidence-redaction.sh <file-or-dir> [more paths...]" >&2
+  usage >&2
   exit 2
 fi
-
-failures=0
-
-# High-confidence patterns only (to keep noise low).
-set +e
-raw_matches="$(
-  rg -n -H --color never \
-    -e '(access_token|refresh_token|id_token|authorization_code)[[:space:]]*[:=][[:space:]]*["'"'"']?[A-Za-z0-9._~+/\-=]{8,}' \
-    -e '\bBearer[[:space:]]+[A-Za-z0-9._~+/\-=]{12,}' \
-    -e 'app\.brev://oauth/callback[^[:space:]]*code=' \
-    -e 'eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}' \
-    "$@" 2>&1
-)"
-rg_status=$?
-set -e
-
-if [[ $rg_status -gt 1 ]]; then
-  echo "$raw_matches" >&2
-  echo "check-live-evidence-redaction.sh: scan failed" >&2
-  exit "$rg_status"
+if [[ "$1" == "-h" || "$1" == "--help" ]]; then
+  usage
+  exit 0
 fi
 
-if [[ $rg_status -eq 0 ]]; then
-  while IFS= read -r line; do
-    [[ -z "$line" ]] && continue
-    # Ignore lines already explicitly redacted.
-    if printf '%s\n' "$line" | rg -qi 'redacted|<hidden>|placeholder'; then
-      continue
-    fi
-    printf '%s\n' "$line"
-    failures=$((failures + 1))
-  done <<<"$raw_matches"
-fi
+exec python3 -I - "$@" <<'PY'
+import base64
+import binascii
+import os
+import re
+import sys
 
-if [[ $failures -ne 0 ]]; then
-  echo "check-live-evidence-redaction.sh: $failures potential sensitive line(s) found" >&2
-  echo "Redact before attaching evidence." >&2
-  exit 1
-fi
+NAME = "check-live-evidence-redaction.sh"
+SECRET_NAME = re.compile(r"(PASSWORD|TOKEN|SECRET|EMAIL|USERNAME|CLIENT_ID|ADDRESS|SEND_TO)")
 
-echo "check-live-evidence-redaction.sh: OK (no obvious token/code leaks)"
+paths, env_files = [], []
+arguments = sys.argv[1:]
+while arguments:
+    argument = arguments.pop(0)
+    if argument == "--env-file":
+        if not arguments:
+            sys.exit("%s: --env-file needs a path" % NAME)
+        env_files.append(arguments.pop(0))
+    elif argument.startswith("-"):
+        print("%s: unknown argument: %s" % (NAME, argument), file=sys.stderr)
+        sys.exit(2)
+    else:
+        paths.append(argument)
+if not paths:
+    print("%s: no evidence paths given" % NAME, file=sys.stderr)
+    sys.exit(2)
+
+environment = {
+    key: value for key, value in os.environ.items()
+    if (key.startswith("BREV_LIVE_") and SECRET_NAME.search(key)) or key == "BREV_GOOGLE_OAUTH_CLIENT_SECRET"
+}
+for env_file in env_files:
+    try:
+        with open(env_file, encoding="utf-8") as handle:
+            for line in handle:
+                match = re.match(r"\s*(?:export\s+)?(\w+)\s*=\s*(.*?)\s*$", line)
+                if match and SECRET_NAME.search(match.group(1)):
+                    environment[match.group(1)] = match.group(2).strip("'\"")
+    except OSError as error:
+        print("%s: cannot read env file: %s" % (NAME, error.strerror), file=sys.stderr)
+        sys.exit(2)
+literals = {}
+for key, value in environment.items():
+    if len(value) >= 6:
+        literals[value] = key
+        literals[base64.b64encode(value.encode()).decode().rstrip("=")] = key
+
+PLACEHOLDER = re.compile(r"redacted|hidden|placeholder|example|^<|^\$|^\*+$|^x+$", re.I)
+# Reserved for documentation and tests (RFC 2606, RFC 6761), plus Brev's own fixture domain.
+RESERVED = re.compile(r"(^|\.)(example\.(com|org|net)|example|invalid|test|localhost|brev\.local)$", re.I)
+IMAGE_SUFFIX = re.compile(r"^\d+x\.(png|jpe?g|heic|webp|pdf)$", re.I)
+
+EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,})")
+BASE64 = re.compile(r"[A-Za-z0-9+/]{12,}={0,2}")
+SIGN_IN = re.compile(
+    r"\b(verification|sign[ -]?in|log[ -]?in|one[ -]time|security|2fa|two[ -]factor|otp|passcode)\b"
+    r"|engangskode|bekreftelseskode|verifiseringskode|innlogging(?:skode)?|\bkode\b|\bcode\b", re.I)
+# 4 to 8 characters with a digit, or two short groups. Dates, versions, SHAs and years are not codes.
+CODE = re.compile(r"(?<![\w./:#+\-])(?:\d{4,8}|(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6,8}|\d{3}[ \-]\d{3}|[A-Z0-9]{4}-[A-Z0-9]{4})(?![\w/:%\-]|\.\w)")
+YEAR = re.compile(r"^(19|20)\d\d$")
+DATE = re.compile(r"^(19|20)\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")
+
+VALUE_RULES = [
+    ("OAuth token", re.compile(r"(?:access_token|refresh_token|id_token|authorization_code)\s*[:=]\s*[\"']?([A-Za-z0-9._~+/\-=]{8,})")),
+    ("credential variable", re.compile(r"\b(?:BREV_\w*(?:PASSWORD|TOKEN|SECRET|EMAIL|USERNAME|CLIENT_ID|ADDRESS|SEND_TO)\w*)\s*[:=]\s*[\"']?([^\s\"'`,;)]{4,})")),
+    ("Bearer token", re.compile(r"\bBearer\s+([A-Za-z0-9._~+/\-=]{12,})")),
+    ("OAuth callback", re.compile(r"(?:app\.brev://oauth/callback|http://127\.0\.0\.1:\d+)\S*[?&]code=([^\s&]+)")),
+    ("JWT", re.compile(r"(eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})")),
+    ("provider token", re.compile(r"(\bya29\.[\w.\-]{10,}|\b1//0[\w\-]{16,}|\bGOCSPX-[\w\-]{10,}|\bfmu1-[\w\-]{10,})")),
+    ("AUTH payload", re.compile(r"\bAUTH(?:ENTICATE)?\s+(?:PLAIN|LOGIN|XOAUTH2|OAUTHBEARER)\s+((?=\S*[A-Z0-9=])[A-Za-z0-9+/]{8,}={0,2})(?![\w])")),
+    ("LOGIN command", re.compile(r"\bLOGIN\s+(\"[^\"]+\"|\S+@\S+)\s+\S+")),
+    ("password", re.compile(r"\b(?:password|passord|passwd|passphrase)\s*[:=]\s*[\"']?((?=\S*\d)[^\s\"'`,;)]{6,})", re.I)),
+    ("app password", re.compile(r"(?<![\w\-])([a-z]{4}-[a-z]{4}-[a-z]{4}-[a-z]{4})(?![\w\-])")),
+    ("app password", re.compile(r"\b(?:app|application)[ -](?:specific[ -])?password\b.{0,24}?\b((?:[a-z]{4} ){3}[a-z]{4})\b", re.I)),
+    ("sign-in link", re.compile(r"https?://\S+[?&](?:code|token|otp|ticket|key|sig|signature|oobCode)=([^\s&]{6,})", re.I)),
+]
+
+
+def is_auth_payload(token):
+    """SASL PLAIN and XOAUTH2 payloads, also when a trace prints them on a line of their own."""
+    try:
+        decoded = base64.b64decode(token + "=" * (-len(token) % 4), validate=True)
+    except (binascii.Error, ValueError):
+        return False
+    if decoded.startswith(b"user=") or b"auth=Bearer" in decoded:
+        return True
+    parts = decoded.split(b"\0")
+    return len(parts) == 3 and all(len(part) >= 3 and part.isascii() and part.decode().isprintable() for part in parts[1:])
+
+
+def kinds(line):
+    found = set()
+    for value, key in literals.items():
+        if value in line:
+            found.add("value of " + key)
+    for kind, rule in VALUE_RULES:
+        if any(not PLACEHOLDER.search(match.group(1)) for match in rule.finditer(line)):
+            found.add(kind)
+    for match in EMAIL.finditer(line):
+        if not RESERVED.search(match.group(1)) and not IMAGE_SUFFIX.match(match.group(1)):
+            found.add("email address")
+    if any(is_auth_payload(match.group(0).rstrip("=")) for match in BASE64.finditer(line)):
+        found.add("AUTH payload")
+    for word in SIGN_IN.finditer(line):
+        nearby = line[max(0, word.start() - 48):word.end() + 48]
+        if any(not YEAR.match(match.group(0)) and not DATE.match(match.group(0)) for match in CODE.finditer(nearby)):
+            found.add("possible sign-in code")
+    return sorted(found)
+
+
+files = []
+for path in paths:
+    if os.path.isdir(path):
+        for root, directories, names in os.walk(path):
+            directories.sort()
+            files += [os.path.join(root, name) for name in sorted(names)]
+    elif os.path.isfile(path):
+        files.append(path)
+    else:
+        print("%s: not found: %s" % (NAME, path), file=sys.stderr)
+        sys.exit(2)
+
+failures = scanned = binary = 0
+for path in files:
+    with open(path, "rb") as handle:
+        data = handle.read()
+    if b"\0" in data:
+        binary += 1
+        continue
+    scanned += 1
+    for number, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+        for kind in kinds(line):
+            print("%s:%d: %s" % (path, number, kind))
+            failures += 1
+
+if binary:
+    print("%s: %d binary file(s) not scanned; check them by eye" % (NAME, binary))
+if failures:
+    print("%s: %d potential leak(s) found; redact before saving or sharing" % (NAME, failures), file=sys.stderr)
+    sys.exit(1)
+if not scanned:
+    print("%s: no text evidence was scanned" % NAME, file=sys.stderr)
+    sys.exit(2)
+print("%s: OK (%d text file(s), no obvious leaks)" % (NAME, scanned))
+PY
