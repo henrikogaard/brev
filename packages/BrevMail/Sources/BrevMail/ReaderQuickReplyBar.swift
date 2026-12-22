@@ -389,7 +389,8 @@ struct ReaderQuickReplyBar: View {
     #else
     @ScaledMetric(relativeTo: .body) private var sendGlyphSize: CGFloat = 14
     #endif
-    @Binding private var draftWasSaved: Bool
+    /// What the last failed send said; nil shows the general text.
+    @Binding private var failureMessage: String?
     @Binding private var draftText: String
     @State private var isSending = false
     @Environment(\.brevWorkspace) private var workspace
@@ -405,7 +406,7 @@ struct ReaderQuickReplyBar: View {
         onSend: @escaping (String) async -> Bool,
         onExpand: @escaping (String) -> Void,
         isDisabled: Bool,
-        draftWasSaved: Binding<Bool> = .constant(false),
+        failureMessage: Binding<String?> = .constant(nil),
         draft: Binding<String> = .constant("")
     ) {
         self.targetID = targetID
@@ -413,8 +414,12 @@ struct ReaderQuickReplyBar: View {
         self.onSend = onSend
         self.onExpand = onExpand
         self.isDisabled = isDisabled
-        _draftWasSaved = draftWasSaved
+        _failureMessage = failureMessage
         _draftText = draft
+    }
+
+    private var failureText: String {
+        failureMessage ?? String(localized: "Couldn't send reply.", bundle: .module)
     }
 
     private static var isTouchPlatform: Bool {
@@ -549,15 +554,16 @@ struct ReaderQuickReplyBar: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(theme.danger.color)
                     .accessibilityHidden(true)
-                Text(draftWasSaved
-                    ? String(localized: "Couldn't send. Your reply was saved as a draft.", bundle: .module)
-                    : String(localized: "Couldn't send reply.", bundle: .module))
+                Text(failureText)
                     .brevFont(.caption)
                     .foregroundStyle(theme.danger.color)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, BrevSpacing.md)
             .padding(.vertical, BrevSpacing.xs)
-            .brevGlassCapsule()
+            // The account's explanation can take several lines.
+            .brevGlassSurface(cornerRadius: ReaderQuickReplyLayoutPolicy.inputCornerRadius)
+            .padding(.horizontal, BrevSpacing.md)
         } else if status == .stoppedInBackground {
             Text(ComposeDraftRecoveryNotice.sendStoppedInBackground.message)
                 .brevFont(.caption)
@@ -664,9 +670,7 @@ struct ReaderQuickReplyBar: View {
             case .sent:
                 announce(String(localized: "Sent", bundle: .module))
             case .failed:
-                announce(draftWasSaved
-                    ? String(localized: "Couldn't send. Your reply was saved as a draft.", bundle: .module)
-                    : String(localized: "Couldn't send reply.", bundle: .module))
+                announce(failureText)
             case .stoppedInBackground:
                 announce(ComposeDraftRecoveryNotice.sendStoppedInBackground.message)
             case nil:
@@ -730,7 +734,7 @@ struct ReaderQuickReplyBar: View {
         let draft = $draftText
         let generation = deliveryTracker.advance()
         status = nil
-        draftWasSaved = false
+        failureMessage = nil
         pendingSendText = text
         isSending = true
 
@@ -785,7 +789,7 @@ struct ReaderQuickReplyBar: View {
         isSending = false
         pendingSendText = nil
         if sent {
-            draftWasSaved = false
+            failureMessage = nil
             status = .sent
             Task {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)

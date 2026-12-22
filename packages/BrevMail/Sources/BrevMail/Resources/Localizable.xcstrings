@@ -5154,6 +5154,17 @@
         }
       }
     },
+    "Check your reply": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sjekk svaret ditt"
+          }
+        }
+      }
+    },
     "Check Again": {
       "extractionState": "manual",
       "localizations": {
@@ -20006,6 +20017,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Svaret ditt er lagret i Utkast. Åpne Brev for å prøve igjen."
+          }
+        }
+      }
+    },
+    "Your reply was saved as a draft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Svaret ble lagret som et utkast."
           }
         }
       }

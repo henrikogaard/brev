@@ -252,7 +252,7 @@ public struct BrevMailRootView: View {
     @State private var navigation = MailNavigationState()
     @State private var relatedConversation = RelatedConversationController()
     @State private var readerThreadMemo = ReaderThreadHeadersMemo()
-    @State private var quickReplyDraftWasSaved = false
+    @State private var quickReplyFailureMessage: String?
     @State private var quickReplyDraft = ReaderReplyDraft()
     /// The reading-pane layout held while a reply is docked (#302).
     @State private var dockedReadingPanePresentation: MailRootReadingPanePresentation?
@@ -2840,17 +2840,17 @@ public struct BrevMailRootView: View {
                         onSend: { text in
                             guard quickReplyDraft.beginDelivery(of: reply.draftID) else { return false }
                             defer { quickReplyDraft.endDelivery() }
-                            var result = (sent: false, draftWasSaved: false)
+                            var outcome = NotificationInlineReplyOutcome.failed(draftWasSaved: false)
                             // Tracked so quitting Brev waits for a send under way.
                             await ComposeDismissalSaveTracker.shared.perform {
-                                result = await sendQuickReply(
+                                outcome = await sendQuickReply(
                                     text,
                                     reply: reply,
                                     backend: quickReplyBackend
                                 )
                             }
-                            quickReplyDraftWasSaved = result.draftWasSaved
-                            return result.sent
+                            quickReplyFailureMessage = outcome.quickReplyFailureMessage
+                            return outcome == .sent
                         },
                         onExpand: { text in
                             guard canPresentCompose() else { return }
@@ -2874,7 +2874,7 @@ public struct BrevMailRootView: View {
                             draft.wrappedValue = ""
                         },
                         isDisabled: isCommandMutationBlocked || isComposePresentationBlocked || quickReplyDraft.isDelivering,
-                        draftWasSaved: $quickReplyDraftWasSaved,
+                        failureMessage: $quickReplyFailureMessage,
                         draft: draft
                     )
                 )
@@ -9211,23 +9211,23 @@ public struct BrevMailRootView: View {
         _ userText: String,
         reply: MailRootReplyTarget,
         backend replyBackend: any MailBackend
-    ) async -> (sent: Bool, draftWasSaved: Bool) {
+    ) async -> NotificationInlineReplyOutcome {
         let sourceID = reply.routing.sendingSourceID
         guard replyBackend.capabilities.contains(.smtpOAuth) else {
-            return (false, false)
+            return .failed(draftWasSaved: false)
         }
 
         // A draft save still running for this reply makes the server copy that
         // the send must replace.
         await quickReplyDraft.waitForDraftSave(of: reply.draftID)
         guard let store = try? quickReplyDraftStore(for: reply, accountID: replyBackend.account.id) else {
-            return (false, false)
+            return .failed(draftWasSaved: false)
         }
         let identity = await quickReplyDraft.draftIdentityForSend(of: reply.draftID, in: store)
         guard var draft = quickReplyDraftValue(
             id: identity.id, userText: userText, reply: reply, backend: replyBackend
         ) else {
-            return (false, false)
+            return .failed(draftWasSaved: false)
         }
         // A resend replaces the draft a failed send left, through its server copy.
         draft.remoteID = identity.remoteID
@@ -9251,13 +9251,8 @@ public struct BrevMailRootView: View {
                 }
             }
         )
-        switch outcome {
-        case .sent:
-            quickReplyDraft.forgetSavedDraft(for: reply.draftID)
-            return (true, false)
-        case .failed(let draftWasSaved):
-            return (false, draftWasSaved)
-        }
+        if outcome == .sent { quickReplyDraft.forgetSavedDraft(for: reply.draftID) }
+        return outcome
     }
 
     /// The plain-text reply draft the quick-reply bar sends or saves.
@@ -9423,10 +9418,11 @@ public struct BrevMailRootView: View {
                 }
             }
         )
-        if case .failed(let draftWasSaved) = outcome {
+        if case .failed(let draftWasSaved, let reason) = outcome {
             await notificationCenter.postReplyFailureNotification(
                 route: route,
-                draftWasSaved: draftWasSaved
+                draftWasSaved: draftWasSaved,
+                reason: reason
             )
         }
     }
