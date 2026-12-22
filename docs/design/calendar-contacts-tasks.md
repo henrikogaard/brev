@@ -99,4 +99,4 @@ Brev integrates provider-neutral **Calendar**, **Contacts**, and **Tasks** insid
 
 ## DAV Checks Over Real Sockets
 
-- `BREV_DAV_STUB=1 swift test --package-path packages/BrevCalendar --filter PIMDAVStubServer` starts `scripts/stub-dav-server.py` on a free loopback port and runs discovery, a wrong password, create, edit, series edit, conflict, delete, list move, an expired cursor and a lost answer through the transports the app uses. It needs Python 3 and is skipped otherwise. The stub accepts objects that a stricter server may reject, so a green run is no proof for third-party servers.
+- `BREV_DAV_STUB=1 swift test --package-path packages/BrevCalendar --filter PIMDAVStubServer` starts `scripts/stub-dav-server.py` on a free loopback port and runs discovery, a wrong password, a reconnect, an `https` address without TLS, create, edit, series edit, conflict, delete, list move, an expired cursor and a lost answer through the transports the app uses. It needs Python 3 and is skipped otherwise. The stub accepts objects that a stricter server may reject, so a green run is no proof for third-party servers.
