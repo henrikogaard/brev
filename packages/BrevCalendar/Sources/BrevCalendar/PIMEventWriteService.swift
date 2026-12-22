@@ -382,12 +382,15 @@ public actor PIMEventWriteService {
                     superseding: supersedingLocalID
                 )
             }
+            let saved = await savedObject(ics, after: result, credential: credential)
             draft.providerItemKey = result.resourceURL.absoluteString
-            draft.providerVersion = result.etag
-            draft.rawPayload = ics
-            if original != nil {
+            draft.providerVersion = saved.version
+            draft.rawPayload = saved.body
+            let hasLaterChanges = await isFollowed(operation)
+            if original != nil || (saved.body != ics && !hasLaterChanges) {
                 return try await storeResource(
-                    ics, for: draft, etag: result.etag, in: collection, source: source, superseding: supersedingLocalID
+                    saved.body, for: draft, etag: saved.version, in: collection, source: source,
+                    superseding: supersedingLocalID
                 )
             }
         case .cardDAV:
@@ -683,6 +686,24 @@ public actor PIMEventWriteService {
         return (saved.body, event.providerVersion ?? saved.etag)
     }
 
+    /// The object as the server has it after a save, and its version. A server that alters an object leaves the
+    /// version out of its answer (RFC 4791 §5.3.4), so the object is read once. The version stays unknown when that
+    /// fails.
+    private func savedObject(
+        _ ics: String, after result: PIMDAVEventWriter.WriteResult, credential: CalDAVCredential
+    ) async -> (body: String, version: String?) {
+        func events(in document: String) -> Set<[String]> {
+            Set(ICSParser.parseEvents(from: document).map { [$0.uid ?? "", $0.recurrenceID?.description ?? ""] })
+        }
+        guard result.etag == nil,
+              let saved = try? await davWriter.object(at: result.resourceURL, credential: credential),
+              // A weak ETag does not work as a precondition (RFC 9110 §13.1.1).
+              let version = saved.etag, !version.hasPrefix("W/"),
+              events(in: saved.body) == events(in: ics)
+        else { return (ics, result.etag) }
+        return (saved.body, version)
+    }
+
     // MARK: - Stored objects
 
     /// The object to edit: the cached one when it has the version this write expects,
@@ -791,10 +812,12 @@ public actor PIMEventWriteService {
                     credential: credential
                 )
             }
-            updated.providerVersion = result.etag
+            let saved = await savedObject(ics, after: result, credential: credential)
+            updated.providerVersion = saved.version
             guard await isFollowed(operation) else {
                 return try await storeResource(
-                    ics, for: updated, etag: result.etag, in: collection, source: source, superseding: supersedingID
+                    saved.body, for: updated, etag: saved.version, in: collection, source: source,
+                    superseding: supersedingID
                 )
             }
         case .cardDAV:
@@ -1482,8 +1505,9 @@ public actor PIMEventWriteService {
                 )
             }
         }
+        // A server that has a problem may take the change later, or has it already.
         return .conflicted(
-            reason: .rejectedByServer,
+            reason: PIMOfflineWriteErrorClassifier.mayHaveBeenSaved(error) ? .outcomeUnknown : .rejectedByServer,
             message: error.localizedDescription
         )
     }
@@ -1728,17 +1752,18 @@ public actor PIMEventWriteService {
                     credential: credential
                 )
             }
+            let saved = await savedObject(updatedICS, after: result, credential: credential)
             let mapped = Self.mapDAVCalendarData(
-                updatedICS,
+                saved.body,
                 href: master.providerItemKey,
-                etag: result.etag,
+                etag: saved.version,
                 collection: collection,
                 source: source,
                 syncedAt: now()
             )
             if await isFollowed(operation) {
                 var sent = master
-                sent.providerVersion = result.etag
+                sent.providerVersion = saved.version
                 try await readdress(master.providerItemKey, as: sent, in: collection)
             } else {
                 try await replaceItemGroup(
@@ -1763,7 +1788,7 @@ public actor PIMEventWriteService {
                 sourceID: source.id,
                 collectionID: collection.id,
                 providerItemKey: master.providerItemKey,
-                providerVersion: result.etag,
+                providerVersion: saved.version,
                 uid: normalized.uid,
                 summary: normalized.summary,
                 eventDescription: normalized.eventDescription,
@@ -1781,7 +1806,7 @@ public actor PIMEventWriteService {
                 attachments: normalized.attachments,
                 recurrenceRule: nil,
                 recurrenceID: originalStart,
-                rawPayload: updatedICS,
+                rawPayload: saved.body,
                 providerUpdatedAt: normalized.providerUpdatedAt,
                 syncedAt: now()
             )
@@ -1909,17 +1934,18 @@ public actor PIMEventWriteService {
                     credential: credential
                 )
             }
+            let saved = await savedObject(updatedICS, after: result, credential: credential)
             let mapped = Self.mapDAVCalendarData(
-                updatedICS,
+                saved.body,
                 href: master.providerItemKey,
-                etag: result.etag,
+                etag: saved.version,
                 collection: collection,
                 source: source,
                 syncedAt: now()
             )
             if await isFollowed(operation) {
                 var sent = master
-                sent.providerVersion = result.etag
+                sent.providerVersion = saved.version
                 try await readdress(master.providerItemKey, as: sent, in: collection)
             } else {
                 try await replaceItemGroup(
@@ -1929,7 +1955,7 @@ public actor PIMEventWriteService {
                     collectionID: collection.id
                 )
             }
-            return result.etag
+            return saved.version
 
         case .google:
             master = resolved.master

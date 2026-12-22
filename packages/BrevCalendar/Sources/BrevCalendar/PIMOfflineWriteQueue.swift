@@ -533,7 +533,8 @@ public struct PIMOfflineWriteConflict: Codable, Sendable, Identifiable, Equatabl
         case authenticationRequired
         /// The answer to a create was lost and the provider offers no way to look the item up.
         /// It may already be saved, so only the user can decide to send it again. Also a photo that waits
-        /// for a contact whose photo on the server may come from an earlier attempt.
+        /// for a contact whose photo on the server may come from an earlier attempt, and an event change that
+        /// met a server problem (5xx) on the last of many tries.
         case outcomeUnknown
     }
 
@@ -561,8 +562,8 @@ public struct PIMOfflineWriteConflict: Codable, Sendable, Identifiable, Equatabl
     /// Whether later changes to the same event wait until the user decides about this one.
     ///
     /// They go without it when the server has refused a Retry too, for another reason than a newer version. A
-    /// sync does not help then. The delete that ends a move only applies to the version that was moved, so
-    /// Retry never makes it overwrite anything.
+    /// sync does not help then. A server problem is no refusal, so they still wait after one. The delete that ends a
+    /// move only applies to the version that was moved, so Retry never makes it overwrite anything.
     var holdsLaterChanges: Bool {
         // Without its create, the event has no address on the server.
         if operation.payload.createsItem { return true }
@@ -1150,6 +1151,7 @@ public actor PIMOfflineWriteQueue {
         for index in retried.indices {
             retried[index].resolveLatestPrecondition = !retried[index].isMoveCleanup && !retried[index].payload.isCrossItemMove
             retried[index].lastError = nil
+            retried[index].attemptCount = 0
             retried[index].isSending = false
         }
         let previous = try loadPending(for: sourceID)

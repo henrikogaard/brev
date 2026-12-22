@@ -744,6 +744,56 @@ struct PIMWaitingSeriesTests {
         }
     }
 
+    @Test("a change that meets a server problem again after Retry stays in front of the later ones", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ], [
+        [Change.rename, .rename], [.rename, .moveHour], [.moveHour, .rename], [.edit, .moveHour],
+    ])
+    func failingServer(provider: PIMSourceProvider, changes: [Change]) async throws {
+        let online = try await Fixture(provider)
+        _ = try await online.events.create(online.series(), in: online.list, source: online.source)
+        for (index, change) in changes.enumerated() {
+            try await online.apply(change, number: index)
+        }
+
+        // The user chooses Retry too early. After ten more tries, the change is listed again.
+        for failures in [1, 11] {
+            let fixture = try await Fixture(provider)
+            _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+            let sent = await fixture.writes()
+            await fixture.goOffline(true)
+            try await fixture.apply(changes[0], number: 0)
+            // Every try counts, also without a connection.
+            for _ in 0 ..< 10 {
+                _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+            }
+            try await fixture.apply(changes[1], number: 1)
+            await fixture.goOffline(false)
+            await fixture.refuseNext(ServerRefusal(status: 503))
+            #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).conflictCount == 1)
+            let conflict = try #require(await fixture.queue.allConflicts().first)
+            _ = try await fixture.queue.requeueConflict(id: conflict.id, for: fixture.source.id)
+            for _ in 0 ..< failures {
+                await fixture.refuseNext(ServerRefusal(status: 503))
+                _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+            }
+            #expect(await fixture.writes() == sent, "\(failures)")
+            #expect(try await fixture.queue.allConflicts().count == (failures > 10 ? 1 : 0))
+
+            try await fixture.sync()
+            if let conflict = try await fixture.queue.allConflicts().first {
+                try await fixture.decide(.retry, about: conflict)
+            } else {
+                _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+            }
+            #expect(try await fixture.queue.allConflicts().isEmpty, "\(failures)")
+            #expect(try await fixture.queue.allPendingWrites().isEmpty, "\(failures)")
+            #expect(try await fixture.serverContent() == online.serverContent(), "\(failures)")
+            try await fixture.sync()
+            #expect(try await fixture.shownContent() == online.serverContent(), "\(failures)")
+        }
+    }
+
     @Test("changes to an event that the server never accepts stay with it", arguments: [
         PIMSourceProvider.google, .calDAV,
     ])
@@ -810,8 +860,8 @@ struct PIMWaitingSeriesTests {
 
     @Test("all changes reach a server that does not tell the version it saved", arguments: [
         Change.edit, .delete, .rename, .moveHour,
-    ], [false, true])
-    func missingETag(first: Change, isInterrupted: Bool) async throws {
+    ], [[], [3], [2, 3]])
+    func missingETag(first: Change, refused: [Int]) async throws {
         // The calendar does not show a deleted date, so the user cannot change it.
         let later: [Change] = first == .delete ? [.rename, .moveHour, .remove] : [.edit, .delete, .rename, .moveHour, .remove]
         for second in later {
@@ -827,9 +877,12 @@ struct PIMWaitingSeriesTests {
                 try await online.apply(change, number: index)
             }
             await fixture.goOffline(false)
-            if isInterrupted {
-                // The first change is read and saved. Then the server is busy.
-                await fixture.refuse(after: 2, ServerRefusal(status: 503))
+            if !refused.isEmpty {
+                // The first change is read, saved and read again for its version. The server is busy after that, or
+                // already for the version.
+                for index in refused {
+                    await fixture.refuse(after: index, ServerRefusal(status: 503))
+                }
                 #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).deferredCount == 1)
             }
             _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
@@ -838,6 +891,72 @@ struct PIMWaitingSeriesTests {
             #expect(await fixture.storedLines().filter { $0 != "X-SAVED-BY:the server" } == online.storedLines())
             #expect(await fixture.storedLines().contains("X-SAVED-BY:the server") == (second != .remove))
         }
+    }
+
+    @Test("a change from another device is kept on a server that does not tell the version it saved", arguments: [
+        Change.rename, .edit, .delete, .moveHour, .remove,
+    ], [false, true])
+    func changedElsewhereWithoutETag(later: Change, isSynced: Bool) async throws {
+        let fixture = try await Fixture(.calDAV)
+        await fixture.dav.alterObjects()
+        _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        await fixture.goOffline(true)
+        try await fixture.apply(.rename, number: 0)
+        try await fixture.apply(later, number: 1)
+        await fixture.goOffline(false)
+        await fixture.refuse(after: 3, ServerRefusal(status: 503))
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).succeededCount == 1)
+        await fixture.changeElsewhere(to: "Bergen")
+        if isSynced { try await fixture.sync() }
+
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).conflictCount == 1)
+        #expect(try await fixture.serverPlaces() == ["Bergen"])
+        #expect(try await fixture.serverTitles() == Array(repeating: "Title 0", count: 4))
+
+        try await fixture.sync()
+        try await fixture.decide(.retry, about: #require(await fixture.queue.allConflicts().first))
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(try await fixture.serverPlaces() == (later == .remove ? [] : ["Bergen"]))
+    }
+
+    @Test("the calendar holds what a server stored that does not tell the version", arguments: [Change.rename, .edit, .delete])
+    func storedWithoutETag(change: Change) async throws {
+        let fixture = try await Fixture(.calDAV)
+        await fixture.dav.alterObjects()
+        func expectStoredCopy() async throws {
+            let object = try #require(await fixture.dav.resources[fixture.href])
+            #expect(object.body.contains("X-SAVED-BY"))
+            #expect(try await fixture.cached().allSatisfy { $0.providerVersion == object.etag && $0.rawPayload == object.body })
+        }
+        _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        try await expectStoredCopy()
+        try await fixture.apply(change, number: 0)
+        try await expectStoredCopy()
+
+        // Without the version, this would replace what the other device saved.
+        await fixture.changeElsewhere(to: "Bergen")
+        await #expect(throws: PIMEventWriteService.WriteError.conflict) { try await fixture.apply(.rename, number: 1) }
+        try await fixture.sync()
+        try await fixture.apply(.rename, number: 2)
+        #expect(await fixture.dav.bodies.last?.contains("X-SAVED-BY") == true)
+        #expect(try await fixture.serverPlaces() == ["Bergen"])
+    }
+
+    @Test("the version stays unknown when the object read after a save cannot be used", arguments: [
+        #"W/"v9""#, #""v9""#,
+    ])
+    func unusableObject(etag: String) async throws {
+        let fixture = try await Fixture(.calDAV)
+        let series = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        await fixture.dav.alterObjects()
+        // A weak ETag cannot be sent back, and an object without the event is not what Brev saved.
+        let isWeak = etag.hasPrefix("W/")
+        await fixture.dav.answerNextRead(
+            with: isWeak ? series.rawPayload ?? "" : "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n", etag: etag
+        )
+        try await fixture.apply(.rename, number: 0)
+        #expect(try await fixture.cached().map(\.providerVersion) == [nil])
+        #expect(try await fixture.shown() == Array(repeating: "Title 0", count: 4))
     }
 
     @Test("a version that the server left out is never replaced by an older one", arguments: [
