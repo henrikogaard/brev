@@ -4725,6 +4725,17 @@
         }
       }
     },
+    "Brev is still saving or sending this draft. Try again in a moment.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev lagrer eller sender fortsatt dette utkastet. Prøv igjen om litt."
+          }
+        }
+      }
+    },
     "Brev is checking this account for folders. Your mail will appear here when the first sync finishes.": {
       "extractionState": "manual",
       "localizations": {
@@ -18382,13 +18393,24 @@
         }
       }
     },
-    "This draft was changed in another window, so it was not deleted. Anything you save here becomes a separate draft.": {
+    "This draft is already open in another window.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dette utkastet ble endret i et annet vindu, så det ble ikke slettet. Det du lagrer her, blir et eget utkast."
+            "value": "Dette utkastet er allerede åpent i et annet vindu."
+          }
+        }
+      }
+    },
+    "This draft was changed elsewhere, so it was not deleted. Anything you save here becomes a separate draft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette utkastet ble endret et annet sted, så det ble ikke slettet. Det du lagrer her, blir et eget utkast."
           }
         }
       }

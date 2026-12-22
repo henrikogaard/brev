@@ -122,13 +122,19 @@ enum ComposeMacCloseDecision: Equatable {
 /// Receipt, Remind Me, Send Later or signing and encryption choices.
 /// Body text is left to `ComposeDismissalPolicy.isDirty`,
 /// which ignores the managed signature and the quoted original.
+/// A reopened draft is compared as a whole instead: Brev never rewrites its
+/// body, so any other text is the user's.
 struct ComposeCloseBaseline: Equatable {
     private var opening: ComposeAutoSaveFingerprint
     private var brevRewrittenBodyText: String?
+    private let comparesBodyText: Bool
 
-    /// - Parameter opening: The compose's fingerprint when it opened.
-    init(_ opening: ComposeAutoSaveFingerprint) {
+    /// - Parameters:
+    ///   - opening: The compose's fingerprint when it opened.
+    ///   - comparesBodyText: The compose reopened a saved draft.
+    init(_ opening: ComposeAutoSaveFingerprint, comparesBodyText: Bool = false) {
         self.opening = opening
+        self.comparesBodyText = comparesBodyText
     }
 
     /// Feeds every fingerprint change. The rich editor publishes its own HTML
@@ -162,9 +168,11 @@ struct ComposeCloseBaseline: Equatable {
         opening.attachmentIDs.append(contentsOf: ids)
     }
 
-    /// Whether `current` differs from the opening state outside the body text.
+    /// Whether `current` differs from the opening state, body text included for
+    /// a reopened draft only.
     func hasChanges(comparedWith current: ComposeAutoSaveFingerprint) -> Bool {
-        current.replacingBodyText(with: "") != opening.replacingBodyText(with: "")
+        if comparesBodyText { return current != opening }
+        return current.replacingBodyText(with: "") != opening.replacingBodyText(with: "")
     }
 }
 
@@ -218,8 +226,8 @@ enum ComposeDismissalPolicy {
     /// - Parameters:
     ///   - isSendingOrSaving: A send (after the countdown) or explicit save is
     ///     running. `state.isBusy` also covers AI Writer.
-    ///   - hasWrittenDraftInSession: An autosave or save wrote, or is writing,
-    ///     this compose's draft.
+    ///   - hasWrittenDraftInSession: An autosave, save or send wrote this
+    ///     compose's draft, tried to, or is writing it.
     static func macCloseDecision(
         for state: ComposeDismissalState,
         isSendingOrSaving: Bool,

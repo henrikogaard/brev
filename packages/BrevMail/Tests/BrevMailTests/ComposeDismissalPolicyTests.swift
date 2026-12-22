@@ -438,6 +438,14 @@ struct ComposeDismissalPolicyTests {
         #expect(!baseline.hasChanges(comparedWith: autoSaveSnapshot(bodyText: "Hello\n\n-- \nSignature")))
     }
 
+    @Test("a reopened draft is compared as a whole, body text included")
+    func reopenedDraftComparesBodyText() {
+        let baseline = ComposeCloseBaseline(autoSaveSnapshot(), comparesBodyText: true)
+        #expect(!baseline.hasChanges(comparedWith: autoSaveSnapshot()))
+        #expect(baseline.hasChanges(comparedWith: autoSaveSnapshot(bodyText: "Hello\n\n-- \nSignature")))
+        #expect(baseline.hasChanges(comparedWith: autoSaveSnapshot(requestReadReceipt: true)))
+    }
+
     // MARK: User-authored body
 
     @Test("the quoted original and managed signature do not count as user text")
