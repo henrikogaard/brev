@@ -108,6 +108,8 @@ public protocol GmailAPITransporting: Sendable {
     func updateDraft(id: String, rawMIME: String, threadID: String?) async throws -> GmailDraft
     /// Lists Gmail drafts with their message identifiers.
     func listDrafts(maxResults: Int, pageToken: String?) async throws -> GmailDraftPage
+    /// Looks up a Gmail draft and the message it holds, without the message's content.
+    func getDraft(id: String) async throws -> GmailDraft
     /// Deletes a Gmail draft.
     func deleteDraft(id: String) async throws
     /// Sends an existing Gmail draft.
@@ -875,6 +877,11 @@ public extension GmailAPITransport {
     /// Lists Gmail drafts with their message identifiers.
     func listDrafts(maxResults: Int, pageToken: String?) async throws -> GmailDraftPage {
         try await GmailAPIClient(transport: self).listDrafts(maxResults: maxResults, pageToken: pageToken)
+    }
+
+    /// Looks up a Gmail draft and the message it holds, without the message's content.
+    func getDraft(id: String) async throws -> GmailDraft {
+        try await GmailAPIClient(transport: self).getDraft(id: id)
     }
 
     /// Deletes a Gmail draft.

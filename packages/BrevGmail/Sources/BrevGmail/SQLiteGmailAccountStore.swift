@@ -1894,21 +1894,51 @@ public extension SQLiteGmailAccountStore {
 // exist before the first draft save, but always belongs to an initialized account.
 public extension SQLiteGmailAccountStore {
     /// Reads local compose state by local or current provider draft identity.
-    func draft(accountID: String, draftID: String) async throws -> Draft? {
+    func stagedDraft(accountID: String, draftID: String) async throws -> GmailStagedDraft? {
         try validate(accountID: accountID)
-        return try lock.withLock { try stagedDraft(accountID: accountID, draftID: draftID) }
+        return try lock.withLock { try stagedDraftWithoutLock(accountID: accountID, draftID: draftID) }
     }
 
     /// Commits compose content before the caller reports that staging succeeded.
-    func setDraft(_ draft: Draft, accountID: String) async throws {
+    func setStagedDraft(_ record: GmailStagedDraft, accountID: String) async throws {
         try validate(accountID: accountID)
-        try validate(messageID: draft.id)
-        let bytes = try sealPayload(JSONEncoder().encode(draft))
-        try lock.withLock {
-            try execute("""
-            INSERT INTO gmail_staged_drafts(account_id, draft_id, remote_id, draft_json) VALUES (?, ?, ?, ?)
-            ON CONFLICT(account_id, draft_id) DO UPDATE SET remote_id = excluded.remote_id, draft_json = excluded.draft_json;
-            """, bindings: [.text(accountID), .text(draft.id), .optionalText(draft.remoteID), .blob(bytes)])
+        try validate(messageID: record.draft.id)
+        try lock.withLock { try setStagedDraftWithoutLock(record, accountID: accountID) }
+    }
+
+    /// Reads every stored draft, leaving out a row that cannot be read.
+    func stagedDrafts(accountID: String) async throws -> [GmailStagedDraft] {
+        try stagedDraftRows(accountID: accountID).compactMap(\.record)
+    }
+
+    /// The local IDs of drafts that Gmail may lack. A row that cannot be read counts while it has no Gmail ID.
+    func unsyncedDraftIDs(accountID: String) async throws -> Set<String> {
+        try Set(stagedDraftRows(accountID: accountID)
+            .filter { $0.record?.isUnsynced ?? !$0.hasRemoteID }.map(\.draftID))
+    }
+
+    private func stagedDraftRows(
+        accountID: String
+    ) throws -> [(draftID: String, hasRemoteID: Bool, record: GmailStagedDraft?)] {
+        try validate(accountID: accountID)
+        return try lock.withLock {
+            let statement = try prepare(
+                "SELECT draft_id, remote_id, draft_json FROM gmail_staged_drafts WHERE account_id = ? ORDER BY draft_id;"
+            )
+            defer { sqlite3_finalize(statement) }
+            bind(accountID, to: statement, at: 1)
+            var rows: [(draftID: String, hasRemoteID: Bool, record: GmailStagedDraft?)] = []
+            var status = sqlite3_step(statement)
+            while status == SQLITE_ROW {
+                guard let draftID = string(statement, column: 0) else { throw GmailAccountStoreError.databaseFailure }
+                let record = blob(statement, column: 2).flatMap { bytes in
+                    try? JSONDecoder().decode(GmailStagedDraft.self, from: openPayload(bytes))
+                }
+                rows.append((draftID, string(statement, column: 1) != nil, record))
+                status = sqlite3_step(statement)
+            }
+            guard status == SQLITE_DONE else { throw GmailAccountStoreError.databaseFailure }
+            return rows
         }
     }
 
@@ -1962,7 +1992,7 @@ public extension SQLiteGmailAccountStore {
         try lock.withLock {
             try begin()
             do {
-                let stored = try stagedDraft(accountID: accountID, draftID: draftID)
+                let stored = try stagedDraftWithoutLock(accountID: accountID, draftID: draftID)?.draft
                 let localID = stored?.id ?? draftID
                 let remoteID = stored?.remoteID ?? draftID
                 try execute("DELETE FROM gmail_staged_attachments WHERE account_id = ? AND draft_id IN (?, ?);",
@@ -1989,11 +2019,23 @@ public extension SQLiteGmailAccountStore {
         try execute("DELETE FROM gmail_staged_drafts WHERE account_id = ?;", bindings: [.text(accountID)])
     }
 
-    private func stagedDraft(accountID: String, draftID: String) throws -> Draft? {
+    private func stagedDraftWithoutLock(accountID: String, draftID: String) throws -> GmailStagedDraft? {
         try stagedValue("""
         SELECT draft_json FROM gmail_staged_drafts WHERE account_id = ? AND (draft_id = ? OR remote_id = ?)
         ORDER BY draft_id = ? DESC LIMIT 1;
-        """, values: [accountID, draftID, draftID, draftID], as: Draft.self)
+        """, values: [accountID, draftID, draftID, draftID], as: GmailStagedDraft.self)
+    }
+
+    private func setStagedDraftWithoutLock(_ record: GmailStagedDraft, accountID: String) throws {
+        try execute("""
+        INSERT INTO gmail_staged_drafts(account_id, draft_id, remote_id, draft_json) VALUES (?, ?, ?, ?)
+        ON CONFLICT(account_id, draft_id) DO UPDATE SET remote_id = excluded.remote_id, draft_json = excluded.draft_json;
+        """, bindings: [
+            .text(accountID),
+            .text(record.draft.id),
+            .optionalText(record.draft.remoteID),
+            .blob(sealPayload(JSONEncoder().encode(record)))
+        ])
     }
 
     private func stagedValue<Value: Decodable>(_ sql: String, values: [String], as type: Value.Type) throws -> Value? {
@@ -2132,14 +2174,13 @@ public extension SQLiteGmailAccountStore {
                 DELETE FROM gmail_scheduled_sends WHERE account_id = ? AND draft_id = ?
                     AND attempt_id = ? AND state = 'delivering';
                 """, bindings: [.text(accountID), .text(draftID), .text(attemptID)])
-                guard sqlite3_changes(database) == 1, var draft else { try commit(); return false }
-                var staged = try stagedDraft(accountID: accountID, draftID: draftID)
-                draft.scheduledFor = nil
-                staged?.scheduledFor = nil
-                let canCleanUp = staged.map { sameGmailDraft($0, draft) } ?? true
+                guard sqlite3_changes(database) == 1, let draft else { try commit(); return false }
+                let staged = try stagedDraftWithoutLock(accountID: accountID, draftID: draftID)?.draft
+                let canCleanUp = staged?.hasSameContent(as: draft) ?? true
                 if canCleanUp {
+                    let remoteID = staged?.remoteID ?? draft.remoteID ?? draft.id
                     try execute("DELETE FROM gmail_staged_attachments WHERE account_id = ? AND draft_id IN (?, ?);",
-                                bindings: [.text(accountID), .text(draft.id), .text(draft.remoteID ?? draft.id)])
+                                bindings: [.text(accountID), .text(draft.id), .text(remoteID)])
                     try execute("DELETE FROM gmail_staged_drafts WHERE account_id = ? AND draft_id = ?;",
                                 bindings: [.text(accountID), .text(draft.id)])
                 }
@@ -2192,22 +2233,15 @@ public extension SQLiteGmailAccountStore {
                 guard let submitted = try scheduledDraftWithoutLock(accountID: accountID, draftID: draftID) else {
                     throw GmailScheduledSendError.notFound
                 }
-                var draft = try stagedDraft(accountID: accountID, draftID: draftID) ?? submitted
+                var record = try stagedDraftWithoutLock(accountID: accountID, draftID: draftID)
+                    ?? GmailStagedDraft(draft: submitted, isUnsynced: true)
                 try execute("DELETE FROM gmail_scheduled_sends WHERE account_id = ? AND draft_id = ? AND state <> 'delivering';",
                             bindings: [.text(accountID), .text(draftID)])
                 guard sqlite3_changes(database) == 1 else { throw GmailScheduledSendError.inFlight }
-                draft.scheduledFor = nil
-                try execute("""
-                INSERT INTO gmail_staged_drafts(account_id, draft_id, remote_id, draft_json) VALUES (?, ?, ?, ?)
-                ON CONFLICT(account_id, draft_id) DO UPDATE SET remote_id = excluded.remote_id, draft_json = excluded.draft_json;
-                """, bindings: [
-                    .text(accountID),
-                    .text(draftID),
-                    .optionalText(draft.remoteID),
-                    .blob(sealPayload(JSONEncoder().encode(draft)))
-                ])
+                record.draft.scheduledFor = nil
+                try setStagedDraftWithoutLock(record, accountID: accountID)
                 try commit()
-                return draft
+                return record.draft
             } catch { try? rollback(); throw error }
         }
     }
