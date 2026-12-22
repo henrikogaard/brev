@@ -20,9 +20,7 @@ struct ComposeBackgroundPolicyTests {
         isBusy: Bool = false,
         isUndoSendPending: Bool = false,
         isCompleted: Bool = false,
-        sendingOrSaving: Bool = false,
-        written: Bool = false,
-        matchesLastSave: Bool = false
+        sendingOrSaving: Bool = false
     ) -> ComposeBackgroundDecision {
         ComposeDismissalPolicy.backgroundDecision(
             for: ComposeDismissalState(
@@ -31,9 +29,7 @@ struct ComposeBackgroundPolicyTests {
                 isUndoSendPending: isUndoSendPending,
                 hasCompletedExplicitOperation: isCompleted
             ),
-            isSendingOrSaving: sendingOrSaving,
-            hasWrittenDraftInSession: written,
-            matchesLastSave: matchesLastSave
+            isSendingOrSaving: sendingOrSaving
         )
     }
 
@@ -47,12 +43,6 @@ struct ComposeBackgroundPolicyTests {
     func editedComposeIsSaved() {
         #expect(decision(isDirty: true) == .save)
         #expect(decision(isDirty: true, isBusy: true) == .save)
-        #expect(decision(written: true) == .save, "an autosaved draft follows edits back to the opening state")
-    }
-
-    @Test("a draft that already holds what is on screen is not written again")
-    func savedComposeIsNotSavedAgain() {
-        #expect(decision(isDirty: true, written: true, matchesLastSave: true) == .doNothing)
     }
 
     @Test("leaving Brev during the undo-send countdown keeps the message as a draft instead of sending it")
@@ -60,7 +50,6 @@ struct ComposeBackgroundPolicyTests {
         #expect(decision(isDirty: true, isUndoSendPending: true) == .cancelCountdownThenSave)
         // An untouched mailto: message can be sent too, and exists nowhere else.
         #expect(decision(isUndoSendPending: true) == .cancelCountdownThenSave)
-        #expect(decision(isUndoSendPending: true, written: true, matchesLastSave: true) == .cancelCountdownThenSave)
     }
 
     @Test("a send or save already running is left to finish, never saved beside")
@@ -71,6 +60,6 @@ struct ComposeBackgroundPolicyTests {
 
     @Test("a finished send, save or discard is left alone")
     func completedOperationIsLeftAlone() {
-        #expect(decision(isDirty: true, isCompleted: true, written: true) == .doNothing)
+        #expect(decision(isDirty: true, isCompleted: true) == .doNothing)
     }
 }
