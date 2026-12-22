@@ -718,6 +718,9 @@ public struct MicrosoftGraphMessage: Sendable, Hashable, Codable, Identifiable {
     public let attachments: [MicrosoftGraphAttachment]?
     /// Present on deleted message tombstones in `messages/delta`.
     public let removed: MicrosoftGraphRemovedMarker?
+    /// Header fields a `messages/delta` item left out because they did not change. Empty for every other source,
+    /// and never contains a field that Graph sent as `null` or empty.
+    var omittedHeaderFields: Set<CodingKeys> = []
 
     /// Creates a Graph message model.
     public init(
@@ -774,7 +777,7 @@ public struct MicrosoftGraphMessage: Sendable, Hashable, Codable, Identifiable {
         self.removed = removed
     }
 
-    private enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey {
         case id
         case conversationId
         case parentFolderId
@@ -852,6 +855,44 @@ public struct MicrosoftGraphMessage: Sendable, Hashable, Codable, Identifiable {
             inReplyTo: parsedInReplyTo,
             references: parsedReferences,
             labels: categories ?? []
+        )
+    }
+
+    /// Whether a delta item lacks the fields that Graph includes with every complete message.
+    var isPartial: Bool {
+        !omittedHeaderFields.isDisjoint(with: [.conversationId, .parentFolderId, .receivedDateTime])
+    }
+
+    /// Converts a delta item, taking the fields it left out from the cached header.
+    func toMessageHeader(fallbackFolderID: String, keeping cached: MessageHeader?) -> MessageHeader {
+        let fresh = toMessageHeader(fallbackFolderID: fallbackFolderID)
+        guard let cached, !omittedHeaderFields.isEmpty else { return fresh }
+        func value<Value>(_ field: CodingKeys, _ keyPath: KeyPath<MessageHeader, Value>) -> Value {
+            omittedHeaderFields.contains(field) ? cached[keyPath: keyPath] : fresh[keyPath: keyPath]
+        }
+        return MessageHeader(
+            id: id,
+            threadID: value(.conversationId, \.threadID),
+            folderID: fresh.folderID,
+            from: value(.from, \.from),
+            replyTo: value(.replyTo, \.replyTo),
+            to: value(.toRecipients, \.to),
+            cc: value(.ccRecipients, \.cc),
+            bcc: value(.bccRecipients, \.bcc),
+            subject: value(.subject, \.subject),
+            snippet: value(.bodyPreview, \.snippet),
+            date: value(.receivedDateTime, \.date),
+            internalDate: value(.receivedDateTime, \.internalDate),
+            isRead: value(.isRead, \.isRead),
+            isFlagged: value(.flag, \.isFlagged),
+            isAnswered: cached.isAnswered,
+            isForwarded: cached.isForwarded,
+            hasAttachments: value(.hasAttachments, \.hasAttachments),
+            flagColor: cached.flagColor,
+            messageID: value(.internetMessageId, \.messageID),
+            inReplyTo: fresh.inReplyTo ?? cached.inReplyTo,
+            references: fresh.references ?? cached.references,
+            labels: value(.categories, \.labels)
         )
     }
 
@@ -1219,6 +1260,27 @@ public struct MicrosoftGraphFolderDeltaResult: Sendable, Equatable {
         self.upserted = upserted
         self.removedIDs = removedIDs
         self.deltaLink = deltaLink
+    }
+}
+
+/// Decodes a `messages/delta` item. Graph may send only the changed fields, so this records which are missing.
+struct MicrosoftGraphMessageDeltaItem: Sendable, Codable {
+    let message: MicrosoftGraphMessage
+
+    private static let headerFields: Set<MicrosoftGraphMessage.CodingKeys> = [
+        .conversationId, .parentFolderId, .subject, .bodyPreview, .receivedDateTime, .isRead, .hasAttachments, .flag,
+        .from, .replyTo, .toRecipients, .ccRecipients, .bccRecipients, .internetMessageId, .categories
+    ]
+
+    init(from decoder: any Decoder) throws {
+        var message = try MicrosoftGraphMessage(from: decoder)
+        let container = try decoder.container(keyedBy: MicrosoftGraphMessage.CodingKeys.self)
+        message.omittedHeaderFields = Self.headerFields.filter { !container.contains($0) }
+        self.message = message
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        try message.encode(to: encoder)
     }
 }
 

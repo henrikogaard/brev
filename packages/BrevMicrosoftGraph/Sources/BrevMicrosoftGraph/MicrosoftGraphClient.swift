@@ -815,11 +815,11 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
 
         while let currentURL = nextURL, pageCount < Self.maxPaginationPages {
             pageCount += 1
-            let page: MicrosoftGraphPagedResponse<MicrosoftGraphMessage> = try await sendJSON(
+            let page: MicrosoftGraphPagedResponse<MicrosoftGraphMessageDeltaItem> = try await sendJSON(
                 url: currentURL,
                 method: "GET"
             )
-            for item in page.value {
+            for item in page.value.map(\.message) {
                 if item.removed != nil {
                     removedIDs.append(item.id)
                 } else {

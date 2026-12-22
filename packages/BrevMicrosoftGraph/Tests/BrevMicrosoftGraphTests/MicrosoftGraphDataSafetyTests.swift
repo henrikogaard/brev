@@ -26,6 +26,25 @@ struct MicrosoftGraphDataSafetyTests {
         var accountID: String { source.accountID }
     }
 
+    /// Serves one delta page so the backend sees items exactly as the real client decodes them.
+    private struct DeltaPageTransport: MicrosoftGraphHTTPTransport, MicrosoftGraphAccessTokenProvider {
+        let page: String
+
+        func send(_ request: MicrosoftGraphHTTPRequest) async throws -> MicrosoftGraphHTTPResponse {
+            MicrosoftGraphHTTPResponse(statusCode: 200, headers: [:], body: Data(page.utf8), finalURL: request.url)
+        }
+
+        func accessToken(forceRefresh _: Bool) async throws -> String { "tok" }
+    }
+
+    private static func decodedDelta(_ items: String, token: String) async throws -> MicrosoftGraphMessageDeltaResult {
+        let transport = DeltaPageTransport(
+            page: #"{"value":[\#(items)],"@odata.deltaLink":"\#(deltaBase)?$deltatoken=\#(token)"}"#
+        )
+        return try await MicrosoftGraphClient(transport: transport, tokenProvider: transport)
+            .deltaMessages(folderID: "inbox", scope: .me)
+    }
+
     private static let account = BrevAccount(
         id: BrevAccount.microsoftGraphAccountID(forEmailAddress: "henrik@contoso.com"),
         displayName: "Henrik",
@@ -435,5 +454,68 @@ struct MicrosoftGraphDataSafetyTests {
         try await fixture.backend.refresh(folder: inbox, in: fixture.source)
         #expect(await fixture.client.requestedDeltaLinks == [nil, nil])
         #expect(try await Self.cachedIDs(fixture) == ["keep"])
+    }
+
+    // MARK: Partial delta items
+
+    @Test("a delta item with only the changed fields keeps the rest of the cached header")
+    func partialDeltaKeepsCachedHeader() async throws {
+        let fixture = try await Self.makeFixture()
+        let inbox = try #require(try await fixture.backend.folders().first(where: { $0.role == .inbox }))
+        let cached = MicrosoftGraphMessage(
+            id: "m1", conversationId: "conv-1", parentFolderId: "inbox", subject: "Quote", bodyPreview: "Attached is",
+            receivedDateTime: "2026-12-01T10:00:00Z", isRead: false, hasAttachments: true,
+            flag: MicrosoftGraphFollowupFlag(flagStatus: "flagged"),
+            from: MicrosoftGraphRecipient(correspondent: Correspondent(name: "Alex", email: "alex@contoso.com")),
+            toRecipients: [MicrosoftGraphRecipient(correspondent: Correspondent(email: "henrik@contoso.com"))],
+            ccRecipients: [MicrosoftGraphRecipient(correspondent: Correspondent(email: "bob@contoso.com"))],
+            internetMessageId: "<m1@contoso.com>", categories: ["Projects"]
+        ).toMessageHeader(fallbackFolderID: "inbox")
+        try await fixture.store.upsertMessages([cached], accountID: fixture.accountID, mailboxKey: "me")
+        try await fixture.store.setMessageDeltaLink(
+            "\(Self.deltaBase)?$deltatoken=d0", accountID: fixture.accountID, mailboxKey: "me", folderID: "inbox"
+        )
+        try await fixture.client.queueDeltas([
+            Self.decodedDelta(#"{"id":"m1","isRead":true,"lastModifiedDateTime":"2026-12-20T10:00:00Z"}"#, token: "d1"),
+            Self.decodedDelta(#"{"id":"m1","categories":[]}"#, token: "d2"),
+            Self.decodedDelta(#"{"id":"m1","subject":null}"#, token: "d3")
+        ])
+        func refreshed() async throws -> MessageHeader? {
+            try await fixture.backend.refresh(folder: inbox, in: fixture.source)
+            return try await fixture.store.message(accountID: fixture.accountID, mailboxKey: "me", messageID: "m1")
+        }
+
+        var expected = cached
+        expected.isRead = true
+        #expect(try await refreshed() == expected)
+        // An explicit empty list or null is a change, not a missing field.
+        expected.labels = []
+        #expect(try await refreshed() == expected)
+        let cleared = try #require(try await refreshed())
+        #expect(cleared.subject.isEmpty)
+        #expect(cleared.from == cached.from)
+        #expect(await fixture.client.calls("fetchMessage").isEmpty)
+    }
+
+    @Test("a partial item that is not cached is fetched, and one that is gone is skipped")
+    func partialDeltaFetchesUnknownMessage() async throws {
+        let fixture = try await Self.makeFixture()
+        let inbox = try #require(try await fixture.backend.folders().first(where: { $0.role == .inbox }))
+        await fixture.client.seedMessages([Self.message("m2")], scopeKey: "me")
+        let delta = try await Self.decodedDelta(#"{"id":"m2","isRead":true},{"id":"gone","isRead":true}"#, token: "d1")
+        await fixture.client.queueDeltas([delta, delta])
+
+        await fixture.client.failNext("fetchMessage", with: .networkFailure)
+        let error = await Self.backendError { try await fixture.backend.refresh(folder: inbox, in: fixture.source) }
+        #expect(error?.isNetwork == true)
+        #expect(try await fixture.store.messageDeltaLink(
+            accountID: fixture.accountID, mailboxKey: "me", folderID: "inbox"
+        ) == nil)
+
+        try await fixture.backend.refresh(folder: inbox, in: fixture.source)
+        #expect(try await Self.cachedIDs(fixture) == ["m2"])
+        let header = try await fixture.store.message(accountID: fixture.accountID, mailboxKey: "me", messageID: "m2")
+        #expect(header?.subject == "Subject m2")
+        #expect(header?.from.email == "alex@contoso.com")
     }
 }

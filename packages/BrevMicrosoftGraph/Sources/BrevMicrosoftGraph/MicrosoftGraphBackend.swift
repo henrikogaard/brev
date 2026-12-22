@@ -2174,7 +2174,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             emit(.messagesRemoved(folderID: folder.id, messageIDs: sortedRemovedIDs))
         }
         if !delta.upserted.isEmpty {
-            let headers = delta.upserted.map { $0.toMessageHeader(fallbackFolderID: folder.id) }
+            let headers = try await deltaHeaders(delta.upserted, cached: previous, folder: folder, scope: scope)
             var added: [String] = []
             var updated: [String] = []
             for header in headers {
@@ -2214,6 +2214,31 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                                                   folderID: folder.id)
         }
         emit(.folderRefreshed(folderID: folder.id))
+    }
+
+    /// Merges delta items over the cached headers and fetches partial items that have nothing to merge with.
+    private func deltaHeaders(
+        _ items: [MicrosoftGraphMessage],
+        cached: [MessageHeader],
+        folder: Folder,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws -> [MessageHeader] {
+        var known = Dictionary(cached.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var headers: [MessageHeader] = []
+        for item in items {
+            var complete = item
+            if item.isPartial, known[item.id] == nil {
+                do {
+                    complete = try await client.fetchMessage(id: item.id, scope: scope, includeBody: false)
+                } catch MicrosoftGraphError.notFound {
+                    continue
+                }
+            }
+            let header = complete.toMessageHeader(fallbackFolderID: folder.id, keeping: known[item.id])
+            known[item.id] = header
+            headers.append(header)
+        }
+        return headers
     }
 
     @discardableResult
