@@ -1701,6 +1701,8 @@ public final class JMAPBackend: MailBackend,
                 warnings: warnings
             )
         } catch {
+            // Nobody wrote a read receipt, and the message still offers to send one. It is not a draft to keep.
+            if draft.readReceiptResponse != nil { staging.forget(attempt.draftID, revision: attempt.revision) }
             refreshDraftsList()
             guard let error = error as? JMAPError else { throw error }
             recordSyncFailure(error)

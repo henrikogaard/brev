@@ -421,6 +421,27 @@ struct JMAPDraftVersionTests {
         #expect(others == (elsewhere == .changed ? ["<p>Webmail</p>"] : []))
     }
 
+    @Test("a read receipt that could not be sent does not become a draft")
+    func failedReadReceiptIsNotADraft() async throws {
+        let server = FakeJMAPServer()
+        let backend = try await Self.connected(to: server)
+        // Every attempt gets a new ID.
+        func receipt(_ id: Draft.ID) -> Draft {
+            Draft(id: id, to: [Correspondent(email: "ada@example.org")], subject: "Read: Offer", htmlBody: "",
+                  readReceiptResponse: ReadReceiptResponse(finalRecipient: "me@example.org"))
+        }
+
+        await server.failRequests { _ in throw JMAPError.networkFailure }
+        await #expect(throws: MailBackendError.self) { try await backend.send(draft: receipt("mdn-1")) }
+        await server.failRequests(nil)
+
+        #expect(try await Self.rows(backend).isEmpty)
+        #expect(await backend.unsyncedChangeCount() == 0)
+        _ = try await backend.send(draft: receipt("mdn-2"))
+        #expect(await server.submissions.count == 1)
+        #expect(try await Self.rows(backend).isEmpty)
+    }
+
     @Test("a draft that Brev moved to Trash and another app then restored and sent is not sent again without a warning")
     func sendAfterTrashingStopsOnce() async throws {
         let server = FakeJMAPServer()
