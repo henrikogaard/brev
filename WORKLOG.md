@@ -3,8 +3,13 @@
 ## 2026-12-22 — Unknown outcomes, permanent deletes and missing keys (#278, #281, #284, #239, #3)
 
 - A send, copy or create whose answer was lost has an unknown outcome. Never repeat it automatically. IMAP copies are marked for review before they run. Graph and JMAP sends report possible delivery. Google Tasks and Contacts have no lookup by ID, so those creates wait for the user.
-- A permanent delete needs current proof from the server. JMAP reads `mailboxIds` first and destroys an email only when Trash or Junk is its last mailbox. Graph deletes permanently only from the folder it resolves as `deleteditems`. A folder name never decides this.
+- A permanent delete needs current proof from the server. JMAP destroys emails only through `JMAPClient.removeEmails`, which reads mailboxes and keywords and sends the change with that read as `ifInState`. Trash or Junk must be the last mailbox, an account without Trash needs exactly one mailbox, and an earlier draft version must still have `$draft` and be in Drafts. Graph deletes permanently only from the folder it resolves as `deleteditems`. A folder name never decides this.
 - IMAP and Graph drafts are staged locally before upload. A copy the server never confirmed is listed in Drafts but not uploaded automatically. JMAP staging is in memory only and is lost when Brev quits.
+- Views recognize a draft without a server copy only through `MessageHeader.isOnlyOnThisDevice`. `MailBackend.keepsLocalCopy(of:)` lets a compose window close only when the stored copy equals the draft and Drafts lists it. A selection that contains such a draft stays put as a whole.
+- Graph lists these drafts from `graph_staged_drafts` and never writes them to `graph_messages`, because a full sync would remove them there. Discard needs the confirmed server ID and a matching change key. The change key still needs a live Microsoft 365 check.
+- An account whose backend isn't running can't be counted, so the sign-out and removal dialogs warn instead of showing zero.
+- `PIMOfflineWriteQueue.dependents(of:)` alone decides which queued changes belong to a create. A waiting Google contact photo is its own operation, sends no other field and stays behind every other change to that contact.
+- A changed occurrence of a task is found by its `RECURRENCE-ID`, never by comparing fields the person can edit.
 - A Mac compose window closes only after a successful save. On iOS, leaving the app stops the Undo Send countdown, because iOS can cut off a send without a known result.
 - 0.3.0 schedules without a draft revision stay on hold for good. The user cancels them and sends again from Drafts.
 - Each encrypted mail store keeps a one-way fingerprint of its key. Data is discarded only when the fingerprint differs and a row is unreadable. A store without a fingerprint needs at least two encrypted rows and none readable. Agent Memory and the semantic search index have no such recovery yet.
