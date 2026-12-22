@@ -42,6 +42,13 @@ output="$(env -u BREV_LIVE_GMAIL_CLIENT_ID BREV_LIVE_GMAIL_REFRESH_TOKEN="x" "$S
 grep -q "BREV_LIVE_GMAIL_CLIENT_ID" <<<"$output" || fail "the skip line should name the missing variable; got: $output"
 pass "a missing client ID names the variable and skips"
 
+# Credentials alone must not start a live run.
+status=0
+output="$(env BREV_LIVE_GMAIL_REFRESH_TOKEN="x" BREV_LIVE_GMAIL_CLIENT_ID="x" "$SCRIPT" 2>&1)" || status=$?
+[[ $status -eq 2 ]] || fail "credentials without --require-live should exit 2, got $status: $output"
+grep -q -- "--require-live" <<<"$output" || fail "the refusal should name --require-live; got: $output"
+pass "credentials without --require-live are refused"
+
 # --sign-in needs a token file and a client ID.
 status=0
 env -u BREV_LIVE_GMAIL_CLIENT_ID "$SCRIPT" --sign-in >/dev/null 2>&1 || status=$?
