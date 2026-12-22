@@ -63,6 +63,9 @@ echo "── isolated macOS mock profile ──"
 echo "── BrevMail Release guard scope ──"
 python3 scripts/test-mail-release-guard.py
 
+echo "── localization coverage ──"
+python3 scripts/test-localization-coverage.py
+
 echo "── local build versioning ──"
 scripts/test-local-build-version.sh
 
