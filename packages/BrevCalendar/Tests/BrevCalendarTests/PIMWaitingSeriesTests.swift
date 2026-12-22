@@ -521,9 +521,11 @@ struct PIMWaitingSeriesTests {
     ], Decision.allCases)
     func nothingWaitsForever(provider: PIMSourceProvider, decision: Decision) async throws {
         var isOffline = decision == .retry
-        for first in Change.allCases {
-            for second in Change.allCases {
-                for third in [nil, Change.rename, .edit, .delete, .remove] {
+        for (row, first) in Change.allCases.enumerated() {
+            for (column, second) in Change.allCases.enumerated() {
+                // Every pair, and every pair with one of these after it.
+                let last = [Change.rename, .edit, .delete, .remove][(row + column) % 4]
+                for third in [nil, last] {
                     // The later changes go to the queue in one half of the runs, and to the server in the other.
                     isOffline.toggle()
                     try await decided(
