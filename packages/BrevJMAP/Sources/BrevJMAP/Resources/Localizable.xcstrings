@@ -527,6 +527,40 @@
           }
         }
       }
+    },
+    "The message may have been delivered, but the JMAP server did not confirm it. Check Sent before trying again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The message may have been delivered, but the JMAP server did not confirm it. Check Sent before trying again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingen kan ha blitt levert, men JMAP-tjeneren bekreftet det ikke. Sjekk Sendt før du prøver igjen."
+          }
+        }
+      }
+    },
+    "At least one message was no longer in Trash, so Brev did not delete it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "At least one message was no longer in Trash, so Brev did not delete it."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minst én melding lå ikke lenger i papirkurven, så Brev slettet den ikke."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

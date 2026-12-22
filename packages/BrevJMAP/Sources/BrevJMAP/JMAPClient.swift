@@ -87,11 +87,15 @@ public struct JMAPClient: Sendable {
         _ request: JMAPRequest,
         session: JMAPSession
     ) async throws -> JMAPResponse {
+        try await perform(makeHTTPRequest(for: request, session: session))
+    }
+
+    private func makeHTTPRequest(for request: JMAPRequest, session: JMAPSession) async throws -> JMAPHTTPRequest {
         let token = try await tokenProvider.bearerToken()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let payload = try encoder.encode(request)
-        let httpRequest = JMAPHTTPRequest(
+        return JMAPHTTPRequest(
             url: session.apiUrl,
             method: "POST",
             headers: [
@@ -102,6 +106,9 @@ public struct JMAPClient: Sendable {
             body: payload,
             allowCrossOriginRedirects: false
         )
+    }
+
+    private func perform(_ httpRequest: JMAPHTTPRequest) async throws -> JMAPResponse {
         let response = try await transport.send(httpRequest)
         try JMAPSessionClient.validateHTTPStatus(response)
         do {
@@ -421,6 +428,8 @@ public struct JMAPClient: Sendable {
     /// fails after `Email/set` created a staging copy, best-effort destroys the staging copy before rethrowing.
     /// Once `EmailSubmission/set` succeeds, any subsequent error or `notUpdated` failure for the implicit
     /// `onSuccessUpdateEmail` move is reported via `onSuccessUpdateFailed` without failing delivery.
+    /// Throws `JMAPError.deliveryOutcomeUnknown`, and leaves the created email alone, when the request
+    /// was dispatched but the server neither confirmed nor rejected the submission.
     public func createAndSubmitEmail(
         session: JMAPSession,
         accountId: String,
@@ -470,8 +479,8 @@ public struct JMAPClient: Sendable {
             ])
         ]
 
-        let response = try await execute(
-            JMAPRequest(
+        let httpRequest = try await makeHTTPRequest(
+            for: JMAPRequest(
                 using: [JMAPCapability.core, JMAPCapability.mail, JMAPCapability.submission],
                 methodCalls: [
                     JMAPInvocation(name: "Email/set", arguments: emailSetArgs, callID: "es0"),
@@ -480,8 +489,17 @@ public struct JMAPClient: Sendable {
             ),
             session: session
         )
-        let emailSet = try response.response(forCallID: "es0").decodeArguments(JMAPSetResponse.self)
-        try validateSetResponse(emailSet)
+        // Past this point even a cancellation can follow an accepted submission.
+        try Task.checkCancellation()
+        let response: JMAPResponse
+        let emailSet: JMAPSetResponse
+        do {
+            response = try await perform(httpRequest)
+            emailSet = try response.response(forCallID: "es0").decodeArguments(JMAPSetResponse.self)
+            try validateSetResponse(emailSet)
+        } catch {
+            throw Self.submissionFailure(for: error)
+        }
         let createdEmailID = emailSet.created?[creationID]?["id"]?.stringValue
 
         // Inspect `sub0` response tuples strictly in wire order so an error on the implicit
@@ -519,12 +537,14 @@ public struct JMAPClient: Sendable {
                 throw JMAPError.invalidResponse
             }
         } catch {
+            let failure = Self.submissionFailure(for: error)
             // Submission itself failed after Email/set created a staging copy — clean up the orphan copy
-            // without touching any previously saved draft so retries stay clean.
-            if let createdEmailID, !createdEmailID.isEmpty {
+            // without touching any previously saved draft so retries stay clean. With an unknown outcome
+            // the copy may be the delivered message.
+            if failure != .deliveryOutcomeUnknown, let createdEmailID, !createdEmailID.isEmpty {
                 _ = try? await setEmails(session: session, accountId: accountId, destroy: [createdEmailID])
             }
-            throw error
+            throw failure
         }
 
         // RFC 8621 §7.3: onSuccessUpdateEmail produces an implicit Email/set (or error) tuple after
@@ -682,6 +702,17 @@ public struct JMAPClient: Sendable {
             return .methodError(type: failure.type, description: failure.description)
         }
         return nil
+    }
+
+    /// Once a submission is dispatched, only an explicit rejection or a failure to reach the server
+    /// proves that nothing was delivered.
+    private static func submissionFailure(for error: any Error) -> JMAPError {
+        switch error as? JMAPError {
+        case nil, .responseLost, .serverError, .invalidResponse, .methodError(type: "serverPartialFail", _):
+            .deliveryOutcomeUnknown
+        case let known?:
+            known
+        }
     }
 
     private func validateSetResponse(_ response: JMAPSetResponse) throws {

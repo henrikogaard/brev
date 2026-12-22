@@ -123,8 +123,12 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
     case serverError(statusCode: Int)
     /// Server returned an unexpected HTTP status code.
     case httpError(statusCode: Int)
-    /// Underlying network transport failure.
+    /// The request could not reach the server.
     case networkFailure
+    /// The connection failed after the server may have received the request.
+    case responseLost
+    /// A message was handed over for submission, but the server did not confirm the outcome.
+    case deliveryOutcomeUnknown
     /// Server returned malformed or unreadable JMAP JSON.
     case invalidResponse
     /// Session resource did not advertise a primary JMAP mail account.
@@ -133,6 +137,8 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
     case methodError(type: String, description: String?)
     /// Server returned `cannotCalculateChanges`, requiring a full state refresh.
     case cannotCalculateChanges
+    /// A message to delete permanently had been moved out of Trash on the server.
+    case noLongerInTrash
     /// Referenced mailbox, message, or blob could not be found.
     case notFound(id: String)
     /// Attachment or blob exceeded the server's advertised `maxSizeUpload`.
@@ -197,8 +203,13 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
             String(localized: "The JMAP server is temporarily unavailable (HTTP \(statusCode)).", bundle: .module)
         case .httpError(let statusCode):
             String(localized: "The JMAP server rejected the request (HTTP \(statusCode)).", bundle: .module)
-        case .networkFailure:
+        case .networkFailure, .responseLost:
             String(localized: "Brev could not reach the JMAP server.", bundle: .module)
+        case .deliveryOutcomeUnknown:
+            String(
+                localized: "The message may have been delivered, but the JMAP server did not confirm it. Check Sent before trying again.",
+                bundle: .module
+            )
         case .invalidResponse:
             String(localized: "The JMAP server returned a response Brev could not read.", bundle: .module)
         case .missingPrimaryMailAccount:
@@ -207,6 +218,8 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
             String(localized: "The JMAP server reported an error (\(type)).", bundle: .module)
         case .cannotCalculateChanges:
             String(localized: "The JMAP mailbox needs a full refresh.", bundle: .module)
+        case .noLongerInTrash:
+            String(localized: "At least one message was no longer in Trash, so Brev did not delete it.", bundle: .module)
         case .notFound:
             String(localized: "The requested JMAP item could not be found.", bundle: .module)
         case .uploadTooLarge(let limit):
@@ -248,7 +261,7 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
             .rateLimited(retryAfter: retryAfter)
         case .notFound(let id):
             .notFound(id: id)
-        case .networkFailure, .serverError:
+        case .networkFailure, .responseLost, .serverError:
             .network(underlying: localizedDescription)
         case .uploadTooLarge:
             .quotaExceeded
@@ -935,7 +948,7 @@ public struct JMAPEmail: Codable, Equatable, Sendable {
     public let id: String
     public let blobId: String?
     public let threadId: String?
-    public let mailboxIds: [String: Bool]
+    public internal(set) var mailboxIds: [String: Bool]
     public let keywords: [String: Bool]
     public let size: Int
     public let receivedAt: String?

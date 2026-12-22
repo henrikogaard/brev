@@ -1,0 +1,309 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+import BrevBackend
+@testable import BrevJMAP
+import Foundation
+
+/// In-process JMAP server that keeps real mailbox memberships, so a test can check what is left
+/// on the server rather than which patch was sent.
+actor FakeJMAPServer {
+    static let sessionURL = URL(string: "https://jmap.example.org/jmap/session")!
+
+    static let account = BrevAccount(
+        id: BrevAccount.jmapAccountID(forEmailAddress: "kari@example.org"),
+        displayName: "Kari",
+        emailAddress: "kari@example.org",
+        backendIdentifier: BrevAccount.jmapBackendIdentifier,
+        backendDisplayName: BrevAccount.jmapBackendDisplayName
+    )
+    static let sourceID = MailSourceID(accountID: account.id, mailboxID: account.id)
+    static let inbox = Folder(id: "mb-inbox", name: "Inbox", role: .inbox)
+    static let drafts = Folder(id: "mb-drafts", name: "Drafts", role: .drafts)
+    static let trash = Folder(id: "mb-trash", name: "Trash", role: .trash)
+
+    private(set) var emails: [String: [String: JMAPJSONValue]] = [:]
+    private(set) var calls: [JMAPInvocation] = []
+    /// Applied before the server acts on a request, to model a request that never arrives.
+    private var requestFailure: (@Sendable (JMAPRequest) throws -> Void)?
+    /// Applied after the server has acted, to model a lost or damaged reply.
+    private var replyFailure: (@Sendable (JMAPRequest, JMAPHTTPResponse) throws -> JMAPHTTPResponse)?
+    /// Runs once, while the next destroy is on its way to the server.
+    private var destroyInterruption: (@Sendable () async throws -> Void)?
+    private var nextID = 1
+
+    var submissions: [JMAPInvocation] { calls.filter { $0.name == "EmailSubmission/set" } }
+
+    var destroyedIDs: [String] {
+        calls.filter { $0.name == "Email/set" }.flatMap { call -> [String] in
+            guard case .array(let ids) = call.arguments["destroy"] else { return [] }
+            return ids.compactMap(\.stringValue)
+        }
+    }
+
+    func failRequests(_ failure: (@Sendable (JMAPRequest) throws -> Void)?) { requestFailure = failure }
+
+    func alterReplies(_ failure: (@Sendable (JMAPRequest, JMAPHTTPResponse) throws -> JMAPHTTPResponse)?) {
+        replyFailure = failure
+    }
+
+    func interruptNextDestroy(_ action: @escaping @Sendable () async throws -> Void) { destroyInterruption = action }
+
+    func mailboxes(of id: String) -> Set<String>? {
+        emails[id].map { Set($0["mailboxIds"]?.objectValue?.keys.map { $0 } ?? []) }
+    }
+
+    func seed(id: String, in mailboxes: [String], subject: String = "Faktura") {
+        emails[id] = [
+            "id": .string(id),
+            "threadId": .string("t-\(id)"),
+            "mailboxIds": .object(Dictionary(uniqueKeysWithValues: mailboxes.map { ($0, .bool(true)) })),
+            "receivedAt": .string("2026-12-20T09:00:00Z"),
+            "from": .array([.object(["email": .string("post@example.net")])]),
+            "subject": .string(subject)
+        ]
+    }
+
+    /// Files an email somewhere else, as webmail or another device would.
+    func refile(id: String, in mailboxes: [String]) {
+        emails[id]?["mailboxIds"] = .object(Dictionary(uniqueKeysWithValues: mailboxes.map { ($0, .bool(true)) }))
+    }
+
+    /// Deletes an email permanently, as another device would.
+    func remove(id: String) { emails[id] = nil }
+
+    nonisolated func makeBackend(store: (any JMAPAccountStore)? = nil) -> JMAPBackend {
+        JMAPBackend(
+            account: Self.account,
+            sessionURL: Self.sessionURL,
+            tokenProvider: StaticJMAPAccessTokenProvider(token: "test-token"),
+            transport: MockJMAPHTTPTransport { try await self.serve($0) },
+            store: store
+        )
+    }
+
+    private func serve(_ request: JMAPHTTPRequest) async throws -> JMAPHTTPResponse {
+        if let interruption = destroyInterruption,
+           let decoded = try? JSONDecoder().decode(JMAPRequest.self, from: request.body ?? Data()),
+           decoded.methodCalls.contains(where: { $0.arguments["destroy"] != nil }) {
+            destroyInterruption = nil
+            try await interruption()
+        }
+        return try respond(to: request)
+    }
+
+    func respond(to request: JMAPHTTPRequest) throws -> JMAPHTTPResponse {
+        if request.url == Self.sessionURL {
+            return JMAPHTTPResponse(statusCode: 200, body: Self.sessionJSON, finalURL: request.url)
+        }
+        if request.url.path.hasPrefix("/jmap/upload/") {
+            let upload = JMAPBlobUploadResponse(
+                accountId: "u1", blobId: makeID("blob"), type: "text/plain", size: request.body?.count ?? 0
+            )
+            return try JMAPHTTPResponse(statusCode: 201, body: JSONEncoder().encode(upload), finalURL: request.url)
+        }
+        let decoded = try JSONDecoder().decode(JMAPRequest.self, from: request.body ?? Data())
+        try requestFailure?(decoded)
+        calls.append(contentsOf: decoded.methodCalls)
+        var createdIDs: [String: String] = [:]
+        let responses = decoded.methodCalls.flatMap { perform($0, createdIDs: &createdIDs) }
+        let reply = try JMAPHTTPResponse(
+            statusCode: 200,
+            body: JSONEncoder().encode(JMAPResponse(methodResponses: responses, sessionState: "s1")),
+            finalURL: request.url
+        )
+        return try replyFailure?(decoded, reply) ?? reply
+    }
+
+    private func makeID(_ prefix: String) -> String {
+        defer { nextID += 1 }
+        return "\(prefix)-\(nextID)"
+    }
+
+    private func perform(_ call: JMAPInvocation, createdIDs: inout [String: String]) -> [JMAPInvocation] {
+        var arguments: [String: JMAPJSONValue] = ["accountId": .string("u1"), "state": .string("s1")]
+        switch call.name {
+        case "Mailbox/get":
+            arguments["list"] = .array(["inbox", "drafts", "sent", "trash"].map {
+                .object(["id": .string("mb-\($0)"), "name": .string($0.capitalized), "role": .string($0)])
+            })
+        case "Identity/get":
+            arguments["list"] = .array([
+                .object(["id": .string("id-1"), "name": .string("Kari"), "email": .string("kari@example.org")])
+            ])
+        case "Email/query":
+            let mailbox = call.arguments["filter"]?.objectValue?["inMailbox"]?.stringValue ?? ""
+            let ids = emails.keys.sorted().filter { mailboxes(of: $0)?.contains(mailbox) == true }
+            arguments["ids"] = .array(ids.map { .string($0) })
+            arguments["position"] = .int(0)
+            arguments["total"] = .int(ids.count)
+        case "Email/get":
+            var ids = emails.keys.sorted()
+            if case .array(let requested) = call.arguments["ids"] { ids = requested.compactMap(\.stringValue) }
+            arguments["list"] = .array(ids.compactMap { emails[$0].map { .object($0) } })
+            arguments["notFound"] = .array(ids.filter { emails[$0] == nil }.map { .string($0) })
+        case "Email/set":
+            arguments.merge(setEmails(call.arguments, createdIDs: &createdIDs)) { _, new in new }
+        case "EmailSubmission/set":
+            let submission = call.arguments["create"]?.objectValue?["send"]?.objectValue
+            let reference = submission?["emailId"]?.stringValue?.dropFirst() ?? ""
+            guard let emailID = createdIDs[String(reference)],
+                  let patch = call.arguments["onSuccessUpdateEmail"]?.objectValue?["#send"]?.objectValue
+            else {
+                arguments["notCreated"] = .object(["send": .object(["type": .string("invalidProperties")])])
+                break
+            }
+            arguments["created"] = .object(["send": .object(["id": .string(makeID("sub"))])])
+            apply(patch, to: emailID)
+            return [
+                JMAPInvocation(name: call.name, arguments: arguments, callID: call.callID),
+                JMAPInvocation(
+                    name: "Email/set",
+                    arguments: ["accountId": .string("u1"), "updated": .object([emailID: .null])],
+                    callID: call.callID
+                )
+            ]
+        default:
+            return [
+                JMAPInvocation(name: "error", arguments: ["type": .string("unknownMethod")], callID: call.callID)
+            ]
+        }
+        return [JMAPInvocation(name: call.name, arguments: arguments, callID: call.callID)]
+    }
+
+    private func setEmails(
+        _ call: [String: JMAPJSONValue],
+        createdIDs: inout [String: String]
+    ) -> [String: JMAPJSONValue] {
+        var created: [String: JMAPJSONValue] = [:]
+        for (creationID, value) in call["create"]?.objectValue ?? [:] {
+            let id = makeID("email")
+            var email = value.objectValue ?? [:]
+            email["id"] = .string(id)
+            email["receivedAt"] = .string("2026-12-21T09:00:00Z")
+            emails[id] = email
+            createdIDs[creationID] = id
+            created[creationID] = .object(["id": .string(id)])
+        }
+        var updated: [String: JMAPJSONValue] = [:]
+        for (id, patch) in call["update"]?.objectValue ?? [:] {
+            apply(patch.objectValue ?? [:], to: id)
+            updated[id] = .null
+        }
+        var destroyed: [JMAPJSONValue] = []
+        if case .array(let ids) = call["destroy"] {
+            for id in ids.compactMap(\.stringValue) where emails.removeValue(forKey: id) != nil {
+                destroyed.append(.string(id))
+            }
+        }
+        return ["created": .object(created), "updated": .object(updated), "destroyed": .array(destroyed)]
+    }
+
+    private func apply(_ patch: [String: JMAPJSONValue], to id: String) {
+        for (path, value) in patch {
+            let parts = path.split(separator: "/", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else {
+                emails[id]?[path] = value
+                continue
+            }
+            var nested = emails[id]?[parts[0]]?.objectValue ?? [:]
+            nested[parts[1]] = value == .null ? nil : value
+            emails[id]?[parts[0]] = .object(nested)
+        }
+    }
+
+    private static let sessionJSON = Data("""
+    {
+      "capabilities": {
+        "urn:ietf:params:jmap:core": {},
+        "urn:ietf:params:jmap:mail": {},
+        "urn:ietf:params:jmap:submission": {}
+      },
+      "accounts": {
+        "u1": {
+          "name": "kari@example.org",
+          "isPersonal": true,
+          "isReadOnly": false,
+          "accountCapabilities": {
+            "urn:ietf:params:jmap:mail": {},
+            "urn:ietf:params:jmap:submission": {}
+          }
+        }
+      },
+      "primaryAccounts": { "urn:ietf:params:jmap:mail": "u1", "urn:ietf:params:jmap:submission": "u1" },
+      "username": "kari@example.org",
+      "apiUrl": "https://jmap.example.org/jmap/api/",
+      "downloadUrl": "https://jmap.example.org/jmap/download/{accountId}/{blobId}/{name}?accept={type}",
+      "uploadUrl": "https://jmap.example.org/jmap/upload/{accountId}/",
+      "state": "s1"
+    }
+    """.utf8)
+}
+
+/// Serves `FakeJMAPServer` to the production `URLSession` transport without opening a socket.
+final class FakeJMAPURLProtocol: URLProtocol, @unchecked Sendable {
+    typealias Handler = @Sendable (JMAPHTTPRequest) async throws -> JMAPHTTPResponse
+
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var handlers: [String: Handler] = [:]
+
+    /// Returns the production transport wired to `server`.
+    static func makeTransport(for server: FakeJMAPServer) -> URLSessionJMAPHTTPTransport {
+        let key = UUID().uuidString
+        lock.withLock { handlers[key] = { try await server.respond(to: $0) } }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeJMAPURLProtocol.self]
+        configuration.httpAdditionalHeaders = ["X-Fake-JMAP-Server": key]
+        return URLSessionJMAPHTTPTransport(configuration: configuration)
+    }
+
+    override static func canInit(with _: URLRequest) -> Bool { true }
+
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let key = request.value(forHTTPHeaderField: "X-Fake-JMAP-Server") ?? ""
+        guard let url = request.url, let handler = Self.lock.withLock({ Self.handlers[key] }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let forwarded = JMAPHTTPRequest(url: url, method: request.httpMethod ?? "GET", body: Self.body(of: request))
+        Task {
+            do {
+                let reply = try await handler(forwarded)
+                let response = HTTPURLResponse(url: url, statusCode: reply.statusCode, httpVersion: nil, headerFields: nil)
+                if let response {
+                    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                }
+                client?.urlProtocol(self, didLoad: reply.body)
+                client?.urlProtocolDidFinishLoading(self)
+            } catch {
+                client?.urlProtocol(self, didFailWithError: error)
+            }
+        }
+    }
+
+    override func stopLoading() {}
+
+    private static func body(of request: URLRequest) -> Data? {
+        guard let stream = request.httpBodyStream else { return request.httpBody }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 16384)
+        while true {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count > 0 else { return data }
+            data.append(contentsOf: buffer[0 ..< count])
+        }
+    }
+}
