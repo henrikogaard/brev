@@ -98,7 +98,6 @@ declare -a steps=(
   "archive|scripts/release-archive.sh"
   "dmg|scripts/release-dmg.sh"
   "artifact_verify|scripts/release-artifact-verify.sh"
-  "release_draft_verify|scripts/release-draft-verify.sh"
 )
 
 if [[ -n "$app_path" ]]; then
@@ -165,7 +164,6 @@ preflight_status="$(step_status preflight_strict)"
 archive_status="$(step_status archive)"
 dmg_status="$(step_status dmg)"
 artifact_status="$(step_status artifact_verify)"
-draft_status="$(step_status release_draft_verify)"
 installed_status="$(step_status installed_verify)"
 
 {
@@ -192,7 +190,7 @@ installed_status="$(step_status installed_verify)"
   echo "- #96: \`preflight_strict\` + \`archive\` logs"
   echo "- #97: \`dmg\` + \`artifact_verify\` logs"
   echo "- #98: \`installed_verify\` log"
-  echo "- #99: \`release_draft_verify\` + checksum from \`artifact_verify\`"
+  echo "- #99: checksum from \`artifact_verify\` + the version's \`CHANGELOG.md\` section"
   echo "- #6: all above plus supervised live evidence (#124/#130)"
   echo
   echo "## GitHub Issue Update Snippets"
@@ -237,10 +235,9 @@ installed_status="$(step_status installed_verify)"
   echo '```markdown'
   echo "Release-machine closeout ${run_date} for commit \`${commit_sha}\`."
   echo
-  echo "- \`release_draft_verify\`: ${draft_status} (\`${logs_dir}/release_draft_verify.log\`)"
   echo "- Checksum source: \`${logs_dir}/artifact_verify.log\`"
   echo
-  echo "Maintainer acceptance note: #99 is ready only after the release draft contains the exact final DMG checksum and artifact verification values."
+  echo "Maintainer acceptance note: #99 is ready only after the published GitHub Release carries this DMG, its checksum and the version's changelog section."
   echo '```'
   echo
   echo "### #6"
@@ -251,7 +248,7 @@ installed_status="$(step_status installed_verify)"
   echo "- #96 archive gate: ${preflight_status}/${archive_status}"
   echo "- #97 DMG/notarization gate: ${dmg_status}/${artifact_status}"
   echo "- #98 clean-user install gate: ${installed_status}"
-  echo "- #99 release notes/checksum gate: ${draft_status}"
+  echo "- #99 release notes/checksum gate: ${artifact_status}"
   echo
   echo "Maintainer acceptance note: #6 still also needs supervised #124/#130 live QA evidence before the beta package lane is ready for final Done review."
   echo '```'

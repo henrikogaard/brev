@@ -10,8 +10,13 @@ Brev is standards-first and multi-provider behind one `MailBackend` contract:
 | --- | --- | --- | --- |
 | **Generic IMAP / SMTP** | `BrevBackend` + `BrevSyncEngine` | Password / app password, XOAUTH2 (Google/Microsoft), STARTTLS / implicit TLS, RFC 6186 SRV & provider autoconfig | **Shipped** |
 | **Google / Gmail (Native API)** | `BrevGmail` | Platform-specific Google OAuth 2.0 + PKCE (macOS Desktop loopback / iOS reversed client ID) + OpenID UserInfo | **Shipped** |
-| **Microsoft 365 / Outlook** | `BrevMicrosoftGraph` (native Graph v1.0) + `BrevBackend` (OAuth-over-IMAP fallback) | Microsoft OAuth 2.0 + PKCE (`login.microsoftonline.com`) with incremental Graph & shared-mailbox scopes | **Shipped** |
-| **JMAP (Fastmail, Stalwart, Cyrus)** | `BrevJMAP` | Bearer / API token or OAuth 2.0 + RFC 8620 §2 session discovery (`/.well-known/jmap` or explicit HTTPS session URL) | **Shipped** |
+| **Microsoft 365 / Outlook** | `BrevMicrosoftGraph` (native Graph v1.0) + `BrevBackend` (OAuth-over-IMAP fallback) | Microsoft OAuth 2.0 + PKCE (`login.microsoftonline.com`) with incremental Graph & shared-mailbox scopes | **Shipped, not yet tested live** |
+| **JMAP (Fastmail, Stalwart, Cyrus)** | `BrevJMAP` | Bearer / API token or OAuth 2.0 + RFC 8620 §2 session discovery (`/.well-known/jmap` or explicit HTTPS session URL) | **Shipped, not yet tested live** |
+
+*Not yet tested live* means automated tests cover the adapter, but no signed-in
+account or real server has confirmed it. Follow
+[the live acceptance checklist](../qa/live-mail-acceptance.md) before removing
+the label.
 
 ## Native Gmail Adapter (`BrevGmail`)
 
@@ -39,7 +44,7 @@ Brev is standards-first and multi-provider behind one `MailBackend` contract:
 - Optional RFC 5804 ManageSieve support discovered via SRV during setup or configured manually in Settings → Rules for capable accounts.
 - Compiles Brev local rules into a dedicated Brev-managed Sieve script only when the user explicitly chooses to sync rules, preserving existing non-Brev scripts untouched.
 
-## Native JMAP Adapter (`BrevJMAP` — Shipped)
+## Native JMAP Adapter (`BrevJMAP` — Shipped, not yet tested live)
 
 - Targets Fastmail (`https://api.fastmail.com/jmap/session`), Stalwart, Cyrus, and any standards-compliant JMAP server (RFC 8620 / RFC 8621).
 - **Strict HTTPS session discovery & auth:** Discovers the RFC 8620 §2 Session resource via `/.well-known/jmap` (for bare domains/hosts) or an explicit HTTPS session URL. Rejects non-HTTPS URLs, embedded URL credentials, and insecure redirects, and strips `Authorization` / `Cookie` headers on cross-origin redirects. API / Bearer tokens live strictly in the system Keychain (`TokenStore`), never in `UserDefaults`, `.brevbackup`, or iCloud preference sync.
@@ -48,7 +53,7 @@ Brev is standards-first and multi-provider behind one `MailBackend` contract:
 - **Delta sync & EventSource SSE:** Maintains JMAP `Mailbox` and `Email` state tokens (persisted across relaunches via `SQLiteJMAPAccountStore`) for incremental `Mailbox/changes` + `Email/changes` sync (falling back cleanly to full refresh on `cannotCalculateChanges`), integrates with `MailboxBackgroundRefreshing` / `CachedMessageHeaderProviding` / `BoundedCachedHeaderProviding` for background-refresh notifications and UI hot paths, and drives `subscribeToChanges()` via RFC 8620 §7.3 `EventSource` SSE (`StateChange`) with clean cancellation and bounded exponential backoff.
 - **RFC 8621 server-side Send-Later (`FUTURERELEASE` / `HOLDUNTIL`):** Parses `maxDelayedSend` (seconds) and `submissionExtensions` (SMTP `FUTURERELEASE`) from the account's `urn:ietf:params:jmap:submission` capability object (RFC 8621 §1.3.2). Exposes `ScheduledSendManaging` via `extensionService(_:)` only when both `maxDelayedSend > 0` and `FUTURERELEASE` are advertised, validates requested `Draft.scheduledFor` dates against `maxDelayedSend`, omits server-set `sendAt`/`undoStatus` on creation per RFC 8621 §7, requests delayed release via `envelope.mailFrom.parameters.HOLDUNTIL` (UTC RFC 3339), and sets `onSuccessUpdateEmail` targeting the account's `scheduled` mailbox (falling back to `sent`) so the JMAP server itself delivers scheduled mail even while Brev is closed.
 
-## Native Microsoft Graph Adapter (`BrevMicrosoftGraph` — Shipped)
+## Native Microsoft Graph Adapter (`BrevMicrosoftGraph` — Shipped, not yet tested live)
 
 - Targets Microsoft 365 / Exchange Online mailboxes (including tenants where IMAP/SMTP is disabled) behind the provider-neutral `MailBackend` contract while preserving explicit Microsoft OAuth-over-IMAP fallback.
 - **Decoupled app wiring:** Follows `BrevGmail`'s closure-injection pattern (`apps/macOS` and `apps/iOS` depend on `BrevMicrosoftGraph` and inject provision/restore/removal closures into `AppSessionFactory.Configuration` so `BrevMail` stays backend-agnostic).

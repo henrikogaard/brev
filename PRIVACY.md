@@ -1047,8 +1047,8 @@ provider's own synchronization settings apply.
 - **Usage analytics, screen-view counts, button-click counts, time-
   in-app.** Brev contains no analytics libraries. Verifiable.
 - **Crash reports.** No automatic crash reporting. If you want to
-  send a crash report, you choose to do so manually by attaching
-  the local log file to a GitHub issue. Apple's system-level crash
+  send a crash report, you choose to do so manually by copying it from
+  Apple's Console app into a GitHub issue. Apple's system-level crash
   reporting (which you can opt out of in macOS Settings → Privacy
   → Analytics) is outside Brev's control.
 - **Your contacts.** When you allow Contacts access, Brev reads local
@@ -1137,6 +1137,11 @@ provider's own synchronization settings apply.
   timestamps, flags, sync cursors) and IMAP's local full-text search index
   remain protected by OS storage protection (iOS Data Protection / macOS
   FileVault).
+  Some files outside those databases are not encrypted by Brev. For IMAP
+  accounts these are downloaded message bodies, raw message source, folder
+  lists, saved drafts with their attachments, and changes waiting to be sent.
+  They are plain JSON files in Brev's own storage area and rely on the same OS
+  storage protection. Turn on FileVault to protect them on a Mac.
   Drafts and staged attachment bytes are stored separately from
   evictable cache content; submitted Send Later messages can also keep
   frozen MIME content and delivery state until resolved or removed.
@@ -1156,14 +1161,17 @@ provider's own synchronization settings apply.
   and sync cursors are saved in the app's Application Support directory
   for offline use. Cached contacts can include addresses, notes, dates,
   group membership, and photo bytes when the provider supplied an inline
-  photo or you selected one. Removing a source always clears its
+  photo or you selected one. These files are plain JSON and rely on OS
+  storage protection, not on Brev's own encryption. Removing a source always
+  clears its
   credentials, cursors, and unsent drafts; you choose whether to delete
   its readable cached content or retain it disconnected.
 - **Avatar cache:** in-memory cache for the current app session plus
   local SQLite cache in the app's Caches directory. You can clear it
   from Settings → Privacy & Security → Privacy → "Clear cached avatars."
-- **Logs:** local file at `~/Library/Logs/Brev/brev.log` (macOS)
-  or app container (iOS). Never transmitted automatically.
+- **Logs:** Brev writes diagnostic messages to Apple's system log on your
+  device. It keeps no log file of its own and never sends logs anywhere. macOS
+  and iOS remove old entries.
 - **Files you export:** mail exports and `.brevbackup` packages are
   written to a location you choose. They can contain full messages and
   attachments; deleting Brev does not delete copies you saved elsewhere.

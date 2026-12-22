@@ -130,5 +130,6 @@ and enforced by `scripts/privacy-audit.sh`.
 
 ## Reporting a problem
 
-There is no published security contact yet. Until one exists, report suspected
-vulnerabilities to the maintainer privately rather than in a public issue.
+Report a suspected vulnerability through GitHub's private vulnerability
+reporting, as described in [SECURITY.md](../SECURITY.md). Expect an
+acknowledgement within seven days. Do not open a public issue.

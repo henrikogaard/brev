@@ -42,4 +42,4 @@
 ## 4. Explicitly Open (Not Exercised on macOS)
 
 - Live macOS VoiceOver spoken navigation walkthrough.
-- Physical `DEVELOPMENT_TEAM`-signed iPhone checks and hosted iOS 26.5 snapshot baseline sign-off (see `docs/qa/results/ios-native-acceptance-2026-12-20.md`).
+- Physical `DEVELOPMENT_TEAM`-signed iPhone checks and iOS snapshot reference sign-off (see `docs/qa/results/ios-native-acceptance-2026-12-20.md`).

@@ -22,6 +22,11 @@ Record fixture builds/versions here (no credentials):
 
 Live pass round 2 (2026-09-26, on `fix/imap-smtp-provider-compat`): generic-IMAP macOS lifecycle passed end-to-end (D5/D6 fixed); Google leg still blocked — 2FA was disabled but Google now demands recovery-phone device verification (SMS/call to ••55, trusted device, or recovery-number confirmation); needs Henrik — see account-lifecycle doc. iOS live add is env-blocked (unsigned sim build → keychain -34018). G columns and the marked rows remain untested. All iOS/mac stub evidence lives in `docs/qa/pim-parity-stub-dav-2026-09-26/` (screenshots named `ios-*.png`/`mac-*.png`; request logs `requests-baseline.log`, `davstub-mac-run2.log`, `davstub-auth-mac-run2.log`).
 
+Later passes (v2–v8, 2026-10-15 to 2026-10-17) are recorded in
+`docs/qa/pim-parity-v*.md`. This matrix keeps the stub results and only
+summarizes what those passes changed. Google Workspace delivery is still
+untested; a consumer Google account cannot stand in for it.
+
 Stub pass 2026-10-03 (iOS sim, `main` @ ed631a71): rows 2.7, 2.8 and 4.3 (iOS) verified against the authed stub; evidence, request log and observations O7–O12 in `docs/qa/pim-parity-stub-dav-2026-10-03/`.
 
 ## 1. Source lifecycle
@@ -73,7 +78,7 @@ Stub pass 2026-10-03 (iOS sim, `main` @ ed631a71): rows 2.7, 2.8 and 4.3 (iOS) v
 | 4.1 | Mixed Google + DAV sources render together in one surface | ✓* | ✓* | *only the DAV leg exercised (two stub sources share surfaces; Google leg untested — pending live pass); ss_b8f7738e + ss_81a7b1a7 same session (mac); iOS agenda/contacts render both stub sources same session |
 | 4.2 | A mutation on one source never writes to another account | ✓ | ✓ | all app writes scoped: .ics under /cal/u/, .vcf under /card/u/ only; log L21–47 (mac) + iOS baseline L28–45, zero cross-prefix writes |
 | 4.3 | Background refresh picks up remote changes without relaunch | ⚠ | ✓ | macOS: `POST /__control/add` injected a new event while app ran; no REPORT for ~90–120 s (no background pickup observed); manual "Sync Now" immediately issued REPORT → event appeared. Pre-dates the #135 scheduler; not re-run since (observation O3). iOS 2026-10-03 (post-#135): "Background sync" ON → `/__control/add` at 19:52:54 → unprompted REPORT ≈19:54:00 and ≈19:59:20 (5-min fetch cadence); opening the agenda issued no request and the injected event rendered; ios-30/31-*.png, requests.log L18–22 |
-| 4.4 | Partial-provider outage degrades only that source's surface | ✓ | | macOS: second stub :8644 (auth) added → killed → only that source shows "Failed · transportFailed"; :8643 cal/contacts/tasks stay Ready; mac-partial-outage.png |
+| 4.4 | Partial-provider outage degrades only that source's surface | ✓ | ✓* | *iOS 2026-10-17 (v8): Radicale down → both of its sources failed, then recovered after restart and Sync now; a second source staying Ready was not checked. macOS: second stub :8644 (auth) added → killed → only that source shows "Failed · transportFailed"; :8643 cal/contacts/tasks stay Ready; mac-partial-outage.png |
 | 4.5 | Expired sync cursor triggers resync that preserves healthy cache | ✓ | | POST expire-sync → L55 REPORT w/ stale token → 403 valid-sync-token → L56 resync → 207; surfaces stayed healthy |
 | 4.6 | Full resync after cache clear restores all synced items | ✓ | | macOS: §1.9 removal (delete cached data) + reconnect → source Ready, all seeded items re-cached; davstub-mac-run2.log L1–5 re-discovery PROPFINDs → 207; mac-source-reconnect.png. (Also: 403-triggered full resync re-fetched all members, log L56.) |
 
@@ -83,7 +88,7 @@ Stub pass 2026-10-03 (iOS sim, `main` @ ed631a71): rows 2.7, 2.8 and 4.3 (iOS) v
 |---|-------|:---:|:---:|----------|
 | 5.1 | Accessibility readback (VoiceOver) on calendar + contacts | | | ✓ | | macOS: VoiceOver reads agenda rows fully ("9:00 AM – 10:00 AM, QA recurring — retitled, Stub Calendar") and contact list rows resolve through the list + "Contact details, scroll area" detail pane; ss_9506c732, ss_d1225e17. iOS untested (sim Accessibility Inspector not exercised) |
 | 5.2 | Dynamic Type / text scaling renders without truncation | | ✓ | | iOS: UITextContentSizeCategory AccessibilityXL — inbox, contacts list, and calendar empty state render without truncation or clipped controls; ios-xltype-root.png, ios-xltype-contacts.png, ios-xltype-calendar.png. macOS row untested (no per-app text-size control) |
-| 5.3 | Localization spot-check (non-English locale) | | | ✓* | | macOS relaunched with `-AppleLanguages '(nb)'`: all catalogs ship `en` only (BrevMail Localizable.xcstrings: 497 strings, `en` sole localization) → English fallback everywhere, no broken layout; *catalogs have no translations to spot-check |
+| 5.3 | Localization spot-check (non-English locale) | | | ✓* | | 2026-09-26, macOS with `-AppleLanguages '(nb)'`: the catalogs were English only, so there was nothing to check. Norwegian Bokmål has shipped since. *A new `nb` pass over Calendar, Contacts and Tasks is still needed; `scripts/test-localization-coverage.py` now reports untranslated strings |
 | 5.4 | Reduced motion honored on animations | | | ✓ | | `NSReduceMotionEnabled` set globally; Calendar/Contacts/Tasks views contain no `withAnimation`/`.animation` transitions (grep-clean) — nothing animates to suppress; `MessageListRefreshArrivalEffect` honors `accessibilityReduceMotion` for the one animated PIM-adjacent effect |
 | 5.5 | Full keyboard navigation (macOS) / keyboard + VoiceOver (iOS) | ✓ | | macOS: arrow keys move selection through contacts list; selection follows focus; mac-contacts-keyboard-select.png |
 
@@ -100,8 +105,8 @@ Stub pass 2026-10-03 (iOS sim, `main` @ ed631a71): rows 2.7, 2.8 and 4.3 (iOS) v
 
 | Layer | Result | Where |
 |-------|--------|-------|
-| Implementation | | merged PRs #56–#78 |
-| Automated tests | ✓ | CI green on main as of c86c691 |
+| Implementation | ✓ | `BrevCalendar`, `BrevMail` Calendar/Contacts/Tasks; see [the design document](../design/calendar-contacts-tasks.md) |
+| Automated tests | ✓ | Required `Build` checks on every merge to `main` |
 | Live providers | partial / blocked | Generic IMAP/SMTP: full lifecycle pass on `fix/imap-smtp-provider-compat` — macOS (add → inbox → send/receive → reconnect → remove, keychain clean) AND iOS (signed sim build: add → inbox → self-send → relaunch-restore → remove). Google: blocked at recovery-phone device verification (2FA disabled) — needs Henrik; see account-lifecycle-2026-09-26.md |
 | macOS runtime | stub DAV complete | this matrix, mac column |
 | iOS runtime | stub DAV complete | this matrix, iOS column |

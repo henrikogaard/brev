@@ -3,7 +3,8 @@
 - **Date:** 2026-12-20
 - **Source:** `main` `d564e0bd` (`chore/backlog-qa-round2`)
 - **Host & Runtime:** `studio-devbox` (Apple Silicon, macOS 27.3, Xcode 27.2) — `iPhone 18 Pro` (**iOS 27.2 Simulator**).
-  - **Runtime labeling note (#285):** This run exercises the local **iOS 27.2** simulator runtime and does **not** prove hosted **iOS 26.5** pixel snapshot parity (which runs separately in GitHub Actions `snapshot-test`).
+  - **Runtime labeling note (#285):** This run exercises the local **iOS 27.2** simulator runtime and does **not** prove pixel snapshot parity.
+  - **Correction (2026-12-22):** This note first named a hosted iOS 26.5 run. GitHub Actions `snapshot-test` runs on iOS 26.2, the references were recorded on iOS 27, and the job did not compare pixels at that time.
 - **Build:** `BrevIOS.app` Debug (`CODE_SIGNING_ALLOWED=NO`, `BREV_USE_MOCK=1`, `BREV_MOCK_EXTRA_MESSAGES=25`), installed cleanly on `iPhone 18 Pro` and uninstalled after capture.
 
 ## 1. Visually Inspected iOS 27.2 Simulator Checks
@@ -40,4 +41,4 @@ Executed on `studio-devbox` (`iPhone 18 Pro`, iOS 27.2 Simulator) against `BrevM
 - Live touch/VoiceOver gesture walkthrough inside Xcode's interactive simulator GUI (Xcode 27.2 `DeviceHub.app` opened `DevicesSystemUpdater` instead of an interactive simulator screen window; hosted `UIWindow` suites above cover real UIKit/SwiftUI compose, reader, rotation, and Settings behavior).
 - Physical `DEVELOPMENT_TEAM`-signed iPhone verification (Keychain persistence, real-device VoiceOver/Dynamic Type/rotation).
 - macOS VoiceOver spoken navigation walkthrough (macOS High Contrast, Reduced Transparency, Reduced Motion, and live AX tree readback are now proven in `docs/qa/results/macos-native-acceptance-2026-12-20.md` Section 4).
-- Hosted iOS 26.5 Settings snapshot baseline sign-off and final maintainer sign-off.
+- Settings snapshot reference sign-off (recorded on iOS 27; hosted CI runs iOS 26.2) and final maintainer sign-off.
