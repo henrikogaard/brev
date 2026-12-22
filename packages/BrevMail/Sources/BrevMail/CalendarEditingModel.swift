@@ -304,12 +304,24 @@ public final class CalendarEditingModel {
     }
 
     /// Permanently discards a surfaced offline conflict.
-    public func discardConflict(_ conflict: PIMOfflineWriteConflict) async {
+    public func discardConflict(
+        _ conflict: PIMOfflineWriteConflict,
+        restoringWith syncService: PIMEventSyncService?
+    ) async {
         guard let offlineQueue else { return }
-        try? await offlineQueue.discardConflict(
-            id: conflict.id,
-            for: conflict.operation.sourceID
-        )
+        do {
+            try await syncService?.restoreServerCopy(discarding: conflict.operation)
+            try await offlineQueue.discardConflict(
+                id: conflict.id,
+                for: conflict.operation.sourceID
+            )
+            lastError = nil
+        } catch {
+            lastError = String(
+                localized: "The change could not be discarded. \(error.localizedDescription)",
+                bundle: .module
+            )
+        }
         await refreshOfflineQueueState()
     }
 

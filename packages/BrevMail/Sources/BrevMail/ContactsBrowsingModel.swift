@@ -68,7 +68,7 @@ public final class ContactsBrowsingModel {
 
     private let coordinator: PIMSourceCoordinator?
     private let collectionService: PIMCollectionService?
-    private let contactSyncService: PIMContactSyncService?
+    let contactSyncService: PIMContactSyncService?
     private let now: () -> Date
     /// Whether load() finished at least once — deep links ensure the
     /// cache is loaded before they reveal so a cold window cannot

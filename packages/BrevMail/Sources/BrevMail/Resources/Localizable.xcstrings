@@ -17996,6 +17996,17 @@
         }
       }
     },
+    "The change could not be discarded. %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Endringen kunne ikke forkastes. %@"
+          }
+        }
+      }
+    },
     "The display name mentions a different domain from the sender’s address.": {
       "extractionState": "manual",
       "localizations": {

@@ -1122,7 +1122,7 @@ struct CalendarEditingModelTests {
         #expect(model.conflicts.count == 1)
         #expect(model.hasConflicts)
 
-        await model.discardConflict(model.conflicts[0])
+        await model.discardConflict(model.conflicts[0], restoringWith: nil)
         #expect(model.conflicts.isEmpty)
         #expect(!model.hasConflicts)
     }
