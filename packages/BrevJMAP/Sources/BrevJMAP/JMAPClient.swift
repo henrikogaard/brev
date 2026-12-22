@@ -446,6 +446,8 @@ public struct JMAPClient: Sendable {
     struct EmailRemovalResult: Sendable {
         /// Emails that no longer exist.
         var goneIDs: [String] = []
+        /// The part of `goneIDs` that did not exist to begin with.
+        var missingIDs: [String] = []
         /// Emails taken out of one mailbox, with the mailboxes they are still in.
         var takenOut: [JMAPEmail] = []
         /// Emails left as they were.
@@ -480,7 +482,8 @@ public struct JMAPClient: Sendable {
             guard requested.isSubset(of: current.list.map(\.id) + current.notFound) else {
                 throw JMAPError.invalidResponse
             }
-            var result = EmailRemovalResult(goneIDs: current.notFound.filter(requested.contains))
+            let missingIDs = current.notFound.filter(requested.contains)
+            var result = EmailRemovalResult(goneIDs: missingIDs, missingIDs: missingIDs)
             var destroyIDs: [String] = []
             var updates: [String: [String: JMAPJSONValue]] = [:]
             for var email in current.list where requested.contains(email.id) {

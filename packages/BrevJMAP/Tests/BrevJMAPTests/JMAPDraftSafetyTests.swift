@@ -168,6 +168,11 @@ struct JMAPDraftSafetyTests {
         await server.sendElsewhere(id: remoteID)
         _ = try await backend.messages(in: FakeJMAPServer.sent, pageToken: nil)
 
+        if cleanup == .send {
+            // Sending it twice takes a second choice.
+            await #expect(throws: MailBackendError.self) { try await backend.send(draft: draft) }
+            #expect(await server.submissions.isEmpty)
+        }
         try await cleanup.run(on: backend, draft: draft)
 
         #expect(await server.mailboxes(of: remoteID) == ["mb-sent"])
@@ -331,8 +336,8 @@ struct JMAPDraftSafetyTests {
         #expect(await backend.unsyncedChangeCount() == 0)
     }
 
-    @Test("a slower save does not hide newer text that could not be saved")
-    func slowerSaveKeepsNewerUnsavedText() async throws {
+    @Test("a slower save does not hide newer text that could not be saved", arguments: [false, true])
+    func slowerSaveKeepsNewerUnsavedText(discards: Bool) async throws {
         let server = FakeJMAPServer()
         let backend = try await Self.signInAgain(to: server)
         let first = try await backend.save(draft: Self.newDraft(on: backend))
@@ -351,9 +356,23 @@ struct JMAPDraftSafetyTests {
 
         #expect(saved.htmlBody == "<p>Second</p>")
         #expect(await backend.unsyncedChangeCount() == 1)
-        #expect(try await backend.draft(for: first.id, sourceID: Self.sourceID) == newer)
-        #expect(try await backend.draft(for: #require(saved.remoteID), sourceID: Self.sourceID) == newer)
-        #expect(try await backend.localDraftAttachments(for: newer, sourceID: Self.sourceID).count == 1)
+        // The newer text now belongs to the version that is on the server.
+        var expected = newer
+        expected.remoteID = saved.remoteID
+        expected.threadID = saved.threadID
+        #expect(try await backend.draft(for: first.id, sourceID: Self.sourceID) == expected)
+        let savedID = try #require(saved.remoteID)
+        let opened = try #require(await backend.draft(for: savedID, sourceID: Self.sourceID))
+        #expect(opened == expected)
+        #expect(try await backend.localDraftAttachments(for: opened, sourceID: Self.sourceID).count == 1)
+
+        if discards {
+            try await backend.discard(draftID: opened.id, confirmedRemoteID: opened.remoteID, sourceID: Self.sourceID)
+        } else {
+            _ = try await backend.save(draft: opened)
+        }
+        #expect(await server.htmlBodies(in: "mb-drafts") == (discards ? [] : ["<p>Third</p>"]))
+        #expect(await backend.unsyncedChangeCount() == 0)
     }
 
     @Test("signing in again keeps staged drafts, unsaved text and attachments")
