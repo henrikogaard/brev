@@ -179,7 +179,8 @@ enum ComposeDismissalPolicy {
     static func isDirty(current: ComposeDismissalContent, baseline: ComposeDismissalContent) -> Bool {
         let lhs = current.normalized
         let rhs = baseline.normalized
-        return lhs != rhs || !lhs.userBody.utf16.elementsEqual(rhs.userBody.utf16)
+        return lhs != rhs || !lhs.subject.utf16.elementsEqual(rhs.subject.utf16)
+            || !lhs.userBody.utf16.elementsEqual(rhs.userBody.utf16)
     }
 
     /// The outcome of tapping Cancel.

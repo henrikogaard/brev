@@ -45,8 +45,11 @@ enum ComposeDraftRestoration {
             canonical = try await backend.draft(for: draft.remoteID ?? draft.id)
         }
         // ADR-0093: a server-sourced open excuses a missing copy, never a different one.
-        // Draft equality alone accepts canonically equivalent but differently encoded HTML.
-        let matches = canonical.map { $0 == draft && $0.htmlBody.utf16.elementsEqual(draft.htmlBody.utf16) }
+        // Swift equality alone accepts distinct Unicode spellings of the subject and HTML.
+        let matches = canonical.map {
+            $0 == draft && $0.subject.utf16.elementsEqual(draft.subject.utf16)
+                && $0.htmlBody.utf16.elementsEqual(draft.htmlBody.utf16)
+        }
         guard matches ?? isServerSourced else {
             throw MailBackendError.backendSpecific(message: recoveryUnavailableMessage)
         }

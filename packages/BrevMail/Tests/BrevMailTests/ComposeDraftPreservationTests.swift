@@ -1119,8 +1119,46 @@ struct ComposeDraftPreservationTests {
         #expect(try await reader.localDraftAttachments(for: persisted, sourceID: source) == payloads)
     }
 
-    @Test("closing a mounted composer uploads newly attached files with the dismissal draft save")
-    func dismissalCloseUploadsPendingAttachments() async throws {
+    @Test("a failed dismissal write leaves the recovery record in place", arguments: [false, true])
+    func failedDismissalKeepsRecovery(upload: Bool) async throws {
+        let backing = MockBackend()
+        let original = try await backing.save(draft: Draft(
+            id: UUID().uuidString, subject: "Recovered", htmlBody: "<strong>Body</strong>"
+        ))
+        let backend = NormalizingDraftSaveBackend(backing: backing, behavior: upload ? .failUpload : .fail)
+        let harness = try Harness(backend: backend, original: original, recovery: true)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        let before = try #require(harness.storedRecovery)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).txt")
+        defer { if upload { try? FileManager.default.removeItem(at: file) } }
+        if upload {
+            try Data("Keep file".utf8).write(to: file)
+            await mounted.importAttachments(from: [file])
+            harness.host?.layoutSubtreeIfNeeded()
+            #expect(!mounted.handleMacCloseRequest(.window))
+            await harness.render { mounted.hasFailedAttachment || harness.closeCount > 0 }
+            #expect(harness.closeCount == 0)
+            #expect(mounted.hasFailedAttachment)
+            #expect(harness.storedRecovery?.remoteID != before.remoteID)
+        }
+        mounted.close(savingWhileBusy: true)
+        await harness.render { !mounted.isDismissalSaveInFlight }
+        harness.host?.rootView = AnyView(EmptyView())
+        harness.host?.layoutSubtreeIfNeeded()
+        let retained = try #require(harness.storedRecovery)
+        let restored = try await ComposeDraftRestoration.resolveRecovery(
+            snapshot: retained, backend: backend, sourceID: nil
+        )
+        #expect(restored.draft.id == original.id)
+        #expect(restored.draft.htmlBody == original.htmlBody)
+        #expect(await backend.saveAttemptCount() == 1)
+        #expect(harness.completions.isEmpty)
+    }
+
+    @Test("closing a mounted composer uploads newly attached files with the dismissal draft save", arguments: [false, true])
+    func dismissalCloseUploadsPendingAttachments(window: Bool) async throws {
         let backend = MockBackend()
         let mailbox = try await backend.currentMailbox()
         let source = backend.sourceID(for: mailbox)
@@ -1144,10 +1182,15 @@ struct ComposeDraftPreservationTests {
         await mounted.importAttachments(from: [tempURL])
         harness.host?.layoutSubtreeIfNeeded()
 
-        mounted.close()
-        #expect(mounted.isDismissalSaveInFlight)
-        await harness.render { !harness.completions.isEmpty }
+        if window {
+            #expect(!mounted.handleMacCloseRequest(.window))
+        } else {
+            mounted.close()
+            #expect(mounted.isDismissalSaveInFlight)
+        }
+        await harness.render { !harness.completions.isEmpty && harness.closeCount == 1 }
         #expect(!harness.completions.isEmpty)
+        #expect(harness.closeCount == 1)
 
         let saved = try #require(await backend.draft(for: original.remoteID ?? original.id, sourceID: source))
         #expect(saved.attachmentIDs.count == 1)
@@ -1172,6 +1215,7 @@ struct ComposeDraftPreservationTests {
     private final class NormalizingDraftSaveBackend: MailBackend, ScheduledSendManaging, @unchecked Sendable {
         enum Behavior: Equatable {
             case stripIntentFromResponse
+            case failUpload
             case fail
         }
 
@@ -1227,7 +1271,8 @@ struct ComposeDraftPreservationTests {
         }
 
         func uploadAttachment(draftID: String, data: Data, filename: String, mimeType: String) async throws -> String {
-            try await backing.uploadAttachment(draftID: draftID, data: data, filename: filename, mimeType: mimeType)
+            if behavior == .failUpload { throw DraftSaveFailure.failed }
+            return try await backing.uploadAttachment(draftID: draftID, data: data, filename: filename, mimeType: mimeType)
         }
 
         func discard(draftID: String) async throws { try await backing.discard(draftID: draftID) }
@@ -1275,7 +1320,9 @@ struct ComposeDraftPreservationTests {
             save: (Draft) async throws -> Draft
         ) async throws -> Draft {
             guard behavior != .fail else { throw DraftSaveFailure.failed }
-            var saved = try await save(draft)
+            var replacement = draft
+            if behavior == .failUpload { replacement.remoteID = UUID().uuidString }
+            var saved = try await save(replacement)
             if behavior == .stripIntentFromResponse {
                 saved.scheduledFor = nil
                 saved.followUpRequest = nil
