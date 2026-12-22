@@ -511,14 +511,24 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
         ))
     }
 
-    /// Sends an existing draft.
+    /// Sends the message already stored by Gmail.
     public func sendDraft(id: String) async throws -> GmailMessage {
+        try await sendDraft(id: id, message: nil)
+    }
+
+    /// Replaces the saved message and sends it in a single request.
+    public func sendDraft(id: String, rawMIME: String, threadID: String?) async throws -> GmailMessage {
+        try validateRawMIME(rawMIME)
+        return try await sendDraft(id: id, message: GmailRawMessage(rawMIME: rawMIME, threadID: threadID))
+    }
+
+    private func sendDraft(id: String, message: GmailRawMessage?) async throws -> GmailMessage {
         try validateID(id)
         return try await transport.send(
             GmailAPIRequest(
                 method: .post,
                 path: "/users/\(Self.pathComponent(userID))/drafts/send",
-                body: Self.encode(GmailDraftSendRequest(id: id))
+                body: Self.encode(GmailDraftSendRequest(id: id, message: message))
             ),
             decoding: GmailMessage.self
         )
@@ -686,6 +696,7 @@ private struct GmailDraftRequest: Encodable {
 
 private struct GmailDraftSendRequest: Encodable {
     let id: String
+    let message: GmailRawMessage?
 }
 
 private struct GmailSendAsListResponse: Decodable {
