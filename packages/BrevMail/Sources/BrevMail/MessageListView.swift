@@ -3472,18 +3472,31 @@ public struct MessageListView: View {
             finishFolderLoad(request)
         } catch {
             guard canApplyFolderLoadResponse(request) else { return }
-            if isSameFolder, hasLoadedFirstPage, !loadedFolderHeaders.isEmpty {
+            let savedDrafts = await MessageListLoadFailurePolicy.savedDrafts(
+                in: folder, sourceID: request.sourceID ?? workflowSourceID, backend: backend
+            )
+            guard canApplyFolderLoadResponse(request) else { return }
+            let keepsLoadedRows = isSameFolder && hasLoadedFirstPage && !loadedFolderHeaders.isEmpty
+            let rows = MessageListLoadFailurePolicy.rows(
+                loaded: keepsLoadedRows ? loadedFolderHeaders : [], savedDrafts: savedDrafts
+            )
+            if rows.isEmpty {
+                errorMessage = MessageListPresentation.loadErrorMessage(for: error)
+            } else {
                 mutationErrorStatus = MessageListFooterStatus(
                     message: MessageListPresentation.loadErrorMessage(for: error),
                     actionTitle: String(localized: "Try Again", bundle: .module)
                 )
+            }
+            if !keepsLoadedRows || rows.count > loadedFolderHeaders.count {
+                loadedFolderHeaders = rows
+                headers = rows
+                navigation.replaceCurrentFolderHeaders(navigationHeaders(for: rows))
+            }
+            if keepsLoadedRows {
                 finishFolderLoad(request)
                 return
             }
-            errorMessage = MessageListPresentation.loadErrorMessage(for: error)
-            loadedFolderHeaders = []
-            headers = []
-            navigation.replaceCurrentFolderHeaders([])
             nextPageToken = nil
             hasMore = false
             hasPagedBeyondFirstPage = false
