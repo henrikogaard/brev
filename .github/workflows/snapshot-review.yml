@@ -153,3 +153,55 @@ jobs:
             -configuration Debug \
             -destination "$destination" \
             -skipMacroValidation
+
+  ios-ui-walkthrough:
+    name: iPhone UI walkthrough (non-blocking)
+    needs: after-build-queue
+    if: ${{ !cancelled() }}
+    runs-on: xcode-27
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install mise
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
+        with:
+          install: true
+          cache: true
+
+      - name: Select Xcode 27.2
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
+
+      - name: Tuist install
+        uses: ./.github/actions/tuist-install
+
+      - name: Tuist generate
+        run: mise exec -- tuist generate --no-open
+
+      - name: Walk the app on synthetic mail
+        run: |
+          destination="$(.github/snapshots/create-iphone.sh 27.2)"
+          xcodebuild test \
+            -workspace Brev.xcworkspace \
+            -scheme BrevIOSUITests \
+            -destination "$destination" \
+            -resultBundlePath "$RUNNER_TEMP/walkthrough.xcresult" \
+            -skipMacroValidation \
+            -parallel-testing-enabled NO
+
+      - name: Export screenshots, accessibility trees and audit findings
+        if: ${{ !cancelled() }}
+        run: |
+          xcrun xcresulttool export attachments \
+            --path "$RUNNER_TEMP/walkthrough.xcresult" \
+            --output-path "$RUNNER_TEMP/walkthrough"
+
+      - name: Upload the walkthrough
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: iphone-ui-walkthrough
+          retention-days: 14
+          path: ${{ runner.temp }}/walkthrough

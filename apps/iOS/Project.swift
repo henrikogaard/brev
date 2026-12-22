@@ -149,6 +149,19 @@ let project = Project(
                 .package(product: "BrevMail", type: .runtime)
             ]
         ),
+        // BrevIOSUITests — walks the running app on synthetic mail. It has its
+        // own scheme, so testing BrevIOS never starts it.
+        .target(
+            name: "BrevIOSUITests",
+            destinations: [.iPhone],
+            product: .uiTests,
+            bundleId: "\(BrevConstants.bundleIDPrefix).ios.uitests",
+            deploymentTargets: BrevConstants.iOSDeploymentTarget,
+            sources: ["../iOSUITests/**"],
+            dependencies: [
+                .target(name: "BrevIOS")
+            ]
+        ),
         .target(
             name: "BrevNotificationContent",
             destinations: [.iPhone, .iPad],
@@ -195,6 +208,12 @@ let project = Project(
             buildAction: .buildAction(targets: ["BrevIOS"]),
             testAction: .targets(["BrevIOSTests"]),
             runAction: .runAction(configuration: "Debug", executable: "BrevIOS")
+        ),
+        .scheme(
+            name: "BrevIOSUITests",
+            shared: true,
+            buildAction: .buildAction(targets: ["BrevIOS"]),
+            testAction: .targets(["BrevIOSUITests"])
         )
     ]
 )
