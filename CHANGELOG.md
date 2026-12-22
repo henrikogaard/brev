@@ -31,7 +31,8 @@ All notable changes to Brev are documented here.
 - A quick reply that Brev saved to Drafts stays there until the full composer has saved, sent or deleted its own copy.
 - After a crash, Brev reopens the latest version of a formatted draft with its text, formatting, inline images and attachments in place.
 - If the connection drops before a send is confirmed, Brev keeps the draft and asks you to check Sent before you try again. If it drops right after the server accepted the message, Brev counts it as sent and doesn't send it twice.
-- An older copy of a draft can no longer replace or delete a newer one that you saved in another window or on another device.
+- An older copy of a draft can no longer replace or delete a newer one that you saved in another window or on another device. When an IMAP server renumbers the Drafts folder, Brev no longer mixes up drafts.
+- An edit to an IMAP draft that couldn't be uploaded stays in Drafts, even if another device sent or deleted the server's copy.
 - Send Later holds a message for review if its draft changed or can't be verified. Canceling a schedule keeps newer edits.
 - The attachment reminder, the external recipient warning and S/MIME errors appear when you press Send, before the Undo Send countdown. The reminder also works in Norwegian.
 - Preview attachments before sending, insert images into the text, and pick recipients from contacts and recent mail.
@@ -48,7 +49,7 @@ All notable changes to Brev are documented here.
 - All Attachments, Subscriptions, Smart Views and saved searches show cached results at once and say when a list is incomplete.
 - Changing an IMAP password or signing in again keeps cached mail, drafts and queued changes.
 - If the connection drops while IMAP messages are being copied, Brev asks you to check the destination folder instead of copying them again.
-- Brev recognizes Norwegian, Swedish, Danish and German names for Trash and Junk when the mail server doesn't identify those folders.
+- Brev recognizes Norwegian, Swedish, Danish and German names for Trash and Junk when the mail server doesn't identify those folders. It uses one folder for each, and a folder that the server identifies always wins.
 - On JMAP accounts, Brev checks where a message is before it deletes it for good. It keeps a message that is also in another mailbox, that another device moved out of Trash, or that you already sent from another app.
 - When a server renumbers a folder, Brev loads it again and shows queued changes as conflicts, so an action can't reach the wrong message.
 - Report Junk, Block Sender, Archive and label menus work on Gmail. Gmail attachments open again.
