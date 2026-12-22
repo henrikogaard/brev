@@ -105,6 +105,72 @@ struct ReaderReplyDraftTeardownTests {
         #expect(!draft.isDelivering)
     }
 
+    private struct Offline: Error {}
+
+    @Test("a reply whose save fails is saved again under the same draft ID, a saved one is not", arguments: [true, false])
+    func failedSaveKeepsTheReplyUnsaved(isTeardown: Bool) async throws {
+        let draft = ReaderReplyDraft()
+        let tracker = ComposeDismissalSaveTracker()
+        let reply = try #require(policy.reply(to: Self.header(id: "a")))
+        draft.binding(to: reply, isConversation: false, accountID: "acct").wrappedValue = "Typed offline"
+        var attempts: [String] = []
+        var isOnline = false
+        func save() async {
+            draft.saveUnsavedReplies(isTeardown: isTeardown, tracker: tracker, newDraftID: { "draft-1" }) { pending in
+                attempts.append("\(pending.draftID): \(pending.text)")
+                guard isOnline else { throw Offline() }
+                return Draft(id: pending.draftID, remoteID: "Drafts:1")
+            }
+            _ = await tracker.waitForPendingSaves(timeout: .seconds(30))
+        }
+
+        await save()
+        await save()
+        #expect(attempts == ["draft-1: Typed offline", "draft-1: Typed offline"])
+        isOnline = true
+        await save()
+        await save()
+        #expect(attempts.count == 3, "a reply already in Drafts is not written again")
+        let identity = draft.draftIdentityForSend(of: reply.draftID) { "new" }
+        #expect(identity.id == "draft-1")
+        #expect(identity.remoteID == "Drafts:1")
+        #expect(draft.beginDelivery(of: reply.draftID) == !isTeardown)
+    }
+
+    @Test("a save of newer text waits for the running one and replaces its server copy")
+    func overlappingSavesShareOneDraft() async throws {
+        let draft = ReaderReplyDraft()
+        let tracker = ComposeDismissalSaveTracker()
+        let reply = try #require(policy.reply(to: Self.header(id: "a")))
+        let text = draft.binding(to: reply, isConversation: false, accountID: "acct")
+        let gate = AsyncStream<Void>.makeStream()
+        var writes: [(id: String, remoteID: String?, text: String)] = []
+        func save() {
+            draft.saveUnsavedReplies(isTeardown: false, tracker: tracker) { pending in
+                writes.append((pending.draftID, pending.remoteID, pending.text))
+                if writes.count == 1 { for await _ in gate.stream {} }
+                return Draft(id: pending.draftID, remoteID: "Drafts:\(writes.count)")
+            }
+        }
+
+        text.wrappedValue = "First"
+        save()
+        while writes.isEmpty {
+            await Task.yield()
+        }
+        text.wrappedValue = "First, then more"
+        save()
+        await Task.yield()
+        #expect(writes.count == 1)
+        gate.continuation.finish()
+        await draft.waitForDraftSave(of: reply.draftID)
+
+        #expect(writes.map(\.text) == ["First", "First, then more"])
+        #expect(Set(writes.map(\.id)).count == 1)
+        #expect(writes.map(\.remoteID) == [nil, "Drafts:1"])
+        #expect(draft.draftIdentityForSend(of: reply.draftID).remoteID == "Drafts:2")
+    }
+
     private static func header(id: String) -> MessageHeader {
         MessageHeader(
             id: id,

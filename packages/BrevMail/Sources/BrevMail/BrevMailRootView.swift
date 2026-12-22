@@ -9192,6 +9192,9 @@ public struct BrevMailRootView: View {
             return (false, false)
         }
 
+        // A draft save still running for this reply makes the server copy that
+        // the send must replace.
+        await quickReplyDraft.waitForDraftSave(of: reply.draftID)
         let identity = quickReplyDraft.draftIdentityForSend(of: reply.draftID)
         guard var draft = quickReplyDraftValue(
             id: identity.id, userText: userText, reply: reply, backend: replyBackend
@@ -9261,30 +9264,34 @@ public struct BrevMailRootView: View {
     /// Saves text typed in the quick-reply bar as drafts when the main window
     /// closes or Brev quits; the bar keeps it only in memory. A pending undo-send
     /// countdown is stopped and its text saved instead of sent.
+    /// - Returns: `false`, so quitting after the window closed asks again and
+    ///   retries a reply whose save failed. Saved replies are not saved twice.
     private func saveQuickRepliesForTeardown() -> Bool {
-        for pending in quickReplyDraft.takeRepliesForTeardown() {
+        saveQuickReplies(isTeardown: true)
+        return false
+    }
+    #endif
+
+    /// Saves every quick reply not yet in Drafts under its own draft ID.
+    private func saveQuickReplies(isTeardown: Bool) {
+        let selectedAccountID = selectedBackend.account.id
+        quickReplyDraft.saveUnsavedReplies(isTeardown: isTeardown) { pending in
             let accountID = pending.accountID
                 ?? pending.target.routing.sendingSourceID?.accountID
-                ?? selectedBackend.account.id
+                ?? selectedAccountID
             guard let replyBackend = connectedBackend(forAccountID: accountID),
                   var draft = quickReplyDraftValue(
                       id: pending.draftID, userText: pending.text, reply: pending.target, backend: replyBackend
-                  ) else { continue }
+                  ) else { throw MailBackendError.notConnected }
             // IMAP and Gmail replace a draft through its server copy; without
             // it the save adds a second draft next to the failed send's one.
             draft.remoteID = pending.remoteID
-            let sourceID = pending.target.routing.sendingSourceID
-            ComposeDismissalSaveTracker.shared.track {
-                if let sourceID {
-                    _ = try? await replyBackend.save(draft: draft, sourceID: sourceID)
-                } else {
-                    _ = try? await replyBackend.save(draft: draft)
-                }
+            if let sourceID = pending.target.routing.sendingSourceID {
+                return try await replyBackend.save(draft: draft, sourceID: sourceID)
             }
+            return try await replyBackend.save(draft: draft)
         }
-        return true
     }
-    #endif
 
     /// Persist and send the text entered directly in a new-mail notification.
     ///

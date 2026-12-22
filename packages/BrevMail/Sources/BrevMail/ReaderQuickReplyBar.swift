@@ -81,9 +81,9 @@ struct ReaderQuickReplyBottomFade: View {
 @MainActor
 @Observable
 final class ReaderReplyDraft {
-    /// Typed quick-reply text to save as a draft because the main window is
-    /// closing or Brev is quitting.
-    struct TeardownReply {
+    /// Typed quick-reply text to save as a draft, for example because the main
+    /// window is closing or Brev is quitting.
+    struct UnsavedReply {
         let target: MailRootReplyTarget
         /// The account the bar would have sent from, when the bar knew it.
         let accountID: String?
@@ -91,7 +91,7 @@ final class ReaderReplyDraft {
         /// The draft to write: a draft a failed send already saved, or a new one.
         let draftID: String
         /// The server copy of that saved draft, which the save must replace.
-        let remoteID: String?
+        var remoteID: String?
     }
 
     /// The reply whose send is under way, if any.
@@ -108,7 +108,10 @@ final class ReaderReplyDraft {
     private var drafts: [String: String] = [:]
     /// Written while the bar renders, so not observed.
     @ObservationIgnored private var targets: [String: (reply: MailRootReplyTarget, accountID: String?)] = [:]
-    @ObservationIgnored private var savedDrafts: [String: (id: String, remoteID: String?, text: String)] = [:]
+    /// `text` is what that draft holds; `nil` when its last save failed.
+    @ObservationIgnored private var savedDrafts: [String: (id: String, remoteID: String?, text: String?)] = [:]
+    /// The latest draft save per reply, so the next save or send waits for it.
+    @ObservationIgnored private var draftSaves: [String: Task<Void, Never>] = [:]
 
     private struct Conversation: Hashable {
         let owner: MailSourceID?
@@ -191,9 +194,55 @@ final class ReaderReplyDraft {
     /// Hands out every typed reply not yet in Drafts, once, and stops any
     /// later send. A reply whose send is under way is left to that send.
     /// - Parameter newDraftID: Makes the ID for a reply not saved before.
-    func takeRepliesForTeardown(newDraftID: () -> String = { UUID().uuidString }) -> [TeardownReply] {
+    func takeRepliesForTeardown(newDraftID: () -> String = { UUID().uuidString }) -> [UnsavedReply] {
         isTornDown = true
-        var replies: [TeardownReply] = []
+        return takeUnsavedReplies(newDraftID: newDraftID)
+    }
+
+    /// Saves every typed reply not yet in Drafts. A reply whose save fails
+    /// counts as unsaved again, so the next call writes it under the same draft
+    /// ID. Saves of the same reply run one after another.
+    /// - Parameters:
+    ///   - isTeardown: The window is closing or Brev is quitting, so no reply
+    ///     may send after this.
+    ///   - tracker: Tracks the saves, so quitting waits for them (bounded).
+    ///   - newDraftID: Makes the ID for a reply not saved before.
+    ///   - save: Writes the reply and returns the saved draft.
+    func saveUnsavedReplies(
+        isTeardown: Bool,
+        tracker: ComposeDismissalSaveTracker = .shared,
+        newDraftID: () -> String = { UUID().uuidString },
+        save: @escaping @MainActor (UnsavedReply) async throws -> Draft
+    ) {
+        let replies = isTeardown
+            ? takeRepliesForTeardown(newDraftID: newDraftID)
+            : takeUnsavedReplies(newDraftID: newDraftID)
+        for reply in replies {
+            let key = reply.target.draftID
+            let earlierSave = draftSaves[key]
+            draftSaves[key] = tracker.track { [self] in
+                await earlierSave?.value
+                var reply = reply
+                reply.remoteID = savedDrafts[key]?.remoteID ?? reply.remoteID
+                do {
+                    let saved = try await save(reply)
+                    recordSavedDraft(id: saved.id, remoteID: saved.remoteID, text: reply.text, for: key)
+                } catch {
+                    // Unsaved again. The ID stays, because the account may have
+                    // kept a local copy under it before the server refused.
+                    savedDrafts[key]?.text = nil
+                }
+            }
+        }
+    }
+
+    /// Waits for `key`'s draft save, so a send reuses the server copy it made.
+    func waitForDraftSave(of key: String) async {
+        await draftSaves[key]?.value
+    }
+
+    private func takeUnsavedReplies(newDraftID: () -> String) -> [UnsavedReply] {
+        var replies: [UnsavedReply] = []
         for (key, text) in drafts.sorted(by: { $0.key < $1.key }) {
             guard key != deliveringDraftID,
                   let target = targets[key],
@@ -202,7 +251,7 @@ final class ReaderReplyDraft {
             let saved = savedDrafts[key]
             let draftID = saved?.id ?? newDraftID()
             savedDrafts[key] = (draftID, saved?.remoteID, text)
-            replies.append(TeardownReply(
+            replies.append(UnsavedReply(
                 target: target.reply,
                 accountID: target.accountID,
                 text: text,
