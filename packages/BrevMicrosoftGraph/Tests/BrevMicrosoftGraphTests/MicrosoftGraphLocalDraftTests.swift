@@ -546,4 +546,61 @@ struct MicrosoftGraphLocalDraftTests {
             .init(accountName: "other@contoso.com", localDrafts: 1)
         ])
     }
+
+    // MARK: Interrupted full sync
+
+    @Test("an interruption at the end of a full sync never drops mail the server still has",
+          arguments: ["unlisted:inbox", "folder:inbox"])
+    func interruptedFinalPageKeepsListedMail(failingWrite: String) async throws {
+        let (directory, url) = Self.temporaryDatabase()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try SQLiteMicrosoftGraphAccountStore(databaseURL: url, cipher: .ephemeral())
+        let client = MockGraphClient()
+        let backend = MicrosoftGraphBackend(account: Self.account, client: client, store: store)
+        try await backend.connect()
+        let inbox = try #require(try await backend.folders().first(where: { $0.role == .inbox }))
+        func message(_ id: String) -> MicrosoftGraphMessage {
+            MicrosoftGraphMessage(id: id, conversationId: id, parentFolderId: "inbox", subject: id,
+                                  receivedDateTime: "2026-12-01T10:00:00Z")
+        }
+        try await store.upsertMessages(["m1", "m2", "gone"].map {
+            message($0).toMessageHeader(fallbackFolderID: "inbox")
+        }, accountID: Self.account.id, mailboxKey: "me")
+        let base = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta"
+        let lastPage = MicrosoftGraphMessageDeltaResult(
+            upserted: [message("m2")], removedIDs: [], deltaLink: "\(base)?$deltatoken=d1"
+        )
+        await client.queueDeltas([
+            MicrosoftGraphMessageDeltaResult(
+                upserted: [message("m1")], removedIDs: [], deltaLink: nil, nextLink: "\(base)?$skiptoken=s1"
+            ),
+            lastPage
+        ])
+        try await backend.refresh(folder: inbox)
+
+        try Self.execute("""
+        CREATE TRIGGER stop_delete BEFORE DELETE ON graph_delta_links WHEN OLD.scope_key = '\(failingWrite)'
+        BEGIN SELECT RAISE(ABORT, 'stopped'); END;
+        CREATE TRIGGER stop_update BEFORE UPDATE ON graph_delta_links WHEN OLD.scope_key = '\(failingWrite)'
+        BEGIN SELECT RAISE(ABORT, 'stopped'); END;
+        """, at: url)
+        await #expect(throws: (any Error).self) { try await backend.refresh(folder: inbox) }
+        try Self.execute("DROP TRIGGER stop_delete; DROP TRIGGER stop_update;", at: url)
+
+        // Graph repeats the last page until its delta link is stored. After that it reports only changes.
+        let link = try await store.messageDeltaLink(accountID: Self.account.id, mailboxKey: "me", folderID: "inbox")
+        await client.queueDeltas([
+            link?.contains("skiptoken") == true ? lastPage : MicrosoftGraphMessageDeltaResult(
+                upserted: [], removedIDs: [], deltaLink: "\(base)?$deltatoken=d2"
+            )
+        ])
+        try await backend.refresh(folder: inbox)
+        let cached = try await store.boundedMessages(
+            accountID: Self.account.id, mailboxKey: "me", folderID: "inbox", since: nil, limit: 10
+        )
+        #expect(Set(cached.map(\.id)) == ["m1", "m2"])
+        #expect(try await store.unlistedMessageIDs(
+            accountID: Self.account.id, mailboxKey: "me", folderID: "inbox"
+        ) == nil)
+    }
 }

@@ -2300,9 +2300,11 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             if !added.isEmpty { emit(.messagesAdded(folderID: folder.id, messageIDs: added)) }
             if !updated.isEmpty { emit(.messagesUpdated(folderID: folder.id, messageIDs: updated)) }
         }
-        if isSnapshot, !delta.isComplete {
-            try await store.setUnlistedMessageIDs(unlistedIDs, accountID: account.id, mailboxKey: scope.mailboxKey,
-                                                  folderID: folder.id)
+        if isSnapshot {
+            // Before the link: if Brev stops in between, the next run reads this page again and removes nothing.
+            // After the final link, Graph would never list these messages again.
+            try await store.setUnlistedMessageIDs(delta.isComplete ? nil : unlistedIDs, accountID: account.id,
+                                                  mailboxKey: scope.mailboxKey, folderID: folder.id)
         }
         if let newDeltaLink = delta.nextLink ?? delta.deltaLink {
             try await store.setMessageDeltaLink(
@@ -2311,10 +2313,6 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                 mailboxKey: scope.mailboxKey,
                 folderID: folder.id
             )
-        }
-        if isSnapshot, delta.isComplete {
-            try await store.setUnlistedMessageIDs(nil, accountID: account.id, mailboxKey: scope.mailboxKey,
-                                                  folderID: folder.id)
         }
         emit(.folderRefreshed(folderID: folder.id))
     }
