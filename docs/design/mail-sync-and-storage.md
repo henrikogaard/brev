@@ -16,6 +16,8 @@ Brev is a **local-first, cache-first** mail client. Launching the app, switching
 
 ## Sync & Session Lifecycle
 
+Gmail treats a bounded resync of an existing mailbox as a partial update. Keep older unlisted rows until a complete listing or explicit removal. Remove a confirmed missing message and its stored parts atomically. A mixed selection moves only messages outside Trash. A selection entirely in Trash requires another membership check before each permanent delete. Only the reversible move can enter the offline queue.
+
 1. **Cache-first session restore:** On launch, accounts mount their cached folder tree and first header pages immediately before IMAP authentication or remote `LIST`/`SELECT` completes.
 2. **Incremental sync & push:** IMAP uses `UIDVALIDITY`, `CONDSTORE`/`QRESYNC` where advertised, bounded page fetches, `IMAP IDLE` on active folders, and configurable polling intervals. Gmail uses `history.list` delta sync with full-sync fallback on expired history IDs. Each pass compares the changed message IDs before and after the store commit. A removed label can also change other local members, so that pass compares the full snapshot. Only the connection that began a pass may publish it.
 3. **Offline retention & Keep Offline:** Bounded per-account retention evicts stale cached bodies while honoring explicit per-message "Keep Offline" pins. Gmail applies the folder policies for a source together, evicting each eligible message once even when it has several labels. Sync progress events report folder/backfill counts cleanly to the UI.

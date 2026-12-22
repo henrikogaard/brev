@@ -1,5 +1,13 @@
 # Worklog
 
+## 2026-12-22 — Keeping the last confirmed state during partial updates (#278, #281, #284, #239, #3)
+
+- A Mac window can defer closing for an attachment upload. Forced teardown cannot keep the window open or recover bytes the provider never accepted. Keep the matching recovery record pointed at the last successful write, including a replacement IMAP UID.
+- Gmail marks a capped refresh as incomplete and applies it to the same mailbox as a delta. Older omitted rows can retain stale labels until a later authoritative read. An explicit missing message loses its cached parts in the same transaction.
+- Gmail checks current Trash membership immediately before each permanent delete. A restore can still race between the metadata read and provider delete. Never retry that delete through the offline queue.
+- Treat the first IMAP listing after a UIDVALIDITY change as a new baseline. A changed first page still updates the message list when all its added UIDs are older.
+- A DAV href can own a series and multiple exceptions. Check multiget coverage by resource and preserve the prior collection on incomplete results. Provider fixtures cover failure handling. Live accounts and native device acceptance remain separate checks.
+
 ## 2026-12-22 — Checking a pending action against the original item (#278, #281, #284, #239, #3)
 
 - Compose stages files and inline images under the stable local ID. Older Gmail attachments can carry the provider ID. Accept that alias only when the account’s staged draft still maps it to the same local owner. Treat unreadable successful send responses as uncertain, including for Send Later.

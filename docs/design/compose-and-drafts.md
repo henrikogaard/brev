@@ -44,6 +44,8 @@ Composing, replying, forwarding, and reopening drafts across devices must feel a
 
 ## Crash Recovery
 
+- A Mac window with pending file uploads defers closing until Save succeeds. Teardown may finish after the editor disappears. Only a successful dismissal write may clear the matching recovery record. If an intermediate IMAP save changes the UID, update only the record that still points to the previous revision. Files that never uploaded remain available for retry only while the editor is open.
+- Compare the subject’s UTF-16 sequence for edit tracking, dismissal and late responses. Canonically equivalent text can still be an intentional change.
 - Crash recovery snapshots exist strictly for **unsaved new messages** after an unexpected crash or force-quit (replies/forwards rely on normal Drafts autosave).
 - After a successful restore, normal Send, Discard or Close clears only matching recovery state in the selected mailbox. Close or window teardown during a pending, failed or canceled restore skips the dismissal save and keeps the hint. Cancellation takes precedence over late lookup errors.
 - Explicit Save waits for an active autosave to assign its remote ID, then captures the latest editor content for the same draft. While Save is waiting, the composer blocks other commands and attachment drops. Dismissal invalidates the pending Save.

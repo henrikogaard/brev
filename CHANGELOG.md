@@ -4,6 +4,11 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- On Mac, closing a draft with a pending file waits for the upload. If the upload fails, you can retry in the same window. Brev also remembers edits that change how an accented subject is encoded (#278, #281).
+- Gmail moves repeated selections to Trash once and checks that a message is still there before permanently deleting it. A limited refresh keeps older cached mail (#284).
+- Scrolling older IMAP mail back onto the first page after a deletion no longer triggers a new sign-in notice (#239).
+- Recurring CalDAV events with moved occurrences sync again without a crash. Incomplete DAV reports and malformed Google listings leave the last good collection available (#3).
+
 - Files added after the first Gmail draft save now reopen with the message. An old editor can no longer discard a replacement draft with a different Gmail ID (#278, #281, #284).
 - If Gmail accepts a send without confirming the message ID, Brev keeps the draft so you can check Sent before trying again (#284).
 - Sign-in codes and links now expire while a panel or confirmation is open, including after your Mac wakes up (#239).
