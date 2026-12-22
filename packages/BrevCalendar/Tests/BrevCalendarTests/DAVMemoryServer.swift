@@ -24,6 +24,7 @@ actor DAVMemoryServer: PIMDAVTransport {
     private var dropsNextResponse = false
     private var altersObjectsWith: String?
     private var rejectedText: String?
+    private var nextRead: (etag: String, body: String)?
     /// What to refuse, by the number of requests to let through first.
     private var refusals: [Int: ServerRefusal] = [:]
     private var version = 0
@@ -46,6 +47,9 @@ actor DAVMemoryServer: PIMDAVTransport {
     /// From now on the server adds a line to an object that holds `text`. It then has to leave out the ETag
     /// (RFC 4791 §5.3.4).
     func alterObjects(holding text: String = "VERSION:2.0") { altersObjectsWith = text }
+
+    /// The next GET finds this instead of what was saved.
+    func answerNextRead(with body: String, etag: String) { nextRead = (etag, body) }
 
     /// Never accepts an object that holds `text`.
     func reject(_ text: String) { rejectedText = text }
@@ -83,9 +87,11 @@ actor DAVMemoryServer: PIMDAVTransport {
             || (request.value(forHTTPHeaderField: "If-None-Match") == "*" && resources[href] != nil) {
             status = 412
         } else if request.httpMethod == "GET" {
-            status = resources[href] == nil ? 404 : 200
-            etag = resources[href]?.etag
-            content = Data((resources[href]?.body ?? "").utf8)
+            let object = nextRead ?? resources[href]
+            nextRead = nil
+            status = object == nil ? 404 : 200
+            etag = object?.etag
+            content = Data((object?.body ?? "").utf8)
         } else if request.httpMethod == "REPORT" {
             status = 207
             content = Data(report(String(decoding: request.httpBody ?? Data(), as: UTF8.self)).utf8)

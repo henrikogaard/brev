@@ -758,6 +758,70 @@ struct PIMContactPhotoTests {
         try await fixture.expectNothingWaiting()
     }
 
+    /// How a photo is sent.
+    enum Sending: CaseIterable {
+        case save, waitingEdit, waitingPhoto
+    }
+
+    @Test("a sync during a photo upload does not stop the next edit", arguments: [nil, new], Sending.allCases)
+    func syncDuringPhoto(choice: Data?, sending: Sending) async throws {
+        let fixture = try await Fixture(photo: Self.old)
+        if sending != .save {
+            await fixture.server.goOffline(sending == .waitingEdit)
+            await fixture.server.failNextPhoto(.lost(.notConnectedToInternet))
+            try await fixture.choosePhoto(choice)
+            await fixture.server.goOffline(false)
+            await fixture.server.clearFailures()
+        }
+        await fixture.server.duringNext(choice == nil ? "deleteContactPhoto" : "updateContactPhoto") {
+            // The other fields are saved, and the photo is not.
+            await fixture.server.changeNote("From the phone")
+            try? await fixture.sync()
+        }
+        if sending == .save { try await fixture.choosePhoto(choice) } else { _ = await fixture.replay() }
+        #expect(try await fixture.cached().note == "From the phone")
+        #expect(try await fixture.cached().photoData == choice)
+        #expect(try await fixture.cached().photoURL == fixture.server.photoURL)
+
+        // Only Brev has changed the contact since.
+        try await fixture.edit { $0.familyName = "Hansen" }
+        #expect(await fixture.server.familyName == "Hansen")
+        #expect(await fixture.server.note == "From the phone")
+        #expect(await fixture.server.photo == choice)
+        try await fixture.expectNothingWaiting()
+    }
+
+    @Test("an edit that waits stays in the cache when an older photo is sent")
+    func waitingEditDuringPhoto() async throws {
+        let fixture = try await Fixture()
+        await fixture.server.failNextPhoto(.lost(.notConnectedToInternet))
+        try await fixture.choosePhoto(Self.new)
+        await fixture.server.duringNext("updateContactPhoto") {
+            try? await fixture.sync()
+            await fixture.server.goOffline(true)
+            try? await fixture.edit { $0.familyName = "Hansen" }
+            await fixture.server.goOffline(false)
+        }
+        _ = await fixture.replay()
+        #expect(await fixture.server.photo == Self.new)
+        #expect(try await fixture.queue.allPendingWrites().count == 1)
+        #expect(try await fixture.cached().familyName == "Hansen")
+        #expect(try await fixture.cached().photoData == Self.new)
+    }
+
+    @Test("a sync during a photo upload is kept when Google does not send the contact back")
+    func syncDuringPhotoWithoutAnswer() async throws {
+        let fixture = try await Fixture()
+        await fixture.server.leaveOutPerson()
+        await fixture.server.duringNext("updateContactPhoto") {
+            await fixture.server.changeNote("From the phone")
+            try? await fixture.sync()
+        }
+        try await fixture.choosePhoto(Self.new)
+        #expect(try await fixture.cached().note == "From the phone")
+        #expect(try await fixture.cached().photoData == Self.new)
+    }
+
     @Test("a change that is refused while a newer photo is saved does not bring its own back")
     func savePhotoDuringOlderChange() async throws {
         let fixture = try await Fixture()
@@ -831,6 +895,7 @@ struct PIMContactPhotoTests {
         private var people: [String: [String: Any]] = [:]
         private var revision = 0
         private var offline = false
+        private var leavesOutPerson = false
         private var editFailure: Failure?
         /// What happens to the next photo requests. `nil` lets one through.
         private var photoFailures: [Failure?] = []
@@ -853,12 +918,16 @@ struct PIMContactPhotoTests {
         var familyName: String? { (people["people/k-1"]?["names"] as? [[String: Any]])?.first?["familyName"] as? String }
         var note: String? { (people["people/k-1"]?["biographies"] as? [[String: Any]])?.first?["value"] as? String }
         var photoURL: String? { photoURL(of: "people/k-1") }
+        func version(of key: String) -> String? { people[key]?["etag"] as? String }
         func photoURL(of key: String) -> String? { (people[key]?["photos"] as? [[String: Any]])?.first?["url"] as? String }
 
         func goOffline(_ value: Bool) { offline = value }
         func failNextEdit(_ failure: Failure) { editFailure = failure }
         func failNextPhoto(_ failure: Failure) { photoFailures = [failure] }
         func failPhotos(_ failures: Failure?...) { photoFailures = failures }
+
+        /// The answer to a photo no longer says what the contact holds.
+        func leaveOutPerson() { leavesOutPerson = true }
 
         /// Every later request goes through.
         func clearFailures() { (offline, editFailure, photoFailures, interludes) = (false, nil, [], [:]) }
@@ -960,7 +1029,7 @@ struct PIMContactPhotoTests {
         /// Google reads the person after a photo change only when the request names the fields it wants.
         private func photoAnswer(_ key: String, personFields: String?) -> [String: Any] {
             let fields = (personFields ?? "").split(separator: ",").map(String.init)
-            guard !fields.isEmpty else { return [:] }
+            guard !fields.isEmpty, !leavesOutPerson else { return [:] }
             return ["person": people[key]!.filter { fields.contains($0.key) || ["resourceName", "etag"].contains($0.key) }]
         }
     }
