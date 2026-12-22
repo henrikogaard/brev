@@ -11,7 +11,7 @@ cd "$ROOT"
 usage() {
   cat <<'EOF'
 usage: scripts/gmail-live-smoke.sh [--require-live] [--require-settings] [--compile-only] [--token-file <path>]
-       scripts/gmail-live-smoke.sh --sign-in --token-file <path>
+       scripts/gmail-live-smoke.sh --sign-in [--with-pim] --token-file <path>
 
 Runs the native Gmail API backend against a disposable live Gmail account
 through the production wiring (GmailAccountConnector.standard + provision).
@@ -39,14 +39,15 @@ Empty Trash, Empty Spam, Block Sender and cascading label deletion stay offline.
 your browser and writes BREV_LIVE_GMAIL_REFRESH_TOKEN=... to --token-file with
 mode 600. It never prints the token. It reads BREV_LIVE_GMAIL_CLIENT_ID and
 BREV_LIVE_GMAIL_CLIENT_SECRET from the environment. Pass the same file with
---token-file in a later run.
+--token-file in a later run. --with-pim also asks for Calendar, Contacts, Tasks
+and Drive (drive.file), so the same token works for google-pim-live-smoke.sh.
 
 .env.local is read only when no BREV_LIVE_* variable is set.
 
 --compile-only builds the generated runner and makes no network calls.
 
 Examples:
-  scripts/gmail-live-smoke.sh --sign-in --token-file ~/.brev-gmail-smoke.env
+  scripts/gmail-live-smoke.sh --sign-in --with-pim --token-file ~/.brev-gmail-smoke.env
   scripts/gmail-live-smoke.sh --require-live --token-file ~/.brev-gmail-smoke.env
   scripts/gmail-live-smoke.sh --compile-only
 EOF
@@ -56,6 +57,7 @@ require_live=0
 require_settings=0
 compile_only=0
 sign_in=0
+with_pim=0
 token_file=""
 
 while [[ $# -gt 0 ]]; do
@@ -74,6 +76,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --sign-in)
       sign_in=1
+      shift
+      ;;
+    --with-pim)
+      with_pim=1
       shift
       ;;
     --token-file)
@@ -98,6 +104,10 @@ done
 
 if [[ $compile_only -eq 1 && $sign_in -eq 1 ]]; then
   echo "gmail-live-smoke: --compile-only cannot be combined with --sign-in" >&2
+  exit 2
+fi
+if [[ $with_pim -eq 1 && $sign_in -eq 0 ]]; then
+  echo "gmail-live-smoke: --with-pim only works with --sign-in" >&2
   exit 2
 fi
 
@@ -139,12 +149,14 @@ token_file = sys.argv[1]
 client_id = os.environ["BREV_LIVE_GMAIL_CLIENT_ID"].strip()
 client_secret = os.environ.get("BREV_LIVE_GMAIL_CLIENT_SECRET", "").strip()
 # Brev's normal Gmail grant (GoogleOAuthFlow baseline) plus the settings scope.
-scopes = " ".join([
-    "openid",
-    "email",
-    "https://mail.google.com/",
-    "https://www.googleapis.com/auth/gmail.settings.basic",
-])
+needed = ["https://mail.google.com/", "https://www.googleapis.com/auth/gmail.settings.basic"]
+if sys.argv[2] == "1":
+    # What Brev asks for when each feature is turned on with editing (GooglePIMScopes, GoogleDriveClient).
+    needed += ["https://www.googleapis.com/auth/" + name for name in (
+        "calendar.readonly", "calendar.events", "contacts.readonly", "contacts",
+        "tasks.readonly", "tasks", "drive.file",
+    )]
+scopes = " ".join(["openid", "email"] + needed)
 
 verifier = secrets.token_urlsafe(64)
 challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -218,9 +230,9 @@ if not refresh_token:
     print("gmail-live-smoke: Google returned no refresh token", file=sys.stderr)
     sys.exit(1)
 granted = set(token.get("scope", "").split())
-for needed in ("https://mail.google.com/", "https://www.googleapis.com/auth/gmail.settings.basic"):
-    if needed not in granted:
-        print("gmail-live-smoke: warning: scope not granted: " + needed, file=sys.stderr)
+for scope in needed:
+    if scope not in granted:
+        print("gmail-live-smoke: warning: scope not granted: " + scope, file=sys.stderr)
 
 descriptor = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 os.fchmod(descriptor, 0o600)
@@ -228,7 +240,7 @@ with os.fdopen(descriptor, "w") as handle:
     handle.write("BREV_LIVE_GMAIL_REFRESH_TOKEN=%s\n" % refresh_token)
 print("gmail-live-smoke: refresh token written to %s (mode 600)" % token_file)
 PY_EOF
-  exec python3 -I "$SIGN_IN_DIR/sign_in.py" "$token_file"
+  exec python3 -I "$SIGN_IN_DIR/sign_in.py" "$token_file" "$with_pim"
 fi
 
 if [[ $compile_only -eq 0 && -n "$token_file" && -f "$token_file" ]]; then

@@ -76,6 +76,24 @@ output="$(clean_run --compile-only --sign-in --token-file "$SCRATCH/t" 2>&1)" ||
 grep -q "cannot be combined" <<<"$output" || fail "--compile-only must reject sign-in before credential checks"
 pass "--compile-only cannot open the sign-in flow"
 
+status=0
+output="$(clean_run --with-pim 2>&1)" || status=$?
+[[ $status -eq 2 ]] || fail "--with-pim without --sign-in should exit 2, got $status: $output"
+pass "--with-pim belongs to --sign-in"
+
+# The sign-in asks for exactly what Brev asks for, so one grant covers both live tests.
+sed -n "/<<'PY_EOF'/,/^PY_EOF/p" "$SCRIPT" | sed '1d;$d' | sed '/^verifier = /,$d' >"$SCRATCH/scopes.py"
+echo 'print(*needed, sep=chr(10))' >>"$SCRATCH/scopes.py"
+asked() { BREV_LIVE_GMAIL_CLIENT_ID=x python3 -I "$SCRATCH/scopes.py" "$SCRATCH/t" "$1" | grep 'www\.googleapis' | sort; }
+[[ "$(asked 0)" == "https://www.googleapis.com/auth/gmail.settings.basic" ]] || fail "a mail sign-in asks for more than mail"
+expected="$({
+  echo "https://www.googleapis.com/auth/gmail.settings.basic"
+  sed -n '/enum GooglePIMScopes/,/^}/p' "$ROOT/packages/BrevCalendar/Sources/BrevCalendar/PIMSource.swift"
+  cat "$ROOT/packages/BrevBackend/Sources/BrevBackend/GoogleDriveClient.swift"
+} | grep -o 'https://www\.googleapis\.com/auth/[a-z.]*' | sort -u)"
+[[ "$(asked 1)" == "$expected" ]] || fail "--with-pim must ask for the scopes in GooglePIMScopes and GoogleDriveClient"
+pass "--with-pim asks for the scopes that Brev uses"
+
 # Unknown arguments are rejected.
 status=0
 "$SCRIPT" --unknown-flag >/dev/null 2>&1 || status=$?
