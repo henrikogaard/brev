@@ -235,4 +235,104 @@ struct MicrosoftGraphDataSafetyTests {
         try await fixture.backend.delete(messageIDs: ["m1"], sourceID: fixture.source)
         #expect(await fixture.client.calls("deleteMessage") == ["deleteMessage:me:m1"])
     }
+
+    // MARK: Draft saves
+
+    private static func stageImages(_ names: [String], in fixture: Fixture) async throws -> [String] {
+        var ids: [String] = []
+        for name in names {
+            try await ids.append(fixture.backend.stageInlineAttachment(
+                draftID: "local", contentID: name, filename: "\(name).png",
+                mimeType: "image/png", data: Data(name.utf8), sourceID: fixture.source
+            ))
+        }
+        return ids
+    }
+
+    @Test("a failed upload on the first save is retried on the same draft without losing an earlier attachment")
+    func failedUploadReusesDraft() async throws {
+        let fixture = try await Self.makeFixture()
+        let ids = try await Self.stageImages(["first", "second"], in: fixture)
+        let draft = Draft(id: "local", subject: "Photos", htmlBody: "<p>Two</p>", attachmentIDs: ids)
+        await fixture.client.failNextUpload(named: "second.png", with: .networkFailure)
+        let error = await Self.backendError { _ = try await fixture.backend.save(draft: draft, sourceID: fixture.source) }
+        #expect(error?.isNetwork == true)
+
+        // The composer never received a remote ID, so it saves the same local draft again.
+        let saved = try await fixture.backend.save(draft: draft, sourceID: fixture.source)
+        let remoteID = try #require(saved.remoteID)
+        #expect(await fixture.client.calls("createDraft").count == 1)
+        #expect(await fixture.client.calls("updateDraft") == ["updateDraft:me:\(remoteID)"])
+        #expect(await fixture.client.attachments(for: remoteID).map(\.name) == ["first.png", "second.png"])
+    }
+
+    @Test("the remote draft is remembered after a failed upload even across a restart")
+    func failedUploadReusesDraftAfterRestart() async throws {
+        let fixture = try await Self.makeFixture()
+        let ids = try await Self.stageImages(["only"], in: fixture)
+        let draft = Draft(id: "local", subject: "Photo", attachmentIDs: ids)
+        await fixture.client.failNext("addAttachment", with: .networkFailure)
+        _ = await Self.backendError { _ = try await fixture.backend.save(draft: draft, sourceID: fixture.source) }
+
+        let relaunched = MicrosoftGraphBackend(account: Self.account, client: fixture.client, store: fixture.store)
+        try await relaunched.connect()
+        let saved = try await relaunched.save(draft: draft, sourceID: fixture.source)
+        #expect(await fixture.client.calls("createDraft").count == 1)
+        #expect(try await fixture.client.attachments(for: #require(saved.remoteID)).map(\.name) == ["only.png"])
+    }
+
+    @Test("an attachment uploaded to an earlier orphan draft is uploaded again to a new one")
+    func orphanUploadIsRepeated() async throws {
+        let fixture = try await Self.makeFixture()
+        // Left behind by a Brev version that did not remember the first server draft.
+        try await fixture.store.upsertStagedAttachment(
+            MicrosoftGraphStagedAttachment(
+                id: "inline-1", draftID: "local", remoteAttachmentID: "att-on-orphan", filename: "photo.png",
+                mimeType: "image/png", data: Data("photo".utf8), isInline: true, contentID: "photo"
+            ),
+            accountID: fixture.accountID, mailboxKey: "me"
+        )
+        let saved = try await fixture.backend.save(
+            draft: Draft(id: "local", subject: "Photo", attachmentIDs: ["inline-1"]), sourceID: fixture.source
+        )
+        #expect(try await fixture.client.attachments(for: #require(saved.remoteID)).map(\.name) == ["photo.png"])
+    }
+
+    @Test("a save the server never accepted keeps the newest text locally, and a later send clears it")
+    func failedSaveKeepsLocalCopy() async throws {
+        let fixture = try await Self.makeFixture()
+        let draft = Draft(id: "local", to: [Correspondent(email: "bob@contoso.com")], subject: "Kept")
+        await fixture.client.setNetworkOffline(true)
+        let error = await Self.backendError { _ = try await fixture.backend.save(draft: draft, sourceID: fixture.source) }
+        #expect(error?.isNetwork == true)
+        #expect(try await fixture.backend.draft(for: "local", sourceID: fixture.source) == draft)
+
+        await fixture.client.setNetworkOffline(false)
+        var saved = try await fixture.backend.save(draft: draft, sourceID: fixture.source)
+        #expect(try await fixture.backend.draft(for: "local", sourceID: fixture.source) == saved)
+        saved.subject = "Edited offline"
+        await fixture.client.setNetworkOffline(true)
+        _ = await Self.backendError { _ = try await fixture.backend.save(draft: saved, sourceID: fixture.source) }
+        #expect(try await fixture.backend.draft(for: #require(saved.remoteID), sourceID: fixture.source) == saved)
+
+        // A draft that only exists locally can be sent directly and must not come back afterwards.
+        let second = Draft(id: "local-2", to: draft.to, subject: "Direct")
+        _ = await Self.backendError { _ = try await fixture.backend.save(draft: second, sourceID: fixture.source) }
+        await fixture.client.setNetworkOffline(false)
+        _ = try await fixture.backend.send(draft: second, sourceID: fixture.source)
+        #expect(try await fixture.backend.draft(for: "local-2", sourceID: fixture.source) == nil)
+        #expect(await fixture.client.calls("sendMail").count == 1)
+    }
+
+    @Test("a disconnected save still keeps the local copy and discard removes it")
+    func disconnectedSaveKeepsLocalCopy() async throws {
+        let fixture = try await Self.makeFixture()
+        await fixture.backend.disconnect()
+        let draft = Draft(id: "local", subject: "Kept")
+        _ = await Self.backendError { _ = try await fixture.backend.save(draft: draft, sourceID: fixture.source) }
+        #expect(try await fixture.backend.draft(for: "local", sourceID: fixture.source) == draft)
+        try await fixture.backend.discard(draftID: "local", sourceID: fixture.source)
+        #expect(try await fixture.backend.draft(for: "local", sourceID: fixture.source) == nil)
+        #expect(await fixture.client.calls("deleteMessage").isEmpty)
+    }
 }

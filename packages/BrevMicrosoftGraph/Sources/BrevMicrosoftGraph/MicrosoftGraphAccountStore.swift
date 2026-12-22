@@ -273,7 +273,8 @@ public protocol MicrosoftGraphAccountStore: Sendable {
 
     // MARK: Staged drafts & attachments (for local restoration across restarts)
 
-    /// Persists a canonical staged draft keyed by its remote draft ID and local ID.
+    /// Persists a canonical staged draft keyed by its remote draft ID and local ID. Before Graph assigns a
+    /// remote ID the local ID stands in as `remoteID`, and the draft's own `remoteID` stays `nil`.
     func upsertStagedDraft(_ draft: Draft, remoteID: String, accountID: String, mailboxKey: String) async throws
 
     /// Looks up a persisted staged draft by either its remote draft ID or local draft ID.

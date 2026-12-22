@@ -1025,7 +1025,6 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     }
 
     public func save(draft: Draft, sourceID: MailSourceID) async throws -> Draft {
-        try requireConnected()
         let scope = try await resolveScope(for: sourceID)
         let payload = buildDraftPayload(from: draft, stagedUploads: [])
 
@@ -1042,11 +1041,22 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                 )?.remoteID
             }
 
+            // Keep the newest text on this device first, so a failed save never loses it.
+            var updatedDraft = draft
+            updatedDraft.remoteID = existingRemoteID
+            try await stageDraft(updatedDraft, scope: scope)
+            try requireConnected()
+
             let savedMessage: MicrosoftGraphMessage
             if let existingRemoteID {
                 savedMessage = try await client.updateDraft(id: existingRemoteID, payload: payload, scope: scope)
             } else {
                 savedMessage = try await client.createDraft(payload, scope: scope)
+            }
+            if updatedDraft.remoteID != savedMessage.id {
+                // Record the server draft before uploads, so a retry updates it instead of creating another.
+                updatedDraft.remoteID = savedMessage.id
+                try await stageDraft(updatedDraft, scope: scope)
             }
 
             let candidateDraftIDs = Set([draft.id, existingRemoteID, savedMessage.id].compactMap { $0 })
@@ -1096,6 +1106,10 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             // while keeping local staged payloads intact for LocalDraftAttachmentProviding.
             for id in wantedIDs {
                 guard var item = stagedByID[id] else { continue }
+                if existingRemoteID == nil {
+                    // An ID from an earlier server draft does not exist on the one just created.
+                    item.remoteAttachmentID = nil
+                }
                 if item.remoteAttachmentID == nil {
                     let upload = MicrosoftGraphFileAttachmentUpload(
                         name: item.filename,
@@ -1123,19 +1137,6 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                         stagedAttachmentsByID[id] = item
                     }
                 }
-            }
-
-            var updatedDraft = draft
-            updatedDraft.remoteID = savedMessage.id
-            try await store.upsertStagedDraft(
-                updatedDraft,
-                remoteID: savedMessage.id,
-                accountID: account.id,
-                mailboxKey: scope.mailboxKey
-            )
-            lock.withLock {
-                draftRemoteIDByLocalID[draft.id] = savedMessage.id
-                stagedDraftsByRemoteID[savedMessage.id] = updatedDraft
             }
 
             let folders = try await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)
@@ -1437,8 +1438,14 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                     scope: scope
                 )
                 lock.withLock {
+                    stagedDraftsByRemoteID.removeValue(forKey: draft.id)
                     stagedAttachmentsByID = stagedAttachmentsByID.filter { !draftKeys.contains($0.value.draftID) }
                 }
+                try? await store.removeStagedDraft(
+                    idOrRemoteID: draft.id,
+                    accountID: account.id,
+                    mailboxKey: scope.mailboxKey
+                )
                 try? await store.removeStagedAttachments(
                     forDraftIDs: draftKeys,
                     accountID: account.id,
@@ -2273,6 +2280,24 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             bccRecipients: draft.bcc.map(MicrosoftGraphRecipient.init(correspondent:)),
             internetMessageHeaders: headers.isEmpty ? nil : headers,
             attachments: uploads
+        )
+    }
+
+    /// Stores the current draft on this device, keyed by its local ID until Graph assigns a remote one.
+    private func stageDraft(_ draft: Draft, scope: MicrosoftGraphMailboxScope) async throws {
+        let key = draft.remoteID ?? draft.id
+        lock.withLock {
+            stagedDraftsByRemoteID = stagedDraftsByRemoteID.filter { $0.value.id != draft.id }
+            stagedDraftsByRemoteID[key] = draft
+            if let remoteID = draft.remoteID {
+                draftRemoteIDByLocalID[draft.id] = remoteID
+            }
+        }
+        try await store.upsertStagedDraft(
+            draft,
+            remoteID: key,
+            accountID: account.id,
+            mailboxKey: scope.mailboxKey
         )
     }
 

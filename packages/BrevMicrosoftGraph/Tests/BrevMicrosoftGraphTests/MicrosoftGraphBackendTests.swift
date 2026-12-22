@@ -95,11 +95,16 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
     private(set) var deletedAttachments: [(messageID: String, attachmentID: String)] = []
     private var nextIDCounter = 1
     private var deltaCounter = 0
+    private var queuedUploadFailures: [String: MicrosoftGraphError] = [:]
     private var queuedFailures: [(callPrefix: String, error: MicrosoftGraphError)] = []
 
     /// Records the next call that starts with `callPrefix`, then throws `error` once.
     func failNext(_ callPrefix: String, with error: MicrosoftGraphError) {
         queuedFailures.append((callPrefix, error))
+    }
+
+    func failNextUpload(named name: String, with error: MicrosoftGraphError) {
+        queuedUploadFailures[name] = error
     }
 
     func calls(_ prefix: String) -> [String] {
@@ -366,6 +371,9 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         scope: MicrosoftGraphMailboxScope
     ) async throws -> MicrosoftGraphAttachment {
         try guardOnline("addAttachment:\(scope.mailboxKey):\(messageID)")
+        if let error = queuedUploadFailures.removeValue(forKey: attachment.name) {
+            throw error
+        }
         nextIDCounter += 1
         let uploaded = MicrosoftGraphAttachment(
             id: "att-\(nextIDCounter)",
