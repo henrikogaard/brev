@@ -483,7 +483,9 @@ struct ComposeDraftPreservationIOSTests {
             attachmentIDs: fileFirst ? [file, inline] : [inline, file]
         ), sourceID: source)
 
-        let first = try Harness(backend: backend, original: original, sourceID: source)
+        let staged = try await backend.localDraftAttachments(for: original, sourceID: source)
+        let first = try Harness(backend: backend, original: original, sourceID: source, attachments: staged)
+        defer { first.dispose() }
         try await first.prepare()
         await first.render { first.editor != nil }
         let editor = try #require(first.editor)
@@ -500,7 +502,7 @@ struct ComposeDraftPreservationIOSTests {
         let payloads = try await backend.localDraftAttachments(for: saved, sourceID: source)
         #expect(Set(payloads.map(\.data)) == [png, text])
 
-        let second = try Harness(backend: backend, original: saved, sourceID: source)
+        let second = try Harness(backend: backend, original: saved, sourceID: source, attachments: payloads)
         defer { second.dispose() }
         try await second.prepare()
         await second.render { second.editor != nil }

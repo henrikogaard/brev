@@ -217,9 +217,11 @@ struct CompactSettingsHostedIOSTests {
         case accounts, notifications, appearance, sources
     }
 
+    private nonisolated static let viewports = [CGSize(width: 390, height: 844), CGSize(width: 844, height: 390)]
+
     @Test(
         "The last row of each pane scrolls fully into view at AX3 in portrait and landscape",
-        arguments: Pane.allCases, [CGSize(width: 390, height: 844), CGSize(width: 844, height: 390)]
+        arguments: Pane.allCases, viewports
     )
     func lastRowIsReachable(pane: Pane, viewport: CGSize) async throws {
         let suite = "LastRow-\(UUID().uuidString)"
@@ -227,28 +229,54 @@ struct CompactSettingsHostedIOSTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let content = try await paneView(pane, store: SettingsPersistenceStore(defaults: defaults))
         try await withWindow(NavigationStack { content }, defaults: defaults, size: viewport, accessibility: true) { window in
-            let lists = descendants(of: window).compactMap { $0 as? UICollectionView }
-            let list = try #require(lists.max { $0.contentSize.height < $1.contentSize.height })
-            // Rows get their real height when they appear, so the end can move.
-            for _ in 0 ..< 10 {
-                let end = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
-                list.setContentOffset(CGPoint(x: 0, y: max(end, -list.adjustedContentInset.top)), animated: false)
-                window.layoutIfNeeded()
-                try await Task.sleep(for: .milliseconds(50))
-            }
-            let section = try #require((0 ..< list.numberOfSections).last { list.numberOfItems(inSection: $0) > 0 })
-            let last = IndexPath(item: list.numberOfItems(inSection: section) - 1, section: section)
-            let cell = try #require(list.cellForItem(at: last), "The last row is not on screen")
-            let row = cell.convert(cell.bounds, to: window)
-            let visible = list.convert(list.bounds.inset(by: list.adjustedContentInset), to: window)
-                .intersection(window.bounds)
-                .insetBy(dx: -0.5, dy: -0.5)
-            #expect(row.height > 0 && row.width > 0)
-            #expect(row.maxY <= visible.maxY, "Row \(row) ends below \(visible)")
-            #expect(row.minX >= visible.minX && row.maxX <= visible.maxX, "Row \(row) is wider than \(visible)")
-            // A wrapped row can be taller than a landscape phone.
-            #expect(row.minY >= visible.minY || row.height > visible.height, "Row \(row) starts above \(visible)")
+            try await expectLastRowReachable(in: window)
         }
+    }
+
+    @Test("The last page in the Settings list clears the search bar at AX3 in portrait and landscape", arguments: viewports)
+    func lastPageIsReachable(viewport: CGSize) async throws {
+        let suite = "LastPage-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let root = SettingsView(
+            accountStore: InMemoryAccountStore(accounts: [eligible], current: eligible),
+            activeTheme: .constant(.graphite),
+            settingsStore: SettingsPersistenceStore(defaults: defaults)
+        )
+        try await withWindow(root, defaults: defaults, size: viewport, accessibility: true) { window in
+            try await expectLastRowReachable(in: window, minimumRows: 6)
+        }
+    }
+
+    private func expectLastRowReachable(in window: UIWindow, minimumRows: Int = 1) async throws {
+        let lists = descendants(of: window).compactMap { $0 as? UICollectionView }
+        let list = try #require(lists.max { $0.contentSize.height < $1.contentSize.height })
+        let rows = (0 ..< list.numberOfSections).reduce(0) { $0 + list.numberOfItems(inSection: $1) }
+        #expect(rows >= minimumRows, "The list has only \(rows) rows")
+        // Rows get their real height when they appear, so the end can move.
+        for _ in 0 ..< 10 {
+            let end = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
+            list.setContentOffset(CGPoint(x: 0, y: max(end, -list.adjustedContentInset.top)), animated: false)
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let section = try #require((0 ..< list.numberOfSections).last { list.numberOfItems(inSection: $0) > 0 })
+        let last = IndexPath(item: list.numberOfItems(inSection: section) - 1, section: section)
+        let cell = try #require(list.cellForItem(at: last), "The last row is not on screen")
+        let row = cell.convert(cell.bounds, to: window)
+        let visible = list.convert(list.bounds.inset(by: list.adjustedContentInset), to: window)
+            .intersection(window.bounds)
+            .insetBy(dx: -0.5, dy: -0.5)
+        #expect(row.height > 0 && row.width > 0)
+        #expect(row.maxY <= visible.maxY, "Row \(row) ends below \(visible)")
+        #expect(row.minX >= visible.minX && row.maxX <= visible.maxX, "Row \(row) is wider than \(visible)")
+        // A wrapped row can be taller than a landscape phone.
+        #expect(row.minY >= visible.minY || row.height > visible.height, "Row \(row) starts above \(visible)")
+        // Setting the offset also works on a list that people cannot scroll.
+        #expect(list.isScrollEnabled || list.contentSize.height <= visible.height)
+        // A bar drawn over the list without an inset leaves every frame above intact.
+        let touched = window.hitTest(CGPoint(x: row.midX, y: row.maxY - 4), with: nil)
+        #expect(touched?.isDescendant(of: list) == true, "\(String(describing: touched)) covers the last row")
     }
 
     @ViewBuilder

@@ -185,7 +185,9 @@ struct IOSNativeAcceptanceHostedTests {
             }
         }
         for (index, first) in prints.enumerated() {
-            #expect(!prints[(index + 1)...].contains { $0.matches(first) })
+            for (other, second) in prints.enumerated().dropFirst(index + 1) {
+                #expect(!second.matches(first), "Variants \(index) and \(other) both show \(first)")
+            }
         }
         // The banner belongs to blocked content only.
         let banner = try #require(try Self.prints(of: ReaderFixture.chrome).first)
@@ -194,11 +196,18 @@ struct IOSNativeAcceptanceHostedTests {
     }
 
     @available(iOS 18, *)
-    @Test(
-        "The web reader uses the chosen font and size, keeps links and blocks remote images",
-        arguments: MailboxFontFamily.allCases, MailboxTextSize.allCases
-    )
-    func webReader(family: MailboxFontFamily, size: MailboxTextSize) async throws {
+    @Test("The web reader uses the chosen font and size, keeps links and blocks remote images", .timeLimit(.minutes(5)))
+    func webReader() async throws {
+        // One test, so a WebKit that never starts costs one timeout instead of twelve.
+        for family in MailboxFontFamily.allCases {
+            for size in MailboxTextSize.allCases {
+                try await expectWebReader(family: family, size: size)
+            }
+        }
+    }
+
+    @available(iOS 18, *)
+    private func expectWebReader(family: MailboxFontFamily, size: MailboxTextSize) async throws {
         let defaults = try Self.readerDefaults(family: family, size: size, rich: true)
         let recorder = TextRecorder()
         let view = ReaderFixture.reader(defaults: defaults, blocked: true).recordingText(in: recorder)
@@ -221,15 +230,24 @@ struct IOSNativeAcceptanceHostedTests {
             "DNSSEC Portal", "https://example.invalid/dnssec", "1", "0"
         ]
         var rendered: [String] = []
+        var problem = "The web view was never mounted"
         // The first WebKit process on a cold simulator can take several seconds.
         let deadline = ContinuousClock.now + .seconds(30)
         repeat {
-            Self.settle(window: window, duration: 0.1)
-            guard let web = Self.descendants(of: window).lazy.compactMap({ $0 as? WKWebView }).first,
-                  let json = try? await web.evaluateJavaScript(script) as? String else { continue }
-            rendered = (try? JSONDecoder().decode([String].self, from: Data(json.utf8))) ?? []
+            // The reader mounts and loads its web view in main-actor work. A nested
+            // run loop never gets to that work, so give the actor up on every round.
+            try await Task.sleep(for: .milliseconds(100))
+            window.layoutIfNeeded()
+            guard let web = Self.descendants(of: window).lazy.compactMap({ $0 as? WKWebView }).first else { continue }
+            do {
+                let json = try #require(try await web.evaluateJavaScript(script) as? String)
+                rendered = try JSONDecoder().decode([String].self, from: Data(json.utf8))
+                problem = "The page never matched"
+            } catch {
+                problem = "\(error)"
+            }
         } while rendered != expected && ContinuousClock.now < deadline
-        #expect(rendered == expected)
+        try #require(rendered == expected, "\(family) \(size): \(problem)")
         for chrome in try Self.prints(of: ReaderFixture.chrome) {
             #expect(recorder.prints.contains { $0.matches(chrome) }, "\(chrome) missing from \(recorder.prints)")
         }
@@ -256,7 +274,8 @@ struct IOSNativeAcceptanceHostedTests {
     private static let viewports = [CGSize(width: 390, height: 844), CGSize(width: 844, height: 390)]
 
     private enum ReaderFixture {
-        private static let plainText = "Renewal and DNSSEC"
+        /// Its width differs by more than two points between any two of the reader's fonts and sizes.
+        private static let plainText = "DNSSEC summary Friday"
         private static let attachmentName = "renewal-report.pdf"
 
         /// The native body as the reader has to lay it out.
