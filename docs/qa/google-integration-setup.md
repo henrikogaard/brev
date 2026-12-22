@@ -87,7 +87,8 @@ and a read of the vacation responder.
   `scripts/gmail-live-smoke.sh --sign-in --token-file <path>`. It opens the
   consent page, requests Brev's Gmail grant plus `gmail.settings.basic`, and
   writes the token to the file with mode 600 without printing it. Later runs
-  read it with `--token-file <path>`.
+  read it with `--token-file <path>`. `--with-pim` also asks for the feature
+  scopes above, so one sign-in covers the next test too.
 - Server rules need `gmail.settings.basic`. Without it they
   print SKIP, or FAIL with `--require-settings`.
 - The Inbox message must match both the Gmail ID returned by Send and the
@@ -104,6 +105,24 @@ and a read of the vacation responder.
 - `--compile-only` builds the generated runner without reading credential files
   or accessing Gmail. `scripts/test-gmail-live-smoke.sh` exercises the opt-in
   and targeting rules with synthetic data.
+
+## Calendar, Contacts, Tasks and Drive live smoke
+
+`scripts/google-pim-live-smoke.sh --require-live --token-file <path>` runs
+Brev's sync, write and offline services and its Drive client against the same
+account and with the same variables as the Gmail smoke. The steps and what they
+prove are listed in [Live mail acceptance](live-mail-acceptance.md#calendar-contacts-tasks-and-drive).
+
+- Sign in with `scripts/gmail-live-smoke.sh --sign-in --with-pim --token-file
+  <path>` first. A service whose scopes are missing fails and is left out.
+- Every request passes `GooglePIMSmokeScope`. A create must carry the run tag,
+  an event must have no guests, and only an item whose ID Google returned to
+  this run can be changed or deleted. Cleanup deletes those IDs one by one.
+- Events are more than a year away and have no reminders.
+- A stopped run can leave items behind. Find them by the run tag on the first
+  line and delete those exact items by hand.
+- `scripts/test-google-pim-live-smoke.sh` checks the opt-in and the scope with
+  synthetic data. `--compile-only` builds the runner without credentials.
 
 References: [Google Picker setup](https://developers.google.com/workspace/drive/picker/guides/web-picker),
 [OAuth consent configuration](https://developers.google.com/workspace/guides/configure-oauth-consent),

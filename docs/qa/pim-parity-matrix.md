@@ -27,6 +27,10 @@ Later passes (v2–v8, 2026-10-15 to 2026-10-17) are recorded in
 summarizes what those passes changed. Google Workspace delivery is still
 untested; a consumer Google account cannot stand in for it.
 
+`scripts/google-pim-live-smoke.sh` tests the services behind the G columns on a
+consumer account. [Live mail acceptance](live-mail-acceptance.md#calendar-contacts-tasks-and-drive)
+lists the rows. It has not been run, and it does not fill in a mac or iOS cell.
+
 Stub pass 2026-10-03 (iOS sim, `main` @ ed631a71): rows 2.7, 2.8 and 4.3 (iOS) verified against the authed stub; evidence, request log and observations O7–O12 in `docs/qa/pim-parity-stub-dav-2026-10-03/`.
 
 ## 1. Source lifecycle

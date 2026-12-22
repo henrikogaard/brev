@@ -2,7 +2,8 @@
 
 How to prove that everyday mail works on real servers: which accounts are
 needed, which commands to run, what each result means and how to clean up. The
-command-line runs come first. Only the last sitting needs the app.
+command-line runs come first. Only the last sitting needs the app. Account A
+also serves the test of Google Calendar, Contacts, Tasks and Drive.
 
 **Status: not run.** The scripts are checked with compile runs and synthetic
 data only. No result below comes from a live account.
@@ -16,10 +17,13 @@ a personal or daily account.
 
 | Account | What it must be | Used for |
 | --- | --- | --- |
-| A | Disposable Gmail account, connected through the Gmail API | Gmail smoke, sign-in cases in both directions |
+| A | Disposable Gmail account, connected through the Gmail API | Gmail smoke, sign-in cases in both directions, Calendar, Contacts, Tasks and Drive smoke |
 | B | Disposable IMAP/SMTP mailbox on a domain that publishes DMARC, on a public host name | IMAP smoke, delivery, sign-in cases in both directions |
 | E4 sender | An SMTP login on a domain without DMARC, or whose mail fails it | E4 and E4-FORGED |
 | JMAP | Disposable JMAP account with an API token | JMAP smoke |
+
+For the step that moves a repeating event, make a second calendar named exactly
+`Brev Smoke` in account A by hand. Brev's own access cannot create calendars.
 
 A and B mail only each other and themselves. A message Gmail sends to itself
 carries the Sent label, so it can never prove a sign-in notice.
@@ -62,15 +66,18 @@ set -a; source "$ENV_FILE"; set +a
 
    ```sh
    scripts/gmail-live-smoke.sh --compile-only
+   scripts/google-pim-live-smoke.sh --compile-only
    scripts/imap-smtp-live-smoke.sh --compile-only
    scripts/jmap-live-smoke.sh --compile-only
    scripts/sign-in-live-evidence.sh --compile-only
    ```
 
-2. Sign in to A once. This opens the Google consent page in a browser.
+2. Sign in to A once. This opens the Google consent page in a browser. With
+   `--with-pim` the same sign-in covers Calendar, Contacts, Tasks and Drive.
+   Check every box on the page.
 
    ```sh
-   scripts/gmail-live-smoke.sh --sign-in --token-file "$TOKEN_FILE"
+   scripts/gmail-live-smoke.sh --sign-in --with-pim --token-file "$TOKEN_FILE"
    ```
 
 3. Connect to B without sending or changing anything. Add `--provider <name>`
@@ -99,10 +106,17 @@ set -a; source "$ENV_FILE"; set +a
    scripts/sign-in-live-evidence.sh --require-live --allow-forged-headers --token-file "$TOKEN_FILE"
    ```
 
-6. Do the app sitting for the rows marked "By hand" below. Use the dated test
+6. Run the test of Calendar, Contacts, Tasks and Drive. It sends no mail and
+   can take 15 minutes, since Google's contact feed is slow.
+
+   ```sh
+   scripts/google-pim-live-smoke.sh --require-live --token-file "$TOKEN_FILE"
+   ```
+
+7. Do the app sitting for the rows marked "By hand" below. Use the dated test
    app from `script/build_and_run.sh`, never `/Applications/Brev.app`.
 
-7. Clean up, check the evidence and write it down, as described below.
+8. Clean up, check the evidence and write it down, as described below.
 
 Messages sent: at most 6 delivered by the IMAP run, 1 by the Gmail run, 2 by the
 JMAP run and 12 by the sign-in run.
@@ -152,7 +166,8 @@ for a sender. Do not rerun a failed send until you have counted the copies.
 
 1. Each run removes what it created, using the IDs or UIDs it captured. IMAP
    and JMAP messages are deleted. Gmail messages stay in Trash, where Google
-   deletes them after 30 days.
+   deletes them after 30 days. Calendar, Contacts, Tasks and Drive items are
+   deleted. Google can keep deleted events and contacts in its own trash for a while.
 2. A failed run can leave items behind. Find them by the run tag printed on the
    first line and delete those exact items by hand. The E4 sender's Sent copies
    always need this.
@@ -213,3 +228,41 @@ Microsoft Graph has no live script and is not in this table. It is not run.
 | Server rules | Gmail script. Others by hand | not run | not run | not run |
 | Quit or crash while sending, then relaunch | By hand | not run | not run | not run |
 | Sign-in cases E1 to E5, Spam and Trash | Sign-in script | not run | not run | not run |
+
+## Calendar, Contacts, Tasks and Drive
+
+`google-pim-live-smoke.sh` drives Brev's own sync, write and offline services
+and reads every result back from Google. It does not open the app, so it proves
+the services on a consumer account, not the macOS and iOS screens. The rows
+refer to the [parity matrix](pim-parity-matrix.md).
+
+A FAIL is an answer about Google as often as a bug in Brev. Write down the
+`NOTE` lines too: they say what Google does where its documentation is silent.
+
+| Step | Matrix row | Result |
+| --- | --- | --- |
+| The account granted the scopes, connect and first sync, for each service | 1.2 | not run |
+| An expired access token is renewed. A rejected one keeps the cache | 1.4, without the restart | not run |
+| Create an event. An edit keeps the color and other fields Brev does not show | 2.4, 2.5 | not run |
+| A change made elsewhere arrives with an incremental sync, for each service | 2.5, 3.5 | not run |
+| A save over a newer version is refused, for each service | 2.9, 3.7 | not run |
+| An event deleted elsewhere is not brought back. The `NOTE` has Google's answers | 2.10 | not run |
+| Create, move and delete an all-day event | 2.4, 2.10 | not run |
+| A repeating event keeps its changed and deleted date through an edit, a move to another calendar and a new time | 2.6 | not run |
+| Offline create, edit and delete survive a restart and give one result | – | not run |
+| An offline edit does not overwrite a newer version, and Retry saves it | 2.9 | not run |
+| A create whose answer was lost gives one event. A contact or task is held for the user | – | not run |
+| Create and edit a contact, with a custom field that Brev does not show | 3.4, 3.5 | not run |
+| Set and remove a contact photo, each followed by an edit with the new ETag | 3.5 | not run |
+| Put a contact in a group and take it out | 3.6 | not run |
+| Delete a contact | 3.8 | not run |
+| A task keeps notes, due date, parent, position and links through an edit, check-off and reopening | – | not run |
+| Drive upload with progress, download, existing name, Replace, no network, deleted file | – | not run |
+| A Drive file linked to an event stays through an edit | – | not run |
+| A full sync after a lost cursor keeps every item | 4.6 | not run |
+| Removing a source sends no changes, and connecting again brings the data back | 1.9, 6.4 | not run |
+
+Not covered: guests and RSVP, which need a second account. Reconnect after a
+revoked sign-in and a declined scope, which need the consent page. The Drive
+picker, export and saving attachments, which need the app. CalDAV, CardDAV and
+Google Workspace.
