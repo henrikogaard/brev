@@ -31,6 +31,7 @@ All notable changes to Brev are documented here.
 - Deleting a draft that exists only on this device asks first, because it can't go to Trash. You can't move, archive or report such a draft until it has been saved to the server, and rules and the assistant leave it alone.
 - A quick reply that Brev saved to Drafts stays there until the full composer has saved, sent or deleted its own copy. The quick reply bar doesn't touch that draft while it is in Outbox, scheduled or open in another window.
 - If you change a Gmail, JMAP or Microsoft 365 draft in another app, Brev opens the newest version. If you have also changed it in Brev, your text becomes a separate draft and nothing is overwritten.
+- If Brev can't show everything in a Gmail draft from another app, it says so and leaves the draft unchanged. Drafts with large files no longer stop you from attaching files to a new message.
 - Microsoft 365 drafts written in Outlook open with their text, links, basic formatting, simple tables and inline images. If you edit one in Brev, that simpler version replaces the original. If you send it unchanged, the original goes out.
 - If a Gmail, JMAP or Microsoft 365 draft is sent or deleted in another app while you edit it, Brev keeps your text in a new draft. Before it sends, it asks you to check Sent, because the message may already have gone out.
 - A JMAP or Microsoft 365 message is never saved or sent without an image or attachment that Brev can no longer read. Brev stops and tells you which file is missing.
@@ -63,7 +64,7 @@ All notable changes to Brev are documented here.
 - Brev recognizes Norwegian, Swedish, Danish and German names for Trash and Junk when the mail server doesn't identify those folders. It uses one folder for each, and a folder that the server identifies always wins.
 - On JMAP accounts, Brev checks where a message is before it deletes it for good. It keeps a message that is also in another mailbox, that another device moved out of Trash, or that you already sent from another app. Emptying Trash or Junk removes everything that was there when you confirmed and keeps mail that arrives meanwhile.
 - When a server renumbers a folder, Brev loads it again and shows queued changes as conflicts, so an action can't reach the wrong message.
-- Report Junk, Block Sender, Archive and label menus work on Gmail. Gmail attachments open again.
+- Report Junk, Block Sender, Archive and label menus work on Gmail. Gmail attachments open again, and a message with another message attached shows its own text.
 - The warning about an unverified sender always shows its full advice.
 - Emails with inline images, wide receipts and dark backgrounds are easier to read. Remote images stay blocked until you allow them.
 - Opt in to index cached mail in Spotlight. Continue reading or writing on another device with Handoff. Share attachments from iPhone.
