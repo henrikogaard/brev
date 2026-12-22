@@ -1213,6 +1213,7 @@ public final class MailNavigationState {
             changedFolderID = folderID
         case .accountConnected,
              .accountDisconnected,
+             .draftKeptSeparately,
              .mailboxChanged,
              .syncProgress,
              .outboxChanged:

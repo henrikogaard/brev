@@ -638,6 +638,40 @@
         }
       }
     },
+    "This draft was changed in another app, so that version was not deleted. Discard again to remove only the text you see here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This draft was changed in another app, so that version was not deleted. Discard again to remove only the text you see here."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette utkastet ble endret i en annen app, så den versjonen ble ikke slettet. Forkast på nytt for å fjerne bare teksten du ser her."
+          }
+        }
+      }
+    },
+    "This draft was changed in another app, so the message was not sent. The other version is still in Drafts. Send the message again if you still want to send the text you see here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This draft was changed in another app, so the message was not sent. The other version is still in Drafts. Send the message again if you still want to send the text you see here."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette utkastet ble endret i en annen app, så meldingen ble ikke sendt. Den andre versjonen ligger fortsatt i Utkast. Send meldingen på nytt hvis du fortsatt vil sende teksten du ser her."
+          }
+        }
+      }
+    },
     "A saved copy of this draft is no longer on the server, so the message was not sent. That copy may have been sent or deleted elsewhere. Check Sent, then send the message again if you still want to.": {
       "extractionState": "manual",
       "localizations": {

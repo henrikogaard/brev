@@ -189,6 +189,14 @@ struct ComposeCompletionRefreshPolicyTests {
         #expect(ComposeCompletionPresentation.status(for: completion) == nil)
     }
 
+    @Test("a draft that was kept apart from another app's version is told in a status that stays")
+    func separateDraftIsTold() {
+        let status = ComposeCompletionPresentation.draftKeptSeparatelyStatus
+        #expect(status.tone == .warning)
+        #expect(status.message.contains("changed in another app"))
+        #expect(status.message.contains("separate draft"))
+    }
+
     private static func makeHeader(
         id: MessageHeader.ID,
         folderID: Folder.ID

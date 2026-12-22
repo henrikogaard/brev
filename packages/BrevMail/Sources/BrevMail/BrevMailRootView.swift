@@ -11508,6 +11508,8 @@ public struct BrevMailRootView: View {
             // `AppSession` starts every disconnect, also when the user signs in again, and has already
             // handled it. A mail window must never sign an account out.
             break
+        case .draftKeptSeparately:
+            applyComposeCompletionFeedback(.topStatus(ComposeCompletionPresentation.draftKeptSeparatelyStatus))
         case .syncProgress(let completed, let total):
             // Only reflect progress for the account whose list is on screen,
             // so a background sync of another account doesn't show a bar over

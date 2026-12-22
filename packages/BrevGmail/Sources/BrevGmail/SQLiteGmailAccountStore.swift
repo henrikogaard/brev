@@ -2239,6 +2239,8 @@ public extension SQLiteGmailAccountStore {
                             bindings: [.text(accountID), .text(draftID)])
                 guard sqlite3_changes(database) == 1 else { throw GmailScheduledSendError.inFlight }
                 record.draft.scheduledFor = nil
+                // While it was scheduled, its Gmail draft may have been removed or changed.
+                record.isUnsynced = true
                 try setStagedDraftWithoutLock(record, accountID: accountID)
                 try commit()
                 return record.draft
