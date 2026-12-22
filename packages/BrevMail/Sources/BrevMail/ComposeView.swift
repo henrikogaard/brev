@@ -6053,13 +6053,38 @@ public struct ComposeView: View {
         sourceID: MailSourceID?
     ) async throws -> (draft: Draft, result: SendResult) {
         let screen = autoSaveFingerprint
-        return try await withStagedFiles(of: draft, in: pendingAttachments, on: backend, sourceID: sourceID) { draft in
-            willWrite(draft, showing: screen)
-            if let sourceID {
-                return try await backend.send(draft: draft, sourceID: sourceID)
+        do {
+            return try await withStagedFiles(of: draft, in: pendingAttachments, on: backend, sourceID: sourceID) { draft in
+                willWrite(draft, showing: screen)
+                if let sourceID {
+                    return try await backend.send(draft: draft, sourceID: sourceID)
+                }
+                return try await backend.send(draft: draft)
             }
-            return try await backend.send(draft: draft)
+        } catch {
+            if inlineAttachmentSession.accountCopy != .uncertain, await !stillHolds(draft, in: backend, sourceID: sourceID) {
+                inlineAttachmentSession.accountCopy = .uncertain
+            }
+            throw error
         }
+    }
+
+    /// Whether the account still has the version that a failed send of `draft` started from. A send stops
+    /// when another app has deleted, sent or replaced it, and this window can then have the only text.
+    ///
+    /// Most accounts answer from this device. One that asks its server gets a second, so the error is not held back.
+    private func stillHolds(_ draft: Draft, in backend: any MailBackend, sourceID: MailSourceID?) async -> Bool {
+        let lookup = Task { try await storedDraft(draft.id, in: backend, sourceID: sourceID) }
+        let limit = Task {
+            try await Task.sleep(for: .seconds(1))
+            lookup.cancel()
+        }
+        defer { limit.cancel() }
+        guard let stored = try? await lookup.value else {
+            // A draft opened from the server alone has no copy on this device before its first save or send.
+            return existingDraftIsServerSourced && inlineAttachmentSession.accountCopy == .asOpened
+        }
+        return stored.remoteID == draft.remoteID
     }
 
     private func startComposeOperation(kind: ComposeOperationKind) -> ComposeOperationRequest {

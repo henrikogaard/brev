@@ -923,6 +923,72 @@ struct ComposeDraftPreservationTests {
         #expect(try await backing.draft(for: original.id) == original)
     }
 
+    @Test("text whose Send stopped because the saved draft is gone is saved again on close",
+          arguments: CopyAfterStoppedSend.allCases, [false, true])
+    func textIsSavedAfterSendFindsDraftGone(copy: CopyAfterStoppedSend, reopened: Bool) async throws {
+        let backing = MockBackend()
+        let backend = NormalizingDraftSaveBackend(backing: backing, behavior: .stopSend(leaving: copy))
+        let harness: Harness
+        if reopened {
+            harness = try await Harness(backend: backend, original: backing.save(draft: Draft(
+                id: UUID().uuidString, to: [Correspondent(email: "recipient@example.invalid")],
+                subject: "Letter", htmlBody: "A long letter"
+            )))
+            try await harness.prepare()
+        } else {
+            harness = try Harness(backend: backend, prefill: ComposePrefill(
+                to: ["recipient@example.invalid"], subject: "Letter", bodyText: "A long letter"
+            ))
+            await harness.render { harness.editor != nil }
+            await harness.mounted?.autoSaveDraftAfterInactivity()
+        }
+        defer { harness.dispose() }
+        let mounted = try #require(harness.mounted)
+        let draft = mounted.currentDraft()
+        try #require(await backing.draft(for: draft.id)?.remoteID == draft.remoteID)
+        #expect(!mounted.flushedDismissalState().isDirty, "Drafts holds the screen")
+
+        let start = ContinuousClock.now
+        await mounted.send(bypassingSendGuard: true)
+        #expect(start.duration(to: .now) < .seconds(15), "the error does not wait for an account that does not answer")
+        await harness.render { mounted.currentErrorMessage != nil }
+        #expect(mounted.currentErrorMessage == ComposePresentation.sendErrorMessage(for: CopyAfterStoppedSend.error))
+        #expect(try await backing.draft(for: draft.id) == nil)
+
+        // Cancel on iPhone and leaving Brev there read the same state.
+        let state = mounted.flushedDismissalState()
+        #expect(state.isDirty, "only this window is sure to have the text")
+        #expect(ComposeDismissalPolicy.decision(for: state) == .askDeleteOrSave)
+        #expect(ComposeDismissalPolicy.backgroundDecision(for: state, isSendingOrSaving: false) == .save)
+        _ = mounted.handleMacCloseRequest(reopened ? .window : .teardown)
+        await harness.render { harness.closeCount == 1 }
+        #expect(harness.closeCount == 1)
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        #expect(draft.htmlBody.contains("A long letter"))
+        #expect(try await backing.draft(for: draft.id)?.htmlBody == draft.htmlBody)
+    }
+
+    @Test("a reopened draft with no copy on this device closes unchanged after a Send that stored none")
+    func untouchedServerDraftClosesAfterFailedSend() async throws {
+        let backing = MockBackend()
+        let backend = NormalizingDraftSaveBackend(backing: backing, behavior: .failSend)
+        let original = Draft(
+            id: UUID().uuidString, remoteID: "server-draft", to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Offer", htmlBody: "Old"
+        )
+        let harness = try Harness(backend: backend, original: original, isServerSourced: true)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        await mounted.send(bypassingSendGuard: true)
+        await harness.render { mounted.currentErrorMessage != nil }
+        try #require(mounted.currentErrorMessage?.hasPrefix("Couldn't send") == true)
+        #expect(!mounted.flushedDismissalState().isDirty)
+        #expect(mounted.handleMacCloseRequest(.window))
+        #expect(harness.closeCount == 1)
+        #expect(await backend.saveAttemptCount() == 0)
+    }
+
     @Test("a message whose Send failed before any save is kept on close, edited or not", arguments: [false, true])
     func newMessageIsKeptAfterFailedSend(edited: Bool) async throws {
         let backing = MockBackend()
@@ -2384,6 +2450,20 @@ struct ComposeDraftPreservationTests {
         case failed
     }
 
+    /// What an account has of a draft when its Send stops because another app deleted the server draft.
+    enum CopyAfterStoppedSend: CaseIterable, Sendable {
+        /// JMAP keeps none.
+        case none
+        /// Gmail and Microsoft 365 keep the text on this device, without the server ID.
+        case onThisDevice
+        /// JMAP asks its server, which cannot be reached any more.
+        case unreadable
+        /// The same, but the server does not answer at all.
+        case unanswered
+
+        static let error = MailBackendError.backendSpecific(message: "Another app deleted this draft. Check Sent.")
+    }
+
     private final class NormalizingDraftSaveBackend: MailBackend, ScheduledSendManaging, @unchecked Sendable {
         enum Behavior: Equatable {
             case normal
@@ -2410,6 +2490,8 @@ struct ComposeDraftPreservationTests {
             case storeOnceThenRecover
             /// Only this save fails, after or before the account stored it on this device.
             case failSave(Int, storesIt: Bool)
+            /// Another app deleted the server draft, so every send stops.
+            case stopSend(leaving: CopyAfterStoppedSend)
 
             static func == (lhs: Self, rhs: Self) -> Bool { "\(lhs)" == "\(rhs)" }
         }
@@ -2488,7 +2570,14 @@ struct ComposeDraftPreservationTests {
         func keepsLocalCopy(of draft: Draft) async -> Bool { await keptCopy.draft == draft }
 
         func draft(for messageID: String) async throws -> Draft? {
-            try await backing.draft(for: messageID)
+            if let stored = try await backing.draft(for: messageID) { return stored }
+            switch behavior {
+            case .stopSend(leaving: .onThisDevice): return await keptCopy.draft
+            case .stopSend(leaving: .unreadable): throw MailBackendError.network(underlying: "Offline")
+            case .stopSend(leaving: .unanswered): try await Task.sleep(for: .seconds(60))
+            default: break
+            }
+            return nil
         }
 
         func uploadAttachment(draftID: String, data: Data, filename: String, mimeType: String) async throws -> String {
@@ -2520,6 +2609,13 @@ struct ComposeDraftPreservationTests {
 
         func send(draft: Draft) async throws -> SendResult {
             if behavior == .failSend { throw MailBackendError.authenticationRequired }
+            if case .stopSend = behavior {
+                try await backing.discard(draftID: draft.id)
+                var copy = draft
+                copy.remoteID = nil
+                await keptCopy.keep(copy)
+                throw CopyAfterStoppedSend.error
+            }
             try await files?.requireAll(of: draft)
             if case .failThroughGate(let gate) = behavior {
                 await saveAttempts.record()
