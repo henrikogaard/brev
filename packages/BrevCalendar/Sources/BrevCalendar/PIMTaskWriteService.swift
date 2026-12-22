@@ -259,7 +259,7 @@ public actor PIMTaskWriteService {
         queue: PIMOfflineWriteQueue
     ) async throws {
         if source.provider == .google, let error, PIMOfflineWriteErrorClassifier.mayHaveBeenSaved(error) {
-            try await queue.hold(operation)
+            try await queue.hold(operation, after: error)
         } else {
             try await queue.enqueue(operation)
         }
@@ -1255,19 +1255,17 @@ public actor PIMTaskWriteService {
             if operation.payload.createsItem, PIMOfflineWriteErrorClassifier.mayHaveBeenSaved(error),
                await (try? coordinator.source(id: operation.sourceID))?.provider == .google {
                 // Google Tasks cannot tell whether this attempt got through, so do not repeat it.
-                return .conflicted(reason: .outcomeUnknown, message: PIMWriteInterruption.outcomeUnknown.localizedDescription)
+                return .conflicted(reason: .outcomeUnknown, message: error.localizedDescription)
             }
-            return Self.mapReplayError(error)
+            return Self.mapReplayError(error, of: operation)
         }
     }
 
-    private static func mapReplayError(_ error: any Error) -> PIMOfflineWriteReplayOutcome {
-        if PIMOfflineWriteErrorClassifier.shouldQueueOffline(error) {
-            return .deferred(
-                errorMessage: (error as? LocalizedError)?.errorDescription
-                    ?? error.localizedDescription
-            )
-        }
+    private static func mapReplayError(
+        _ error: any Error,
+        of operation: PIMOfflineWriteOperation
+    ) -> PIMOfflineWriteReplayOutcome {
+        if let deferral = PIMOfflineWriteErrorClassifier.deferral(for: error, of: operation) { return deferral }
         if let writeError = error as? WriteError {
             switch writeError {
             case .conflict:

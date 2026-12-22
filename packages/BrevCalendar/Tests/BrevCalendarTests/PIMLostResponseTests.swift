@@ -209,6 +209,113 @@ struct PIMLostResponseTests {
         #expect(try await fixture.contactStore.contacts(for: fixture.source.id).count == 1)
     }
 
+    // MARK: - Refused requests
+
+    private static let services: [(PIMSourceKind, PIMSourceProvider)] = [
+        (.calendar, .calDAV), (.calendar, .google), (.tasks, .calDAV), (.tasks, .google),
+        (.contacts, .cardDAV), (.contacts, .google),
+    ]
+
+    @Test("a busy server leaves an edit waiting", arguments: services, [429, 500, 503])
+    func busyServer(service: (PIMSourceKind, PIMSourceProvider), status: Int) async throws {
+        let fixture = try await Fixture(service.0, service.1)
+        try await fixture.createItem()
+        // The user's own save is queued, and so is a replay that meets the same answer.
+        await fixture.refuseNext(ServerRefusal(status: status))
+        try await fixture.editItem()
+        await fixture.refuseNext(ServerRefusal(status: status))
+        #expect(await fixture.replay() == PIMOfflineWriteReplaySummary(deferredCount: 1))
+        #expect(try await fixture.queue.allPendingWrites().count == 1)
+        #expect(await fixture.replay().succeededCount == 1)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+    }
+
+    @Test("replay waits as long as the server asks")
+    func retryAfter() async throws {
+        let fixture = try await Fixture(.tasks, .calDAV)
+        await fixture.goOffline(true)
+        try await fixture.createItem()
+        await fixture.goOffline(false)
+        await fixture.refuseNext(ServerRefusal(status: 503, headers: ["Retry-After": "120"]))
+        _ = await fixture.replay()
+        fixture.clock.advance(110)
+        #expect(await fixture.replay() == PIMOfflineWriteReplaySummary())
+        #expect(await fixture.dav.bodies.isEmpty)
+        fixture.clock.advance(20)
+        #expect(await fixture.replay().succeededCount == 1)
+    }
+
+    @Test("a create that failed on the server is not sent again blindly", arguments: services)
+    func createWithServerError(service: (PIMSourceKind, PIMSourceProvider)) async throws {
+        let fixture = try await Fixture(service.0, service.1)
+        await fixture.refuseNext(ServerRefusal(status: 503, committed: true))
+        try await fixture.createItem()
+        _ = await fixture.replay()
+        #expect(await fixture.google.creates + fixture.dav.bodies.count == 1)
+        let isHeld = service.1 == .google && service.0 != .calendar
+        #expect(try await fixture.queue.allConflicts().map(\.reason) == (isHeld ? [.outcomeUnknown] : []))
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+    }
+
+    @Test("a Google rate limit does not ask for a new sign-in", arguments: [PIMSourceKind.calendar, .tasks, .contacts])
+    func googleRateLimit(kind: PIMSourceKind) async throws {
+        let fixture = try await Fixture(kind, .google)
+        // A create that was turned away was not saved, so it can be sent again.
+        await fixture.refuseNext(.google(403, reason: "rateLimitExceeded"))
+        try await fixture.createItem()
+        #expect(try await fixture.queue.allPendingWrites().count == 1)
+        #expect(await fixture.replay().succeededCount == 1)
+        #expect(await fixture.google.creates == 1)
+
+        await fixture.refuseNext(.google(403, reason: "insufficientPermissions"))
+        let error = await #expect(throws: (any Error).self) { try await fixture.editItem() }
+        #expect(!(error is PIMWriteInterruption))
+    }
+
+    @Test("a read-only calendar stops only its own change", arguments: [PIMSourceProvider.calDAV, .google])
+    func readOnly(provider: PIMSourceProvider) async throws {
+        let fixture = try await Fixture(.calendar, provider)
+        try await fixture.createItem()
+        await fixture.goOffline(true)
+        try await fixture.editItem()
+        await fixture.goOffline(false)
+        await fixture.refuseNext(
+            provider == .google ? .google(403, reason: "requiredAccessLevel") : .dav(403, condition: "D:need-privileges")
+        )
+        #expect(await fixture.replay().conflictCount == 1)
+        let conflict = try #require(await fixture.queue.allConflicts().first)
+        #expect(conflict.reason == .rejectedByServer)
+        #expect(conflict.message.contains("read-only"))
+    }
+
+    @Test("a rejected change says why without private text", arguments: [PIMSourceProvider.calDAV, .google])
+    func rejectionReason(provider: PIMSourceProvider) async throws {
+        let fixture = try await Fixture(.calendar, provider)
+        try await fixture.createItem()
+        await fixture.refuseNext(
+            provider == .google ? .google(400, reason: "timeRangeEmpty") : .dav(403, condition: "C:valid-calendar-data")
+        )
+        let error = try #require(await #expect(throws: (any Error).self) { try await fixture.editItem() })
+        #expect(error.localizedDescription.contains(provider == .google ? "timeRangeEmpty" : "valid-calendar-data"))
+        #expect(!error.localizedDescription.contains("Nordmann"))
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+    }
+
+    @Test("an edit the server always fails on does not block the others for good")
+    func persistentServerError() async throws {
+        let fixture = try await Fixture(.tasks, .calDAV)
+        try await fixture.createItem()
+        await fixture.goOffline(true)
+        try await fixture.editItem()
+        await fixture.goOffline(false)
+        var operation = try #require(await fixture.queue.allPendingWrites().first)
+        operation.attemptCount = 10
+        try await fixture.queue.updatePendingWrite(operation)
+        await fixture.refuseNext(ServerRefusal(status: 500))
+        #expect(await fixture.replay().conflictCount == 1)
+        #expect(try await fixture.queue.allConflicts().map(\.reason) == [.rejectedByServer])
+    }
+
     // MARK: - Fixture
 
     /// The parts of the Google APIs a create needs. It accepts repeated creates, as Google Tasks does.
@@ -219,13 +326,20 @@ struct PIMLostResponseTests {
         private var offline = false
         private var interruptedCreate: Bool?
         private var photoFailure: URLError.Code?
+        private var refusal: ServerRefusal?
 
+        func refuseNext(_ refusal: ServerRefusal) { self.refusal = refusal }
         func goOffline(_ value: Bool) { offline = value }
         func interruptNextCreate(committed: Bool) { interruptedCreate = committed }
         func failNextPhoto(_ code: URLError.Code) { photoFailure = code }
 
         func send(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
             if offline { throw URLError(.notConnectedToInternet) }
+            if let refusal {
+                self.refusal = nil
+                if refusal.committed { _ = try send(request) }
+                return refusal.answer(to: request)
+            }
             let url = request.url!
             var answer: [String: Any] = [:]
             let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
@@ -260,10 +374,19 @@ struct PIMLostResponseTests {
         }
     }
 
+    private final class Clock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var date = PIMLostResponseTests.start
+
+        var now: Date { lock.withLock { date } }
+        func advance(_ seconds: TimeInterval) { lock.withLock { date += seconds } }
+    }
+
     private struct Fixture {
         let dav = DAVMemoryServer()
         let google = GoogleServer()
-        let queue = PIMOfflineWriteQueue.inMemory()
+        let clock = Clock()
+        let queue: PIMOfflineWriteQueue
         let source: PIMSource
         let list: PIMCollection
         let otherList: PIMCollection
@@ -277,6 +400,7 @@ struct PIMLostResponseTests {
         init(_ kind: PIMSourceKind, _ provider: PIMSourceProvider) async throws {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             let localData = FilePIMSourceLocalDataStore(rootURL: root)
+            queue = .inMemory(now: { [clock] in clock.now })
             source = PIMSource(
                 id: "source", kind: kind, provider: provider, linkedAccountID: "account",
                 displayName: "Source", credentialAccount: "source",
@@ -344,8 +468,40 @@ struct PIMLostResponseTests {
             switch source.kind {
             case .calendar: _ = try await events.create(event(), in: list, source: source)
             case .tasks: _ = try await tasks.create(task(), in: list, source: source)
-            case .contacts: _ = try await contacts.create(contact(), in: nil, source: source)
+            case .contacts:
+                _ = try await contacts.create(contact(), in: source.provider == .google ? nil : list, source: source)
             }
+        }
+
+        /// Changes the only item in the cache.
+        func editItem() async throws {
+            switch source.kind {
+            case .calendar:
+                var event = try #require(await eventStore.events(for: source.id, collectionID: list.id).first)
+                event.summary = "Late lunch"
+                _ = try await events.update(event, in: list, source: source)
+            case .tasks:
+                var task = try #require(await taskStore.tasks(for: source.id).first)
+                task.title = "Buy oat milk"
+                _ = try await tasks.update(task, in: list, source: source)
+            case .contacts:
+                var contact = try #require(await contactStore.contacts(for: source.id).first)
+                contact.familyName = "Hansen"
+                _ = try await contacts.update(contact, source: source)
+            }
+        }
+
+        func refuseNext(_ refusal: ServerRefusal) async {
+            if source.provider == .google {
+                await google.refuseNext(refusal)
+            } else {
+                await dav.refuseNext(refusal)
+            }
+        }
+
+        func goOffline(_ value: Bool) async {
+            await google.goOffline(value)
+            await dav.goOffline(value)
         }
 
         func replay() async -> PIMOfflineWriteReplaySummary {

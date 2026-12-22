@@ -406,7 +406,7 @@ struct PIMContactWriteTests {
             try await writer.update(contact, accessToken: "token")
         }
         await #expect(
-            throws: GooglePeopleContactWriter.WriteError.invalidResponse
+            throws: PIMWriteInterruption.rejected(reason: "INVALID_ARGUMENT")
         ) {
             try await writer.update(contact, accessToken: "token")
         }
