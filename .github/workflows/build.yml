@@ -474,6 +474,7 @@ jobs:
             -only-testing:BrevSettingsTests/SecuritySectionSnapshotTests \
             -only-testing:BrevSettingsTests/SignInCodeVerificationGuidanceSnapshotTests \
             '-only-testing:BrevSettingsTests/AIWriterSectionMacSnapshotTests/accountsSurface(_:)' \
+            '-only-testing:BrevSettingsTests/AIWriterSectionMacSnapshotTests/conflictReview(_:)' \
             '-only-testing:BrevSettingsTests/AIWriterSectionMacSnapshotTests/desktopSizing(large:)' \
             '-only-testing:BrevSettingsTests/AIWriterSectionMacSnapshotTests/appearancePane(_:)' \
             '-only-testing:BrevSettingsTests/AIWriterSectionMacSnapshotTests/darkPalette(theme:)' \
