@@ -63,6 +63,40 @@ struct ComposeEditorTextReplacementTests {
         #expect(suffix.isEqual(to: original.attributedSubstring(from: NSRange(location: 5, length: suffixLength))))
     }
 
+    @Test("text typed or inserted right after a picture is saved as text, not as a second picture", arguments: [false, true])
+    func textAfterPictureIsKept(typed: Bool) throws {
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let storage = try #require(textView.textStorage)
+        let body = Self.richBody()
+        let picture = (body.string as NSString).range(of: "\u{FFFC}")
+        storage.setAttributedString(body.attributedSubstring(from: NSRange(location: 0, length: NSMaxRange(picture))))
+        let html = ComposeRichTextHTMLSerializer.html(from: storage)
+        #expect(html.hasSuffix("<img src=\"cid:photo@brev.inline\">"))
+
+        if typed {
+            textView.setSelectedRange(NSRange(location: storage.length, length: 0))
+            textView.insertText(" Typed\nafter", replacementRange: NSRange(location: NSNotFound, length: 0))
+        } else {
+            updateAttributedEditorText(storage.string + " Typed\nafter", storage: storage)
+        }
+
+        #expect(ComposeRichTextHTMLSerializer.html(from: storage) == html + " Typed<br>after")
+    }
+
+    @Test("code typed right after a picture in a code block is saved as code")
+    func codeAfterPictureIsKept() {
+        let code: [NSAttributedString.Key: Any] = [ComposeRichTextAttribute.codeBlockID: "code"]
+        let tagged = code.merging([ComposeInlineImageAttribute.contentID: "photo@brev.inline"]) { $1 }
+        let storage = NSMutableAttributedString(string: "let x = 1", attributes: code)
+        let picture = NSMutableAttributedString(attachment: NSTextAttachment())
+        picture.addAttributes(tagged, range: NSRange(location: 0, length: picture.length))
+        storage.append(picture)
+        storage.append(NSAttributedString(string: "let y = 2", attributes: tagged))
+
+        #expect(ComposeRichTextHTMLSerializer.html(from: storage) ==
+            "<pre><code>let x = 1</code></pre><img src=\"cid:photo@brev.inline\"><pre><code>let y = 2</code></pre>")
+    }
+
     /// "Hello bold link [image]\n\n-- \n" with a bold run, a link and a tagged inline image.
     private static func richBody() -> NSMutableAttributedString {
         let font = NSFont.systemFont(ofSize: 15)
