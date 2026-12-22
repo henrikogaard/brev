@@ -34,7 +34,7 @@ account:
 | Google OAuth token and Gmail mail requests | `gmail.googleapis.com` | For a Gmail API account: to load Gmail labels, messages, threads, bodies, raw source and attachments; run Gmail search; synchronize mailbox history; find and save drafts; apply label/read/star/archive/trash actions; create, rename and delete labels; permanently delete everything in Trash or Spam when you choose Empty Trash or Empty Spam; and send mail after you add the account. Message details are fetched in groups of up to 25 through Gmail's batch endpoint (`/batch/gmail/v1`) on the same host. When you permanently delete selected messages, Brev first requests their Gmail metadata to confirm each message is still in Trash. If you opt an existing remote draft into a no-reply reminder and explicitly send it, Brev first updates that draft with the composed MIME using the existing authenticated draft-save request so its canonical Message-ID matches the reminder; this adds no endpoint or background request |
 | Gmail vacation responder and filter settings | `gmail.googleapis.com` | Only for a Gmail API account, when you open or save Settings → Auto-Reply or server rules, or choose Block Sender. Brev reads and changes your Gmail vacation responder (text, dates) and filters (criteria, actions, and the blocked sender's address). Block Sender also moves that sender's current Inbox mail to Spam. Reads use your existing mail permission; the first change asks you to grant Google's extra Gmail settings permission (`gmail.settings.basic`), and nothing is requested until you confirm that prompt |
 | JMAP Bearer / API token and RFC 8620/8621 mail requests | Your selected JMAP server over strict HTTPS (e.g., `api.fastmail.com` or your self-hosted Stalwart/Cyrus server) | For a JMAP account: to discover the JMAP session (`/.well-known/jmap` or explicit HTTPS session URL), sync mailboxes and messages via batched JSON and state deltas, stream live `EventSource` state updates, search, download/upload blobs, and send mail after you add the account. Tokens stay in Keychain and are stripped on cross-origin redirects |
-| Microsoft OAuth token and Microsoft Graph mail requests | `graph.microsoft.com` | For a Microsoft 365 (Graph) account: to load profile metadata, mail folders, messages, conversations, bodies, raw RFC 822 source (`$value`) and attachments; run Graph `$search`; synchronize folder and message deltas; manage Exchange categories and explicitly added shared mailboxes; save drafts; and send mail after you add the account. Tokens stay in Keychain and are stripped on cross-origin redirects |
+| Microsoft OAuth token and Microsoft Graph mail requests | `graph.microsoft.com` | For a Microsoft 365 (Graph) account: to load profile metadata, mail folders, messages, conversations, bodies, raw RFC 822 source (`$value`) and attachments; run Graph `$search`; synchronize folder and message deltas; manage Exchange categories and explicitly added shared mailboxes; find the standard folders (such as Deleted Items) by name; save drafts, including reply drafts that Microsoft 365 creates from the message you answer; and send mail after you add the account. Tokens stay in Keychain and are stripped on cross-origin redirects |
 | Update check | `henrikogaard.github.io` (appcast and release notes), `github.com` / `objects.githubusercontent.com` (DMG download) | Direct-download macOS builds of either release ring only; checks the signed Sparkle appcast using Settings -> About & Updates -> Updates cadence |
 
 For standards-first IMAP/SMTP setup, Brev first checks built-in
@@ -187,6 +187,9 @@ count and, when notification previews are enabled, the newest senders
 and subjects. The extension performs no network requests and never
 opens Brev's databases; stale content is shown with its timestamp.
 Previews follow the Settings → Notifications "Show previews" toggle.
+When you sign out of or remove an account, Brev deletes the saved snapshot
+right away and creates a new one from your remaining accounts. If no accounts
+remain, no snapshot is kept.
 
 On macOS, "Keep checking mail in the background" (Settings → Notifications)
 keeps Brev running and checking the configured mail servers with no window
@@ -495,11 +498,19 @@ the mailbox does not delete unsent content. Staged attachments have a 25 MiB
 aggregate limit per account. This local staging does not add a network call;
 saving a Gmail draft still uploads its MIME content to Gmail as requested.
 
+Brev stores an IMAP draft on this device before uploading it. If the upload
+fails, the text and attachments stay in the local draft staging store and appear
+in Drafts on this device until you save, send or delete the draft. Microsoft
+Graph drafts that fail to save stay in Brev's local Graph database until you
+save, send or discard them.
+
 IMAP Send Later retains its scheduling intent locally as draft identifiers,
 dates, attempt counts, and recovery reasons. Message content remains in the local
 draft staging store. The Outbox keeps interrupted delivery and missing drafts
 visible until you cancel or explicitly retry; cancellation retains recoverable
-content. Account removal clears scheduling metadata. Time changes and cancellation
+content. Brev also remembers which held scheduled messages you have been told
+about, as one-way digests in the app's preferences.
+Account removal clears scheduling metadata. Time changes and cancellation
 add no network request. Sending uses the account's existing SMTP connection.
 
 Submitting Gmail Send Later stores a frozen draft, complete MIME content,
@@ -1142,6 +1153,17 @@ provider's own synchronization settings apply.
   lists, saved drafts with their attachments, and changes waiting to be sent.
   They are plain JSON files in Brev's own storage area and rely on the same OS
   storage protection. Turn on FileVault to protect them on a Mac.
+  The encryption key never leaves your device and is not included in backups.
+  If you restore a backup to a new device or reset the Keychain, Brev can no
+  longer read the mail it had encrypted there. It then deletes that saved copy
+  and downloads your mail again from your provider. Drafts stored only on the
+  old device, attachments not yet uploaded and messages waiting to be sent at a
+  scheduled time can't be recovered if they were encrypted with the missing key.
+  Brev shows how many drafts and scheduled messages are affected for each
+  account. The account name and these counts stay on your device until you
+  dismiss the notice. To detect a missing key, Brev stores a one-way fingerprint
+  of the key next to each mail database. The key can't be derived from it. A
+  locked Keychain, a canceled prompt or a single damaged entry deletes nothing.
   Drafts and staged attachment bytes are stored separately from
   evictable cache content; submitted Send Later messages can also keep
   frozen MIME content and delivery state until resolved or removed.
@@ -1218,6 +1240,9 @@ applies. This is outside Brev's control. See Apple's privacy
 documentation.
 
 ## Sign-in codes and links (opt-in, local-only)
+
+Accounts connected through the Gmail API do not have this feature yet. It stays
+off for them until it has been tested against real Gmail messages.
 
 Brev's optional sign-in code and link detection (ADR-0088) runs strictly on
 your device using deterministic local matching — no AI, no third-party service,
