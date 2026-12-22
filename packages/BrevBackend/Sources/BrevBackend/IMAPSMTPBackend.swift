@@ -2830,27 +2830,12 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         // If this draft already let go of that UID, only the copy on this device is left to discard.
         let isReleased = await formerUID(ofDeviceOnlyDraft: draftID).map { $0 == confirmedRemoteID } ?? false
         let confirmedRemoteID = isReleased ? nil : confirmedRemoteID
-        if draftID == confirmedRemoteID, await hasUnsyncedEdit(of: draftID) {
-            // An editor names a draft by its UID when it shows the server's copy. It never saw this newer
-            // edit, so only the copy it showed is deleted. Drafts then lists the edit on its own.
-            try await state.requireConnected()
-            try await deleteRemoteDraft(draftID, owner: uidOwner(draftID, draftID: draftID))
-            if let folder = try? await state.draftsFolder() { await state.emit(.folderRefreshed(folderID: folder.id)) }
-            return
-        }
         let snapshot = try await draftRemovalSnapshot(draftID: draftID, confirmedRemoteID: confirmedRemoteID)
         if let confirmedRemoteID, (try? Self.messageReference(from: confirmedRemoteID)) != nil {
             try await state.requireConnected()
             try await deleteRemoteDraft(confirmedRemoteID, owner: uidOwner(confirmedRemoteID, draftID: draftID))
         }
         try await removeStagedDraft(snapshot)
-    }
-
-    /// Whether this device holds a newer edit of the server copy with this UID.
-    private func hasUnsyncedEdit(of remoteID: Draft.ID) async -> Bool {
-        guard let store = draftStagingStore, let id = await store.draft(accountID: account.id, draftID: remoteID)?.id,
-              await store.draft(accountID: account.id, draftID: id)?.remoteID == remoteID else { return false }
-        return await store.serverState(accountID: account.id, draftID: id)?.isUnsynced == true
     }
 
     private struct DraftRemovalSnapshot: Sendable, Equatable {
@@ -2886,6 +2871,11 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         guard requested.staged == nil || local.staged != nil, requested.stored == nil || local.stored != nil,
               known.allSatisfy({ $0.id == localID && $0.remoteID == confirmedRemoteID })
         else { throw MailBackendError.notFound(id: draftID) }
+        // The editor of a text that exists only here names it by its local ID. One that knows only the UID
+        // never saw that text and cannot remove it.
+        if localID != draftID, await draftStagingStore?.serverState(accountID: account.id, draftID: localID)?.isUnsynced == true {
+            throw MailBackendError.notFound(id: draftID)
+        }
 
         let ownsUID = await uidOwner(confirmedRemoteID, draftID: localID) != .otherMessage
         var placeholder: Draft?
