@@ -325,6 +325,26 @@ struct PIMContactPhotoTests {
         try await fixture.expectNothingWaiting()
     }
 
+    @Test("Retry works for an edit that failed while a sync brought a newer copy", arguments: [nil, new])
+    func syncDuringFailedEdit(choice: Data?) async throws {
+        let fixture = try await Fixture(photo: Self.old)
+        await fixture.server.changeNote("From the phone")
+        await fixture.server.failNextEdit(.lost(.timedOut))
+        await fixture.server.duringNext("updateContact") { try? await fixture.sync() }
+        try await fixture.edit {
+            $0.familyName = "Hansen"
+            $0.choosePhoto(choice)
+        }
+        #expect(await fixture.replay().conflictCount == 1)
+
+        // The next sync does not bring the contact again.
+        try await fixture.sync()
+        try await fixture.retry()
+        #expect(await fixture.server.familyName == "Hansen")
+        #expect(await fixture.server.photo == choice)
+        try await fixture.expectNothingWaiting()
+    }
+
     // MARK: - Several photo choices
 
     enum LaterSave: CaseIterable {
@@ -387,11 +407,7 @@ struct PIMContactPhotoTests {
     func secondPhotoOfNewContactFails(choice: Data?) async throws {
         let fixture = try await Fixture()
         await fixture.server.goOffline(true)
-        var contact = PIMContact(
-            id: "draft", sourceID: fixture.source.id, collectionID: nil, providerItemKey: "", displayName: "Ola"
-        )
-        contact.choosePhoto(Self.old)
-        contact = try await fixture.contacts.create(contact, in: nil, source: fixture.source)
+        var contact = try await fixture.createContact(photo: Self.old)
         contact.choosePhoto(choice)
         _ = try await fixture.contacts.update(contact, source: fixture.source)
         await fixture.server.goOffline(false)
@@ -480,6 +496,24 @@ struct PIMContactPhotoTests {
         try await fixture.expectNothingWaiting()
     }
 
+    @Test("the photo a contact was created with is older than the next one, also when the clock was set back", arguments: [
+        nil, new,
+    ])
+    func clockSetBackAfterCreate(choice: Data?) async throws {
+        let clock = Clock()
+        let fixture = try await Fixture(now: { clock.now })
+        await fixture.server.goOffline(true)
+        var contact = try await fixture.createContact(photo: Self.old)
+        clock.now.addTimeInterval(-60)
+        contact.choosePhoto(choice)
+        _ = try await fixture.contacts.update(contact, source: fixture.source)
+        await fixture.server.goOffline(false)
+
+        #expect(await fixture.replay().succeededCount == 2)
+        #expect(await fixture.server.photo == choice)
+        try await fixture.expectNothingWaiting()
+    }
+
     @Test("a photo that fails after Retry does not ask about the same server photo again", arguments: [nil, new])
     func photoFailsAfterRetry(choice: Data?) async throws {
         let fixture = try await Fixture(photo: Self.old)
@@ -541,12 +575,26 @@ struct PIMContactPhotoTests {
         try await fixture.expectNothingWaiting()
     }
 
-    @Test("a choice made while an older photo is on its way remembers that the older one may be saved", arguments: [nil, new])
-    func lostAnswerDuringLaterChoice(choice: Data?) async throws {
+    @Test(
+        "a choice made while an older photo is on its way remembers that the older one may be saved",
+        arguments: [nil, new],
+        [false, true]
+    )
+    func lostAnswerDuringLaterChoice(choice: Data?, isFullEdit: Bool) async throws {
         let fixture = try await Fixture()
-        await fixture.server.failPhotos(.lost(.notConnectedToInternet), .unanswered)
+        if isFullEdit {
+            await fixture.server.goOffline(true)
+            await fixture.server.failNextPhoto(.unanswered)
+        } else {
+            await fixture.server.failPhotos(.lost(.notConnectedToInternet), .unanswered)
+        }
         try await fixture.choosePhoto(Self.old)
-        await fixture.server.duringNext("updateContactPhoto") { try? await fixture.choosePhoto(choice) }
+        await fixture.server.goOffline(false)
+        await fixture.server.duringNext("updateContactPhoto") {
+            // The sync brings the ETag of the other fields, which are saved already.
+            try? await fixture.sync()
+            try? await fixture.choosePhoto(choice)
+        }
         _ = await fixture.replay()
         #expect(await fixture.server.photo == Self.old)
         try await fixture.sync()
@@ -622,6 +670,94 @@ struct PIMContactPhotoTests {
         try await fixture.expectNothingWaiting()
     }
 
+    @Test("the last choice counts also when it goes back to the photo that is on its way", arguments: [nil, old], [false, true])
+    func backToPhotoOnItsWay(first: Data?, syncBetween: Bool) async throws {
+        let fixture = try await Fixture(photo: Data([5]))
+        await fixture.server.failNextPhoto(.lost(.notConnectedToInternet))
+        try await fixture.choosePhoto(first)
+        await fixture.server.duringNext(first == nil ? "deleteContactPhoto" : "updateContactPhoto") {
+            try? await fixture.choosePhoto(Self.new)
+            // It shows the photo that is still on the server.
+            if syncBetween { try? await fixture.sync() }
+            try? await fixture.choosePhoto(first)
+        }
+        _ = await fixture.replay()
+        #expect(try await fixture.cached().photoData == first)
+
+        _ = await fixture.replay()
+        #expect(await fixture.server.photo == first)
+        try await fixture.expectNothingWaiting()
+    }
+
+    @Test(
+        "an older photo does not come back in the cache and become the newest choice",
+        arguments: [nil, new],
+        [false, true]
+    )
+    func choiceDuringOlderChange(choice: Data?, isSent: Bool) async throws {
+        let fixture = try await Fixture(photo: Data([5]))
+        await fixture.server.goOffline(true)
+        try await fixture.choosePhoto(Self.old)
+        await fixture.server.goOffline(false)
+        if !isSent { await fixture.server.failNextPhoto(.lost(.notConnectedToInternet)) }
+        await fixture.server.duringNext("updateContact") {
+            await fixture.server.goOffline(true)
+            try? await fixture.choosePhoto(choice)
+            await fixture.server.goOffline(false)
+        }
+        _ = await fixture.replay()
+        #expect(try await fixture.cached().photoData == choice)
+
+        await fixture.server.goOffline(true)
+        try await fixture.edit { $0.familyName = "Hansen" }
+        await fixture.server.goOffline(false)
+        _ = await fixture.replay()
+        #expect(await fixture.server.photo == choice)
+        try await fixture.expectNothingWaiting()
+    }
+
+    @Test("a sync while an older photo is on its way does not blame another device for it", arguments: [nil, new])
+    func syncAfterLaterChoice(choice: Data?) async throws {
+        let fixture = try await Fixture(photo: Data([5]))
+        await fixture.server.failNextPhoto(.lost(.notConnectedToInternet))
+        try await fixture.choosePhoto(Self.old)
+        await fixture.server.duringNext("updateContactPhoto") {
+            try? await fixture.choosePhoto(choice)
+            // It shows the photo that is replaced right after.
+            try? await fixture.sync()
+        }
+        #expect(await fixture.replay() == PIMOfflineWriteReplaySummary())
+        #expect(try await fixture.cached().photoData == choice)
+
+        #expect(await fixture.replay() == PIMOfflineWriteReplaySummary(succeededCount: 1))
+        #expect(await fixture.server.photo == choice)
+        try await fixture.expectNothingWaiting()
+    }
+
+    @Test("an edit saved while the photo of an older one is on its way stays in the cache")
+    func editDuringPhotoOfOlderChange() async throws {
+        let fixture = try await Fixture()
+        await fixture.server.goOffline(true)
+        try await fixture.choosePhoto(Self.old)
+        await fixture.server.goOffline(false)
+        await fixture.server.failNextPhoto(.lost(.notConnectedToInternet))
+        await fixture.server.duringNext("updateContactPhoto") {
+            try? await fixture.sync()
+            try? await fixture.edit { $0.familyName = "Hansen" }
+            try? await fixture.sync()
+        }
+        _ = await fixture.replay()
+        #expect(try await fixture.cached().familyName == "Hansen")
+
+        // The ETag is the newest one too, so the next edit is not refused.
+        try await fixture.edit { $0.note = "Met in Oslo" }
+        #expect(await fixture.server.familyName == "Hansen")
+        #expect(await fixture.server.note == "Met in Oslo")
+        _ = await fixture.replay()
+        #expect(await fixture.server.photo == Self.old)
+        try await fixture.expectNothingWaiting()
+    }
+
     @Test("a change that is refused while a newer photo is saved does not bring its own back")
     func savePhotoDuringOlderChange() async throws {
         let fixture = try await Fixture()
@@ -641,16 +777,41 @@ struct PIMContactPhotoTests {
         try await fixture.expectNothingWaiting()
     }
 
-    @Test("a waiting photo is not sent while a newer one is on its way")
+    @Test("an older photo does not come back in the cache while a newer one is on its way", arguments: [nil, new])
+    func retryOlderChangeDuringNewerPhoto(choice: Data?) async throws {
+        let fixture = try await Fixture(photo: Data([5]))
+        await fixture.server.goOffline(true)
+        try await fixture.choosePhoto(Self.old)
+        await fixture.server.goOffline(false)
+        await fixture.server.changeNote("From the phone")
+        #expect(await fixture.replay().conflictCount == 1)
+        try await fixture.sync()
+        await fixture.server.duringNext(choice == nil ? "deleteContactPhoto" : "updateContactPhoto") {
+            // The sync brings the ETag of the other fields, which are saved already.
+            try? await fixture.sync()
+            try? await fixture.retry()
+        }
+        try await fixture.choosePhoto(choice)
+
+        #expect(try await fixture.cached().photoData == choice)
+        #expect(await fixture.server.photo == choice)
+        try await fixture.expectNothingWaiting()
+    }
+
+    @Test("a waiting photo is not sent while a newer one is on its way, and the rest of the queue is")
     func replayDuringNewerPhoto() async throws {
         let fixture = try await Fixture()
         await fixture.server.failNextPhoto(.lost(.timedOut))
         try await fixture.choosePhoto(Self.old)
-        await fixture.server.duringNext("updateContactPhoto") { _ = await fixture.replay() }
+        await fixture.server.goOffline(true)
+        try await fixture.edit("people/k-2") { $0.note = "Neighbor" }
+        await fixture.server.goOffline(false)
+        await fixture.server.duringNext("updateContactPhoto") {
+            #expect(await fixture.replay() == PIMOfflineWriteReplaySummary(succeededCount: 1))
+        }
         try await fixture.choosePhoto(Self.new)
-        _ = await fixture.replay()
 
-        #expect(await fixture.server.requests == ["updateContact", "updateContact", "updateContactPhoto"])
+        #expect(await fixture.server.requests == ["updateContact", "updateContact", "updateContact", "updateContactPhoto"])
         #expect(await fixture.server.photo == Self.new)
         try await fixture.expectNothingWaiting()
     }
@@ -658,7 +819,7 @@ struct PIMContactPhotoTests {
     // MARK: - Fixture
 
     /// Two contacts in the People API, with the rules that Google documents for the requests Brev sends.
-    private actor PeopleServer: PIMDAVTransport {
+    actor PeopleServer: PIMDAVTransport {
         enum Failure {
             /// The request never reaches the server.
             case lost(URLError.Code)
@@ -691,12 +852,16 @@ struct PIMContactPhotoTests {
 
         var familyName: String? { (people["people/k-1"]?["names"] as? [[String: Any]])?.first?["familyName"] as? String }
         var note: String? { (people["people/k-1"]?["biographies"] as? [[String: Any]])?.first?["value"] as? String }
-        var photoURL: String? { (people["people/k-1"]?["photos"] as? [[String: Any]])?.first?["url"] as? String }
+        var photoURL: String? { photoURL(of: "people/k-1") }
+        func photoURL(of key: String) -> String? { (people[key]?["photos"] as? [[String: Any]])?.first?["url"] as? String }
 
         func goOffline(_ value: Bool) { offline = value }
         func failNextEdit(_ failure: Failure) { editFailure = failure }
         func failNextPhoto(_ failure: Failure) { photoFailures = [failure] }
         func failPhotos(_ failures: Failure?...) { photoFailures = failures }
+
+        /// Every later request goes through.
+        func clearFailures() { (offline, editFailure, photoFailures, interludes) = (false, nil, [], [:]) }
 
         /// Runs `work` when the next request of this kind arrives, before it is carried out.
         func duringNext(_ action: String, _ work: @escaping @Sendable () async -> Void) { interludes[action] = work }
@@ -807,11 +972,11 @@ struct PIMContactPhotoTests {
         }
     }
 
-    private final class Clock: @unchecked Sendable {
+    final class Clock: @unchecked Sendable {
         var now = Date(timeIntervalSinceReferenceDate: 800_000_000)
     }
 
-    private struct Fixture {
+    struct Fixture {
         let server: PeopleServer
         let queue: PIMOfflineWriteQueue
         let source = PIMSource(
@@ -821,6 +986,7 @@ struct PIMContactPhotoTests {
         let store: JSONPIMContactStore
         let contacts: PIMContactWriteService
         let syncService: PIMContactSyncService
+        private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 
         /// Starts with both contacts synced. `photo` belongs to the first one.
         init(
@@ -831,7 +997,6 @@ struct PIMContactPhotoTests {
             let server = PeopleServer(photo: photo)
             self.server = server
             self.queue = queue
-            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             let localData = FilePIMSourceLocalDataStore(rootURL: root)
             store = JSONPIMContactStore(localDataStore: localData)
             let sources = JSONPIMSourceStore(fileURL: root.appendingPathComponent("sources.json"))
@@ -852,12 +1017,23 @@ struct PIMContactPhotoTests {
             try await sync()
         }
 
+        func removeFiles() { try? FileManager.default.removeItem(at: root) }
+
         func sync() async throws {
             #expect(try await syncService.syncNow(sourceID: source.id).failures.isEmpty)
         }
 
         func cached(_ key: String = "people/k-1") async throws -> PIMContact {
             try #require(await store.contacts(for: source.id).first { $0.providerItemKey == key })
+        }
+
+        /// Creates a third contact with a photo.
+        func createContact(photo: Data?) async throws -> PIMContact {
+            var contact = PIMContact(
+                id: "draft", sourceID: source.id, collectionID: nil, providerItemKey: "", displayName: "Ola"
+            )
+            contact.choosePhoto(photo)
+            return try await contacts.create(contact, in: nil, source: source)
         }
 
         /// Saves a change to the contact as the editor does.
