@@ -460,6 +460,9 @@ public struct JMAPClient: Sendable {
     /// change is tied to the `Email` state of the read. If anything in the account has changed since, the
     /// server refuses it and the emails are read again. After three refusals this throws
     /// `accountKeptChanging`, and nothing in `ids` has been changed.
+    ///
+    /// A server that gives no state, against RFC 8620, cannot make that check. The change is then sent right
+    /// after the read without it, because nothing could be deleted on such an account otherwise.
     func removeEmails(
         session: JMAPSession,
         accountId: String,
@@ -501,7 +504,7 @@ public struct JMAPClient: Sendable {
                     accountId: accountId,
                     update: updates,
                     destroy: destroyIDs,
-                    ifInState: current.state,
+                    ifInState: current.state.isEmpty ? nil : current.state,
                     validateResult: false
                 )
             } catch JMAPError.methodError(type: "stateMismatch", description: _) {

@@ -194,6 +194,33 @@ struct JMAPPermanentDeleteTests {
         }
     }
 
+    @Test("without a server state, a permanent delete still goes by where the server files each message now",
+          arguments: [false, true])
+    func deletesWithoutServerState(emptiesTrash: Bool) async throws {
+        let server = FakeJMAPServer()
+        let store = try SQLiteJMAPAccountStore.inMemory()
+        for id in ["newsletter", "restored"] {
+            await server.seed(id: id, in: ["mb-trash"])
+        }
+        let backend = try await Self.loadedBackend(on: server, store: store)
+        await server.refile(id: "restored", in: ["mb-inbox"])
+        await server.omitEmailState()
+
+        if emptiesTrash {
+            try await backend.flushFolder(id: FakeJMAPServer.trash.id)
+        } else {
+            try await backend.delete(messageIDs: ["newsletter"], sourceID: FakeJMAPServer.sourceID)
+            let error = await #expect(throws: MailBackendError.self) {
+                try await backend.delete(messageIDs: ["restored"], sourceID: FakeJMAPServer.sourceID)
+            }
+            #expect(error?.localizedDescription.contains("no longer in Trash") == true)
+        }
+
+        #expect(await server.destroyedIDs == ["newsletter"])
+        #expect(await server.mailboxes(of: "restored") == ["mb-inbox"])
+        #expect(try await Self.cachedIDs(in: FakeJMAPServer.trash, backend: backend, store: store).isEmpty)
+    }
+
     /// A server with more messages in Trash than one page or one batch holds.
     private static func serverWithFullTrash(count: Int = 1100) async -> FakeJMAPServer {
         let server = FakeJMAPServer()

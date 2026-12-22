@@ -56,6 +56,8 @@ actor FakeJMAPServer {
     /// The most IDs one `Email/query` returns, whatever the client asks for.
     private let queryPageLimit: Int
     private var queriedIDs: [String] = []
+    /// Leaves `state` out of `Email/get`, which RFC 8620 does not allow.
+    private var omitsEmailState = false
     /// `SetError` type for every submission, which then delivers nothing.
     private var submissionRejection: String?
     private var nextID = 1
@@ -102,6 +104,8 @@ actor FakeJMAPServer {
         let mailboxIDs = mailboxRoles.map { "mb-\($0)" }
         frozenIndex = (Dictionary(uniqueKeysWithValues: mailboxIDs.map { ($0, emailIDs(in: $0)) }), 10)
     }
+
+    func omitEmailState() { omitsEmailState = true }
 
     private func emailIDs(in mailbox: String) -> [String] {
         emails.keys.sorted().filter { mailboxes(of: $0)?.contains(mailbox) == true }
@@ -210,7 +214,7 @@ actor FakeJMAPServer {
             arguments["position"] = .int(position)
             if call.arguments["calculateTotal"] == .bool(true) { arguments["total"] = .int(ids.count) }
         case "Email/get":
-            arguments["state"] = .string("e\(emailState)")
+            arguments["state"] = omitsEmailState ? nil : .string("e\(emailState)")
             // Without `ids` the call refers back to the query before it.
             var ids = queriedIDs
             if case .array(let requested) = call.arguments["ids"] { ids = requested.compactMap(\.stringValue) }
