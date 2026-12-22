@@ -595,6 +595,57 @@
           }
         }
       }
+    },
+    "This draft was changed, sent or deleted somewhere else, so Brev left it alone. Look for the newer version in Drafts or Sent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This draft was changed, sent or deleted somewhere else, so Brev left it alone. Look for the newer version in Drafts or Sent."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette utkastet er endret, sendt eller slettet et annet sted, så Brev lot det være i fred. Se etter den nyere versjonen i Utkast eller Sendt."
+          }
+        }
+      }
+    },
+    "The message was not sent, because this draft may already have been sent, changed or deleted in another window or app. Check Drafts and Sent, then send the message again if you still want to.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The message was not sent, because this draft may already have been sent, changed or deleted in another window or app. Check Drafts and Sent, then send the message again if you still want to."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingen ble ikke sendt, fordi dette utkastet allerede kan være sendt, endret eller slettet i et annet vindu eller en annen app. Sjekk Utkast og Sendt, og send meldingen på nytt hvis du fortsatt ønsker det."
+          }
+        }
+      }
+    },
+    "A draft that exists only on this device can't be moved or changed here. Open it and save it to the server first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A draft that exists only on this device can't be moved or changed here. Open it and save it to the server first."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Et utkast som bare finnes på denne enheten, kan ikke flyttes eller endres her. Åpne det og lagre det på serveren først."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

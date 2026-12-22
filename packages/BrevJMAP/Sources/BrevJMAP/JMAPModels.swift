@@ -143,6 +143,12 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
     case filedElsewhere
     /// Other changes kept arriving on the server, so a permanent delete was never safe to make.
     case accountKeptChanging
+    /// A draft to open, move or delete turned out to be changed, sent or deleted by another app.
+    case draftChangedElsewhere
+    /// A draft was not sent, because another app or window may have sent it already.
+    case draftMayBeSent
+    /// The person tried to move or mark a draft that the server does not have.
+    case draftOnlyOnThisDevice
     /// Referenced mailbox, message, or blob could not be found.
     case notFound(id: String)
     /// Attachment or blob exceeded the server's advertised `maxSizeUpload`.
@@ -232,6 +238,21 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
         case .accountKeptChanging:
             String(
                 localized: "New changes kept arriving while Brev was deleting, so at least one message was not deleted. Try again.",
+                bundle: .module
+            )
+        case .draftChangedElsewhere:
+            String(
+                localized: "This draft was changed, sent or deleted somewhere else, so Brev left it alone. Look for the newer version in Drafts or Sent.",
+                bundle: .module
+            )
+        case .draftMayBeSent:
+            String(
+                localized: "The message was not sent, because this draft may already have been sent, changed or deleted in another window or app. Check Drafts and Sent, then send the message again if you still want to.",
+                bundle: .module
+            )
+        case .draftOnlyOnThisDevice:
+            String(
+                localized: "A draft that exists only on this device can't be moved or changed here. Open it and save it to the server first.",
                 bundle: .module
             )
         case .notFound:
