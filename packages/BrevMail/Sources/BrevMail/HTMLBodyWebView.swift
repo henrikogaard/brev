@@ -30,10 +30,14 @@ final class HTMLBodyWebViewStore: ObservableObject {
     private var storedWebView: WKWebView?
     private(set) var isPrewarmed = false
     private var hasScheduledContentLoad = false
-    /// Tracks whether the remote-blocking content rule list is currently
-    /// installed on `storedWebView` so remounting `HTMLBodyWebView` on the same
-    /// warm store does not churn `WKUserContentController` on every message step.
-    var installedBlockerActive: Bool?
+    /// Tracks which remote-content rule list is currently installed on
+    /// `storedWebView` so remounting `HTMLBodyWebView` on the same warm store
+    /// does not churn `WKUserContentController` on every message step.
+    var installedBlockerMode: HTMLRemoteContentBlockerMode?
+    /// Whether the block-all-remote rule list is currently installed.
+    var installedBlockerActive: Bool? {
+        installedBlockerMode.map { $0 == .blockAllRemote }
+    }
     /// Whether WebKit has been instantiated for this store.
     var isWebViewCreated: Bool { storedWebView != nil }
     /// Whether the underlying WebKit view is currently unmounted and safe to
@@ -79,9 +83,12 @@ final class HTMLBodyWebViewStore: ObservableObject {
         guard !isPrewarmed, !hasScheduledContentLoad else { return }
         isPrewarmed = true
         prewarmNavigation = webView.loadHTMLString("<html><body></body></html>", baseURL: nil)
-        // The block-all-subresources rule list compiles lazily inside
-        // `load(…)`; warming it here keeps that compile off the open path.
-        Task { _ = await HTMLBlocker.shared.list() }
+        // Precompile both rule lists off the open path so neither default
+        // blocking nor HTTPS-only remote loading stalls the first paint.
+        Task {
+            _ = await HTMLBlocker.shared.list(for: .blockAllRemote)
+            _ = await HTMLBlocker.shared.list(for: .blockInsecureHTTPOnly)
+        }
     }
 
     /// Clears the tracked warm-up navigation once it completes.
@@ -119,11 +126,14 @@ final class HTMLBodyWebViewStore: ObservableObject {
         isPrewarmed = false
         hasScheduledContentLoad = false
         prewarmNavigation = nil
-        installedBlockerActive = nil
+        installedBlockerMode = nil
     }
 
     private static func configuration() -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
+        // Isolate cookies, cache, and web storage per reader view so allowed
+        // remote images cannot set or replay tracking cookies across messages.
+        config.websiteDataStore = .nonPersistent()
         let prefs = WKWebpagePreferences()
         prefs.allowsContentJavaScript = false
         config.defaultWebpagePreferences = prefs
@@ -689,17 +699,12 @@ extension WebViewRepresentable {
             lastStripTrackingPixels = stripTrackingPixels
             lastStyle = style
             loadTask = Task { [weak self, weak webView] in
-                let blocker: WKContentRuleList?
-                if !allowRemoteContent,
-                   let compiledBlocker = await HTMLBlocker.shared.list() {
-                    // Rule-list installation and the document load must be
-                    // ignored when a newer message replaced this request.
-                    // Otherwise a slower blocker compilation can load stale
-                    // HTML over the currently selected message.
-                    blocker = compiledBlocker
-                } else {
-                    blocker = nil
-                }
+                // Keep unencrypted http:// subresources blocked even when the
+                // user allows remote content, so remote assets load over HTTPS only.
+                let targetBlockerMode: HTMLRemoteContentBlockerMode = allowRemoteContent
+                    ? .blockInsecureHTTPOnly
+                    : .blockAllRemote
+                let blocker = await HTMLBlocker.shared.list(for: targetBlockerMode)
                 let plan = HTMLBodyLoadPlan.resolve(
                     allowRemoteContent: allowRemoteContent,
                     blockerAvailable: blocker != nil
@@ -713,14 +718,14 @@ extension WebViewRepresentable {
                 )
                 guard !Task.isCancelled, let document, let self, loadGeneration == generation,
                       let webView, webView.navigationDelegate === self else { return }
-                let wantsBlocker = blocker != nil
-                if parent.store.installedBlockerActive != wantsBlocker {
+                let resolvedBlockerMode = blocker.map { _ in targetBlockerMode }
+                if parent.store.installedBlockerMode != resolvedBlockerMode {
                     let controller = webView.configuration.userContentController
                     controller.removeAllContentRuleLists()
                     if let blocker {
                         controller.add(blocker)
                     }
-                    parent.store.installedBlockerActive = wantsBlocker
+                    parent.store.installedBlockerMode = resolvedBlockerMode
                 }
                 recovery.beginNavigation()
                 navigation = webView.loadHTMLString(document, baseURL: nil)
@@ -1271,6 +1276,7 @@ enum HTMLBodyDocument {
         <meta charset="utf-8">\
         <meta name="viewport" content="width=device-width,initial-scale=1">\
         <meta name="color-scheme" content="\(style.colorSchemeMeta)">\
+        <meta name="referrer" content="no-referrer">\
         <style>\
         \(style.documentCSS)\
         </style></head><body>\(bodyHTML)</body></html>
@@ -1415,25 +1421,52 @@ enum HTMLBodyDocument {
 
 // MARK: - Blocker
 
-/// Lazy-compiled `WKContentRuleList` that blocks every subresource
-/// load. Re-used across web views to avoid the compilation cost on
-/// every message open.
+/// Content rule-list mode enforced on the reader `WKWebView`.
+enum HTMLRemoteContentBlockerMode: Hashable, Sendable {
+    /// Blocks every `http://` and `https://` subresource (default privacy posture).
+    case blockAllRemote
+    /// Allows `https://` subresources while blocking unencrypted `http://`.
+    case blockInsecureHTTPOnly
+
+    var identifier: String {
+        switch self {
+        case .blockAllRemote:
+            return "brev.block-all-subresources"
+        case .blockInsecureHTTPOnly:
+            return "brev.block-insecure-http-subresources"
+        }
+    }
+
+    var encodedContentRuleList: String {
+        switch self {
+        case .blockAllRemote:
+            return HTMLRemoteContentBlockerRule.encodedContentRuleList
+        case .blockInsecureHTTPOnly:
+            return HTMLRemoteContentBlockerRule.encodedInsecureHTTPContentRuleList
+        }
+    }
+}
+
+/// Lazy-compiled `WKContentRuleList` cache for reader subresource enforcement.
+/// Re-used across web views to avoid recompilation on every message open.
 private actor HTMLBlocker {
     static let shared = HTMLBlocker()
 
-    private var cached: WKContentRuleList?
+    private var cached: [HTMLRemoteContentBlockerMode: WKContentRuleList] = [:]
 
-    func list() async -> WKContentRuleList? {
-        if let cached { return cached }
+    func list(for mode: HTMLRemoteContentBlockerMode = .blockAllRemote) async -> WKContentRuleList? {
+        if let compiled = cached[mode] { return compiled }
         let list = await MainActor.run { () -> WKContentRuleListStore? in
             WKContentRuleListStore.default()
         }
         guard let store = list else { return nil }
         let compiled = try? await store.compileContentRuleList(
-            forIdentifier: "brev.block-all-subresources",
-            encodedContentRuleList: HTMLRemoteContentBlockerRule.encodedContentRuleList
+            forIdentifier: mode.identifier,
+            encodedContentRuleList: mode.encodedContentRuleList
         )
-        cached = compiled
+        if let compiled {
+            cached[mode] = compiled
+        }
         return compiled
     }
 }
@@ -1441,5 +1474,9 @@ private actor HTMLBlocker {
 enum HTMLRemoteContentBlockerRule {
     static let encodedContentRuleList = """
     [{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}}]
+    """
+
+    static let encodedInsecureHTTPContentRuleList = """
+    [{"trigger":{"url-filter":"^http://"},"action":{"type":"block"}}]
     """
 }

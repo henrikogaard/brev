@@ -44,11 +44,15 @@ public extension IMAPAccountConnector {
         },
         manageSieveTransportFactory: @escaping ManageSieveTransportFactory = {
             NetworkManageSieveSessionTransport()
-        }
+        },
+        googleTokenRevoker: GoogleOAuthTokenRevocationOperation? = nil
     ) -> IMAPAccountConnector {
         let imapSessionPool = StandardIMAPSessionPool(
             transportFactory: imapTransportFactory
         )
+        let resolvedGoogleTokenRevoker = googleTokenRevoker ?? { token in
+            _ = await GoogleOAuthTokenRevoker().revoke(token: token)
+        }
         return IMAPAccountConnector(
             accountStore: accountStore,
             configurationStore: configurationStore,
@@ -318,7 +322,8 @@ public extension IMAPAccountConnector {
             offlineMutationQueue: offlineMutationQueue,
             offlineMutationConflictStore: offlineMutationConflictStore,
             tokenStore: tokenStore,
-            outboundMessagePreparer: outboundMessagePreparer
+            outboundMessagePreparer: outboundMessagePreparer,
+            googleTokenRevoker: resolvedGoogleTokenRevoker
         )
     }
 }

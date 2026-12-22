@@ -176,6 +176,8 @@ public struct GmailAccountConnector: Sendable {
     private let localSearchIndexFactory: (@Sendable (String) -> (any MailLocalSearchIndex)?)?
     /// S/MIME engine handed to every provisioned backend; `nil` keeps protected sends rejected.
     private let outboundMessagePreparer: (any OutboundMessagePreparing)?
+    /// Best-effort remote token revoker called after local removal and Keychain cleanup succeed.
+    private let tokenRevoker: GoogleOAuthTokenRevocationOperation?
 
     /// Creates a connector with injected storage, refresh, and transport seams.
     public init(
@@ -190,7 +192,8 @@ public struct GmailAccountConnector: Sendable {
         relatedConversationConsent: (any RelatedConversationConsenting)? = nil,
         attachmentIndexConsent: AttachmentIndexConsentStore? = nil,
         localSearchIndexFactory: (@Sendable (String) -> (any MailLocalSearchIndex)?)? = nil,
-        outboundMessagePreparer: (any OutboundMessagePreparing)? = nil
+        outboundMessagePreparer: (any OutboundMessagePreparing)? = nil,
+        tokenRevoker: GoogleOAuthTokenRevocationOperation? = nil
     ) {
         self.outboundMessagePreparer = outboundMessagePreparer
         self.configurationStore = configurationStore
@@ -204,6 +207,7 @@ public struct GmailAccountConnector: Sendable {
         self.relatedConversationConsent = relatedConversationConsent
         self.attachmentIndexConsent = attachmentIndexConsent
         self.localSearchIndexFactory = localSearchIndexFactory
+        self.tokenRevoker = tokenRevoker
     }
 
     /// Builds the production connector using UserDefaults, Keychain, SQLite
@@ -218,7 +222,8 @@ public struct GmailAccountConnector: Sendable {
         attachmentIndexConsent: AttachmentIndexConsentStore? = AttachmentIndexConsentStore.shared,
         localSearchIndexFactory: (@Sendable (String) -> (any MailLocalSearchIndex)?)? = nil,
         storeCipher: LocalStoreCipher = .defaultForDiskStore(),
-        outboundMessagePreparer: (any OutboundMessagePreparing)? = nil
+        outboundMessagePreparer: (any OutboundMessagePreparing)? = nil,
+        tokenRevoker: GoogleOAuthTokenRevocationOperation? = nil
     ) -> GmailAccountConnector {
         let refreshCoordinator = OAuthRefreshCoordinator()
         let refresher = OAuthTokenRefresher(
@@ -234,6 +239,9 @@ public struct GmailAccountConnector: Sendable {
             .macOS
             #endif
         }()
+        let resolvedTokenRevoker = tokenRevoker ?? { token in
+            _ = await GoogleOAuthTokenRevoker().revoke(token: token)
+        }
         return GmailAccountConnector(
             configurationStore: configurationStore,
             tokenStore: tokenStore,
@@ -256,7 +264,8 @@ public struct GmailAccountConnector: Sendable {
             relatedConversationConsent: relatedConversationConsent,
             attachmentIndexConsent: attachmentIndexConsent,
             localSearchIndexFactory: localSearchIndexFactory,
-            outboundMessagePreparer: outboundMessagePreparer
+            outboundMessagePreparer: outboundMessagePreparer,
+            tokenRevoker: resolvedTokenRevoker
         )
     }
 
@@ -336,7 +345,8 @@ public struct GmailAccountConnector: Sendable {
         )
     }
 
-    /// Removes metadata, Keychain credentials, canonical records, and caches.
+    /// Removes metadata, Keychain credentials, canonical records, and caches,
+    /// then sends a best-effort Google OAuth token revocation request.
     public func remove(accountID: String) async throws {
         let store: any GmailAccountStore
         do {
@@ -357,12 +367,16 @@ public struct GmailAccountConnector: Sendable {
                 throw GmailAccountConnectorError.pendingCleanupFailed
             }
         }
+        let tokenToRevoke = await tokenStore.token(for: accountID)
         do {
             try await tokenStore.clearTokenChecked(for: accountID)
         } catch {
             throw GmailAccountConnectorError.removalCleanupFailed
         }
         await configurationStore.clearConfiguration(for: accountID)
+        if let tokenToRevoke {
+            await tokenRevoker?(tokenToRevoke)
+        }
     }
 
     /// Scopes every Google grant must keep: identity plus the IMAP/SMTP

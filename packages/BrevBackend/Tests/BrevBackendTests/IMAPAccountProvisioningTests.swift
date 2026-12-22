@@ -1629,11 +1629,96 @@ struct IMAPAccountProvisioningTests {
         #expect(try await connector.restore(account) == nil)
     }
 
+    @Test("removing a Google XOAUTH2 IMAP account revokes its OAuth token while non-Google accounts do not")
+    func removeAccountRevokesGoogleIMAPOAuthTokenOnly() async throws {
+        let accountStore = InMemoryAccountStore()
+        let configurationStore = InMemoryIMAPAccountConfigurationStore()
+        let credentialStore = InMemoryMailCredentialStore()
+        let tokenStore = InMemoryTokenStore()
+        let recorder = IMAPRecordedTokenRevocations()
+        let connector = IMAPAccountConnector(
+            accountStore: accountStore,
+            configurationStore: configurationStore,
+            credentialStore: credentialStore,
+            listFolders: { _, _ in [] },
+            tokenStore: tokenStore,
+            googleTokenRevoker: { token in
+                await recorder.record(token)
+            }
+        )
+
+        let gmailRequest = IMAPOAuthSetupRequest(
+            emailAddress: "person@gmail.com",
+            displayName: "Gmail",
+            incoming: MailServerSettings(
+                kind: .imap,
+                host: "imap.gmail.com",
+                port: 993,
+                tlsMode: .implicit,
+                authentication: .xoauth2
+            ),
+            outgoing: MailServerSettings(
+                kind: .smtp,
+                host: "smtp.gmail.com",
+                port: 465,
+                tlsMode: .implicit,
+                authentication: .xoauth2
+            ),
+            accessToken: "gmail-access"
+        )
+        let gmailConnected = try await connector.provisionAndConnectOAuth(gmailRequest)
+        let gmailToken = Token(
+            accessToken: "gmail-access",
+            refreshToken: "gmail-refresh",
+            expiresAt: .distantFuture
+        )
+        await tokenStore.setToken(gmailToken, for: gmailConnected.account.id)
+
+        let outlookRequest = IMAPOAuthSetupRequest(
+            emailAddress: "person@outlook.com",
+            displayName: "Outlook",
+            incoming: MailServerSettings(
+                kind: .imap,
+                host: "outlook.office365.com",
+                port: 993,
+                tlsMode: .implicit,
+                authentication: .xoauth2
+            ),
+            outgoing: MailServerSettings(
+                kind: .smtp,
+                host: "smtp.office365.com",
+                port: 587,
+                tlsMode: .startTLS,
+                authentication: .xoauth2
+            ),
+            accessToken: "outlook-access"
+        )
+        let outlookConnected = try await connector.provisionAndConnectOAuth(outlookRequest)
+        await tokenStore.setToken(
+            Token(accessToken: "outlook-access", refreshToken: "outlook-refresh", expiresAt: .distantFuture),
+            for: outlookConnected.account.id
+        )
+
+        await connector.removeAccount(outlookConnected.account.id)
+        #expect(await recorder.tokens.isEmpty)
+
+        await connector.removeAccount(gmailConnected.account.id)
+        #expect(await recorder.tokens == [gmailToken])
+    }
+
     private static func makeDefaults() throws -> UserDefaults {
         let suiteName = "app.brev.tests.imap-configuration.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         return defaults
+    }
+}
+
+private actor IMAPRecordedTokenRevocations {
+    private(set) var tokens: [Token] = []
+
+    func record(_ token: Token) {
+        tokens.append(token)
     }
 }
 

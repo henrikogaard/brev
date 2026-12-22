@@ -421,6 +421,51 @@ struct HTMLBodyDocumentTests {
     }
 
     @MainActor
+    @Test("reader web view uses a non-persistent data store so remote images do not share cookies")
+    func readerWebViewUsesNonPersistentWebsiteDataStore() {
+        let store = HTMLBodyWebViewStore()
+        let webView = store.webView
+
+        #expect(!webView.configuration.websiteDataStore.isPersistent)
+    }
+
+    @MainActor
+    @Test("allowing remote content installs the insecure-HTTP-only blocker mode")
+    func allowingRemoteContentKeepsInsecureHTTPBlocked() async throws {
+        let store = HTMLBodyWebViewStore()
+        var completions = 0
+        let reader = HTMLBodyWebView(
+            store: store,
+            html: "<p>Trusted newsletter</p>",
+            allowRemoteContent: true,
+            stripTrackingPixels: true,
+            fontFamily: .system,
+            textSize: .medium,
+            renderingMode: .dark,
+            onOpenURL: { _ in },
+            onDidFinishRendering: { completions += 1 }
+        )
+        let host = NSHostingView(rootView: reader)
+        let window = NSWindow(
+            contentRect: CGRect(x: -4000, y: 0, width: 480, height: 280),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+
+        for _ in 0 ..< 150 where completions < 1 {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(completions == 1)
+        #expect(store.installedBlockerMode == .blockInsecureHTTPOnly)
+        #expect(store.installedBlockerActive == false)
+    }
+
+    @MainActor
     @Test("reader store prewarms and retains one web view across message changes")
     func readerStoreRetainsWebView() {
         let store = HTMLBodyWebViewStore()
@@ -626,6 +671,23 @@ struct HTMLBodyDocumentTests {
         #expect(!rule.contains(#""url-filter":".*""#))
         #expect(!rule.contains("data:"))
         #expect(!rule.contains("cid:"))
+    }
+
+    @Test("insecure HTTP blocker rejects plain HTTP while permitting HTTPS and inline assets")
+    func insecureHTTPBlockerTargetsPlainHTTPOnly() {
+        let rule = HTMLRemoteContentBlockerRule.encodedInsecureHTTPContentRuleList
+
+        #expect(rule.contains(#""url-filter":"^http://""#))
+        #expect(!rule.contains("https"))
+        #expect(!rule.contains("data:"))
+        #expect(!rule.contains("cid:"))
+    }
+
+    @Test("wrapped message documents set a no-referrer meta policy")
+    func wrappedDocumentSetsNoReferrerPolicy() {
+        let document = HTMLBodyDocument.wrap("<p>Hello</p>", linkColorHex: "#7A6DFF")
+
+        #expect(document.contains(#"<meta name="referrer" content="no-referrer">"#))
     }
 
     @Test("static snapshot rendering preserves readable HTML text")

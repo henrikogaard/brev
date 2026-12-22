@@ -4,6 +4,9 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Removing a native Gmail API or Google XOAUTH2 IMAP account now sends a best-effort token revocation request (`https://oauth2.googleapis.com/revoke`) after local data and Keychain credentials are cleared.
+- Rendered HTML messages now use a non-persistent WebKit data store (`no-referrer`, isolated from shared cookies/storage) and keep unencrypted `http://` subresources blocked even when remote images are allowed (HTTPS-only remote assets).
+- Updated `PRIVACY.md`, `docs/design/privacy-and-security.md`, `docs/security-posture.md`, and added `docs/google-oauth-casa-prep.md` with Google API Services User Data Policy (Limited Use) disclosures, exact Google scopes, cryptography inventory, and ADA-CASA AL1 submission readiness documentation.
 - The warning about an unverified sender always shows its full advice instead of cutting it off when space is tight.
 - Subscriptions, saved searches and the assistant stay open when Brev reloads your mailboxes. Before, Brev could jump back to Inbox.
 - On Mac, closing a draft with a pending file waits for the upload. If the upload fails, you can retry in the same window. Brev also remembers edits that change how an accented subject is encoded (#278, #281).
