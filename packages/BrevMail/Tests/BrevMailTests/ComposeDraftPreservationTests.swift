@@ -410,6 +410,63 @@ struct ComposeDraftPreservationTests {
         #expect(try await backend.draft(for: compose.currentDraft().id, sourceID: secondSource) == nil)
     }
 
+    @Test("Discard names the editor's own draft and the server copy it opened, saved or not", arguments: [false, true])
+    func discardNamesItsOwnDraft(savesFirst: Bool) async throws {
+        // The draft exists only on the server, so the editor made up its local ID.
+        let backend = NormalizingDraftSaveBackend(backing: MockBackend(), behavior: .refuseDiscard(.notFound(id: "server")))
+        let original = Draft(id: "editor", remoteID: "server", subject: "From another device", htmlBody: "Text")
+        let harness = try Harness(backend: backend, original: original, isServerSourced: true)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        if savesFirst { await mounted.autoSaveDraftAfterInactivity() }
+        let remoteID = try #require(mounted.currentDraft().remoteID)
+        await mounted.discardDraft()
+        #expect(await backend.recordedDiscards() == ["editor \(remoteID)"])
+        #expect(harness.closeCount == 0)
+    }
+
+    @Test("a draft counts as open from the moment its composer shows it until the last save finished")
+    func openDraftIsRegistered() async throws {
+        let backing = MockBackend()
+        let original = try await backing.save(draft: Draft(id: UUID().uuidString, subject: "Open", htmlBody: "Text"))
+        let backend = NormalizingDraftSaveBackend(backing: backing, behavior: .failSlowly)
+        let open = ComposeOpenDrafts.shared
+        #expect(!open.contains(original.id))
+        let harness = try Harness(backend: backend, original: original)
+        await harness.render { open.contains(original.id) }
+        #expect(open.contains(original.id))
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        mounted.close()
+        harness.dispose()
+        // Its dismissal save can still write to the draft.
+        #expect(mounted.isDismissalSaveInFlight && open.contains(original.id))
+        await harness.render { !open.contains(original.id) }
+        #expect(!open.contains(original.id))
+    }
+
+    @Test("a refused Discard says why when the account knows, and keeps the message open")
+    func refusedDiscardSaysWhy() async throws {
+        let reason = "This draft was changed in another app."
+        for (error, message) in [
+            (MailBackendError.backendSpecific(message: reason), reason),
+            (.notFound(id: "server"), "Couldn't discard the draft."),
+        ] {
+            let backing = MockBackend()
+            let original = try await backing.save(draft: Draft(id: UUID().uuidString, subject: "Kept", htmlBody: "Text"))
+            let backend = NormalizingDraftSaveBackend(backing: backing, behavior: .refuseDiscard(error))
+            let harness = try Harness(backend: backend, original: original)
+            defer { harness.dispose() }
+            try await harness.prepare()
+            let mounted = try #require(harness.mounted)
+            await mounted.discardDraft()
+            await harness.render { harness.mounted?.currentErrorMessage != nil }
+            #expect(harness.mounted?.currentErrorMessage == message)
+            #expect(harness.closeCount == 0)
+        }
+    }
+
     @Test("native edit and Send retain restored rich semantics", arguments: [false, true], [false, true])
     func editRoundTrip(recovery: Bool, send: Bool) async throws {
         let backend = MockBackend()
@@ -1315,12 +1372,17 @@ struct ComposeDraftPreservationTests {
             case failKeepingCopy
             /// Offline for this many saves, then back.
             case failFirstSaves(Int)
+            /// Keeps the draft and says why.
+            case refuseDiscard(MailBackendError)
+
+            static func == (lhs: Self, rhs: Self) -> Bool { "\(lhs)" == "\(rhs)" }
         }
 
         private let backing: MockBackend
         private let behavior: Behavior
         private let saveAttempts = ComposeSendAttemptCounter()
         private let keptCopy = ComposeKeptDraft()
+        private let discards = ComposeDiscardLog()
 
         var account: BrevAccount { backing.account }
         var capabilities: BackendCapabilities { backing.capabilities }
@@ -1377,6 +1439,14 @@ struct ComposeDraftPreservationTests {
         }
 
         func discard(draftID: String) async throws { try await backing.discard(draftID: draftID) }
+
+        func discard(draftID: String, confirmedRemoteID: String?, sourceID: MailSourceID?) async throws {
+            await discards.record("\(draftID) \(confirmedRemoteID ?? "-")")
+            if case .refuseDiscard(let error) = behavior { throw error }
+            try await backing.discard(draftID: draftID, confirmedRemoteID: confirmedRemoteID, sourceID: sourceID)
+        }
+
+        func recordedDiscards() async -> [String] { await discards.entries }
 
         func send(draft: Draft) async throws -> SendResult { try await backing.send(draft: draft) }
 
@@ -1573,6 +1643,14 @@ private actor ComposeKeptDraft {
 
     func keep(_ draft: Draft) {
         self.draft = draft
+    }
+}
+
+private actor ComposeDiscardLog {
+    private(set) var entries: [String] = []
+
+    func record(_ entry: String) {
+        entries.append(entry)
     }
 }
 

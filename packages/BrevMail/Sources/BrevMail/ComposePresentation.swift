@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 import CoreGraphics
 import Foundation
 
@@ -354,6 +355,12 @@ enum ComposePresentation {
             fallback: String(localized: "Couldn't save your draft.", bundle: .module),
             error: error
         )
+    }
+
+    /// The account's own sentence says why it kept the draft, for example because another app changed it.
+    static func discardErrorMessage(for error: any Error) -> String {
+        if case MailBackendError.backendSpecific = error { return error.localizedDescription }
+        return String(localized: "Couldn't discard the draft.", bundle: .module)
     }
 
     static func aiShortcutErrorMessage(for error: any Error) -> String {

@@ -21,11 +21,13 @@ struct QuickReplyDraftStore {
     var save: @MainActor (Draft) async throws -> Draft
     /// Deletes a draft, its server copy included.
     var discard: @MainActor (Draft) async throws -> Void
-    /// The draft open in the full composer. Its latest edits may not be saved
-    /// yet, so the quick reply must not write to that draft.
-    var openDraftID: Draft.ID?
+    /// Whether the Outbox holds a send of a draft. Changing or deleting that
+    /// draft would stop the message the user already sent.
+    var isWaitingToSend: @MainActor (Draft.ID) async -> Bool
+    /// Whether a composer in any window holds a draft, see `ComposeOpenDrafts`.
+    var isOpenInComposer: @MainActor (Draft.ID) -> Bool = { ComposeOpenDrafts.shared.contains($0) }
 
-    init(backend: any MailBackend, sourceID: MailSourceID?, openDraftID: Draft.ID? = nil) {
+    init(backend: any MailBackend, sourceID: MailSourceID?) {
         storedDraft = { id in
             guard let sourceID else { return try await backend.draft(for: id) }
             return try await backend.draft(for: id, sourceID: sourceID)
@@ -37,14 +39,26 @@ struct QuickReplyDraftStore {
         discard = { draft in
             try await backend.discard(draftID: draft.id, confirmedRemoteID: draft.remoteID, sourceID: sourceID)
         }
-        self.openDraftID = openDraftID
+        isWaitingToSend = { id in
+            let scheduled = backend.extensionService(ScheduledSendManaging.self)?.pendingScheduledSends() ?? []
+            if scheduled.contains(where: { $0.draftID == id }) { return true }
+            let queued = await backend.extensionService(OutboxManaging.self)?.pendingMutations() ?? []
+            return queued.contains { mutation in
+                switch mutation.kind {
+                case .send(draft: let draft): draft.id == id
+                case .sendStagedDraft(let draftID): draftID == id
+                default: false
+                }
+            }
+        }
     }
 }
 
 /// The draft one quick reply keeps in Drafts. The user can open that draft from
-/// Drafts and edit, send or delete it. Gmail and Microsoft Graph keep its remote
-/// ID across saves, so the reply compares the content before it writes to the
-/// draft again or deletes it.
+/// Drafts and edit, send or delete it, here or in another window. So the reply
+/// writes to the draft again, or deletes it, only while it is still the reply's
+/// alone: `unchangedCopy` decides that for every operation. Gmail and Microsoft
+/// Graph keep the remote ID across saves, so it compares the content.
 @MainActor
 final class QuickReplySavedDraft {
     private struct Version {
@@ -66,10 +80,13 @@ final class QuickReplySavedDraft {
     }
 
     /// The account's copy and its reply text, or `nil` when the draft no longer
-    /// holds what the reply wrote. Throws when the account cannot tell.
+    /// holds what the reply wrote, waits to be sent or is open in a composer.
+    /// Throws when the account cannot tell.
     func unchangedCopy(in store: QuickReplyDraftStore) async throws -> (draft: Draft, text: String)? {
         let written = [saved, attempted].compactMap(\.self)
-        guard !written.isEmpty, store.openDraftID != id, let stored = try await store.storedDraft(id) else { return nil }
+        guard !written.isEmpty, await !store.isWaitingToSend(id), let stored = try await store.storedDraft(id),
+              // Last, because a composer can open the draft while the account answers.
+              !store.isOpenInComposer(id) else { return nil }
         return written.first { Self.hasSameContent($0.draft, stored) }.map { (stored, $0.text) }
     }
 
@@ -87,8 +104,34 @@ final class QuickReplySavedDraft {
         return (id, nil)
     }
 
-    /// Writes `draft`, which holds `text`, and remembers what was written.
-    func save(_ draft: Draft, text: String, in store: QuickReplyDraftStore) async throws -> Draft {
+    /// Writes `draft`, which holds `text`, and remembers what was written. When
+    /// the server no longer has the draft, for example because it was deleted in
+    /// another mail client, the text is written once more as a new one there.
+    /// - Parameters:
+    ///   - newDraftID: Makes the ID for that new draft.
+    ///   - renamed: The same reply under another draft ID, without a server copy.
+    func save(
+        _ draft: Draft, text: String, in store: QuickReplyDraftStore,
+        newDraftID: @MainActor () -> Draft.ID, renamed: @MainActor (Draft.ID) throws -> Draft
+    ) async throws -> Draft {
+        do {
+            return try await write(draft, text: text, in: store)
+        } catch MailBackendError.notFound where draft.remoteID != nil {
+            var retry = draft
+            if let copy = try? await unchangedCopy(in: store), copy.draft.remoteID == nil {
+                // The account let go of the server copy and kept the text on this
+                // device. A new ID would list the reply twice.
+                retry.remoteID = nil
+            } else {
+                id = newDraftID()
+                retry = try renamed(id)
+            }
+            saved = nil
+            return try await write(retry, text: text, in: store)
+        }
+    }
+
+    private func write(_ draft: Draft, text: String, in store: QuickReplyDraftStore) async throws -> Draft {
         attempted = Version(draft: draft, text: text)
         do {
             let written = try await store.save(draft)

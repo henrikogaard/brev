@@ -9242,7 +9242,11 @@ public struct BrevMailRootView: View {
             // A failed send leaves this draft; closing the window then updates
             // it instead of saving the text a second time.
             save: { draft in
-                try await quickReplyDraft.saveForSend(draft, text: userText, for: reply.draftID, in: store)
+                try await quickReplyDraft.saveForSend(draft, text: userText, for: reply.draftID, in: store) { id in
+                    guard let draft = quickReplyDraftValue(id: id, userText: userText, reply: reply, backend: replyBackend)
+                    else { throw MailBackendError.notConnected }
+                    return draft
+                }
             },
             send: { draft in
                 if let sourceID {
@@ -9331,8 +9335,7 @@ public struct BrevMailRootView: View {
     private func quickReplyDraftStore(for reply: MailRootReplyTarget, accountID: String?) throws -> QuickReplyDraftStore {
         try QuickReplyDraftStore(
             backend: quickReplyBackend(for: reply, accountID: accountID),
-            sourceID: reply.routing.sendingSourceID,
-            openDraftID: navigation.presentedSheet == .compose ? navigation.composeDraft?.id : nil
+            sourceID: reply.routing.sendingSourceID
         )
     }
 

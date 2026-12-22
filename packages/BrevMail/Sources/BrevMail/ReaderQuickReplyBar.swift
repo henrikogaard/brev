@@ -196,8 +196,9 @@ final class ReaderReplyDraft {
 
     /// Deletes the saved draft whose text moved to a composer, now that the
     /// composer saved its own copy, sent it or deleted it. The draft stays when
-    /// it was edited elsewhere or holds more text than the composer got. If
-    /// deleting it fails, the composer's next save tries again.
+    /// it was edited elsewhere, waits to be sent, is open in another composer or
+    /// holds more text than the composer got. If deleting it fails, the
+    /// composer's next save tries again.
     /// - Parameters:
     ///   - presentationID: The composer's `composePresentationID`.
     ///   - tracker: Tracks the deletion, so leaving Brev waits for it (bounded).
@@ -256,10 +257,17 @@ final class ReaderReplyDraft {
     ///   - draft: The draft, under the identity from `draftIdentityForSend`.
     ///   - text: The reply text in `draft`.
     ///   - store: Where the reply's draft is kept.
-    func saveForSend(_ draft: Draft, text: String, for key: String, in store: QuickReplyDraftStore) async throws -> Draft {
+    ///   - newDraftID: Makes the ID for a draft the server no longer has.
+    ///   - renamed: The same reply under another draft ID, without a server copy.
+    /// - Returns: The draft to send. Its ID differs from `draft` when the server no longer had that one.
+    func saveForSend(
+        _ draft: Draft, text: String, for key: String, in store: QuickReplyDraftStore,
+        newDraftID: @MainActor () -> String = { UUID().uuidString },
+        renamed: @MainActor (String) throws -> Draft
+    ) async throws -> Draft {
         let saved = savedDrafts[key] ?? QuickReplySavedDraft(id: draft.id)
         savedDrafts[key] = saved
-        return try await saved.save(draft, text: text, in: store)
+        return try await saved.save(draft, text: text, in: store, newDraftID: newDraftID, renamed: renamed)
     }
 
     /// Hands out every typed reply not yet in Drafts, once, and stops any
@@ -301,7 +309,10 @@ final class ReaderReplyDraft {
                 do {
                     let store = try store(reply.target, reply.accountID)
                     (reply.draftID, reply.remoteID) = await saved.identityForSave(in: store, newDraftID: newDraftID)
-                    _ = try await saved.save(makeDraft(reply), text: reply.text, in: store)
+                    _ = try await saved.save(makeDraft(reply), text: reply.text, in: store, newDraftID: newDraftID) { id in
+                        (reply.draftID, reply.remoteID) = (id, nil)
+                        return try makeDraft(reply)
+                    }
                 } catch {
                     saved.text = nil
                 }

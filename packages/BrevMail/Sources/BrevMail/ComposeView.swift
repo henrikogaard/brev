@@ -903,8 +903,10 @@ public struct ComposeView: View {
             }
             .onAppear {
                 inlineAttachmentSession.isEditorGone = false
+                ComposeOpenDrafts.shared.open(draftID, in: inlineAttachmentSession)
                 captureDismissalBaselineIfNeeded()
             }
+            .onChange(of: draftID) { ComposeOpenDrafts.shared.open(draftID, in: inlineAttachmentSession) }
             .task { await applyInitialFocusIfNeeded() }
             .onDisappear {
                 inlineAttachmentSession.isEditorGone = true
@@ -916,8 +918,7 @@ public struct ComposeView: View {
                     if !inlineAttachmentSession.dismissalOwnsRecovery {
                         forgetNewMessageRecovery(draftID: draftID, remoteID: savedDraftRemoteID)
                     }
-                    invalidateComposeOperation()
-                    cleanupInlineImageSession()
+                    endComposeSession()
                 }
                 cancelDraftRestoration()
                 cancelAutoSaveDraftTask()
@@ -4794,6 +4795,13 @@ public struct ComposeView: View {
             || restoredDraft != nil
     }
 
+    /// The editor is gone and no save of it is running.
+    private func endComposeSession() {
+        invalidateComposeOperation()
+        cleanupInlineImageSession()
+        ComposeOpenDrafts.shared.close(inlineAttachmentSession)
+    }
+
     private func cleanupInlineImageSession() {
         inlineImageRegistry.clear()
         inlineAttachmentSession.staged = [:]
@@ -4947,10 +4955,7 @@ public struct ComposeView: View {
             session.isDismissalSaveInFlight = true
             await saveDraftAndClose(isClosing: true)
             session.isDismissalSaveInFlight = false
-            if session.isEditorGone {
-                invalidateComposeOperation()
-                cleanupInlineImageSession()
-            }
+            if session.isEditorGone { endComposeSession() }
         }
     }
 
@@ -5022,20 +5027,15 @@ public struct ComposeView: View {
         let sourceID = selectedComposeSourceID
         let draft = currentDraft()
         do {
-            let hasLocalCopy = hasSavedDraftInSession || (restoredDraft != nil && !existingDraftIsServerSourced)
-            if let id = ComposeDraftRestoration.discardID(
-                for: draft, isServerSourced: existingDraftIsServerSourced, hasLocalCopy: hasLocalCopy
-            ) {
-                try await backend.discard(draftID: id, confirmedRemoteID: draft.remoteID, sourceID: sourceID)
-            } else if inlineAttachmentSession.attemptedPersistence {
-                // A failed save or send can stage local data. Never probe the server for a local UUID.
-                try await backend.discard(draftID: draft.id, confirmedRemoteID: nil, sourceID: sourceID)
+            // A failed save or send can stage local data too. An untouched new
+            // message has nothing to delete.
+            if hasPersistedDraft || inlineAttachmentSession.attemptedPersistence {
+                // Always this editor's own ID, also before its first save. The
+                // account then refuses when another window has saved the draft.
+                try await backend.discard(draftID: draft.id, confirmedRemoteID: draft.remoteID, sourceID: sourceID)
             }
         } catch {
-            errorMessage = String(
-                localized: "Couldn't discard the draft.",
-                bundle: .module
-            )
+            errorMessage = ComposePresentation.discardErrorMessage(for: error)
             return
         }
         ComposeDraftRecoveryStore.clear(
@@ -5285,8 +5285,7 @@ public struct ComposeView: View {
             ComposeDismissalSaveTracker.shared.track { @MainActor in
                 defer {
                     inlineAttachmentSession.isDismissalSaveInFlight = false
-                    invalidateComposeOperation()
-                    cleanupInlineImageSession()
+                    endComposeSession()
                 }
                 if let inFlightAutoSave {
                     await inFlightAutoSave.value
