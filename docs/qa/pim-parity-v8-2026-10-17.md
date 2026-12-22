@@ -17,7 +17,7 @@ not #11/#3 acceptance.
 | Real DAV server | Radicale 3.8.1 at `http://127.0.0.1:5232`, htpasswd/bcrypt, user `brevqa`, collections `/brevqa/main/` (CalDAV) and `/brevqa/contacts/` (CardDAV) |
 | Google | Disposable consumer Gmail signed in on both platforms (Calendar, Contacts, Tasks ready); no Google rows exercised in this pass |
 | Fixtures | New, prefix `QA-1016-`: `QA-1016-daily` (DAILY COUNT=5 from 2026-10-18 09:00 Europe/Oslo), `QA-1016-weekly` (WEEKLY BYDAY=MO,WE COUNT=6 from 2026-10-19 10:00), `QA-1016-single` (2026-10-20 14:00). Created by `curl PUT` (201 each) |
-| Evidence | `docs/qa/pim-parity-v8-2026-10-17/*.png`, half-resolution simulator screenshots; `scripts/check-live-evidence-redaction.sh` OK. No addresses, tokens or private data appear |
+| Evidence | `docs/qa/pim-parity-v8-2026-10-17/*.png`, half-resolution simulator screenshots; `scripts/check-live-evidence-redaction.sh` OK. That script does not read images: one settings screenshot showed the test account's address, which was covered on 2026-12-23. No tokens or other private data appear |
 | Previous evidence | [v7](pim-parity-v7-2026-10-15.md) and earlier, preserved |
 
 ## Results
