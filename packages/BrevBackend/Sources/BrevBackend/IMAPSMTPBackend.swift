@@ -2544,7 +2544,8 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         if let ids {
             // Server messages never match, so an ordinary action skips the store.
             for id in ids where (try? Self.messageReference(from: id)) == nil {
-                guard let draft = await draftStagingStore.draft(accountID: account.id, draftID: id), draft.id == id else { continue }
+                guard let draft = await draftStagingStore.draft(accountID: account.id, draftID: id),
+                      draft.id == id else { continue }
                 drafts.append(IMAPLocalDraft(draft: draft, savedAt: .distantPast))
             }
         } else {
@@ -3329,10 +3330,13 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             return scheduledSubjects
         }
         return entries.map {
-            let state: ScheduledSendState = $0
+            // 0.3.0 saved schedules without a draft revision. They can never be
+            // sent, so ask for review now instead of when the time has passed.
+            let isUnverifiable = $0.draftRevision == nil && $0.claimedAt == nil
+            let state: ScheduledSendState = isUnverifiable ? .needsReview : $0
                 .claimedAt == nil ? .waiting : (scheduledWorkGate.isDelivering($0.draftID) ? .delivering : .needsReview)
             let error: String?
-            switch $0.reviewReason {
+            switch isUnverifiable ? .draftChanged : $0.reviewReason {
             case .draftChanged: error = ScheduledSendEditingError.draftChanged.errorDescription
             case .draftUnavailable: error = String(
                     localized: "The local draft is unavailable. Restore it before retrying, or cancel the schedule.",

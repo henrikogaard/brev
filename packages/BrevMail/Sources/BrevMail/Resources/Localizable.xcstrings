@@ -2261,6 +2261,17 @@
         }
       }
     },
+    "%lld scheduled messages will not be sent until you review them in Outbox.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld planlagte meldinger blir ikke sendt før du går gjennom dem i Utboks."
+          }
+        }
+      }
+    },
     "%lld scheduled messages remain in Outbox. Waiting mail is checked when Brev is next opened; messages needing review will not retry automatically.": {
       "extractionState": "manual",
       "localizations": {
@@ -2879,6 +2890,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 treff"
+          }
+        }
+      }
+    },
+    "1 scheduled message will not be sent until you review it in Outbox.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 planlagt melding blir ikke sendt før du går gjennom den i Utboks."
           }
         }
       }
@@ -13117,6 +13139,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Åpne kontakt"
+          }
+        }
+      }
+    },
+    "Open Outbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne Utboks"
           }
         }
       }

@@ -963,6 +963,7 @@ public struct BrevMailRootView: View {
         MailRenderStage { mailRootPresentationContent }
             .task(id: ObjectIdentifier(selectedBackend)) {
                 outboxPendingCount = 0
+                statusBannerState.setHeldSends(nil)
                 await refreshOutboxCount()
             }
         #if os(iOS)
@@ -1033,6 +1034,9 @@ public struct BrevMailRootView: View {
             },
             onRetryOffline: {
                 Task { await refreshVisibleMail() }
+            },
+            onReviewHeldSends: {
+                navigation.presentedSheet = .outbox
             },
             onImportBannerAction: { action in
                 Task { await runImportBannerAction(action) }
@@ -7115,7 +7119,10 @@ public struct BrevMailRootView: View {
                 }
             )
             .brevSheetAppearance(theme)
-            .task { await refreshOutboxCount() }
+            .task {
+                await refreshOutboxCount()
+                statusBannerState.acknowledgeHeldSends()
+            }
         case .keyboardShortcuts:
             // iPadOS Help menu surface (#79); the view has no dismiss
             // affordance of its own, so the sheet wraps it in a stack.
@@ -9911,6 +9918,7 @@ public struct BrevMailRootView: View {
                   ?? activeMailboxID.map { MailSourceID(accountID: selectedBackend.account.id, mailboxID: $0) }),
               sourceID?.accountID == nil || sourceID?.accountID == owner.account.id else { return }
         outboxPendingCount = mutations.count + scheduled.count
+        statusBannerState.setHeldSends(.current(entries: scheduled, accountID: owner.account.id))
     }
 
     private func switchMailbox(to id: Mailbox.ID) async {

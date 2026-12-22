@@ -28,6 +28,7 @@ final class MailRootStatusBannerState {
     private(set) var importSyncHealth: AccountSyncHealth?
     private(set) var retryAvailableAt: Date?
     private(set) var syncProgress: MailSyncProgress?
+    private(set) var heldSends: HeldScheduledSendNotice?
 
     func setRootStatus(_ status: MailRootStatus?) {
         guard rootStatus != status else { return }
@@ -36,6 +37,17 @@ final class MailRootStatusBannerState {
 
     func clearRootStatus() {
         setRootStatus(nil)
+    }
+
+    func setHeldSends(_ notice: HeldScheduledSendNotice?) {
+        guard heldSends != notice else { return }
+        heldSends = notice
+    }
+
+    /// Records that the user has seen the notice, so it does not return for the same messages.
+    func acknowledgeHeldSends() {
+        heldSends?.acknowledge()
+        setHeldSends(nil)
     }
 
     func setImportSyncHealth(_ health: AccountSyncHealth?, retryAt: Date? = nil) {
@@ -158,6 +170,7 @@ struct MailRootTopChromeStatusRail: View {
     let onRetryRootStatus: () -> Void
     let onDismissRootStatus: () -> Void
     let onRetryOffline: () -> Void
+    let onReviewHeldSends: () -> Void
     let onImportBannerAction: (ImportProgressBannerAction) -> Void
 
     var body: some View {
@@ -165,6 +178,7 @@ struct MailRootTopChromeStatusRail: View {
             .animation(reduceMotion ? nil : .default, value: statusBannerState.importSyncHealth)
             .animation(reduceMotion ? nil : .default, value: statusBannerState.syncProgress)
             .animation(reduceMotion ? nil : .default, value: statusBannerState.rootStatus)
+            .animation(reduceMotion ? nil : .default, value: statusBannerState.heldSends)
             .animation(reduceMotion ? nil : .default, value: monitor.isOnline)
     }
 
@@ -174,7 +188,8 @@ struct MailRootTopChromeStatusRail: View {
             rootStatus: statusBannerState.rootStatus,
             isOnline: monitor.isOnline,
             importHealth: statusBannerState.importSyncHealth,
-            folderSyncProgress: statusBannerState.syncProgress
+            folderSyncProgress: statusBannerState.syncProgress,
+            heldSends: statusBannerState.heldSends
         )
         // iOS presents the rail as an inset card so the banner doesn't read
         // as part of the navigation bar it sits directly beneath; macOS keeps
@@ -201,6 +216,15 @@ struct MailRootTopChromeStatusRail: View {
                 actionTitle: String(localized: "Retry", bundle: .module),
                 onAction: onRetryOffline,
                 onDismiss: nil,
+                inset: isInsetBanner
+            )
+        case .heldSends(let notice):
+            BrevInlineStatus(
+                message: notice.message,
+                tone: .warning,
+                actionTitle: String(localized: "Open Outbox", bundle: .module),
+                onAction: onReviewHeldSends,
+                onDismiss: { statusBannerState.acknowledgeHeldSends() },
                 inset: isInsetBanner
             )
         case .importProgress(let notice) where notice.action == .retry && statusBannerState.retryAvailableAt != nil:
