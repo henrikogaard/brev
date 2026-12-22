@@ -1138,7 +1138,17 @@ public final class JMAPBackend: MailBackend,
     }
 
     /// Saves or replaces a draft in the Drafts mailbox via `Email/set` (uploading any attachments via `Blob/upload`).
+    ///
+    /// The draft is staged in memory before any network call, so a failed save throws but `draft(for:)` and
+    /// `localDraftAttachments(for:)` still return the attempted version.
     public func save(draft: Draft) async throws -> Draft {
+        lock.withLock {
+            stagedDraftsByLocalID[draft.id] = draft
+            if let remoteID = draft.remoteID, !remoteID.isEmpty {
+                stagedDraftsByRemoteID[remoteID] = draft
+                if remoteDraftIDByLocalID[draft.id] == nil { remoteDraftIDByLocalID[draft.id] = remoteID }
+            }
+        }
         let (session, accountId) = try requireConnectedSession()
         guard let draftsMailbox = lock.withLock({ mailboxesByID.values.first(where: { $0.folderRole == .drafts }) }) else {
             throw JMAPError.missingDraftsMailbox.asMailBackendError()

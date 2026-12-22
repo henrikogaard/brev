@@ -1767,7 +1767,8 @@ struct JMAPBackendTests {
             _ = try await backend.save(draft: edited)
         }
         #expect(await destroyedIDs.values.isEmpty)
-        #expect(try await backend.draft(for: "e-draft-1")?.subject == "v1")
+        // The editor recovers the attempted edit; the server still holds v1.
+        #expect(try await backend.draft(for: "e-draft-1")?.subject == "v2 too large")
 
         // Accepted v3 edit retains e-draft-2 even if old draft cleanup fails.
         await phase.set(2)
