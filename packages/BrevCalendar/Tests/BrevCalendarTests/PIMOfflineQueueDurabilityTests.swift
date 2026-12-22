@@ -58,34 +58,81 @@ struct PIMOfflineQueueDurabilityTests {
     @Test("Retry sends the refused changes to one event in the order they were made", arguments: [0, 1])
     func retryKeepsOrder(chosen: Int) async throws {
         // An earlier version refused every change to an event after the first one.
-        func change(_ title: String, to key: String = "lunch") -> PIMOfflineWriteOperation {
-            let calendar = PIMCollection(
-                id: "home", sourceID: Self.sourceID, kind: .calendar, displayName: "Home", providerKey: "home"
-            )
-            let event = PIMEvent(id: key, sourceID: Self.sourceID, collectionID: "home", providerItemKey: key, summary: title)
-            return PIMOfflineWriteOperation(
-                sourceID: Self.sourceID, payload: .updateEvent(event: event, collection: calendar), localItemID: key,
-                itemTitle: title
-            )
-        }
         let disk = try Disk()
         let titles = ["Lunch at 12", "Lunch at 13", "Lunch at 14"]
         let conflicts = titles.dropLast().map {
-            PIMOfflineWriteConflict(operation: change($0), reason: .preconditionFailed, message: "Changed")
+            PIMOfflineWriteConflict(operation: Self.change($0), reason: .preconditionFailed, message: "Changed")
         }
         for conflict in conflicts {
             try await disk.queue().recordConflict(conflict)
         }
         try await disk.queue().recordConflict(
-            PIMOfflineWriteConflict(operation: change("Walk", to: "walk"), reason: .preconditionFailed, message: "Changed")
+            PIMOfflineWriteConflict(
+                operation: Self.change("Walk", to: "walk"), reason: .preconditionFailed, message: "Changed"
+            )
         )
         let queue = disk.queue()
-        try await queue.enqueue(change(titles[2]))
+        try await queue.enqueue(Self.change(titles[2]))
 
         #expect(try await queue.requeueConflict(id: conflicts[chosen].id, for: Self.sourceID)?.itemTitle == titles[chosen])
         #expect(try await queue.pendingWrites(for: Self.sourceID).map(\.itemTitle) == titles)
         #expect(try await queue.pendingWrites(for: Self.sourceID).map(\.resolveLatestPrecondition) == [true, true, false])
         #expect(try await queue.conflicts(for: Self.sourceID).map(\.operation.itemTitle) == ["Walk"])
+    }
+
+    @Test("a change does not pass an earlier one that the user retries during a replay")
+    func retryDuringReplay() async throws {
+        let queue = try Disk().queue()
+        let refused = PIMOfflineWriteConflict(
+            operation: Self.change("Lunch at 12"), reason: .preconditionFailed, message: "Changed"
+        )
+        try await queue.recordConflict(refused)
+        try await queue.enqueue(Self.change("Walk", to: "walk"))
+        try await queue.enqueue(Self.change("Lunch at 13"))
+        let sent = Log()
+        for _ in 0 ..< 2 {
+            _ = await queue.replayPendingWrites(for: Self.sourceID) { operation, _ in
+                await sent.add(operation.itemTitle)
+                if operation.itemTitle == "Walk" {
+                    _ = try? await queue.requeueConflict(id: refused.id, for: Self.sourceID)
+                }
+                return .succeeded()
+            }
+        }
+        #expect(await sent.titles == ["Walk", "Lunch at 12", "Lunch at 13"])
+    }
+
+    @Test("a delete settles the refused change to its event also after a failed write", arguments: [
+        nil, "pending.json", "conflicts.json",
+    ])
+    func settledWriteFails(file: String?) async throws {
+        let disk = try Disk()
+        let queue = disk.queue()
+        for (key, title) in [("lunch", "Lunch at 12"), ("walk", "Walk")] {
+            try await queue.recordConflict(PIMOfflineWriteConflict(
+                operation: Self.change(title, to: key), reason: .preconditionFailed, message: "Changed"
+            ))
+        }
+        try await queue.enqueue(Self.change("Lunch at 13"))
+        try await queue.enqueue(Self.change("Delete lunch", deletes: true))
+        let summary = await queue.replayPendingWrites(for: Self.sourceID) { operation, _ in
+            #expect(operation.itemTitle == "Delete lunch")
+            disk.failWrites(to: file)
+            return .succeeded()
+        }
+        #expect(summary.succeededCount == 1)
+        #expect(try await queue.pendingWrites(for: Self.sourceID).isEmpty)
+        #expect(try await queue.conflicts(for: Self.sourceID).map(\.operation.itemTitle) == ["Walk"])
+
+        // At worst, the delete is sent once more, or the user can give up the refused change.
+        disk.failWrites(to: nil)
+        let restarted = disk.queue()
+        #expect(try await restarted.pendingWrites(for: Self.sourceID).map(\.itemTitle) == (
+            file == "pending.json" ? ["Lunch at 13", "Delete lunch"] : []
+        ))
+        #expect(try await restarted.conflicts(for: Self.sourceID).map(\.operation.itemTitle) == (
+            file == "conflicts.json" ? ["Lunch at 12", "Walk"] : ["Walk"]
+        ))
     }
 
     @Test("an unreadable queue file is left alone and stops only its own source", arguments: ["pending.json", "conflicts.json"])
@@ -192,9 +239,25 @@ struct PIMOfflineQueueDurabilityTests {
         )
     }
 
+    private static func change(_ title: String, to key: String = "lunch", deletes: Bool = false) -> PIMOfflineWriteOperation {
+        let calendar = PIMCollection(
+            id: "home", sourceID: sourceID, kind: .calendar, displayName: "Home", providerKey: "home"
+        )
+        let event = PIMEvent(id: key, sourceID: sourceID, collectionID: "home", providerItemKey: key, summary: title)
+        let payload: PIMOfflineWriteOperation.Payload = deletes
+            ? .deleteEvent(event: event, collection: calendar)
+            : .updateEvent(event: event, collection: calendar)
+        return PIMOfflineWriteOperation(sourceID: sourceID, payload: payload, localItemID: key, itemTitle: title)
+    }
+
     private actor Counter {
         private(set) var count = 0
         func add() { count += 1 }
+    }
+
+    private actor Log {
+        private(set) var titles: [String] = []
+        func add(_ title: String) { titles.append(title) }
     }
 
     /// A folder that can refuse changes to one file.

@@ -73,6 +73,8 @@ public struct GoogleCalendarEventWriter: Sendable {
         /// conferenceData mapped through the shared sync mapper, so a
         /// create response renders identically to a synced record.
         public let conference: PIMConference?
+        /// Whether the event is deleted. Google remembers it for a while.
+        var isCancelled = false
 
         public init(
             eventID: String,
@@ -634,11 +636,13 @@ public struct GoogleCalendarEventWriter: Sendable {
         else {
             throw WriteError.invalidResponse
         }
-        return WriteResult(
+        var result = WriteResult(
             eventID: id,
             etag: dict["etag"] as? String,
             conference: GoogleConferenceMapping.conference(from: dict)
         )
+        result.isCancelled = dict["status"] as? String == "cancelled"
+        return result
     }
 
     // MARK: - Field mapping
