@@ -2533,7 +2533,9 @@ struct IMAPSessionClientTests {
             reusesAuthenticatedSession: true
         )
 
-        await #expect(throws: IMAPClientError.transport("Connection reset after COPY.")) {
+        // The raw transport error looked like an offline failure and put the copy
+        // in the replay queue. The caller must be able to tell them apart.
+        await #expect(throws: IMAPCopyOutcomeUnknownError()) {
             try await client.loginAndCopyMessages(
                 configuration: Self.configuration(),
                 credential: Self.credential(),

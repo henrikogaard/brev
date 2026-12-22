@@ -1365,6 +1365,17 @@
         }
       }
     },
+    "The messages may already have been copied. Check the destination folder before copying them again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingene kan allerede være kopiert. Sjekk målmappen før du kopierer dem på nytt."
+          }
+        }
+      }
+    },
     "The queued draft could not be verified. Review it in Drafts before sending again.": {
       "extractionState": "manual",
       "localizations": {

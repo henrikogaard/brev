@@ -25,9 +25,11 @@ public protocol MutationApplying: Sendable {
     func apply(_ mutation: PendingMutation) async throws
 }
 
-/// The provider cannot establish whether an outbound message was delivered.
 enum MutationReplayError: Error {
+    /// The provider cannot establish whether a message was delivered or copied.
     case deliveryUncertain
+    /// The other messages are done. Repeating them would create duplicates.
+    case partiallyApplied(remainingMessageIDs: [String], underlying: any Error)
 }
 
 // MARK: - Result
@@ -120,7 +122,18 @@ public actor OfflineMutationProcessor {
 
             do {
                 if mutation.deliveryHeldForReview == true { throw MutationReplayError.deliveryUncertain }
-                try await applier.apply(mutation)
+                if case .copy = mutation.kind {
+                    // Quitting during a copy leaves its outcome unknown too.
+                    var held = mutation
+                    held.deliveryHeldForReview = true
+                    try await queue.update(held)
+                }
+                do {
+                    try await applier.apply(mutation)
+                } catch MutationReplayError.partiallyApplied(let remaining, let underlying) {
+                    mutation.messageIDs = remaining
+                    throw underlying
+                }
                 try await queue.remove(id: mutation.id)
                 result.succeeded.append(mutation)
             } catch MutationReplayError.deliveryUncertain {
@@ -131,9 +144,7 @@ public actor OfflineMutationProcessor {
                 let conflict = MutationConflict(
                     mutation: mutation,
                     reason: .deliveryUncertain,
-                    message: String(
-                        localized: "The message may have been delivered. Check Sent before retrying.", bundle: .module
-                    )
+                    message: uncertainOutcomeMessage(for: mutation)
                 )
                 try await record(conflict)
                 result.conflicts.append(conflict)
@@ -176,6 +187,11 @@ public actor OfflineMutationProcessor {
             }
         }
         return result
+    }
+
+    private func uncertainOutcomeMessage(for mutation: PendingMutation) -> String {
+        if case .copy = mutation.kind { return IMAPCopyOutcomeUnknownError().localizedDescription }
+        return String(localized: "The message may have been delivered. Check Sent before retrying.", bundle: .module)
     }
 
     private func record(_ conflict: MutationConflict) async throws {

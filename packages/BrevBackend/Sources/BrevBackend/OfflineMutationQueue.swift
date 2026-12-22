@@ -220,7 +220,7 @@ public struct PendingMutation: Codable, Sendable, Identifiable, Equatable {
     /// duplicate suppression and replay are isolated per account/mailbox.
     public let sourceID: MailSourceID?
     /// Message IDs the mutation applies to. Empty for `send`.
-    public let messageIDs: [String]
+    public internal(set) var messageIDs: [String]
     public let createdAt: Date
     /// Number of delivery attempts so far.
     public var attempt: Int

@@ -2160,12 +2160,12 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     ) async throws {
         do {
             try await performCopy(messageIDs: messageIDs, toFolderID: folder.id)
-        } catch {
+        } catch MutationReplayError.partiallyApplied(let remaining, let error) {
             if try await enqueueOfflineMutation(
                 PendingMutation(
                     kind: .copy(folderID: folder.id),
                     sourceID: sourceID,
-                    messageIDs: messageIDs
+                    messageIDs: remaining
                 ),
                 for: error
             ) {
@@ -2177,32 +2177,43 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
 
     /// Copy leaves the originals in place, so — unlike `performMove` — it must
     /// not invalidate the source folder's caches or emit `.messagesRemoved`.
-    /// It only refreshes the destination. See ADR-0045.
+    /// It only refreshes the destination. See ADR-0045. Failures are thrown as
+    /// `MutationReplayError.partiallyApplied`, naming the messages left to copy.
     private func performCopy(messageIDs: [String], toFolderID folderID: Folder.ID) async throws {
-        try await state.requireConnected()
-        guard !messageIDs.isEmpty else { return }
-        guard let copyMessagesOperation else {
-            throw MailBackendError.notSupported(capabilities)
-        }
-
+        var remaining = messageIDs
         var didCopy = false
-        for group in try Self.messageReferencesByFolder(from: messageIDs)
-            where group.folderID != folderID {
-            try await withAuthenticatedOAuthRetry { credential in
-                try await copyMessagesOperation(
-                    self.configuration,
-                    credential,
-                    group.folderID,
-                    group.uids,
-                    folderID
-                )
+        var failure: (any Error)?
+        do {
+            try await state.requireConnected()
+            guard !messageIDs.isEmpty else { return }
+            guard let copyMessagesOperation else {
+                throw MailBackendError.notSupported(capabilities)
             }
-            didCopy = true
+            for group in try Self.messageReferencesByFolder(from: messageIDs)
+                where group.folderID != folderID {
+                try await withAuthenticatedOAuthRetry { credential in
+                    try await copyMessagesOperation(
+                        self.configuration,
+                        credential,
+                        group.folderID,
+                        group.uids,
+                        folderID
+                    )
+                }
+                didCopy = true
+                let copied = Set(Self.messageIDs(from: group))
+                remaining.removeAll { copied.contains($0) }
+            }
+        } catch {
+            failure = error
         }
         // Refresh the destination once, even when the copy spanned several
         // source folders (the refresh is idempotent for that one folder).
-        if didCopy {
+        if didCopy || failure is IMAPCopyOutcomeUnknownError {
             await state.emit(.folderRefreshed(folderID: folderID))
+        }
+        if let failure {
+            throw MutationReplayError.partiallyApplied(remainingMessageIDs: remaining, underlying: failure)
         }
     }
 
@@ -4305,7 +4316,13 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         case .move(let folderID):
             try await performMove(messageIDs: mutation.messageIDs, toFolderID: folderID)
         case .copy(let folderID):
-            try await performCopy(messageIDs: mutation.messageIDs, toFolderID: folderID)
+            do {
+                try await performCopy(messageIDs: mutation.messageIDs, toFolderID: folderID)
+            } catch MutationReplayError.partiallyApplied(let remaining, let error) where error is IMAPCopyOutcomeUnknownError {
+                throw MutationReplayError.partiallyApplied(
+                    remainingMessageIDs: remaining, underlying: MutationReplayError.deliveryUncertain
+                )
+            }
         case .delete:
             try await performDelete(messageIDs: mutation.messageIDs)
         case .setJunk(let isJunk):
@@ -5792,7 +5809,8 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         // for network/connectivity errors only.
         if error is OutboundCryptoEngineUnavailableError
             || error is OutboundMessageSecurityError
-            || error is DraftValidationError {
+            || error is DraftValidationError
+            || error is IMAPCopyOutcomeUnknownError {
             return false
         }
         if let refreshError = error as? OAuthRefreshError {

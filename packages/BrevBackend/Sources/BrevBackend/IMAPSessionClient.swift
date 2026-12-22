@@ -40,6 +40,19 @@ public extension IMAPSessionTransport {
     }
 }
 
+/// The connection failed after COPY was sent, so the server may have copied the
+/// messages. Repeating the command could duplicate them.
+public struct IMAPCopyOutcomeUnknownError: Error, Equatable, LocalizedError, Sendable {
+    public init() {}
+
+    public var errorDescription: String? {
+        String(
+            localized: "The messages may already have been copied. Check the destination folder before copying them again.",
+            bundle: .module
+        )
+    }
+}
+
 public enum IMAPClientError: Error, Equatable, LocalizedError, Sendable {
     case invalidServerKind(MailServerProtocolKind)
     case unsupportedTLSMode(MailServerTLSMode)
@@ -2665,6 +2678,7 @@ public actor IMAPSessionClient {
         )
     }
 
+    /// Throws ``IMAPCopyOutcomeUnknownError`` if the server got the command but its answer was lost.
     public func loginAndCopyMessages(
         configuration: IMAPAccountConfiguration,
         credential: MailAccountCredential,
@@ -2677,17 +2691,25 @@ public actor IMAPSessionClient {
         }
         guard !uids.isEmpty, sourceFolderPath != destinationFolderPath else { return }
 
-        try await withAuthenticatedSession(
-            configuration: configuration,
-            credential: credential,
-            retriesAfterDisconnect: false
-        ) { tagCounter in
-            _ = try await select(folderPath: sourceFolderPath, tagCounter: &tagCounter)
-            try await copyMessages(
-                uids: uids,
-                destinationFolderPath: destinationFolderPath,
-                tagCounter: &tagCounter
-            )
+        var didSendCopy = false
+        do {
+            try await withAuthenticatedSession(
+                configuration: configuration,
+                credential: credential,
+                retriesAfterDisconnect: false
+            ) { tagCounter in
+                _ = try await select(folderPath: sourceFolderPath, tagCounter: &tagCounter)
+                didSendCopy = true
+                try await copyMessages(
+                    uids: uids,
+                    destinationFolderPath: destinationFolderPath,
+                    tagCounter: &tagCounter
+                )
+            }
+        } catch {
+            // RFC 3501 requires a refused COPY to leave the destination unchanged.
+            if case IMAPClientError.commandFailed = error { throw error }
+            throw didSendCopy ? IMAPCopyOutcomeUnknownError() : error
         }
     }
 
