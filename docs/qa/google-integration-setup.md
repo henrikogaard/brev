@@ -77,7 +77,9 @@ workspaces. Do not put values in prompts, knowledge files, logs, or tracked file
 Gmail account through the production wiring (`GmailAccountConnector.standard`
 and `provision`). It sends mail, so use a dedicated test account. It covers
 labels (including a nested label), send, drafts, junk, Trash, server rules
-and a read of the vacation responder.
+and a read of the vacation responder. `--daily-driver` adds a day of mail, from
+arrival to account removal, as listed in
+[live mail acceptance](live-mail-acceptance.md#coverage).
 
 - Set `BREV_LIVE_GMAIL_CLIENT_ID` and `BREV_LIVE_GMAIL_REFRESH_TOKEN`, plus
   `BREV_LIVE_GMAIL_CLIENT_SECRET` when the OAuth client has one. Without the
@@ -95,6 +97,10 @@ and a read of the vacation responder.
   run's unique subject. Only that message goes through Spam, Inbox and Trash.
   It remains in Trash on success. Empty Trash, Empty Spam and label cascade
   deletion are covered only by offline tests.
+- `--daily-driver` sends 5 more messages to the account itself, files 53 small
+  ones over IMAP without sending them, and deletes them all for good at the end.
+  A second Gmail client reads every result back. It can only delete messages
+  that appeared after the run began and carry the run's unique tag.
 - Cleanup uses the IDs of drafts, individual labels and filters created during
   this run. The sender filter must have a new ID matching both the creation
   response and the unique matching rule. The full Block Sender action stays

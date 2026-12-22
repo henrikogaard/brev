@@ -92,7 +92,7 @@ set -a; source "$ENV_FILE"; set +a
    ```sh
    scripts/imap-smtp-live-smoke.sh --require-live --daily-driver
    scripts/imap-smtp-live-smoke.sh --require-live --exercise-idle-event
-   scripts/gmail-live-smoke.sh --require-live --require-settings --token-file "$TOKEN_FILE"
+   scripts/gmail-live-smoke.sh --require-live --daily-driver --require-settings --token-file "$TOKEN_FILE"
    scripts/jmap-live-smoke.sh --require-live
    ```
 
@@ -119,8 +119,36 @@ set -a; source "$ENV_FILE"; set +a
 
 8. Clean up, check the evidence and write it down, as described below.
 
-Messages sent: at most 6 delivered by the IMAP run, 1 by the Gmail run, 2 by the
-JMAP run and 12 by the sign-in run.
+Messages sent: at most 6 by the IMAP run, 6 by the Gmail run (1 without
+`--daily-driver`), 2 by the JMAP run and 12 by the sign-in run.
+
+## With one Gmail account only
+
+Account A alone covers most of the Gmail API and IMAP/SMTP columns below: the
+IMAP script can sign in to imap.gmail.com and smtp.gmail.com with the same
+refresh token. Turn on "Show in IMAP" for All Mail in Gmail's label settings, or
+the IMAP run stops at the start. Set `TOKEN_FILE` as above, export
+`BREV_LIVE_GMAIL_CLIENT_ID`, and leave the `BREV_LIVE_MAIL_*` and `BREV_LIVE_SMOKE_SEND_TO` values of B unset.
+
+```sh
+scripts/gmail-live-smoke.sh --sign-in --with-pim --token-file "$TOKEN_FILE"
+scripts/gmail-live-smoke.sh --require-live --daily-driver --require-settings --token-file "$TOKEN_FILE"
+BREV_LIVE_MAIL_AUTH=oauth scripts/imap-smtp-live-smoke.sh --require-live --daily-driver --token-file "$TOKEN_FILE"
+scripts/google-pim-live-smoke.sh --require-live --token-file "$TOKEN_FILE"
+```
+
+Each mail run sends at most 6 messages, all to the account itself, and prints
+the count. Nothing else is sent, so the runs send at most 12.
+
+- Gmail differs from other IMAP servers, and the IMAP run expects that only on
+  imap.gmail.com: mail to oneself is one message with the Inbox and Sent labels,
+  removing a message from a folder only archives it, and searches lag. The run
+  deletes its messages through Trash and then looks for them in All Mail.
+- A pass here is evidence for Gmail over IMAP. B is still needed for a server
+  with ordinary folders and a separate Sent copy.
+- `FACT` lines record what Gmail does, not whether Brev is right. Copy them to
+  the evidence file: what `messages.trash` does to a draft, how a draft shows an
+  attached message, and whether a discarded draft stays in All Mail over IMAP.
 
 ## Sign-in cases
 
@@ -166,9 +194,11 @@ for a sender. Do not rerun a failed send until you have counted the copies.
 ## Cleanup
 
 1. Each run removes what it created, using the IDs or UIDs it captured. IMAP
-   and JMAP messages are deleted. Gmail messages stay in Trash, where Google
-   deletes them after 30 days. Calendar, Contacts, Tasks and Drive items are
-   deleted. Google can keep deleted events and contacts in its own trash for a while.
+   and JMAP messages are deleted, and so are those of the Gmail `--daily-driver`
+   steps. The Gmail messages of the other steps and of the sign-in run stay in
+   Trash, where Google deletes them after 30 days. Calendar, Contacts, Tasks and
+   Drive items are deleted. Google can keep deleted events and contacts in its
+   own trash for a while.
 2. A failed run can leave items behind. Find them by the run tag printed on the
    first line and delete those exact items by hand. The E4 sender's Sent copies
    always need this.
@@ -197,34 +227,36 @@ issues in this repository. A step that did not run is "not run", never a pass.
 
 Use pass, fail, not supported or not run, with a link to the evidence file.
 Microsoft Graph has no live script and is not in this table. It is not run.
+"Gmail script" means `gmail-live-smoke.sh --daily-driver`. The scripts test the
+backend. How the app shows the result still needs the app sitting.
 
 | Scenario | How | Gmail API | IMAP/SMTP | JMAP |
 | --- | --- | --- | --- | --- |
 | Add an account and connect | Scripts | not run | not run | not run |
-| Restore an account after a disconnect | IMAP script. Others by hand | not run | not run | not run |
-| Wrong, expired or revoked credentials, sign in again | By hand | not run | not run | not run |
-| Remove one account and keep the others intact | By hand | not run | not run | not run |
+| Restore an account after a disconnect | Gmail and IMAP scripts. JMAP by hand | not run | not run | not run |
+| Wrong, expired or revoked credentials, sign in again | Gmail script. IMAP script for expired and revoked Google sign-ins. Others by hand | not run | not run | not run |
+| Remove one account and keep the others intact | Gmail script, next to a local mock account. Others by hand | not run | not run | not run |
 | Folders, or labels with nesting | Scripts | not run | not run | not run |
 | List the Inbox | Scripts | not run | not run | not run |
-| Load older pages | By hand | not run | not run | not run |
-| New mail appears without a manual refresh | IMAP `--exercise-idle-event`. Others by hand | not run | not run | not run |
-| Search | IMAP script. Others by hand | not run | not run | not run |
-| Relaunch and read cached mail offline | By hand | not run | not run | not run |
-| Read and flag | IMAP script. Others by hand | not run | not run | not run |
+| Load older pages | Gmail script. Others by hand | not run | not run | not run |
+| New mail appears without a manual refresh | Gmail script and IMAP `--exercise-idle-event`. JMAP by hand | not run | not run | not run |
+| Search | Gmail and IMAP scripts. JMAP by hand | not run | not run | not run |
+| Relaunch and read cached mail offline | Gmail script. Others by hand | not run | not run | not run |
+| Read and flag | Gmail and IMAP scripts. JMAP by hand | not run | not run | not run |
 | Move, Trash and delete | Scripts | not run | not run | not run |
 | Junk and not junk | Gmail and sign-in scripts | not run | not run | not run |
-| Offline changes sync once after reconnect | By hand | not run | not run | not run |
+| Offline changes sync once after reconnect | Gmail script. Others by hand | not run | not run | not run |
 | Save and discard a draft | Scripts | not run | not run | not run |
-| Reopen, edit and save a formatted draft | By hand | not run | not run | not run |
-| New message arrives once and intact, with one Sent copy | IMAP and JMAP scripts. Gmail by hand | not run | not run | not run |
-| Reply, reply all and forward | IMAP script. Others by hand | not run | not run | not run |
-| Send Later delivers once | IMAP and JMAP scripts. Gmail by hand | not run | not run | not run |
-| A cancelled Send Later sends nothing | IMAP script. Others by hand | not run | not run | not run |
+| Reopen, edit and save a formatted draft | Gmail script. Others by hand | not run | not run | not run |
+| New message arrives once and intact, with one Sent copy | Scripts | not run | not run | not run |
+| Reply, reply all and forward | Gmail and IMAP scripts. JMAP by hand | not run | not run | not run |
+| Send Later delivers once | Scripts | not run | not run | not run |
+| A cancelled Send Later sends nothing | Gmail and IMAP scripts. JMAP by hand | not run | not run | not run |
 | A send cancelled midway leaves at most one copy | IMAP script. Others by hand | not run | not run | not run |
 | Undo Send | By hand | not run | not run | not run |
 | Send while offline, then reconnect | By hand | not run | not run | not run |
 | Send as another address | By hand | not run | not run | not run |
-| Download and open an attachment | IMAP script downloads. Others by hand | not run | not run | not run |
+| Download and open an attachment | Gmail and IMAP scripts download. The rest by hand | not run | not run | not run |
 | Remote images stay blocked until allowed | By hand | not run | not run | not run |
 | Server rules | Gmail script. Others by hand | not run | not run | not run |
 | Quit or crash while sending, then relaunch | By hand | not run | not run | not run |
