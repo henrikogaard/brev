@@ -31,11 +31,18 @@ struct PIMDiscardConflictTests {
 
     // MARK: - Server
 
-    /// Answers reads and refuses every write.
+    /// Answers reads and refuses every write, until told to accept changes to the Google contact.
     private actor Server: PIMDAVTransport {
+        enum Writes {
+            case refused, photoLost, accepted
+        }
+
         private let kind: PIMSourceKind
         private var isOnline = true
         private var hasItem = true
+        private var writes = Writes.refused
+        /// The contact photo that was uploaded.
+        private(set) var photo: Data?
 
         init(kind: PIMSourceKind) {
             self.kind = kind
@@ -44,6 +51,8 @@ struct PIMDiscardConflictTests {
         func setOnline(_ online: Bool) { isOnline = online }
 
         func removeItem() { hasItem = false }
+
+        func setWrites(_ writes: Writes) { self.writes = writes }
 
         func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
             guard isOnline else { throw URLError(.notConnectedToInternet) }
@@ -54,6 +63,13 @@ struct PIMDiscardConflictTests {
             case "REPORT":
                 let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
                 return respond(url, (207, multistatus(for: body)))
+            case "PATCH" where writes != .refused:
+                let person = Self.googleItem[kind] ?? ""
+                guard url.lastPathComponent.hasSuffix("ContactPhoto") else { return respond(url, (200, person)) }
+                if writes == .photoLost { throw URLError(.timedOut) }
+                let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+                photo = (body?["photoBytes"] as? String).flatMap { Data(base64Encoded: $0) }
+                return respond(url, (200, #"{"person":\#(person)}"#))
             default:
                 return respond(url, (400, #"{"error":{"code":400,"message":"Rejected"}}"#))
             }
@@ -444,26 +460,7 @@ struct PIMDiscardConflictTests {
     func discardContact(provider: Provider, change: Change) async throws {
         let session = try await Session(kind: .contacts, provider: provider)
         defer { session.removeFiles() }
-        let store = JSONPIMContactStore(localDataStore: session.files)
-        let sync = PIMContactSyncService(
-            coordinator: session.coordinator,
-            collectionStore: session.collections,
-            contactStore: store,
-            cursorStore: JSONPIMContactSyncCursorStore(localDataStore: session.files),
-            credentials: session.credentials,
-            googleSync: GooglePeopleContactSync(transport: session.server),
-            davSync: PIMDAVContactSync(transport: session.server),
-            googleAccessToken: { _ in "token" }
-        )
-        let writer = PIMContactWriteService(
-            coordinator: session.coordinator,
-            contactStore: store,
-            credentials: session.credentials,
-            googleWriter: GooglePeopleContactWriter(transport: session.transport),
-            davWriter: PIMDAVContactWriter(transport: session.transport),
-            offlineQueue: session.queue,
-            googleAccessToken: { _ in "token" }
-        )
+        let (store, sync, writer) = contactServices(session)
         try await sync.syncNow(sourceID: session.source.id)
         let synced = try await store.contacts(for: session.source.id)
         var contact = try #require(synced.first)
@@ -497,6 +494,64 @@ struct PIMDiscardConflictTests {
         #expect(try await store.contacts(for: session.source.id).map(\.unstamped) == synced.map(\.unstamped))
         #expect(model.conflicts.isEmpty)
         #expect(model.lastError == nil)
+    }
+
+    @Test("discarding an older change keeps a contact photo that waits")
+    func discardKeepsWaitingPhoto() async throws {
+        let session = try await Session(kind: .contacts, provider: .google)
+        defer { session.removeFiles() }
+        let (store, sync, writer) = contactServices(session)
+        try await sync.syncNow(sourceID: session.source.id)
+        var contact = try #require(try await store.contacts(for: session.source.id).first)
+        await session.server.setOnline(false)
+        contact.note = "Met at the conference"
+        try await writer.update(contact, source: session.source)
+        let model = ContactsEditingModel(writeService: writer, coordinator: session.coordinator)
+        await session.server.setOnline(true)
+        await model.replayPendingWrites()
+        await session.server.setWrites(.photoLost)
+        contact.photoData = Data([1, 2, 3])
+        try await writer.update(contact, source: session.source)
+
+        try await model.discardConflict(#require(model.conflicts.first), restoringWith: sync)
+
+        let restored = try #require(try await store.contacts(for: session.source.id).first)
+        #expect(restored.note == nil)
+        #expect(restored.photoData == contact.photoData)
+        #expect(model.pendingWriteCount == 1)
+        await session.server.setWrites(.accepted)
+        await model.replayPendingWrites()
+        #expect(await session.server.photo == contact.photoData)
+        #expect(model.pendingWriteCount == 0)
+        #expect(model.conflicts.isEmpty)
+    }
+
+    private func contactServices(
+        _ session: Session
+    ) -> (JSONPIMContactStore, PIMContactSyncService, PIMContactWriteService) {
+        let store = JSONPIMContactStore(localDataStore: session.files)
+        return (
+            store,
+            PIMContactSyncService(
+                coordinator: session.coordinator,
+                collectionStore: session.collections,
+                contactStore: store,
+                cursorStore: JSONPIMContactSyncCursorStore(localDataStore: session.files),
+                credentials: session.credentials,
+                googleSync: GooglePeopleContactSync(transport: session.server),
+                davSync: PIMDAVContactSync(transport: session.server),
+                googleAccessToken: { _ in "token" }
+            ),
+            PIMContactWriteService(
+                coordinator: session.coordinator,
+                contactStore: store,
+                credentials: session.credentials,
+                googleWriter: GooglePeopleContactWriter(transport: session.transport),
+                davWriter: PIMDAVContactWriter(transport: session.transport),
+                offlineQueue: session.queue,
+                googleAccessToken: { _ in "token" }
+            )
+        )
     }
 
     // MARK: - Tasks

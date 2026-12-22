@@ -331,7 +331,7 @@ struct PIMLostResponseTests {
         #expect(try await fixture.queue.allConflicts().isEmpty)
     }
 
-    @Test("a waiting photo is not sent again once a sync shows that the new contact has one")
+    @Test("a waiting photo does not replace the one that a sync shows on the new contact unasked")
     func photoAlreadySaved() async throws {
         let fixture = try await Fixture(.contacts, .google)
         await fixture.google.failPhotos(.timedOut)
@@ -340,9 +340,10 @@ struct PIMLostResponseTests {
         synced.photoData = nil
         synced.photoURL = "https://photos.example.com/1"
         try await fixture.contactStore.saveContacts([synced], for: fixture.source.id)
-        #expect(await fixture.replay().succeededCount == 1)
+        // It can be this photo, if only the answer was lost, or one from another device.
+        #expect(await fixture.replay().conflictCount == 1)
         #expect(await fixture.google.photos == 0)
-        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(try await fixture.queue.allConflicts().map(\.operation.isPhotoOnly) == [true])
     }
 
     @Test("a new photo still replaces the old one after a sync, unless the server has another by then", arguments: [
@@ -403,10 +404,14 @@ struct PIMLostResponseTests {
         )
         let older = try JSONDecoder().decode(PIMOfflineWriteOperation.self, from: JSONEncoder().encode(operation))
         #expect(!older.isPhotoOnly)
+        #expect(older.photoChange == nil)
         operation.isPhotoOnly = true
+        operation.photoChange = .remove(replacing: "https://photos.example.com/1")
         let saved = try JSONDecoder().decode(PIMOfflineWriteOperation.self, from: JSONEncoder().encode(operation))
         #expect(saved.isPhotoOnly)
+        #expect(saved == operation)
         #expect(saved.applyingChainedIdentity(itemKey: "people/g-2", version: "r2").isPhotoOnly)
+        #expect(saved.applyingChainedIdentity(itemKey: "people/g-2", version: "r2").photoChange == operation.photoChange)
     }
 
     @Test("a repeated Google delete accepts that the event is already gone")
@@ -567,6 +572,11 @@ struct PIMLostResponseTests {
             return "r\(revision)"
         }
 
+        /// Google makes the display name of a contact itself.
+        private static func withDisplayName(_ names: Any?) -> [[String: Any]]? {
+            (names as? [[String: Any]])?.map { $0.merging(["displayName": "Kari"]) { $1 } }
+        }
+
         func send(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
             if offline { throw URLError(.notConnectedToInternet) }
             if let refusal {
@@ -581,15 +591,17 @@ struct PIMLostResponseTests {
                 if !photoFailures.isEmpty { throw URLError(photoFailures.removeFirst()) }
                 photo = (body["photoBytes"] as? String).flatMap { Data(base64Encoded: $0) }
                 if photo != nil { photos += 1 }
-                answer = ["person": [
-                    "resourceName": "people/g-1", "etag": changeContact(),
-                    "photos": photo == nil ? [] : [["url": "https://photos.example.com/\(photos)"]],
-                ]]
+                changeContact()
+                items["g-1"]?["photos"] = photo == nil ? [] : [["url": "https://photos.example.com/\(photos)"]]
+                // Google sends the person back only when the request says which fields it wants.
+                let asksForPerson = body["personFields"] != nil || url.query?.contains("personFields=") == true
+                answer = asksForPerson ? ["person": items["g-1"] ?? [:]] : [:]
             } else if url.lastPathComponent.hasSuffix(":updateContact") {
                 guard body["etag"] as? String == contactVersion else {
                     return ServerRefusal(status: 412).answer(to: request)
                 }
                 familyNames.append((body["names"] as? [[String: Any]])?.first?["familyName"] as? String)
+                items["g-1"]?["names"] = Self.withDisplayName(body["names"])
                 answer = ["resourceName": "people/g-1", "etag": changeContact()]
             } else if request.httpMethod == "POST" {
                 creates += 1
@@ -599,6 +611,7 @@ struct PIMLostResponseTests {
                 answer = body.merging(
                     ["id": id, "etag": "\"\(id)\"", "resourceName": "people/" + id], uniquingKeysWith: { $1 }
                 )
+                answer["names"] = Self.withDisplayName(body["names"])
                 items[id] = answer
                 if interruptedCreate == true { throw URLError(.timedOut) }
             } else if request.httpMethod == "GET" {
