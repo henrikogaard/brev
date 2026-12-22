@@ -265,7 +265,8 @@ CACHE_DIR="${TMPDIR:-/tmp}/brev-gmail-live-smoke-cache"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 mkdir -p "$WORK_DIR/Sources/BrevGmailLiveSmoke" "$CACHE_DIR"
-cp "$ROOT/scripts/LiveSmokeScope.swift" "$ROOT/scripts/LiveSmokeSupport.swift" "$WORK_DIR/Sources/BrevGmailLiveSmoke/"
+cp "$ROOT/scripts/LiveSmokeScope.swift" "$ROOT/scripts/LiveSmokeSupport.swift" "$ROOT/scripts/LiveGmailAccount.swift" \
+  "$WORK_DIR/Sources/BrevGmailLiveSmoke/"
 
 cat >"$WORK_DIR/Package.swift" <<EOF
 // swift-tools-version: 5.10
@@ -300,46 +301,10 @@ import Foundation
 
 let settingsScope = "https://www.googleapis.com/auth/gmail.settings.basic"
 
-actor MemoryTokenStore: TokenStore {
-    private var tokens: [String: Token] = [:]
-
-    func token(for accountID: String) async -> Token? { tokens[accountID] }
-    func setToken(_ token: Token, for accountID: String) async throws { tokens[accountID] = token }
-    func clearToken(for accountID: String) async { tokens[accountID] = nil }
-}
-
-struct HTTPResult {
-    let status: Int
-    let data: Data
-
-    var json: [String: Any] {
-        (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-    }
-}
-
-func http(_ request: URLRequest) async throws -> HTTPResult {
-    let (data, response) = try await URLSession.shared.data(for: request)
-    return HTTPResult(status: (response as? HTTPURLResponse)?.statusCode ?? -1, data: data)
-}
-
-func formEncode(_ items: [String: String]) -> Data {
-    let unreserved = CharacterSet(
-        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
-    )
-    let pairs = items.sorted { $0.key < $1.key }.map { key, value in
-        "\(key)=\(value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "")"
-    }
-    return Data(pairs.joined(separator: "&").utf8)
-}
-
 func run() async -> Int32 {
     let env = ProcessInfo.processInfo.environment
     let reporter = Reporter()
-    let clientID = env["BREV_LIVE_GMAIL_CLIENT_ID"] ?? ""
-    let clientSecret = env["BREV_LIVE_GMAIL_CLIENT_SECRET"] ?? ""
-    let refreshToken = env["BREV_LIVE_GMAIL_REFRESH_TOKEN"] ?? ""
     let requireSettings = env["BREV_LIVE_GMAIL_REQUIRE_SETTINGS"] == "1"
-    reporter.protect([refreshToken, clientSecret])
 
     let hex = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     let tag = "Brev Smoke \(hex)"
@@ -353,67 +318,19 @@ func run() async -> Int32 {
     }
     print("Run tag: \(tag)")
 
-    // Fresh access token, granted scopes and identity, as the sign-in flow would hand over.
-    var accessToken = ""
-    var email = ""
-    var subject = ""
-    var grantedScopes = Set<String>()
-    var expiresAt = Date()
+    let account: LiveGmailAccount
     do {
-        var form = [
-            "grant_type": "refresh_token",
-            "client_id": clientID,
-            "refresh_token": refreshToken
-        ]
-        if !clientSecret.isEmpty { form["client_secret"] = clientSecret }
-        var tokenRequest = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!)
-        tokenRequest.httpMethod = "POST"
-        tokenRequest.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        tokenRequest.httpBody = formEncode(form)
-        let refreshed = try await http(tokenRequest)
-        guard refreshed.status == 200, let token = refreshed.json["access_token"] as? String else {
-            let code = refreshed.json["error"] as? String ?? "unknown"
-            throw SmokeError("Google rejected the refresh token (HTTP \(refreshed.status), \(code))")
-        }
-        accessToken = token
-        reporter.protect([token])
-        expiresAt = Date().addingTimeInterval(TimeInterval(refreshed.json["expires_in"] as? Int ?? 3000))
-        grantedScopes = Set((refreshed.json["scope"] as? String ?? "").split(separator: " ").map(String.init))
-
-        var infoRequest = URLRequest(url: URL(string: "https://openidconnect.googleapis.com/v1/userinfo")!)
-        infoRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let info = try await http(infoRequest)
-        guard info.status == 200, let sub = info.json["sub"] as? String, let address = info.json["email"] as? String else {
-            throw SmokeError("Google user info failed (HTTP \(info.status))")
-        }
-        subject = sub
-        email = address
-        reporter.protect([address])
+        account = try await LiveGmailAccount.signIn(reporter: reporter, workDirectory: workDir)
         reporter.pass("refresh access token")
     } catch {
         reporter.fail("refresh access token", error)
         return 1
     }
+    let (accessToken, email, grantedScopes) = (account.accessToken, account.email, account.grantedScopes)
 
-    let connector = GmailAccountConnector.standard(
-        applicationSupportURL: workDir,
-        configurationStore: InMemoryGmailAccountConfigurationStore(),
-        tokenStore: MemoryTokenStore(),
-        googleClientID: clientID,
-        relatedConversationConsent: nil,
-        attachmentIndexConsent: nil,
-        storeCipher: .processEphemeral
-    )
     let connected: GmailConnectedAccount
     do {
-        connected = try await connector.provision(GoogleOAuthResult(
-            accessToken: accessToken,
-            refreshToken: refreshToken,
-            email: email,
-            expiresAt: expiresAt,
-            subject: subject,
-            grantedScopes: grantedScopes
-        ))
+        connected = try await account.connect()
         reporter.pass("connect through GmailAccountConnector.standard")
     } catch {
         reporter.fail("connect through GmailAccountConnector.standard", error)

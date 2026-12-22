@@ -87,6 +87,9 @@ scripts/test-gmail-live-smoke.sh
 echo "── JMAP live smoke opt-in ──"
 scripts/test-jmap-live-smoke.sh
 
+echo "── sign-in live evidence opt-in ──"
+scripts/test-sign-in-live-evidence.sh
+
 echo "── live evidence redaction ──"
 scripts/test-live-evidence-redaction.sh
 
