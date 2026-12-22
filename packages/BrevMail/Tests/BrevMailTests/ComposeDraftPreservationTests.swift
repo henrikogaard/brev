@@ -543,6 +543,127 @@ struct ComposeDraftPreservationTests {
         #expect(try await backing.draft(for: original.id) == newer)
     }
 
+    @Test("a reopened draft nobody touched is never taken for an edited one", arguments: [
+        "", "\n\nHello\n\n", "a&nbsp;&nbsp;b  c", "e\u{301}\u{2028}x", "One<br><br>-- <br>Henrik<br>",
+        "<p>Hello</p>\r\n<p>World</p>\r\n", "<div>Hello</div><div><br></div><div>World</div>",
+        "<table><tbody><tr><td>a</td><td>b</td></tr></tbody></table>", "<ol><li>one</li><li>two</li></ol>after",
+        "Hi<br><br>On Mon, Bob wrote:<br>&gt; Can you come?<br>",
+        "Hi<br><br><div class=\"gmail_quote\"><blockquote class=\"gmail_quote\">Old</blockquote></div>",
+    ], ["richText", "plainText"])
+    func untouchedIsClean(html: String, format: String) async throws {
+        let backend = MockBackend()
+        let original = try await backend.save(draft: Draft(id: UUID().uuidString, subject: " Offer ", htmlBody: html))
+        let harness = try Harness(backend: backend, original: original, format: format)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        // The editor may still publish its opening text and HTML.
+        for _ in 0 ..< 20 {
+            harness.host?.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!mounted.flushedDismissalState().isDirty)
+    }
+
+    @Test("every edit in a reopened plain text draft counts, also next to the quote and in the signature",
+          arguments: ["belowQuote", "aboveQuote", "signature"], ["window", "teardown", "countdown"])
+    func plainTextEditIsKept(edit: String, ending: String) async throws {
+        let backend = MockBackend()
+        let quote = "On Mon, Bob wrote:<br>&gt; Can you come?"
+        let original = try await backend.save(draft: Draft(
+            id: UUID().uuidString, to: [Correspondent(email: "recipient@example.invalid")], subject: "Re: Offer",
+            htmlBody: edit == "aboveQuote" ? quote + "<br><br>Hi Bob" : "Hi Bob<br><br>" + quote,
+            quoteBoundary: DraftQuoteBoundary(marker: "On Mon, Bob wrote:", edge: edit == "aboveQuote" ? .top : .bottom)
+        ))
+        let harness = try Harness(backend: backend, original: original, format: "plainText")
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        let editor = try #require(harness.editor)
+        #expect(!mounted.flushedDismissalState().isDirty)
+        if edit == "signature" {
+            mounted.applySignatureSelection(ComposeSignatureOption(id: "work", title: "Work", body: "Yes. Tuesday."))
+        } else {
+            let end = NSRange(location: (editor.string as NSString).length, length: 0)
+            editor.insertText(
+                edit == "belowQuote" ? "\n\nYes. Tuesday." : "Yes. Tuesday.\n\n",
+                replacementRange: edit == "belowQuote" ? end : NSRange(location: 0, length: 0)
+            )
+        }
+        await harness.render { editor.string.contains("Tuesday") && mounted.flushedDismissalState().isDirty }
+
+        // The same answer lets the autosave start, and makes Cancel on iPhone ask first.
+        let state = mounted.flushedDismissalState()
+        #expect(state.isDirty)
+        #expect(ComposeDismissalPolicy.decision(for: state) == .askDeleteOrSave)
+        if ending == "countdown" {
+            mounted.performSendButtonAction()
+            try #require(mounted.flushedDismissalState().isUndoSendPending)
+        }
+        _ = mounted.handleMacCloseRequest(ending == "window" ? .window : .teardown)
+        await harness.render { harness.closeCount == 1 }
+        #expect(harness.closeCount == 1)
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        #expect(try await backend.draft(for: original.id)?.htmlBody.contains("Tuesday") == true)
+    }
+
+    @Test("text removed after a failed save or send does not come back when the window closes",
+          arguments: ["autosave", "send"], [ComposeMacCloseReason.window, .teardown])
+    func removedTextStaysRemoved(written: String, reason: ComposeMacCloseReason) async throws {
+        let backing = MockBackend()
+        let original = try await backing.save(draft: Draft(
+            id: UUID().uuidString, to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Offer", htmlBody: "Price is 100"
+        ))
+        let backend = NormalizingDraftSaveBackend(backing: backing, behavior: .storeOnceThenRecover)
+        let harness = try Harness(backend: backend, original: original)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        let editor = try #require(harness.editor)
+        editor.insertText(" and our floor is 70", replacementRange: NSRange(location: 12, length: 0))
+        await harness.render { mounted.flushedDismissalState().isDirty }
+        if written == "autosave" {
+            await mounted.autoSaveDraftAfterInactivity()
+        } else {
+            await mounted.send(bypassingSendGuard: true)
+        }
+        try #require(await backing.draft(for: original.id)?.htmlBody.contains("floor") == true)
+        #expect(harness.completions.isEmpty)
+        await harness.render { editor.isEditable }
+
+        editor.insertText("", replacementRange: NSRange(location: 12, length: 20))
+        await harness.render { mounted.currentDraft().htmlBody == "Price is 100" }
+        #expect(editor.string == "Price is 100")
+        #expect(mounted.flushedDismissalState().isDirty, "the account holds other text than the screen")
+        _ = mounted.handleMacCloseRequest(reason)
+        await harness.render { harness.closeCount == 1 }
+        #expect(harness.closeCount == 1)
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        #expect(try await backing.draft(for: original.id)?.htmlBody == "Price is 100")
+    }
+
+    @Test("a window that let go of its draft leaves no copy when nothing on screen was changed")
+    func attemptIsForgottenWithTheDraft() async throws {
+        let backing = MockBackend()
+        let original = try await backing.save(draft: Draft(id: UUID().uuidString, subject: "Offer", htmlBody: "Old"))
+        let backend = NormalizingDraftSaveBackend(backing: backing, behavior: .storeOnceThenRecover)
+        let harness = try Harness(backend: backend, original: original)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        await mounted.autoSaveDraftAfterInactivity()
+        let newer = try await saveElsewhere(original, body: "Newer", in: backing)
+        await mounted.discardDraft()
+        await harness.render { harness.mounted?.currentErrorMessage != nil }
+        #expect(harness.closeCount == 0)
+
+        #expect(mounted.handleMacCloseRequest(.window))
+        #expect(harness.closeCount == 1)
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        #expect(try await savedDrafts(in: backing).map(\.id) == [newer.remoteID])
+    }
+
     @Test("a reopened draft is still saved on close after an autosave, and a recovered one always",
           arguments: [false, true])
     func untouchedCloseStillSavesOwnWork(recovery: Bool) async throws {
@@ -1736,6 +1857,8 @@ struct ComposeDraftPreservationTests {
             /// Stores the first save or send on this device and then fails, like an account whose upload
             /// breaks off. Every later one fails before it stores anything.
             case storeOnceThenFail
+            /// The same, but the connection is back for every save after the first one.
+            case storeOnceThenRecover
 
             static func == (lhs: Self, rhs: Self) -> Bool { "\(lhs)" == "\(rhs)" }
         }
@@ -1828,7 +1951,8 @@ struct ComposeDraftPreservationTests {
         func send(draft: Draft) async throws -> SendResult {
             if behavior == .failSend { throw MailBackendError.authenticationRequired }
             try await files?.requireAll(of: draft)
-            if behavior == .storeOnceThenFail {
+            if behavior == .storeOnceThenFail || behavior == .storeOnceThenRecover {
+                await saveAttempts.record()
                 _ = try await backing.save(draft: draft)
                 throw DraftSaveFailure.failed
             }
@@ -1890,6 +2014,10 @@ struct ComposeDraftPreservationTests {
             }
             if behavior == .storeOnceThenFail {
                 if await saveAttempts.count() == 1 { _ = try await save(draft) }
+                throw DraftSaveFailure.failed
+            }
+            if behavior == .storeOnceThenRecover, await saveAttempts.count() == 1 {
+                _ = try await save(draft)
                 throw DraftSaveFailure.failed
             }
             var replacement = draft

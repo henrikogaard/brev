@@ -34,8 +34,8 @@ extension ComposeDismissalPolicy {
     ///   - isSendingOrSaving: A send (after the countdown) or explicit save is
     ///     running. `state.isBusy` also covers AI Writer, which does not stop
     ///     the save.
-    ///   - hasWrittenDraftInSession: An autosave or save wrote, or is writing,
-    ///     this compose's draft.
+    ///   - hasWrittenDraftInSession: An autosave, save or send wrote this
+    ///     compose's draft, tried to, or is writing it.
     ///   - matchesLastSave: That draft already holds what is on screen.
     static func backgroundDecision(
         for state: ComposeDismissalState,
