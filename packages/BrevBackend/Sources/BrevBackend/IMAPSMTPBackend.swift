@@ -3446,6 +3446,12 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 throw ScheduledSendEditingError.busy
             }
             guard let draftStagingStore = self.draftStagingStore else { throw ScheduledSendEditingError.stagingUnavailable }
+            // The message can leave after a relaunch, so every file must be in the store now. Naming a missing
+            // one lets the composer add it again, which nobody can do at the send time.
+            for id in draft.attachmentIDs {
+                guard await draftStagingStore.attachment(accountID: self.account.id, attachmentID: id) != nil
+                else { throw MailBackendError.notFound(id: id) }
+            }
             if !requiresStagedRevision {
                 let uidValidity = await self.uidOwner(draft.remoteID, draftID: draft.id).uidValidity
                 if await !draftStagingStore.stageBeforeUpload(draft, accountID: self.account.id, uidValidity: uidValidity) {

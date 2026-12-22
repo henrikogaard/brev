@@ -1181,6 +1181,49 @@ struct IMAPDraftIdentityTests {
         await backend.disconnect()
     }
 
+    @Test(
+        "scheduling names a file that is not on this device and schedules nothing",
+        arguments: ["never stored", "full disk"]
+    )
+    func schedulingNamesAMissingFile(kind: String) async throws {
+        defer { ScheduledSendStore.purge(accountID: account.id) }
+        let store = stores.open(.disk)
+        let server = DraftsServer()
+        let backend = makeBackend(server, store: store)
+        try await backend.connect()
+        func upload() async throws -> String {
+            try await backend.uploadAttachment(
+                draftID: "9C1F-new", data: Data([1]), filename: "notes.txt", mimeType: "text/plain"
+            )
+        }
+        var missing = "gone"
+        if kind == "full disk" {
+            // The file is in memory only, so a relaunch before the send time would lose it.
+            stores.refuseWrites { $0.path.contains("/attachments/") }
+            missing = try await upload()
+            stores.refuseWrites(nil)
+        }
+        var draft = Self.draft("Report")
+        draft.scheduledFor = Date().addingTimeInterval(3600)
+        draft.attachmentIDs = try await [upload(), missing]
+        let error = await #expect(throws: MailBackendError.self) { _ = try await backend.send(draft: draft) }
+        guard case .notFound(let id) = error else { Issue.record("\(String(describing: error))"); return }
+        #expect(id == missing)
+        #expect(backend.pendingScheduledSends().isEmpty)
+        // The text stays, and scheduling works once the file is there.
+        #expect(await store.draft(accountID: account.id, draftID: draft.id) == draft)
+        draft.attachmentIDs[1] = try await upload()
+        _ = try await backend.send(draft: draft)
+        await backend.disconnect()
+        let relaunched = makeBackend(server, store: stores.open(.disk))
+        try await relaunched.connect()
+        try await relaunched.rescheduleSend(id: draft.id, for: .distantPast)
+        await relaunched.deliverDueScheduledSends()
+        #expect(relaunched.pendingScheduledSends().isEmpty)
+        #expect(await server.sentCount == 1)
+        await relaunched.disconnect()
+    }
+
     @Test("a withdrawn scheduled send opens its own text after a renumbering", arguments: DraftStorage.allCases)
     func withdrawnScheduledSend(storage: DraftStorage) async throws {
         defer { ScheduledSendStore.purge(accountID: account.id) }
