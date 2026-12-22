@@ -494,6 +494,7 @@ struct UnifiedInboxListView: View {
     private var workflowObservedContent: some View {
         let presentation = presentationSnapshot
         VStack(spacing: 0) {
+            LocalStoreRecoveryNotice()
             LegacyPinNotice()
             #if os(macOS)
             if !selectedItemIDs.isEmpty {

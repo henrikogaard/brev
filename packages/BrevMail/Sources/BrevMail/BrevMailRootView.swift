@@ -490,7 +490,6 @@ public struct BrevMailRootView: View {
     @State private var notificationCenter = BrevLocalNotificationCenter()
     @State private var hasPromptedNotificationAuthorization = false
     @State private var badgeUpdater = UnreadBadgeUpdater()
-    @State private var widgetSnapshotPublisher = WidgetSnapshotPublisher()
     @State private var widgetSnapshotPublishTask: Task<Void, Never>?
     private static let widgetSnapshotPublishDelay: Duration = .milliseconds(1500)
     private static let todayDigestHeaderLimit = 500
@@ -8120,12 +8119,11 @@ public struct BrevMailRootView: View {
         let snapshotFolders = folders
         let snapshotSections = visibleSourceSections
         let snapshotBackends = backends
-        let publisher = widgetSnapshotPublisher
         widgetSnapshotPublishTask?.cancel()
         widgetSnapshotPublishTask = Task { @MainActor in
             try? await Task.sleep(for: Self.widgetSnapshotPublishDelay)
             guard !Task.isCancelled else { return }
-            await publisher.publish(
+            await WidgetSnapshotPublisher.shared.publish(
                 folders: snapshotFolders,
                 sourceSections: snapshotSections,
                 backends: snapshotBackends,

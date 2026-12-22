@@ -536,7 +536,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                     profile = GmailProfile(emailAddress: cachedState.emailAddress, historyID: cachedState.historyID)
                 }
                 isConnected = true
-                return cachedState != nil || !cachedLabels.isEmpty
+                // A store reset after losing its key keeps the account row but has nothing to show.
+                return cachedState?.historyID != nil || !cachedLabels.isEmpty
             }
 
             // A warm snapshot makes the mailbox usable immediately, so the

@@ -554,6 +554,7 @@ public struct MessageListView: View {
     @ViewBuilder
     private func mailboxContent(presentation: MessageListPresentationSnapshot) -> some View {
         VStack(spacing: 0) {
+            LocalStoreRecoveryNotice()
             LegacyPinNotice()
             #if os(macOS)
             if !navigation.bulkSelection.isEmpty {

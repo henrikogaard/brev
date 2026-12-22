@@ -747,6 +747,54 @@ struct MicrosoftGraphBackendTests {
         #expect(searchHits.map(\.id) == ["cached-1"])
     }
 
+    @Test("a Graph account connects and syncs again when its local encryption key is gone")
+    func replacedEncryptionKeyConnectsAndSyncs() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-graph-new-key-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("microsoft-graph-cache.sqlite")
+        let keyA = try LocalStoreCipher(rawKeyData: Data(repeating: 0xA1, count: 32))
+        let keyB = try LocalStoreCipher(rawKeyData: Data(repeating: 0xB2, count: 32))
+        let account = Self.makeAccount()
+        let client = MockGraphClient()
+        await client.seedMessages(
+            ["m1", "m2"].map { id in
+                MicrosoftGraphMessage(id: id, conversationId: "c-\(id)", parentFolderId: "inbox",
+                                      subject: "Subject \(id)", receivedDateTime: "2026-12-01T15:00:00Z")
+            },
+            scopeKey: "me"
+        )
+        do {
+            let backend = try MicrosoftGraphBackend(
+                account: account, client: client, store: SQLiteMicrosoftGraphAccountStore(databaseURL: url, cipher: keyA)
+            )
+            try await backend.connect()
+            _ = try await backend.addSharedMailbox(email: "support@contoso.com")
+            let inbox = try #require(try await backend.folders().first(where: { $0.role == .inbox }))
+            _ = try await backend.messages(in: inbox, pageToken: nil)
+            try await backend.refresh(folder: inbox)
+            _ = try await backend.uploadAttachment(
+                draftID: "d-1", data: Data("Only here".utf8), filename: "offer.txt", mimeType: "text/plain"
+            )
+            await backend.disconnect()
+        }
+
+        var losses: [LocalStoreRecoveryLoss] = []
+        let store = try SQLiteMicrosoftGraphAccountStore(databaseURL: url, cipher: keyB) { losses = $0 }
+        #expect(losses == [.init(accountName: account.emailAddress, localDrafts: 1)])
+        let backend = MicrosoftGraphBackend(account: account, client: client, store: store)
+        try await backend.connect()
+        let inbox = try #require(try await backend.folders().first(where: { $0.role == .inbox }))
+        try await backend.refresh(folder: inbox)
+        let cached = try await store.boundedMessages(
+            accountID: account.id, mailboxKey: "me", folderID: "inbox", since: nil, limit: 10
+        )
+        #expect(Set(cached.map(\.subject)) == ["Subject m1", "Subject m2"])
+        // A shared mailbox is a user setting, not cache.
+        #expect(try await backend.sharedMailboxes().map(\.email) == ["support@contoso.com"])
+        await backend.disconnect()
+    }
+
     @Test("connector provisions, restores, purges on remove, and fails closed if Keychain cleanup fails")
     func connectorLifecycleAndFailClosedRemoval() async throws {
         let configStore = InMemoryMicrosoftGraphAccountConfigurationStore()

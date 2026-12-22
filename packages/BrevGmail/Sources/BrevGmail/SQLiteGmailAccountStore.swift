@@ -38,10 +38,12 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     ///   - maxStagedAttachmentBytes: Per-account attachment bound, default 25 MiB; values below one are clamped to one.
     ///   - cipher: Layer B AES-256-GCM payload cipher; defaults to `.defaultForDiskStore()` (persistent device-only Keychain
     /// outside test harnesses).
+    ///   - onKeyRecovery: Receives drafts and scheduled sends that were lost because their encryption key is gone.
     public init(
         databaseURL: URL,
         maxStagedAttachmentBytes: Int = 25 * 1024 * 1024,
-        cipher: LocalStoreCipher = .defaultForDiskStore()
+        cipher: LocalStoreCipher = .defaultForDiskStore(),
+        onKeyRecovery: ([LocalStoreRecoveryLoss]) -> Void = { LocalStoreRecoveryLog.record($0) }
     ) throws {
         self.maxStagedAttachmentBytes = max(1, maxStagedAttachmentBytes)
         self.cipher = cipher
@@ -61,7 +63,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         sqlite3_busy_timeout(pointer, 3000)
 
         do {
-            try configureAndMigrate()
+            try configureAndMigrate(onKeyRecovery: onKeyRecovery)
             // In WAL mode, a separate read-only connection allows search and
             // sender lookups to proceed without waiting behind sync writes.
             if databaseURL.path != ":memory:" {
@@ -76,11 +78,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                 }
             }
         } catch {
-            if let readDatabase {
-                sqlite3_close(readDatabase)
-                self.readDatabase = nil
-            }
-            sqlite3_close(pointer)
+            // deinit closes the connections. It also runs when this initializer throws.
             if error is LocalStoreCipherError {
                 throw error
             }
@@ -779,7 +777,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         return String(remainder[..<separator])
     }
 
-    private func configureAndMigrate() throws {
+    private func configureAndMigrate(onKeyRecovery: ([LocalStoreRecoveryLoss]) -> Void) throws {
         try execute("PRAGMA foreign_keys = ON;")
         // `PRAGMA journal_mode = WAL` returns a result row, so run via sqlite3_exec.
         try executeScript("PRAGMA journal_mode = WAL;")
@@ -798,6 +796,8 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         guard version <= Self.currentSchemaVersion else {
             throw GmailAccountStoreError.migrationFailed
         }
+        // Before the migration, which reads encrypted rows. Payloads were first encrypted at version 7.
+        recoverFromReplacedKey(database: database, schemaVersion: version, onKeyRecovery: onKeyRecovery)
         guard version < Self.currentSchemaVersion else { return }
         try begin()
         do {
@@ -810,6 +810,78 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             try? rollback()
             throw error
         }
+    }
+
+    /// Drops the message cache and unreadable compose state when their encryption key is gone.
+    /// The account rows stay, so the next connect runs a full sync for the same accounts.
+    private func recoverFromReplacedKey(
+        database: OpaquePointer,
+        schemaVersion: Int,
+        onKeyRecovery: ([LocalStoreRecoveryLoss]) -> Void
+    ) {
+        let recovery = LocalStoreKeyRecovery(database: database, cipher: cipher)
+        var losses: [LocalStoreRecoveryLoss] = []
+        let recovered = recovery.recoverIfKeyWasReplaced(
+            mayContainEncryptedRows: schemaVersion >= 7,
+            columns: [
+                .init("gmail_labels", "name"),
+                .init("gmail_messages", "message_json"),
+                .init("gmail_staged_drafts", "draft_json"),
+                .init("gmail_scheduled_sends", "draft_json"),
+                .init("gmail_bodies", "body_json"),
+                .init("gmail_raw_sources", "raw_source"),
+                .init("gmail_staged_attachments", "attachment_json"),
+                .init("gmail_scheduled_sends", "mime"),
+                .init("gmail_attachments", "data")
+            ]
+        ) {
+            try executeScript("""
+            DELETE FROM gmail_message_labels;
+            DELETE FROM gmail_messages;
+            DELETE FROM gmail_labels;
+            DELETE FROM gmail_bodies;
+            DELETE FROM gmail_raw_sources;
+            DELETE FROM gmail_attachments;
+            UPDATE gmail_accounts SET history_id = NULL, last_full_sync_at = NULL, last_delta_sync_at = NULL;
+            """)
+            let drafts = try recovery.deleteUnreadableRows(
+                table: "gmail_staged_drafts", encryptedColumns: ["draft_json"],
+                returning: ["account_id", "draft_id", "remote_id"]
+            )
+            let attachments = try recovery.deleteUnreadableRows(
+                table: "gmail_staged_attachments", encryptedColumns: ["attachment_json"],
+                returning: ["account_id", "draft_id"]
+            )
+            let scheduled = try recovery.deleteUnreadableRows(
+                table: "gmail_scheduled_sends", encryptedColumns: ["draft_json", "mime"], returning: ["account_id"]
+            )
+            losses = try recoveryLosses(drafts: drafts, attachments: attachments, scheduled: scheduled)
+        }
+        if recovered { onKeyRecovery(losses) }
+    }
+
+    private func recoveryLosses(
+        drafts: [[String?]], attachments: [[String?]], scheduled: [[String?]]
+    ) throws -> [LocalStoreRecoveryLoss] {
+        var losses: [LocalStoreRecoveryLoss] = []
+        let accounts = try prepare("SELECT account_id, email_address FROM gmail_accounts ORDER BY account_id;")
+        defer { sqlite3_finalize(accounts) }
+        while sqlite3_step(accounts) == SQLITE_ROW {
+            guard let accountID = string(accounts, column: 0) else { continue }
+            let ownDrafts = drafts.filter { $0[0] == accountID }
+            let saved = ownDrafts.filter { $0[2] != nil }
+            let savedIDs = Set(saved.flatMap { [$0[1], $0[2]] })
+            let localIDs = Set(ownDrafts.filter { $0[2] == nil }.map { $0[1] })
+                .union(attachments.filter { $0[0] == accountID }.map { $0[1] })
+                .subtracting(savedIDs)
+            losses.append(LocalStoreRecoveryLoss(
+                accountName: string(accounts, column: 1) ?? accountID,
+                localDrafts: localIDs.count,
+                savedDrafts: saved.count,
+                scheduledSends: scheduled.count(where: { $0[0] == accountID })
+            ))
+        }
+        return losses
     }
 
     /// Adds the materialized `internal_date`/`content_hash` columns to

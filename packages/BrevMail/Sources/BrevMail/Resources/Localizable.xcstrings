@@ -284,6 +284,17 @@
         }
       }
     },
+    "The encryption key for mail saved on this device was missing. This can happen after restoring a backup. Your mail is downloaded again, but some items could not be fully restored.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Krypteringsnøkkelen for e-post lagret på denne enheten manglet. Det kan skje etter gjenoppretting fra en sikkerhetskopi. E-posten lastes ned på nytt, men noe kunne ikke gjenopprettes helt."
+          }
+        }
+      }
+    },
     "Today & overdue": {
       "extractionState": "manual",
       "localizations": {
@@ -488,6 +499,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bruk standard"
+          }
+        }
+      }
+    },
+    "Saved drafts that may lack your latest changes: %lld.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagrede utkast som kan mangle de siste endringene dine: %lld."
+          }
+        }
+      }
+    },
+    "Scheduled messages that will not be sent: %lld.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planlagte meldinger som ikke blir sendt: %lld."
           }
         }
       }
@@ -7950,6 +7983,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Utkast"
+          }
+        }
+      }
+    },
+    "Drafts stored only on this device: %lld.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utkast som bare var lagret på denne enheten: %lld."
           }
         }
       }

@@ -296,6 +296,7 @@ public final class AppSession {
     private let aiProviderAssignmentCleanup: AIProviderAssignmentCleanup
     private let aiProviderBackendResolver: AIProviderBackendResolver
     private let pendingMutationCleanup: PendingMutationCleanup
+    private let widgetSnapshotPublisher: WidgetSnapshotPublisher?
     private var builtInAIBackends: [BrevAccount.ID: any AIBackend] = [:]
     private var nextSignInRequestID = 0
     private var activeSignInRequest: AppSessionSignInRequest?
@@ -551,9 +552,11 @@ public final class AppSession {
         backgroundIndexing backgroundIndexingCoordinator: BackgroundRecentIndexingCoordinator? = nil,
         spotlightIndexer: CoreSpotlightIndexer = CoreSpotlightIndexer(),
         agentMemoryStore: AgentMemoryStore? = nil,
-        aiSettingsDefaults: UserDefaults = .standard
+        aiSettingsDefaults: UserDefaults = .standard,
+        widgetSnapshotPublisher: WidgetSnapshotPublisher? = nil
     ) {
         self.aiSettingsDefaults = aiSettingsDefaults
+        self.widgetSnapshotPublisher = widgetSnapshotPublisher
         let useIsolatedMemory = ProcessInfo.processInfo.environment["BREV_USE_MOCK"] == "1"
         self.agentMemoryStore = agentMemoryStore ?? (
             useIsolatedMemory
@@ -1985,6 +1988,8 @@ public final class AppSession {
         isRestoringSession = true
 
         guard let account = await accountStore.current else {
+            // Earlier versions left the last removed account's mail in the widget.
+            if await accountStore.accounts.isEmpty { widgetSnapshotPublisher?.clear() }
             canRetrySessionRestore = false
             isRestoringSession = false
             return
@@ -2218,6 +2223,7 @@ public final class AppSession {
     }
 
     private func purgeStoredAccount(_ account: BrevAccount) async {
+        await widgetSnapshotPublisher?.accountRemoved(account.id)
         await accountDataCleanup(account.id)
         await tokenStore.clearToken(for: account.id)
         await accountStore.remove(account.id)
@@ -2676,6 +2682,8 @@ public final class AppSession {
         if let existing = backends.removeValue(forKey: account.id) {
             await existing.disconnect()
         }
+        // Before provider cleanup, which can fail and end the sign-out early.
+        await widgetSnapshotPublisher?.accountRemoved(account.id)
         aiBackends[account.id] = nil
         builtInAIBackends[account.id] = nil
         onDeviceThreadTriageStore.clearAll()
@@ -2772,6 +2780,7 @@ public final class AppSession {
             await accountStore.add(result.account)
         }
         backends[result.account.id] = result.backend
+        widgetSnapshotPublisher?.accountAdded(result.account.id)
         #if os(macOS)
         syncBackgroundPanelSubscriptions()
         #endif

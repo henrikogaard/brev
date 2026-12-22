@@ -50,6 +50,7 @@ All visual colors flow through `@Environment(\.brevTheme)` (`BrevTheme` in `pack
 
 - `BrevMacWidgets` and `BrevMailWidgets` depend **only** on the lightweight `BrevWidgets` package—never `BrevBackend`, Realm, SQLite, or the network.
 - The main app writes a sanitized, bounded JSON snapshot file into the shared App Group container (excluding sign-in codes and sensitive bodies); widgets render purely from that snapshot.
+- All windows and `AppSession` publish through `WidgetSnapshotPublisher.shared`. Signing out of or removing an account deletes the snapshot at once, reloads the widgets and writes a new snapshot only from the remaining accounts. The publisher ignores a removed account in publishes that were already queued, until it is signed in again. A launch with no accounts also deletes the file.
 
 ## Localization (`en` & `nb`)
 

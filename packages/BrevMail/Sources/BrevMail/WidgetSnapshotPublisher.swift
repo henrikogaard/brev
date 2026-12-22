@@ -36,7 +36,34 @@ public final class WidgetSnapshotPublisher {
     /// triggers an unbounded `limit: Int.max` full-folder SQLite scan.
     public static let headerFetchLimit = 25
 
+    /// The publisher for the App Group file. Windows and the session share it,
+    /// so removing an account also stops a publish another window had queued.
+    public static let shared = WidgetSnapshotPublisher()
+
+    private struct Input {
+        let folders: [Folder]
+        let sourceSections: [MailSourceSection]
+        let backends: [any MailBackend]
+        let settings: NotificationSettings
+
+        /// Nil when only removed accounts are left.
+        func removing(_ accountIDs: Set<BrevAccount.ID>) -> Input? {
+            let sections = sourceSections.filter { !accountIDs.contains($0.account.id) }
+            // The folders alone would count the removed account's unread mail.
+            guard !sections.isEmpty || sourceSections.isEmpty else { return nil }
+            return Input(
+                folders: folders,
+                sourceSections: sections,
+                backends: backends.filter { !accountIDs.contains($0.account.id) },
+                settings: settings
+            )
+        }
+    }
+
     private let store: WidgetSnapshotStore
+    /// What the mailbox last asked to publish, kept to rebuild the snapshot without a removed account.
+    private var lastInput: Input?
+    private var removedAccountIDs: Set<BrevAccount.ID> = []
     /// The last payload written; identical snapshots skip the write and
     /// the `WidgetCenter` reload so badge refreshes stay cheap.
     private var lastPublished: WidgetSnapshot?
@@ -58,38 +85,62 @@ public final class WidgetSnapshotPublisher {
         backends: [any MailBackend],
         settings: NotificationSettings
     ) async {
+        let input = Input(folders: folders, sourceSections: sourceSections, backends: backends, settings: settings)
+        lastInput = input
+        await enqueue(input)
+    }
+
+    /// Takes an account's mail out of the widget at once, then publishes what the other accounts have.
+    public func accountRemoved(_ accountID: BrevAccount.ID) async {
+        removedAccountIDs.insert(accountID)
+        clear()
+        lastInput = lastInput?.removing(removedAccountIDs)
+        if let lastInput { await enqueue(lastInput) }
+    }
+
+    /// Lets an account that is signed in again back into the widget.
+    public func accountAdded(_ accountID: BrevAccount.ID) {
+        removedAccountIDs.remove(accountID)
+    }
+
+    /// Empties the widget.
+    public func clear() {
+        lastPublished = nil
+        store.clear()
+        reloadWidgets()
+    }
+
+    private func enqueue(_ input: Input) async {
         let prior = commitTail
         let commit = Task { @MainActor in
             await prior?.value
-            await self.commit(
-                folders: folders,
-                sourceSections: sourceSections,
-                backends: backends,
-                settings: settings
-            )
+            await self.commit(input)
         }
         commitTail = commit
         await commit.value
     }
 
-    private func commit(
-        folders: [Folder],
-        sourceSections: [MailSourceSection],
-        backends: [any MailBackend],
-        settings: NotificationSettings
-    ) async {
+    private func commit(_ input: Input) async {
+        let removed = removedAccountIDs
+        guard let input = input.removing(removed) else { return }
         let unread = MailBadgePresentation.unreadCount(
-            folders: folders,
-            sourceSections: sourceSections,
-            settings: settings
+            folders: input.folders,
+            sourceSections: input.sourceSections,
+            settings: input.settings
         )
-        let previews = settings.showPreviews
-            ? await collectPreviews(sourceSections: sourceSections, backends: backends)
+        let previews = input.settings.showPreviews
+            ? await collectPreviews(sourceSections: input.sourceSections, backends: input.backends)
             : []
+        // An account may have been removed while its headers were loading.
+        guard removed == removedAccountIDs else { return await commit(input) }
         let snapshot = WidgetSnapshot(totalUnread: unread, previews: previews)
         if lastPublished.map({ snapshot.sameContent(as: $0) }) == true { return }
         lastPublished = snapshot
         store.save(snapshot)
+        reloadWidgets()
+    }
+
+    private func reloadWidgets() {
         #if canImport(WidgetKit) && (os(iOS) || os(macOS))
         WidgetCenter.shared.reloadTimelines(ofKind: "eu.brevmail.brev.widgets.mail-summary")
         #endif
