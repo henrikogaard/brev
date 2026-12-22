@@ -115,7 +115,7 @@ struct TemplatesSection: View {
     @ViewBuilder
     private func templateEditorGroup(draft: MessageTemplate) -> some View {
         let editorTitle = draftTemplate?.name.isEmpty == false
-            ? String(localized: "Edit \"\(draft.name)\"", bundle: .module)
+            ? String(localized: "editTemplate.title", defaultValue: "Edit \"\(draft.name)\"", bundle: .module)
             : String(localized: "New template", bundle: .module)
         SettingsGroup(
             title: editorTitle,

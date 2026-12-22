@@ -364,7 +364,8 @@ public struct MessageDetailView: View {
                 }
             }
             .confirmationDialog(
-                pendingListUnsubscribeAction?.confirmationTitle ?? "Confirm unsubscribe",
+                pendingListUnsubscribeAction?.confirmationTitle
+                    ?? String(localized: "Confirm unsubscribe", bundle: .module),
                 isPresented: $isShowingListUnsubscribeConfirmation,
                 titleVisibility: .visible
             ) {
@@ -3296,7 +3297,9 @@ public struct MessageDetailView: View {
             return nil
         case .clientSideIMIP:
             guard let parsedInvite else {
-                throw MailBackendError.backendSpecific(message: "Calendar invite is not loaded.")
+                throw MailBackendError.backendSpecific(
+                    message: String(localized: "Calendar invite is not loaded.", bundle: .module)
+                )
             }
             let payload = try CalendarInviteClientReplyComposer.compose(
                 event: parsedInvite,

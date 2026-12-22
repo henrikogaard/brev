@@ -126,7 +126,7 @@ struct GoogleDriveAttachSheet: View {
                     dismiss()
                 } label: {
                     Label(
-                        "Download and attach",
+                        String(localized: "Download and attach", bundle: .module),
                         systemImage: "arrow.down.doc"
                     )
                 }
@@ -149,7 +149,7 @@ struct GoogleDriveAttachSheet: View {
                     dismiss()
                 } label: {
                     Label(
-                        "Insert link",
+                        String(localized: "Insert Link", bundle: .module),
                         systemImage: "link"
                     )
                 }

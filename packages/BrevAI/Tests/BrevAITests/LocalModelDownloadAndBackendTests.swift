@@ -882,7 +882,7 @@ struct LocalModelDownloadAndBackendTests {
             "Could not create temporary download file.",
             "Could not lock temporary download file.",
             "Could not prepare private temporary prompt files for local inference.",
-            "exit status %lld"
+            "exit status %d"
         ] {
             let entry = try #require(strings[key] as? [String: Any], "Missing BrevAI key: \(key)")
             let nb = (entry["localizations"] as? [String: Any])?["nb"] as? [String: Any]

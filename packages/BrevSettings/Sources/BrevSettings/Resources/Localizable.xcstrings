@@ -8177,6 +8177,2111 @@
         }
       }
     },
+    "ChatGPT session token ready to save in Keychain.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT session token ready to save in Keychain."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT-økttokenet er klart til å lagres i Nøkkelringen."
+          }
+        }
+      }
+    },
+    "Signed in with ChatGPT (stored in Keychain on this device only).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signed in with ChatGPT (stored in Keychain on this device only)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logget inn med ChatGPT (lagret i Nøkkelringen bare på denne enheten)."
+          }
+        }
+      }
+    },
+    "Sign in with ChatGPT to connect this provider.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with ChatGPT to connect this provider."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg inn med ChatGPT for å koble til denne leverandøren."
+          }
+        }
+      }
+    },
+    "Enter a fresh API key or sign in again after changing the provider or endpoint.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a fresh API key or sign in again after changing the provider or endpoint."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriv inn en ny API-nøkkel eller logg inn igjen etter at du har endret leverandør eller endepunkt."
+          }
+        }
+      }
+    },
+    "Saving provider failed (%@) and restoring previous credentials also failed (%@). Review provider credentials in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving provider failed (%@) and restoring previous credentials also failed (%@). Review provider credentials in Settings."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagring av leverandøren mislyktes (%1$@), og gjenoppretting av tidligere legitimasjon mislyktes også (%2$@). Kontroller leverandørens legitimasjon i Innstillinger."
+          }
+        }
+      }
+    },
+    "On this device (Zero network)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On this device (Zero network)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "På denne enheten (uten nettverk)"
+          }
+        }
+      }
+    },
+    "Subscriptions & One-Click Sign-In": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subscriptions & One-Click Sign-In"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abonnementer og innlogging med ett klikk"
+          }
+        }
+      }
+    },
+    "API Keys & Local Servers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API Keys & Local Servers"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API-nøkler og lokale servere"
+          }
+        }
+      }
+    },
+    "Runs completely locally with no API keys or cloud requests.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Runs completely locally with no API keys or cloud requests."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kjører helt lokalt uten API-nøkler eller forespørsler til skyen."
+          }
+        }
+      }
+    },
+    "Connect with OAuth sign-in or subscription presets.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect with OAuth sign-in or subscription presets."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til med OAuth-innlogging eller forhåndsinnstillinger for abonnement."
+          }
+        }
+      }
+    },
+    "Direct HTTPS API providers or local servers on your machine.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct HTTPS API providers or local servers on your machine."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API-leverandører direkte over HTTPS eller lokale servere på maskinen din."
+          }
+        }
+      }
+    },
+    "OpenRouter (1-click sign-in)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter (1-click sign-in)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter (innlogging med ett klikk)"
+          }
+        }
+      }
+    },
+    "ChatGPT (Sign in with OpenAI)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT (Sign in with OpenAI)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT (logg inn med OpenAI)"
+          }
+        }
+      }
+    },
+    "LM Studio (local)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LM Studio (local)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LM Studio (lokal)"
+          }
+        }
+      }
+    },
+    "Sign in with OpenRouter via OAuth PKCE to mint a Keychain-stored API key automatically.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with OpenRouter via OAuth PKCE to mint a Keychain-stored API key automatically."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg inn med OpenRouter via OAuth PKCE for å opprette en API-nøkkel automatisk og lagre den i Nøkkelringen."
+          }
+        }
+      }
+    },
+    "Pre-filled OpenCode Go / Zen endpoint with live on-demand model discovery.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pre-filled OpenCode Go / Zen endpoint with live on-demand model discovery."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forhåndsutfylt endepunkt for OpenCode Go / Zen med modelliste som hentes når du ber om det."
+          }
+        }
+      }
+    },
+    "Official OAuth 2.0 + PKCE sign-in for ChatGPT subscriptions via OpenAI Responses API.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Official OAuth 2.0 + PKCE sign-in for ChatGPT subscriptions via OpenAI Responses API."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offisiell innlogging med OAuth 2.0 + PKCE for ChatGPT-abonnementer via OpenAI Responses API."
+          }
+        }
+      }
+    },
+    "Native Anthropic Messages API with streaming, tool calling, and ephemeral prompt caching.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native Anthropic Messages API with streaming, tool calling, and ephemeral prompt caching."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anthropics eget Messages API med strømming, verktøykall og kortvarig bufring av ledetekster."
+          }
+        }
+      }
+    },
+    "Native OpenAI Responses API with streaming and structured tool calling.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native OpenAI Responses API with streaming and structured tool calling."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenAIs eget Responses API med strømming og strukturerte verktøykall."
+          }
+        }
+      }
+    },
+    "Direct HTTPS Mistral AI endpoint with streaming and tool calling.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct HTTPS Mistral AI endpoint with streaming and tool calling."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direkte HTTPS-endepunkt hos Mistral AI med strømming og verktøykall."
+          }
+        }
+      }
+    },
+    "Native Google Gemini streaming API with header-only x-goog-api-key authentication.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native Google Gemini streaming API with header-only x-goog-api-key authentication."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Geminis eget strømme-API, der nøkkelen bare sendes i x-goog-api-key-hodet."
+          }
+        }
+      }
+    },
+    "Local LM Studio server on localhost:1234; no API key by default.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local LM Studio server on localhost:1234; no API key by default."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lokal LM Studio-server på localhost:1234; ingen API-nøkkel som standard."
+          }
+        }
+      }
+    },
+    "On macOS, localhost is this Mac. On iOS devices and Simulator, localhost may not be your Mac-hosted server.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On macOS, localhost is this Mac. On iOS devices and Simulator, localhost may not be your Mac-hosted server."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "På macOS er localhost denne Mac-en. På iOS-enheter og i Simulator er localhost ikke nødvendigvis serveren på Mac-en din."
+          }
+        }
+      }
+    },
+    "Reports local offline cache coverage for an opted-in account.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reports local offline cache coverage for an opted-in account."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rapporterer hvor mye av en konto du har slått på som er bufret lokalt for bruk uten nett."
+          }
+        }
+      }
+    },
+    "Reads a bounded chronological cached thread with sign-in codes redacted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reads a bounded chronological cached thread with sign-in codes redacted."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leser en avgrenset, kronologisk bufret tråd der innloggingskoder er sladdet."
+          }
+        }
+      }
+    },
+    "Reads locally indexed attachment text for accounts with attachment indexing enabled (up to 16 KiB per excerpt, Trash/Spam excluded; never downloads attachments).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reads locally indexed attachment text for accounts with attachment indexing enabled (up to 16 KiB per excerpt, Trash/Spam excluded; never downloads attachments)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leser lokalt indeksert vedleggstekst for kontoer med vedleggsindeksering slått på (opptil 16 KiB per utdrag, uten Søppel og Søppelpost; laster aldri ned vedlegg)."
+          }
+        }
+      }
+    },
+    "Lists cached calendar events within a date range (read-only).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lists cached calendar events within a date range (read-only)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Viser bufrede kalenderhendelser i et datoområde (skrivebeskyttet)."
+          }
+        }
+      }
+    },
+    "Detects overlapping meetings and duplicate bookings across calendars.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detects overlapping meetings and duplicate bookings across calendars."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finner overlappende møter og dobbeltbookinger på tvers av kalendere."
+          }
+        }
+      }
+    },
+    "Suggests open working-hours slots based on cached events.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suggests open working-hours slots based on cached events."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Foreslår ledige tider i arbeidstiden ut fra bufrede hendelser."
+          }
+        }
+      }
+    },
+    "Lists cached tasks and due dates (read-only).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lists cached tasks and due dates (read-only)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Viser bufrede oppgaver og frister (skrivebeskyttet)."
+          }
+        }
+      }
+    },
+    "Reads non-sensitive facts from Brev's encrypted Agent Memory (read-only; external agents cannot write memory).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reads non-sensitive facts from Brev's encrypted Agent Memory (read-only; external agents cannot write memory)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leser ikke-sensitive fakta fra Brevs krypterte agentminne (skrivebeskyttet; eksterne agenter kan ikke skrive til minnet)."
+          }
+        }
+      }
+    },
+    "Choose how to connect AI": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose how to connect AI"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg hvordan du vil koble til AI"
+          }
+        }
+      }
+    },
+    "Pick a preset to pre-fill its endpoint and model, or connect with one-click OAuth sign-in.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pick a preset to pre-fill its endpoint and model, or connect with one-click OAuth sign-in."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velg en forhåndsinnstilling som fyller ut endepunkt og modell, eller koble til med OAuth-innlogging med ett klikk."
+          }
+        }
+      }
+    },
+    "Back": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilbake"
+          }
+        }
+      }
+    },
+    "Loading models…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading models…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laster modeller …"
+          }
+        }
+      }
+    },
+    "Load models": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load models"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last inn modeller"
+          }
+        }
+      }
+    },
+    "Available models": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Available models"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilgjengelige modeller"
+          }
+        }
+      }
+    },
+    "Open provider console…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open provider console…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne leverandørens konsoll …"
+          }
+        }
+      }
+    },
+    "Sign in with OpenRouter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with OpenRouter"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg inn med OpenRouter"
+          }
+        }
+      }
+    },
+    "Opens OpenRouter in a secure sign-in sheet and saves a user-scoped key directly into Keychain.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens OpenRouter in a secure sign-in sheet and saves a user-scoped key directly into Keychain."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpner OpenRouter i et sikkert innloggingsvindu og lagrer en brukeravgrenset nøkkel direkte i Nøkkelringen."
+          }
+        }
+      }
+    },
+    "Sign in with ChatGPT": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with ChatGPT"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg inn med ChatGPT"
+          }
+        }
+      }
+    },
+    "OpenRouter sign-in requires the official OpenRouter endpoint (https://openrouter.ai).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter sign-in requires the official OpenRouter endpoint (https://openrouter.ai)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innlogging med OpenRouter krever det offisielle OpenRouter-endepunktet (https://openrouter.ai)."
+          }
+        }
+      }
+    },
+    "Provider settings changed while signing in. The returned OpenRouter key was discarded — retry sign-in for this provider.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Provider settings changed while signing in. The returned OpenRouter key was discarded — retry sign-in for this provider."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leverandørinnstillingene ble endret under innloggingen. Nøkkelen fra OpenRouter ble forkastet. Prøv å logge inn på nytt for denne leverandøren."
+          }
+        }
+      }
+    },
+    "Signed in with OpenRouter. Click Save provider to store the key in Keychain and enable it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signed in with OpenRouter. Click Save provider to store the key in Keychain and enable it."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logget inn med OpenRouter. Klikk på Lagre leverandør for å lagre nøkkelen i Nøkkelringen og slå den på."
+          }
+        }
+      }
+    },
+    "ChatGPT sign-in requires the official OpenAI endpoint (https://api.openai.com).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT sign-in requires the official OpenAI endpoint (https://api.openai.com)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innlogging med ChatGPT krever det offisielle OpenAI-endepunktet (https://api.openai.com)."
+          }
+        }
+      }
+    },
+    "Provider settings changed while signing in. The returned ChatGPT session was discarded — retry sign-in for this provider.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Provider settings changed while signing in. The returned ChatGPT session was discarded — retry sign-in for this provider."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leverandørinnstillingene ble endret under innloggingen. ChatGPT-økten ble forkastet. Prøv å logge inn på nytt for denne leverandøren."
+          }
+        }
+      }
+    },
+    "Signed in with ChatGPT. Click Save provider to store the session in Keychain on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signed in with ChatGPT. Click Save provider to store the session in Keychain on this device."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logget inn med ChatGPT. Klikk på Lagre leverandør for å lagre økten i Nøkkelringen på denne enheten."
+          }
+        }
+      }
+    },
+    "Loaded %lld models from provider.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Loaded %lld model from provider."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Loaded %lld models from provider."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Lastet inn %lld modell fra leverandøren."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Lastet inn %lld modeller fra leverandøren."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Match my writing voice in Compose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Match my writing voice in Compose"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilpass til skrivestilen min når jeg skriver e-post"
+          }
+        }
+      }
+    },
+    "Includes local style preferences and up to 3 redacted Sent snippets matched strictly to the draft's recipients or domains when invoking Compose AI. Off by default.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Includes local style preferences and up to 3 redacted Sent snippets matched strictly to the draft's recipients or domains when invoking Compose AI. Off by default."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tar med lokale stilvalg og opptil 3 sladdede utdrag fra Sendt når du bruker AI i et utkast. Utdragene hentes bare fra e-post til utkastets mottakere eller domenene deres. Av som standard."
+          }
+        }
+      }
+    },
+    "Include thread-relevant calendar context in summaries": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include thread-relevant calendar context in summaries"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ta med kalenderinformasjon som er relevant for tråden, i sammendrag"
+          }
+        }
+      }
+    },
+    "Includes thread-relevant cached upcoming meetings and anonymized overlap warnings (never unrelated event titles) when summarizing a thread. Off by default.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Includes thread-relevant cached upcoming meetings and anonymized overlap warnings (never unrelated event titles) when summarizing a thread. Off by default."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tar med bufrede kommende møter som er relevante for tråden, og anonymiserte varsler om overlapp (aldri titler på urelaterte hendelser) når en tråd oppsummeres. Av som standard."
+          }
+        }
+      }
+    },
+    "Optional read-only scopes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional read-only scopes"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Valgfrie tilganger med bare lesing"
+          }
+        }
+      }
+    },
+    "Off by default on this Mac. Brev's built-in Assistant always has local access; enable these only if you want external MCP or ACP agents to read them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off by default on this Mac. Brev's built-in Assistant always has local access; enable these only if you want external MCP or ACP agents to read them."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Av som standard på denne Mac-en. Brevs innebygde Assistent har alltid lokal tilgang. Slå på disse bare hvis du vil at eksterne MCP- eller ACP-agenter skal kunne lese dem."
+          }
+        }
+      }
+    },
+    "Allow Calendar & Tasks read access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Calendar & Tasks read access"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat lesetilgang til Kalender og Oppgaver"
+          }
+        }
+      }
+    },
+    "Exposes read-only calendar events, conflict/duplicate checks, free slots, and cached tasks.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exposes read-only calendar events, conflict/duplicate checks, free slots, and cached tasks."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gir lesetilgang til kalenderhendelser, kontroll av konflikter og duplikater, ledige tider og bufrede oppgaver."
+          }
+        }
+      }
+    },
+    "Allow Agent Memory read access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Agent Memory read access"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tillat lesetilgang til agentminnet"
+          }
+        }
+      }
+    },
+    "Exposes read-only user preferences from encrypted Agent Memory. External agents cannot modify memory.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exposes read-only user preferences from encrypted Agent Memory. External agents cannot modify memory."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gir lesetilgang til brukerpreferanser fra det krypterte agentminnet. Eksterne agenter kan ikke endre minnet."
+          }
+        }
+      }
+    },
+    "Identity & style": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Identity & style"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Identitet og stil"
+          }
+        }
+      }
+    },
+    "Key people": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Key people"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Viktige personer"
+          }
+        }
+      }
+    },
+    "Scheduling": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scheduling"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avtaler og planlegging"
+          }
+        }
+      }
+    },
+    "Triage & rules": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Triage & rules"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sortering og regler"
+          }
+        }
+      }
+    },
+    "Active projects": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active projects"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktive prosjekter"
+          }
+        }
+      }
+    },
+    "Agent memory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent memory"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agentminne"
+          }
+        }
+      }
+    },
+    "Facts Brev remembers to personalize your Today briefing, drafts, and Assistant answers. Stored encrypted on this device only — never synced via iCloud or included in backups.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Facts Brev remembers to personalize your Today briefing, drafts, and Assistant answers. Stored encrypted on this device only — never synced via iCloud or included in backups."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fakta Brev husker for å tilpasse dagsoversikten, utkastene og svarene fra Assistent. Lagres kryptert bare på denne enheten og synkroniseres aldri via iCloud eller tas med i sikkerhetskopier."
+          }
+        }
+      }
+    },
+    "Pause agent memory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause agent memory"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sett agentminnet på pause"
+          }
+        }
+      }
+    },
+    "Temporarily stop injecting or saving memory facts without deleting existing items.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Temporarily stop injecting or saving memory facts without deleting existing items."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slutt midlertidig å bruke eller lagre fakta i minnet, uten å slette det som allerede er lagret."
+          }
+        }
+      }
+    },
+    "No saved memory facts yet. Add preferences like your writing tone, working hours, or VIP contacts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No saved memory facts yet. Add preferences like your writing tone, working hours, or VIP contacts."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen fakta er lagret ennå. Legg til preferanser som skrivestil, arbeidstid eller VIP-kontakter."
+          }
+        }
+      }
+    },
+    "No memory facts match the current filter.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No memory facts match the current filter."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen fakta i minnet samsvarer med filteret."
+          }
+        }
+      }
+    },
+    "Clear all memory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear all memory"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tøm hele minnet"
+          }
+        }
+      }
+    },
+    "Delete all saved agent memory facts?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete all saved agent memory facts?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slette alle lagrede fakta i agentminnet?"
+          }
+        }
+      }
+    },
+    "Add a fact": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a fact"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til et faktum"
+          }
+        }
+      }
+    },
+    "e.g., Prefer concise Norwegian replies for local clients": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "e.g., Prefer concise Norwegian replies for local clients"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "f.eks. Foretrekk korte svar på norsk til lokale kunder"
+          }
+        }
+      }
+    },
+    "Category": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Category"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kategori"
+          }
+        }
+      }
+    },
+    "Add fact": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add fact"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til faktum"
+          }
+        }
+      }
+    },
+    "Search saved facts…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search saved facts…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søk i lagrede fakta …"
+          }
+        }
+      }
+    },
+    "memoryFilter.all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle"
+          }
+        }
+      }
+    },
+    "Memory fact": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory fact"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faktum i minnet"
+          }
+        }
+      }
+    },
+    "Unpin fact": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unpin fact"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Løsne faktum"
+          }
+        }
+      }
+    },
+    "Pin fact": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin fact"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fest faktum"
+          }
+        }
+      }
+    },
+    "Edit fact": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit fact"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rediger faktum"
+          }
+        }
+      }
+    },
+    "Delete fact": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete fact"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett faktum"
+          }
+        }
+      }
+    },
+    "Saved to encrypted agent memory.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved to encrypted agent memory."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagret i det krypterte agentminnet."
+          }
+        }
+      }
+    },
+    "Updated agent memory fact.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updated agent memory fact."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faktumet i agentminnet er oppdatert."
+          }
+        }
+      }
+    },
+    "Cleared all agent memory facts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cleared all agent memory facts."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle fakta i agentminnet er slettet."
+          }
+        }
+      }
+    },
+    "Local CLI agents (ACP)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local CLI agents (ACP)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lokale CLI-agenter (ACP)"
+          }
+        }
+      }
+    },
+    "Connect installed CLI agents like OpenCode, Mistral Vibe, Antigravity, Claude Code, or Codex to Mailbox Chat while keeping Brev App-Sandboxed (zero network ports).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect installed CLI agents like OpenCode, Mistral Vibe, Antigravity, Claude Code, or Codex to Mailbox Chat while keeping Brev App-Sandboxed (zero network ports)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble installerte CLI-agenter som OpenCode, Mistral Vibe, Antigravity, Claude Code eller Codex til postkassechatten mens Brev fortsatt kjører i app-sandkassen (uten nettverksporter)."
+          }
+        }
+      }
+    },
+    "Enable local ACP bridge listener": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable local ACP bridge listener"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slå på lokal ACP-brolytter"
+          }
+        }
+      }
+    },
+    "Binds a private 0600 Unix socket on this Mac so the optional brev-agent-bridge helper can connect.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Binds a private 0600 Unix socket on this Mac so the optional brev-agent-bridge helper can connect."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oppretter en privat Unix-socket (0600) på denne Mac-en, slik at det valgfrie hjelpeprogrammet brev-agent-bridge kan koble til."
+          }
+        }
+      }
+    },
+    "Bridge connected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bridge connected"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Broen er tilkoblet"
+          }
+        }
+      }
+    },
+    "Bridge not connected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bridge not connected"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Broen er ikke tilkoblet"
+          }
+        }
+      }
+    },
+    "Connected over private Unix socket (same-UID verified; fs & terminal disabled).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected over private Unix socket (same-UID verified; fs & terminal disabled)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tilkoblet via privat Unix-socket (samme UID er bekreftet; filsystem og terminal er slått av)."
+          }
+        }
+      }
+    },
+    "Run one command in Terminal to install the user LaunchAgent (uninstall anytime).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run one command in Terminal to install the user LaunchAgent (uninstall anytime)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kjør én kommando i Terminal for å installere brukerens LaunchAgent (kan avinstalleres når som helst)."
+          }
+        }
+      }
+    },
+    "Refresh CLIs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh CLIs"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oppdater CLI-er"
+          }
+        }
+      }
+    },
+    "Copied command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied command"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kommando kopiert"
+          }
+        }
+      }
+    },
+    "Copy install command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy install command"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopier installasjonskommando"
+          }
+        }
+      }
+    },
+    "Check connection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check connection"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontroller tilkobling"
+          }
+        }
+      }
+    },
+    "Detected CLI harnesses": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detected CLI harnesses"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CLI-agenter som ble funnet"
+          }
+        }
+      }
+    },
+    "Active": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktiv"
+          }
+        }
+      }
+    },
+    "Ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klar"
+          }
+        }
+      }
+    },
+    "Not installed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not installed"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ikke installert"
+          }
+        }
+      }
+    },
+    "signInToCLI.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg inn …"
+          }
+        }
+      }
+    },
+    "Active in Chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active in Chat"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktiv i chat"
+          }
+        }
+      }
+    },
+    "Use in Chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use in Chat"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruk i chat"
+          }
+        }
+      }
+    },
+    "Prefer Mistral Vibe subscription login": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prefer Mistral Vibe subscription login"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Foretrekk innlogging med Mistral Vibe-abonnement"
+          }
+        }
+      }
+    },
+    "Unsets MISTRAL_API_KEY in Vibe's child environment so your Le Chat Pro / Team keyring login is used instead.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unsets MISTRAL_API_KEY in Vibe's child environment so your Le Chat Pro / Team keyring login is used instead."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjerner MISTRAL_API_KEY fra miljøet Vibe kjører i, slik at innloggingen for Le Chat Pro / Team i nøkkelringen brukes i stedet."
+          }
+        }
+      }
+    },
+    "Custom ACP command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom ACP command"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Egendefinert ACP-kommando"
+          }
+        }
+      }
+    },
+    "Executable name or full path": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Executable name or full path"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Programnavn eller fullstendig filbane"
+          }
+        }
+      }
+    },
+    "Arguments (optional, e.g. acp)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arguments (optional, e.g. acp)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Argumenter (valgfritt, f.eks. acp)"
+          }
+        }
+      }
+    },
+    "Use custom command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use custom command"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruk egendefinert kommando"
+          }
+        }
+      }
+    },
+    "Direct local servers (no bridge needed)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct local servers (no bridge needed)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direkte lokale servere (ingen bro nødvendig)"
+          }
+        }
+      }
+    },
+    "Attach directly to Ollama or LM Studio running on 127.0.0.1.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attach directly to Ollama or LM Studio running on 127.0.0.1."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble direkte til Ollama eller LM Studio på 127.0.0.1."
+          }
+        }
+      }
+    },
+    "Scan 127.0.0.1": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan 127.0.0.1"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søk på 127.0.0.1"
+          }
+        }
+      }
+    },
+    "Running on %@ (%lld models)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Running on %1$@ (%2$lld model)"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Running on %1$@ (%2$lld models)"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Kjører på %1$@ (%2$lld modell)"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Kjører på %1$@ (%2$lld modeller)"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Not running at %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not running at %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kjører ikke på %@"
+          }
+        }
+      }
+    },
+    "Attach": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attach"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til"
+          }
+        }
+      }
+    },
+    "Refreshed local CLI harness list.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refreshed local CLI harness list."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listen over lokale CLI-agenter er oppdatert."
+          }
+        }
+      }
+    },
+    "Local CLI agent is now active for Mailbox Chat.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local CLI agent is now active for Mailbox Chat."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den lokale CLI-agenten er nå aktiv for postkassechatten."
+          }
+        }
+      }
+    },
+    "Re-authorize with Google…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Re-authorize with Google…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Godkjenn med Google på nytt …"
+          }
+        }
+      }
+    },
+    "Preferences are stored in Apple iCloud Key-Value Storage under your Apple ID and may take a moment to reach other devices. Turning this off stops syncing on this device only.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preferences are stored in Apple iCloud Key-Value Storage under your Apple ID and may take a moment to reach other devices. Turning this off stops syncing on this device only."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innstillinger lagres i Apple iCloud nøkkel-verdi-lagring under Apple-ID-en din, og det kan ta litt tid før de når andre enheter. Når du slår av dette, stopper synkroniseringen bare på denne enheten."
+          }
+        }
+      }
+    },
+    "editTemplate.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit \"%@\""
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rediger «%@»"
+          }
+        }
+      }
+    },
     "Mailboxes & Reading": {
       "localizations": {
         "nb": {
