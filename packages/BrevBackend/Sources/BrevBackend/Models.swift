@@ -387,6 +387,10 @@ public struct MessageHeader: Sendable, Hashable, Identifiable, Codable {
     /// `\Important`). Empty for folder-only providers.
     public var labels: [String]
 
+    /// A draft that the server does not have. Deleting it removes the only copy, and it cannot
+    /// be moved. Backends set this when they list Drafts; it is never stored with the header.
+    public var isOnlyOnThisDevice = false
+
     /// The message's RFC 5322 Message-ID when known, suitable for an outgoing
     /// reply's `In-Reply-To`/`References`.
     ///
@@ -545,7 +549,7 @@ public struct MessageHeader: Sendable, Hashable, Identifiable, Codable {
     /// A copy of this header filed under `threadID`. Used by
     /// `MessageThreadResolver` to name the conversation a message belongs to.
     public func withThreadID(_ threadID: String) -> MessageHeader {
-        MessageHeader(
+        var copy = MessageHeader(
             id: id,
             threadID: threadID,
             folderID: folderID,
@@ -568,6 +572,8 @@ public struct MessageHeader: Sendable, Hashable, Identifiable, Codable {
             references: references,
             labels: labels
         )
+        copy.isOnlyOnThisDevice = isOnlyOnThisDevice
+        return copy
     }
 }
 

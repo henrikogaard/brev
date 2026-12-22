@@ -295,6 +295,10 @@ public protocol MailBackend: AnyObject, Sendable {
     /// backend keeps failed uploads.
     func keepsLocalCopy(of draft: Draft) async -> Bool
 
+    /// How many drafts and queued mail changes exist only on this device. Removing the account
+    /// or signing out deletes them.
+    func unsyncedChangeCount() async -> Int
+
     /// The backend's staged copy of a draft for `messageID`, when it keeps
     /// one (for example an IMAP draft saved on this device). `messageID` is
     /// the message header id shown in the drafts folder. `nil` means there is
@@ -995,6 +999,8 @@ public extension MailBackend {
     }
 
     func keepsLocalCopy(of _: Draft) async -> Bool { false }
+
+    func unsyncedChangeCount() async -> Int { 0 }
 
     func discard(draftID: String, confirmedRemoteID _: String?, sourceID: MailSourceID?) async throws {
         if let sourceID {
