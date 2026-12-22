@@ -297,17 +297,6 @@
         }
       }
     },
-    "%lld parse error%@ encountered.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Støtte på %lld analysefeil%@."
-          }
-        }
-      }
-    },
     "%lld%% opaque": {
       "extractionState": "manual",
       "localizations": {
@@ -6812,17 +6801,6 @@
         }
       }
     },
-    "Imported %lld message%@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Importerte %lld melding%@."
-          }
-        }
-      }
-    },
     "Imported %lld messages into %lld local folders.": {
       "extractionState": "manual",
       "localizations": {
@@ -9251,6 +9229,88 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sortering og regler"
+          }
+        }
+      }
+    },
+    "Imported %lld messages.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Imported %lld message."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Imported %lld messages."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Importerte %lld melding."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Importerte %lld meldinger."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld parse errors encountered.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld parse error encountered."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld parse errors encountered."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld tolkningsfeil oppstod."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld tolkningsfeil oppstod."
+                }
+              }
+            }
           }
         }
       }

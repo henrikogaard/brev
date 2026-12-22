@@ -1843,7 +1843,7 @@ public final class AppSession {
                 // so a future provider cannot accidentally invoke another
                 // provider's native connector.
                 throw MailBackendError.backendSpecific(
-                    message: "OAuth sign-in is not available in this build."
+                    message: String(localized: "OAuth sign-in is not available in this build.", bundle: .module)
                 )
             }
             let isNewAccount = !existingAccountIDs.contains(result.account.id)

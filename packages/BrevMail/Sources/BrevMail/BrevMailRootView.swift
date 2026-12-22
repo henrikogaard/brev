@@ -6746,13 +6746,11 @@ public struct BrevMailRootView: View {
         destinationName: String,
         parseErrorCount: Int
     ) -> String {
-        let noun = count == 1 ? "message" : "messages"
         guard parseErrorCount > 0 else {
-            return String(localized: "Imported \(count) \(noun) into \(destinationName).", bundle: .module)
+            return String(localized: "Imported \(count) messages into \(destinationName).", bundle: .module)
         }
-        let errorNoun = parseErrorCount == 1 ? "parse warning" : "parse warnings"
         return String(
-            localized: "Imported \(count) \(noun) into \(destinationName) with \(parseErrorCount) \(errorNoun).",
+            localized: "Imported \(count) messages into \(destinationName) with \(parseErrorCount) parse warnings.",
             bundle: .module
         )
     }
@@ -10559,19 +10557,17 @@ public struct BrevMailRootView: View {
                 ),
                 tone: .warning
             )
-            let failedNoun = result.failures.count == 1 ? "message" : "messages"
             throw MailBackendError.backendSpecific(
                 message: String(
-                    localized: "\(result.failures.count) \(failedNoun) could not be filed locally.",
+                    localized: "\(result.failures.count) messages could not be filed locally.",
                     bundle: .module
                 )
             )
         }
-        let succeededNoun = result.succeeded == 1 ? "message" : "messages"
         rootStatus = MailRootStatus(
             message: isMove
-                ? String(localized: "Moved \(result.succeeded) \(succeededNoun) to \(destination.name).", bundle: .module)
-                : String(localized: "Copied \(result.succeeded) \(succeededNoun) to \(destination.name).", bundle: .module),
+                ? String(localized: "Moved \(result.succeeded) messages to \(destination.name).", bundle: .module)
+                : String(localized: "Copied \(result.succeeded) messages to \(destination.name).", bundle: .module),
             tone: .success
         )
         navigation.presentedSheet = nil
@@ -11613,7 +11609,7 @@ enum QuickSweepOutcomeToastPolicy {
                         bundle: .module
                     ),
                     providerFailureCount,
-                    firstProviderError ?? String(localized: "Unknown error", bundle: .module)
+                    firstProviderError ?? String(localized: "Unknown error.", bundle: .module)
                 )
             } else if missingDestinationCount > 0, providerFailureCount == 0 {
                 message = String(

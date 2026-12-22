@@ -30,6 +30,12 @@ enum LocalizationCatalogTestSupport {
         compiledLanguageBundle("en") != nil && compiledLanguageBundle("nb") != nil
     }
 
+    /// The expected English text for a count of one. Without compiled tables a
+    /// lookup returns the source key, which always has the plural noun.
+    static func english(_ text: String, uncompiled: String) -> String {
+        hasCompiledCatalogs ? text : uncompiled
+    }
+
     /// Plural `one`/`other` values for `key` in `language`, read from the catalog source.
     static func pluralForms(key: String, language: String) throws -> [String: String] {
         let strings = try loadCatalogStrings()
