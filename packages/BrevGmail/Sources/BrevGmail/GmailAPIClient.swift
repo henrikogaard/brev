@@ -502,6 +502,19 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
         )
     }
 
+    /// Looks up a draft and the message it holds, without the message's content.
+    public func getDraft(id: String) async throws -> GmailDraft {
+        try validateID(id)
+        return try await transport.send(
+            GmailAPIRequest(
+                method: .get,
+                path: "/users/\(Self.pathComponent(userID))/drafts/\(Self.pathComponent(id))",
+                queryItems: [URLQueryItem(name: "format", value: GmailMessageFormat.minimal.rawValue)]
+            ),
+            decoding: GmailDraft.self
+        )
+    }
+
     /// Permanently deletes a draft.
     public func deleteDraft(id: String) async throws {
         try validateID(id)

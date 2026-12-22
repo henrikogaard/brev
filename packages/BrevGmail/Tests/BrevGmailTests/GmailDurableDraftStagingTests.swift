@@ -151,6 +151,39 @@ struct GmailDurableDraftStagingTests {
         #expect(try await reopened.draft(accountID: "another", draftID: "local") == nil)
     }
 
+    @Test("rows of earlier and later builds open in both, and a damaged row still counts")
+    func recordCompatibility() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-draft-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = try await Self.store(at: url, accounts: ["a"])
+        var database: OpaquePointer?
+        try #require(sqlite3_open(url.path, &database) == SQLITE_OK)
+        defer { sqlite3_close(database) }
+        func insert(_ id: String, remoteID: String?, json: Data) throws {
+            let hex = json.map { String(format: "%02x", $0) }.joined()
+            let remote = remoteID.map { "'\($0)'" } ?? "NULL"
+            try #require(sqlite3_exec(
+                database, "INSERT INTO gmail_staged_drafts VALUES ('a', '\(id)', \(remote), X'\(hex)');", nil, nil, nil
+            ) == SQLITE_OK)
+        }
+        let unsaved = Draft(id: "unsaved", subject: "Never reached Gmail")
+        let saved = Draft(id: "saved", remoteID: "r1", subject: "Saved")
+        try insert("unsaved", remoteID: nil, json: JSONEncoder().encode(unsaved))
+        try insert("saved", remoteID: "r1", json: JSONEncoder().encode(saved))
+        try insert("damaged", remoteID: nil, json: Data("{".utf8))
+        try insert("damaged-saved", remoteID: "r2", json: Data("{".utf8))
+        #expect(try await store.stagedDrafts(accountID: "a").map(\.draft) == [saved, unsaved])
+        #expect(try await store.unsyncedDraftIDs(accountID: "a") == ["unsaved", "damaged"])
+
+        let record = GmailStagedDraft(
+            draft: saved, messageID: "m1", isUnsynced: true, lostRemoteID: "r0", savedAt: Date(timeIntervalSince1970: 5)
+        )
+        try await store.setStagedDraft(record, accountID: "a")
+        #expect(try await store.stagedDraft(accountID: "a", draftID: "r1") == record)
+        // An earlier build decodes the same JSON as a plain draft.
+        #expect(try JSONDecoder().decode(Draft.self, from: JSONEncoder().encode(record)) == saved)
+    }
+
     private static func store(at url: URL, accounts: [String],
                               limit: Int = 25 * 1024 * 1024) async throws -> SQLiteGmailAccountStore {
         let store = try SQLiteGmailAccountStore(databaseURL: url, maxStagedAttachmentBytes: limit)

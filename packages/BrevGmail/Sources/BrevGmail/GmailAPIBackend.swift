@@ -62,6 +62,12 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private var liveSyncPreferenceObservers: [NSObjectProtocol] = []
     private let draftStaging: any GmailDraftStagingStore
     private let draftOperations = GmailDraftOperationCoordinator()
+    /// Gmail drafts that were deleted, moved or sent, which uses up their ID. `true` until the user has been told
+    /// that one may have been sent.
+    private var goneServerDrafts: [String: Bool] = [:]
+    /// The message IDs each Gmail draft has had in this session, newest last. A row in Drafts may still show an
+    /// earlier one.
+    private var draftMessageIDs: [String: [String]] = [:]
     private let scheduledDelivery = GmailScheduledDeliveryDriver()
     private var scheduledPollTask: Task<Void, Never>?
     private var scheduledSummary: [PendingScheduledSend] = []
@@ -920,6 +926,20 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     public func messages(in folder: Folder, pageToken: String?) async throws
         -> (headers: [MessageHeader], nextPageToken: String?) {
+        let localDrafts = pageToken == nil ? await localDraftHeaders(in: folder) : []
+        do {
+            let page = try await serverMessages(in: folder, pageToken: pageToken)
+            return (localDrafts + page.headers, page.nextPageToken)
+        } catch where !localDrafts.isEmpty && Self.isOffline(error) {
+            // Any other error must reach the user, also when this device has something to list.
+            recordSyncFailure(error)
+            // No page follows, so Drafts would lose the stored Gmail drafts left out here.
+            return try await (cachedMessageHeaders(in: folder, sourceID: mailboxSourceID), nil)
+        }
+    }
+
+    private func serverMessages(in folder: Folder, pageToken: String?) async throws
+        -> (headers: [MessageHeader], nextPageToken: String?) {
         try requireConnected()
         // Every continuation includes a local offset. A cancelled caller or
         // another window may already have committed the next provider page.
@@ -1182,6 +1202,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             if Self.hasBodyContent(cached) { return cached }
         }
         let cachedMessage = try await store.message(accountID: account.id, messageID: messageID)
+        if cachedMessage == nil, let body = await localDraftBody(for: messageID) { return body }
         let message: GmailMessage
         // A non-nil payload is not enough: label sync stores format=metadata
         // messages whose payload carries only headers. Serving those here
@@ -1278,7 +1299,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     /// Reads one cached message by ID, preserving the requested label membership without network access.
     public func cachedMessageHeader(messageID: MessageHeader.ID, folderID: Folder.ID) async -> MessageHeader? {
-        guard let message = try? await store.message(accountID: account.id, messageID: messageID) else { return nil }
+        guard let message = try? await store.message(accountID: account.id, messageID: messageID) else {
+            guard folderID == Self.draftsFolder.id else { return nil }
+            return await localDraftHeaders(in: Self.draftsFolder).first { $0.id == messageID }
+        }
         let belongsToFolder = folderID == "ALL_MAIL"
             ? !message.labelIDs.contains("TRASH") && !message.labelIDs.contains("SPAM")
             : message.labelIDs.contains(folderID)
@@ -1320,7 +1344,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         }
         try Task.checkCancellation()
         let labelNameByID = Self.labelNameMap(from: labels)
-        return cached.map { Self.header(from: $0, folderID: folder.id, labelNameByID: labelNameByID) }
+        let headers = cached.map { Self.header(from: $0, folderID: folder.id, labelNameByID: labelNameByID) }
+        let localDrafts = await localDraftHeaders(in: folder).filter { $0.date >= since ?? .distantPast }
+        guard !localDrafts.isEmpty else { return headers }
+        return Array((localDrafts + headers).sorted { $0.date > $1.date }.prefix(limit))
     }
 
     /// Finds cached members across label memberships without connecting or fetching message content.
@@ -2571,13 +2598,22 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     public func save(draft: Draft) async throws -> Draft {
         try requireConnected()
         try validateDraftID(draft)
-        return try await draftOperations.withOperation(identifiers: [draft.id, draft.remoteID ?? ""]) { lease in
-            try await self.performSave(draft: draft, lease: lease)
+        do {
+            return try await draftOperations.withOperation(identifiers: [draft.id, draft.remoteID ?? ""]) { lease in
+                try await self.performSave(draft: draft, lease: lease)
+            }
+        } catch {
+            refreshDraftsList()
+            throw error
         }
     }
 
+    /// Stores a draft on this device first, so that a failure never loses it, and then makes its Gmail draft match
+    /// it. When that Gmail draft turns out to be gone, the text gets a new one.
     private func performSave(draft: Draft, lease: GmailDraftOperationCoordinator.Lease) async throws -> Draft {
-        let attachments = try await stageForSubmission(draft, lease: lease)
+        let staged = try await stageForSubmission(draft, lease: lease)
+        var record = staged.record
+        let attachments = staged.attachments
         let MIME = try await MIMEMessageBuilder(
             draft: draft,
             from: sender(for: draft),
@@ -2585,30 +2621,67 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             includeBccHeader: true
         ).build()
         try await draftOperations.check(lease)
-        let remote: GmailDraft
-        if let remoteID = draft.remoteID {
-            remote = try await transport.updateDraft(
-                id: remoteID,
-                rawMIME: String(decoding: MIME, as: UTF8.self),
-                threadID: draft.threadID
-            )
-        } else {
-            remote = try await transport.createDraft(
-                rawMIME: String(decoding: MIME, as: UTF8.self),
-                threadID: draft.threadID
-            )
+        let raw = String(decoding: MIME, as: UTF8.self)
+        var updated: GmailDraft?
+        if let remoteID = record.draft.remoteID {
+            do {
+                updated = try await inConversation(draft.threadID) {
+                    try await self.transport.updateDraft(id: remoteID, rawMIME: raw, threadID: $0)
+                }
+            } catch GmailAPIError.httpFailure(statusCode: 404) {
+                record = await serverDraftIsGone(remoteID, mayBeSent: true, lease: lease)
+                    ?? record.withoutServerCopy(lost: remoteID)
+                try await draftOperations.check(lease)
+            }
         }
-        var saved = draft
-        saved.remoteID = remote.id
+        let remote: GmailDraft = if let updated {
+            updated
+        } else {
+            try await inConversation(draft.threadID) {
+                try await self.transport.createDraft(rawMIME: raw, threadID: $0)
+            }
+        }
+        rememberServerDraft(remote)
+        record.draft.remoteID = remote.id
+        record.messageID = remote.message?.id
+        record.isUnsynced = false
         // Preserve the confirmed remote identity so a local failure cannot make
         // the composer retry this as a new provider draft.
-        let acknowledged = saved
+        let acknowledged = record
         do {
             try await draftOperations.withStaging(lease) {
-                try await self.draftStaging.setDraft(acknowledged, accountID: self.account.id)
+                try await self.draftStaging.setStagedDraft(acknowledged, accountID: self.account.id)
             }
         } catch { recordSyncFailure(error) }
-        return saved
+        if updated == nil {
+            if staged.wasOnlyHere { await cacheServerRow(of: remote, lease: lease) }
+            emit(.messagesRemoved(folderID: Self.draftsFolder.id, messageIDs: [draft.id]))
+            refreshDraftsList()
+        }
+        return record.draft
+    }
+
+    /// Runs a request in a conversation. Gmail also answers 404 when the conversation no longer exists. Then the
+    /// message starts a new one.
+    private func inConversation<Value: Sendable>(
+        _ threadID: String?, request: @Sendable (String?) async throws -> Value
+    ) async throws -> Value {
+        do {
+            return try await request(threadID)
+        } catch GmailAPIError.httpFailure(statusCode: 404) where threadID != nil {
+            return try await request(nil)
+        }
+    }
+
+    /// Fetches the row of a Gmail draft that takes over from one on this device. Otherwise the draft would be
+    /// missing from Drafts until the next sync.
+    private func cacheServerRow(of remote: GmailDraft, lease: GmailDraftOperationCoordinator.Lease) async {
+        guard let messageID = remote.message?.id, let message = try? await transport.getMessage(
+            messageID: messageID, format: .metadata, metadataHeaders: GmailAPIClient.requiredMetadataHeaders
+        ) else { return }
+        _ = try? await draftOperations.withStaging(lease) {
+            try await self.applyStoreDelta(GmailStoreDelta(accountID: self.account.id, upsertedMessages: [message]))
+        }
     }
 
     public func uploadAttachment(
@@ -2658,9 +2731,13 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         return attachment.id
     }
 
-    /// Reads a locally staged Draft by local or provider draft ID, without network.
+    /// Reads a locally staged Draft by local ID, provider draft ID or the ID of its row in Drafts, without network.
     public func draft(for messageID: String) async throws -> Draft? {
-        try await draftStaging.draft(accountID: account.id, draftID: messageID)
+        if let record = try await draftStaging.stagedDraft(accountID: account.id, draftID: messageID) { return record.draft }
+        if let remoteID = lock.withLock({ draftMessageIDs.first { $0.value.contains(messageID) }?.key }) {
+            return try await draftStaging.draft(accountID: account.id, draftID: remoteID)
+        }
+        return try await draftStaging.stagedDrafts(accountID: account.id).first { $0.messageID == messageID }?.draft
     }
 
     /// Rejects a foreign source before reading the account's staging store.
@@ -2693,8 +2770,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         draftID: String, confirmedRemoteID: String?, lease: GmailDraftOperationCoordinator.Lease
     ) async throws {
         let stored = try await draftStaging.draft(accountID: account.id, draftID: draftID)
-        guard stored == nil || stored?.id == draftID,
-              stored?.remoteID == nil || stored?.remoteID == confirmedRemoteID else {
+        let knownID = liveServerDraftID(stored?.remoteID)
+        guard stored == nil || stored?.id == draftID, knownID == nil || knownID == confirmedRemoteID else {
             throw MailBackendError.notFound(id: draftID)
         }
         if let confirmedRemoteID {
@@ -2706,23 +2783,31 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             throw GmailScheduledSendError.inFlight
         }
         try await draftOperations.check(lease)
-        if let remoteID = confirmedRemoteID {
+        let remoteID = liveServerDraftID(confirmedRemoteID)
+        if let remoteID {
             do { try await transport.deleteDraft(id: remoteID) }
             catch GmailAPIError.httpFailure(statusCode: 404) {
                 // A prior discard may have succeeded remotely before local cleanup failed.
             }
+            lock.withLock { goneServerDrafts[remoteID] = false }
         }
         try await draftOperations.withStaging(lease) {
             try await self.draftStaging.removeDraft(accountID: self.account.id, draftID: draftID)
         }
+        if remoteID == nil { emit(.messagesRemoved(folderID: Self.draftsFolder.id, messageIDs: [draftID])) }
     }
 
     public func send(draft: Draft) async throws -> SendResult {
         try requireConnected()
         try validateSendDraft(draft)
-        return try await draftOperations.withOperation(identifiers: [draft.id, draft.remoteID ?? ""]) { lease in
-            if draft.scheduledFor != nil { return try await self.schedule(draft: draft, lease: lease) }
-            return try await self.performSend(draft: draft, lease: lease)
+        do {
+            return try await draftOperations.withOperation(identifiers: [draft.id, draft.remoteID ?? ""]) { lease in
+                if draft.scheduledFor != nil { return try await self.schedule(draft: draft, lease: lease) }
+                return try await self.performSend(draft: draft, lease: lease)
+            }
+        } catch {
+            refreshDraftsList()
+            throw error
         }
     }
 
@@ -2730,20 +2815,24 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         if let scheduledStore, try await scheduledStore.scheduledDraft(accountID: account.id, draftID: draft.id) != nil {
             throw GmailScheduledSendError.inFlight
         }
-        let attachments = try await stageForSubmission(draft, lease: lease)
+        let staged = try await stageForSubmission(draft, lease: lease)
+        try await requireNoLostCopy(of: staged.record, lease: lease)
         try await draftOperations.check(lease)
+        let attachments = staged.attachments
+        let remoteID = staged.record.draft.remoteID
         let sent: GmailMessage
         do {
             if draft.securityMode != .none {
                 // `drafts.send` would deliver the unprotected stored draft, so protected
                 // mail is prepared locally and sent raw; the stale remote draft is removed after.
                 let prepared = try await preparedProtectedMIME(for: draft, attachments: attachments)
+                if let remoteID { try await requireServerDraft(remoteID, lease: lease) }
                 try await draftOperations.check(lease)
-                sent = try await transport.sendMessage(
-                    rawMIME: String(decoding: prepared, as: UTF8.self),
-                    threadID: draft.threadID
-                ).confirmedDelivery()
-                if let remoteID = draft.remoteID {
+                let raw = String(decoding: prepared, as: UTF8.self)
+                sent = try await inConversation(draft.threadID) {
+                    try await self.transport.sendMessage(rawMIME: raw, threadID: $0).confirmedDelivery()
+                }
+                if let remoteID {
                     do { try await transport.deleteDraft(id: remoteID) }
                     catch GmailAPIError.httpFailure(statusCode: 404) {}
                     catch { recordSyncFailure(error) }
@@ -2759,37 +2848,50 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 ).build()
                 try await draftOperations.check(lease)
                 let raw = String(decoding: MIME, as: UTF8.self)
-                if let remoteID = draft.remoteID {
-                    sent = try await transport.sendDraft(id: remoteID, rawMIME: raw, threadID: draft.threadID)
-                        .confirmedDelivery()
+                if let remoteID {
+                    do {
+                        sent = try await inConversation(draft.threadID) {
+                            try await self.transport.sendDraft(id: remoteID, rawMIME: raw, threadID: $0).confirmedDelivery()
+                        }
+                    } catch GmailAPIError.httpFailure(statusCode: 404) {
+                        await serverDraftIsGone(remoteID, mayBeSent: false, lease: lease)
+                        throw Self.missingServerDraftError
+                    }
                 } else {
-                    sent = try await transport.sendMessage(rawMIME: raw, threadID: draft.threadID).confirmedDelivery()
+                    sent = try await inConversation(draft.threadID) {
+                        try await self.transport.sendMessage(rawMIME: raw, threadID: $0).confirmedDelivery()
+                    }
                 }
             }
         } catch let error as GmailAPIError where error.isAmbiguousSend {
             // Keep the staged draft and attachments. Delivery may have occurred.
             throw error
         }
+        if let remoteID { lock.withLock { goneServerDrafts[remoteID] = true } }
         // A local cleanup failure must not turn a confirmed send into a retryable send error.
         do {
             try await draftOperations.withStaging(lease) {
                 try await self.draftStaging.removeDraft(accountID: self.account.id, draftID: draft.id)
             }
         } catch { recordSyncFailure(error) }
+        if remoteID == nil { emit(.messagesRemoved(folderID: Self.draftsFolder.id, messageIDs: [draft.id])) }
         return SendResult(sentMessageID: sent.id)
     }
 
     private func schedule(draft: Draft, lease: GmailDraftOperationCoordinator.Lease) async throws -> SendResult {
         guard let scheduledStore else { throw unsupported() }
-        let attachments = try await stageForSubmission(draft, lease: lease)
+        let staged = try await stageForSubmission(draft, lease: lease)
+        try await requireNoLostCopy(of: staged.record, lease: lease)
         // Protected drafts store plaintext MIME and are prepared at delivery time, as on IMAP.
         // Delivery uses `messages.send`, which needs the Bcc header to reach Bcc recipients.
         let mime = try await MIMEMessageBuilder(draft: draft, from: sender(for: draft),
-                                                attachments: attachments,
+                                                attachments: staged.attachments,
                                                 includeBccHeader: true).build()
         try await draftOperations.withStaging(lease) {
-            try await scheduledStore.enqueueScheduledSend(draft, rawMIME: mime, accountID: self.account.id)
+            try await scheduledStore.enqueueScheduledSend(staged.record.draft, rawMIME: mime, accountID: self.account.id)
         }
+        // From now on Outbox lists it.
+        emit(.messagesRemoved(folderID: Self.draftsFolder.id, messageIDs: [draft.id]))
         do { try await reloadScheduledSummary() } catch { recordSyncFailure(error) }
         return SendResult(sentMessageID: nil, scheduledFor: draft.scheduledFor)
     }
@@ -2797,12 +2899,24 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     /// Cached metadata supports the synchronous native quit warning without reading MIME content.
     public func pendingScheduledSends() -> [PendingScheduledSend] { lock.withLock { scheduledSummary } }
 
-    /// Scheduled messages and queued offline changes. Read from storage, because `scheduledSummary` is empty
-    /// until the backend has connected.
+    /// Drafts with text or files that Gmail may lack, scheduled messages and queued offline changes. A scheduled
+    /// draft counts once. Read from storage, because `scheduledSummary` is empty until the backend has connected.
     public func unsyncedChangeCount() async -> Int {
-        let scheduled = await (try? scheduledStore?.scheduledSends(accountID: account.id).count) ?? 0
+        let drafts = await (try? draftStaging.unsyncedDraftIDs(accountID: account.id)) ?? []
         let queued = await (try? offlineMutationQueue?.pending().count) ?? 0
-        return scheduled + queued
+        return await drafts.union(scheduledDraftIDs()).count + queued
+    }
+
+    /// Whether exactly this draft is stored here and listed in Drafts as one that exists only on this device.
+    ///
+    /// A failed change to a Gmail draft answers `false`: its row in Drafts belongs to the version in Gmail.
+    public func keepsLocalCopy(of draft: Draft) async -> Bool {
+        guard liveServerDraftID(draft.remoteID) == nil,
+              let stored = try? await deviceOnlyDrafts().first(where: { $0.draft.id == draft.id })?.draft,
+              stored.hasSameContent(as: draft),
+              await (try? cachedFolders())?.contains(where: { $0.role == .drafts }) == true else { return false }
+        // A file that never reached the store exists only in the editor.
+        return await (try? stagedMIMEAttachments(for: stored)) != nil
     }
 
     /// Concurrent poller/background/manual requests join one delivery pass.
@@ -2827,6 +2941,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 try await scheduledStore.cancelScheduledSend(accountID: self.account.id, draftID: id)
             }
         }
+        refreshDraftsList()
         do { try await reloadScheduledSummary() } catch { recordSyncFailure(error) }
         return draft
     }
@@ -2939,8 +3054,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                         }) else { return }
                         do { try await self.reloadScheduledSummary() } catch { self.recordSyncFailure(error) }
                         try await self.draftOperations.check(lease)
+                        var isSubmitted = false
                         do {
                             try self.validateSendDraft(attempt.draft)
+                            try await self.requireUnsentCopy(of: attempt.draft, lease: lease)
                             var source = try GmailScheduledMIME.source(attempt.rawMIME, sentAt: Date())
                             if attempt.draft.securityMode != .none {
                                 source = try await String(
@@ -2952,14 +3069,17 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                                     as: UTF8.self
                                 )
                             }
-                            let result = try await self.transport.sendMessage(rawMIME: source,
-                                                                              threadID: attempt.draft.threadID)
-                            _ = try result.confirmedDelivery()
+                            let raw = source
+                            isSubmitted = true
+                            _ = try await self.inConversation(attempt.draft.threadID) {
+                                try await self.transport.sendMessage(rawMIME: raw, threadID: $0).confirmedDelivery()
+                            }
                         } catch {
                             let retryAt = GmailScheduledRetryPolicy.retryDate(
                                 for: error,
                                 attempt: attempt.attemptCount,
-                                now: Date()
+                                now: Date(),
+                                isSubmitted: isSubmitted
                             )
                             try await self.draftOperations.withStaging(lease) {
                                 try await scheduledStore.failScheduledSend(accountID: self.account.id, draftID: snapshot.id,
@@ -2968,6 +3088,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                             }
                             return
                         }
+                        let stored = try? await self.draftStaging.draft(accountID: self.account.id, draftID: snapshot.id)
+                        let remoteID = self.liveServerDraftID(stored?.remoteID ?? attempt.draft.remoteID)
                         // Once sent, local failure leaves a non-retryable delivering record for recovery.
                         let canRemoveProviderDraft: Bool
                         do {
@@ -2988,12 +3110,15 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                             }
                             return
                         }
-                        if canRemoveProviderDraft, let remoteID = attempt.draft.remoteID {
+                        if canRemoveProviderDraft, let remoteID {
                             try await self.draftOperations.check(lease)
                             do { try await self.transport.deleteDraft(id: remoteID) }
                             catch GmailAPIError.httpFailure(statusCode: 404) {}
                             catch { self.recordSyncFailure(error) }
+                            self.lock.withLock { self.goneServerDrafts[remoteID] = true }
                         }
+                        // Later edits stay behind as a draft.
+                        if !canRemoveProviderDraft { self.refreshDraftsList() }
                     }
                 } catch GmailDraftOperationError.busy {
                     continue // A composer owns the draft; leave its unclaimed schedule for the next tick.
@@ -3062,6 +3187,22 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                              sourceID: MailSourceID) async throws -> MailMoveUndo? {
         try validateSource(sourceID)
         guard !messageIDs.isEmpty, sourceFolder.id != destination.id else { return nil }
+        let localIDs = await deviceOnlyDraftIDs(in: messageIDs)
+        if !localIDs.isEmpty, destination.role == .trash {
+            // A draft without a Gmail copy has nothing to move. Handle Gmail's messages first, so a failure
+            // there leaves the drafts alone.
+            let serverUndo = try await moveWithUndo(
+                messageIDs: messageIDs.filter { !localIDs.contains($0) }, from: sourceFolder, to: destination, sourceID: sourceID
+            )
+            let restoreDrafts = try await removeDeviceOnlyDrafts(localIDs)
+            return MailMoveUndo(sourceID: sourceID, originalFolder: sourceFolder) {
+                // The drafts come back first, so a failure in Gmail cannot cost their text.
+                try await restoreDrafts()
+                let restored = try await serverUndo?.restore() ?? [:]
+                return localIDs.reduce(into: restored) { $0[$1] = $1 }
+            }
+        }
+        try await requireServerMessages(messageIDs)
         var originals: [String: Set<String>] = [:]
         for id in messageIDs {
             originals[id] = try await Set(canonicalMessage(id).labelIDs)
@@ -3092,6 +3233,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                     _ = try await client.modifyMessageLabels(id: id, addLabelIDs: add.sorted(), removeLabelIDs: remove.sorted())
                 }
             }
+            restoredFromTrash(messageIDs)
             try await refreshStoredMessages(messageIDs)
             return Dictionary(messageIDs.map { ($0, $0) }, uniquingKeysWith: { first, _ in first })
         }
@@ -3119,9 +3261,11 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private func performMove(messageIDs: [String], to folder: Folder) async throws {
         guard let client else { throw unsupported() }
         try requireConnected()
+        try await requireServerMessages(messageIDs)
         if folder.role == .trash || folder.id.uppercased() == "TRASH" {
             for messageID in messageIDs {
                 _ = try await client.trashMessage(id: messageID)
+                await movedToTrash(messageID)
             }
             try await refreshStoredMessages(messageIDs)
             return
@@ -3145,6 +3289,13 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         var seen = Set<String>()
         let ids = messageIDs.filter { seen.insert($0).inserted }
         guard !ids.isEmpty else { return }
+        let localIDs = await deviceOnlyDraftIDs(in: ids)
+        if !localIDs.isEmpty {
+            // Gmail's messages go first, so a failure there leaves the drafts that exist only here alone.
+            try await delete(messageIDs: ids.filter { !localIDs.contains($0) })
+            _ = try await removeDeviceOnlyDrafts(localIDs)
+            return
+        }
         var toTrash: [String] = []
         for id in ids {
             let current = try await canonicalMessage(id)
@@ -3161,6 +3312,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 let moved = try await client.trashMessage(id: id)
                 guard moved.id == id else { throw GmailAPIError.malformedResponse }
                 nextUnconfirmed += 1
+                await movedToTrash(id)
                 if moved.labelIDs.contains("TRASH") {
                     // Gmail may return just the ID and labels. The warm search
                     // index consumes this delta directly, before any store reread.
@@ -3791,19 +3943,315 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         return try await outboundMessagePreparer.prepare(mimeData: mime, request: request)
     }
 
+    private struct StagedSubmission {
+        let record: GmailStagedDraft
+        let attachments: [MIMEMessageAttachment]
+        /// Whether the draft was already stored here without a Gmail draft, so Drafts may list it as such.
+        let wasOnlyHere: Bool
+    }
+
+    /// Stores what is about to be saved or sent, with the Gmail draft it belongs to. It counts as unsynced until
+    /// Gmail has exactly this text.
     private func stageForSubmission(
         _ draft: Draft, lease: GmailDraftOperationCoordinator.Lease
-    ) async throws -> [MIMEMessageAttachment] {
+    ) async throws -> StagedSubmission {
         // Reject stale or foreign parts before replacing the last recoverable draft.
-        if let current = try await draftStaging.draft(accountID: account.id, draftID: draft.id) {
-            guard current.id == draft.id,
-                  draft.remoteID == nil || current.remoteID == nil || draft.remoteID == current.remoteID else {
-                throw MailBackendError.notFound(id: draft.id)
+        let current = try await draftStaging.stagedDraft(accountID: account.id, draftID: draft.id)
+        let ownID = liveServerDraftID(draft.remoteID)
+        let knownID = liveServerDraftID(current?.draft.remoteID)
+        guard current == nil || current?.draft.id == draft.id, ownID == nil || knownID == nil || ownID == knownID else {
+            throw MailBackendError.notFound(id: draft.id)
+        }
+        var staged = draft
+        // Without an ID from the composer, use the known one. A second Gmail draft would be a duplicate.
+        staged.remoteID = ownID ?? knownID
+        let attachments = try await stagedMIMEAttachments(for: staged)
+        let previous = knownID != nil && staged.remoteID == knownID ? current : nil
+        let (knownMessageID, lostID) = lock.withLock {
+            (staged.remoteID.flatMap { draftMessageIDs[$0]?.last },
+             draft.remoteID.flatMap { goneServerDrafts[$0] == true ? $0 : nil })
+        }
+        let record = GmailStagedDraft(
+            draft: staged,
+            messageID: previous?.messageID ?? knownMessageID,
+            isUnsynced: previous?.isUnsynced != false || previous?.draft.hasSameContent(as: draft) != true,
+            lostRemoteID: current?.lostRemoteID ?? lostID,
+            savedAt: Date()
+        )
+        try await draftOperations.withStaging(lease) {
+            try await self.draftStaging.setStagedDraft(record, accountID: self.account.id)
+        }
+        return StagedSubmission(
+            record: record, attachments: attachments, wasOnlyHere: current != nil && knownID == nil
+        )
+    }
+
+    // MARK: Drafts that Gmail lacks
+
+    private static let draftsFolder = Folder(id: "DRAFT", name: "Drafts", role: .drafts)
+
+    private static func isOffline(_ error: Error) -> Bool {
+        if case MailBackendError.notConnected = error { return true }
+        return error as? GmailAPIError == .transportFailure
+    }
+
+    private func refreshDraftsList() { emit(.folderRefreshed(folderID: Self.draftsFolder.id)) }
+
+    /// `id`, or `nil` when there is none or Brev knows that Gmail no longer has that draft.
+    private func liveServerDraftID(_ id: String?) -> String? {
+        guard let id, !id.isEmpty, lock.withLock({ goneServerDrafts[id] }) == nil else { return nil }
+        return id
+    }
+
+    /// Gmail just confirmed that the draft exists and which message it holds.
+    private func rememberServerDraft(_ draft: GmailDraft) {
+        lock.withLock {
+            goneServerDrafts[draft.id] = nil
+            guard let messageID = draft.message?.id, draftMessageIDs[draft.id]?.last != messageID else { return }
+            draftMessageIDs[draft.id, default: []].append(messageID)
+        }
+    }
+
+    /// Stops using a Gmail draft after it was deleted, moved or sent. Its text stays as a draft on this device.
+    @discardableResult
+    private func serverDraftIsGone(
+        _ id: String, mayBeSent: Bool, lease: GmailDraftOperationCoordinator.Lease
+    ) async -> GmailStagedDraft? {
+        let isLost = lock.withLock {
+            // A later sync also reports a draft that Brev itself removed.
+            let isLost = mayBeSent && goneServerDrafts[id] != false
+            goneServerDrafts[id] = isLost
+            return isLost
+        }
+        // If this fails, `goneServerDrafts` still keeps the ID from being used.
+        let record = try? await draftOperations.withStaging(lease) { () -> GmailStagedDraft? in
+            guard let stored = try await self.draftStaging.stagedDraft(accountID: self.account.id, draftID: id),
+                  stored.draft.remoteID == id else { return nil }
+            for attachmentID in stored.draft.attachmentIDs {
+                // Files staged under the Gmail ID now belong to the draft on this device.
+                guard let file = try await self.draftStaging.attachment(
+                    accountID: self.account.id, attachmentID: attachmentID
+                ), file.draftID == id else { continue }
+                try await self.draftStaging.setAttachment(file.owned(by: stored.draft.id), accountID: self.account.id)
+            }
+            let record = stored.withoutServerCopy(lost: isLost ? id : nil)
+            try await self.draftStaging.setStagedDraft(record, accountID: self.account.id)
+            return record
+        }
+        refreshDraftsList()
+        return record
+    }
+
+    /// Looks up a Gmail draft. A draft in Trash is no longer one.
+    private func serverDraft(_ id: String) async throws -> GmailDraft? {
+        do {
+            let draft = try await transport.getDraft(id: id)
+            guard draft.message?.labelIDs.contains("TRASH") != true else { return nil }
+            rememberServerDraft(draft)
+            return draft
+        } catch GmailAPIError.httpFailure(statusCode: 404) {
+            return nil
+        }
+    }
+
+    /// Stops a send once when a Gmail draft of this message is gone and may have been sent. The user can look in
+    /// Sent and then send it again.
+    private func requireNoLostCopy(
+        of record: GmailStagedDraft, lease: GmailDraftOperationCoordinator.Lease
+    ) async throws {
+        guard let lostID = record.lostRemoteID else { return }
+        lock.withLock { goneServerDrafts[lostID] = false }
+        var record = record
+        record.lostRemoteID = nil
+        let told = record
+        try await draftOperations.withStaging(lease) {
+            try await self.draftStaging.setStagedDraft(told, accountID: self.account.id)
+        }
+        throw Self.missingServerDraftError
+    }
+
+    /// Checks that Gmail still has the draft before its text goes out with `messages.send`, which also accepts a
+    /// message that was already sent from that draft.
+    private func requireServerDraft(_ id: String, lease: GmailDraftOperationCoordinator.Lease) async throws {
+        guard try await serverDraft(id) == nil else { return }
+        await serverDraftIsGone(id, mayBeSent: false, lease: lease)
+        throw Self.missingServerDraftError
+    }
+
+    /// The same two checks for a scheduled message. Once the user has been told, the stored draft no longer has
+    /// the Gmail ID that the scheduled one keeps.
+    private func requireUnsentCopy(of scheduled: Draft, lease: GmailDraftOperationCoordinator.Lease) async throws {
+        let stored = try await draftStaging.stagedDraft(accountID: account.id, draftID: scheduled.id)
+        if let stored { try await requireNoLostCopy(of: stored, lease: lease) }
+        guard let remoteID = liveServerDraftID(scheduled.remoteID),
+              stored == nil || stored?.draft.remoteID == remoteID else { return }
+        try await requireServerDraft(remoteID, lease: lease)
+    }
+
+    private static var missingServerDraftError: MailBackendError {
+        .backendSpecific(message: String(
+            localized: "A saved copy of this draft is no longer on the server, so the message was not sent. That copy may have been sent or deleted elsewhere. Check Sent, then send the message again if you still want to.",
+            bundle: .module
+        ))
+    }
+
+    /// Moving a draft to Trash ends the Gmail draft. Text that Gmail lacks stays as a draft on this device.
+    private func movedToTrash(_ messageID: String) async {
+        let records = await (try? draftStaging.stagedDrafts(accountID: account.id)) ?? []
+        let known = lock.withLock { draftMessageIDs.first { $0.value.contains(messageID) }?.key }
+        guard let id = known ?? records.first(where: { $0.messageID == messageID })?.draft.remoteID else { return }
+        lock.withLock {
+            goneServerDrafts[id] = false
+            if known == nil { draftMessageIDs[id] = [messageID] }
+        }
+        guard let record = records.first(where: { $0.draft.remoteID == id }), record.isUnsynced else { return }
+        _ = try? await draftOperations.withOperation(identifiers: [record.draft.id, id]) { lease in
+            await self.serverDraftIsGone(id, mayBeSent: false, lease: lease)
+        }
+    }
+
+    private func restoredFromTrash(_ messageIDs: [String]) {
+        lock.withLock {
+            for (id, known) in draftMessageIDs where !Set(known).isDisjoint(with: messageIDs) {
+                goneServerDrafts[id] = nil
             }
         }
-        let attachments = try await stagedMIMEAttachments(for: draft)
-        try await draftOperations.withStaging(lease) { try await self.draftStaging.setDraft(draft, accountID: self.account.id) }
-        return attachments
+    }
+
+    /// Finds drafts with unsynced text whose Gmail draft was deleted or sent elsewhere. Without this they would
+    /// have no row in Drafts. `changedIDs` limits the check to drafts whose message just changed.
+    private func findMissingServerDrafts(changedIDs: [String]?) async {
+        for record in await (try? draftStaging.stagedDrafts(accountID: account.id)) ?? [] where record.isUnsynced {
+            guard let remoteID = liveServerDraftID(record.draft.remoteID) else { continue }
+            if let changedIDs, !changedIDs.contains(record.messageID ?? "") { continue }
+            if let messageID = record.messageID,
+               let row = try? await store.message(accountID: account.id, messageID: messageID),
+               row.labelIDs.contains(Self.draftsFolder.id) { continue }
+            // A composer that owns the draft right now finds out by itself.
+            _ = try? await draftOperations.withOperation(identifiers: [record.draft.id, remoteID]) { lease in
+                guard let current = try await self.serverDraft(remoteID) else {
+                    await self.serverDraftIsGone(remoteID, mayBeSent: true, lease: lease)
+                    return
+                }
+                try await self.draftOperations.withStaging(lease) {
+                    guard var stored = try await self.draftStaging.stagedDraft(
+                        accountID: self.account.id, draftID: record.draft.id
+                    ), stored.draft.remoteID == remoteID else { return }
+                    stored.messageID = current.message?.id
+                    try await self.draftStaging.setStagedDraft(stored, accountID: self.account.id)
+                }
+            }
+        }
+    }
+
+    private func scheduledDraftIDs() async -> Set<String> {
+        await Set((try? scheduledStore?.scheduledSends(accountID: account.id))?.map(\.draftID) ?? [])
+    }
+
+    /// Stored text without a Gmail draft. Outbox lists a scheduled message, so it is not among them.
+    private func deviceOnlyDrafts() async throws -> [GmailStagedDraft] {
+        let records = try await draftStaging.stagedDrafts(accountID: account.id).filter {
+            $0.isUnsynced && liveServerDraftID($0.draft.remoteID) == nil
+        }
+        guard !records.isEmpty else { return [] }
+        let scheduled = await scheduledDraftIDs()
+        return records.filter { !scheduled.contains($0.draft.id) }
+    }
+
+    /// Rows for drafts without a Gmail copy. They are never written to the message cache, where a full sync would
+    /// remove them.
+    private func localDraftHeaders(in folder: Folder) async -> [MessageHeader] {
+        guard folder.role == .drafts, let records = try? await deviceOnlyDrafts() else { return [] }
+        return records.map { record in
+            let draft = record.draft
+            var header = MessageHeader(
+                id: draft.id,
+                threadID: draft.id,
+                folderID: folder.id,
+                from: Correspondent(name: account.displayName, email: account.emailAddress),
+                to: draft.to,
+                cc: draft.cc,
+                bcc: draft.bcc,
+                subject: draft.subject,
+                snippet: String(HTMLTextStripper.plainText(from: draft.htmlBody)
+                    .split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(200)),
+                date: record.savedAt ?? Date(),
+                isRead: true,
+                hasAttachments: !draft.attachmentIDs.isEmpty
+            )
+            header.isOnlyOnThisDevice = true
+            return header
+        }.sorted { $0.date > $1.date }
+    }
+
+    private func localDraftBody(for messageID: String) async -> MessageBody? {
+        guard let record = try? await draftStaging.stagedDraft(accountID: account.id, draftID: messageID),
+              record.draft.id == messageID, liveServerDraftID(record.draft.remoteID) == nil else { return nil }
+        let html = record.draft.htmlBody
+        return MessageBody(messageID: messageID, html: html, plainText: HTMLTextStripper.plainText(from: html))
+    }
+
+    /// The members of `messageIDs` that are drafts without a Gmail copy.
+    private func deviceOnlyDraftIDs(in messageIDs: [String]) async -> Set<String> {
+        guard let drafts = try? await deviceOnlyDrafts(), !drafts.isEmpty else { return [] }
+        return Set(drafts.map(\.draft.id)).intersection(messageIDs)
+    }
+
+    /// Refuses the whole selection before any request when it holds a draft with nothing in Gmail to act on.
+    /// Skipping such a draft would look like success for every row.
+    private func requireServerMessages(_ messageIDs: [String]) async throws {
+        guard await deviceOnlyDraftIDs(in: messageIDs).isEmpty else {
+            throw MailBackendError.backendSpecific(message: String(
+                localized: "A draft that exists only on this device can't be moved or changed here. Open it and save it to the server first.",
+                bundle: .module
+            ))
+        }
+    }
+
+    private typealias RemovedDraft = (record: GmailStagedDraft, files: [GmailStagedAttachment])
+
+    /// Deletes drafts that have no Gmail copy, all or none. The returned closure puts their text and files back.
+    private func removeDeviceOnlyDrafts(_ ids: Set<String>) async throws -> @Sendable () async throws -> Void {
+        var removed: [RemovedDraft] = []
+        do {
+            for id in ids {
+                let draft = try await draftOperations.withOperation(identifiers: [id]) { lease -> RemovedDraft? in
+                    guard let record = try await self.draftStaging.stagedDraft(accountID: self.account.id, draftID: id)
+                    else { return nil }
+                    var files: [GmailStagedAttachment] = []
+                    for fileID in record.draft.attachmentIDs {
+                        let file = try? await self.draftStaging.attachment(accountID: self.account.id, attachmentID: fileID)
+                        if let file, file.draftID == id { files.append(file) }
+                    }
+                    try await self.performDiscard(draftID: id, confirmedRemoteID: nil, lease: lease)
+                    return (record.withoutServerCopy(), files)
+                }
+                if let draft { removed.append(draft) }
+            }
+        } catch {
+            try? await restoreDeviceOnlyDrafts(removed)
+            throw error
+        }
+        let drafts = removed
+        return { [self] in try await restoreDeviceOnlyDrafts(drafts) }
+    }
+
+    private func restoreDeviceOnlyDrafts(_ drafts: [RemovedDraft]) async throws {
+        for (record, files) in drafts {
+            try await draftOperations.withOperation(identifiers: [record.draft.id]) { lease in
+                try await self.draftOperations.withStaging(lease) {
+                    // A window that is still open may have saved newer text under the same ID.
+                    guard try await self.draftStaging.stagedDraft(
+                        accountID: self.account.id, draftID: record.draft.id
+                    ) == nil else { return }
+                    for file in files {
+                        try await self.draftStaging.setAttachment(file, accountID: self.account.id)
+                    }
+                    try await self.draftStaging.setStagedDraft(record, accountID: self.account.id)
+                }
+            }
+        }
+        refreshDraftsList()
     }
 
     private func verifiedRemoteOwner(id: String, localID: String) async throws -> Draft? {
@@ -3945,6 +4393,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             guard let client else { throw unsupported() }
             for id in mutation.messageIDs {
                 _ = try await client.trashMessage(id: id)
+                await movedToTrash(id)
             }
             try await refreshStoredMessages(mutation.messageIDs)
         case .setFlagColor, .copy, .send, .sendStagedDraft:
@@ -4097,6 +4546,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 continuation.yield(event)
             }
         }
+        // The first sync after connecting checks them all.
+        await findMissingServerDrafts(changedIDs: allowsFreshDeliveries ? changedIDs : nil)
     }
 
     private func recordSyncFailure(_ error: Error, generation: UUID? = nil) {
@@ -4231,6 +4682,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private func applyLabelMutation(messageIDs: [String], add: [String], remove: [String]) async throws {
         let client = try mutationClient()
         guard !messageIDs.isEmpty else { return }
+        try await requireServerMessages(messageIDs)
         for chunk in messageIDs.chunked(maxCount: 1000) {
             do {
                 try await client.batchModifyMessageLabels(
@@ -5003,10 +5455,10 @@ extension GmailAPIBackend: LocalDraftAttachmentProviding {
     /// Reads complete payloads owned by the canonical staged Draft, without network.
     public func localDraftAttachments(for draft: Draft) async throws -> [MIMEMessageAttachment] {
         guard let staged = try await draftStaging.draft(accountID: account.id, draftID: draft.id),
-              sameGmailDraft(staged, draft) else {
+              staged.hasSameContent(as: draft) else {
             throw MailBackendError.notFound(id: draft.id)
         }
-        return try await stagedMIMEAttachments(for: draft)
+        return try await stagedMIMEAttachments(for: staged)
     }
 
     /// Rejects a foreign source before reading the account's staging store.
@@ -5018,14 +5470,17 @@ extension GmailAPIBackend: LocalDraftAttachmentProviding {
 
 extension GmailAPIBackend: DraftIdentityResolving {
     /// Gmail headers carry the message ID, while saves need the draft ID. Message
-    /// IDs change on every save, so this asks Gmail rather than caching them.
+    /// IDs change on every save, so this asks Gmail rather than relying on the known ones.
     /// Searches at most 1,000 drafts; beyond that the Draft is treated as not found.
     public func remoteDraftID(forMessageID messageID: String, sourceID: MailSourceID?) async throws -> String? {
         try validateSource(sourceID)
         var pageToken: String?
         for _ in 0 ..< 10 {
             let page = try await transport.listDrafts(maxResults: 100, pageToken: pageToken)
-            if let draft = page.drafts.first(where: { $0.message?.id == messageID }) { return draft.id }
+            if let draft = page.drafts.first(where: { $0.message?.id == messageID }) {
+                rememberServerDraft(draft)
+                return draft.id
+            }
             guard let next = page.nextPageToken else { return nil }
             pageToken = next
         }
@@ -5104,10 +5559,10 @@ extension GmailAPIBackend: CachedMessageBodyProviding {
            Self.hasBodyContent(cached) {
             return cached
         }
-        guard let cachedMessage = try? await store.message(accountID: account.id, messageID: messageID),
-              cachedMessage.payload != nil else {
-            return nil
+        guard let cachedMessage = try? await store.message(accountID: account.id, messageID: messageID) else {
+            return await localDraftBody(for: messageID)
         }
+        guard cachedMessage.payload != nil else { return nil }
         let parsed = Self.body(from: cachedMessage)
         return Self.hasBodyContent(parsed) ? parsed : nil
     }
