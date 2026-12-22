@@ -270,8 +270,6 @@ struct MacListSearchBarTests {
         #expect(field.bounds.height == 32)
         #expect(field.bounds.width > 600)
         navigation.selectSubscriptionsSmartView()
-        // The search field can leave before the split view has settled, so wait
-        // for both. A layout that stays at three columns still fails below.
         await Self.waitUntil(in: window) {
             Self.firstView(of: NSSearchField.self, in: host.view) == nil
                 && Self.sortedMailColumns(in: host.view).count == 2
@@ -284,6 +282,37 @@ struct MacListSearchBarTests {
         _ = try await MailHostedControl.element(in: window, containing: "Snooze a message to keep it here")
         #expect(MailHostedControl.find(in: host.view, containing: "No message selected") == nil)
         #expect(MailHostedControl.find(in: host.view, containing: "Choose a conversation from the list") == nil)
+    }
+
+    @Test("Mailboxes that finish loading leave Subscriptions and the assistant open", arguments: [
+        MailNavigationState.subscriptionsSmartViewFolderID, MailNavigationState.assistantDestinationFolderID
+    ])
+    func lateMailboxLoadKeepsDestination(folderID: String) async throws {
+        let suiteName = "LateMailboxLoad-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let navigation = MailNavigationState()
+        let backend = HeldMailboxesBackend()
+        let root = BrevMailRootView(testingBackend: backend, navigation: navigation,
+                                    settingsStore: SettingsPersistenceStore(defaults: defaults), onChangeTheme: { _ in })
+            .brevTheme(.brevMonoDark).defaultAppStorage(defaults)
+        let host = NSHostingController(rootView: root)
+        let window = NSWindow(contentViewController: host)
+        window.setContentSize(NSSize(width: 1200, height: 740))
+        window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+        window.isReleasedWhenClosed = false
+        window.orderBack(nil)
+        defer { window.close() }
+        await Self.waitUntil(in: window) { backend.isWaiting }
+        #expect(backend.isWaiting)
+        navigation.selectSmartView(folderID: folderID)
+        backend.release()
+        await Self.waitUntil(in: window) { backend.folderLoads > 0 }
+        #expect(backend.folderLoads > 0)
+        // Give the loaded mailboxes time to reach the view.
+        await Self.waitUntil(in: window, maxSteps: 25) { navigation.browsingFolderID != folderID }
+        #expect(navigation.browsingFolderID == folderID)
+        #expect(Self.sortedMailColumns(in: host.view).count == 2)
     }
 
     private static func waitUntil(
@@ -380,5 +409,56 @@ struct MacListSearchBarTests {
         }
         return false
     }
+}
+
+/// Holds the first mailbox load until the test releases it.
+@MainActor
+private final class HeldMailboxesBackend: MailBackend {
+    nonisolated let account = BrevAccount.preview
+    nonisolated let capabilities: BackendCapabilities = []
+    private(set) var folderLoads = 0
+    private var isReleased = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    var isWaiting: Bool { !waiting.isEmpty }
+
+    func release() {
+        isReleased = true
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
+
+    func mailboxes() async throws -> [Mailbox] {
+        if !isReleased { await withCheckedContinuation { waiting.append($0) } }
+        return [Mailbox(id: account.id, email: account.emailAddress, displayName: account.displayName, isPrimary: true)]
+    }
+
+    func folders() async throws -> [Folder] {
+        folderLoads += 1
+        return MockBackend.previewFolders
+    }
+
+    func connect() async throws {}
+    func disconnect() async {}
+    func refresh(folder _: Folder) async throws {}
+    func messages(in _: Folder, pageToken _: String?) async throws -> (headers: [MessageHeader], nextPageToken: String?) {
+        ([], nil)
+    }
+
+    func body(for messageID: String) async throws -> MessageBody { MessageBody(messageID: messageID) }
+    func setRead(_: Bool, for _: [String]) async throws {}
+    func setFlagged(_: Bool, for _: [String]) async throws {}
+    func move(messageIDs _: [String], to _: Folder) async throws {}
+    func delete(messageIDs _: [String]) async throws {}
+    func save(draft: Draft) async throws -> Draft { draft }
+    func discard(draftID _: String) async throws {}
+    func send(draft _: Draft) async throws -> SendResult { SendResult(sentMessageID: "sent") }
+    func search(_: SearchQuery) async throws -> [MessageHeader] { [] }
+    func calendarEvent(from attachmentID: String) async throws -> CalendarEvent {
+        throw MailBackendError.notFound(id: attachmentID)
+    }
+
+    func replyToCalendarInvite(messageID _: String, response _: AttendeeState) async throws {}
+    nonisolated func subscribeToChanges() -> AsyncStream<MailEvent> { AsyncStream { $0.finish() } }
 }
 #endif
