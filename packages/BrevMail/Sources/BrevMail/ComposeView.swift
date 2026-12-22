@@ -377,6 +377,8 @@ public struct ComposeView: View {
     @State private var provisionalSignedBody: String?
     /// Read-only quoted-original region of the body for reply/forward sessions.
     @State private var quoteProtection: ComposeQuoteProtection?
+    /// The text Brev quoted in a new reply or forward. Anything else in the body is the user's.
+    @State private var quotedOriginal: String?
     @State private var isQuotedBodyUpgradePending: Bool
     @State private var pendingSendGuardWarning: ComposeSendGuardWarning?
     @State private var signMessage: Bool
@@ -456,8 +458,8 @@ public struct ComposeView: View {
         var latestSavedRemoteID: String?
         /// A save or send handed the draft to the account. A failed one counts too: the account can keep its text.
         var attemptedPersistence = false
-        /// What the draft held after the last save that kept this compose open.
-        var lastSavedFingerprint: ComposeAutoSaveFingerprint?
+        /// What the account holds now, for the decision whether anything is left to save.
+        var accountCopy = ComposeAccountCopy.asOpened
         /// What this compose opened, last saved or tried to write since. The account can keep a failed
         /// write too. Any other stored version comes from another mail app.
         var knownVersions: [Draft] = []
@@ -746,14 +748,13 @@ public struct ComposeView: View {
             ))
             _subject = State(initialValue: ComposeReplyFormatter.subject(for: replyingTo.subject))
             let placement = ComposeReplyQuotePlacement.load()
+            let replyBody = ComposeReplyFormatter.body(for: replyingTo, placement: placement)
             initialBodyText = ComposeReplyPrefillPolicy.bodyText(
                 prefillBodyText: prefill?.bodyText,
-                replyBody: ComposeReplyFormatter.body(
-                    for: replyingTo,
-                    placement: placement
-                ),
+                replyBody: replyBody,
                 placement: placement
             )
+            _quotedOriginal = State(initialValue: replyBody.trimmingCharacters(in: .whitespacesAndNewlines))
             _quoteProtection = State(initialValue: ComposeQuoteProtection(
                 marker: ComposeReplyFormatter.quoteMarker(for: replyingTo),
                 edge: placement == .belowReply ? .bottom : .top
@@ -761,6 +762,7 @@ public struct ComposeView: View {
         } else if let forwardingFrom {
             _subject = State(initialValue: ComposeForwardFormatter.subject(for: forwardingFrom.subject))
             initialBodyText = ComposeForwardFormatter.body(for: forwardingFrom)
+            _quotedOriginal = State(initialValue: initialBodyText.trimmingCharacters(in: .whitespacesAndNewlines))
             _quoteProtection = State(initialValue: ComposeQuoteProtection(
                 marker: ComposeForwardFormatter.quoteMarker,
                 edge: .bottom
@@ -1797,17 +1799,30 @@ public struct ComposeView: View {
     private var dismissalState: ComposeDismissalState {
         ComposeDismissalState(
             isDirty: isDirtyForDismissal,
+            hasEdits: isEdited,
             isBusy: isBusy,
             isUndoSendPending: pendingUndoSendTask != nil || isStartingImmediateSend,
             hasCompletedExplicitOperation: hasCompletedExplicitOperation
         )
     }
 
+    /// The account can hold something else than what is on screen. The Mac
+    /// close, Cancel, leaving Brev and the autosave all ask this.
     private var isDirtyForDismissal: Bool {
-        guard !restorationBlocksWork else { return false }
-        guard let dismissalBaseline else { return false }
-        // Text removed since the last write is still in the account's draft.
-        if inlineAttachmentSession.hasWrittenDraft, !matchesLastSave { return true }
+        guard !restorationBlocksWork, dismissalBaseline != nil else { return false }
+        // An autosave that still stages files has not read the text it will write.
+        if inlineAttachmentSession.activeAutoSaveTask != nil { return true }
+        return inlineAttachmentSession.accountCopy.differs(
+            from: ComposeAccountCopy.Version(screen: autoSaveFingerprint, attachmentIDs: Set(currentAttachmentIDs)),
+            isEdited: isEdited,
+            hasUnsentFiles: pendingAttachments.contains { $0.uploadedAttachmentID == nil }
+                || inlineImageRegistry.pendingImport != nil
+        )
+    }
+
+    /// The screen differs from what this compose opened with.
+    private var isEdited: Bool {
+        guard !restorationBlocksWork, let dismissalBaseline else { return false }
         if ComposeDismissalPolicy.isDirty(current: currentDismissalContent, baseline: dismissalBaseline) { return true }
         #if os(iOS)
         guard canSave || hasPersistedDraft else { return false }
@@ -1843,9 +1858,7 @@ public struct ComposeView: View {
     private func handleEnteredBackground() {
         switch ComposeDismissalPolicy.backgroundDecision(
             for: flushedDismissalState(),
-            isSendingOrSaving: isSending || isSavingDraft || isStartingImmediateSend,
-            hasWrittenDraftInSession: inlineAttachmentSession.hasWrittenDraft,
-            matchesLastSave: matchesLastSave
+            isSendingOrSaving: isSending || isSavingDraft || isStartingImmediateSend
         ) {
         case .doNothing:
             return
@@ -1866,17 +1879,10 @@ public struct ComposeView: View {
         // An autosave already writing finishes first: this save then reuses its
         // remote ID, or finds nothing left to add.
         await inlineAttachmentSession.activeAutoSaveTask?.value
-        guard !isDismissalSaveInFlight, !hasCompletedExplicitOperation, !matchesLastSave,
-              !isUntouchedRestoredDraft else { return }
+        guard !isDismissalSaveInFlight, !hasCompletedExplicitOperation, !isStoredAsShown else { return }
         await autoSaveDraft(requireApplicableResponse: true, dismissalSnapshot: nil, isLastChance: true)
     }
     #endif
-
-    /// The draft already holds what is on screen, files included.
-    private var matchesLastSave: Bool {
-        inlineAttachmentSession.lastSavedFingerprint == autoSaveFingerprint
-            && ComposeAttachmentUploadState.attachmentsNeedingUpload(pendingAttachments).isEmpty
-    }
 
     #if os(macOS)
     /// The toolbar's Close and the window's close button, Command-W and
@@ -1891,7 +1897,7 @@ public struct ComposeView: View {
         switch ComposeDismissalPolicy.macCloseDecision(
             for: flushedDismissalState(),
             isSendingOrSaving: isSending || isSavingDraft || isStartingImmediateSend,
-            hasWrittenDraftInSession: hasWrittenDraftInSession,
+            isUnsavedRecovery: isUnsavedRecovery,
             reason: reason
         ) {
         case .ignore:
@@ -1914,25 +1920,30 @@ public struct ComposeView: View {
             close(savingWhileBusy: true)
         case .cancelCountdownThenSaveAndClose:
             cancelUndoSend()
-            hasCompletedExplicitOperation = isUntouchedRestoredDraft
+            hasCompletedExplicitOperation = isStoredAsShown
             close(savingWhileBusy: true)
         }
         return true
     }
     #endif
 
-    /// This compose wrote its draft, tried to, or is writing it. A recovered
-    /// message counts too: it is saved on close even when untouched, so it
-    /// keeps a draft after its crash-recovery record is forgotten.
-    /// A draft that was only reopened does not count, although it has a remote ID.
-    private var hasWrittenDraftInSession: Bool {
-        inlineAttachmentSession.hasWrittenDraft || isRecoverySession
+    /// A recovered message is saved on close even when untouched, so it keeps
+    /// a draft after its crash-recovery record is forgotten. One save is enough.
+    private var isUnsavedRecovery: Bool {
+        isRecoverySession && inlineAttachmentSession.accountCopy == .asOpened
     }
 
-    /// A reopened draft that nobody changed here is never written on its own:
-    /// the account may hold a newer version from another mail app.
-    private var isUntouchedRestoredDraft: Bool {
-        restoredDraft != nil && !hasWrittenDraftInSession && !isDirtyForDismissal
+    /// The account has the draft this compose opened, and the compose has not let go of it.
+    private var holdsOpenedDraft: Bool {
+        restoredDraft?.id == draftID
+    }
+
+    /// The account already has the draft as the screen shows it. A reopened
+    /// draft that nobody changed here is then never written on its own: the
+    /// account may hold a newer version from another mail app.
+    private var isStoredAsShown: Bool {
+        !isDirtyForDismissal && !isUnsavedRecovery
+            && (holdsOpenedDraft || inlineAttachmentSession.accountCopy != .asOpened)
     }
 
     private var currentDismissalContent: ComposeDismissalContent {
@@ -1944,6 +1955,7 @@ public struct ComposeView: View {
             userBody: ComposeDismissalContent.userBody(
                 from: bodyText,
                 quoteProtection: quoteProtection,
+                quotedOriginal: quotedOriginal,
                 managedSignatureBody: insertedSignatureBody
             ),
             attachmentCount: pendingAttachments.count
@@ -5164,7 +5176,7 @@ public struct ComposeView: View {
         savedDraftRemoteID = nil
         inlineAttachmentSession.attemptedPersistence = false
         inlineAttachmentSession.latestSavedRemoteID = nil
-        inlineAttachmentSession.lastSavedFingerprint = nil
+        inlineAttachmentSession.accountCopy = .asOpened
         inlineAttachmentSession.knownVersions = []
         // The uploads belong to the other draft. The next save uploads the files again.
         inlineAttachmentSession.staged = [:]
@@ -5279,6 +5291,7 @@ public struct ComposeView: View {
                 quoteProtection = body.preservedQuotedHTML == nil
                     ? draft.quoteBoundary.map(ComposeQuoteProtection.init(boundary:))
                     : nil
+                quotedOriginal = nil
                 bodyText = body.attributedText.string
                 bodyHTML = body.initialEditorHTML
                 restoredBody = body
@@ -5349,6 +5362,7 @@ public struct ComposeView: View {
         pendingAttachments = []
         cleanupInlineImageSession()
         quoteProtection = nil
+        quotedOriginal = nil
         restoredBody = nil
         bodyHTML = nil
         let signature = activeSignatureContext?.selectedSignature
@@ -5380,6 +5394,11 @@ public struct ComposeView: View {
     /// The note above the message; tests read it.
     var currentRecoveryNotice: ComposeDraftRecoveryNotice? {
         draftRecoveryNotice
+    }
+
+    /// An autosave waits for a pause in typing; tests read it.
+    var isAutoSaveScheduled: Bool {
+        autoSaveDraftTask != nil
     }
 
     var hasFailedAttachment: Bool {
@@ -5473,7 +5492,6 @@ public struct ComposeView: View {
             htmlPublicationFlushBox.performFlush()
         }
         guard dismissalSnapshot != nil || hasContentToSave || hasPersistedDraft else { return }
-        let fingerprint = autoSaveFingerprint
         let request = startComposeOperation(kind: .autoSaveDraft)
         let task = Task { @MainActor in
             defer {
@@ -5494,7 +5512,6 @@ public struct ComposeView: View {
                 if requireApplicableResponse {
                     guard canApplyComposeOperationResponse(request) else { return }
                 }
-                inlineAttachmentSession.lastSavedFingerprint = fingerprint
                 savedDraftRemoteID = saved.remoteID
                 inlineAttachmentSession.latestSavedRemoteID = saved.remoteID
                 await onCompletion(.savedDraft(saved))
@@ -5703,7 +5720,9 @@ public struct ComposeView: View {
         } else {
             draft = currentDraft()
         }
-        var saved = try await save(draft, files: attachmentsToPersist)
+        // Read together with the draft: the user can type while the account answers.
+        let screen = autoSaveFingerprint
+        var saved = try await save(draft, showing: screen, files: attachmentsToPersist)
         // Record the server-assigned id before any bail-out: if the request was
         // superseded by a newer keystroke, the draft we just saved still exists
         // on the server, so the next save must reuse this id to supersede it
@@ -5778,7 +5797,7 @@ public struct ComposeView: View {
                 reconciledAttachmentIDs: targetAttachmentIDs
             ) {
                 saved.attachmentIDs = targetAttachmentIDs
-                saved = try await save(saved, files: attachmentsToPersist)
+                saved = try await save(saved, showing: screen, files: attachmentsToPersist)
                 // As above, record the server id before cancellation checks so
                 // a newer operation supersedes the actual latest remote draft.
                 savedDraftRemoteID = saved.remoteID
@@ -5916,19 +5935,10 @@ public struct ComposeView: View {
         ) else {
             return
         }
-        // Opening a draft changes the fingerprint too.
-        guard !isUntouchedRestoredDraft else { return }
-        #if os(macOS)
-        // An untouched reply or prefill must not gain a draft just by staying
-        // open: the editor's first HTML and the quote upgrade change the
-        // fingerprint without any edit.
-        guard ComposeDismissalPolicy.allowsMacInactivityAutoSave(
-            isDirty: isDirtyForDismissal,
-            hasWrittenDraftInSession: hasWrittenDraftInSession
-        ) else {
-            return
-        }
-        #endif
+        // Restoring a draft, the editor's first HTML and the full quote change
+        // the fingerprint without any edit. A message must not gain a draft, or
+        // write over a newer one, just by staying open.
+        guard isDirtyForDismissal || isUnsavedRecovery else { return }
         autoSaveDraftTask = Task { @MainActor in
             do {
                 try await Task.sleep(nanoseconds: ComposeAutoSavePolicy.inactivityDelayNanoseconds)
@@ -5966,19 +5976,37 @@ public struct ComposeView: View {
         )
     }
 
-    /// - Parameter files: The regular attachments of `draft`, with the bytes to stage again if the account lost them.
-    private func save(_ draft: Draft, files: [PendingAttachment]) async throws -> Draft {
+    /// Notes that the account can hold `draft` from here on, or still what it held before.
+    private func willWrite(_ draft: Draft, showing screen: ComposeAutoSaveFingerprint) {
         inlineAttachmentSession.attemptedPersistence = true
+        inlineAttachmentSession.knownVersions.append(draft)
+        inlineAttachmentSession.accountCopy.willWrite(
+            ComposeAccountCopy.Version(screen: screen, attachmentIDs: Set(draft.attachmentIDs)),
+            matchesOpenedDraft: holdsOpenedDraft && !isEdited
+        )
+    }
+
+    /// - Parameters:
+    ///   - screen: What the compose showed when `draft` was made from it.
+    ///   - files: The regular attachments of `draft`, with the bytes to stage again if the account lost them.
+    private func save(
+        _ draft: Draft,
+        showing screen: ComposeAutoSaveFingerprint,
+        files: [PendingAttachment]
+    ) async throws -> Draft {
         let backend = selectedComposeBackend
         let sourceID = selectedComposeSourceID
         let (written, saved) = try await withStagedFiles(of: draft, in: files, on: backend, sourceID: sourceID) { draft in
-            inlineAttachmentSession.knownVersions.append(draft)
+            willWrite(draft, showing: screen)
             if let sourceID {
                 return try await backend.save(draft: draft, sourceID: sourceID)
             }
             return try await backend.save(draft: draft)
         }
         inlineAttachmentSession.knownVersions = [written, saved]
+        inlineAttachmentSession.accountCopy = .saved(
+            ComposeAccountCopy.Version(screen: screen, attachmentIDs: Set(written.attachmentIDs))
+        )
         openDrafts.didSave(as: openServerID(saved.remoteID), in: inlineAttachmentSession)
         // An IMAP save can replace the previous UID before a later attachment
         // upload fails. Keep only this draft's existing recovery record current.
@@ -6024,9 +6052,9 @@ public struct ComposeView: View {
         using backend: any MailBackend,
         sourceID: MailSourceID?
     ) async throws -> (draft: Draft, result: SendResult) {
-        inlineAttachmentSession.attemptedPersistence = true
+        let screen = autoSaveFingerprint
         return try await withStagedFiles(of: draft, in: pendingAttachments, on: backend, sourceID: sourceID) { draft in
-            inlineAttachmentSession.knownVersions.append(draft)
+            willWrite(draft, showing: screen)
             if let sourceID {
                 return try await backend.send(draft: draft, sourceID: sourceID)
             }
@@ -6257,23 +6285,15 @@ public struct ComposeView: View {
 
         let header: MessageHeader
         let placement = ComposeReplyQuotePlacement.load()
-        let buildBase: (String) -> String
+        let buildQuote: (String) -> String
         if let replyingTo {
             header = replyingTo
-            buildBase = { quoteText in
-                ComposeReplyPrefillPolicy.bodyText(
-                    prefillBodyText: prefill?.bodyText,
-                    replyBody: ComposeReplyFormatter.body(
-                        for: replyingTo,
-                        quoteText: quoteText,
-                        placement: placement
-                    ),
-                    placement: placement
-                )
+            buildQuote = { quoteText in
+                ComposeReplyFormatter.body(for: replyingTo, quoteText: quoteText, placement: placement)
             }
         } else if let forwardingFrom {
             header = forwardingFrom
-            buildBase = { quoteText in
+            buildQuote = { quoteText in
                 ComposeForwardFormatter.body(for: forwardingFrom, quoteText: quoteText)
             }
         } else {
@@ -6288,7 +6308,12 @@ public struct ComposeView: View {
             body: messageBody,
             fallbackSnippet: header.snippet
         )
-        let upgradedBase = buildBase(quoteText)
+        let quote = buildQuote(quoteText)
+        let upgradedBase = replyingTo == nil ? quote : ComposeReplyPrefillPolicy.bodyText(
+            prefillBodyText: prefill?.bodyText,
+            replyBody: quote,
+            placement: placement
+        )
         let upgraded = ComposeSignatureBodyPolicy.body(
             afterSelecting: selectedSignature?.body,
             in: upgradedBase,
@@ -6300,6 +6325,9 @@ public struct ComposeView: View {
             closeBaseline?.expectBodyRewrite(to: upgraded)
         }
         bodyText = upgraded
+        // A forwarded message that ends with this same signature lost it to the one above the quote.
+        quotedOriginal = ComposeSignatureBodyPolicy.body(removing: insertedSignatureBody, from: quote)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         self.provisionalSignedBody = upgraded
         insertedSignatureBody = ComposeSignatureBodyPolicy.managedSignatureBody(
             from: selectedSignature?.body

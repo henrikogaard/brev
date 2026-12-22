@@ -37,12 +37,14 @@ struct ComposeDismissalPolicyTests {
 
     private func state(
         isDirty: Bool = false,
+        hasEdits: Bool = false,
         isBusy: Bool = false,
         isUndoSendPending: Bool = false,
         hasCompletedExplicitOperation: Bool = false
     ) -> ComposeDismissalState {
         ComposeDismissalState(
             isDirty: isDirty,
+            hasEdits: hasEdits,
             isBusy: isBusy,
             isUndoSendPending: isUndoSendPending,
             hasCompletedExplicitOperation: hasCompletedExplicitOperation
@@ -100,6 +102,15 @@ struct ComposeDismissalPolicyTests {
         #expect(ComposeDismissalPolicy.decision(for: state(isDirty: true)) == .askDeleteOrSave)
     }
 
+    @Test("cancel still asks about edits that an autosave wrote, but closing on Mac has nothing left to save")
+    func savedEditsAreAskedAboutButNotWrittenAgain() {
+        let saved = state(hasEdits: true)
+        #expect(ComposeDismissalPolicy.decision(for: saved) == .askDeleteOrSave)
+        #expect(ComposeDismissalPolicy.blocksInteractiveDismissal(for: saved))
+        #expect(macDecision(saved) == .closeWithoutSaving)
+        #expect(macDecision(saved, reason: .teardown) == .closeWithoutSaving)
+    }
+
     @Test("a finished send, save or discard closes without asking even when dirty")
     func completedOperationClosesWithoutAsking() {
         let finished = state(isDirty: true, hasCompletedExplicitOperation: true)
@@ -150,14 +161,14 @@ struct ComposeDismissalPolicyTests {
 
     private func macDecision(
         _ state: ComposeDismissalState,
-        written: Bool = false,
+        unsavedRecovery: Bool = false,
         sendingOrSaving: Bool = false,
         reason: ComposeMacCloseReason = .window
     ) -> ComposeMacCloseDecision {
         ComposeDismissalPolicy.macCloseDecision(
             for: state,
             isSendingOrSaving: sendingOrSaving,
-            hasWrittenDraftInSession: written,
+            isUnsavedRecovery: unsavedRecovery,
             reason: reason
         )
     }
@@ -172,14 +183,14 @@ struct ComposeDismissalPolicyTests {
         #expect(macDecision(state(isDirty: true)) == .saveThenClose)
     }
 
-    @Test("a compose an autosave already wrote is saved again on close, even when it matches the opening state")
-    func macCloseAfterAutosaveSaves() {
-        #expect(macDecision(state(), written: true) == .saveThenClose)
+    @Test("an untouched message recovered after a crash is saved on close until it was saved once")
+    func macCloseOfUnsavedRecoverySaves() {
+        #expect(macDecision(state(), unsavedRecovery: true) == .saveThenClose)
     }
 
     @Test("a finished send, save or discard closes without saving again")
     func macCloseAfterExplicitOperationSkipsSave() {
-        #expect(macDecision(state(isDirty: true, hasCompletedExplicitOperation: true), written: true)
+        #expect(macDecision(state(isDirty: true, hasCompletedExplicitOperation: true), unsavedRecovery: true)
             == .closeWithoutSaving)
     }
 
@@ -201,7 +212,7 @@ struct ComposeDismissalPolicyTests {
     @Test("quitting while AI Writer runs saves what the compose has now, and nothing if it is untouched")
     func teardownDuringAISaves() {
         #expect(macDecision(state(isDirty: true, isBusy: true), reason: .teardown) == .saveAndClose)
-        #expect(macDecision(state(isBusy: true), written: true, reason: .teardown) == .saveAndClose)
+        #expect(macDecision(state(isBusy: true), unsavedRecovery: true, reason: .teardown) == .saveAndClose)
         #expect(macDecision(state(isBusy: true), reason: .teardown) == .closeWithoutSaving)
     }
 
@@ -219,20 +230,55 @@ struct ComposeDismissalPolicyTests {
     func teardownOfIdleComposeSavesBehindTheClose() {
         #expect(macDecision(state(), reason: .teardown) == .closeWithoutSaving)
         #expect(macDecision(state(isDirty: true), reason: .teardown) == .saveAndClose)
-        #expect(macDecision(state(), written: true, reason: .teardown) == .saveAndClose)
+        #expect(macDecision(state(), unsavedRecovery: true, reason: .teardown) == .saveAndClose)
     }
 
-    // MARK: Inactivity autosave on Mac
+    // MARK: What the account can hold
 
-    @Test("an untouched compose on Mac is not autosaved, so closing it leaves no draft")
-    func untouchedMacComposeIsNotAutosaved() {
-        #expect(!ComposeDismissalPolicy.allowsMacInactivityAutoSave(isDirty: false, hasWrittenDraftInSession: false))
+    private func version(_ text: String, files: Set<String> = []) -> ComposeAccountCopy.Version {
+        ComposeAccountCopy.Version(screen: autoSaveSnapshot(bodyText: text), attachmentIDs: files)
     }
 
-    @Test("an edited compose, or one that already has a draft, is autosaved on Mac")
-    func editedMacComposeIsAutosaved() {
-        #expect(ComposeDismissalPolicy.allowsMacInactivityAutoSave(isDirty: true, hasWrittenDraftInSession: false))
-        #expect(ComposeDismissalPolicy.allowsMacInactivityAutoSave(isDirty: false, hasWrittenDraftInSession: true))
+    private func differs(
+        _ copy: ComposeAccountCopy, from screen: ComposeAccountCopy.Version, isEdited: Bool = false, unsent: Bool = false
+    ) -> Bool {
+        copy.differs(from: screen, isEdited: isEdited, hasUnsentFiles: unsent)
+    }
+
+    @Test("before any write only the user's own changes need saving")
+    func openedCopyFollowsEdits() {
+        #expect(!differs(.asOpened, from: version("Old")))
+        #expect(differs(.asOpened, from: version("New"), isEdited: true))
+    }
+
+    @Test("a failed write of the opened draft as it is leaves nothing uncertain, but one of a new message does")
+    func failedWriteOfUntouchedDraft() {
+        var copy = ComposeAccountCopy.asOpened
+        copy.willWrite(version("Old"), matchesOpenedDraft: true)
+        #expect(!differs(copy, from: version("Old")))
+        copy.willWrite(version("Old"), matchesOpenedDraft: false)
+        #expect(differs(copy, from: version("Old")), "the account can hold nothing at all")
+    }
+
+    @Test("after a failed write of other text every screen needs saving, until a save succeeds")
+    func failedWriteOfOtherText() {
+        var copy = ComposeAccountCopy.saved(version("Old"))
+        copy.willWrite(version("Old"), matchesOpenedDraft: false)
+        #expect(!differs(copy, from: version("Old"), isEdited: true), "both versions are the same")
+        copy.willWrite(version("New"), matchesOpenedDraft: false)
+        #expect(differs(copy, from: version("Old")))
+        #expect(differs(copy, from: version("New")))
+        copy = .saved(version("New"))
+        #expect(!differs(copy, from: version("New"), isEdited: true))
+        #expect(differs(copy, from: version("Old")))
+    }
+
+    @Test("a saved draft still needs saving while a file is not in it")
+    func savedCopyWithoutItsFile() {
+        let copy = ComposeAccountCopy.saved(version("Old"))
+        #expect(differs(copy, from: version("Old"), unsent: true))
+        #expect(differs(copy, from: version("Old", files: ["uploaded"])))
+        #expect(!differs(.saved(version("Old", files: ["uploaded"])), from: version("Old", files: ["uploaded"])))
     }
 
     // MARK: Opening baseline
@@ -470,6 +516,27 @@ struct ComposeDismissalPolicyTests {
             managedSignatureBody: nil
         )
         #expect(stripped.trimmingCharacters(in: .whitespacesAndNewlines) == "Thanks!")
+    }
+
+    @Test("text typed below the exact quote of a new reply or forward counts, and the quote never does")
+    func userBodyKeepsTextBelowExactQuote() {
+        let marker = "---------- Forwarded message ----------"
+        // The original is a forward itself, and ends with the user's own signature.
+        let quote = "\(marker)\nFrom: a@b.co\n\nLook\n\n\(marker)\nFrom: c@d.co\n\nHi\n\n-- \nHenrik"
+        func userBody(_ body: String) -> String {
+            ComposeDismissalContent.userBody(
+                from: body,
+                quoteProtection: ComposeQuoteProtection(marker: marker, edge: .bottom),
+                quotedOriginal: quote,
+                managedSignatureBody: "Henrik"
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        #expect(userBody("\n\n\(quote)").isEmpty)
+        #expect(userBody("\n\n-- \nHenrik\n\n\(quote)").isEmpty)
+        #expect(userBody("\n\n-- \nHenrik\n\n\(quote)\n\nYes.") == "Yes.")
+        #expect(userBody("Hi\n\n-- \nHenrik\n\n\(quote) Yes.") == "Hi\n Yes.")
+        #expect(userBody("\(quote)\n\nBelow\n\n-- \nHenrik") == "Below")
+        #expect(userBody("Changed quote").isEmpty == false)
     }
 
     @Test("a top-quote reply keeps text typed below the quote")

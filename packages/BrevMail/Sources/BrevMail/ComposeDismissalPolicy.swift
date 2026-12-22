@@ -49,11 +49,30 @@ struct ComposeDismissalContent: Equatable {
 
     /// The part of `body` the user wrote: the managed signature and the
     /// read-only quoted original are cut out.
+    /// - Parameter quotedOriginal: The exact text Brev quoted in a new reply or
+    ///   forward. Then only that text is cut, so what the user typed below it
+    ///   counts. Without it, a bottom quote runs from its marker to the end.
     static func userBody(
         from body: String,
         quoteProtection: ComposeQuoteProtection?,
+        quotedOriginal: String? = nil,
         managedSignatureBody: String?
     ) -> String {
+        if let quotedOriginal {
+            let storage = body as NSString
+            let quote = storage.range(of: quotedOriginal, options: .literal)
+            if quote.location != NSNotFound {
+                // The managed signature ends one of the two parts. The quote can hold the same signature.
+                return [storage.substring(to: quote.location), storage.substring(from: NSMaxRange(quote))].map { part in
+                    var part = part
+                    while part.last?.isWhitespace == true {
+                        part.removeLast()
+                    }
+                    return ComposeSignatureBodyPolicy.body(removing: managedSignatureBody, from: part)
+                }.joined(separator: "\n")
+            }
+            return ComposeSignatureBodyPolicy.body(removing: managedSignatureBody, from: body)
+        }
         let withoutSignature = ComposeSignatureBodyPolicy.body(
             removing: managedSignatureBody,
             from: body
@@ -70,9 +89,51 @@ struct ComposeDismissalContent: Equatable {
     }
 }
 
+/// What the account holds of a compose's draft, as far as the compose knows.
+/// Close, Cancel, leaving Brev and the autosave compare the screen with it, so
+/// they decide from content and not from what was tried.
+enum ComposeAccountCopy: Equatable {
+    /// What the screen showed when a version was written, and that version's files.
+    struct Version: Equatable {
+        var screen: ComposeAutoSaveFingerprint
+        var attachmentIDs: Set<String>
+    }
+
+    /// What the compose opened with: a saved draft, or nothing for a new message.
+    case asOpened
+    /// What the last save wrote.
+    case saved(Version)
+    /// Another version is being written or failed. The account can hold that one or the one before.
+    case uncertain
+
+    /// Call right before a save or send of `version`.
+    /// - Parameter matchesOpenedDraft: The account has the draft this compose
+    ///   opened, and `version` is no different.
+    mutating func willWrite(_ version: Version, matchesOpenedDraft: Bool) {
+        if self == .saved(version) || (self == .asOpened && matchesOpenedDraft) { return }
+        self = .uncertain
+    }
+
+    /// Whether the account can hold anything else than what is on screen.
+    /// - Parameters:
+    ///   - isEdited: The screen differs from what the compose opened with.
+    ///   - hasUnsentFiles: A file was not uploaded, or an image is still being read.
+    func differs(from current: @autoclosure () -> Version, isEdited: Bool, hasUnsentFiles: Bool) -> Bool {
+        switch self {
+        case .asOpened: isEdited
+        case .saved(let version): hasUnsentFiles || version != current()
+        case .uncertain: true
+        }
+    }
+}
+
 /// Snapshot of the compose session fed to `ComposeDismissalPolicy`.
 struct ComposeDismissalState: Equatable {
+    /// The account can hold something else than what is on screen
+    /// (`ComposeAccountCopy`), so closing has something to write.
     var isDirty: Bool
+    /// The user changed the message since it opened, saved or not.
+    var hasEdits = false
     /// Sending, saving a draft or an AI action is in flight.
     var isBusy: Bool
     /// The undo-send countdown is running.
@@ -85,7 +146,8 @@ struct ComposeDismissalState: Equatable {
 enum ComposeDismissalDecision: Equatable {
     /// Nothing to lose: close without touching the draft.
     case closeNow
-    /// Unsaved work: ask "Delete Draft" or "Save Draft" first.
+    /// Unsaved work, or edits an autosave already wrote: ask "Delete Draft" or
+    /// "Save Draft" first.
     case askDeleteOrSave
     /// A send or save is in flight; closing now would abandon it.
     case ignore
@@ -198,7 +260,7 @@ enum ComposeDismissalPolicy {
     /// The outcome of tapping Cancel.
     static func decision(for state: ComposeDismissalState) -> ComposeDismissalDecision {
         if state.isBusy || state.isUndoSendPending { return .ignore }
-        if state.hasCompletedExplicitOperation || !state.isDirty { return .closeNow }
+        if state.hasCompletedExplicitOperation || !(state.isDirty || state.hasEdits) { return .closeNow }
         return .askDeleteOrSave
     }
 
@@ -214,8 +276,8 @@ enum ComposeDismissalPolicy {
 
     /// The outcome of closing a compose on Mac. An untouched compose (an
     /// unedited reply included) leaves no draft behind. Edits are saved rather
-    /// than asked about, and so is a compose an autosave already wrote, so the
-    /// saved draft ends up matching what was on screen.
+    /// than asked about. A draft that already holds the screen is not written
+    /// again.
     ///
     /// A window close is refused mid-operation, like Cancel, and waits for its
     /// save so a failed one leaves the edits on screen. Quit and main-window
@@ -226,12 +288,13 @@ enum ComposeDismissalPolicy {
     /// - Parameters:
     ///   - isSendingOrSaving: A send (after the countdown) or explicit save is
     ///     running. `state.isBusy` also covers AI Writer.
-    ///   - hasWrittenDraftInSession: An autosave, save or send wrote this
-    ///     compose's draft, tried to, or is writing it.
+    ///   - isUnsavedRecovery: The compose recovered a message after a crash and
+    ///     has not saved it yet. It is saved even when untouched, because closing
+    ///     forgets its recovery record.
     static func macCloseDecision(
         for state: ComposeDismissalState,
         isSendingOrSaving: Bool,
-        hasWrittenDraftInSession: Bool,
+        isUnsavedRecovery: Bool,
         reason: ComposeMacCloseReason
     ) -> ComposeMacCloseDecision {
         switch reason {
@@ -244,19 +307,8 @@ enum ComposeDismissalPolicy {
             // save what the compose has now, or nothing if it is untouched.
         }
         if state.hasCompletedExplicitOperation { return .closeWithoutSaving }
-        if !state.isDirty, !hasWrittenDraftInSession { return .closeWithoutSaving }
+        if !state.isDirty, !isUnsavedRecovery { return .closeWithoutSaving }
         return reason == .window ? .saveThenClose : .saveAndClose
-    }
-
-    /// Whether the inactivity autosave may write a draft on Mac. An untouched
-    /// compose (a reply, a forward, a prefilled message) is not autosaved, so
-    /// closing it later leaves no draft behind.
-    /// - Parameters:
-    ///   - isDirty: The compose differs from what it opened with.
-    ///   - hasWrittenDraftInSession: This compose already has a draft to keep
-    ///     current.
-    static func allowsMacInactivityAutoSave(isDirty: Bool, hasWrittenDraftInSession: Bool) -> Bool {
-        isDirty || hasWrittenDraftInSession
     }
 
     /// Whether a compose is compared against a blank compose rather than what
