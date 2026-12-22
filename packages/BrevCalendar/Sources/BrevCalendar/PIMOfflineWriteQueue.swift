@@ -316,6 +316,8 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
     /// Set on disk before a create is sent and cleared by its answer. After a crash it tells that
     /// the server may already have the item.
     var isSending = false
+    /// An `.updateContact` that uploads only the photo. Its other fields can be older than later edits.
+    var isPhotoOnly = false
     /// Writable task content fields that this offline operation left unchanged
     /// relative to the cached record at enqueue time, so replay preserves any
     /// canonical updates produced by earlier queued operations on those fields.
@@ -372,6 +374,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         case resolveLatestPrecondition
         case isMoveCleanup
         case isSending
+        case isPhotoOnly
         case preservedUnchangedTaskFields
         case preservesUnchangedDueOnReplay
     }
@@ -390,6 +393,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         lastError = try container.decodeIfPresent(String.self, forKey: .lastError)
         isMoveCleanup = try container.decodeIfPresent(Bool.self, forKey: .isMoveCleanup) ?? false
         isSending = try container.decodeIfPresent(Bool.self, forKey: .isSending) ?? false
+        isPhotoOnly = try container.decodeIfPresent(Bool.self, forKey: .isPhotoOnly) ?? false
         resolveLatestPrecondition = try container.decodeIfPresent(Bool.self, forKey: .resolveLatestPrecondition) ?? false
         var fields = try container.decodeIfPresent(
             Set<PIMOfflinePreservedTaskField>.self,
@@ -415,6 +419,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         try container.encodeIfPresent(lastError, forKey: .lastError)
         if isMoveCleanup { try container.encode(true, forKey: .isMoveCleanup) }
         if isSending { try container.encode(true, forKey: .isSending) }
+        if isPhotoOnly { try container.encode(true, forKey: .isPhotoOnly) }
         try container.encode(resolveLatestPrecondition, forKey: .resolveLatestPrecondition)
         try container.encode(preservedUnchangedTaskFields, forKey: .preservedUnchangedTaskFields)
         try container.encode(preservesUnchangedDueOnReplay, forKey: .preservesUnchangedDueOnReplay)
@@ -432,7 +437,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         } else {
             itemTitle
         }
-        return PIMOfflineWriteOperation(
+        var updated = PIMOfflineWriteOperation(
             id: id,
             sourceID: sourceID,
             payload: payload.applying(
@@ -450,6 +455,8 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
             resolveLatestPrecondition: resolveLatestPrecondition,
             preservedUnchangedTaskFields: preservedUnchangedTaskFields
         )
+        updated.isPhotoOnly = isPhotoOnly
+        return updated
     }
 
     /// Whether the operation changes one of these local items, or moves it on.
@@ -743,12 +750,23 @@ public actor PIMOfflineWriteQueue {
 
     // MARK: - Queue operations
 
-    /// Appends a pending write to the end of `operation.sourceID`'s FIFO queue.
+    /// Appends a pending write to the end of `operation.sourceID`'s FIFO queue, or in front of a
+    /// photo that waits for the same contact.
     public func enqueue(_ operation: PIMOfflineWriteOperation) async throws {
         var list = try loadPending(for: operation.sourceID)
-        list.append(operation)
+        list.insert(operation, at: Self.photoPosition(for: operation, in: list) ?? list.endIndex)
         try savePending(list, for: operation.sourceID)
         changeBroadcaster.emit()
+    }
+
+    /// Where a photo waits for the contact that `operation` changes. A photo is sent without an ETag
+    /// and gets a new one. An edit sent after it would no longer notice a change made elsewhere.
+    private static func photoPosition(
+        for operation: PIMOfflineWriteOperation,
+        in list: [PIMOfflineWriteOperation]
+    ) -> Int? {
+        guard !operation.isPhotoOnly, let key = operation.payload.targetProviderItemKey else { return nil }
+        return list.firstIndex { $0.isPhotoOnly && $0.payload.targetProviderItemKey == key }
     }
 
     /// Pending writes for one source, in strict FIFO order.
@@ -910,7 +928,9 @@ public actor PIMOfflineWriteQueue {
         let previous = try loadPending(for: sourceID)
         var pending = previous
         // Later changes to a new item may already be waiting for it.
-        let position = op.payload.createsItem ? pending.firstIndex { $0.depends(on: [op.localItemID]) } : nil
+        let position = op.payload.createsItem
+            ? pending.firstIndex { $0.depends(on: [op.localItemID]) }
+            : Self.photoPosition(for: op, in: pending)
         pending.insert(op, at: position ?? pending.endIndex)
         try savePending(pending, for: sourceID)
         do {
