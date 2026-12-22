@@ -1161,13 +1161,15 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         var serverText = serverCopy?.text
         let isCurrent = if case .current = serverCopy { true } else { false }
         if isOnServer, isCurrent { return updatedDraft }
-        if isOnServer, case .changedByBrev(let serverText, let version, hasAllFiles: true) = serverCopy {
+        if isOnServer, case .changedByBrev(let serverText, let version, lost: .nothing) = serverCopy {
             // Only the version is new.
             _ = await recordSave(of: updatedDraft, version: version, text: serverText, scope: scope)
             return updatedDraft
         }
-        // Another app removed a file, which is uploaded again without touching the text.
-        let keepsServerText = isOnServer && serverText != nil
+        // Another app removed a file, which is uploaded again without touching the text. A picture that the window
+        // shows and the server's text does not needs the window's text.
+        let isMissingPicture = if case .changedByBrev(_, _, lost: .pictureInText) = serverCopy { true } else { false }
+        let keepsServerText = isOnServer && serverText != nil && !isMissingPicture
         if keepsServerText, let serverText { text = serverText }
         // The files the server draft has, when it is exactly as Brev left it.
         let knownFileIDs = Set(draft.attachmentIDs.compactMap { files[$0]?.remoteAttachmentID })
@@ -1242,10 +1244,11 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         for id in draft.attachmentIDs {
             guard var item = files[id] else { continue }
             // An inline file that the new text does not show would look like no attachment to the recipient.
-            let hiddenID = keepsServerText || item.isInline
+            var hiddenID = keepsServerText || item.isInline
                 ? nil : item.remoteAttachmentID.flatMap { inlineServerFileIDs.contains($0) ? $0 : nil }
+            // Graph takes no larger file in one request. The draft matters more than how its file is listed.
+            if item.data.count >= Self.maximumUploadBytes { hiddenID = nil }
             if hiddenID != nil || item.remoteAttachmentID.map({ serverFileIDs.contains($0) }) != true {
-                changesAttachments = true
                 let upload = MicrosoftGraphFileAttachmentUpload(
                     name: item.filename,
                     contentType: item.mimeType,
@@ -1253,11 +1256,16 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                     isInline: item.isInline,
                     contentId: item.contentID
                 )
-                item.remoteAttachmentID = try await client.addAttachment(
-                    messageID: savedMessage.id,
-                    attachment: upload,
-                    scope: scope
-                ).id
+                do {
+                    item.remoteAttachmentID = try await client.addAttachment(
+                        messageID: savedMessage.id,
+                        attachment: upload,
+                        scope: scope
+                    ).id
+                    changesAttachments = true
+                } catch MicrosoftGraphError.httpError(statusCode: 413, _, _) where hiddenID != nil {
+                    hiddenID = nil
+                }
             }
             if item.draftID != draft.id || files[id]?.remoteAttachmentID != item.remoteAttachmentID {
                 item.draftID = draft.id
@@ -1363,7 +1371,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             ) {
             case .current, nil: return record.draft
             case .changedByBrev where record.isUnsynced: return record.draft
-            case .changedByBrev(_, let version, hasAllFiles: true):
+            case .changedByBrev(_, let version, lost: .nothing):
                 // Only the version is new. Another window may have saved since `record` was read.
                 _ = try? await store.changeStagedDraft(
                     idOrRemoteID: record.draft.id, accountID: account.id, mailboxKey: scope.mailboxKey
@@ -2828,8 +2836,13 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         case current(text: String)
         /// It has another version, but all its text and files came from Brev. Brev may have missed the answer to
         /// its own change, or something like a flag was set.
-        case changedByBrev(text: String, version: String, hasAllFiles: Bool)
+        case changedByBrev(text: String, version: String, lost: Loss)
         case changedElsewhere
+
+        /// What another app removed without changing a word of the text.
+        enum Loss {
+            case nothing, file, pictureInText
+        }
 
         var text: String? {
             switch self {
@@ -2862,9 +2875,22 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         let fileIDs = lock.withLock {
             known.draft.attachmentIDs.map { stagedAttachmentsByID[$0]?.remoteAttachmentID ?? $0 }
         }
-        return .changedByBrev(
-            text: text, version: message.changeKey ?? version, hasAllFiles: Set(fileIDs) == Set(files.map(\.id))
-        )
+        let lost: ServerCopy.Loss = if !showsPictures(of: known.draft, in: message) {
+            .pictureInText
+        } else {
+            Set(fileIDs) == Set(files.map(\.id)) ? .nothing : .file
+        }
+        return .changedByBrev(text: text, version: message.changeKey ?? version, lost: lost)
+    }
+
+    /// Whether the text of a server draft still shows every inline picture that Brev's copy shows.
+    private func showsPictures(of draft: Draft, in message: MicrosoftGraphMessage) -> Bool {
+        let pictures = lock.withLock { draft.attachmentIDs.compactMap { stagedAttachmentsByID[$0] } }.filter(\.isInline)
+        guard !pictures.isEmpty else { return true }
+        func shownIDs(in html: String) -> Set<String> {
+            Set(MicrosoftGraphComposerHTML(html, files: pictures).files.filter(\.isInline).map(\.id))
+        }
+        return shownIDs(in: draft.htmlBody).isSubset(of: shownIDs(in: message.body.map(MicrosoftGraphDraftText.html) ?? ""))
     }
 
     /// Whether every file on a server draft was uploaded by Brev, or known when Brev last read the draft. Images
@@ -3010,6 +3036,9 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             bundle: .module
         ))
     }
+
+    /// Graph refuses a file of this size in the request that adds an attachment.
+    private static let maximumUploadBytes = 3 * 1024 * 1024
 
     private static var draftTooLargeError: MailBackendError {
         .backendSpecific(message: String(

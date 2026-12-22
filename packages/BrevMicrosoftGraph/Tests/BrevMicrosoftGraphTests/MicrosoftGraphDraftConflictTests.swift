@@ -542,6 +542,58 @@ extension MicrosoftGraphLocalDraftTests {
         }
     }
 
+    @Test("a picture deleted in another app is still sent when the window shows it, and missing from a draft opened later",
+          arguments: ["send", "save and send", "save, open and send", "open and send"], [false, true])
+    func pictureDeletedElsewhere(course: String, fileIsGoneToo: Bool) async throws {
+        let fixture = try await Self.makeFixture()
+        var draft = Self.offer
+        draft.htmlBody = "<p>See this:</p><p><img src=\"cid:pic\"></p>"
+        draft.attachmentIDs = try await [Self.stageImage(fixture)]
+        let saved = try await Self.saved(draft, in: fixture)
+        var window = saved.draft
+        // The text without the picture reads the same, so it is not a conflict.
+        await fixture.client.editElsewhere(saved.remoteID, subject: draft.subject, html: "<p>See this:</p>")
+        if fileIsGoneToo { await fixture.client.removeFilesElsewhere(from: saved.remoteID) }
+        if course.contains("save") {
+            window = try await Self.saved(window, in: fixture).draft
+            #expect(await Self.serverTexts(fixture) == [draft.htmlBody])
+            #expect(await fixture.client.attachments(for: saved.remoteID).map(\.name) == ["pic.png"])
+        }
+        if course.contains("open") { window = try #require(try await Self.open(saved.remoteID, in: fixture)) }
+        #expect(window.htmlBody.contains("cid:pic") == (course != "open and send"))
+
+        _ = try await fixture.backend.send(draft: window, sourceID: fixture.source)
+        let sent = try #require(await fixture.client.onServer(in: "sent").first)
+        #expect(sent.body?.content == (course == "open and send" ? "<p>See this:</p>" : draft.htmlBody))
+        #expect(await fixture.client.attachments(for: sent.id).count == window.attachmentIDs.count)
+    }
+
+    @Test("a hidden file that is too large for an ordinary upload does not block an edited draft",
+          arguments: [3 * 1024 * 1024, 3])
+    func largeHiddenFileIsLeftInPlace(size: Int) async throws {
+        let fixture = try await Self.makeFixture()
+        let (_, remoteID) = try await Self.saved(in: fixture)
+        let picture = MicrosoftGraphAttachment(
+            id: "P1", name: "IMG_1.HEIC", contentType: "image/heic", isInline: true, contentId: "pic",
+            contentBytes: Data(count: size).base64EncodedString()
+        )
+        await fixture.client.seedAttachment(picture, for: remoteID)
+        await fixture.client.editElsewhere(remoteID, html: "<p>Dear Bob</p><img src=\"cid:pic\">")
+        var draft = try #require(try await Self.open(remoteID, in: fixture))
+        for text in ["<p>Newer</p>", "<p>Newest</p>"] {
+            draft.htmlBody += text
+            await fixture.client.failNextUpload(
+                named: "IMG_1.HEIC", with: .httpError(statusCode: 413, code: "RequestBodyTooLarge", message: nil)
+            )
+            draft = try await Self.saved(draft, in: fixture).draft
+            #expect(await fixture.backend.unsyncedChangeCount() == 0)
+        }
+        _ = try await fixture.backend.send(draft: draft, sourceID: fixture.source)
+        let sent = try #require(await fixture.client.onServer(in: "sent").first)
+        #expect(sent.body?.content == draft.htmlBody)
+        #expect(await fixture.client.attachments(for: sent.id) == [picture])
+    }
+
     // MARK: Lost answers
 
     enum LostAnswer: String, CaseIterable, CustomTestStringConvertible {
