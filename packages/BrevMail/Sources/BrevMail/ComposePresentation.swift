@@ -363,6 +363,23 @@ enum ComposePresentation {
         return String(localized: "Couldn't discard the draft.", bundle: .module)
     }
 
+    /// The account's own explanation of why a reply sent without the composer was not confirmed as sent.
+    /// Nil when it only says that the account is unreachable, or names an internal ID.
+    static func replyFailureReason(for error: any Error) -> String? {
+        switch error {
+        case MailBackendError.notConnected, MailBackendError.network, MailBackendError.notFound: nil
+        default: (error as? any LocalizedError)?.errorDescription
+        }
+    }
+
+    /// Shown when Discard finds that another window has saved the same draft since.
+    static var discardKeptOtherVersionMessage: String {
+        String(
+            localized: "This draft was changed in another window, so it was not deleted. Anything you save here becomes a separate draft.",
+            bundle: .module
+        )
+    }
+
     static func aiShortcutErrorMessage(for error: any Error) -> String {
         prefixedErrorMessage(
             prefix: String(localized: "Couldn't update with AI Writer:", bundle: .module),

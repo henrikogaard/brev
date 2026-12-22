@@ -467,6 +467,236 @@ struct ComposeDraftPreservationTests {
         }
     }
 
+    // MARK: Drafts that another window or mail app changed
+
+    /// Stands for another window with the same draft open, or for a sync that brought in another app's version.
+    private func saveElsewhere(_ original: Draft, body: String, in backend: MockBackend) async throws -> Draft {
+        var newer = original
+        newer.htmlBody = body
+        return try await backend.save(draft: newer)
+    }
+
+    private func savedDrafts(in backend: MockBackend) async throws -> [MessageHeader] {
+        let drafts = try #require(await backend.folders().first { $0.role == .drafts })
+        return try await backend.messages(in: drafts, pageToken: nil).headers
+    }
+
+    @Test("closing a reopened draft nobody touched never writes it over a newer version",
+          arguments: [
+              "Old", "<p>Old</p><p>Two</p>", "<strong>Old</strong> <em>text</em><br><ul><li>one</li></ul>",
+              "Old<br><blockquote>Earlier</blockquote>",
+          ],
+          [ComposeMacCloseReason.window, .teardown])
+    func untouchedCloseKeepsNewerVersion(html: String, reason: ComposeMacCloseReason) async throws {
+        for (refusesDiscard, isServerSourced) in [(false, false), (true, false), (false, true)] {
+            let backing = MockBackend()
+            let original = try await backing.save(draft: Draft(id: UUID().uuidString, subject: "Offer", htmlBody: html))
+            let backend = NormalizingDraftSaveBackend(
+                backing: backing, behavior: .refuseDiscard(.backendSpecific(message: "Changed in another app."))
+            )
+            let harness = try Harness(backend: backend, original: original, isServerSourced: isServerSourced)
+            defer { harness.dispose() }
+            try await harness.prepare()
+            let mounted = try #require(harness.mounted)
+            if refusesDiscard {
+                await mounted.discardDraft()
+                await harness.render { harness.mounted?.currentErrorMessage != nil }
+                #expect(harness.closeCount == 0)
+            }
+            let newer = try await saveElsewhere(original, body: "Newer", in: backing)
+            // The editor may still publish its opening HTML.
+            for _ in 0 ..< 5 {
+                harness.host?.layoutSubtreeIfNeeded()
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+
+            #expect(!mounted.flushedDismissalState().isDirty)
+            #expect(mounted.handleMacCloseRequest(reason))
+            #expect(harness.closeCount == 1)
+            #expect(!mounted.isDismissalSaveInFlight)
+            _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+            #expect(await backend.saveAttemptCount() == 0)
+            #expect(try await backing.draft(for: original.id) == newer)
+        }
+    }
+
+    @Test("quitting stops the countdown of a reopened draft nobody touched and keeps a newer version")
+    func quitDuringCountdownKeepsNewerVersion() async throws {
+        let backing = MockBackend()
+        let original = try await backing.save(draft: Draft(
+            id: UUID().uuidString, to: [Correspondent(email: "recipient@example.invalid")], subject: "Offer", htmlBody: "Old"
+        ))
+        let backend = NormalizingDraftSaveBackend(backing: backing, behavior: .failFirstSaves(0))
+        let harness = try Harness(backend: backend, original: original)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        mounted.performSendButtonAction()
+        try #require(mounted.flushedDismissalState().isUndoSendPending)
+        let newer = try await saveElsewhere(original, body: "Newer", in: backing)
+
+        #expect(mounted.handleMacCloseRequest(.teardown))
+        #expect(harness.closeCount == 1)
+        #expect(!mounted.flushedDismissalState().isUndoSendPending)
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        #expect(await backend.saveAttemptCount() == 0)
+        #expect(try await backing.draft(for: original.id) == newer)
+    }
+
+    @Test("a reopened draft is still saved on close after an autosave, and a recovered one always",
+          arguments: [false, true])
+    func untouchedCloseStillSavesOwnWork(recovery: Bool) async throws {
+        let backing = MockBackend()
+        let original = try await backing.save(draft: Draft(id: UUID().uuidString, subject: "Offer", htmlBody: "Text"))
+        let backend = NormalizingDraftSaveBackend(backing: backing, behavior: .failFirstSaves(0))
+        let harness = try Harness(backend: backend, original: original, recovery: recovery)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        if !recovery { await mounted.autoSaveDraftAfterInactivity() }
+        #expect(!mounted.handleMacCloseRequest(.window))
+        await harness.render { harness.closeCount == 1 }
+        #expect(harness.closeCount == 1)
+        #expect(await backend.saveAttemptCount() == (recovery ? 1 : 2))
+    }
+
+    @Test("Discard keeps a version that another window saved of the same draft, and says so", arguments: [false, true])
+    func discardKeepsAnotherWindowsVersion(edited: Bool) async throws {
+        let name = "ComposeDraftPreservationTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        for ending in ["close", "discard"] {
+            let backing = MockBackend()
+            let original = try await backing.save(draft: Draft(id: UUID().uuidString, subject: "Offer", htmlBody: "Old"))
+            let accountID = backing.account.id
+            updateComposeDraftRecovery(for: .savedDraft(original), accountID: accountID, sourceID: nil, defaults: defaults)
+            let harness = try Harness(backend: backing, original: original, sharedDefaults: defaults)
+            try #require(harness.storedRecovery?.draftID == original.id)
+            defer { harness.dispose() }
+            try await harness.prepare()
+            let mounted = try #require(harness.mounted)
+            if edited {
+                let editor = try #require(harness.editor)
+                editor.insertText(
+                    " and typed here",
+                    replacementRange: NSRange(location: (editor.string as NSString).length, length: 0)
+                )
+                await harness.render { mounted.flushedDismissalState().isDirty }
+            }
+            let newer = try await saveElsewhere(original, body: "Three new paragraphs", in: backing)
+
+            await mounted.discardDraft()
+            await harness.render { harness.mounted?.currentErrorMessage != nil }
+            #expect(harness.closeCount == 0)
+            #expect(harness.mounted?.currentErrorMessage == "This draft was changed in another window, so it was not deleted. "
+                + "Anything you save here becomes a separate draft.")
+            #expect(try await backing.draft(for: original.id) == newer)
+            // The next launch must not look for a crashed message in it.
+            #expect(harness.storedRecovery == nil)
+
+            // The window can still be closed or discarded, and the newer version survives either way.
+            if ending == "discard" {
+                await harness.mounted?.discardDraft()
+            } else {
+                _ = harness.mounted?.handleMacCloseRequest(.window)
+            }
+            await harness.render { harness.closeCount == 1 }
+            #expect(harness.closeCount == 1)
+            #expect(try await backing.draft(for: original.id) == newer)
+            let others = try await savedDrafts(in: backing).filter { $0.id != newer.remoteID }
+            #expect(others.count == (edited && ending == "close" ? 1 : 0))
+            guard let other = others.first else { continue }
+            let kept = try #require(await backing.draft(for: other.id))
+            #expect(kept.id != original.id)
+            #expect(kept.htmlBody.contains("typed here"))
+        }
+    }
+
+    @Test("text kept after a refused Discard takes its files along, and the other version keeps its own")
+    func separateDraftHasItsOwnFiles() async throws {
+        let backing = MockBackend()
+        let source = try await backing.sourceID(for: backing.currentMailbox())
+        let id = UUID().uuidString
+        let cid = "photo@brev.inline"
+        let file = try await backing.uploadAttachment(
+            draftID: id, data: Data("file".utf8), filename: "a.txt", mimeType: "text/plain", sourceID: source
+        )
+        let image = try await backing.stageInlineAttachment(
+            draftID: id, contentID: cid, filename: "photo.png", mimeType: "image/png",
+            data: ComposeRichTextV2Tests.minimalPNG, sourceID: source
+        )
+        let original = try await backing.save(draft: Draft(
+            id: id, subject: "Offer", htmlBody: "<strong>Old</strong> <img src=\"cid:\(cid)\">", attachmentIDs: [file, image]
+        ), sourceID: source)
+        let harness = try await Harness(
+            backend: backing, original: original, sourceID: source,
+            attachments: backing.localDraftAttachments(for: original, sourceID: source)
+        )
+        defer { harness.dispose() }
+        try await harness.prepare()
+        await harness.render { harness.editor != nil }
+        let mounted = try #require(harness.mounted)
+        let editor = try #require(harness.editor)
+        editor.insertText("Typed. ", replacementRange: NSRange(location: 0, length: 0))
+        await harness.render { mounted.flushedDismissalState().isDirty }
+        let newer = try await saveElsewhere(original, body: "Newer <img src=\"cid:\(cid)\">", in: backing)
+
+        await mounted.discardDraft()
+        await harness.render { harness.mounted?.currentErrorMessage != nil }
+        _ = harness.mounted?.handleMacCloseRequest(.window)
+        await harness.render { harness.closeCount == 1 }
+        #expect(harness.closeCount == 1)
+
+        #expect(try await backing.draft(for: id) == newer)
+        #expect(try await backing.localDraftAttachments(for: newer).map(\.id) == [file, image])
+        let other = try #require(await savedDrafts(in: backing).first { $0.id != newer.remoteID })
+        let kept = try #require(await backing.draft(for: other.id))
+        #expect(kept.htmlBody.contains("Typed."))
+        #expect(Set(kept.attachmentIDs).isDisjoint(with: newer.attachmentIDs))
+        let files = try await backing.localDraftAttachments(for: kept)
+        #expect(Set(files.map(\.data)) == [Data("file".utf8), ComposeRichTextV2Tests.minimalPNG])
+    }
+
+    @Test("Discard deletes what this window wrote itself, also when the save or send failed after storing it here",
+          arguments: ["autosave", "failedSaves", "failedSend"])
+    func discardDeletesOwnVersions(written: String) async throws {
+        let backing = MockBackend()
+        let id = UUID().uuidString
+        var original = Draft(
+            id: id, to: [Correspondent(email: "recipient@example.invalid")], subject: "Offer", htmlBody: "Old"
+        )
+        // A draft the server lacks is sent without being saved first.
+        if written != "failedSend" { original = try await backing.save(draft: original) }
+        let backend = NormalizingDraftSaveBackend(
+            backing: backing, behavior: written == "autosave" ? .failFirstSaves(0) : .storeOnceThenFail
+        )
+        let harness = try Harness(backend: backend, original: original, isServerSourced: written == "failedSend")
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        let editor = try #require(harness.editor)
+        func type(_ text: String) async {
+            let before = editor.string
+            editor.insertText(text, replacementRange: NSRange(location: (before as NSString).length, length: 0))
+            await harness.render { mounted.flushedDismissalState().isDirty && editor.string != before }
+        }
+        await type(" one")
+        if written == "failedSend" {
+            await mounted.send(bypassingSendGuard: true)
+        } else {
+            await mounted.autoSaveDraftAfterInactivity()
+            // The account stored " one" and never sees " two".
+            await type(" two")
+            if written == "failedSaves" { await mounted.autoSaveDraftAfterInactivity() }
+        }
+        #expect(try await backing.draft(for: id)?.htmlBody.contains("one") == true)
+
+        await harness.mounted?.discardDraft()
+        await harness.render { harness.closeCount == 1 }
+        #expect(harness.closeCount == 1)
+        #expect(try await backing.draft(for: id) == nil)
+    }
+
     @Test("native edit and Send retain restored rich semantics", arguments: [false, true], [false, true])
     func editRoundTrip(recovery: Bool, send: Bool) async throws {
         let backend = MockBackend()
@@ -1503,6 +1733,9 @@ struct ComposeDraftPreservationTests {
             case failFirstSaves(Int)
             /// Keeps the draft and says why.
             case refuseDiscard(MailBackendError)
+            /// Stores the first save or send on this device and then fails, like an account whose upload
+            /// breaks off. Every later one fails before it stores anything.
+            case storeOnceThenFail
 
             static func == (lhs: Self, rhs: Self) -> Bool { "\(lhs)" == "\(rhs)" }
         }
@@ -1595,6 +1828,10 @@ struct ComposeDraftPreservationTests {
         func send(draft: Draft) async throws -> SendResult {
             if behavior == .failSend { throw MailBackendError.authenticationRequired }
             try await files?.requireAll(of: draft)
+            if behavior == .storeOnceThenFail {
+                _ = try await backing.save(draft: draft)
+                throw DraftSaveFailure.failed
+            }
             return try await backing.send(draft: draft)
         }
 
@@ -1649,6 +1886,10 @@ struct ComposeDraftPreservationTests {
                 throw DraftSaveFailure.failed
             }
             if case .failFirstSaves(let count) = behavior, await saveAttempts.count() <= count {
+                throw DraftSaveFailure.failed
+            }
+            if behavior == .storeOnceThenFail {
+                if await saveAttempts.count() == 1 { _ = try await save(draft) }
                 throw DraftSaveFailure.failed
             }
             var replacement = draft

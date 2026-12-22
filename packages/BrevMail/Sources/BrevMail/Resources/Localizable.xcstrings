@@ -5171,6 +5171,17 @@
         }
       }
     },
+    "Check your reply": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sjekk svaret ditt"
+          }
+        }
+      }
+    },
     "Check Again": {
       "extractionState": "manual",
       "localizations": {
@@ -18360,6 +18371,17 @@
         }
       }
     },
+    "This draft was changed in another window, so it was not deleted. Anything you save here becomes a separate draft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette utkastet ble endret i et annet vindu, så det ble ikke slettet. Det du lagrer her, blir et eget utkast."
+          }
+        }
+      }
+    },
     "This draft mentions an attachment, but no file is attached.": {
       "extractionState": "manual",
       "localizations": {
@@ -20012,6 +20034,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Svaret ditt er lagret i Utkast. Åpne Brev for å prøve igjen."
+          }
+        }
+      }
+    },
+    "Your reply was saved as a draft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Svaret ble lagret som et utkast."
           }
         }
       }

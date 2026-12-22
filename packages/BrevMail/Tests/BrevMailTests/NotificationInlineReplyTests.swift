@@ -133,6 +133,73 @@ struct NotificationInlineReplyTests {
         #expect(sendFailure == .failed(draftWasSaved: true))
     }
 
+    @Test("a failed reply passes on the account's own explanation")
+    func passesOnTheAccountsExplanation() async {
+        let checkSent = "The message was not sent. Check Sent, then send it again if it is not there."
+        let explained: [(any Error, String)] = [
+            (MailBackendError.backendSpecific(message: checkSent), checkSent),
+            (MailBackendError.authenticationRequired, "Sign in again to continue."),
+            (MailBackendError.quotaExceeded, "Mailbox quota exceeded."),
+            (
+                ExplainedFailure(errorDescription: "It may have been delivered. Check Sent."),
+                "It may have been delivered. Check Sent."
+            ),
+        ]
+        for (error, reason) in explained {
+            let sendFailure = await outcome(failingSaveWith: nil, sendWith: error)
+            #expect(sendFailure == .failed(draftWasSaved: true, reason: reason))
+            #expect(sendFailure.quickReplyFailureMessage == reason + "\nYour reply was saved as a draft.")
+            let saveFailure = await outcome(failingSaveWith: error, sendWith: TestFailure())
+            #expect(saveFailure == .failed(draftWasSaved: false, reason: reason))
+            #expect(saveFailure.quickReplyFailureMessage == reason)
+        }
+    }
+
+    @Test("a failure without a useful explanation keeps the general text")
+    func keepsTheGeneralText() async {
+        let unexplained: [any Error] = [
+            TestFailure(), URLError(.notConnectedToInternet), MailBackendError.network(underlying: "-1009"),
+            MailBackendError.notConnected, MailBackendError.notFound(id: "AAMkAD"),
+        ]
+        for error in unexplained {
+            let sendFailure = await outcome(failingSaveWith: nil, sendWith: error)
+            #expect(sendFailure == .failed(draftWasSaved: true))
+            #expect(sendFailure.quickReplyFailureMessage == "Couldn't send. Your reply was saved as a draft.")
+            let saveFailure = await outcome(failingSaveWith: error, sendWith: error)
+            #expect(saveFailure == .failed(draftWasSaved: false))
+            #expect(saveFailure.quickReplyFailureMessage == nil)
+        }
+        #expect(NotificationInlineReplyOutcome.sent.quickReplyFailureMessage == nil)
+    }
+
+    private func outcome(
+        failingSaveWith saveError: (any Error)?, sendWith sendError: any Error
+    ) async -> NotificationInlineReplyOutcome {
+        await NotificationInlineReplyPipeline.deliver(
+            draft: Draft(id: "draft-1"), accountID: "account",
+            save: { draft in
+                if let saveError { throw saveError }
+                return draft
+            },
+            send: { _ in throw sendError }
+        )
+    }
+
+    @Test("a failure notification shows the account's explanation and does not claim that nothing was sent")
+    func failurePayloadShowsTheReason() {
+        let route = NotificationMailRoute(
+            accountID: "acct-1", folderID: "inbox", messageID: "msg-1",
+            sourceID: MailSourceID(accountID: "acct-1", mailboxID: "mailbox-1")
+        )
+        let reason = "The message may have been delivered. Check Sent before trying again."
+        let saved = NotificationReplyFailurePolicy.payload(route: route, draftWasSaved: true, reason: reason)
+        #expect(saved.title == "Check your reply")
+        #expect(saved.body == reason + "\nYour reply was saved as a draft.")
+        #expect(NotificationRoutingPolicy.route(from: saved.userInfo) == route)
+        let unsaved = NotificationReplyFailurePolicy.payload(route: route, draftWasSaved: false, reason: reason)
+        #expect(unsaved.body == reason)
+    }
+
     @Test("failure payload reopens the exact message without exposing reply content")
     func failurePayloadIsRoutableAndPrivate() {
         let route = NotificationMailRoute(
@@ -185,3 +252,7 @@ private actor PipelineRecorder {
 }
 
 private struct TestFailure: Error {}
+
+private struct ExplainedFailure: LocalizedError {
+    let errorDescription: String?
+}
