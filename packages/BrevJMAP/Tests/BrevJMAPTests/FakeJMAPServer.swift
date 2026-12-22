@@ -33,6 +33,9 @@ actor FakeJMAPServer {
     static let trash = Folder(id: "mb-trash", name: "Trash", role: .trash)
     static let archive = Folder(id: "mb-archive", name: "Archive", role: .archive)
 
+    /// Advertised as `maxObjectsInGet` and `maxObjectsInSet`.
+    private static let maxObjects = 500
+
     private let mailboxRoles: [String]
     private(set) var emails: [String: [String: JMAPJSONValue]] = [:] {
         didSet { emailState += 1 }
@@ -45,27 +48,35 @@ actor FakeJMAPServer {
     private var requestFailure: (@Sendable (JMAPRequest) throws -> Void)?
     /// Applied after the server has acted, to model a lost or damaged reply.
     private var replyFailure: (@Sendable (JMAPRequest, JMAPHTTPResponse) throws -> JMAPHTTPResponse)?
-    /// Runs while a destroy is on its way to the server, once for each of `interruptionsLeft`.
-    private var destroyInterruption: (@Sendable () async throws -> Void)?
+    /// Runs while a matching call is on its way to the server, once for each of `interruptionsLeft`.
+    private var interruption: (matches: @Sendable (JMAPInvocation) -> Bool, action: @Sendable () async throws -> Void)?
     private var interruptionsLeft = 0
-    /// IDs a lagging query index still lists in every mailbox, and how many more queries it answers.
-    private var staleQuery: (ids: [String], answersLeft: Int)?
+    /// What a lagging query index still lists in each mailbox, and how many more queries it answers.
+    private var frozenIndex: (idsByMailbox: [String: [String]], answersLeft: Int)?
+    /// The most IDs one `Email/query` returns, whatever the client asks for.
+    private let queryPageLimit: Int
+    private var queriedIDs: [String] = []
+    /// Leaves `state` out of `Email/get`, which RFC 8620 does not allow.
+    private var omitsEmailState = false
     /// `SetError` type for every submission, which then delivers nothing.
     private var submissionRejection: String?
     private var nextID = 1
 
-    init(mailboxRoles: [String] = ["inbox", "drafts", "sent", "trash"]) {
+    init(mailboxRoles: [String] = ["inbox", "drafts", "sent", "trash"], queryPageLimit: Int = .max) {
         self.mailboxRoles = mailboxRoles
+        self.queryPageLimit = queryPageLimit
     }
 
     var submissions: [JMAPInvocation] { calls.filter { $0.name == "EmailSubmission/set" } }
 
     /// IDs in every destroy that reached the server, including one refused with `stateMismatch`.
     var destroyedIDs: [String] {
-        calls.filter { $0.name == "Email/set" }.flatMap { call -> [String] in
-            guard case .array(let ids) = call.arguments["destroy"] else { return [] }
-            return ids.compactMap(\.stringValue)
-        }
+        calls.filter { $0.name == "Email/set" }.flatMap(Self.destroyIDs)
+    }
+
+    private static func destroyIDs(in call: JMAPInvocation) -> [String] {
+        guard case .array(let ids) = call.arguments["destroy"] else { return [] }
+        return ids.compactMap(\.stringValue)
     }
 
     func failRequests(_ failure: (@Sendable (JMAPRequest) throws -> Void)?) { requestFailure = failure }
@@ -77,12 +88,28 @@ actor FakeJMAPServer {
     }
 
     func interruptDestroys(_ count: Int = 1, with action: @escaping @Sendable () async throws -> Void) {
-        destroyInterruption = action
+        interruption = ({ $0.arguments["destroy"] != nil }, action)
         interruptionsLeft = count
     }
 
-    /// Models a lagging query index. It fails after ten queries, so a client that never stops fails its test.
-    func keepInQueryIndex(_ ids: [String]) { staleQuery = (ids, 10) }
+    /// Runs `action` before the server answers a request for a later page of a query.
+    func interruptLaterPages(_ count: Int = 1, with action: @escaping @Sendable () async throws -> Void) {
+        interruption = ({ $0.name == "Email/query" && $0.arguments["position"] != .int(0) }, action)
+        interruptionsLeft = count
+    }
+
+    /// Models a query index that lags behind every later change. It fails after ten queries, so a client
+    /// that never stops fails its test.
+    func freezeQueryIndex() {
+        let mailboxIDs = mailboxRoles.map { "mb-\($0)" }
+        frozenIndex = (Dictionary(uniqueKeysWithValues: mailboxIDs.map { ($0, emailIDs(in: $0)) }), 10)
+    }
+
+    func omitEmailState() { omitsEmailState = true }
+
+    private func emailIDs(in mailbox: String) -> [String] {
+        emails.keys.sorted().filter { mailboxes(of: $0)?.contains(mailbox) == true }
+    }
 
     func mailboxes(of id: String) -> Set<String>? {
         emails[id].map { Set($0["mailboxIds"]?.objectValue?.keys.map { $0 } ?? []) }
@@ -124,11 +151,11 @@ actor FakeJMAPServer {
     }
 
     private func serve(_ request: JMAPHTTPRequest) async throws -> JMAPHTTPResponse {
-        if interruptionsLeft > 0, let interruption = destroyInterruption,
+        if interruptionsLeft > 0, let interruption,
            let decoded = try? JSONDecoder().decode(JMAPRequest.self, from: request.body ?? Data()),
-           decoded.methodCalls.contains(where: { $0.arguments["destroy"] != nil }) {
+           decoded.methodCalls.contains(where: interruption.matches) {
             interruptionsLeft -= 1
-            try await interruption()
+            try await interruption.action()
         }
         return try respond(to: request)
     }
@@ -174,31 +201,32 @@ actor FakeJMAPServer {
             ])
         case "Email/query":
             let mailbox = call.arguments["filter"]?.objectValue?["inMailbox"]?.stringValue ?? ""
-            var ids = emails.keys.sorted().filter { mailboxes(of: $0)?.contains(mailbox) == true }
-            if let stale = staleQuery {
-                guard stale.answersLeft > 0 else {
-                    return [
-                        JMAPInvocation(name: "error", arguments: ["type": .string("limit")], callID: call.callID)
-                    ]
-                }
-                staleQuery?.answersLeft -= 1
-                ids += stale.ids
+            var ids = emailIDs(in: mailbox)
+            if let frozenIndex {
+                guard frozenIndex.answersLeft > 0 else { return [Self.error("limit", for: call)] }
+                self.frozenIndex?.answersLeft -= 1
+                ids = frozenIndex.idsByMailbox[mailbox] ?? []
             }
-            arguments["ids"] = .array(ids.map { .string($0) })
-            arguments["position"] = .int(0)
-            arguments["total"] = .int(ids.count)
+            let position = min(call.arguments["position"]?.intValue ?? 0, ids.count)
+            let limit = min(call.arguments["limit"]?.intValue ?? .max, queryPageLimit)
+            queriedIDs = Array(ids.dropFirst(position).prefix(limit))
+            arguments["ids"] = .array(queriedIDs.map { .string($0) })
+            arguments["position"] = .int(position)
+            if call.arguments["calculateTotal"] == .bool(true) { arguments["total"] = .int(ids.count) }
         case "Email/get":
-            arguments["state"] = .string("e\(emailState)")
-            var ids = emails.keys.sorted()
+            arguments["state"] = omitsEmailState ? nil : .string("e\(emailState)")
+            // Without `ids` the call refers back to the query before it.
+            var ids = queriedIDs
             if case .array(let requested) = call.arguments["ids"] { ids = requested.compactMap(\.stringValue) }
+            guard ids.count <= Self.maxObjects else { return [Self.error("requestTooLarge", for: call)] }
             arguments["list"] = .array(ids.compactMap { emails[$0].map { .object($0) } })
             arguments["notFound"] = .array(ids.filter { emails[$0] == nil }.map { .string($0) })
         case "Email/set":
             if let expected = call.arguments["ifInState"]?.stringValue, expected != "e\(emailState)" {
-                return [
-                    JMAPInvocation(name: "error", arguments: ["type": .string("stateMismatch")], callID: call.callID)
-                ]
+                return [Self.error("stateMismatch", for: call)]
             }
+            let changes = (call.arguments["update"]?.objectValue?.count ?? 0) + Self.destroyIDs(in: call).count
+            guard changes <= Self.maxObjects else { return [Self.error("requestTooLarge", for: call)] }
             arguments.merge(setEmails(call.arguments, createdIDs: &createdIDs)) { _, new in new }
         case "EmailSubmission/set":
             let submission = call.arguments["create"]?.objectValue?["send"]?.objectValue
@@ -222,11 +250,13 @@ actor FakeJMAPServer {
                 )
             ]
         default:
-            return [
-                JMAPInvocation(name: "error", arguments: ["type": .string("unknownMethod")], callID: call.callID)
-            ]
+            return [Self.error("unknownMethod", for: call)]
         }
         return [JMAPInvocation(name: call.name, arguments: arguments, callID: call.callID)]
+    }
+
+    private static func error(_ type: String, for call: JMAPInvocation) -> JMAPInvocation {
+        JMAPInvocation(name: "error", arguments: ["type": .string(type)], callID: call.callID)
     }
 
     private func setEmails(
@@ -273,7 +303,7 @@ actor FakeJMAPServer {
     private static let sessionJSON = Data("""
     {
       "capabilities": {
-        "urn:ietf:params:jmap:core": {},
+        "urn:ietf:params:jmap:core": { "maxObjectsInGet": \(maxObjects), "maxObjectsInSet": \(maxObjects) },
         "urn:ietf:params:jmap:mail": {},
         "urn:ietf:params:jmap:submission": {}
       },

@@ -34,7 +34,7 @@ struct JMAPPermanentDeleteTests {
         backend: JMAPBackend,
         store: SQLiteJMAPAccountStore
     ) async throws -> [String] {
-        let memory = try await backend.cachedMessageHeaders(in: folder, sourceID: FakeJMAPServer.sourceID).map(\.id)
+        let memory = backend.loadedMessageIDs(in: folder.id)
         let disk = try await store.headers(accountID: backend.account.id, folderID: folder.id, limit: nil, since: nil)
         #expect(Set(memory) == Set(disk.map(\.id)))
         return memory.sorted()
@@ -194,33 +194,138 @@ struct JMAPPermanentDeleteTests {
         }
     }
 
-    @Test("emptying Trash finishes when the query index still lists a deleted message")
-    func emptyingTrashStopsOnStaleIndex() async throws {
+    @Test("without a server state, a permanent delete still goes by where the server files each message now",
+          arguments: [false, true])
+    func deletesWithoutServerState(emptiesTrash: Bool) async throws {
+        let server = FakeJMAPServer()
+        let store = try SQLiteJMAPAccountStore.inMemory()
+        for id in ["newsletter", "restored"] {
+            await server.seed(id: id, in: ["mb-trash"])
+        }
+        let backend = try await Self.loadedBackend(on: server, store: store)
+        await server.refile(id: "restored", in: ["mb-inbox"])
+        await server.omitEmailState()
+
+        if emptiesTrash {
+            try await backend.flushFolder(id: FakeJMAPServer.trash.id)
+        } else {
+            try await backend.delete(messageIDs: ["newsletter"], sourceID: FakeJMAPServer.sourceID)
+            let error = await #expect(throws: MailBackendError.self) {
+                try await backend.delete(messageIDs: ["restored"], sourceID: FakeJMAPServer.sourceID)
+            }
+            #expect(error?.localizedDescription.contains("no longer in Trash") == true)
+        }
+
+        #expect(await server.destroyedIDs == ["newsletter"])
+        #expect(await server.mailboxes(of: "restored") == ["mb-inbox"])
+        #expect(try await Self.cachedIDs(in: FakeJMAPServer.trash, backend: backend, store: store).isEmpty)
+    }
+
+    /// A server with more messages in Trash than one page or one batch holds.
+    private static func serverWithFullTrash(count: Int = 1100) async -> FakeJMAPServer {
+        let server = FakeJMAPServer()
+        for index in 0 ..< count {
+            await server.seed(id: "old-\(1000 + index)", in: ["mb-trash"])
+        }
+        return server
+    }
+
+    @Test("emptying Trash deletes every page when the query index keeps listing deleted messages")
+    func emptyingTrashReadsEveryPageOfStaleIndex() async throws {
+        let server = await Self.serverWithFullTrash()
+        let store = try SQLiteJMAPAccountStore.inMemory()
+        let backend = try await Self.loadedBackend(on: server, store: store)
+        await server.freezeQueryIndex()
+
+        try await backend.flushFolder(id: FakeJMAPServer.trash.id)
+
+        #expect(await server.emails.isEmpty)
+        #expect(try await Self.cachedIDs(in: FakeJMAPServer.trash, backend: backend, store: store).isEmpty)
+    }
+
+    @Test("emptying Trash deletes a message trashed so recently that the query index does not list it")
+    func emptyingTrashDeletesMessageMissingFromIndex() async throws {
+        let server = FakeJMAPServer()
+        let store = try SQLiteJMAPAccountStore.inMemory()
+        await server.seed(id: "newsletter", in: ["mb-inbox"])
+        let backend = try await Self.loadedBackend(on: server, store: store)
+        await server.freezeQueryIndex()
+
+        try await backend.delete(messageIDs: ["newsletter"], sourceID: FakeJMAPServer.sourceID)
+        try await backend.flushFolder(id: FakeJMAPServer.trash.id)
+
+        #expect(await server.mailboxes(of: "newsletter") == nil)
+        #expect(try await Self.cachedIDs(in: FakeJMAPServer.trash, backend: backend, store: store).isEmpty)
+    }
+
+    @Test("emptying Trash skips nothing when another device deletes from it meanwhile, or changes nothing",
+          arguments: [2, 3])
+    func emptyingTrashReadsMovedListAgain(interruptions: Int) async throws {
+        let server = await Self.serverWithFullTrash()
+        let store = try SQLiteJMAPAccountStore.inMemory()
+        let backend = try await Self.loadedBackend(on: server, store: store)
+        await server.interruptLaterPages(interruptions) {
+            if let first = await server.emails.keys.min() { await server.remove(id: first) }
+        }
+
+        if interruptions < 3 {
+            try await backend.flushFolder(id: FakeJMAPServer.trash.id)
+            #expect(await server.emails.isEmpty)
+        } else {
+            let error = await #expect(throws: MailBackendError.self) {
+                try await backend.flushFolder(id: FakeJMAPServer.trash.id)
+            }
+            #expect(error?.localizedDescription.contains("not deleted") == true)
+            #expect(await server.destroyedIDs.isEmpty)
+        }
+    }
+
+    @Test("emptying Trash never succeeds on a server that lists only one message at a time")
+    func emptyingTrashNeedsWholeList() async throws {
+        let server = FakeJMAPServer(queryPageLimit: 1)
+        for id in ["first", "second"] {
+            await server.seed(id: id, in: ["mb-trash"])
+        }
+        let backend = server.makeBackend()
+        try await backend.connect()
+
+        await #expect(throws: MailBackendError.self) {
+            try await backend.flushFolder(id: FakeJMAPServer.trash.id)
+        }
+
+        #expect(await server.emails.count == 2)
+    }
+
+    @Test("emptying Trash keeps a message that arrives there after the user confirmed")
+    func emptyingTrashKeepsLaterMessage() async throws {
         let server = FakeJMAPServer()
         let store = try SQLiteJMAPAccountStore.inMemory()
         await server.seed(id: "newsletter", in: ["mb-trash"])
         let backend = try await Self.loadedBackend(on: server, store: store)
-        await server.keepInQueryIndex(["ghost"])
+        await server.interruptDestroys {
+            await server.seed(id: "later", in: ["mb-trash"])
+            _ = try await backend.messages(in: FakeJMAPServer.trash, pageToken: nil)
+        }
 
         try await backend.flushFolder(id: FakeJMAPServer.trash.id)
 
-        #expect(await server.destroyedIDs == ["newsletter"])
-        #expect(try await Self.cachedIDs(in: FakeJMAPServer.trash, backend: backend, store: store).isEmpty)
+        #expect(await server.emails.keys.sorted() == ["later"])
+        #expect(try await Self.cachedIDs(in: FakeJMAPServer.trash, backend: backend, store: store) == ["later"])
     }
 
-    @Test("emptying Trash reports messages the server lists there but files elsewhere")
-    func emptyingTrashReportsMessagesFiledElsewhere() async throws {
+    @Test("emptying Trash keeps a restored message that the query index still lists there")
+    func emptyingTrashKeepsRestoredMessage() async throws {
         let server = FakeJMAPServer()
         let store = try SQLiteJMAPAccountStore.inMemory()
-        await server.seed(id: "restored", in: ["mb-inbox"])
+        await server.seed(id: "restored", in: ["mb-trash"])
         let backend = try await Self.loadedBackend(on: server, store: store)
-        await server.keepInQueryIndex(["restored", "ghost"])
+        await server.freezeQueryIndex()
+        await server.refile(id: "restored", in: ["mb-inbox"])
 
-        let error = await #expect(throws: MailBackendError.self) {
-            try await backend.flushFolder(id: FakeJMAPServer.trash.id)
-        }
+        try await backend.flushFolder(id: FakeJMAPServer.trash.id)
 
-        #expect(error?.localizedDescription.contains("serverFail") == true)
         #expect(await server.mailboxes(of: "restored") == ["mb-inbox"])
+        #expect(try await Self.cachedIDs(in: FakeJMAPServer.inbox, backend: backend, store: store) == ["restored"])
+        #expect(try await Self.cachedIDs(in: FakeJMAPServer.trash, backend: backend, store: store).isEmpty)
     }
 }

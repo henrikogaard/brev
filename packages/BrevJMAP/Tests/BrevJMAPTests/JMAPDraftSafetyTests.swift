@@ -163,6 +163,8 @@ struct JMAPDraftSafetyTests {
         try await backend.connect()
         let draft = try await backend.save(draft: Self.newDraft(on: backend))
         let remoteID = try #require(draft.remoteID)
+        _ = try await backend.messages(in: FakeJMAPServer.drafts, pageToken: nil)
+        #expect(backend.loadedMessageIDs(in: FakeJMAPServer.drafts.id) == [remoteID])
         await server.sendElsewhere(id: remoteID)
         _ = try await backend.messages(in: FakeJMAPServer.sent, pageToken: nil)
 
@@ -171,7 +173,7 @@ struct JMAPDraftSafetyTests {
         #expect(await server.mailboxes(of: remoteID) == ["mb-sent"])
         #expect(await !server.destroyedIDs.contains(remoteID))
         for (folder, isListed) in [(FakeJMAPServer.sent, true), (FakeJMAPServer.drafts, false)] {
-            let memory = try await backend.cachedMessageHeaders(in: folder, sourceID: Self.sourceID).map(\.id)
+            let memory = backend.loadedMessageIDs(in: folder.id)
             let disk = try await store.headers(accountID: backend.account.id, folderID: folder.id, limit: nil, since: nil)
             #expect(memory.contains(remoteID) == isListed)
             #expect(disk.contains { $0.id == remoteID } == isListed)
@@ -244,8 +246,7 @@ struct JMAPDraftSafetyTests {
 
         let expected = try [remoteID, #require(saved.remoteID)].sorted()
         #expect(await server.emails.keys.sorted() == expected)
-        let memory = try await backend.cachedMessageHeaders(in: FakeJMAPServer.drafts, sourceID: Self.sourceID)
-        #expect(memory.map(\.id).sorted() == expected)
+        #expect(backend.loadedMessageIDs(in: FakeJMAPServer.drafts.id).sorted() == expected)
         let disk = try await store.headers(
             accountID: backend.account.id, folderID: FakeJMAPServer.drafts.id, limit: nil, since: nil
         )

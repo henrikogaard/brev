@@ -159,8 +159,6 @@ public protocol JMAPAccountStore: Sendable {
     /// returning removed message IDs grouped by the folder IDs they belonged to.
     @discardableResult
     func removeMessages(accountID: String, messageIDs: [String]) async throws -> [String: [String]]
-    /// Atomically removes all cached headers for `folderID` under `accountID`.
-    func removeFolderHeaders(accountID: String, folderID: String) async throws
     /// Atomically removes all cached headers across every folder for `accountID` (used on `cannotCalculateChanges`).
     func clearAllHeaders(accountID: String) async throws
     /// Transactionally mutates cached headers for `messageIDs` across all folders and returns affected folder IDs.
@@ -774,20 +772,6 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
                     )
                 }
                 return removedByFolder
-            }
-        }
-    }
-
-    /// Atomically removes all cached headers for `folderID` under `accountID`.
-    public func removeFolderHeaders(accountID: String, folderID: String) async throws {
-        try validateIdentifier(accountID)
-        try validateIdentifier(folderID)
-        try lock.withLock {
-            try inTransaction {
-                try execute(
-                    "DELETE FROM jmap_headers WHERE account_id = ? AND folder_id = ?;",
-                    bindings: [.text(accountID), .text(folderID)]
-                )
             }
         }
     }

@@ -506,43 +506,20 @@ public final class JMAPBackend: MailBackend,
 
     /// Empties a mailbox (such as Trash or Junk), destroying the emails that are filed nowhere else.
     ///
-    /// Respects server-advertised batch limits, loops from position 0 until the folder is genuinely
-    /// empty (even when the server caps query pages), and verifies progress in every round. A query index
-    /// that lags behind can keep listing an email Brev has handled, so only an email not seen before counts.
+    /// Lists the whole folder before it deletes anything, so a query index that lags behind the deletes
+    /// cannot hide what is left, and mail that arrives meanwhile stays. The index can also lack an email
+    /// filed here a moment ago, so cached rows are included. An email that turns out to be filed elsewhere
+    /// is kept.
     public func flushFolder(id: Folder.ID) async throws {
         let (session, accountId) = try requireConnectedSession()
-        let batchLimit = Self.purgeBatchLimit(for: session)
         do {
-            var handledIDs: Set<String> = []
-            while true {
+            let stored = try await store?.headers(accountID: account.id, folderID: id, limit: nil, since: nil) ?? []
+            let cached = Set(loadedMessageIDs(in: id)).union(stored.map(\.id))
+            let listed = try await client.listEmailIDs(session: session, accountId: accountId, mailboxID: id)
+            for chunk in Self.chunked(cached.union(listed).sorted(), maxSize: Self.purgeBatchLimit(for: session)) {
                 try Task.checkCancellation()
-                let query = try await client.queryEmailIDs(
-                    session: session,
-                    accountId: accountId,
-                    filter: ["inMailbox": .string(id)],
-                    position: 0,
-                    limit: batchLimit
-                )
-                guard !query.ids.isEmpty else { break }
-
-                let handledBefore = handledIDs.count
-                for chunk in Self.chunked(query.ids, maxSize: batchLimit) {
-                    let leftAlone = try await purge(chunk, from: id, session: session, accountId: accountId)
-                    handledIDs.formUnion(Set(chunk).subtracting(leftAlone))
-                }
-                if handledIDs.count > handledBefore { continue }
-                guard handledIDs.isSuperset(of: query.ids) else {
-                    throw JMAPError.methodError(
-                        type: "serverFail",
-                        description: "Email/set destroy made no progress"
-                    )
-                }
-                break
+                _ = try await purge(chunk, from: id, session: session, accountId: accountId)
             }
-            lock.withLock {
-                headersByFolderID[id] = []
-            }
-            try await store?.removeFolderHeaders(accountID: account.id, folderID: id)
             broadcast(.folderRefreshed(folderID: id))
         } catch let error as JMAPError {
             recordSyncFailure(error)
@@ -1778,6 +1755,11 @@ public final class JMAPBackend: MailBackend,
             return try await store.headers(accountID: account.id, folderID: folder.id, limit: nil, since: nil)
         }
         return lock.withLock { headersByFolderID[folder.id] ?? [] }
+    }
+
+    /// IDs of the rows loaded in memory for `folderID`. The rows on disk can include pages not loaded yet.
+    func loadedMessageIDs(in folderID: Folder.ID) -> [MessageHeader.ID] {
+        lock.withLock { (headersByFolderID[folderID] ?? []).map(\.id) }
     }
 
     /// Returns at most `limit` newest locally cached headers in `folder` (optionally on or after `since`)
