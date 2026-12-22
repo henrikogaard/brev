@@ -197,67 +197,45 @@ public struct GooglePeopleContactWriter: Sendable {
         try requireSuccess(response, data: nil, allowed: [200, 204, 404])
     }
 
-    /// Outcome of a photo write — the latest etag plus the photo URL
-    /// Google reports (nil after a delete or when only the default
-    /// placeholder remains).
-    public struct PhotoWriteResult: Sendable, Hashable {
-        public let etag: String?
-        public let photoURL: String?
-
-        public init(etag: String?, photoURL: String?) {
-            self.etag = etag
-            self.photoURL = photoURL
-        }
-    }
-
     /// Uploads contact photo bytes — never part of updatePersonFields.
+    /// Returns the contact as Google has it afterwards, or nil when the
+    /// answer does not say.
     public func updatePhoto(
         _ contact: PIMContact,
         photoData: Data,
         accessToken: String
-    ) async throws -> PhotoWriteResult {
-        var request = try photoRequest(
-            contact,
+    ) async throws -> PIMContact? {
+        var request = try jsonRequest(
+            url: photoActionURL(for: contact, action: "updateContactPhoto"),
             method: "PATCH",
-            action: "updateContactPhoto",
             accessToken: accessToken
         )
-        request.httpBody = try JSONSerialization.data(
-            withJSONObject: ["photoBytes": photoData.base64EncodedString()]
-        )
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "photoBytes": photoData.base64EncodedString(),
+            "personFields": GooglePeopleContactSync.personFields,
+        ])
         let (data, response) = try await send(request)
         try requireSuccess(response, data: data, allowed: 200 ..< 300)
-        return try parsePhotoResult(data)
+        return try parsePhotoAnswer(data, for: contact)
     }
 
     /// Removes the contact photo. A remote 404 counts as done — the
-    /// photo-less end state already holds.
+    /// photo-less end state already holds. Returns the contact as Google
+    /// has it afterwards, or nil when the answer does not say.
     public func deletePhoto(
         _ contact: PIMContact,
         accessToken: String
-    ) async throws -> PhotoWriteResult {
-        let request = try photoRequest(
-            contact,
-            method: "DELETE",
-            action: "deleteContactPhoto",
-            accessToken: accessToken
-        )
+    ) async throws -> PIMContact? {
+        var url = try photoActionURL(for: contact, action: "deleteContactPhoto")
+        url.append(queryItems: [URLQueryItem(name: "personFields", value: GooglePeopleContactSync.personFields)])
+        let request = try jsonRequest(url: url, method: "DELETE", accessToken: accessToken)
         let (data, response) = try await send(request)
         try requireSuccess(response, data: data, allowed: [200, 204, 404])
-        // A 404 answers an empty body — the end state is photo-free.
-        guard response.statusCode != 404, !data.isEmpty else {
-            return PhotoWriteResult(etag: nil, photoURL: nil)
-        }
-        return try parsePhotoResult(data)
+        return response.statusCode == 404 ? nil : try parsePhotoAnswer(data, for: contact)
     }
 
-    /// The shared request builder for the two contacts photo actions.
-    private func photoRequest(
-        _ contact: PIMContact,
-        method: String,
-        action: String,
-        accessToken: String
-    ) throws -> URLRequest {
+    /// The address of one of the two contacts photo actions.
+    private func photoActionURL(for contact: PIMContact, action: String) throws -> URL {
         let resourceName = contact.providerItemKey
         guard !resourceName.isEmpty,
               let encoded = resourceName.addingPercentEncoding(
@@ -269,42 +247,22 @@ public struct GooglePeopleContactWriter: Sendable {
         else {
             throw WriteError.invalidResponse
         }
-        return try jsonRequest(
-            url: url,
-            method: method,
-            accessToken: accessToken
-        )
+        return url
     }
 
-    /// Reads the nested `person` from a photo action's response — its
-    /// etag and the first non-default https photo URL.
-    private func parsePhotoResult(
-        _ data: Data
-    ) throws -> PhotoWriteResult {
-        guard let json = try? JSONSerialization.jsonObject(with: data)
-            as? [String: Any],
-            let person = json["person"] as? [String: Any]
-        else {
+    /// Reads the nested `person` from a photo action's response. Google
+    /// leaves it out unless the request names `personFields`, so a success
+    /// without it is still a success.
+    private func parsePhotoAnswer(_ data: Data, for contact: PIMContact) throws -> PIMContact? {
+        guard !data.isEmpty else { return nil }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw WriteError.invalidResponse
         }
-        return PhotoWriteResult(
-            etag: person["etag"] as? String,
-            photoURL: Self.photoURL(from: person)
-        )
-    }
-
-    /// The first non-default https photo URL on a Person — the same
-    /// filter the sync path applies.
-    static func photoURL(from person: [String: Any]) -> String? {
-        let photos = person["photos"] as? [[String: Any]] ?? []
-        for photo in photos {
-            guard photo["default"] as? Bool != true,
-                  let url = photo["url"] as? String,
-                  url.lowercased().hasPrefix("https://")
-            else { continue }
-            return url
+        let saved = (json["person"] as? [String: Any]).flatMap {
+            GooglePeopleContactSync.contact(from: $0, sourceID: contact.sourceID)
         }
-        return nil
+        // Google can give a contact a new resource name. The next sync sorts that out.
+        return saved?.providerItemKey == contact.providerItemKey ? saved : nil
     }
 
     // MARK: - Body mapping

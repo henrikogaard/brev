@@ -89,6 +89,21 @@ public enum PIMOfflineWriteErrorClassifier {
 
 // MARK: - Queued operation & conflict models
 
+/// What an edit does to the photo of a Google contact, which goes to Google in a request of its own.
+/// `replacing` is the address of the server's photo when the user made the change.
+enum PIMContactPhotoChange: Codable, Sendable, Equatable {
+    case keep
+    case set(replacing: String?)
+    case remove(replacing: String?)
+
+    var replacedPhotoURL: String? {
+        switch self {
+        case .keep: nil
+        case .set(let url), .remove(let url): url
+        }
+    }
+}
+
 /// One pending Calendar, Contacts, or Tasks write captured while offline.
 ///
 /// Strictly scoped to a single `sourceID` so replay and source removal stay
@@ -316,8 +331,11 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
     /// Set on disk before a create is sent and cleared by its answer. After a crash it tells that
     /// the server may already have the item.
     var isSending = false
-    /// An `.updateContact` that uploads only the photo. Its other fields can be older than later edits.
+    /// An `.updateContact` that changes only the photo. Its other fields can be older than later edits.
     var isPhotoOnly = false
+    /// What an `.updateContact` does to the photo. The payload cannot tell, because a contact without a
+    /// photo may never have had one. `nil` in queue files from before Brev recorded it.
+    var photoChange: PIMContactPhotoChange?
     /// Writable task content fields that this offline operation left unchanged
     /// relative to the cached record at enqueue time, so replay preserves any
     /// canonical updates produced by earlier queued operations on those fields.
@@ -375,6 +393,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         case isMoveCleanup
         case isSending
         case isPhotoOnly
+        case photoChange
         case preservedUnchangedTaskFields
         case preservesUnchangedDueOnReplay
     }
@@ -394,6 +413,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         isMoveCleanup = try container.decodeIfPresent(Bool.self, forKey: .isMoveCleanup) ?? false
         isSending = try container.decodeIfPresent(Bool.self, forKey: .isSending) ?? false
         isPhotoOnly = try container.decodeIfPresent(Bool.self, forKey: .isPhotoOnly) ?? false
+        photoChange = try container.decodeIfPresent(PIMContactPhotoChange.self, forKey: .photoChange)
         resolveLatestPrecondition = try container.decodeIfPresent(Bool.self, forKey: .resolveLatestPrecondition) ?? false
         var fields = try container.decodeIfPresent(
             Set<PIMOfflinePreservedTaskField>.self,
@@ -420,6 +440,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         if isMoveCleanup { try container.encode(true, forKey: .isMoveCleanup) }
         if isSending { try container.encode(true, forKey: .isSending) }
         if isPhotoOnly { try container.encode(true, forKey: .isPhotoOnly) }
+        try container.encodeIfPresent(photoChange, forKey: .photoChange)
         try container.encode(resolveLatestPrecondition, forKey: .resolveLatestPrecondition)
         try container.encode(preservedUnchangedTaskFields, forKey: .preservedUnchangedTaskFields)
         try container.encode(preservesUnchangedDueOnReplay, forKey: .preservesUnchangedDueOnReplay)
@@ -456,6 +477,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
             preservedUnchangedTaskFields: preservedUnchangedTaskFields
         )
         updated.isPhotoOnly = isPhotoOnly
+        updated.photoChange = photoChange
         return updated
     }
 
@@ -760,13 +782,29 @@ public actor PIMOfflineWriteQueue {
     }
 
     /// Where a photo waits for the contact that `operation` changes. A photo is sent without an ETag
-    /// and gets a new one. An edit sent after it would no longer notice a change made elsewhere.
+    /// and gets a new one, which an edit from before it does not know. The edit would be refused.
     private static func photoPosition(
         for operation: PIMOfflineWriteOperation,
         in list: [PIMOfflineWriteOperation]
     ) -> Int? {
         guard !operation.isPhotoOnly, let key = operation.payload.targetProviderItemKey else { return nil }
         return list.firstIndex { $0.isPhotoOnly && $0.payload.targetProviderItemKey == key }
+    }
+
+    /// Drops the photo changes that wait or were refused for the contact, because the user has made
+    /// another choice since. `latest` is that choice when it waits too.
+    func dropPhotoChanges(of contact: PIMContact, except latest: UUID?) {
+        func isReplaced(_ operation: PIMOfflineWriteOperation) -> Bool {
+            operation.isPhotoOnly && operation.id != latest
+                && operation.payload.targetProviderItemKey == contact.providerItemKey
+        }
+        guard let pending = try? loadPending(for: contact.sourceID),
+              let conflicts = try? loadConflicts(for: contact.sourceID),
+              pending.contains(where: isReplaced) || conflicts.contains(where: { isReplaced($0.operation) })
+        else { return }
+        keepPending(pending.filter { !isReplaced($0) }, for: contact.sourceID)
+        try? saveConflicts(conflicts.filter { !isReplaced($0.operation) }, for: contact.sourceID)
+        changeBroadcaster.emit()
     }
 
     /// Pending writes for one source, in strict FIFO order.
@@ -1017,8 +1055,14 @@ public actor PIMOfflineWriteQueue {
             // from earlier operations are visible and concurrent source purges
             // stop replay immediately.
             let currentPending = (try? loadPending(for: sourceID)) ?? []
-            guard var op = currentPending.first(where: { $0.id == opID }) else {
-                break
+            guard let position = currentPending.firstIndex(where: { $0.id == opID }) else {
+                // Another photo has taken its place, or the source is gone with its whole queue.
+                continue
+            }
+            var op = currentPending[position]
+            if op.isPhotoOnly, currentPending[..<position].contains(where: { Self.photoPosition(for: $0, in: [op]) != nil }) {
+                // An edit to the contact came in during this pass. The photo follows it in the next one.
+                continue
             }
 
             let waitsForCreate = op.payload.targetProviderItemKey.map(PIMOfflineWriteOperation.isOfflinePendingKey) == true

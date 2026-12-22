@@ -259,9 +259,13 @@ public actor PIMContactSyncService {
                 sourceID: operation.sourceID
             ).filter { $0.providerItemKey == itemKey }
         }
-        let others = try await contactStore
-            .contacts(for: operation.sourceID)
-            .filter { $0.id != operation.localItemID && $0.providerItemKey != itemKey }
+        let cached = try await contactStore.contacts(for: operation.sourceID)
+        if case .updateContact(let discarded) = operation.payload,
+           try await coordinator.source(id: operation.sourceID)?.provider == .google {
+            // Another photo than the discarded one still waits.
+            current = Self.keepingUnsentPhotos(in: current, from: cached.filter { $0.photoData != discarded.photoData })
+        }
+        let others = cached.filter { $0.id != operation.localItemID && $0.providerItemKey != itemKey }
         try await contactStore.saveContacts(others + current, for: operation.sourceID)
     }
 
@@ -495,15 +499,7 @@ public actor PIMContactSyncService {
     ) async throws -> (upserted: Int, removed: Int) {
         let all = try await contactStore.contacts(for: source.id)
         var result = result
-        if source.provider == .google {
-            // Google never returns the bytes of a photo. When it has no photo either, the cached
-            // bytes still wait to be sent.
-            let unsent = all.filter { $0.photoURL == nil && $0.photoData != nil }
-            for index in result.contacts.indices where result.contacts[index].photoURL == nil {
-                let key = result.contacts[index].providerItemKey
-                result.contacts[index].photoData = unsent.first { $0.providerItemKey == key }?.photoData
-            }
-        }
+        if source.provider == .google { result.contacts = Self.keepingUnsentPhotos(in: result.contacts, from: all) }
         let inScope = all.filter(scopeFilter)
         let outOfScope = all.filter { !scopeFilter($0) }
 
@@ -540,6 +536,18 @@ public actor PIMContactSyncService {
             for: source.id
         )
         return (result.contacts.count, result.removedItemKeys.count)
+    }
+
+    /// Google never returns the bytes of a photo. When it has no photo either, the cached bytes
+    /// still wait to be sent.
+    private static func keepingUnsentPhotos(in contacts: [PIMContact], from cached: [PIMContact]) -> [PIMContact] {
+        let unsent = cached.filter { $0.photoURL == nil && $0.photoData != nil }
+        return contacts.map { contact in
+            guard contact.photoURL == nil else { return contact }
+            var kept = contact
+            kept.photoData = unsent.first { $0.providerItemKey == contact.providerItemKey }?.photoData
+            return kept
+        }
     }
 
     /// Drops cached records an incoming item supersedes by identity:

@@ -274,17 +274,9 @@ public actor PIMContactWriteService {
             draft.providerVersion = result.etag
             // Photo bytes ride their own endpoint — never the fields
             // mask. Runs after create so the resourceName exists.
-            if let photoData = draft.photoData, !photoData.isEmpty {
+            if draft.photoData?.isEmpty == false {
                 do {
-                    let photo = try await mapGoogleError {
-                        try await googleWriter.updatePhoto(
-                            draft,
-                            photoData: photoData,
-                            accessToken: token
-                        )
-                    }
-                    draft.providerVersion = photo.etag ?? draft.providerVersion
-                    draft.photoURL = photo.photoURL
+                    draft = try await sendPhotoChange(.set(replacing: nil), of: draft, token: token)
                 } catch {
                     // The contact exists now. Save it first, then deal with the photo alone.
                     photoFailure = error
@@ -356,12 +348,19 @@ public actor PIMContactWriteService {
             syncedAt: now()
         )
         try await store(stored, superseding: supersedingLocalID)
-        if let photoFailure { try await finishPhotoLater(for: stored, after: photoFailure) }
+        if let photoFailure {
+            try await finishPhotoLater(.set(replacing: nil), for: stored, after: photoFailure)
+        }
         return stored
     }
 
-    /// Queues only the photo of a Google contact whose other fields are saved.
-    private func finishPhotoLater(for contact: PIMContact, after error: any Error) async throws {
+    /// Queues only the photo change of a Google contact whose other fields are saved.
+    @discardableResult
+    private func finishPhotoLater(
+        _ change: PIMContactPhotoChange,
+        for contact: PIMContact,
+        after error: any Error
+    ) async throws -> PIMOfflineWriteOperation.ID {
         guard let offlineQueue else { throw error }
         var operation = PIMOfflineWriteOperation(
             sourceID: contact.sourceID,
@@ -371,6 +370,7 @@ public actor PIMContactWriteService {
             createdAt: now()
         )
         operation.isPhotoOnly = true
+        operation.photoChange = change
         if case .conflicted(let reason, let message) = Self.mapReplayError(error, of: operation) {
             try await offlineQueue.recordConflict(PIMOfflineWriteConflict(
                 operation: operation, reason: reason, message: message, detectedAt: now()
@@ -378,47 +378,35 @@ public actor PIMContactWriteService {
         } else {
             try await offlineQueue.enqueue(operation)
         }
+        return operation.id
     }
 
-    /// Uploads a photo that failed earlier. Only the photo is sent, and only the photo and the ETag
-    /// change in the cache, because the contact may have been edited since.
-    private func performPhotoUpload(
-        _ queued: PIMContact,
+    /// Sends a photo change that failed earlier. The user's later choices have dropped it from the
+    /// queue, so it is only left out when the contact is gone.
+    private func performPhotoChange(
+        _ change: PIMContactPhotoChange,
+        of queued: PIMContact,
         source: PIMSource,
         isRetry: Bool
-    ) async throws -> PIMOfflineWriteReplayOutcome {
+    ) async throws {
         guard source.provider == .google, queued.sourceID == source.id, canWrite(source: source, collection: nil) else {
             throw WriteError.notWritable
         }
-        guard let photoData = queued.photoData,
-              let cached = try await storedRecord(matching: queued, source: source)
-        else { return .succeeded() }
-        let isServerPhotoUnchanged = cached.photoURL == queued.photoURL
-        switch cached.photoData {
-        case photoData:
-            // A later edit has already uploaded it.
-            guard isServerPhotoUnchanged else { return .succeeded() }
-        case nil where isRetry:
-            break
-        case nil where queued.photoURL != nil && cached.photoURL != nil:
-            // A sync has dropped the bytes. Another photo on the server can be newer than this one.
-            guard isServerPhotoUnchanged else { throw WriteError.conflict }
-        default:
-            // The user has removed it or chosen another one, or the new contact has a photo by now.
-            return .succeeded()
+        guard let cached = try await storedRecord(matching: queued, source: source) else { return }
+        // Google takes a photo without an ETag. One that has appeared since can be newer than this change.
+        if !isRetry, let photoURL = cached.photoURL, photoURL != change.replacedPhotoURL { throw WriteError.conflict }
+        var target = cached
+        target.photoData = queued.photoData
+        let saved = try await sendPhotoChange(change, of: target, token: googleToken(for: source))
+        guard var current = try await storedRecord(matching: queued, source: source) else { return }
+        if current == cached {
+            current = saved
+        } else if current.photoURL == cached.photoURL, current.photoData == cached.photoData {
+            // The contact was edited or synced in the meantime. Its ETag no longer fits the answer.
+            current.photoURL = saved.photoURL
+            current.photoData = saved.photoData
         }
-        let token = try await googleToken(for: source)
-        let photo = try await mapGoogleError {
-            try await googleWriter.updatePhoto(cached, photoData: photoData, accessToken: token)
-        }
-        if var current = try await storedRecord(matching: queued, source: source) {
-            current.photoURL = photo.photoURL
-            if current.providerVersion == cached.providerVersion {
-                current.providerVersion = photo.etag ?? current.providerVersion
-            }
-            try await store(current)
-        }
-        return .succeeded(updatedVersion: photo.etag)
+        try await store(current)
     }
 
     /// The card an earlier or interrupted create left on the server, when `policy` allows taking it over.
@@ -524,10 +512,12 @@ public actor PIMContactWriteService {
         }
         let stored = try await storedRecord(matching: contact, source: source)
         let target = Self.rebased(contact, on: stored, source: source)
+        let photoChange = Self.changeToPhoto(in: target, replacing: stored, source: source)
         if let offlineQueue,
            PIMOfflineWriteOperation.isOfflinePendingKey(target.providerItemKey) {
             return try await enqueueOptimisticUpdate(
                 target,
+                photoChange: photoChange,
                 supersedingID: contact.id,
                 source: source,
                 queue: offlineQueue
@@ -536,6 +526,7 @@ public actor PIMContactWriteService {
         do {
             return try await performUpdate(
                 target,
+                photoChange: photoChange,
                 source: source,
                 supersedingID: contact.id
             )
@@ -545,6 +536,7 @@ public actor PIMContactWriteService {
             else { throw error }
             return try await enqueueOptimisticUpdate(
                 target,
+                photoChange: photoChange,
                 supersedingID: contact.id,
                 source: source,
                 queue: offlineQueue
@@ -552,8 +544,25 @@ public actor PIMContactWriteService {
         }
     }
 
+    /// What an edit does to the photo of a Google contact. CardDAV sends the photo inside the vCard.
+    private static func changeToPhoto(
+        in edit: PIMContact,
+        replacing stored: PIMContact?,
+        source: PIMSource
+    ) -> PIMContactPhotoChange {
+        guard source.provider == .google else { return .keep }
+        if let photo = edit.photoData, !photo.isEmpty {
+            // The cache has no address for a photo that is not on the server yet.
+            let isSent = stored?.photoURL != nil && stored?.photoData == photo
+            return isSent ? .keep : .set(replacing: stored?.photoURL)
+        }
+        let hadPhoto = stored?.photoURL != nil || stored?.photoData != nil
+        return edit.photoURL == nil && hadPhoto ? .remove(replacing: stored?.photoURL) : .keep
+    }
+
     private func enqueueOptimisticUpdate(
         _ target: PIMContact,
+        photoChange: PIMContactPhotoChange,
         supersedingID: PIMContact.ID,
         source: PIMSource,
         queue: PIMOfflineWriteQueue
@@ -565,23 +574,25 @@ public actor PIMContactWriteService {
                 revisedAt: now()
             )
         }
+        if photoChange != .keep { optimistic.photoURL = nil }
         optimistic.syncedAt = now()
         let record = reanchored(optimistic)
         try await store(record, superseding: supersedingID)
-        try await queue.enqueue(
-            PIMOfflineWriteOperation(
-                sourceID: source.id,
-                payload: .updateContact(contact: record),
-                localItemID: record.id,
-                itemTitle: record.displayName,
-                createdAt: now()
-            )
+        var operation = PIMOfflineWriteOperation(
+            sourceID: source.id,
+            payload: .updateContact(contact: record),
+            localItemID: record.id,
+            itemTitle: record.displayName,
+            createdAt: now()
         )
+        operation.photoChange = photoChange
+        try await queue.enqueue(operation)
         return record
     }
 
     private func performUpdate(
         _ contact: PIMContact,
+        photoChange: PIMContactPhotoChange,
         source: PIMSource,
         supersedingID: PIMContact.ID?
     ) async throws -> PIMContact {
@@ -597,15 +608,18 @@ public actor PIMContactWriteService {
                 )
             }
             updated.providerVersion = result.etag
+            if photoChange == .keep {
+                // Another change may have sent the photo since this one was made.
+                let current = try await storedRecord(matching: updated, source: source) ?? updated
+                updated.photoURL = current.photoURL
+                updated.photoData = current.photoData
+            }
             do {
-                updated = try await applyGooglePhotoChange(
-                    to: updated,
-                    source: source,
-                    token: token
-                )
-            } catch where updated.photoData?.isEmpty == false {
+                updated = try await sendPhotoChange(photoChange, of: updated, token: token)
+            } catch {
                 // The other fields are saved now, so sending them again would only meet a new ETag.
                 photoFailure = error
+                updated.photoURL = nil
             }
         case .cardDAV:
             let credential = try await davCredential(for: source)
@@ -628,53 +642,41 @@ public actor PIMContactWriteService {
         updated.syncedAt = now()
         let record = reanchored(updated)
         try await store(record, superseding: supersedingID)
-        if let photoFailure { try await finishPhotoLater(for: record, after: photoFailure) }
+        if photoChange != .keep {
+            var waiting: PIMOfflineWriteOperation.ID?
+            if let photoFailure { waiting = try await finishPhotoLater(photoChange, for: record, after: photoFailure) }
+            await offlineQueue?.dropPhotoChanges(of: record, except: waiting)
+        }
         return record
     }
 
-    /// Applies a photo change on Google after the field update: bytes
-    /// upload through updateContactPhoto, removal through
-    /// deleteContactPhoto — keyed on the stored record so a contact
-    /// that never had a photo sends nothing. CardDAV needs no separate
-    /// call — PHOTO regenerates inside the merged vCard.
-    private func applyGooglePhotoChange(
-        to updated: PIMContact,
-        source: PIMSource,
+    /// Sends the photo of a Google contact after its other fields and
+    /// returns the contact as it is then. The new ETag covers every
+    /// field, so it is only used together with the content Google sent
+    /// with it. Alone it would hide a change from another device.
+    private func sendPhotoChange(
+        _ change: PIMContactPhotoChange,
+        of contact: PIMContact,
         token: String
     ) async throws -> PIMContact {
-        var contact = updated
-        if let photoData = contact.photoData, !photoData.isEmpty {
-            let photo = try await mapGoogleError {
-                try await googleWriter.updatePhoto(
-                    contact,
-                    photoData: photoData,
-                    accessToken: token
-                )
-            }
-            contact.providerVersion = photo.etag ?? contact.providerVersion
-            contact.photoURL = photo.photoURL
+        let answer: PIMContact?
+        switch change {
+        case .keep:
             return contact
-        }
-        guard contact.photoURL == nil else { return contact }
-        // The caller's record id may predate a re-keyed write; match
-        // the resolved provider key as well so the live row is found.
-        let stored = try await contactStore.contacts(for: source.id)
-            .first {
-                $0.id == contact.id
-                    || $0.providerItemKey == contact.providerItemKey
+        case .set:
+            answer = try await mapGoogleError {
+                try await googleWriter.updatePhoto(contact, photoData: contact.photoData ?? Data(), accessToken: token)
             }
-        let storedHadPhoto = stored?.photoURL != nil
-            || stored?.photoData != nil
-        guard storedHadPhoto else { return contact }
-        let photo = try await mapGoogleError {
-            try await googleWriter.deletePhoto(
-                contact,
-                accessToken: token
-            )
+        case .remove:
+            answer = try await mapGoogleError {
+                try await googleWriter.deletePhoto(contact, accessToken: token)
+            }
         }
-        contact.providerVersion = photo.etag ?? contact.providerVersion
-        contact.photoURL = nil
-        return contact
+        var saved = answer ?? contact
+        saved.photoURL = answer?.photoURL
+        saved.photoData = contact.photoData
+        saved.syncedAt = now()
+        return saved
     }
 
     // MARK: - Delete
@@ -844,14 +846,18 @@ public actor PIMContactWriteService {
                 )
 
             case .updateContact(let queued) where operation.isPhotoOnly:
-                return try await performPhotoUpload(
-                    queued, source: source, isRetry: context.resolveLatestPrecondition
+                try await performPhotoChange(
+                    operation.photoChange ?? .set(replacing: queued.photoURL),
+                    of: queued, source: source, isRetry: context.resolveLatestPrecondition
                 )
+                // No ETag, because an edit that came in meanwhile must notice a change from another device.
+                return .succeeded()
 
             case .updateContact(let pending):
                 let (contact, storedID) = try await replayTarget(pending, source: source, context: context)
                 let saved = try await performUpdate(
                     contact,
+                    photoChange: queuedPhotoChange(of: operation, contact: contact, source: source),
                     source: source,
                     supersedingID: storedID ?? pending.id
                 )
@@ -883,6 +889,20 @@ public actor PIMContactWriteService {
             }
             return Self.mapReplayError(error, of: operation)
         }
+    }
+
+    /// Queue files from before Brev recorded the change hold photo bytes only when they are to be
+    /// sent. A removal can only be seen in the cache.
+    private func queuedPhotoChange(
+        of operation: PIMOfflineWriteOperation,
+        contact: PIMContact,
+        source: PIMSource
+    ) async throws -> PIMContactPhotoChange {
+        if let change = operation.photoChange { return change }
+        if contact.photoData?.isEmpty == false { return .set(replacing: contact.photoURL) }
+        return try await Self.changeToPhoto(
+            in: contact, replacing: storedRecord(matching: contact, source: source), source: source
+        )
     }
 
     private static func mapReplayError(
