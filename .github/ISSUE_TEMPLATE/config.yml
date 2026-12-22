@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/henrikogaard/brev/security/advisories/new
+    about: Report it privately. Do not open a public issue.
+  - name: Get a crash report
+    url: https://github.com/henrikogaard/brev/blob/main/docs/support.md
+    about: How to find a crash report or Brev's log, and what to remove first.
