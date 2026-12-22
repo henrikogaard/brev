@@ -256,6 +256,23 @@
         }
       }
     },
+    "Brev could not find the Deleted Items folder in this mailbox, so nothing was deleted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev could not find the Deleted Items folder in this mailbox, so nothing was deleted."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fant ikke mappen Slettede elementer i denne postkassen, så ingenting ble slettet."
+          }
+        }
+      }
+    },
     "Enter a valid shared mailbox email address.": {
       "extractionState": "manual",
       "localizations": {

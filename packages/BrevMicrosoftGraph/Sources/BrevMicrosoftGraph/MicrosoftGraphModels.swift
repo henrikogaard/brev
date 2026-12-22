@@ -435,6 +435,9 @@ public struct MicrosoftGraphMailFolder: Sendable, Hashable, Codable, Identifiabl
         )
     }
 
+    /// Well-known names Brev resolves to folder IDs, because display names follow the mailbox language.
+    public static let wellKnownNames = ["inbox", "sentitems", "drafts", "deleteditems", "junkemail", "archive"]
+
     /// Maps a Microsoft Graph well-known folder name to `FolderRole`.
     public static func role(forWellKnownName name: String) -> FolderRole? {
         switch name {
@@ -453,6 +456,33 @@ public struct MicrosoftGraphMailFolder: Sendable, Hashable, Codable, Identifiabl
         default:
             return nil
         }
+    }
+}
+
+extension Folder {
+    /// Applies resolved well-known folder IDs, which outrank localized or user-chosen display names.
+    ///
+    /// A folder that only looks like a role by name becomes `.custom` once another folder owns that role.
+    func applyingWellKnownFolderIDs(_ folderIDsByName: [String: String]) -> Folder {
+        var resolvedRole = role
+        for (name, folderID) in folderIDsByName {
+            guard let knownRole = MicrosoftGraphMailFolder.role(forWellKnownName: name) else { continue }
+            if folderID == id {
+                resolvedRole = knownRole
+                break
+            }
+            if knownRole == role {
+                resolvedRole = .custom
+            }
+        }
+        return Folder(
+            id: id,
+            name: name,
+            role: resolvedRole,
+            parentID: parentID,
+            unreadCount: unreadCount,
+            totalCount: totalCount
+        )
     }
 }
 

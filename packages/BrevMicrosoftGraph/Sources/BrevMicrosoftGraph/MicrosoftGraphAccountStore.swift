@@ -112,6 +112,12 @@ public protocol MicrosoftGraphAccountStore: Sendable {
     /// Removes deleted folders (and their cached message delta links) for one account and mailbox scope.
     func removeFolders(ids: [String], accountID: String, mailboxKey: String) async throws
 
+    /// Reads the resolved folder IDs, keyed by Exchange well-known folder name.
+    func wellKnownFolderIDs(accountID: String, mailboxKey: String) async throws -> [String: String]
+
+    /// Persists the folder ID that Graph resolved for one Exchange well-known folder name.
+    func setWellKnownFolderID(_ folderID: String, name: String, accountID: String, mailboxKey: String) async throws
+
     // MARK: Messages
 
     /// Upserts message headers into the local index for one account and mailbox scope.

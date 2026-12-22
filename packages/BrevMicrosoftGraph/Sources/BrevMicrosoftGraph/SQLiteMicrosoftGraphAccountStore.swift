@@ -245,6 +245,33 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         }
     }
 
+    public func wellKnownFolderIDs(accountID: String, mailboxKey: String) async throws -> [String: String] {
+        var folderIDs: [String: String] = [:]
+        for name in MicrosoftGraphMailFolder.wellKnownNames {
+            folderIDs[name] = try await readDeltaLink(
+                accountID: accountID,
+                mailboxKey: mailboxKey,
+                scopeKey: Self.wellKnownFolderScopeKey(name)
+            )
+        }
+        return folderIDs
+    }
+
+    public func setWellKnownFolderID(
+        _ folderID: String,
+        name: String,
+        accountID: String,
+        mailboxKey: String
+    ) async throws {
+        try validate(folderID)
+        try await writeDeltaLink(
+            folderID,
+            accountID: accountID,
+            mailboxKey: mailboxKey,
+            scopeKey: Self.wellKnownFolderScopeKey(name)
+        )
+    }
+
     // MARK: Messages
 
     public func upsertMessages(_ headers: [MessageHeader], accountID: String, mailboxKey: String) async throws {
@@ -1597,6 +1624,12 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
 
     private static func messageDeltaScopeKey(_ folderID: String) -> String {
         "folder:\(folderID)"
+    }
+
+    // `graph_delta_links` holds one sync value per scope key. Folder IDs share it so an older Brev build
+    // can still open the cache, which a schema version bump would prevent.
+    private static func wellKnownFolderScopeKey(_ name: String) -> String {
+        "wellknown:\(name)"
     }
 
     private func explainPlan(_ sql: String) throws -> [String] {

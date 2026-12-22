@@ -372,6 +372,10 @@ public protocol MicrosoftGraphClientProtocol: Sendable {
         deltaLink: String?
     ) async throws -> MicrosoftGraphFolderDeltaResult
 
+    /// Resolves a well-known folder name (`deleteditems`, `inbox`, ...) to its folder ID in any mailbox language.
+    /// Returns `nil` when the mailbox has no such folder or the user cannot open it.
+    func wellKnownFolderID(_ name: String, scope: MicrosoftGraphMailboxScope) async throws -> String?
+
     /// Creates a top-level or nested child mail folder.
     func createFolder(
         name: String,
@@ -675,6 +679,28 @@ public final class MicrosoftGraphClient: MicrosoftGraphClientProtocol, Sendable 
             removedIDs: removedIDs,
             deltaLink: finalDeltaLink
         )
+    }
+
+    /// Resolves a well-known folder name to its folder ID, or `nil` when it is missing or not accessible.
+    ///
+    /// Graph v1.0 returns display names in the mailbox language and no well-known name, so the name has
+    /// to be resolved through the request path.
+    public func wellKnownFolderID(
+        _ name: String,
+        scope: MicrosoftGraphMailboxScope = .me
+    ) async throws -> String? {
+        let prefix = try scopePathPrefix(for: scope)
+        let encodedName = MicrosoftGraphURLValidator.percentEncodePathSegment(name)
+        let url = try endpointURL(
+            path: "\(prefix)/mailFolders/\(encodedName)",
+            queryItems: [URLQueryItem(name: "$select", value: "id")]
+        )
+        do {
+            let folder: MicrosoftGraphMailFolder = try await sendJSON(url: url, method: "GET")
+            return folder.id
+        } catch MicrosoftGraphError.notFound, MicrosoftGraphError.forbidden {
+            return nil
+        }
     }
 
     /// Creates a top-level or nested child mail folder.

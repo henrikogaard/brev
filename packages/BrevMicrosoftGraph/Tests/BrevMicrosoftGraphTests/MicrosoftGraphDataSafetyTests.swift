@@ -107,4 +107,132 @@ struct MicrosoftGraphDataSafetyTests {
         }
         #expect(error?.isNetwork == true)
     }
+
+    // MARK: Localized folder names
+
+    struct LocalizedMailbox: Sendable, CustomTestStringConvertible {
+        let testDescription: String
+        let names: [String: String]
+    }
+
+    static let localizedMailboxes = [
+        LocalizedMailbox(testDescription: "Swedish", names: [
+            "inbox": "Inkorgen", "sentitems": "Skickat", "drafts": "Utkast",
+            "deleteditems": "Borttagna objekt", "junkemail": "Skräppost", "archive": "Arkiv"
+        ]),
+        LocalizedMailbox(testDescription: "German", names: [
+            "inbox": "Posteingang", "sentitems": "Gesendete Elemente", "drafts": "Entwürfe",
+            "deleteditems": "Gelöschte Elemente", "junkemail": "Junk-E-Mail", "archive": "Archiv"
+        ])
+    ]
+
+    /// Graph v1.0 returns display names in the mailbox language and no well-known name.
+    private static func seed(_ mailbox: LocalizedMailbox, on client: MockGraphClient) async {
+        let ids = Dictionary(uniqueKeysWithValues: mailbox.names.keys.map { ($0, "AAMkAG-\($0)") })
+        let folders = mailbox.names.map { MicrosoftGraphMailFolder(id: "AAMkAG-\($0.key)", displayName: $0.value) }
+        // A folder the user happened to name Trash must never stand in for Deleted Items.
+        await client.setFolders(folders + [MicrosoftGraphMailFolder(id: "AAMkAG-user", displayName: "Trash")], wellKnown: ids)
+        await client.seedMessages([message("m1", in: "AAMkAG-inbox"), message("m2", in: "AAMkAG-user")], scopeKey: "me")
+    }
+
+    @Test("a localized mailbox resolves its roles and deletes to Trash", arguments: localizedMailboxes)
+    func localizedMailboxDeletesToTrash(mailbox: LocalizedMailbox) async throws {
+        let fixture = try await Self.makeFixture { await Self.seed(mailbox, on: $0) }
+        let folders = try await fixture.backend.folders()
+        for (id, role) in [
+            ("AAMkAG-inbox", FolderRole.inbox), ("AAMkAG-sentitems", .sent), ("AAMkAG-drafts", .drafts),
+            ("AAMkAG-deleteditems", .trash), ("AAMkAG-junkemail", .spam), ("AAMkAG-archive", .archive), ("AAMkAG-user", .custom)
+        ] {
+            #expect(folders.first(where: { $0.id == id })?.role == role)
+        }
+        try await fixture.backend.refreshMailbox(for: fixture.source)
+        #expect(await Set(fixture.client.calls("deltaMessages")) == [
+            "deltaMessages:me:AAMkAG-inbox", "deltaMessages:me:AAMkAG-sentitems"
+        ])
+        let userFolder = try #require(folders.first(where: { $0.id == "AAMkAG-user" }))
+        _ = try await fixture.backend.messages(in: userFolder, pageToken: nil)
+
+        try await fixture.backend.delete(messageIDs: ["m1", "m2"], sourceID: fixture.source)
+        #expect(await fixture.client.calls("moveMessage") == [
+            "moveMessage:me:m1->AAMkAG-deleteditems", "moveMessage:me:m2->AAMkAG-deleteditems"
+        ])
+        #expect(await fixture.client.calls("deleteMessage").isEmpty)
+    }
+
+    @Test("reporting junk works in a localized mailbox", arguments: localizedMailboxes)
+    func localizedMailboxReportsJunk(mailbox: LocalizedMailbox) async throws {
+        let fixture = try await Self.makeFixture { await Self.seed(mailbox, on: $0) }
+        try await fixture.backend.setJunk(true, for: ["m1"], sourceID: fixture.source)
+        #expect(await fixture.client.calls("moveMessage") == ["moveMessage:me:m1->AAMkAG-junkemail"])
+    }
+
+    @Test("folders cached before the IDs were resolved are corrected and stay correct after restart")
+    func cachedLocalizedFoldersAreCorrected() async throws {
+        let store = try SQLiteMicrosoftGraphAccountStore(inMemory: true)
+        let accountID = Self.account.id
+        try await store.upsertFolders([
+            Folder(id: "AAMkAG-inbox", name: "Inkorgen", role: .custom),
+            Folder(id: "AAMkAG-deleteditems", name: "Borttagna objekt", role: .custom),
+            Folder(id: "AAMkAG-user", name: "Trash", role: .trash)
+        ], accountID: accountID, mailboxKey: "me")
+        try await store.setFolderDeltaLink(
+            "https://graph.microsoft.com/v1.0/me/mailFolders/delta?$deltatoken=old", accountID: accountID, mailboxKey: "me"
+        )
+        let client = MockGraphClient()
+        // The incremental folder delta reports no changes.
+        await client.setFolders([], wellKnown: ["inbox": "AAMkAG-inbox", "deleteditems": "AAMkAG-deleteditems"])
+        try await MicrosoftGraphBackend(account: Self.account, client: client, store: store).connect()
+        let roles = try await Dictionary(
+            uniqueKeysWithValues: store.folders(accountID: accountID, mailboxKey: "me").map { ($0.id, $0.role) }
+        )
+        #expect(roles == ["AAMkAG-inbox": .inbox, "AAMkAG-deleteditems": .trash, "AAMkAG-user": .custom])
+
+        // A later change to the folder arrives with only its localized name.
+        await client.setFolders(
+            [MicrosoftGraphMailFolder(id: "AAMkAG-deleteditems", displayName: "Borttagna objekt", totalItemCount: 4)],
+            wellKnown: [:]
+        )
+        await client.resetRecordedCalls()
+        try await MicrosoftGraphBackend(account: Self.account, client: client, store: store).connect()
+        let trash = try await store.folders(accountID: accountID, mailboxKey: "me").first(where: { $0.role == .trash })
+        #expect(trash?.id == "AAMkAG-deleteditems")
+        #expect(trash?.totalCount == 4)
+        #expect(await client.calls("wellKnownFolder:me:deleteditems").isEmpty)
+    }
+
+    @Test("delete reports an error and touches nothing when no Trash can be resolved")
+    func unresolvedTrashNeverDeletes() async throws {
+        let fixture = try await Self.makeFixture { client in
+            await client.setFolders([MicrosoftGraphMailFolder(id: "AAMkAG-inbox", displayName: "Posteingang")], wellKnown: [:])
+            await client.seedMessages([Self.message("m1", in: "AAMkAG-inbox")], scopeKey: "me")
+        }
+        let error = await Self.backendError {
+            try await fixture.backend.delete(messageIDs: ["m1"], sourceID: fixture.source)
+        }
+        guard case .backendSpecific = error else {
+            Issue.record("Expected a missing-Trash error, got \(String(describing: error))")
+            return
+        }
+        #expect(await fixture.client.calls("deleteMessage").isEmpty)
+        #expect(await fixture.client.calls("moveMessage").isEmpty)
+
+        // Losing the network while looking Trash up is an ordinary network error, never a permanent delete.
+        await fixture.client.failNext("wellKnownFolder:me:deleteditems", with: .networkFailure)
+        let offline = await Self.backendError {
+            try await fixture.backend.delete(messageIDs: ["m1"], sourceID: fixture.source)
+        }
+        #expect(offline?.isNetwork == true)
+        #expect(await fixture.client.calls("deleteMessage").isEmpty)
+    }
+
+    @Test("deleting mail that is already in Trash still removes it permanently")
+    func deleteFromTrashIsPermanent() async throws {
+        let fixture = try await Self.makeFixture { client in
+            await client.seedMessages([Self.message("m1", in: "trash")], scopeKey: "me")
+        }
+        let trash = try #require(try await fixture.backend.folders().first(where: { $0.role == .trash }))
+        _ = try await fixture.backend.messages(in: trash, pageToken: nil)
+        try await fixture.backend.delete(messageIDs: ["m1"], sourceID: fixture.source)
+        #expect(await fixture.client.calls("deleteMessage") == ["deleteMessage:me:m1"])
+    }
 }

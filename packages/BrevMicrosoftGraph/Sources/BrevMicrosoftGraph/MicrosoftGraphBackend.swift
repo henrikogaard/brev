@@ -108,6 +108,8 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     private var draftRemoteIDByLocalID: [String: String] = [:]
     private var stagedDraftsByRemoteID: [String: Draft] = [:]
     private var freshDeliveries: [String: Date] = [:]
+    /// Well-known folders Graph reported as missing this session, keyed by mailbox.
+    private var absentWellKnownFolders: [String: Set<String>] = [:]
     private var subscribers: [UUID: AsyncStream<MailEvent>.Continuation] = [:]
     private var lastSyncError: String?
     private var lastSyncRequiresReauthentication = false
@@ -464,7 +466,9 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             let existingIDs = try await Set(
                 (store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)).map(\.id)
             )
-            let domain = created.toDomainFolder(knownFolderIDs: existingIDs)
+            let domain = try await created.toDomainFolder(knownFolderIDs: existingIDs).applyingWellKnownFolderIDs(
+                store.wellKnownFolderIDs(accountID: account.id, mailboxKey: scope.mailboxKey)
+            )
             try await store.upsertFolders([domain], accountID: account.id, mailboxKey: scope.mailboxKey)
             emit(.folderRefreshed(folderID: domain.id))
             return domain
@@ -489,7 +493,9 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             let existingIDs = try await Set(
                 (store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)).map(\.id)
             )
-            let domain = renamed.toDomainFolder(knownFolderIDs: existingIDs)
+            let domain = try await renamed.toDomainFolder(knownFolderIDs: existingIDs).applyingWellKnownFolderIDs(
+                store.wellKnownFolderIDs(accountID: account.id, mailboxKey: scope.mailboxKey)
+            )
             try await store.upsertFolders([domain], accountID: account.id, mailboxKey: scope.mailboxKey)
             emit(.folderRefreshed(folderID: domain.id))
             return domain
@@ -945,8 +951,12 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         guard !messageIDs.isEmpty else { return }
         try requireConnected()
         let scope = try await resolveScope(for: sourceID)
-        let folders = try await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)
-        let trashFolder = folders.first(where: { $0.role == .trash })
+        let trashFolderID: String
+        do {
+            trashFolderID = try await resolveTrashFolderID(scope: scope)
+        } catch {
+            throw Self.mapError(error)
+        }
 
         var removedByFolder: [String: [String]] = [:]
         var movedToTrashIDs: [String] = []
@@ -958,13 +968,13 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                     messageID: id
                 )
                 let sourceFolderID = cached?.folderID ?? ""
-                if let trashFolder, sourceFolderID != trashFolder.id {
+                if sourceFolderID != trashFolderID {
                     let moved = try await client.moveMessage(
                         id: id,
-                        destinationFolderID: trashFolder.id,
+                        destinationFolderID: trashFolderID,
                         scope: scope
                     )
-                    let header = moved.toMessageHeader(fallbackFolderID: trashFolder.id)
+                    let header = moved.toMessageHeader(fallbackFolderID: trashFolderID)
                     try await store.moveMessageLocally(
                         accountID: account.id,
                         mailboxKey: scope.mailboxKey,
@@ -987,8 +997,8 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             for (folderID, ids) in removedByFolder {
                 emit(.messagesRemoved(folderID: folderID, messageIDs: ids))
             }
-            if let trashFolder, !movedToTrashIDs.isEmpty {
-                emit(.messagesAdded(folderID: trashFolder.id, messageIDs: movedToTrashIDs))
+            if !movedToTrashIDs.isEmpty {
+                emit(.messagesAdded(folderID: trashFolderID, messageIDs: movedToTrashIDs))
             }
         } catch {
             throw Self.mapError(error)
@@ -2002,11 +2012,12 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             delta = try await client.deltaFolders(scope: scope, deltaLink: nil)
         }
 
+        let wellKnownIDs = try await resolveWellKnownFolders(scope: scope, refreshing: isFullSnapshotReset)
         let existingFolders = try await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)
         let knownIDs = Set(existingFolders.map(\.id) + delta.upserted.map(\.id))
         let visibleUpserts = delta.upserted
             .filter { $0.isHidden != true }
-            .map { $0.toDomainFolder(knownFolderIDs: knownIDs) }
+            .map { $0.toDomainFolder(knownFolderIDs: knownIDs).applyingWellKnownFolderIDs(wellKnownIDs) }
 
         if isFullSnapshotReset {
             try await store.replaceFolders(visibleUpserts, accountID: account.id, mailboxKey: scope.mailboxKey)
@@ -2021,11 +2032,78 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             if !visibleUpserts.isEmpty {
                 try await store.upsertFolders(visibleUpserts, accountID: account.id, mailboxKey: scope.mailboxKey)
             }
+            // An incremental delta omits unchanged folders, so correct roles cached before their IDs were known.
+            let corrected = try await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)
+                .compactMap { folder -> Folder? in
+                    let updated = folder.applyingWellKnownFolderIDs(wellKnownIDs)
+                    return updated == folder ? nil : updated
+                }
+            try await store.upsertFolders(corrected, accountID: account.id, mailboxKey: scope.mailboxKey)
         }
 
         if let nextDeltaLink = delta.deltaLink {
             try await store.setFolderDeltaLink(nextDeltaLink, accountID: account.id, mailboxKey: scope.mailboxKey)
         }
+    }
+
+    /// Returns the folder IDs behind Exchange's well-known names, asking Graph only for the unknown ones.
+    ///
+    /// A failed lookup leaves the display name as fallback until the next sync asks again.
+    private func resolveWellKnownFolders(
+        scope: MicrosoftGraphMailboxScope,
+        refreshing: Bool
+    ) async throws -> [String: String] {
+        var folderIDs = try await store.wellKnownFolderIDs(accountID: account.id, mailboxKey: scope.mailboxKey)
+        let absent = lock.withLock { refreshing ? [] : absentWellKnownFolders[scope.mailboxKey] ?? [] }
+        for name in MicrosoftGraphMailFolder.wellKnownNames
+            where (refreshing || folderIDs[name] == nil) && !absent.contains(name) {
+            do {
+                if let folderID = try await lookUpWellKnownFolder(name, scope: scope) {
+                    folderIDs[name] = folderID
+                }
+            } catch let error as MicrosoftGraphError {
+                if case .httpError = error { continue }
+                break
+            }
+        }
+        return folderIDs
+    }
+
+    /// Asks Graph for one well-known folder and remembers the answer.
+    private func lookUpWellKnownFolder(_ name: String, scope: MicrosoftGraphMailboxScope) async throws -> String? {
+        guard let folderID = try await client.wellKnownFolderID(name, scope: scope) else {
+            _ = lock.withLock { absentWellKnownFolders[scope.mailboxKey, default: []].insert(name) }
+            return nil
+        }
+        _ = lock.withLock { absentWellKnownFolders[scope.mailboxKey]?.remove(name) }
+        try await store.setWellKnownFolderID(
+            folderID,
+            name: name,
+            accountID: account.id,
+            mailboxKey: scope.mailboxKey
+        )
+        return folderID
+    }
+
+    /// Resolves Deleted Items, or throws so a delete can never fall through to permanent removal.
+    private func resolveTrashFolderID(scope: MicrosoftGraphMailboxScope) async throws -> String {
+        let known = try await store.wellKnownFolderIDs(accountID: account.id, mailboxKey: scope.mailboxKey)
+        if let folderID = known["deleteditems"] {
+            return folderID
+        }
+        if let folderID = try await lookUpWellKnownFolder("deleteditems", scope: scope) {
+            return folderID
+        }
+        let folders = try await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)
+        if let folder = folders.first(where: { $0.role == .trash }) {
+            return folder.id
+        }
+        throw MailBackendError.backendSpecific(
+            message: String(
+                localized: "Brev could not find the Deleted Items folder in this mailbox, so nothing was deleted.",
+                bundle: .module
+            )
+        )
     }
 
     private func syncFolderMessagesDelta(folder: Folder, scope: MicrosoftGraphMailboxScope) async throws {

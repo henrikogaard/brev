@@ -278,6 +278,30 @@ struct MicrosoftGraphClientTests {
         }
     }
 
+    // MARK: Well-known folders
+
+    @Test("resolves a well-known folder by name and reports a missing or forbidden one as absent")
+    func wellKnownFolderLookup() async throws {
+        let (client, transport) = try Self.makeClient { request in
+            switch request.url.lastPathComponent {
+            case "deleteditems":
+                return Self.jsonResponse(#"{"id":"AAMkAG-trash"}"#, url: request.url)
+            case "junkemail":
+                return Self.jsonResponse(#"{"error":{"code":"ErrorAccessDenied"}}"#, statusCode: 403, url: request.url)
+            default:
+                return Self.jsonResponse(#"{"error":{"code":"ErrorFolderNotFound"}}"#, statusCode: 404, url: request.url)
+            }
+        }
+        #expect(try await client.wellKnownFolderID("deleteditems", scope: .me) == "AAMkAG-trash")
+        #expect(try await client.wellKnownFolderID("junkemail", scope: .me) == nil)
+        #expect(try await client.wellKnownFolderID("archive", scope: .shared(email: "desk@contoso.com")) == nil)
+        #expect(await transport.recordedRequests.map(\.url.path) == [
+            "/v1.0/me/mailFolders/deleteditems",
+            "/v1.0/me/mailFolders/junkemail",
+            "/v1.0/users/desk@contoso.com/mailFolders/archive"
+        ])
+    }
+
     private static let sendRequest = MicrosoftGraphSendMailRequest(
         message: MicrosoftGraphDraftPayload(
             subject: "Offer",

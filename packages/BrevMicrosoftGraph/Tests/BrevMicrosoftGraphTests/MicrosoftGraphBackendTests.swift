@@ -81,6 +81,7 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
             )
         ]
     ]
+    var wellKnownFolderIDsByScope: [String: [String: String]] = [:]
     var messagesByScope: [String: [MicrosoftGraphMessage]] = [:]
     var attachmentsByMessageID: [String: [MicrosoftGraphAttachment]] = [:]
     var rawMIMEByMessageID: [String: Data] = [:]
@@ -152,6 +153,20 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
             throw MicrosoftGraphError.notFound(scope.mailboxKey)
         }
         return profile
+    }
+
+    /// Replaces a mailbox's folders and, separately, what Graph resolves for well-known names.
+    func setFolders(_ folders: [MicrosoftGraphMailFolder], wellKnown: [String: String], scopeKey: String = "me") {
+        foldersByScope[scopeKey] = folders
+        wellKnownFolderIDsByScope[scopeKey] = wellKnown
+    }
+
+    func wellKnownFolderID(_ name: String, scope: MicrosoftGraphMailboxScope) async throws -> String? {
+        try guardOnline("wellKnownFolder:\(scope.mailboxKey):\(name)")
+        if let resolved = wellKnownFolderIDsByScope[scope.mailboxKey] {
+            return resolved[name]
+        }
+        return foldersByScope[scope.mailboxKey]?.first(where: { $0.wellKnownName == name })?.id
     }
 
     func listFolders(scope: MicrosoftGraphMailboxScope) async throws -> [MicrosoftGraphMailFolder] {
