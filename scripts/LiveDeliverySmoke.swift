@@ -5,6 +5,10 @@ import Foundation
 // Proves what happens to a message after Brev says it was sent: it arrives once,
 // intact, with one Sent copy and no draft left. Sends go through the connector
 // the app uses. Only copies with this run's subject and Message-ID are removed.
+//
+// The expectations are the same everywhere: one copy in the Inbox, one in Sent,
+// none in Drafts. Gmail shows one message under every label it has, so there the
+// run also requires that All Mail holds one message per send and not several.
 
 struct DeliverySmoke {
     enum Scope {
@@ -19,6 +23,14 @@ struct DeliverySmoke {
     /// The same account as `sender` when the run mails itself.
     let recipient: LiveMailAccount
     let settleSeconds: TimeInterval
+    private let budget = SendBudget(limit: 6)
+
+    init(reporter: Reporter, sender: LiveMailAccount, recipient: LiveMailAccount, settleSeconds: TimeInterval) {
+        self.reporter = reporter
+        self.sender = sender
+        self.recipient = recipient
+        self.settleSeconds = settleSeconds
+    }
 
     private var mailsItself: Bool { sender.email.lowercased() == recipient.email.lowercased() }
 
@@ -48,6 +60,7 @@ struct DeliverySmoke {
         }
         await session.run(scope)
         await session.finish()
+        print(budget.summary)
     }
 
     /// One connected run and everything it has created.
@@ -86,6 +99,8 @@ struct DeliverySmoke {
             guard recipientFolders.contains(where: { $0.role == .inbox }) else {
                 throw SmokeError("the receiving account has no Inbox")
             }
+            try smoke.sender.requireAllMail(in: senderFolders)
+            try smoke.recipient.requireAllMail(in: recipientFolders)
             self.smoke = smoke
             self.backend = backend
             self.recipientBackend = recipientBackend
@@ -150,6 +165,7 @@ struct DeliverySmoke {
             guard let drafts = senderFolder(.drafts), saved.remoteID?.hasPrefix("\(drafts.id):") == true else {
                 throw SmokeError("the draft was not saved on the server")
             }
+            try smoke.budget.spend()
             let result = try await backend.send(draft: saved, sourceID: sourceID)
             var observation = try await observe(fixture, warnings: result.warnings, waitingForArrival: true)
             if let copy = try await deliveredCopies(fixture).first {
@@ -169,6 +185,7 @@ struct DeliverySmoke {
             var draft = makeDraft("later")
             draft.scheduledFor = Date().addingTimeInterval(15)
             let fixture = track(draft, "Send Later", copies: 1)
+            try smoke.budget.spend()
             let result = try await backend.send(draft: draft, sourceID: sourceID)
             guard result.scheduledFor != nil, service.pendingScheduledSends().contains(where: { $0.draftID == draft.id }) else {
                 throw SmokeError("the message was not scheduled")
@@ -210,6 +227,7 @@ struct DeliverySmoke {
             let sourceID = sourceID
             let draft = makeDraft("cancelled")
             let fixture = track(draft, "send cancelled midway", copies: nil)
+            try smoke.budget.spend()
             let outcome = await Task { try await backend.send(draft: draft, sourceID: sourceID) }.result
             // A retry queued by the cancelled attempt must not go out later.
             await backend.extensionService(OutboxManaging.self)?.discardAllMutations()
@@ -252,6 +270,9 @@ struct DeliverySmoke {
                     }
                 }
                 guard problems.isEmpty else { throw SmokeError(problems.joined(separator: "; ")) }
+            }
+            if smoke.sender.isGmail {
+                await reporter.step("delivery: Gmail stores one message per send") { try await self.checkGmailMessageCounts() }
             }
             await backend.extensionService(OutboxManaging.self)?.discardAllMutations()
             await reporter.step("delivery: cleanup") {
@@ -307,6 +328,8 @@ struct DeliverySmoke {
             for folder in folders where roles.contains(folder.role) {
                 found += try await account.copies(of: fixture, in: folder.id).map { ($0, folder) }
             }
+            // An open session may keep showing the folder as it was.
+            await account.disconnect()
             return found
         }
 
@@ -338,6 +361,20 @@ struct DeliverySmoke {
                 sent: copies(of: fixture, account: smoke.sender, folders: senderFolders, roles: [.sent]).count,
                 drafts: copies(of: fixture, account: smoke.sender, folders: senderFolders, roles: [.drafts]).count
             )
+        }
+
+        /// All Mail holds every message once, whatever its labels, except the ones in Spam and Trash.
+        /// More than expected means a duplicate, a second Sent copy or a draft that was only archived.
+        private func checkGmailMessageCounts() async throws {
+            var problems: [String] = []
+            for message in submitted {
+                let count = try await copies(
+                    of: message.fixture, account: smoke.sender, folders: senderFolders, roles: [.allMail, .spam]
+                ).count
+                guard let expected = message.copies, count != expected else { continue }
+                problems.append("\(message.label): Gmail stores \(count) messages, expected \(expected)")
+            }
+            guard problems.isEmpty else { throw SmokeError(problems.joined(separator: "; ")) }
         }
 
         private func damage(

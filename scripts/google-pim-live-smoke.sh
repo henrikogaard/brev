@@ -111,7 +111,8 @@ CACHE_DIR="${TMPDIR:-/tmp}/brev-google-pim-live-smoke-cache"
 trap 'rm -rf "$WORK_DIR"' EXIT
 SOURCES="$WORK_DIR/Sources/BrevGooglePIMLiveSmoke"
 mkdir -p "$SOURCES" "$CACHE_DIR"
-cp "$ROOT/scripts/LiveSmokeScope.swift" "$ROOT/scripts/LiveSmokeSupport.swift" "$ROOT/scripts/LiveGmailAccount.swift" "$SOURCES/"
+cp "$ROOT/scripts/LiveSmokeScope.swift" "$ROOT/scripts/LiveSmokeSupport.swift" "$ROOT/scripts/LiveGmailAccount.swift" \
+  "$ROOT/scripts/LiveGoogleSignIn.swift" "$SOURCES/"
 cp "$ROOT/scripts/LiveGooglePIMSmoke.swift" "$SOURCES/main.swift"
 
 cat >"$WORK_DIR/Package.swift" <<EOF

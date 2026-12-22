@@ -10,7 +10,7 @@ cd "$ROOT"
 
 usage() {
   cat <<'EOF'
-usage: scripts/gmail-live-smoke.sh [--require-live] [--require-settings] [--compile-only] [--token-file <path>]
+usage: scripts/gmail-live-smoke.sh [--require-live] [--daily-driver] [--require-settings] [--compile-only] [--token-file <path>]
        scripts/gmail-live-smoke.sh --sign-in [--with-pim] --token-file <path>
 
 Runs the native Gmail API backend against a disposable live Gmail account
@@ -35,6 +35,21 @@ The run uses a unique "Brev Smoke" tag. Cleanup only targets confirmed IDs.
 Unverified objects are left alone. The sent message ends in Trash on success.
 Empty Trash, Empty Spam, Block Sender and cascading label deletion stay offline.
 
+--daily-driver adds a day of mail on the same account and reads every result
+back from Gmail with a separate client: new mail noticed without a refresh, a
+formatted message with a picture and a file, attachment download, reply, reply to
+all, forward, a draft edited on another device, Send Later and a cancelled one,
+search, read, flag and archive, offline changes, relaunch without network, older
+pages, a wrong and a revoked sign-in, and account removal next to a second local
+account. It prints FACT lines for two Gmail behaviours the code depends on: what
+messages.trash does to a draft, and how a draft shows an attached message.
+It files 53 small messages over IMAP without sending them, and at the end deletes
+every message it created for good, by ID. The account needs the
+https://mail.google.com/ scope, which --sign-in asks for.
+
+A run sends at most 1 message, or 6 with --daily-driver, always to the account
+itself, and prints the count.
+
 --sign-in runs a loopback OAuth flow (PKCE, offline access, consent prompt) in
 your browser and writes BREV_LIVE_GMAIL_REFRESH_TOKEN=... to --token-file with
 mode 600. It never prints the token. It reads BREV_LIVE_GMAIL_CLIENT_ID and
@@ -49,6 +64,7 @@ and Drive (drive.file), so the same token works for google-pim-live-smoke.sh.
 Examples:
   scripts/gmail-live-smoke.sh --sign-in --with-pim --token-file ~/.brev-gmail-smoke.env
   scripts/gmail-live-smoke.sh --require-live --token-file ~/.brev-gmail-smoke.env
+  scripts/gmail-live-smoke.sh --require-live --daily-driver --token-file ~/.brev-gmail-smoke.env
   scripts/gmail-live-smoke.sh --compile-only
 EOF
 }
@@ -56,6 +72,7 @@ EOF
 require_live=0
 require_settings=0
 compile_only=0
+daily_driver=0
 sign_in=0
 with_pim=0
 token_file=""
@@ -64,6 +81,10 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --require-live)
       require_live=1
+      shift
+      ;;
+    --daily-driver)
+      daily_driver=1
       shift
       ;;
     --require-settings)
@@ -273,6 +294,7 @@ if [[ $compile_only -eq 0 ]]; then
   if [[ $require_settings -eq 1 ]]; then
     export BREV_LIVE_GMAIL_REQUIRE_SETTINGS=1
   fi
+  export BREV_LIVE_GMAIL_DAILY_DRIVER="$daily_driver"
 fi
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/brev-gmail-live-smoke.XXXXXX")"
@@ -280,8 +302,9 @@ CACHE_DIR="${TMPDIR:-/tmp}/brev-gmail-live-smoke-cache"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 mkdir -p "$WORK_DIR/Sources/BrevGmailLiveSmoke" "$CACHE_DIR"
-cp "$ROOT/scripts/LiveSmokeScope.swift" "$ROOT/scripts/LiveSmokeSupport.swift" "$ROOT/scripts/LiveGmailAccount.swift" \
-  "$WORK_DIR/Sources/BrevGmailLiveSmoke/"
+for source in LiveSmokeScope LiveSmokeSupport LiveGoogleSignIn LiveMailAccount LiveGmailAccount LiveGmailAcceptance; do
+  cp "$ROOT/scripts/$source.swift" "$WORK_DIR/Sources/BrevGmailLiveSmoke/"
+done
 
 cat >"$WORK_DIR/Package.swift" <<EOF
 // swift-tools-version: 5.10
@@ -320,6 +343,8 @@ func run() async -> Int32 {
     let env = ProcessInfo.processInfo.environment
     let reporter = Reporter()
     let requireSettings = env["BREV_LIVE_GMAIL_REQUIRE_SETTINGS"] == "1"
+    let isDailyDriver = env["BREV_LIVE_GMAIL_DAILY_DRIVER"] == "1"
+    let budget = SendBudget(limit: isDailyDriver ? 6 : 1)
 
     let hex = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     let tag = "Brev Smoke \(hex)"
@@ -439,6 +464,7 @@ func run() async -> Int32 {
         await reporter.step("send to self arrives in Inbox") {
             var draft = Draft(id: UUID().uuidString, to: [Correspondent(email: email)], subject: mailSubject)
             draft.htmlBody = "<p>Brev live smoke \(hex)</p>"
+            try budget.spend()
             let result = try await backend.send(draft: draft)
             guard let sentID = result.sentMessageID, !sentID.isEmpty else { throw SmokeError("send returned no message ID") }
             let arrived = try await poll(90) {
@@ -617,6 +643,13 @@ func run() async -> Int32 {
     }
     await backend.disconnect()
     if !cleanupFailed { reporter.pass("cleanup") }
+
+    if isDailyDriver {
+        await GmailAcceptance.run(
+            reporter: reporter, google: account.google, tag: tag, budget: budget, workDirectory: workDir
+        )
+    }
+    print(budget.summary)
 
     if reporter.failures == 0 {
         print("gmail-live-smoke: OK")

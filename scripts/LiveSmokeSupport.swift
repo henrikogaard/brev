@@ -68,6 +68,9 @@ final class Reporter: @unchecked Sendable {
         fail(step, "\(type(of: error)): \(detail)")
     }
 
+    /// Something the code depends on that only a live server can answer. Never pass content or IDs.
+    func fact(_ text: String) { print("FACT \(sanitize(text))") }
+
     @discardableResult
     func step(_ name: String, _ body: () async throws -> Void) async -> Bool {
         do {
@@ -87,6 +90,70 @@ func poll(_ seconds: TimeInterval, every interval: TimeInterval = 3, _ check: ()
         if try await check() { return true }
         if Date() >= deadline { return false }
         try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+    }
+}
+
+/// Takes this process's connections through `URLSession.shared` down, like a Mac without network,
+/// so the app's own wiring can be tested offline. Register it once with `URLProtocol.registerClass`.
+final class NetworkSwitch: URLProtocol {
+    private final class State: @unchecked Sendable {
+        private let lock = NSLock()
+        private var off = false
+        var isOff: Bool {
+            get { lock.withLock { off } }
+            set { lock.withLock { off = newValue } }
+        }
+    }
+
+    private static let state = State()
+
+    static var isOff: Bool {
+        get { state.isOff }
+        set { state.isOff = newValue }
+    }
+
+    override static func canInit(with _: URLRequest) -> Bool { state.isOff }
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)) }
+    override func stopLoading() {}
+}
+
+/// Counts the messages a run submits and stops it at its limit. Call `spend` right before every send.
+final class SendBudget: @unchecked Sendable {
+    private let lock = NSLock()
+    private let limit: Int
+    private var spent = 0
+
+    init(limit: Int) { self.limit = limit }
+
+    func spend() throws {
+        try lock.withLock {
+            guard spent < limit else { throw SmokeError("this run may send at most \(limit) messages") }
+            spent += 1
+        }
+    }
+
+    var summary: String { "INFO messages sent: \(lock.withLock { spent }) of at most \(limit)" }
+}
+
+/// The types and nesting of a MIME message, without names, IDs or text.
+struct MIMEShape {
+    let type: String
+    var hasFilename = false
+    var hasAttachmentID = false
+    var hasData = false
+    var parts: [MIMEShape] = []
+
+    var description: String {
+        let traits = [("filename", hasFilename), ("attachmentId", hasAttachmentID), ("data", hasData)].filter(\.1).map(\.0)
+        let own = traits.isEmpty ? type : "\(type){\(traits.joined(separator: ","))}"
+        return parts.isEmpty ? own : "\(own)(\(parts.map(\.description).joined(separator: ", ")))"
+    }
+
+    /// The first part of `type`, depth first.
+    func part(ofType type: String) -> MIMEShape? {
+        if self.type == type { return self }
+        return parts.lazy.compactMap { $0.part(ofType: type) }.first
     }
 }
 

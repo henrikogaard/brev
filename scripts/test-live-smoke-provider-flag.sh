@@ -69,6 +69,21 @@ printf 'BREV_LIVE_SMOKE_SEND_TO=a@example.invalid\n' >"$SCRATCH/.env.local"
 refuses "a recipient that only .env.local names" "BREV_LIVE_SMOKE_SEND_TO" "$SCRIPT" --require-live --exercise-delivery
 rm "$SCRATCH/.env.local"
 
+# With a Google sign-in the token names the account, so the run can only mail that account.
+google() {
+  local label="$1" expected="$2"
+  shift 2
+  refuses "$label" "$expected" BREV_LIVE_MAIL_AUTH=oauth BREV_LIVE_GMAIL_CLIENT_ID=x "$@"
+}
+google "Google sign-in without a refresh token" "BREV_LIVE_GMAIL_REFRESH_TOKEN" "$SCRIPT" --require-live --daily-driver
+google "Google sign-in without --require-live" "pass --require-live" \
+  BREV_LIVE_GMAIL_REFRESH_TOKEN=x "$SCRIPT" --daily-driver
+google "another recipient with a Google sign-in" "only mails the account itself" BREV_LIVE_GMAIL_REFRESH_TOKEN=x \
+  BREV_LIVE_SMOKE_SEND_TO=someone@example.invalid "$SCRIPT" --require-live --daily-driver
+google "a full index of a Gmail account" "--exercise-full-index" \
+  BREV_LIVE_GMAIL_REFRESH_TOKEN=x "$SCRIPT" --require-live --exercise-full-index
+refuses "--token-file without a path" "--token-file needs a path" "$SCRIPT" --require-live --token-file
+
 # The delivery proof must keep using the app's connector and scoped, permanent deletes.
 grep -q 'IMAPAccountConnector.standard(' "$ROOT/scripts/LiveMailAccount.swift" \
   || fail "the delivery proof must connect through IMAPAccountConnector.standard"
