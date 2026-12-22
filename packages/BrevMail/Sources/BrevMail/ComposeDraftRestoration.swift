@@ -146,7 +146,12 @@ enum ComposeDraftRestoration {
                     throw MailBackendError.backendSpecific(message: unavailableMessage)
                 }
             } else if header.hasAttachments {
-                throw MailBackendError.backendSpecific(message: unavailableMessage)
+                // The row can be older than the draft, which may have lost its files in another app since.
+                let current = await backend.extensionService(CachedMessageHeaderProviding.self)?
+                    .cachedMessageHeader(messageID: header.id, folderID: header.folderID)
+                guard current?.hasAttachments == false else {
+                    throw MailBackendError.backendSpecific(message: unavailableMessage)
+                }
             }
             if let message = validationError(draft: staged, attachments: attachments) {
                 throw MailBackendError.backendSpecific(message: message)

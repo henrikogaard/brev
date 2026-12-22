@@ -324,6 +324,23 @@
         }
       }
     },
+    "This draft is too large to edit in Brev. Open it in the app where you last changed it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This draft is too large to edit in Brev. Open it in the app where you last changed it."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette utkastet er for stort til å redigeres i Brev. Åpne det i appen der du sist endret det."
+          }
+        }
+      }
+    },
     "An image or attachment in this message is no longer on this device. Remove it, add it again and try once more.": {
       "extractionState": "manual",
       "localizations": {

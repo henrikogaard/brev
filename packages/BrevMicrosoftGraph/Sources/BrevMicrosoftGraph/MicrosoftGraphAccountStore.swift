@@ -66,9 +66,9 @@ public struct MicrosoftGraphStagedAttachment: Codable, Sendable, Equatable {
     /// Raw attachment payload bytes.
     public let data: Data
     /// Whether this attachment is an inline `cid:` image.
-    public let isInline: Bool
+    public var isInline: Bool
     /// Content-ID for inline attachments, if present.
-    public let contentID: String?
+    public var contentID: String?
 
     /// Creates a staged draft attachment record.
     public init(
@@ -104,6 +104,9 @@ public struct MicrosoftGraphStagedDraft: Codable, Sendable, Equatable {
     /// Digest of the text the server copy has, followed by the one Brev tried to give it without hearing whether
     /// that arrived. `nil` when Brev does not know the text. See `MicrosoftGraphDraftText`.
     public var serverTexts: [String]?
+    /// Whether the server copy may still have the images that Graph put in a new reply, which Brev has not
+    /// removed yet.
+    var hasCopiedImages = false
     /// Whether the server may lack this text or one of its files. Always `true` without a server copy.
     public var isUnsynced: Bool
     /// The ID of a server copy that is gone and may have been sent, until the user has been told.
@@ -131,6 +134,7 @@ public struct MicrosoftGraphStagedDraft: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case changeKey = "graphChangeKey"
         case serverTexts = "graphServerTexts"
+        case hasCopiedImages = "graphHasCopiedImages"
         case isUnsynced = "graphIsUnsynced"
         case lostRemoteID = "graphLostRemoteID"
         case savedAt = "graphSavedAt"
@@ -142,6 +146,7 @@ public struct MicrosoftGraphStagedDraft: Codable, Sendable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         changeKey = try container.decodeIfPresent(String.self, forKey: .changeKey)
         serverTexts = try container.decodeIfPresent([String].self, forKey: .serverTexts)
+        hasCopiedImages = try container.decodeIfPresent(Bool.self, forKey: .hasCopiedImages) ?? false
         // Builds without this value stored a server draft only after the server had it.
         isUnsynced = try container.decodeIfPresent(Bool.self, forKey: .isUnsynced) ?? (draft.remoteID == nil)
         lostRemoteID = try container.decodeIfPresent(String.self, forKey: .lostRemoteID)
@@ -154,6 +159,7 @@ public struct MicrosoftGraphStagedDraft: Codable, Sendable, Equatable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(changeKey, forKey: .changeKey)
         try container.encodeIfPresent(serverTexts, forKey: .serverTexts)
+        if hasCopiedImages { try container.encode(true, forKey: .hasCopiedImages) }
         try container.encode(isUnsynced, forKey: .isUnsynced)
         try container.encodeIfPresent(lostRemoteID, forKey: .lostRemoteID)
         try container.encodeIfPresent(savedAt, forKey: .savedAt)
@@ -170,6 +176,7 @@ public struct MicrosoftGraphStagedDraft: Codable, Sendable, Equatable {
         record.draft.remoteID = nil
         record.changeKey = nil
         record.serverTexts = nil
+        record.hasCopiedImages = false
         record.isUnsynced = true
         record.lostRemoteID = lostID ?? lostRemoteID
         return record

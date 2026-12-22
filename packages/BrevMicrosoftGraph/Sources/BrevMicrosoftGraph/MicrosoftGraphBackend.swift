@@ -1115,7 +1115,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         if known == nil, let existingRemoteID { known = await cachedServerDraft(existingRemoteID, scope: scope) }
         var updatedDraft = draft
         updatedDraft.remoteID = existingRemoteID
-        let record = MicrosoftGraphStagedDraft(
+        var record = MicrosoftGraphStagedDraft(
             draft: updatedDraft,
             changeKey: known?.changeKey,
             serverTexts: known?.knownServerTexts,
@@ -1123,9 +1123,10 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             lostRemoteID: state.lostRemoteID,
             savedAt: now()
         )
+        record.hasCopiedImages = known?.hasCopiedImages == true
         try await store.upsertStagedDraft(record, accountID: account.id, mailboxKey: scope.mailboxKey)
         let draftIDs = Set([draft.id, draft.remoteID, existingRemoteID, state.record?.draft.remoteID].compactMap { $0 })
-        var files = try await stagedFiles(of: draft, draftIDs: draftIDs, storesThem: true, scope: scope)
+        var (files, removedFileIDs) = try await stagedFiles(of: draft, draftIDs: draftIDs, storesThem: true, scope: scope)
         if !isForSending, takeUntoldSeparation(of: draft.id) { emit(.draftKeptSeparately) }
         guard existingRemoteID != nil || draft.attachmentIDs.allSatisfy({ files[$0] != nil }) else {
             throw Self.missingFileError
@@ -1152,6 +1153,8 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             }
         }
         try requireConnected()
+        // The text that the server draft has now, or `nil` when Brev never knew it.
+        var serverText = serverCopy?.text
         let isCurrent = if case .current = serverCopy { true } else { false }
         // The files the server draft has, when it is exactly as Brev left it.
         let knownFileIDs = Set(draft.attachmentIDs.compactMap { files[$0]?.remoteAttachmentID })
@@ -1163,8 +1166,10 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             // Record the server draft before filling it in, so a retry updates it instead of creating another.
             // Until then it holds Graph's quote and images, which a retry may replace.
             updatedDraft.remoteID = replyDraft.id
+            serverText = replyDraft.body == nil ? nil : MicrosoftGraphDraftText.digest(of: replyDraft)
+            record.hasCopiedImages = true
             try await recordServerDraft(
-                replyDraft, text: nil, for: record, wasListedLocally: state.isListedLocally, scope: scope
+                replyDraft, text: serverText, for: record, wasListedLocally: state.isListedLocally, scope: scope
             )
         }
 
@@ -1172,15 +1177,15 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         let startedFromServerDraft = updatedDraft.remoteID != nil
         if let remoteID = updatedDraft.remoteID {
             // Before the request, so Brev recognizes either text when the answer is lost.
-            if let oldText = serverCopy?.text {
-                await recordServerTexts([oldText, text], version: nil, of: updatedDraft, scope: scope)
+            if let serverText {
+                await recordServerTexts([serverText, text], version: nil, of: updatedDraft, scope: scope)
             }
             do {
                 savedMessage = try await client.updateDraft(id: remoteID, payload: payload, scope: scope)
             } catch MicrosoftGraphError.notFound where remoteID == existingRemoteID {
                 return try await replaceMissingServerDraft(remoteID, of: draft, isForSending: isForSending, scope: scope)
             }
-            if serverCopy != nil {
+            if serverText != nil {
                 await recordServerTexts([text], version: savedMessage.changeKey, of: updatedDraft, scope: scope)
             }
         } else {
@@ -1208,8 +1213,8 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                 changesAttachments = true
                 try await client.deleteAttachment(messageID: savedMessage.id, attachmentID: id, scope: scope)
             }
-            if serverCopy == nil {
-                // Until now the server draft could hold text or files that Graph took from the parent message.
+            if serverText == nil {
+                // Until now the server draft could hold text or files that Brev never read.
                 await recordServerTexts([text], version: savedMessage.changeKey, of: updatedDraft, scope: scope)
             }
         }
@@ -1283,7 +1288,12 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         if changesAttachments {
             version = try? await client.fetchMessage(id: savedMessage.id, scope: scope, includeBody: false).changeKey
         }
-        await recordSave(of: updatedDraft, version: version, text: text, scope: scope)
+        if await recordSave(of: updatedDraft, version: version, text: text, scope: scope), !removedFileIDs.isEmpty {
+            // Until now, a file that the user had removed could still be on the server and had to be known as Brev's.
+            try? await store.removeStagedAttachments(
+                ids: removedFileIDs.sorted(), accountID: account.id, mailboxKey: scope.mailboxKey
+            )
+        }
         emit(.folderRefreshed(folderID: draftsFolderID))
         return updatedDraft
     }
@@ -1314,8 +1324,9 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         try await draft(for: messageID, sourceID: activeSourceID())
     }
 
-    /// The draft behind a row in Drafts, or the one with this local ID. A server draft opens in the version the
-    /// server has now, unless this device holds newer text for it. Without an answer, the stored copy opens.
+    /// The draft behind a row in Drafts, or the one with this local ID. The stored copy opens as long as the text and
+    /// files on the server are Brev's own, and also when the server does not answer. A version from another app
+    /// takes its place, unless this device holds newer text, which then becomes a separate draft.
     public func draft(for messageID: String, sourceID: MailSourceID) async throws -> Draft? {
         let scope = try await resolveScope(for: sourceID)
         let record = try await stagedRecord(messageID, scope: scope)
@@ -1323,18 +1334,26 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
               let drafts = await draftsFolder(scope: scope) else { return record?.draft }
         if let record {
             guard record.draft.remoteID == messageID else { return record.draft }
-            let isChangedElsewhere = try? await Self.withTimeout(Self.draftVersionCheckTimeout) { [self] in
-                if record.isUnsynced {
-                    return try await serverCopy(messageID, since: record, scope: scope) == .changedElsewhere
+            switch try? await serverCopy(
+                messageID, since: record, timeout: Self.draftVersionCheckTimeout, scope: scope
+            ) {
+            case .current, nil: return record.draft
+            case .changedByBrev where record.isUnsynced: return record.draft
+            case .changedByBrev(_, let version, hasAllFiles: true):
+                // Only the version is new. Another window may have saved since `record` was read.
+                _ = try? await store.changeStagedDraft(
+                    idOrRemoteID: record.draft.id, accountID: account.id, mailboxKey: scope.mailboxKey
+                ) { stored in
+                    guard stored == record else { return stored }
+                    var stored = stored
+                    stored.changeKey = version
+                    return stored
                 }
-                // Brev has nothing newer, so any other version may replace this copy.
-                let version = try await client.fetchMessage(id: messageID, scope: scope, includeBody: false).changeKey
-                return version != nil && version != record.changeKey
-            }
-            guard isChangedElsewhere == true else { return record.draft }
-            if record.isUnsynced {
+                return record.draft
+            case .changedElsewhere where record.isUnsynced:
                 try await separate(record.draft.id, from: messageID, asksBeforeSending: true, scope: scope)
                 emit(.draftKeptSeparately)
+            case .changedByBrev, .changedElsewhere: break
             }
         } else {
             let row = try await store.message(accountID: account.id, mailboxKey: scope.mailboxKey, messageID: messageID)
@@ -1342,7 +1361,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         }
         do {
             return try await adoptServerDraft(messageID, replacing: record, folderID: drafts.id, scope: scope)
-        } catch where record == nil {
+        } catch where record == nil && !(error is MailBackendError) {
             // The caller reads the message itself, and reports why that fails.
             return nil
         } catch {
@@ -1352,7 +1371,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
 
     /// Makes the server's version of a draft the one Brev edits, with its files. When another app changed the text
     /// or the files, a window that still shows the replaced copy saves its text as a separate draft. Returns `nil` when Graph
-    /// does not hand over a file.
+    /// does not hand over a file, and throws when the composer could not open the result.
     private func adoptServerDraft(
         _ id: String,
         replacing record: MicrosoftGraphStagedDraft?,
@@ -1361,7 +1380,6 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     ) async throws -> Draft? {
         let message = try await client.fetchMessage(id: id, scope: scope, includeBody: true)
         guard message.isDraft != false else { return nil }
-        let html = message.body.map(MicrosoftGraphDraftText.html) ?? ""
         // Graph does not count inline files as attachments, so always ask. A file missing here would be sent unseen.
         let serverFiles = try await client.listAttachments(messageID: id, scope: scope)
         let header = message.toMessageHeader(fallbackFolderID: folderID)
@@ -1371,23 +1389,24 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         )
 
         var files: [MicrosoftGraphStagedAttachment] = []
-        let fileIDs = serverFiles.map { _ in "staged-\(UUID().uuidString)" }
-        let draft = Draft(server: header, html: html, attachmentIDs: fileIDs, replacing: record?.draft)
+        for file in serverFiles {
+            guard let data = file.decodedBytes else { return nil }
+            let attachment = file.toDomainAttachment(messageID: id)
+            files.append(MicrosoftGraphStagedAttachment(
+                id: "staged-\(UUID().uuidString)", draftID: "", remoteAttachmentID: file.id, filename: attachment.name,
+                mimeType: attachment.mimeType, data: data, isInline: attachment.isInline, contentID: attachment.contentID
+            ))
+        }
+        let body = MicrosoftGraphComposerHTML(message.body.map(MicrosoftGraphDraftText.html) ?? "", files: files)
+        guard body.isWithinLimits else { throw Self.draftTooLargeError }
+        let draft = Draft(server: header, html: body.html, attachmentIDs: files.map(\.id), replacing: record?.draft)
         let text = MicrosoftGraphDraftText.digest(of: message)
         var isFromBrev = record?.knownServerTexts?.contains(text) == true
         if isFromBrev, let record {
             isFromBrev = try await areFromBrev(serverFiles, of: record, remoteID: id, scope: scope)
         }
-        for (file, fileID) in zip(serverFiles, fileIDs) {
-            guard let data = file.decodedBytes else { return nil }
-            let attachment = file.toDomainAttachment(messageID: id)
-            files.append(MicrosoftGraphStagedAttachment(
-                id: fileID, draftID: draft.id, remoteAttachmentID: file.id, filename: attachment.name,
-                mimeType: attachment.mimeType, data: data, isInline: attachment.isInline,
-                contentID: attachment.isInline ? attachment.contentID : nil
-            ))
-        }
-        for file in files {
+        for var file in body.files {
+            file.draftID = draft.id
             try await store.upsertStagedAttachment(file, accountID: account.id, mailboxKey: scope.mailboxKey)
         }
         // If another window stores newer text here in the meantime, the store keeps that as a separate draft.
@@ -1678,7 +1697,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                 }
                 throw Self.missingServerDraftError
             }
-            if takeSendQuestion(of: draft.id) { throw Self.changedElsewhereError }
+            if let question = try await takeSendQuestion(of: draft.id, scope: scope) { throw question }
             let sent: Draft?
             let sendID: String?
             // `sendMail` cannot name a parent, so a reply is always sent from a saved draft.
@@ -1694,7 +1713,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                 sent = updated
                 sendID = id
             } else {
-                let files = try await stagedFiles(of: draft, draftIDs: [draft.id], storesThem: false, scope: scope)
+                let files = try await stagedFiles(of: draft, draftIDs: [draft.id], storesThem: false, scope: scope).attached
                 let attachments = draft.attachmentIDs.compactMap { files[$0] }
                 guard attachments.count == draft.attachmentIDs.count else { throw Self.missingFileError }
                 let payload = buildDraftPayload(from: draft, stagedUploads: attachments)
@@ -2786,12 +2805,12 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         case current(text: String)
         /// It has another version, but all its text and files came from Brev. Brev may have missed the answer to
         /// its own change, or something like a flag was set.
-        case changedByBrev(text: String)
+        case changedByBrev(text: String, version: String, hasAllFiles: Bool)
         case changedElsewhere
 
         var text: String? {
             switch self {
-            case .current(let text), .changedByBrev(let text): text
+            case .current(let text), .changedByBrev(let text, _, _): text
             case .changedElsewhere: nil
             }
         }
@@ -2799,24 +2818,34 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
 
     /// Every change gives a message a new version, so the text and the files decide whether another app changed
     /// it. Returns `nil` when Brev never knew what the server draft held, which leaves nothing to compare.
+    /// `timeout` is for the version alone, because the rest takes as long as the draft is large.
     private func serverCopy(
         _ id: String,
         since known: MicrosoftGraphStagedDraft?,
+        timeout: Duration? = nil,
         scope: MicrosoftGraphMailboxScope
     ) async throws -> ServerCopy? {
         guard let known, let knownTexts = known.knownServerTexts, let knownText = knownTexts.first else { return nil }
-        let version = try await client.fetchMessage(id: id, scope: scope, includeBody: false).changeKey
+        let version = try await Self.withTimeout(timeout) { [client] in
+            try await client.fetchMessage(id: id, scope: scope, includeBody: false).changeKey
+        }
         guard let version else { return nil }
         if version == known.changeKey { return .current(text: knownText) }
         let message = try await client.fetchMessage(id: id, scope: scope, includeBody: true)
         let text = MicrosoftGraphDraftText.digest(of: message)
-        guard knownTexts.contains(text),
-              try await areFromBrev(client.listAttachments(messageID: id, scope: scope), of: known, remoteID: id, scope: scope)
-        else { return .changedElsewhere }
-        return .changedByBrev(text: text)
+        guard knownTexts.contains(text) else { return .changedElsewhere }
+        let files = try await client.listAttachments(messageID: id, scope: scope)
+        guard try await areFromBrev(files, of: known, remoteID: id, scope: scope) else { return .changedElsewhere }
+        let fileIDs = lock.withLock {
+            known.draft.attachmentIDs.map { stagedAttachmentsByID[$0]?.remoteAttachmentID ?? $0 }
+        }
+        return .changedByBrev(
+            text: text, version: message.changeKey ?? version, hasAllFiles: Set(fileIDs) == Set(files.map(\.id))
+        )
     }
 
-    /// Whether every file on a server draft was uploaded by Brev, or known when Brev last read the draft.
+    /// Whether every file on a server draft was uploaded by Brev, or known when Brev last read the draft. Images
+    /// that Graph copied into a new reply count too, until Brev has removed them.
     private func areFromBrev(
         _ files: [MicrosoftGraphAttachment],
         of known: MicrosoftGraphStagedDraft,
@@ -2824,12 +2853,12 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         scope: MicrosoftGraphMailboxScope
     ) async throws -> Bool {
         guard !files.isEmpty else { return true }
-        let draftIDs: Set = [known.draft.id, id]
-        _ = try await loadStoredFiles(draftIDs: draftIDs, scope: scope)
-        let ownFiles = lock.withLock { stagedAttachmentsByID.values.filter { draftIDs.contains($0.draftID) } }
+        // Only stored files count, so the answer is the same after a restart.
+        let storedIDs = try await loadStoredFiles(draftIDs: [known.draft.id, id], scope: scope)
+        let ownFiles = lock.withLock { storedIDs.compactMap { stagedAttachmentsByID[$0] } }
         return files.allSatisfy { file in
             // An upload whose answer was lost has an ID that Brev never got.
-            known.draft.attachmentIDs.contains(file.id)
+            known.draft.attachmentIDs.contains(file.id) || (known.hasCopiedImages && file.isInline == true)
                 || ownFiles.contains { $0.remoteAttachmentID == file.id || $0.data == file.decodedBytes }
         }
     }
@@ -2891,15 +2920,34 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         }
     }
 
-    /// Whether a send must stop so the user can look at the other version. Answers `true` once.
-    private func takeSendQuestion(of draftID: String) -> Bool {
-        lock.withLock {
-            defer {
-                separatedDrafts[draftID]?.isUntold = false
-                separatedDrafts[draftID]?.asksBeforeSending = false
-            }
-            return separatedDrafts[draftID]?.asksBeforeSending == true
+    /// Why a send must stop so the user can look at the other version first. Answers once, and not at all when the
+    /// user has deleted that version in Brev.
+    private func takeSendQuestion(
+        of draftID: String,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws -> MailBackendError? {
+        let otherIDs = lock.withLock {
+            guard let separated = separatedDrafts[draftID], separated.asksBeforeSending else { return Set<String>() }
+            return separated.serverIDs.filter { goneServerDrafts[$0] != false }
         }
+        var question: MailBackendError?
+        for id in otherIDs.sorted() {
+            do {
+                _ = try await client.fetchMessage(id: id, scope: scope, includeBody: false)
+                question = Self.changedElsewhereError
+                break
+            } catch MicrosoftGraphError.notFound {
+                await serverDraftIsGone(id, mayBeSent: true, scope: scope) { $0.isUnsynced }
+                try? await store.removeMessages(ids: [id], accountID: account.id, mailboxKey: scope.mailboxKey)
+                await emitDraftRemoved(id, scope: scope)
+                question = Self.missingServerDraftError
+            }
+        }
+        lock.withLock {
+            separatedDrafts[draftID]?.isUntold = false
+            separatedDrafts[draftID]?.asksBeforeSending = false
+        }
+        return question
     }
 
     private static var changedElsewhereError: MailBackendError {
@@ -2917,10 +2965,11 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     }
 
     private static func withTimeout<Value: Sendable>(
-        _ timeout: Duration,
+        _ timeout: Duration?,
         _ operation: @escaping @Sendable () async throws -> Value
     ) async throws -> Value {
-        try await withThrowingTaskGroup(of: Value.self) { group in
+        guard let timeout else { return try await operation() }
+        return try await withThrowingTaskGroup(of: Value.self) { group in
             group.addTask { try await operation() }
             group.addTask {
                 try await Task.sleep(for: timeout)
@@ -2939,6 +2988,13 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         ))
     }
 
+    private static var draftTooLargeError: MailBackendError {
+        .backendSpecific(message: String(
+            localized: "This draft is too large to edit in Brev. Open it in the app where you last changed it.",
+            bundle: .module
+        ))
+    }
+
     private static var missingFileError: MailBackendError {
         .backendSpecific(message: String(
             localized: "An image or attachment in this message is no longer on this device. Remove it, add it again and try once more.",
@@ -2948,7 +3004,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
 
     /// Stores the ID of a server draft that was just created, and lists it with the user's text, so it can be
     /// found even when the rest of the save fails. The stored copy keeps text that another window has added.
-    /// `text` is the digest of what the server draft holds, or `nil` when that did not come from Brev.
+    /// `text` is the digest of what the server draft holds, or `nil` when Graph did not tell.
     private func recordServerDraft(
         _ message: MicrosoftGraphMessage,
         text: String?,
@@ -2962,6 +3018,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             stored.draft.remoteID = message.id
             stored.changeKey = text == nil ? nil : message.changeKey
             stored.serverTexts = text.map { [$0] }
+            stored.hasCopiedImages = record.hasCopiedImages
             return stored
         }
         let stored = try await store.changeStagedDraft(
@@ -2997,24 +3054,33 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             guard stored.draft.remoteID == draft.remoteID else { return stored }
             var stored = stored
             stored.serverTexts = texts
-            stored.changeKey = version ?? stored.changeKey
+            if let version {
+                stored.changeKey = version
+                // The server has the text now, but may still lack a file until `recordSave`.
+                stored.isUnsynced = true
+            }
             return stored
         }
     }
 
     /// Remembers that the server has the whole draft, and in which version. Newer text stored since then stays
-    /// unsynced. If this fails, the next save repeats what the server already has.
-    private func recordSave(of draft: Draft, version: String?, text: String, scope: MicrosoftGraphMailboxScope) async {
-        _ = try? await store.changeStagedDraft(
+    /// unsynced. If this fails, the next save repeats what the server already has. Returns whether the server has
+    /// everything that is stored here.
+    private func recordSave(
+        of draft: Draft, version: String?, text: String, scope: MicrosoftGraphMailboxScope
+    ) async -> Bool {
+        let stored = try? await store.changeStagedDraft(
             idOrRemoteID: draft.id, accountID: account.id, mailboxKey: scope.mailboxKey
         ) { stored in
             guard stored.draft.remoteID == draft.remoteID, stored.draft.hasSameContent(as: draft) else { return stored }
             var stored = stored
             stored.changeKey = version ?? stored.changeKey
             stored.serverTexts = [text]
+            stored.hasCopiedImages = false
             stored.isUnsynced = false
             return stored
-        }
+        }.after
+        return stored?.isUnsynced == false
     }
 
     // MARK: Drafts that exist only on this device
@@ -3134,29 +3200,23 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         await (try? stagedRecord(draftID, scope: scope))?.draft.id ?? draftID
     }
 
-    /// The files that belong to `draftIDs` and are attached to `draft`, by ID. With `storesThem`, the stored ones
-    /// follow `draft`: one that is missing is stored again, and one that `draft` no longer has is removed, but
-    /// stays in memory.
+    /// The files that belong to `draftIDs` and are attached to `draft`, by ID, and the IDs of stored ones that
+    /// `draft` no longer has. With `storesThem`, an attached one that is missing in the store is stored again.
     private func stagedFiles(
         of draft: Draft,
         draftIDs: Set<String>,
         storesThem: Bool,
         scope: MicrosoftGraphMailboxScope
-    ) async throws -> [String: MicrosoftGraphStagedAttachment] {
+    ) async throws -> (attached: [String: MicrosoftGraphStagedAttachment], removedIDs: Set<String>) {
         let storedIDs = try await loadStoredFiles(draftIDs: draftIDs, scope: scope)
         let wantedIDs = Set(draft.attachmentIDs)
         let known = lock.withLock {
             stagedAttachmentsByID.filter { wantedIDs.contains($0.key) && draftIDs.contains($0.value.draftID) }
         }
-        guard storesThem else { return known }
-        for file in known.values where !storedIDs.contains(file.id) {
+        for file in known.values where storesThem && !storedIDs.contains(file.id) {
             try await store.upsertStagedAttachment(file, accountID: account.id, mailboxKey: scope.mailboxKey)
         }
-        let removedIDs = storedIDs.subtracting(wantedIDs).sorted()
-        if !removedIDs.isEmpty {
-            try await store.removeStagedAttachments(ids: removedIDs, accountID: account.id, mailboxKey: scope.mailboxKey)
-        }
-        return known
+        return (known, storedIDs.subtracting(wantedIDs))
     }
 
     /// Removes the stored files of a draft that is no longer kept here. They stay in memory for a window that

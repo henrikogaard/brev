@@ -107,6 +107,70 @@ extension MicrosoftGraphLocalDraftTests {
         #expect(await fixture.client.onServer().map(\.subject) == ["Edited"])
     }
 
+    @Test("a draft whose text and files are still Brev's own stays the stored one, whatever gave it a new version",
+          arguments: ["flag elsewhere", "last answer lost"])
+    func openKeepsOwnDraft(cause: String) async throws {
+        let fixture = try await Self.makeFixture()
+        var draft = Self.offer
+        draft.attachmentIDs = try await [Self.stageImage(fixture)]
+        // The save asks for the version once more after it has uploaded a file.
+        if cause == "last answer lost" { await fixture.client.failNext("fetchMessage", with: .networkFailure) }
+        let (saved, remoteID) = try await Self.saved(draft, in: fixture)
+        if cause == "flag elsewhere" { await fixture.client.flagElsewhere(remoteID) }
+
+        #expect(try await Self.open(remoteID, in: fixture) == saved)
+        // The version is known from then on.
+        await fixture.client.resetRecordedCalls()
+        #expect(try await Self.open(remoteID, in: fixture) == saved)
+        #expect(await fixture.client.recordedCalls == ["fetchMessage:me:\(remoteID)"])
+        await fixture.client.setNetworkOffline(true)
+        #expect(try await Self.open(remoteID, in: fixture) == saved)
+    }
+
+    @Test("a draft that lost a file in another app opens without it")
+    func openShowsFileRemovedElsewhere() async throws {
+        let fixture = try await Self.makeFixture()
+        var draft = Self.offer
+        draft.attachmentIDs = try await [Self.stageImage(fixture)]
+        let (_, remoteID) = try await Self.saved(draft, in: fixture)
+        await fixture.client.removeFilesElsewhere(from: remoteID)
+        let opened = try #require(try await Self.open(remoteID, in: fixture))
+        #expect(opened.attachmentIDs.isEmpty)
+        _ = try await fixture.backend.send(draft: opened, sourceID: fixture.source)
+        #expect(await fixture.client.calls("addAttachment").count == 1)
+    }
+
+    @Test("a file that another app removed is sent, also after an attempt to upload it again has failed")
+    func sendUploadsFileRemovedElsewhere() async throws {
+        let fixture = try await Self.makeFixture()
+        var draft = Self.offer
+        draft.attachmentIDs = try await [Self.stageImage(fixture)]
+        let (saved, remoteID) = try await Self.saved(draft, in: fixture)
+        await fixture.client.removeFilesElsewhere(from: remoteID)
+        await fixture.client.failNext("addAttachment", with: .networkFailure)
+        #expect(await Self.backendError {
+            _ = try await fixture.backend.save(draft: saved, sourceID: fixture.source)
+        }?.isNetwork == true)
+
+        let restored = try await Self.relaunch(fixture)
+        let opened = try #require(try await Self.open(remoteID, in: restored))
+        #expect(opened == saved)
+        _ = try await restored.backend.send(draft: opened, sourceID: fixture.source)
+        #expect(await fixture.client.attachments(for: remoteID).map(\.name) == ["pic.png"])
+    }
+
+    @Test("a draft that is too large for the composer stays in the other app, and Brev keeps its own copy")
+    func openRefusesHugeDraft() async throws {
+        let fixture = try await Self.makeFixture()
+        let (saved, remoteID) = try await Self.saved(in: fixture)
+        await fixture.client.editElsewhere(remoteID, html: "<p>\(String(repeating: "long text ", count: 60000))</p>")
+        let error = await Self.backendError { _ = try await Self.open(remoteID, in: fixture) }
+        #expect(error?.localizedDescription.contains("too large to edit in Brev") == true)
+        #expect(try await Self.record("local", in: fixture) == saved)
+        await fixture.client.setNetworkOffline(true)
+        #expect(try await Self.open(remoteID, in: fixture) == saved)
+    }
+
     @Test("a file that Graph does not count and the text does not show is still opened with the draft")
     func openTakesUncountedFile() async throws {
         let fixture = try await Self.makeFixture()
@@ -466,6 +530,84 @@ extension MicrosoftGraphLocalDraftTests {
         #expect(await fixture.client.onServer().count == 2)
     }
 
+    enum NextStep: String, CaseIterable, CustomTestStringConvertible {
+        case open, save, discard
+        var testDescription: String { rawValue }
+    }
+
+    @Test("a file the user removed is still Brev's own after a restart, until the server has removed it",
+          arguments: ["answer lost", "flag while offline", "upload answer lost"], NextStep.allCases)
+    func removedFileIsNotAChangeElsewhere(cause: String, step: NextStep) async throws {
+        let fixture = try await Self.makeFixture()
+        var draft = Self.offer
+        draft.attachmentIDs = try await [Self.stageImage(fixture)]
+        if cause == "upload answer lost" {
+            await fixture.client.runDuringNext("addAttachment") { throw MicrosoftGraphError.networkFailure }
+            #expect(await Self.backendError {
+                _ = try await fixture.backend.save(draft: draft, sourceID: fixture.source)
+            }?.isNetwork == true)
+        } else {
+            draft = try await Self.saved(draft, in: fixture).draft
+        }
+        let remoteID = try #require(await fixture.client.onServer().first?.id)
+        draft.attachmentIDs = []
+        draft.htmlBody = "<p>Without the file</p>"
+        if cause == "answer lost" {
+            await fixture.client.runDuringNext("updateDraft") { throw MicrosoftGraphError.networkFailure }
+            #expect(await Self.backendError {
+                _ = try await fixture.backend.save(draft: draft, sourceID: fixture.source)
+            }?.isNetwork == true)
+        } else {
+            await fixture.saveOffline(draft)
+            await fixture.client.flagElsewhere(remoteID)
+        }
+
+        let restored = try await Self.relaunch(fixture)
+        draft.remoteID = remoteID
+        switch step {
+        case .open: #expect(try await Self.open(remoteID, in: restored) == draft)
+        case .save: #expect(try await Self.saved(draft, in: restored).remoteID == remoteID)
+        case .discard:
+            try await restored.backend.discard(draftID: "local", confirmedRemoteID: remoteID, sourceID: fixture.source)
+        }
+        #expect(try await restored.listedDrafts().map(\.id) == (step == .discard ? [] : [remoteID]))
+        if step == .save {
+            #expect(await fixture.client.attachments(for: remoteID).isEmpty)
+            // A file of the same content that another app adds now is not Brev's own any more.
+            await fixture.client.attachElsewhere("pic.png", data: Data("pic".utf8), to: remoteID)
+            #expect(try await Self.saved(Self.edited(draft), in: restored).remoteID != remoteID)
+        }
+    }
+
+    @Test("a reply that was only partly saved is protected as soon as its text may be on the server",
+          arguments: ["createReply", "updateDraft", "listAttachments", "deleteAttachment"], [false, true])
+    func halfSavedReplyIsProtected(lastCall: String, isChangedElsewhere: Bool) async throws {
+        let fixture = try await Self.makeFixture()
+        let reply = try await Self.reply(in: fixture)
+        switch lastCall {
+        case "createReply": await fixture.client.failNext("updateDraft", with: .networkFailure)
+        case "updateDraft": await fixture.client.runDuringNext(lastCall) { throw MicrosoftGraphError.networkFailure }
+        default: await fixture.client.failNext(lastCall, with: .networkFailure)
+        }
+        #expect(await Self.backendError {
+            _ = try await fixture.backend.save(draft: reply, sourceID: fixture.source)
+        }?.isNetwork == true)
+        let remoteID = try #require(await fixture.client.onServer().first?.id)
+        func discard() async throws {
+            try await fixture.backend.discard(draftID: "local", confirmedRemoteID: nil, sourceID: fixture.source)
+        }
+        if isChangedElsewhere {
+            await fixture.client.editElsewhere(remoteID)
+            await Self.expectExplanation { try await discard() }
+            #expect(await Self.serverTexts(fixture) == [Self.outlookText])
+        } else {
+            // The images Graph copied from the parent did not come from another app.
+            await fixture.client.flagElsewhere(remoteID)
+            try await discard()
+            #expect(await fixture.client.onServer().isEmpty)
+        }
+    }
+
     // MARK: Sending and discarding
 
     @Test("a send asks once when another app changed the draft, and then sends only the user's text",
@@ -491,6 +633,31 @@ extension MicrosoftGraphLocalDraftTests {
         #expect(sent == ["<p>Newer</p>"])
         #expect(await Self.serverTexts(fixture) == [Self.outlookText])
         #expect(try await fixture.listedDrafts().map(\.id) == [remoteID])
+    }
+
+    @Test("a send does not ask about another version that the user has deleted since",
+          arguments: ["in Brev", "elsewhere", "elsewhere, and Brev knows"])
+    func sendKnowsOtherVersionIsGone(place: String) async throws {
+        let fixture = try await Self.makeFixture()
+        let (saved, remoteID) = try await Self.saved(in: fixture)
+        try await fixture.backend.refresh(folder: fixture.folder(.drafts), in: fixture.source)
+        await fixture.client.editElsewhere(remoteID)
+        let own = try await Self.saved(Self.edited(saved), in: fixture)
+        if place == "in Brev" {
+            try await fixture.backend.delete(messageIDs: [remoteID], sourceID: fixture.source)
+        } else {
+            await fixture.client.removeElsewhere(remoteID)
+            if place.hasSuffix("knows") {
+                try await fixture.backend.refresh(folder: fixture.folder(.drafts), in: fixture.source)
+            }
+            // The other app may have sent it, so the user should look in Sent first.
+            #expect(await Self.backendError {
+                _ = try await fixture.backend.send(draft: own.draft, sourceID: fixture.source)
+            }?.localizedDescription.contains("Check Sent") == true)
+        }
+        _ = try await fixture.backend.send(draft: own.draft, sourceID: fixture.source)
+        #expect(await fixture.client.onServer(in: "sent").map(\.body?.content) == ["<p>Newer</p>"])
+        #expect(try await fixture.listedDrafts().isEmpty)
     }
 
     @Test("a second discard removes the user's text and leaves the version from the other app",

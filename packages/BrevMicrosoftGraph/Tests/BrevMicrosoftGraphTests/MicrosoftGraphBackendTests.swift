@@ -130,6 +130,18 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         }
     }
 
+    /// Removes every file from a draft in another mail app.
+    func removeFilesElsewhere(from id: String) {
+        attachmentsByMessageID[id] = []
+        versions[id, default: 0] += 1
+    }
+
+    /// Forgets failures that no request has met yet.
+    func clearQueuedFailures() {
+        queuedFailures = []
+        duringCall = nil
+    }
+
     /// Runs `action` after the next such change, or `deltaMessages`, has reached the server, before Brev gets the
     /// answer. An action that throws loses the answer.
     func runDuringNext(_ callPrefix: String, _ action: @escaping @Sendable () async throws -> Void) {
@@ -496,11 +508,14 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         nextIDCounter += 1
         let id = "reply-\(nextIDCounter)"
         attachmentsByMessageID[id] = [
-            MicrosoftGraphAttachment(id: "copied-\(id)", name: "logo.png", isInline: true, contentId: "logo")
+            MicrosoftGraphAttachment(
+                id: "copied-\(id)", name: "logo.png", isInline: true, contentId: "logo", contentBytes: "bG9nbw=="
+            )
         ]
         return storeDraft(MicrosoftGraphMessage(
             id: id, conversationId: "conv-\(messageID)", parentFolderId: "drafts", subject: "RE: parent", isDraft: true,
-            hasAttachments: true
+            hasAttachments: true, toRecipients: [MicrosoftGraphRecipient(correspondent: Correspondent(email: "bob@contoso.com"))],
+            body: MicrosoftGraphItemBody(contentType: "html", content: "<p>From: Bob</p>")
         ), scope: scope)
     }
 
@@ -553,12 +568,12 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         try await runQueuedAction(during: "deleteAttachment")
     }
 
-    /// Attaches a file in another mail app.
-    func attachElsewhere(_ name: String, data: Data, to id: String) {
+    /// Attaches a file in another mail app, or an image in the text when it has a Content-ID.
+    func attachElsewhere(_ name: String, data: Data, contentID: String? = nil, to id: String) {
         nextIDCounter += 1
         attachmentsByMessageID[id, default: []].append(MicrosoftGraphAttachment(
-            id: "att-\(nextIDCounter)", name: name, contentType: "text/plain", isInline: false,
-            contentBytes: data.base64EncodedString()
+            id: "att-\(nextIDCounter)", name: name, contentType: contentID == nil ? "text/plain" : "image/png",
+            isInline: contentID != nil, contentId: contentID, contentBytes: data.base64EncodedString()
         ))
         versions[id, default: 0] += 1
     }
