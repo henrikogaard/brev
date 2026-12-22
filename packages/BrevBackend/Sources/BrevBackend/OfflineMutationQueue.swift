@@ -49,7 +49,7 @@ public struct PendingMutation: Codable, Sendable, Identifiable, Equatable {
             case .setFlagged(false): return String(localized: "Unflag", bundle: .module)
             case .setFlagColor(let color):
                 if let color {
-                    return String(localized: "Set flag color (\(color))", bundle: .module)
+                    return String(localized: "Set flag color (\(Self.name(of: color)))", bundle: .module)
                 }
                 return String(localized: "Clear flag color", bundle: .module)
             case .move(let folderID): return String(localized: "Move to \(folderID)", bundle: .module)
@@ -63,6 +63,18 @@ public struct PendingMutation: Codable, Sendable, Identifiable, Equatable {
                     ? String(localized: "Add label \(joined)", bundle: .module)
                     : String(localized: "Remove label \(joined)", bundle: .module)
             case .send(draft:), .sendStagedDraft: return String(localized: "Send draft", bundle: .module)
+            }
+        }
+
+        private static func name(of color: FlagColor) -> String {
+            switch color {
+            case .orange: String(localized: "orange", bundle: .module)
+            case .red: String(localized: "red", bundle: .module)
+            case .purple: String(localized: "purple", bundle: .module)
+            case .blue: String(localized: "blue", bundle: .module)
+            case .yellow: String(localized: "yellow", bundle: .module)
+            case .green: String(localized: "green", bundle: .module)
+            case .gray: String(localized: "gray", bundle: .module)
             }
         }
 

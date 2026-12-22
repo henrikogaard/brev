@@ -32,6 +32,13 @@ struct MailErrorCopyLocalizationTests {
             == "The mail account couldn't complete this action.")
     }
 
+    @Test("a queued flag color change names the color", arguments: FlagColor.allCases)
+    func flagColorNames(color: FlagColor) throws {
+        #expect(PendingMutation.Kind.setFlagColor(color).operationDescription == "Set flag color (\(color))")
+        let nb = try Self.localization("nb", key: "\(color)")
+        #expect((nb["stringUnit"] as? [String: Any])?["value"] is String)
+    }
+
     private static let keys = [
         // One per `MailBackendError` case.
         "Mail backend is not connected.",
