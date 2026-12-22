@@ -238,7 +238,7 @@ public struct GoogleCalendarEventWriter: Sendable {
         }
         // Changed occurrences share the UID of their series.
         let event = (page["items"] as? [[String: Any]])?.first {
-            $0["recurringEventId"] == nil && $0["status"] as? String != "cancelled"
+            $0["iCalUID"] as? String == uid && $0["recurringEventId"] == nil && $0["status"] as? String != "cancelled"
         }
         return try event.map { try parseResult(JSONSerialization.data(withJSONObject: $0)) }
     }
