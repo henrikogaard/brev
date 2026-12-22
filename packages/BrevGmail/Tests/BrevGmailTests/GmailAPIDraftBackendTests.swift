@@ -722,9 +722,10 @@ struct GmailAPIDraftBackendTests {
             htmlBody: "<p>Reply</p>"
         )
 
-        let saved = try await backend.save(draft: draft)
+        var saved = try await backend.save(draft: draft)
         #expect(await transport.createdThreadID() == "gmail-thread-42")
 
+        saved.htmlBody = "<p>Longer reply</p>"
         _ = try await backend.save(draft: saved)
         #expect(await transport.updatedThreadID() == "gmail-thread-42")
 
