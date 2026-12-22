@@ -50,6 +50,7 @@ All notable changes to Brev are documented here.
 - New-mail notifications are on by default after you add an account. Choose all Inbox mail, people and VIPs, or VIPs only. They appear only for unread Inbox mail and can play one of three new tones.
 - Home on iPhone and iPad and Today on Mac gather replies, events and tasks.
 - All Attachments, Subscriptions, Smart Views and saved searches show cached results at once and say when a list is incomplete.
+- Subscriptions, saved searches and the assistant stay open when Brev reloads your mailboxes. Before, Brev could jump back to Inbox.
 - Changing an IMAP password or signing in again keeps cached mail, drafts and queued changes.
 - If the connection drops while IMAP messages are being copied, Brev asks you to check the destination folder instead of copying them again.
 - Brev recognizes Norwegian, Swedish, Danish and German names for Trash and Junk when the mail server doesn't identify those folders. It uses one folder for each, and a folder that the server identifies always wins.
