@@ -320,6 +320,60 @@ struct PIMTaskPreservationTests {
         }
     }
 
+    @Test("an occurrence renamed after an offline list move leaves its series alone", arguments: [false, true], [false, true])
+    func renameAfterListMove(lostAnswer: Bool, movesBack: Bool) async throws {
+        let fixture = try await Fixture(original: Self.calendar(adding: Self.orchids))
+        let (service, source) = (fixture.service, fixture.source)
+        await fixture.server.goOffline(true)
+        let before = try await fixture.cachedTasks()
+        var task = try await service.move(before[1], to: fixture.work, in: fixture.home, source: source)
+        task.title = "Feed the orchids"
+        _ = try await service.update(task, in: fixture.work, source: source)
+        await fixture.server.goOffline(false)
+        if lostAnswer {
+            await fixture.server.dropNextResponse()
+            #expect(await service.replayPendingWrites(for: source.id).succeededCount == 0)
+        }
+        if movesBack {
+            // The copy gets through, and the new name does not until the task is on its way to the next list.
+            await fixture.server.refuse(after: lostAnswer ? 3 : 2, ServerRefusal(status: 503))
+            #expect(await service.replayPendingWrites(for: source.id).succeededCount == 1)
+            await fixture.server.goOffline(true)
+            let copied = try await fixture.store.tasks(for: source.id, collectionID: fixture.work.id)
+            _ = try await service.move(copied[1], to: fixture.home, in: fixture.work, source: source)
+            await fixture.server.goOffline(false)
+        }
+        _ = await service.replayPendingWrites(for: source.id)
+
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(await fixture.server.resources.count == 1)
+        let copy = try #require(await fixture.server.resources.values.first?.body)
+        let parsed = ICSParser.parseTasks(from: copy)
+        #expect(parsed.map(\.summary) == ["Water the plants", "Feed the orchids"])
+        #expect(parsed.map(\.due) == before.map(\.due))
+        #expect(parsed.map(\.recurrenceID) == before.map(\.recurrenceID))
+        let list = movesBack ? fixture.home : fixture.work
+        let cached = try await fixture.store.tasks(for: source.id, collectionID: list.id)
+        #expect(cached.map(\.title) == ["Water the plants", "Feed the orchids"])
+        #expect(cached.map(\.recurrenceID) == before.map(\.recurrenceID))
+    }
+
+    @Test("a new task does not take over another task that has its file name")
+    func takenFileName() async throws {
+        let fixture = try await Fixture(original: Self.original)
+        try await fixture.store.saveTasks([], for: fixture.source.id, collectionID: fixture.home.id)
+        await fixture.server.goOffline(true)
+        _ = try await fixture.service.create(PIMTask(
+            id: "draft", sourceID: fixture.source.id, collectionID: fixture.home.id, providerItemKey: "draft",
+            uid: "water/plants", title: "Another task"
+        ), in: fixture.home, source: fixture.source)
+        await fixture.server.goOffline(false)
+        #expect(await fixture.service.replayPendingWrites(for: fixture.source.id).conflictCount == 1)
+        #expect(await fixture.server.bodies.isEmpty)
+        #expect(try await fixture.cachedTasks().map(\.title) == ["Another task"])
+    }
+
     // MARK: - Expectations
 
     /// A task as Brev reads it now, saved while the device was in another time zone.

@@ -332,7 +332,9 @@ public actor PIMTaskWriteService {
                 let saved = try await mapDAVError {
                     try await davWriter.existing(draft, in: collection, credential: credential)
                 }
-                guard let saved, let index = ICSParser.parseTasks(from: saved.body).firstIndex(where: { $0.uid == draft.uid })
+                let parsed = saved.map { ICSParser.parseTasks(from: $0.body) } ?? []
+                guard let saved, parsed.allSatisfy({ $0.uid == draft.uid }),
+                      let index = PIMTaskICSWriter.editedComponent(for: draft, in: parsed)
                 else { throw WriteError.conflict }
                 return try await storeResource(
                     (saved.body, index), href: saved.resourceURL.absoluteString, etag: saved.etag,
@@ -879,6 +881,7 @@ public actor PIMTaskWriteService {
             providerItemKey: pendingKey,
             providerVersion: nil,
             uid: "\(UUID().uuidString)@brev",
+            recurrenceID: queuedTask.recurrenceID,
             title: queuedTask.title,
             notes: queuedTask.notes,
             due: queuedTask.due,
