@@ -2115,7 +2115,8 @@ struct JMAPBackendTests {
             }
             if first == "Email/query" {
                 // Server caps query to at most 2 IDs per call (far below 500).
-                let batch = await trashBox.peek(limit: 2)
+                let position = decoded.methodCalls.first?.arguments["position"]?.intValue ?? 0
+                let batch = await trashBox.page(at: position, limit: 2)
                 return try Self.jsonResponse(
                     JMAPResponse(
                         methodResponses: [
@@ -2123,7 +2124,7 @@ struct JMAPBackendTests {
                                 name: "Email/query",
                                 arguments: [
                                     "accountId": .string("u123"),
-                                    "position": .int(0),
+                                    "position": .int(position),
                                     "ids": .array(batch.map { .string($0) })
                                 ],
                                 callID: "q0"
@@ -2851,6 +2852,7 @@ struct JMAPBackendTests {
                 )
             }
             if first == "Email/query" {
+                let position = decoded.methodCalls.first?.arguments["position"]?.intValue ?? 0
                 return try Self.jsonResponse(
                     JMAPResponse(
                         methodResponses: [
@@ -2858,8 +2860,8 @@ struct JMAPBackendTests {
                                 name: "Email/query",
                                 arguments: [
                                     "accountId": .string("u123"),
-                                    "position": .int(0),
-                                    "ids": .array([.string("t1"), .string("t2"), .string("t3")])
+                                    "position": .int(position),
+                                    "ids": .array(["t1", "t2", "t3"].dropFirst(position).map { .string($0) })
                                 ],
                                 callID: "q0"
                             )
@@ -3192,7 +3194,7 @@ private actor RecordedInts {
 private actor RemainingTrashBox {
     private(set) var remaining: [String]
     init(ids: [String]) { remaining = ids }
-    func peek(limit: Int) -> [String] { Array(remaining.prefix(limit)) }
+    func page(at position: Int, limit: Int) -> [String] { Array(remaining.dropFirst(position).prefix(limit)) }
     func remove(_ ids: [String]) {
         let set = Set(ids)
         remaining.removeAll { set.contains($0) }

@@ -304,6 +304,38 @@ public struct JMAPClient: Sendable {
         return try response.response(forCallID: "q0").decodeArguments(JMAPQueryResponse.self)
     }
 
+    /// Lists every email in `mailboxID` as one consistent list.
+    ///
+    /// Each page starts with the last ID of the page before. If another ID is there, the list moved between
+    /// the two requests and an email may have been skipped, so the reading starts over. The list is complete
+    /// only when the server has nothing after its last ID. After three attempts this throws
+    /// `accountKeptChanging`.
+    func listEmailIDs(session: JMAPSession, accountId: String, mailboxID: String) async throws -> [String] {
+        func page(at position: Int) async throws -> [String] {
+            try Task.checkCancellation()
+            return try await queryEmailIDs(
+                session: session,
+                accountId: accountId,
+                filter: ["inMailbox": .string(mailboxID)],
+                position: position
+            ).ids
+        }
+        for _ in 0 ..< 3 {
+            var ids = try await page(at: 0)
+            guard !ids.isEmpty else { return [] }
+            while true {
+                let next = try await page(at: ids.count - 1)
+                guard next.first == ids.last else { break }
+                if next.count == 1 {
+                    guard try await page(at: ids.count).isEmpty else { break }
+                    return ids
+                }
+                ids += next.dropFirst()
+            }
+        }
+        throw JMAPError.accountKeptChanging
+    }
+
     /// Fetches full or partial `Email` objects (`Email/get`).
     public func getEmails(
         session: JMAPSession,
