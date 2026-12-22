@@ -144,6 +144,29 @@ struct PIMLostResponseTests {
         }
     }
 
+    @Test("an edit made after a held task moved to another list waits for it too")
+    func heldTaskMoveAndEdit() async throws {
+        let fixture = try await Fixture(.tasks, .google)
+        await fixture.google.interruptNextCreate(committed: false)
+        let task = try await fixture.tasks.create(fixture.task(), in: fixture.list, source: fixture.source)
+        var moved = try await fixture.tasks.move(
+            task, to: fixture.otherList, in: fixture.list, source: fixture.source
+        )
+        moved.title = "Buy oat milk"
+        _ = try await fixture.tasks.update(moved, in: fixture.otherList, source: fixture.source)
+
+        #expect(await fixture.replay() == PIMOfflineWriteReplaySummary())
+        let held = try #require(await fixture.queue.allConflicts().first)
+        try await fixture.queue.requeueConflict(id: held.id, for: fixture.source.id)
+        _ = await fixture.replay()
+
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        let saved = try await fixture.taskStore.tasks(for: fixture.source.id)
+        #expect(saved.map(\.title) == ["Buy oat milk"])
+        #expect(saved.map(\.collectionID) == [fixture.otherList.id])
+    }
+
     @Test("a Google item created offline is still sent once", arguments: [
         PIMSourceKind.calendar, .tasks, .contacts,
     ])

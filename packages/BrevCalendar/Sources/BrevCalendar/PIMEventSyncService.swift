@@ -245,13 +245,15 @@ public actor PIMEventSyncService {
                 sourceID: operation.sourceID
             )
         }
+        // Changed occurrences of a series that was never sent name its temporary key.
+        let groupKey = itemKey ?? PIMOfflineWriteOperation.makeOfflinePendingKey(operationID: operation.id)
         let currentIDs = Set(current.map(\.id))
         let others = try await eventStore
             .events(for: operation.sourceID, collectionID: collectionID)
             .filter {
                 // A Google exception has its own key and names its series.
                 $0.id != operation.localItemID && !currentIDs.contains($0.id)
-                    && (itemKey == nil || ($0.providerItemKey != itemKey && $0.seriesMasterItemKey != itemKey))
+                    && $0.providerItemKey != groupKey && $0.seriesMasterItemKey != groupKey
             }
         try await eventStore.saveEvents(others + current, for: operation.sourceID, collectionID: collectionID)
     }

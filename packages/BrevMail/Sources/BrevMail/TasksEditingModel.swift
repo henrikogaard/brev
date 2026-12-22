@@ -221,7 +221,10 @@ public final class TasksEditingModel {
     ) async {
         guard let offlineQueue else { return }
         do {
-            try await syncService?.restoreServerCopy(discarding: conflict.operation)
+            try await syncService?.restoreServerCopy(
+                discarding: conflict.operation,
+                dependents: offlineQueue.dependents(of: conflict.operation)
+            )
             try await offlineQueue.discardConflict(
                 id: conflict.id,
                 for: conflict.operation.sourceID

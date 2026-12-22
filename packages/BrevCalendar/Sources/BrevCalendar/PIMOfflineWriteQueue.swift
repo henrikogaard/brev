@@ -862,6 +862,18 @@ public actor PIMOfflineWriteQueue {
         return result.sorted { $0.detectedAt > $1.detectedAt }
     }
 
+    /// The waiting changes to an item that exists only because of `operation`. Without it they
+    /// have nothing to change, so discarding its conflict drops them.
+    public func dependents(of operation: PIMOfflineWriteOperation) throws -> [PIMOfflineWriteOperation] {
+        guard operation.payload.createsItem else { return [] }
+        var items: Set<String> = [operation.localItemID]
+        return try loadPending(for: operation.sourceID).filter { candidate in
+            guard candidate.depends(on: items) else { return false }
+            items.insert(candidate.localItemID)
+            return true
+        }
+    }
+
     /// Permanently discards a surfaced conflict (explicit user action). Discarding a create also
     /// drops the queued changes to that item, which have nothing left to change.
     public func discardConflict(
@@ -873,14 +885,8 @@ public actor PIMOfflineWriteQueue {
         let operation = list.remove(at: index).operation
         // Drop the dependents first. Without the create they would be sent with no server identity.
         if operation.payload.createsItem {
-            var items: Set<String> = [operation.localItemID]
-            var pending = try loadPending(for: sourceID)
-            pending.removeAll { candidate in
-                guard candidate.depends(on: items) else { return false }
-                items.insert(candidate.localItemID)
-                return true
-            }
-            try savePending(pending, for: sourceID)
+            let dropped = try Set(dependents(of: operation).map(\.id))
+            try savePending(loadPending(for: sourceID).filter { !dropped.contains($0.id) }, for: sourceID)
         }
         try saveConflicts(list, for: sourceID)
         changeBroadcaster.emit()
@@ -996,8 +1002,8 @@ public actor PIMOfflineWriteQueue {
             }
 
             let waitsForCreate = op.payload.targetProviderItemKey.map(PIMOfflineWriteOperation.isOfflinePendingKey) == true
-                && ((try? loadConflicts(for: sourceID)) ?? []).contains {
-                    $0.operation.payload.createsItem && op.depends(on: [$0.operation.localItemID])
+                && ((try? loadConflicts(for: sourceID)) ?? []).contains { conflict in
+                    ((try? dependents(of: conflict.operation)) ?? []).contains { $0.id == op.id }
                 }
             if waitsForCreate {
                 // The item has no server identity until the user resolves its create.

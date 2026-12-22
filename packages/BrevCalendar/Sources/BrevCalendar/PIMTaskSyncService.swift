@@ -218,12 +218,16 @@ public actor PIMTaskSyncService {
 
     /// Puts the server's copy back when the user discards a rejected
     /// offline change. A task the server never received is removed, and a
-    /// moved task returns to its original list.
+    /// moved task returns to its original list. `dependents` are the
+    /// waiting changes that go away with the operation
+    /// (`PIMOfflineWriteQueue.dependents(of:)`). A task they moved to
+    /// another list is removed there.
     ///
     /// Throws before changing the cache when the server copy cannot be
     /// read, so the change can stay listed.
     public func restoreServerCopy(
-        discarding operation: PIMOfflineWriteOperation
+        discarding operation: PIMOfflineWriteOperation,
+        dependents: [PIMOfflineWriteOperation] = []
     ) async throws {
         guard operation.kind == .tasks, let collectionID = operation.payload.targetCollectionID
         else { throw PIMTaskSyncServiceError.unsupportedKind }
@@ -241,9 +245,10 @@ public actor PIMTaskSyncService {
                 return
             }
         }
-        if case .moveTaskCollection(_, let destination, _) = operation.payload {
+        for moved in [operation] + dependents {
+            guard case .moveTaskCollection(_, let destination, _) = moved.payload else { continue }
             try await replaceTask(
-                localItemID: operation.localItemID, itemKey: nil, with: [],
+                localItemID: moved.localItemID, itemKey: nil, with: [],
                 sourceID: operation.sourceID, collectionID: destination.id
             )
         }
