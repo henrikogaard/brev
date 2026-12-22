@@ -449,9 +449,11 @@ public actor UserDefaultsMutationConflictStore: OfflineMutationConflictStore {
             newIDs.contains($0.id)
                 || newMutationIDs.contains($0.mutation.id)
                 || {
-                    guard case .sendStagedDraft(let stagedDraftID) = $0.mutation.kind else {
-                        return false
-                    }
+                    // A later edit can reuse the local ID, but it cannot establish
+                    // whether an earlier submission reached the recipient.
+                    guard $0.reason != .deliveryUncertain,
+                          case .sendStagedDraft(let stagedDraftID) = $0.mutation.kind
+                    else { return false }
                     return newStagedDraftIDs.contains(stagedDraftID)
                 }($0)
         }
