@@ -166,6 +166,13 @@ final class ReaderReplyDraft {
         deliveringDraftID = nil
     }
 
+    /// Hands over the draft saved for `key` once no save of it is running: its
+    /// text moved to the full composer, which keeps a draft of its own.
+    func releaseSavedDraft(for key: String) async -> (id: String, remoteID: String?)? {
+        await waitForDraftSave(of: key)
+        return savedDrafts.removeValue(forKey: key).map { ($0.id, $0.remoteID) }
+    }
+
     /// Records the draft a send saved before it failed, so a later teardown
     /// updates that draft instead of adding a second one.
     /// - Parameter remoteID: The saved draft's server copy, so the update
@@ -210,7 +217,7 @@ final class ReaderReplyDraft {
     ///   - save: Writes the reply and returns the saved draft.
     func saveUnsavedReplies(
         isTeardown: Bool,
-        tracker: ComposeDismissalSaveTracker = .shared,
+        tracker: ComposeDismissalSaveTracker,
         newDraftID: () -> String = { UUID().uuidString },
         save: @escaping @MainActor (UnsavedReply) async throws -> Draft
     ) {
@@ -287,6 +294,8 @@ struct ReaderQuickReplyBar: View {
     private enum Status: Equatable {
         case sent
         case failed
+        /// Leaving Brev stopped the undo-send countdown.
+        case stoppedInBackground
     }
 
     let targetID: MessageHeader.ID?
@@ -303,6 +312,7 @@ struct ReaderQuickReplyBar: View {
     @Environment(\.isStackedMailReader) private var isStackedMailReader
     @Environment(\.isBehindWorkspaceDrawer) private var hiddenByDrawer
     @FocusState private var isReplyFocused: Bool
+    @Environment(\.scenePhase) private var scenePhase
     #else
     @ScaledMetric(relativeTo: .body) private var sendGlyphSize: CGFloat = 14
     #endif
@@ -475,6 +485,13 @@ struct ReaderQuickReplyBar: View {
             .padding(.horizontal, BrevSpacing.md)
             .padding(.vertical, BrevSpacing.xs)
             .brevGlassCapsule()
+        } else if status == .stoppedInBackground {
+            Text(ComposeDraftRecoveryNotice.sendStoppedInBackground.message)
+                .brevFont(.caption)
+                .foregroundStyle(theme.textPrimary.color)
+                .padding(.horizontal, BrevSpacing.md)
+                .padding(.vertical, BrevSpacing.xs)
+                .brevGlassCapsule()
         }
     }
 
@@ -577,9 +594,18 @@ struct ReaderQuickReplyBar: View {
                 announce(draftWasSaved
                     ? String(localized: "Couldn't send. Your reply was saved as a draft.", bundle: .module)
                     : String(localized: "Couldn't send reply.", bundle: .module))
+            case .stoppedInBackground:
+                announce(ComposeDraftRecoveryNotice.sendStoppedInBackground.message)
             case nil:
                 break
             }
+        }
+        // iOS may end Brev in the background, so a countdown never sends there.
+        // The reply stays in the field, and the mail root saves it as a draft.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .background, remainingSeconds != nil else { return }
+            cancelSend()
+            status = .stoppedInBackground
         }
         .onChange(of: remainingSeconds != nil) { _, isCountingDown in
             if isCountingDown { announce(String(localized: "Sending", bundle: .module)) }

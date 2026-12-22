@@ -50,6 +50,7 @@ struct ComposeCopyLocalizationTests {
         // Draft restoration refusals and status (#278).
         "Restoring draft…",
         "Draft recovered from a previous session.",
+        "Not sent. You left Brev before Undo Send ended, so this is now a draft.",
         "This draft cannot be restored safely from local storage. Close this window to leave the original unchanged.",
         "This draft's formatting cannot be restored safely in the current editor mode. "
             + "Close this window to leave the original unchanged.",

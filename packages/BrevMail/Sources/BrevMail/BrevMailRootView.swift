@@ -2189,6 +2189,13 @@ public struct BrevMailRootView: View {
     }
 
     private func handleScenePhaseChange(previousPhase: ScenePhase, newPhase: ScenePhase) {
+        #if os(iOS)
+        if newPhase == .background {
+            // Quick replies live in memory, and iOS may end Brev any time now.
+            saveQuickReplies(isTeardown: false)
+            ComposeBackgroundTime.finishPendingSaves()
+        }
+        #endif
         guard MailRootForegroundRefreshPolicy.shouldRefresh(
             wasActive: previousPhase == .active,
             isActive: newPhase == .active
@@ -2862,6 +2869,7 @@ public struct BrevMailRootView: View {
                             )
                             #else
                             presentResolvedReply(reply, mode: .sender, prefillBodyText: text)
+                            discardSavedQuickReply(reply)
                             #endif
                         },
                         isDisabled: isCommandMutationBlocked || isComposePresentationBlocked || quickReplyDraft.isDelivering,
@@ -6210,6 +6218,9 @@ public struct BrevMailRootView: View {
         let draft = mode == .sender ? reply.map { quickReplyDraft.binding(to: $0, isConversation: false) } : nil
         presentResolvedReply(reply, mode: mode, prefillBodyText: draft?.wrappedValue)
         draft?.wrappedValue = ""
+        #if os(iOS)
+        if mode == .sender, let reply { discardSavedQuickReply(reply) }
+        #endif
     }
 
     private func presentReply(to header: MessageHeader, sourceID: MailSourceID? = nil) {
@@ -9272,10 +9283,23 @@ public struct BrevMailRootView: View {
     }
     #endif
 
+    #if os(iOS)
+    /// Removes the draft that leaving Brev saved for `reply`. Its text moved to
+    /// the full composer, which saves its own draft, so one reply keeps one.
+    private func discardSavedQuickReply(_ reply: MailRootReplyTarget) {
+        let sourceID = reply.routing.sendingSourceID
+        guard let replyBackend = connectedBackend(forAccountID: sourceID?.accountID ?? selectedBackend.account.id) else { return }
+        Task {
+            guard let saved = await quickReplyDraft.releaseSavedDraft(for: reply.draftID) else { return }
+            try? await replyBackend.discard(draftID: saved.id, confirmedRemoteID: saved.remoteID, sourceID: sourceID)
+        }
+    }
+    #endif
+
     /// Saves every quick reply not yet in Drafts under its own draft ID.
     private func saveQuickReplies(isTeardown: Bool) {
         let selectedAccountID = selectedBackend.account.id
-        quickReplyDraft.saveUnsavedReplies(isTeardown: isTeardown) { pending in
+        quickReplyDraft.saveUnsavedReplies(isTeardown: isTeardown, tracker: .shared) { pending in
             let accountID = pending.accountID
                 ?? pending.target.routing.sendingSourceID?.accountID
                 ?? selectedAccountID

@@ -171,6 +171,23 @@ struct ReaderReplyDraftTeardownTests {
         #expect(draft.draftIdentityForSend(of: reply.draftID).remoteID == "Drafts:2")
     }
 
+    @Test("moving a reply to the full composer hands over its draft once, after the running save")
+    func releasedDraftWaitsForItsSave() async throws {
+        let draft = ReaderReplyDraft()
+        let reply = try #require(policy.reply(to: Self.header(id: "a")))
+        draft.binding(to: reply, isConversation: false, accountID: "acct").wrappedValue = "Typed"
+        #expect(await draft.releaseSavedDraft(for: reply.draftID)?.id == nil)
+        draft
+            .saveUnsavedReplies(isTeardown: false, tracker: ComposeDismissalSaveTracker(), newDraftID: { "draft-1" }) { pending in
+                await Task.yield()
+                return Draft(id: pending.draftID, remoteID: "Drafts:1")
+            }
+        let released = await draft.releaseSavedDraft(for: reply.draftID)
+        #expect(released?.id == "draft-1")
+        #expect(released?.remoteID == "Drafts:1")
+        #expect(await draft.releaseSavedDraft(for: reply.draftID)?.id == nil)
+    }
+
     private static func header(id: String) -> MessageHeader {
         MessageHeader(
             id: id,
