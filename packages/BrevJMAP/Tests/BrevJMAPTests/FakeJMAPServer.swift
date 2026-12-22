@@ -74,6 +74,9 @@ actor FakeJMAPServer {
         emails[id]?["mailboxIds"] = .object(Dictionary(uniqueKeysWithValues: mailboxes.map { ($0, .bool(true)) }))
     }
 
+    /// Deletes an email permanently, as another device would.
+    func remove(id: String) { emails[id] = nil }
+
     nonisolated func makeBackend(store: (any JMAPAccountStore)? = nil) -> JMAPBackend {
         JMAPBackend(
             account: Self.account,

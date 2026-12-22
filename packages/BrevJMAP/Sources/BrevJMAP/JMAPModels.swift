@@ -137,6 +137,8 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
     case methodError(type: String, description: String?)
     /// Server returned `cannotCalculateChanges`, requiring a full state refresh.
     case cannotCalculateChanges
+    /// A message to delete permanently had been moved out of Trash on the server.
+    case noLongerInTrash
     /// Referenced mailbox, message, or blob could not be found.
     case notFound(id: String)
     /// Attachment or blob exceeded the server's advertised `maxSizeUpload`.
@@ -216,6 +218,8 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
             String(localized: "The JMAP server reported an error (\(type)).", bundle: .module)
         case .cannotCalculateChanges:
             String(localized: "The JMAP mailbox needs a full refresh.", bundle: .module)
+        case .noLongerInTrash:
+            String(localized: "At least one message was no longer in Trash, so Brev did not delete it.", bundle: .module)
         case .notFound:
             String(localized: "The requested JMAP item could not be found.", bundle: .module)
         case .uploadTooLarge(let limit):
@@ -944,7 +948,7 @@ public struct JMAPEmail: Codable, Equatable, Sendable {
     public let id: String
     public let blobId: String?
     public let threadId: String?
-    public let mailboxIds: [String: Bool]
+    public internal(set) var mailboxIds: [String: Bool]
     public let keywords: [String: Bool]
     public let size: Int
     public let receivedAt: String?

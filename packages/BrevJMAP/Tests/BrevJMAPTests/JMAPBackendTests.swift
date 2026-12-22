@@ -2028,6 +2028,25 @@ struct JMAPBackendTests {
         #expect(results.last?.id == "e-search-119")
     }
 
+    /// `Email/get` answer where every requested email is filed in Trash only.
+    private static func trashedEmailsResponse(to request: JMAPRequest) -> JMAPResponse {
+        var ids: [JMAPJSONValue] = []
+        if case .array(let requested) = request.methodCalls.first?.arguments["ids"] { ids = requested }
+        let list: [JMAPJSONValue] = ids.map { id in
+            .object(["id": id, "mailboxIds": .object(["mb-trash": .bool(true)])])
+        }
+        return JMAPResponse(
+            methodResponses: [
+                JMAPInvocation(
+                    name: "Email/get",
+                    arguments: ["accountId": .string("u123"), "state": .string("es-trash-1"), "list": .array(list)],
+                    callID: request.methodCalls.first?.callID ?? ""
+                )
+            ],
+            sessionState: "sess-1"
+        )
+    }
+
     @Test("flushFolder loops past server query caps and chunks Email/set destroy by maxObjectsInSet")
     func flushFolderRespectsServerQueryCapAndMaxObjectsInSet() async throws {
         let cappedSessionJSON = Data("""
@@ -2084,6 +2103,9 @@ struct JMAPBackendTests {
                         sessionState: "sess-1"
                     )
                 )
+            }
+            if first == "Email/get" {
+                return try Self.jsonResponse(Self.trashedEmailsResponse(to: decoded))
             }
             if first == "Email/set",
                case .array(let destroyVals) = decoded.methodCalls.first?.arguments["destroy"] {
@@ -2816,6 +2838,9 @@ struct JMAPBackendTests {
                         sessionState: "sess-1"
                     )
                 )
+            }
+            if first == "Email/get" {
+                return try Self.jsonResponse(Self.trashedEmailsResponse(to: decoded))
             }
             // Partial success: t1 and t2 destroyed, t3 rejected.
             return try Self.jsonResponse(

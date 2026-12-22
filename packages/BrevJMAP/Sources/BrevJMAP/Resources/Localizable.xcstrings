@@ -544,6 +544,23 @@
           }
         }
       }
+    },
+    "At least one message was no longer in Trash, so Brev did not delete it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "At least one message was no longer in Trash, so Brev did not delete it."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minst én melding lå ikke lenger i papirkurven, så Brev slettet den ikke."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

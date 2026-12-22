@@ -175,10 +175,10 @@ public protocol JMAPAccountStore: Sendable {
     func moveHeaders(accountID: String, messageIDs: [String], toFolderID: String) async throws -> [String: [String]]
     /// Transactionally copies cached headers for `messageIDs` into `toFolderID` while retaining existing memberships.
     func copyHeaders(accountID: String, messageIDs: [String], toFolderID: String) async throws
-    /// Atomically applies incremental `Email/changes` upserts, deletions, and `newEmailState`.
+    /// Atomically applies email upserts and deletions, advancing the delta cursor when `newEmailState` is set.
     func applyEmailChanges(
         accountID: String,
-        newEmailState: String,
+        newEmailState: String?,
         upsertedEmails: [JMAPEmailCacheUpsert],
         destroyedIDs: [String]
     ) async throws
@@ -923,7 +923,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     /// Atomically applies incremental `Email/changes` upserts, deletions, and `newEmailState`.
     public func applyEmailChanges(
         accountID: String,
-        newEmailState: String,
+        newEmailState: String?,
         upsertedEmails: [JMAPEmailCacheUpsert],
         destroyedIDs: [String]
     ) async throws {
@@ -940,10 +940,12 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         try lock.withLock {
             try inTransaction {
                 try ensureAccountRowUnlocked(accountID: accountID)
-                try execute(
-                    "UPDATE jmap_accounts SET email_state = ? WHERE account_id = ?;",
-                    bindings: [.text(newEmailState), .text(accountID)]
-                )
+                if let newEmailState {
+                    try execute(
+                        "UPDATE jmap_accounts SET email_state = ? WHERE account_id = ?;",
+                        bindings: [.text(newEmailState), .text(accountID)]
+                    )
+                }
                 for chunk in Self.chunked(destroyedIDs, maxSize: Self.sqlChunkSize) {
                     let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
                     let bindings: [Binding] = [.text(accountID)] + chunk.map { .text($0) }
