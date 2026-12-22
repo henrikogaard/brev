@@ -2680,6 +2680,8 @@ public final class MailboxToolRuntime {
         var seen = Set<MessageHeader.ID>()
         return candidates
             .filter { header in
+                // Moving the only copy of a draft to Trash would erase it.
+                guard !header.isOnlyOnThisDevice else { return false }
                 if allowTrashFolderOnly {
                     guard trashFolderIDs.contains(header.folderID) else { return false }
                 } else {

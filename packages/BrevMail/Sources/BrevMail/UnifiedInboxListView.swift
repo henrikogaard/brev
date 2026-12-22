@@ -812,9 +812,7 @@ struct UnifiedInboxListView: View {
                 }
             } message: { item in
                 if isPermanentDelete(for: item) {
-                    Text(MailUndoableDelete.permanentDeleteMessage(
-                        count: 1, folders: foldersForPermanentDelete(of: item)
-                    ))
+                    Text(deleteConfirmation(for: [item]).message)
                 } else {
                     Text("Delete \"\(item.header.subject)\"?", bundle: .module)
                 }
@@ -826,11 +824,7 @@ struct UnifiedInboxListView: View {
                 }
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: {
-                Text(MailUndoableDelete.permanentDeleteMessage(
-                    count: selectedItems.count,
-                    folders: selectedItems.first(where: { isPermanentDelete(for: $0) })
-                        .map { foldersForPermanentDelete(of: $0) } ?? []
-                ))
+                Text(deleteConfirmation(for: selectedItems).message)
             }
             .alert(
                 String(localized: "Block Sender?", bundle: .module),
@@ -1701,6 +1695,7 @@ struct UnifiedInboxListView: View {
                     navigation.endSelection()
                 },
                 onMove: {
+                    guard !blocksFiling(selected) else { return }
                     performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .move))
                     navigation.presentedSheet = .moveTo(
                         messageIDs: selected.map(\.header.id),
@@ -1839,6 +1834,7 @@ struct UnifiedInboxListView: View {
                 }
                 .disabled(isMutationActionBlocked || selectedItems.isEmpty)
             Button(String(localized: "move.menu", bundle: .module)) {
+                guard !blocksFiling(selectedItems) else { return }
                 navigation.presentedSheet = .moveTo(
                     messageIDs: selectedItems.map(\.header.id),
                     sourceID: moveSourceID,
@@ -1959,7 +1955,7 @@ struct UnifiedInboxListView: View {
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             ForEach(
                 MessageCommandPresentation.trailingSwipeActions(
-                    hasArchive: item.archiveFolder != nil,
+                    hasArchive: offersArchive(for: item),
                     isCompact: usesCompactMessageRows
                 ),
                 id: \.self
@@ -2167,7 +2163,7 @@ struct UnifiedInboxListView: View {
     private func swipeMoreActionButtons(for item: UnifiedInboxItem) -> some View {
         let menu = contextMenuPresentation(for: item)
         ForEach(
-            MessageCommandPresentation.swipeMoreActions(hasArchive: item.archiveFolder != nil)
+            MessageCommandPresentation.swipeMoreActions(hasArchive: offersArchive(for: item))
                 .compactMap { menu.action($0) },
             id: \.action
         ) { action in
@@ -2534,7 +2530,7 @@ struct UnifiedInboxListView: View {
         #if os(macOS)
         MessageRowQuickActions(
             actions: MessageRowQuickActions.available(
-                canArchive: MessageRowQuickActions.canArchive(folderID: item.folder.id, archiveFolderID: item.archiveFolder?.id)
+                canArchive: offersArchive(for: item) && item.folder.id != item.archiveFolder?.id
             ),
             isEnabled: !isMutationActionBlocked
         ) { action in
@@ -4026,6 +4022,22 @@ struct UnifiedInboxListView: View {
         )
     }
 
+    /// Swipe and hover leave Archive out for a draft that exists only on this device;
+    /// menus show it disabled.
+    private func offersArchive(for item: UnifiedInboxItem) -> Bool {
+        item.archiveFolder != nil && !item.header.isOnlyOnThisDevice
+    }
+
+    /// Says why `targets` cannot be filed. The whole selection stays put, because moving
+    /// only a part of it would look as if every message had moved.
+    private func blocksFiling(_ targets: [UnifiedInboxItem]) -> Bool {
+        guard let message = MailFilingPolicy.blockedMessage(for: targets.map(\.header)) else { return false }
+        mutationErrorStatus = MessageListPresentation.mutationErrorStatus(
+            for: MailBackendError.backendSpecific(message: message)
+        )
+        return true
+    }
+
     private func move(_ item: UnifiedInboxItem, to destination: Folder) async {
         await move([item], to: destination)
     }
@@ -4058,7 +4070,7 @@ struct UnifiedInboxListView: View {
 
     private func archive(_ targetItems: [UnifiedInboxItem]) async {
         let targetItems = targetItems.filter { $0.folder.id != $0.archiveFolder?.id }
-        guard !targetItems.isEmpty else { return }
+        guard !targetItems.isEmpty, !blocksFiling(targetItems) else { return }
         let undoLease = undoQueue?.beginMutation(navigation: navigation)
         defer { if let undoLease { undoQueue?.endMutation(undoLease) } }
         var receipts: [MailMoveUndo?] = []
@@ -4074,6 +4086,7 @@ struct UnifiedInboxListView: View {
     }
 
     private func setJunk(_ isJunk: Bool, for item: UnifiedInboxItem) async {
+        guard !blocksFiling([item]) else { return }
         let undoLease = undoQueue?.beginMutation(navigation: navigation)
         defer { if let undoLease { undoQueue?.endMutation(undoLease) } }
         var actions: [UndoableMutation?] = []
@@ -4090,12 +4103,20 @@ struct UnifiedInboxListView: View {
     }
 
     /// A delete is permanent when the source has no Trash (local folders,
-    /// ADR-0077) or the message is already inside Trash — confirm first.
+    /// ADR-0077), the message is already inside Trash or the draft exists only
+    /// on this device — confirm first.
     private func isPermanentDelete(for item: UnifiedInboxItem) -> Bool {
         MailUndoableDelete.isPermanentDelete(
-            from: item.folder,
-            folders: foldersForPermanentDelete(of: item)
+            of: item.header, from: item.folder.id, folders: foldersForPermanentDelete(of: item)
         )
+    }
+
+    private func deleteConfirmation(for items: [UnifiedInboxItem]) -> MailDeleteConfirmation {
+        var confirmation = MailDeleteConfirmation()
+        for item in items {
+            confirmation.add(item.header, from: item.folder.id, folders: foldersForPermanentDelete(of: item))
+        }
+        return confirmation
     }
 
     private func foldersForPermanentDelete(of item: UnifiedInboxItem) -> [Folder] {

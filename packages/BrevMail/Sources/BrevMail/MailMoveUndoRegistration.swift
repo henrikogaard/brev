@@ -117,9 +117,16 @@ enum MailUndoableDelete {
         return folderID == trash.id
     }
 
-    /// Alert copy for a permanent delete confirmation.
-    static func permanentDeleteMessage(count: Int, folders: [Folder]) -> String {
-        if folders.contains(where: { $0.role == .trash }) {
+    /// A draft that exists only on this device never reaches Trash, so deleting it is
+    /// permanent from every folder.
+    static func isPermanentDelete(of header: MessageHeader, from folderID: Folder.ID, folders: [Folder]) -> Bool {
+        header.isOnlyOnThisDevice || isPermanentDelete(fromFolderID: folderID, folders: folders)
+    }
+
+    /// Alert copy when every message skips Trash for the same reason. `MailDeleteConfirmation`
+    /// covers mixed selections and drafts that exist only on this device.
+    static func permanentDeleteMessage(count: Int, hasTrash: Bool) -> String {
+        if hasTrash {
             return String(
                 localized: "Permanently delete \(count) messages? They are already in Trash, so this cannot be undone.",
                 bundle: .module

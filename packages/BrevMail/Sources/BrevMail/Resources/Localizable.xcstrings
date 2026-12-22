@@ -22320,6 +22320,252 @@
         }
       }
     },
+    "Permanently delete %lld drafts? They exist only on this device and will not be moved to Trash.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Permanently delete %lld draft? It exists only on this device and will not be moved to Trash."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Permanently delete %lld drafts? They exist only on this device and will not be moved to Trash."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Slett %lld utkast for godt? Det finnes bare på denne enheten og flyttes ikke til Søppel."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Slett %lld utkast for godt? De finnes bare på denne enheten og flyttes ikke til Søppel."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld drafts exist only on this device and will be deleted permanently.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld draft exists only on this device and will be deleted permanently."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld drafts exist only on this device and will be deleted permanently."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld utkast finnes bare på denne enheten og slettes for godt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld utkast finnes bare på denne enheten og slettes for godt."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld messages will be deleted permanently.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld message will be deleted permanently."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld messages will be deleted permanently."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld melding slettes for godt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld meldinger slettes for godt."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld of them are drafts that exist only on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld of them is a draft that exists only on this device."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld of them are drafts that exist only on this device."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld av dem er et utkast som bare finnes på denne enheten."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld av dem er utkast som bare finnes på denne enheten."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld messages will be moved to Trash.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld message will be moved to Trash."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld messages will be moved to Trash."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld melding flyttes til Søppel."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld meldinger flyttes til Søppel."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld drafts exist only on this device. Open them and save them to the server before you move or archive them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld draft exists only on this device. Open it and save it to the server before you move or archive it."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld drafts exist only on this device. Open them and save them to the server before you move or archive them."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld utkast finnes bare på denne enheten. Åpne det og lagre det på serveren før du flytter eller arkiverer det."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld utkast finnes bare på denne enheten. Åpne dem og lagre dem på serveren før du flytter eller arkiverer dem."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "Imported %lld messages into %@.": {
       "extractionState": "manual",
       "localizations": {

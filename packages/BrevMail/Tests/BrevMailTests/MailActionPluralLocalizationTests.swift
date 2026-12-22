@@ -31,6 +31,33 @@ struct MailActionPluralLocalizationTests {
             "Slett %lld melding for godt? Det finnes ingen Søppel for denne mappen, så dette kan ikke angres.",
             "Slett %lld meldinger for godt? Det finnes ingen Søppel for denne mappen, så dette kan ikke angres."
         ),
+        // Deletes and moves that include drafts without a server copy.
+        (
+            "Permanently delete %lld drafts? They exist only on this device and will not be moved to Trash.",
+            "Slett %lld utkast for godt? Det finnes bare på denne enheten og flyttes ikke til Søppel.",
+            "Slett %lld utkast for godt? De finnes bare på denne enheten og flyttes ikke til Søppel."
+        ),
+        (
+            "%lld drafts exist only on this device and will be deleted permanently.",
+            "%lld utkast finnes bare på denne enheten og slettes for godt.",
+            "%lld utkast finnes bare på denne enheten og slettes for godt."
+        ),
+        (
+            "%lld messages will be deleted permanently.",
+            "%lld melding slettes for godt.",
+            "%lld meldinger slettes for godt."
+        ),
+        (
+            "%lld of them are drafts that exist only on this device.",
+            "%lld av dem er et utkast som bare finnes på denne enheten.",
+            "%lld av dem er utkast som bare finnes på denne enheten."
+        ),
+        ("%lld messages will be moved to Trash.", "%lld melding flyttes til Søppel.", "%lld meldinger flyttes til Søppel."),
+        (
+            "%lld drafts exist only on this device. Open them and save them to the server before you move or archive them.",
+            "%lld utkast finnes bare på denne enheten. Åpne det og lagre det på serveren før du flytter eller arkiverer det.",
+            "%lld utkast finnes bare på denne enheten. Åpne dem og lagre dem på serveren før du flytter eller arkiverer dem."
+        ),
         ("Imported %lld messages into %@.", "Importerte %1$lld melding til %2$@.", "Importerte %1$lld meldinger til %2$@."),
         (
             "%lld messages could not be filed locally.",
@@ -97,10 +124,9 @@ struct MailActionPluralLocalizationTests {
 
     @Test("a permanent delete names the count in English")
     func permanentDeleteEnglish() {
-        let trash = Folder(id: "trash", name: "Trash", role: .trash)
-        #expect(MailUndoableDelete.permanentDeleteMessage(count: 3, folders: [trash])
+        #expect(MailUndoableDelete.permanentDeleteMessage(count: 3, hasTrash: true)
             == "Permanently delete 3 messages? They are already in Trash, so this cannot be undone.")
-        #expect(MailUndoableDelete.permanentDeleteMessage(count: 1, folders: [])
+        #expect(MailUndoableDelete.permanentDeleteMessage(count: 1, hasTrash: false)
             == LocalizationCatalogTestSupport.english(
                 "Permanently delete 1 message? There is no Trash for this folder, so this cannot be undone.",
                 uncompiled: "Permanently delete 1 messages? There is no Trash for this folder, so this cannot be undone."
