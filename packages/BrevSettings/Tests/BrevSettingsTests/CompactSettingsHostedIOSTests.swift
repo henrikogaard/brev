@@ -213,6 +213,70 @@ struct CompactSettingsHostedIOSTests {
         }
     }
 
+    enum Pane: String, CaseIterable {
+        case accounts, notifications, appearance, sources
+    }
+
+    @Test(
+        "The last row of each pane scrolls fully into view at AX3 in portrait and landscape",
+        arguments: Pane.allCases, [CGSize(width: 390, height: 844), CGSize(width: 844, height: 390)]
+    )
+    func lastRowIsReachable(pane: Pane, viewport: CGSize) async throws {
+        let suite = "LastRow-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let content = try await paneView(pane, store: SettingsPersistenceStore(defaults: defaults))
+        try await withWindow(NavigationStack { content }, defaults: defaults, size: viewport, accessibility: true) { window in
+            let lists = descendants(of: window).compactMap { $0 as? UICollectionView }
+            let list = try #require(lists.max { $0.contentSize.height < $1.contentSize.height })
+            // Rows get their real height when they appear, so the end can move.
+            for _ in 0 ..< 10 {
+                let end = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
+                list.setContentOffset(CGPoint(x: 0, y: max(end, -list.adjustedContentInset.top)), animated: false)
+                window.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            let section = try #require((0 ..< list.numberOfSections).last { list.numberOfItems(inSection: $0) > 0 })
+            let last = IndexPath(item: list.numberOfItems(inSection: section) - 1, section: section)
+            let cell = try #require(list.cellForItem(at: last), "The last row is not on screen")
+            let row = cell.convert(cell.bounds, to: window)
+            let visible = list.convert(list.bounds.inset(by: list.adjustedContentInset), to: window)
+                .intersection(window.bounds)
+                .insetBy(dx: -0.5, dy: -0.5)
+            #expect(row.height > 0 && row.width > 0)
+            #expect(row.maxY <= visible.maxY, "Row \(row) ends below \(visible)")
+            #expect(row.minX >= visible.minX && row.maxX <= visible.maxX, "Row \(row) is wider than \(visible)")
+            // A wrapped row can be taller than a landscape phone.
+            #expect(row.minY >= visible.minY || row.height > visible.height, "Row \(row) starts above \(visible)")
+        }
+    }
+
+    @ViewBuilder
+    private func paneView(_ pane: Pane, store: SettingsPersistenceStore) async throws -> some View {
+        switch pane {
+        case .accounts:
+            AccountsSection(
+                accounts: [eligible, unavailable],
+                currentAccountID: eligible.id,
+                settingsStore: store,
+                onAddAccount: {},
+                onSetDefault: { _ in },
+                onSignOut: { _ in },
+                onRemoveAccount: { _, _ in }
+            )
+        case .notifications:
+            NotificationSection(
+                settingsStore: store,
+                accounts: [eligible, unavailable],
+                authorizationStatus: { .denied }
+            )
+        case .appearance:
+            AppearanceSection(activeTheme: .constant(.graphite), settingsStore: store)
+        case .sources:
+            try await CalendarContactsSection(model: PIMSourcesFixture.model())
+        }
+    }
+
     private func withWindow(
         _ view: some View,
         defaults: UserDefaults,

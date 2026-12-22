@@ -19,6 +19,7 @@ import BrevThemes
 import SwiftUI
 import Testing
 import UIKit
+import WebKit
 
 @Suite("iOS native acceptance hosted checks", .serialized)
 @MainActor
@@ -159,56 +160,148 @@ struct IOSNativeAcceptanceHostedTests {
         #expect(navigation.selectedMessageID == targetHeader.id)
     }
 
-    @Test("Reader typography matrix, rich on/off, remote-content blocking and attachments fit phone portrait and landscape")
-    func readerTypographyMatrixAndRemoteBlocking() throws {
-        let backend = MockBackend()
-        let header = MessageHeader(
-            id: "qa-remote-msg",
-            threadID: "qa-remote-thread",
-            folderID: "inbox",
-            from: Correspondent(name: "Porkbun Support", email: "support@porkbun.example"),
-            to: [Correspondent(email: "henrik@ogard.example")],
-            subject: "Domain renewal & DNSSEC report",
-            snippet: "Your domain renewal report is ready.",
-            date: Date(timeIntervalSince1970: 1_780_100_000),
-            isRead: false,
-            hasAttachments: true
-        )
-        let attachment = Attachment(
-            id: "att-1",
-            name: "renewal-report.pdf",
-            mimeType: "application/pdf",
-            sizeBytes: 42180
-        )
-        let remoteHTML = """
-        <p><strong>Renewal</strong> and <em>DNSSEC</em> details at
-        <a href="https://example.invalid/dnssec">DNSSEC Portal</a>.</p>
-        <img src="https://cdn.example.invalid/logo.png" alt="Logo" width="160" height="40">
+    @available(iOS 18, *)
+    @Test(
+        "The native reader shows its text, blocked-content banner and attachment in every font and size",
+        arguments: MailboxFontFamily.allCases, MailboxTextSize.allCases
+    )
+    func nativeReader(family: MailboxFontFamily, size: MailboxTextSize) throws {
+        for viewport in Self.viewports {
+            let reader = try Self.readerPrints(family: family, size: size, viewport: viewport)
+            let text = try #require(try Self.prints(of: ReaderFixture.text(family: family, size: size)).first)
+            #expect(reader.contains { $0.matches(text) }, "Body \(text) missing from \(reader)")
+            for expected in try Self.prints(of: ReaderFixture.chrome) {
+                #expect(reader.contains { $0.matches(expected) }, "\(expected) missing from \(reader)")
+            }
+        }
+    }
+
+    @available(iOS 18, *)
+    @Test("Every reader font and size has its own text width, so the native check can tell them apart")
+    func nativeReaderPrintsDiffer() throws {
+        let prints = try MailboxFontFamily.allCases.flatMap { family in
+            try MailboxTextSize.allCases.map { size in
+                try #require(try Self.prints(of: ReaderFixture.text(family: family, size: size)).first)
+            }
+        }
+        for (index, first) in prints.enumerated() {
+            #expect(!prints[(index + 1)...].contains { $0.matches(first) })
+        }
+        // The banner belongs to blocked content only.
+        let banner = try #require(try Self.prints(of: ReaderFixture.chrome).first)
+        let unblocked = try Self.readerPrints(family: .system, size: .medium, viewport: Self.viewports[0], blocked: false)
+        #expect(!unblocked.contains { $0.matches(banner) })
+    }
+
+    @available(iOS 18, *)
+    @Test(
+        "The web reader uses the chosen font and size, keeps links and blocks remote images",
+        arguments: MailboxFontFamily.allCases, MailboxTextSize.allCases
+    )
+    func webReader(family: MailboxFontFamily, size: MailboxTextSize) async throws {
+        let defaults = try Self.readerDefaults(family: family, size: size, rich: true)
+        let recorder = TextRecorder()
+        let view = ReaderFixture.reader(defaults: defaults, blocked: true).recordingText(in: recorder)
+        let window = Self.present(view, viewport: Self.viewports[0])
+        defer { Self.dismiss(window) }
+
+        let script = """
+        (() => {
+          const style = getComputedStyle(document.body);
+          const link = document.querySelector('a[href]');
+          return JSON.stringify([
+            style.fontSize, style.fontFamily.split(',')[0], link?.textContent, link?.getAttribute('href'),
+            document.querySelectorAll('.brev-blocked-img').length,
+            document.querySelectorAll('img[src^="http"]').length
+          ].map(String));
+        })()
         """
-        let body = RenderedBody(
-            html: remoteHTML,
-            plainText: "Renewal and DNSSEC details at https://example.invalid/dnssec",
-            attachments: [attachment]
-        )
-
-        let defaults = try #require(UserDefaults(suiteName: "IOSAcceptanceReader-\(UUID().uuidString)"))
-        defaults.set(false, forKey: MailboxViewPreferenceKey.allowRemoteContent)
-
-        let scenarios: [(MailboxFontFamily, MailboxTextSize, Bool, CGSize)] = [
-            (.system, .small, true, CGSize(width: 390, height: 844)),
-            (.serif, .medium, true, CGSize(width: 390, height: 844)),
-            (.rounded, .large, true, CGSize(width: 844, height: 390)),
-            (.monospaced, .medium, false, CGSize(width: 390, height: 844))
+        let expected = [
+            "\(Int(size.bodyPointSize))px", String(family.cssFamily.prefix { $0 != "," }),
+            "DNSSEC Portal", "https://example.invalid/dnssec", "1", "0"
         ]
+        var rendered: [String] = []
+        // The first WebKit process on a cold simulator can take several seconds.
+        let deadline = ContinuousClock.now + .seconds(30)
+        repeat {
+            Self.settle(window: window, duration: 0.1)
+            guard let web = Self.descendants(of: window).lazy.compactMap({ $0 as? WKWebView }).first,
+                  let json = try? await web.evaluateJavaScript(script) as? String else { continue }
+            rendered = (try? JSONDecoder().decode([String].self, from: Data(json.utf8))) ?? []
+        } while rendered != expected && ContinuousClock.now < deadline
+        #expect(rendered == expected)
+        for chrome in try Self.prints(of: ReaderFixture.chrome) {
+            #expect(recorder.prints.contains { $0.matches(chrome) }, "\(chrome) missing from \(recorder.prints)")
+        }
+    }
 
-        for (family, size, richOn, viewport) in scenarios {
-            defaults.set(family.rawValue, forKey: MailboxViewPreferenceKey.fontFamily)
-            defaults.set(size.rawValue, forKey: MailboxViewPreferenceKey.textSize)
-            defaults.set(richOn, forKey: MailboxViewPreferenceKey.useRichRenderer)
+    @Test("Reduce Motion puts a newly arrived row in place without sliding it in", arguments: [false, true])
+    func arrivalMotion(reduced: Bool) throws {
+        // The long delay keeps an animated row at its start position.
+        let row = MarkerRow()
+            .frame(width: 200, height: 40)
+            .messageListRowContent(isArrival: true, delay: 60)
+            .environment(\._accessibilityReduceMotion, reduced)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .ignoresSafeArea()
+        let window = Self.present(row, viewport: Self.viewports[0])
+        defer { Self.dismiss(window) }
+        Self.settle(window: window, duration: 0.2)
+        let marker = try #require(Self.descendants(of: window).first { $0 is MarkerRow.Marker })
+        #expect(marker.convert(marker.bounds, to: window).minY == (reduced ? 0 : -12))
+    }
 
-            let view = ThreadConversationView(
+    // MARK: - Reader fixture
+
+    private static let viewports = [CGSize(width: 390, height: 844), CGSize(width: 844, height: 390)]
+
+    private enum ReaderFixture {
+        private static let plainText = "Renewal and DNSSEC"
+        private static let attachmentName = "renewal-report.pdf"
+
+        /// The native body as the reader has to lay it out.
+        @MainActor
+        static func text(family: MailboxFontFamily, size: MailboxTextSize) -> some View {
+            Text(plainText).font(family.font(size: size.bodyPointSize))
+        }
+
+        /// The blocked-content title and the attachment name.
+        @MainActor
+        static var chrome: some View {
+            VStack {
+                Text(verbatim: "Remote content blocked").brevFont(.caption)
+                Text(verbatim: attachmentName).brevFont(.footnote)
+            }
+        }
+
+        @MainActor
+        static func reader(defaults: UserDefaults, blocked: Bool) -> some View {
+            let header = MessageHeader(
+                id: "qa-remote-msg",
+                threadID: "qa-remote-thread",
+                folderID: "inbox",
+                from: Correspondent(name: "Porkbun Support", email: "support@porkbun.example"),
+                to: [Correspondent(email: "henrik@ogard.example")],
+                subject: "Domain report",
+                snippet: "Your report is ready.",
+                date: Date(timeIntervalSince1970: 1_780_100_000),
+                isRead: false,
+                hasAttachments: true
+            )
+            let image = "<img src=\"https://cdn.example.invalid/logo.png\" alt=\"Logo\" width=\"160\" height=\"40\">"
+            let body = RenderedBody(
+                html: """
+                <p><strong>Renewal</strong> and <em>DNSSEC</em>:
+                <a href="https://example.invalid/dnssec">DNSSEC Portal</a>.</p>\(blocked ? image : "")
+                """,
+                plainText: plainText,
+                attachments: [
+                    Attachment(id: "att-1", name: attachmentName, mimeType: "application/pdf", sizeBytes: 42180)
+                ]
+            )
+            return ThreadConversationView(
                 threadHeaders: [header],
-                backend: backend,
+                backend: MockBackend(),
                 mailboxLabel: "henrik@ogard.example",
                 navigation: MailNavigationState(selectedMessageID: header.id),
                 preloadedBodies: [header.id: body],
@@ -216,100 +309,72 @@ struct IOSNativeAcceptanceHostedTests {
                 autoScrollsToExpandedMessage: false,
                 dateTextProvider: { _ in "10:38" }
             )
-            .brevTheme(.brevPaper)
-            .htmlBodyRenderTarget(.staticSnapshot)
             .defaultAppStorage(defaults)
-
-            let host = UIHostingController(rootView: view)
-            host.overrideUserInterfaceStyle = .light
-            let window = UIWindow(frame: CGRect(origin: .zero, size: viewport))
-            window.overrideUserInterfaceStyle = .light
-            window.rootViewController = host
-            window.makeKeyAndVisible()
-            defer {
-                window.endEditing(true)
-                window.resignKey()
-                window.isHidden = true
-                window.rootViewController = nil
-                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-            }
-            host.view.traitOverrides.horizontalSizeClass = .compact
-            host.view.traitOverrides.verticalSizeClass = viewport.height < 500 ? .compact : .regular
-            Self.settle(window: window, duration: 0.4)
-
-            // Remote content stays blocked by default when rich rendering is enabled.
-            #expect(!defaults.bool(forKey: MailboxViewPreferenceKey.allowRemoteContent))
-            let visibleSubviews = Self.descendants(of: host.view).filter { !$0.isHidden && $0.alpha > 0 }
-            #expect(!visibleSubviews.isEmpty)
-            let scrollViews = visibleSubviews.compactMap { $0 as? UIScrollView }
-            #expect(!scrollViews.isEmpty)
-
-            Self.captureIfRequested(
-                window: window,
-                name: "reader-\(family.rawValue)-\(size.rawValue)-\(richOn ? "rich" : "plain")-\(Int(viewport.width))x\(Int(viewport.height))"
-            )
         }
     }
 
-    @Test(
-        "iOS Settings stays scrollable and within bounds across en/nb, Light/Dark, AX3, portrait and landscape",
-        arguments: [
-            (locale: "en_US", dark: false, ax3: false, width: CGFloat(390), height: CGFloat(844)),
-            (locale: "en_US", dark: true, ax3: true, width: CGFloat(390), height: CGFloat(844)),
-            (locale: "nb_NO", dark: false, ax3: true, width: CGFloat(390), height: CGFloat(844)),
-            (locale: "nb_NO", dark: true, ax3: false, width: CGFloat(844), height: CGFloat(390))
-        ]
-    )
-    func settingsPortraitLandscapeAndAccessibilityReachability(
-        scenario: (locale: String, dark: Bool, ax3: Bool, width: CGFloat, height: CGFloat)
-    ) throws {
-        let defaults = try #require(UserDefaults(suiteName: "IOSAcceptanceSettings-\(UUID().uuidString)"))
-        let theme: BrevTheme = scenario.dark ? .graphite : .brevPaper
-        let view = SettingsView(
-            accountStore: InMemoryAccountStore(),
-            activeTheme: .constant(theme),
-            settingsStore: SettingsPersistenceStore(defaults: defaults)
+    private static func readerDefaults(
+        family: MailboxFontFamily, size: MailboxTextSize, rich: Bool
+    ) throws -> UserDefaults {
+        let defaults = try #require(UserDefaults(suiteName: "IOSAcceptanceReader-\(UUID().uuidString)"))
+        defaults.set(false, forKey: MailboxViewPreferenceKey.allowRemoteContent)
+        defaults.set(family.rawValue, forKey: MailboxViewPreferenceKey.fontFamily)
+        defaults.set(size.rawValue, forKey: MailboxViewPreferenceKey.textSize)
+        defaults.set(rich, forKey: MailboxViewPreferenceKey.useRichRenderer)
+        return defaults
+    }
+
+    @available(iOS 18, *)
+    private static func readerPrints(
+        family: MailboxFontFamily, size: MailboxTextSize, viewport: CGSize, blocked: Bool = true
+    ) throws -> [TextPrint] {
+        let defaults = try readerDefaults(family: family, size: size, rich: false)
+        let recorder = TextRecorder()
+        let view = ReaderFixture.reader(defaults: defaults, blocked: blocked).recordingText(in: recorder)
+        let window = present(view, viewport: viewport)
+        defer { dismiss(window) }
+        captureIfRequested(
+            window: window,
+            name: "reader-\(family.rawValue)-\(size.rawValue)-plain-\(Int(viewport.width))x\(Int(viewport.height))"
         )
-        .brevTheme(theme)
-        .environment(\.colorScheme, scenario.dark ? .dark : .light)
-        .environment(\.horizontalSizeClass, .compact)
-        .environment(\.verticalSizeClass, scenario.height < 500 ? .compact : .regular)
-        .environment(\.dynamicTypeSize, scenario.ax3 ? .accessibility3 : .large)
-        .environment(\.locale, Locale(identifier: scenario.locale))
+        return recorder.prints
+    }
 
-        let host = UIHostingController(rootView: view)
-        host.overrideUserInterfaceStyle = scenario.dark ? .dark : .light
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: scenario.width, height: scenario.height))
-        window.overrideUserInterfaceStyle = scenario.dark ? .dark : .light
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer {
-            window.endEditing(true)
-            window.resignKey()
-            window.isHidden = true
-            window.rootViewController = nil
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        }
-        host.view.traitOverrides.horizontalSizeClass = .compact
-        host.view.traitOverrides.verticalSizeClass = scenario.height < 500 ? .compact : .regular
-        host.view.traitOverrides.preferredContentSizeCategory = scenario.ax3 ? .accessibilityExtraLarge : .large
-        Self.settle(window: window, duration: 0.4)
-
-        let scrollViews = Self.descendants(of: host.view).compactMap { $0 as? UIScrollView }
-        let mainList = try #require(scrollViews.first, "SettingsView should host a scrollable list/form")
-        #expect(mainList.contentSize.height > 0)
-
-        // Scroll to the bottom row to verify bottom reachability without crash or NaN bounds.
-        let maxOffsetY = max(0, mainList.contentSize.height - mainList.bounds.height + mainList.adjustedContentInset.bottom)
-        mainList.setContentOffset(CGPoint(x: 0, y: maxOffsetY), animated: false)
-        Self.settle(window: window, duration: 0.15)
-        #expect(mainList.contentOffset.y.isFinite)
-
-        let tag = "settings-\(scenario.locale)-\(scenario.dark ? "dark" : "light")-\(scenario.ax3 ? "ax3" : "std")-\(Int(scenario.width))x\(Int(scenario.height))"
-        Self.captureIfRequested(window: window, name: tag)
+    @available(iOS 18, *)
+    private static func prints(of view: some View) throws -> [TextPrint] {
+        let recorder = TextRecorder()
+        let window = present(view.recordingText(in: recorder), viewport: viewports[0])
+        defer { dismiss(window) }
+        try #require(!recorder.prints.isEmpty)
+        return recorder.prints
     }
 
     // MARK: - Helpers
+
+    private static func present(_ view: some View, viewport: CGSize) -> UIWindow {
+        let host = UIHostingController(
+            rootView: view
+                .brevTheme(.brevPaper)
+                .environment(\.dynamicTypeSize, .large)
+                .environment(\.locale, Locale(identifier: "en_US"))
+        )
+        let window = UIWindow(frame: CGRect(origin: .zero, size: viewport))
+        window.overrideUserInterfaceStyle = .light
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.traitOverrides.horizontalSizeClass = .compact
+        host.view.traitOverrides.verticalSizeClass = viewport.height < 500 ? .compact : .regular
+        settle(window: window, duration: 0.4)
+        return window
+    }
+
+    private static func dismiss(_ window: UIWindow) {
+        window.endEditing(true)
+        window.resignKey()
+        window.isHidden = true
+        window.rootViewController = nil
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    }
 
     private static func settle(window: UIWindow, duration: TimeInterval) {
         window.setNeedsLayout()
@@ -344,5 +409,48 @@ struct IOSNativeAcceptanceHostedTests {
         let url = URL(fileURLWithPath: dir).appendingPathComponent("\(name).png")
         try? data.write(to: url)
     }
+}
+
+/// A laid-out `Text` as seen from outside: how many characters it shows and how
+/// wide they are together. The width identifies both the string and its font.
+private struct TextPrint: CustomStringConvertible {
+    let characters: Int
+    let width: CGFloat
+    let isTruncated: Bool
+
+    var description: String { "\(characters) characters, \(width) pt\(isTruncated ? ", truncated" : "")" }
+
+    func matches(_ other: TextPrint) -> Bool {
+        characters == other.characters && abs(width - other.width) < 0.5 && !isTruncated && !other.isTruncated
+    }
+}
+
+@MainActor
+private final class TextRecorder {
+    var prints: [TextPrint] = []
+}
+
+private extension View {
+    @available(iOS 18, *)
+    func recordingText(in recorder: TextRecorder) -> some View {
+        onPreferenceChange(Text.LayoutKey.self) { layouts in
+            let prints = layouts.map { proxy in
+                let runs = proxy.layout.flatMap { line in line.map { $0 } }
+                return TextPrint(
+                    characters: runs.reduce(0) { $0 + $1.characterIndices.count },
+                    width: runs.reduce(0) { $0 + $1.typographicBounds.width },
+                    isTruncated: proxy.layout.isTruncated
+                )
+            }
+            MainActor.assumeIsolated { recorder.prints = prints }
+        }
+    }
+}
+
+private struct MarkerRow: UIViewRepresentable {
+    final class Marker: UIView {}
+
+    func makeUIView(context: Context) -> Marker { Marker() }
+    func updateUIView(_ view: Marker, context: Context) {}
 }
 #endif

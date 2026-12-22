@@ -210,7 +210,7 @@ struct SettingsFormSnapshotTests {
 /// Seeded Google calendar + contacts sources and a DAV calendar, so the
 /// snapshot shows source switches and a long contact-group list.
 @MainActor
-private enum PIMSourcesFixture {
+enum PIMSourcesFixture {
     actor SourceStore: PIMSourceStore {
         var records: [PIMSource]
         init(_ records: [PIMSource]) { self.records = records }
