@@ -246,20 +246,32 @@ private extension IMAPStagedDraftStorage {
         let record = read(key, accountID: accountID)
         if record?.draft.id == key { return record }
         let indexed = record.flatMap { indexedUID($0, accountID: accountID) == nil ? nil : $0 }
-        if let indexed, let current = read(indexed.draft.id, accountID: accountID),
+        // A listing placeholder is still under the UID when the app stopped before it wrote an edit there.
+        if let indexed, !isIMAPListingPlaceholder(indexed.draft), let current = read(indexed.draft.id, accountID: accountID),
            indexedUID(current, accountID: accountID) == key { return current }
         // An older copy still proves who owns the files that were uploaded under this UID.
         return findUnindexed(key, accountID: accountID) ?? indexed
     }
 
     /// The draft whose UID was never written to the index, because the disk was full or the app stopped.
+    /// An edit that exists only here comes first. Listing placeholders hold no text, so they never count.
     func findUnindexed(_ uid: Draft.ID, accountID: BrevAccount.ID) -> IMAPStagedDraft? {
         guard isServerReference(uid) else { return nil }
+        var synced: IMAPStagedDraft?
         for key in keys(accountID: accountID) where !isServerReference(key) {
-            if let record = read(key, accountID: accountID), record.draft.id == key,
-               indexedUID(record, accountID: accountID) == uid { return record }
+            guard let record = read(key, accountID: accountID), record.draft.id == key,
+                  indexedUID(record, accountID: accountID) == uid, !needsIndex(record),
+                  !isIMAPListingPlaceholder(record.draft) else { continue }
+            if record.server.isUnsynced { return record }
+            synced = record
         }
-        return nil
+        return synced
+    }
+
+    /// Whether only the file under the UID shows that the record still has it. Records from earlier versions
+    /// do not say which numbering their UID is from, and a renumbering removes that file.
+    func needsIndex(_ record: IMAPStagedDraft) -> Bool {
+        record.server.uidValidity == nil && !record.server.isUnsynced
     }
 
     func isServerReference(_ key: Draft.ID) -> Bool { (try? IMAPSMTPBackend.messageReference(from: key)) != nil }
@@ -369,11 +381,14 @@ private extension IMAPStagedDraftStorage {
         guard !isKnown || previous != nil else { return }
         let keys = keys(accountID: accountID)
         let uids = Set(keys.filter { (try? IMAPSMTPBackend.messageReference(from: $0))?.folderID == folderID })
-        guard !uids.isEmpty else { return }
+        guard previous != nil || !uids.isEmpty else { return }
         for key in keys {
             guard var record = read(key, accountID: accountID), record.folderID == folderID else { continue }
             if record.server.uidValidity == nil {
-                // Records from earlier versions do not say which numbering they used. It was the last one Brev saw.
+                // Records from earlier versions do not say which numbering they used. It was the last one Brev saw,
+                // unless the file under the UID is missing.
+                let isIndexed = record.draft.remoteID.flatMap { read($0, accountID: accountID) }?.draft.id == record.draft.id
+                guard previous != nil || isIndexed || !needsIndex(record) else { continue }
                 record.server.uidValidity = previous ?? current
                 write(record, key: key, accountID: accountID, keepsDate: true)
             }
