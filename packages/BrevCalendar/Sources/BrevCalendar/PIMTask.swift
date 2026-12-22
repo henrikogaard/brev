@@ -57,6 +57,9 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
     public var providerVersion: String?
     /// iCalendar UID / Google task identity across providers.
     public var uid: String?
+    /// The occurrence this record replaces in a repeating CalDAV task (`RECURRENCE-ID`).
+    /// The series and its changed occurrences share one resource, and so one `id` and `uid`.
+    public var recurrenceID: Date?
     public var title: String?
     public var notes: String?
     /// Due date. Google reports a date-only value; VTODO DUE may carry
@@ -101,6 +104,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         providerItemKey: String,
         providerVersion: String? = nil,
         uid: String? = nil,
+        recurrenceID: Date? = nil,
         title: String? = nil,
         notes: String? = nil,
         due: Date? = nil,
@@ -120,6 +124,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         self.providerItemKey = providerItemKey
         self.providerVersion = providerVersion
         self.uid = uid
+        self.recurrenceID = recurrenceID
         self.title = title
         self.notes = notes
         self.due = due
@@ -187,6 +192,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         case providerItemKey
         case providerVersion
         case uid
+        case recurrenceID
         case title
         case notes
         case due
@@ -223,6 +229,17 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         rawPayload = try container.decodeIfPresent(String.self, forKey: .rawPayload)
         providerUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .providerUpdatedAt)
         syncedAt = try container.decode(Date.self, forKey: .syncedAt)
+        recurrenceID = try container.decodeIfPresent(Date.self, forKey: .recurrenceID)
+        if !container.contains(.recurrenceID) { recurrenceID = recurrenceIDFromPayload }
+    }
+
+    /// Records cached before `recurrenceID` was stored still have the values they were read with,
+    /// so those identify the occurrence.
+    private var recurrenceIDFromPayload: Date? {
+        guard let rawPayload, rawPayload.contains("RECURRENCE-ID") else { return nil }
+        let components = ICSParser.parseTasks(from: rawPayload)
+        return PIMTaskICSWriter.closestComponent(to: self, in: components, among: components.indices)
+            .flatMap { components[$0].recurrenceID }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -233,6 +250,8 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         try container.encode(providerItemKey, forKey: .providerItemKey)
         try container.encodeIfPresent(providerVersion, forKey: .providerVersion)
         try container.encodeIfPresent(uid, forKey: .uid)
+        // Written even when empty, which sets a series apart from a record without this key.
+        try container.encode(recurrenceID, forKey: .recurrenceID)
         try container.encodeIfPresent(title, forKey: .title)
         try container.encodeIfPresent(notes, forKey: .notes)
         try container.encodeIfPresent(due, forKey: .due)
@@ -254,6 +273,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
             && lhs.providerItemKey == rhs.providerItemKey
             && lhs.providerVersion == rhs.providerVersion
             && lhs.uid == rhs.uid
+            && lhs.recurrenceID == rhs.recurrenceID
             && lhs.title == rhs.title
             && lhs.notes == rhs.notes
             && lhs.due == rhs.due
@@ -275,6 +295,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         hasher.combine(providerItemKey)
         hasher.combine(providerVersion)
         hasher.combine(uid)
+        hasher.combine(recurrenceID)
         hasher.combine(title)
         hasher.combine(notes)
         hasher.combine(due)

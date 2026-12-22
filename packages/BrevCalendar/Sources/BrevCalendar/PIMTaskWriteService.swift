@@ -550,6 +550,8 @@ public actor PIMTaskWriteService {
         let merged = Self.document(for: task, stored: stored).flatMap {
             PIMTaskICSWriter.mergedCalendar(for: updated, into: $0, dtstamp: now())
         }
+        // Writing one occurrence on its own would replace the whole series.
+        if merged == nil, task.recurrenceID != nil { throw WriteError.conflict }
         let ics = merged?.ics ?? PIMTaskICSWriter.vcalendar(for: updated, dtstamp: now())
         let result = try await mapDAVError {
             try await davWriter.update(updated, ics: ics, in: collection, credential: credential)
@@ -1391,7 +1393,9 @@ public actor PIMTaskWriteService {
             collectionID: collection.id
         )
         if source.provider == .calDAV {
-            return try task.matchingDAVRecord(in: tasks, conflict: WriteError.conflict)
+            return try task.matchingDAVRecord(in: tasks, conflict: WriteError.conflict) {
+                $0.recurrenceID == task.recurrenceID
+            }
         }
         if !task.providerItemKey.isEmpty {
             let canonicalID = PIMTask.makeID(
@@ -1430,6 +1434,7 @@ public actor PIMTaskWriteService {
             providerItemKey: task.providerItemKey,
             providerVersion: task.providerVersion,
             uid: task.uid,
+            recurrenceID: task.recurrenceID,
             title: task.title,
             notes: task.notes,
             due: task.due,

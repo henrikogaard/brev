@@ -237,9 +237,19 @@ extension PIMTaskICSWriter {
         let date: Date?
     }
 
-    /// Records from a series and its exceptions share one ID. Pick the component whose fields
-    /// match best, so an edit to an exception never lands on the series.
+    /// The component `task` was read from. A series and its changed occurrences differ only in
+    /// `RECURRENCE-ID`; every other field can be part of the edit.
     private static func editedComponent(for task: PIMTask, in parsed: [ICSParser.ParsedTask]) -> Int? {
+        let occurrences = parsed.indices.filter { parsed[$0].recurrenceID == task.recurrenceID }
+        return closestComponent(to: task, in: parsed, among: occurrences)
+    }
+
+    /// The component among `candidates` whose fields match `task` best.
+    static func closestComponent(
+        to task: PIMTask,
+        in parsed: [ICSParser.ParsedTask],
+        among candidates: some Sequence<Int>
+    ) -> Int? {
         func score(_ component: ICSParser.ParsedTask) -> Int {
             [
                 component.uid == task.uid, component.due == task.due, component.summary == task.title,
@@ -247,7 +257,7 @@ extension PIMTaskICSWriter {
                 PIMTaskStatus(rawValue: component.status) == task.status,
             ].filter(\.self).count
         }
-        return parsed.indices.reduce(nil as Int?) { best, index in
+        return candidates.reduce(nil as Int?) { best, index in
             guard let best else { return index }
             return score(parsed[index]) > score(parsed[best]) ? index : best
         }

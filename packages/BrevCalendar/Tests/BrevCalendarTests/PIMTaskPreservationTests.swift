@@ -186,6 +186,32 @@ struct PIMTaskPreservationTests {
         #expect(try await fixture.cachedTasks().map(\.status) == [.needsAction, .completed])
     }
 
+    @Test("an exception edited to look like the series is still the one that changes", arguments: [false, true])
+    func exceptionWithSeriesTitle(cachedByOlderVersion: Bool) async throws {
+        let exception = [
+            "BEGIN:VTODO", "UID:water-plants@example.com", "DTSTAMP:20261001T080000Z",
+            "RECURRENCE-ID;TZID=Europe/Oslo:20261110T090000", "SUMMARY:Water the orchids",
+            "DUE;TZID=Europe/Oslo:20261110T170000", "STATUS:NEEDS-ACTION", "END:VTODO",
+        ]
+        let fixture = try await Fixture(original: Self.original.dropLast() + exception + ["END:VCALENDAR"])
+        let cached = try await fixture.cachedTasks()
+        var task = try #require(cached.last)
+        if cachedByOlderVersion {
+            var record = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(task)) as? [String: Any])
+            #expect(record.removeValue(forKey: "recurrenceID") != nil)
+            let decoded = try JSONDecoder().decode(PIMTask.self, from: JSONSerialization.data(withJSONObject: record))
+            #expect(decoded.recurrenceID == task.recurrenceID)
+            task = decoded
+        }
+        task.title = "Water the plants"
+        task.due = cached.first?.due
+        let saved = try await fixture.service.update(task, in: fixture.home, source: fixture.source)
+        let parsed = try await ICSParser.parseTasks(from: fixture.lastBody().joined(separator: "\r\n"))
+        #expect(parsed.map(\.summary) == ["Water the plants", "Water the plants"])
+        #expect(parsed.map(\.due) == [cached.first?.due, cached.first?.due])
+        #expect(saved.recurrenceID == cached.last?.recurrenceID)
+    }
+
     // MARK: - Expectations
 
     /// The original with some lines replaced. DTSTAMP records when the item was revised.

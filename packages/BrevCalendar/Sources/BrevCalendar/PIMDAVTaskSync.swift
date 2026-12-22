@@ -280,6 +280,7 @@ public struct PIMDAVTaskSync: Sendable {
                 providerItemKey: href,
                 providerVersion: etag,
                 uid: parsed.uid,
+                recurrenceID: parsed.recurrenceID,
                 title: parsed.summary,
                 notes: parsed.description,
                 due: parsed.due,
