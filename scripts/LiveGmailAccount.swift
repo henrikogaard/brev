@@ -2,8 +2,8 @@ import BrevBackend
 import BrevGmail
 import Foundation
 
-// The Gmail API test account from BREV_LIVE_GMAIL_*. Shared by the Gmail smoke
-// and the sign-in evidence runner.
+// The Google test account from BREV_LIVE_GMAIL_*. Shared by the Gmail smoke, the
+// sign-in evidence runner and the Calendar, Contacts, Tasks and Drive smoke.
 
 actor MemoryTokenStore: TokenStore {
     private var tokens: [String: Token] = [:]
@@ -34,7 +34,8 @@ struct LiveGmailAccount {
     let connector: GmailAccountConnector
     /// Holds the cache of this run only. The caller removes it.
     let storeURL: URL
-    private let oauthResult: GoogleOAuthResult
+    let tokenStore: MemoryTokenStore
+    let oauthResult: GoogleOAuthResult
 
     /// Exchanges the refresh token for what the sign-in flow would hand over, and
     /// builds the app's connector with stores that end with this run.
@@ -66,6 +67,7 @@ struct LiveGmailAccount {
         else { throw SmokeError("Google user info failed (HTTP \(info.status))") }
         reporter.protect([address])
 
+        let tokenStore = MemoryTokenStore()
         let scopes = Set((refreshed.json["scope"] as? String ?? "").split(separator: " ").map(String.init))
         return LiveGmailAccount(
             accessToken: token,
@@ -74,13 +76,14 @@ struct LiveGmailAccount {
             connector: GmailAccountConnector.standard(
                 applicationSupportURL: workDirectory,
                 configurationStore: InMemoryGmailAccountConfigurationStore(),
-                tokenStore: MemoryTokenStore(),
+                tokenStore: tokenStore,
                 googleClientID: clientID,
                 relatedConversationConsent: nil,
                 attachmentIndexConsent: nil,
                 storeCipher: .processEphemeral
             ),
             storeURL: GmailAccountConnector.defaultStoreURL(applicationSupportURL: workDirectory),
+            tokenStore: tokenStore,
             oauthResult: GoogleOAuthResult(
                 accessToken: token,
                 refreshToken: refreshToken,

@@ -209,6 +209,12 @@ jobs:
           scripts/test-gmail-live-smoke.sh
           scripts/gmail-live-smoke.sh --compile-only
 
+      - name: Verify Google Calendar, Contacts, Tasks and Drive smoke scope without credentials
+        if: matrix.package == 'BrevCalendar'
+        run: |
+          scripts/test-google-pim-live-smoke.sh
+          scripts/google-pim-live-smoke.sh --compile-only
+
       - name: Verify IMAP smoke scope without credentials
         if: matrix.package == 'BrevBackend'
         run: |
