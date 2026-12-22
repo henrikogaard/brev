@@ -690,6 +690,40 @@ struct HTMLBodyDocumentTests {
         #expect(document.contains(#"<meta name="referrer" content="no-referrer">"#))
     }
 
+    @Test("website data reset policy flushes cookies when reusing a reader for another message")
+    func websiteDataResetPolicyIsolatesMessages() {
+        #expect(!HTMLBodyWebsiteDataResetPolicy.shouldClearWebsiteData(
+            hasAllowedRemoteContentSession: false,
+            needsWebsiteDataReset: false,
+            previousMessageID: "msg-1",
+            nextMessageID: "msg-2"
+        ))
+        #expect(HTMLBodyWebsiteDataResetPolicy.shouldClearWebsiteData(
+            hasAllowedRemoteContentSession: false,
+            needsWebsiteDataReset: true,
+            previousMessageID: "msg-1",
+            nextMessageID: "msg-1"
+        ))
+        #expect(!HTMLBodyWebsiteDataResetPolicy.shouldClearWebsiteData(
+            hasAllowedRemoteContentSession: true,
+            needsWebsiteDataReset: false,
+            previousMessageID: "msg-1",
+            nextMessageID: "msg-1"
+        ))
+        #expect(HTMLBodyWebsiteDataResetPolicy.shouldClearWebsiteData(
+            hasAllowedRemoteContentSession: true,
+            needsWebsiteDataReset: false,
+            previousMessageID: "msg-1",
+            nextMessageID: "msg-2"
+        ))
+        #expect(HTMLBodyWebsiteDataResetPolicy.shouldClearWebsiteData(
+            hasAllowedRemoteContentSession: true,
+            needsWebsiteDataReset: false,
+            previousMessageID: nil,
+            nextMessageID: "msg-2"
+        ))
+    }
+
     @Test("static snapshot rendering preserves readable HTML text")
     func staticSnapshotRenderingPreservesReadableHTMLText() {
         #expect(

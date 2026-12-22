@@ -1180,7 +1180,6 @@ public struct IMAPAccountConnector: Sendable {
     }
 
     public func removeAccount(_ accountID: String) async {
-        let account = await accountStore.accounts.first { $0.id == accountID }
         let configuration = await configurationStore.configuration(for: accountID)
         let credential: MailAccountCredential?
         if let configuration {
@@ -1196,12 +1195,17 @@ public struct IMAPAccountConnector: Sendable {
         } else {
             googleTokenToRevoke = nil
         }
-        await provisioner.removeAccount(accountID)
-        await clearLocalStores(accountID: accountID)
-        if let account { await localSearchIndex?(accountID)?.clearAccount(account) }
+        await removeAccountLocally(accountID)
         if let googleTokenToRevoke {
             await googleTokenRevoker?(googleTokenToRevoke)
         }
+    }
+
+    private func removeAccountLocally(_ accountID: String) async {
+        let account = await accountStore.accounts.first { $0.id == accountID }
+        await provisioner.removeAccount(accountID)
+        await clearLocalStores(accountID: accountID)
+        if let account { await localSearchIndex?(accountID)?.clearAccount(account) }
     }
 
     private func clearLocalStores(accountID: String) async {
@@ -1302,7 +1306,9 @@ public struct IMAPAccountConnector: Sendable {
                 await accountStore.setCurrent(previousCurrentAccountID)
             }
         } else {
-            await removeAccount(snapshot.accountID)
+            // Keep failed-setup rollback strictly local: never revoke a Google
+            // OAuth grant remotely unless the user explicitly removes an account.
+            await removeAccountLocally(snapshot.accountID)
         }
     }
 }

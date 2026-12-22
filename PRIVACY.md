@@ -1209,8 +1209,13 @@ provider's own synchronization settings apply.
 - **Avatar cache:** in-memory cache for the current app session plus
   local SQLite cache in the app's Caches directory. You can clear it
   from Settings → Privacy & Security → Privacy → "Clear cached avatars."
-- **Logs:** local file at `~/Library/Logs/Brev/brev.log` (macOS)
-  or app container (iOS). Never transmitted automatically.
+- **Logs:** Brev writes diagnostics to Apple's system log (`OSLog`, subsystem
+  `eu.brevmail.brev`) on macOS and iOS and keeps no log file of its own. Entries
+  record timings, counts, and error categories, with free-form error text marked
+  private so the system redacts it; secrets, tokens, message bodies, and sign-in
+  codes are never logged, and neither logs nor OS crash reports are transmitted
+  automatically. See [Get help with Brev](docs/support.md) for how to inspect
+  and redact diagnostics before sharing them.
 - **Files you export:** mail exports and `.brevbackup` packages are
   written to a location you choose. They can contain full messages and
   attachments; deleting Brev does not delete copies you saved elsewhere.

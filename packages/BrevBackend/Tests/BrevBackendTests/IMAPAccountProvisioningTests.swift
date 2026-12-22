@@ -1706,6 +1706,58 @@ struct IMAPAccountProvisioningTests {
         #expect(await recorder.tokens == [gmailToken])
     }
 
+    @Test("provisioning rollback for a failed Google XOAUTH2 IMAP setup does not revoke the OAuth grant")
+    func provisioningRollbackDoesNotRevokeGoogleOAuthToken() async {
+        let accountStore = InMemoryAccountStore()
+        let configurationStore = InMemoryIMAPAccountConfigurationStore()
+        let credentialStore = InMemoryMailCredentialStore()
+        let tokenStore = InMemoryTokenStore()
+        let recorder = IMAPRecordedTokenRevocations()
+        let accountID = BrevAccount.imapSMTPAccountID(forEmailAddress: "person@gmail.com")
+        await tokenStore.setToken(
+            Token(accessToken: "fresh-access", refreshToken: "fresh-refresh", expiresAt: .distantFuture),
+            for: accountID
+        )
+        let connector = IMAPAccountConnector(
+            accountStore: accountStore,
+            configurationStore: configurationStore,
+            credentialStore: credentialStore,
+            listFolders: { _, _ in [] },
+            validateOutgoingServer: { _, _ in
+                throw MailBackendError.network(underlying: "SMTP validation failed")
+            },
+            tokenStore: tokenStore,
+            googleTokenRevoker: { token in
+                await recorder.record(token)
+            }
+        )
+        let gmailRequest = IMAPOAuthSetupRequest(
+            emailAddress: "person@gmail.com",
+            displayName: "Gmail",
+            incoming: MailServerSettings(
+                kind: .imap,
+                host: "imap.gmail.com",
+                port: 993,
+                tlsMode: .implicit,
+                authentication: .xoauth2
+            ),
+            outgoing: MailServerSettings(
+                kind: .smtp,
+                host: "smtp.gmail.com",
+                port: 465,
+                tlsMode: .implicit,
+                authentication: .xoauth2
+            ),
+            accessToken: "fresh-access"
+        )
+
+        await #expect(throws: Error.self) {
+            _ = try await connector.provisionAndConnectOAuth(gmailRequest)
+        }
+        #expect(await accountStore.accounts.isEmpty)
+        #expect(await recorder.tokens.isEmpty)
+    }
+
     private static func makeDefaults() throws -> UserDefaults {
         let suiteName = "app.brev.tests.imap-configuration.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))

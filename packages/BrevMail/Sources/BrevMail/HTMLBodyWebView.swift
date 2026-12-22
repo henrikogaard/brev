@@ -35,9 +35,15 @@ final class HTMLBodyWebViewStore: ObservableObject {
     /// does not churn `WKUserContentController` on every message step.
     var installedBlockerMode: HTMLRemoteContentBlockerMode?
     /// Whether the block-all-remote rule list is currently installed.
-    var installedBlockerActive: Bool? {
-        installedBlockerMode.map { $0 == .blockAllRemote }
-    }
+    var installedBlockerActive: Bool? { installedBlockerMode.map { $0 == .blockAllRemote } }
+    /// Whether the retained non-persistent `WKWebView` has loaded remote content
+    /// (and therefore may hold in-memory cookies/cache that must be wiped before
+    /// displaying a different message).
+    var hasAllowedRemoteContentSession = false
+    /// Whether `prepareForReuse()` requested a website-data reset before the next load.
+    var needsWebsiteDataReset = false
+    /// Message identity last rendered in `storedWebView` for cookie-isolation checks.
+    var lastLoadedMessageID: String?
     /// Whether WebKit has been instantiated for this store.
     var isWebViewCreated: Bool { storedWebView != nil }
     /// Whether the underlying WebKit view is currently unmounted and safe to
@@ -107,9 +113,18 @@ final class HTMLBodyWebViewStore: ObservableObject {
     func prepareForReuse() {
         hasScheduledContentLoad = false
         prewarmNavigation = nil
+        if hasAllowedRemoteContentSession {
+            needsWebsiteDataReset = true
+        }
         guard let storedWebView else { return }
         storedWebView.navigationDelegate = nil
         storedWebView.stopLoading()
+        if needsWebsiteDataReset {
+            storedWebView.configuration.websiteDataStore.removeData(
+                ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+                modifiedSince: .distantPast
+            ) {}
+        }
         #if canImport(AppKit)
         (storedWebView as? ScrollForwardingWebView)?.onLayoutWidthChange = nil
         #else
@@ -127,6 +142,9 @@ final class HTMLBodyWebViewStore: ObservableObject {
         hasScheduledContentLoad = false
         prewarmNavigation = nil
         installedBlockerMode = nil
+        hasAllowedRemoteContentSession = false
+        needsWebsiteDataReset = false
+        lastLoadedMessageID = nil
     }
 
     private static func configuration() -> WKWebViewConfiguration {
@@ -718,6 +736,25 @@ extension WebViewRepresentable {
                 )
                 guard !Task.isCancelled, let document, let self, loadGeneration == generation,
                       let webView, webView.navigationDelegate === self else { return }
+                if HTMLBodyWebsiteDataResetPolicy.shouldClearWebsiteData(
+                    hasAllowedRemoteContentSession: parent.store.hasAllowedRemoteContentSession,
+                    needsWebsiteDataReset: parent.store.needsWebsiteDataReset,
+                    previousMessageID: parent.store.lastLoadedMessageID,
+                    nextMessageID: contentIdentity?.messageID
+                ) {
+                    await webView.configuration.websiteDataStore.removeData(
+                        ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+                        modifiedSince: .distantPast
+                    )
+                    guard !Task.isCancelled, loadGeneration == generation,
+                          webView.navigationDelegate === self else { return }
+                    parent.store.hasAllowedRemoteContentSession = false
+                    parent.store.needsWebsiteDataReset = false
+                }
+                parent.store.lastLoadedMessageID = contentIdentity?.messageID
+                if allowRemoteContent {
+                    parent.store.hasAllowedRemoteContentSession = true
+                }
                 let resolvedBlockerMode = blocker.map { _ in targetBlockerMode }
                 if parent.store.installedBlockerMode != resolvedBlockerMode {
                     let controller = webView.configuration.userContentController
@@ -966,6 +1003,29 @@ extension WebViewRepresentable {
 enum HTMLBodyNavigationPolicy {
     static func isLocalDocumentURL(_ url: URL?) -> Bool {
         url?.absoluteString == "about:blank"
+    }
+}
+
+/// Decides when a reused reader `WKWebView` must flush its in-memory
+/// non-persistent `WKWebsiteDataStore` so cookies or storage from one message's
+/// remote assets cannot carry into a different message.
+enum HTMLBodyWebsiteDataResetPolicy {
+    static func shouldClearWebsiteData(
+        hasAllowedRemoteContentSession: Bool,
+        needsWebsiteDataReset: Bool,
+        previousMessageID: String?,
+        nextMessageID: String?
+    ) -> Bool {
+        if needsWebsiteDataReset {
+            return true
+        }
+        guard hasAllowedRemoteContentSession else {
+            return false
+        }
+        guard let previousMessageID, let nextMessageID else {
+            return true
+        }
+        return previousMessageID != nextMessageID
     }
 }
 
