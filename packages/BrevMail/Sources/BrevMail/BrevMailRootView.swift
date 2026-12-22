@@ -6293,6 +6293,17 @@ public struct BrevMailRootView: View {
                 )
                 guard canPresentCompose(), presentationID == navigation.composePresentationID,
                       selectedSourceID == navigation.selectedSourceID else { return }
+                let serverID = restored.draft.remoteID.map {
+                    ComposeOpenDrafts.ServerID(
+                        sourceID: resolvedSourceID
+                            ?? MailSourceID(accountID: draftBackend.account.id, mailboxID: draftBackend.account.id),
+                        remoteID: $0
+                    )
+                }
+                if let inUse = ComposeOpenDrafts.shared.showHolder(of: restored.draft.id, serverID: serverID) {
+                    presentEphemeralToast(MailRootEphemeralToast(message: inUse.localizedDescription, tone: .warning))
+                    return
+                }
                 navigation.presentDraft(
                     restored.draft,
                     sourceID: resolvedSourceID,

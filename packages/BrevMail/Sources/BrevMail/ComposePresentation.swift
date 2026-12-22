@@ -372,10 +372,11 @@ enum ComposePresentation {
         }
     }
 
-    /// Shown when Discard finds that another window has saved the same draft since.
+    /// Shown when Discard finds a version of the draft that this window never had,
+    /// for example from another mail app.
     static var discardKeptOtherVersionMessage: String {
         String(
-            localized: "This draft was changed in another window, so it was not deleted. Anything you save here becomes a separate draft.",
+            localized: "This draft was changed elsewhere, so it was not deleted. Anything you save here becomes a separate draft.",
             bundle: .module
         )
     }
