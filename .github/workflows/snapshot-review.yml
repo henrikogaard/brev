@@ -1,0 +1,155 @@
+# Checks that report but do not gate. A red job here needs a look at its log and
+# images. It does not fail the workflow run, Nightly or a release.
+#
+# Build owns the required checks. These jobs compare pixels, compile with the
+# newest SDKs and walk the iPhone app on runners that Build does not use.
+name: Snapshot and SDK review (non-blocking)
+
+on:
+  pull_request:
+    paths:
+      - '.github/**'
+      - 'apps/**'
+      - 'packages/**'
+      - 'Plugins/**'
+      - 'Tuist/**'
+      - 'Workspace.swift'
+  workflow_dispatch:
+
+concurrency:
+  group: snapshot-review-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  # GitHub runs five macOS jobs at a time for this account. Let every Build job
+  # get its runner first so the review never makes the required checks wait.
+  after-build-queue:
+    name: Wait for the Build queue
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: Wait until no Build job is queued
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          for _ in $(seq 90); do
+            sleep 30
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$HEAD_SHA" \
+              --jq '.workflow_runs[0].id // empty' || true)"
+            [[ -n "$run" ]] || continue
+            queued="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.status != "in_progress" and .status != "completed")] | length' || true)"
+            echo "Build run $run has ${queued:-an unknown number of} queued jobs"
+            [[ "$queued" == 0 ]] && exit 0
+          done
+          echo "Starting anyway"
+
+  macos-pixels:
+    name: macOS pixel comparison (non-blocking)
+    needs: after-build-queue
+    if: ${{ !cancelled() }}
+    runs-on: macos-26
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Compare every suite in macos.txt
+        run: .github/snapshots/compare.sh .github/snapshots/macos.txt 'platform=macOS,arch=arm64' "$RUNNER_TEMP/images"
+
+      - name: Upload expected, actual and difference images
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-pixel-mismatches
+          retention-days: 14
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/images
+
+  ios-pixels:
+    name: iOS pixel comparison (non-blocking)
+    needs: after-build-queue
+    if: ${{ !cancelled() }}
+    runs-on: xcode-27
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # Most references were recorded with Xcode 27.2 on iOS 27.2.
+      - name: Select Xcode 27.2
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
+
+      - name: Compare every suite in ios.txt
+        run: |
+          destination="$(.github/snapshots/create-iphone.sh 27.2)"
+          .github/snapshots/compare.sh .github/snapshots/ios.txt "$destination" "$RUNNER_TEMP/images"
+
+      - name: Upload expected, actual and difference images
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-pixel-mismatches
+          retention-days: 14
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/images
+
+  # Build compiles with Xcode 16.4, which skips every `#if compiler(>=6.2)`
+  # branch. BrevIOS uses the newest Xcode that has a matching simulator here.
+  newest-sdk:
+    name: Compile ${{ matrix.scheme }} with ${{ matrix.sdk }} (non-blocking)
+    needs: after-build-queue
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: true
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scheme: BrevIOS
+            sdk: the iOS 27 SDK
+            runner: xcode-27
+            xcode: /Applications/Xcode_27.2.app
+          - scheme: BrevMacOS
+            sdk: the macOS 26 SDK
+            runner: macos-26
+            xcode: /Applications/Xcode.app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install mise
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
+        with:
+          install: true
+          cache: true
+
+      - name: Select Xcode
+        run: sudo xcode-select -s '${{ matrix.xcode }}'
+
+      - name: Tuist install
+        uses: ./.github/actions/tuist-install
+
+      - name: Tuist generate
+        run: mise exec -- tuist generate --no-open
+
+      - name: Build ${{ matrix.scheme }}
+        run: |
+          destination='platform=macOS,arch=arm64'
+          if [[ '${{ matrix.scheme }}' == 'BrevIOS' ]]; then
+            destination="$(.github/snapshots/create-iphone.sh 27.2)"
+          fi
+          xcodebuild build \
+            -workspace Brev.xcworkspace \
+            -scheme '${{ matrix.scheme }}' \
+            -configuration Debug \
+            -destination "$destination" \
+            -skipMacroValidation
