@@ -107,6 +107,9 @@ public struct MicrosoftGraphStagedDraft: Codable, Sendable, Equatable {
     /// Whether the server copy may still have the images that Graph put in a new reply, which Brev has not
     /// removed yet.
     var hasCopiedImages = false
+    /// Server IDs of inline files that the text does not show, which Brev lists as attachments. Mail apps may not
+    /// list such a file, so the first edited save replaces it with an ordinary one.
+    var hiddenFileIDs: [String]?
     /// Whether the server may lack this text or one of its files. Always `true` without a server copy.
     public var isUnsynced: Bool
     /// The ID of a server copy that is gone and may have been sent, until the user has been told.
@@ -135,6 +138,7 @@ public struct MicrosoftGraphStagedDraft: Codable, Sendable, Equatable {
         case changeKey = "graphChangeKey"
         case serverTexts = "graphServerTexts"
         case hasCopiedImages = "graphHasCopiedImages"
+        case hiddenFileIDs = "graphHiddenFileIDs"
         case isUnsynced = "graphIsUnsynced"
         case lostRemoteID = "graphLostRemoteID"
         case savedAt = "graphSavedAt"
@@ -147,6 +151,7 @@ public struct MicrosoftGraphStagedDraft: Codable, Sendable, Equatable {
         changeKey = try container.decodeIfPresent(String.self, forKey: .changeKey)
         serverTexts = try container.decodeIfPresent([String].self, forKey: .serverTexts)
         hasCopiedImages = try container.decodeIfPresent(Bool.self, forKey: .hasCopiedImages) ?? false
+        hiddenFileIDs = try container.decodeIfPresent([String].self, forKey: .hiddenFileIDs)
         // Builds without this value stored a server draft only after the server had it.
         isUnsynced = try container.decodeIfPresent(Bool.self, forKey: .isUnsynced) ?? (draft.remoteID == nil)
         lostRemoteID = try container.decodeIfPresent(String.self, forKey: .lostRemoteID)
@@ -160,6 +165,7 @@ public struct MicrosoftGraphStagedDraft: Codable, Sendable, Equatable {
         try container.encodeIfPresent(changeKey, forKey: .changeKey)
         try container.encodeIfPresent(serverTexts, forKey: .serverTexts)
         if hasCopiedImages { try container.encode(true, forKey: .hasCopiedImages) }
+        try container.encodeIfPresent(hiddenFileIDs, forKey: .hiddenFileIDs)
         try container.encode(isUnsynced, forKey: .isUnsynced)
         try container.encodeIfPresent(lostRemoteID, forKey: .lostRemoteID)
         try container.encodeIfPresent(savedAt, forKey: .savedAt)
