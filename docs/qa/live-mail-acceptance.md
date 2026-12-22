@@ -140,6 +140,9 @@ scripts/google-pim-live-smoke.sh --require-live --token-file "$TOKEN_FILE"
 Each mail run sends at most 6 messages, all to the account itself, and prints
 the count. Nothing else is sent, so the runs send at most 12.
 
+- A failed step does not stop the steps after it, and cleanup always runs. Any
+  `FAIL` makes the exit code non-zero. The IMAP run stops early only when Gmail
+  refuses another connection. The exit code is then 3.
 - Gmail differs from other IMAP servers, and the IMAP run expects that only on
   imap.gmail.com: mail to oneself is one message with the Inbox and Sent labels,
   removing a message from a folder only archives it, and searches lag. The run
