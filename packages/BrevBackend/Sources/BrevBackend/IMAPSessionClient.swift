@@ -438,9 +438,23 @@ public struct IMAPFolderListing: Sendable, Hashable {
     static let draftsFolderNames: Set<String> = ["drafts", "draft", "utkast"]
     static let trashFolderNames: Set<String> = [
         "trash", "deleted messages", "deleted items", "deleted", "bin",
+        // Norwegian and Danish
+        "papirkurv", "papirkorg", "slettet", "slettede", "slettede elementer", "slettede meldinger",
+        "slettet post", "slettede beskeder", "sletta element",
+        // Swedish
+        "papperskorg", "papperskorgen", "borttaget", "borttagna objekt", "borttagna meddelanden",
+        // German
+        "papierkorb", "gelöscht", "gelöschte elemente", "gelöschte objekte", "gelöschte nachrichten",
     ]
+    // "Søppel" is left out: clients use it for both Junk and Trash.
     static let junkFolderNames: Set<String> = [
         "junk", "spam", "junk e-mail", "junk email", "bulk mail",
+        // Norwegian and Danish
+        "søppelpost", "søppel-e-post", "nettsøppel", "uønsket e-post", "uønsket epost", "uønsket post", "uønsket mail",
+        // Swedish
+        "skräppost", "skräp",
+        // German
+        "junk-e-mail", "junk-mail", "spamverdacht", "spam-verdacht",
     ]
     static let archiveFolderNames: Set<String> = ["archive", "archives", "arkiv"]
     static let allMailFolderNames: Set<String> = [
