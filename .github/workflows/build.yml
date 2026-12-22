@@ -215,6 +215,14 @@ jobs:
           scripts/test-live-smoke-provider-flag.sh
           scripts/imap-smtp-live-smoke.sh --compile-only
 
+      - name: Verify JMAP smoke scope without credentials
+        if: matrix.package == 'BrevJMAP'
+        run: scripts/jmap-live-smoke.sh --compile-only
+
+      - name: Compile the sign-in evidence runner without credentials
+        if: matrix.package == 'BrevGmail'
+        run: scripts/sign-in-live-evidence.sh --compile-only
+
       - name: Test Release demo-mailbox guard
         if: matrix.package == 'BrevMail'
         env:
