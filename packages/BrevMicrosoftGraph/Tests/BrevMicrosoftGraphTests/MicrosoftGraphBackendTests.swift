@@ -95,9 +95,9 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
     private(set) var deletedAttachments: [(messageID: String, attachmentID: String)] = []
     private var nextIDCounter = 1
     private var deltaCounter = 0
+    private var deltaListedIDs: [String: Set<String>] = [:]
     private(set) var requestedDeltaLinks: [String?] = []
-    /// IDs that a move or delete used up. Exchange answers them with "not found" afterwards.
-    private var retiredMessageIDs: Set<String> = []
+    private(set) var sentMail: [MicrosoftGraphSendMailRequest] = []
     private var failingMove: (remaining: Int, error: MicrosoftGraphError)?
     private(set) var createdDraftPayloads: [MicrosoftGraphDraftPayload] = []
     private(set) var updatedDraftPayloads: [MicrosoftGraphDraftPayload] = []
@@ -105,16 +105,34 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
     private var queuedUploadFailures: [String: MicrosoftGraphError] = [:]
     private var queuedFailures: [(callPrefix: String, error: MicrosoftGraphError)] = []
     private var versions: [String: Int] = [:]
-    private var duringDelete: (@Sendable () async throws -> Void)?
+    private var queuedRemoval: (callPrefix: String, id: String)?
+    private var duringCall: (callPrefix: String, action: @Sendable () async throws -> Void)?
 
     /// Changes a message the way another mail app would, which gives it a new version.
     func editElsewhere(_ id: String) {
         versions[id, default: 0] += 1
     }
 
-    /// Runs `action` after the next delete has reached the server, before Brev gets the answer.
-    func runDuringNextDelete(_ action: @escaping @Sendable () async throws -> Void) {
-        duringDelete = action
+    /// Deletes or sends a draft the way another mail app would, which uses up its ID. With `callPrefix`, that
+    /// happens just before the next such call reaches the server.
+    func removeElsewhere(_ id: String, before callPrefix: String? = nil) {
+        if let callPrefix {
+            queuedRemoval = (callPrefix, id)
+        } else {
+            messagesByScope["me"]?.removeAll { $0.id == id }
+        }
+    }
+
+    /// Runs `action` after the next `deleteMessage`, `sendDraft` or `deltaMessages` has reached the server, before
+    /// Brev gets the answer.
+    func runDuringNext(_ callPrefix: String, _ action: @escaping @Sendable () async throws -> Void) {
+        duringCall = (callPrefix, action)
+    }
+
+    private func runQueuedAction(during call: String) async throws {
+        guard let queued = duringCall, call.hasPrefix(queued.callPrefix) else { return }
+        duringCall = nil
+        try await queued.action()
     }
 
     /// Keeps a saved draft on the server, so later requests can read it back with its current version.
@@ -123,6 +141,76 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         messagesByScope[scope.mailboxKey, default: []].removeAll { $0.id == draft.id }
         messagesByScope[scope.mailboxKey, default: []].append(draft)
         return versioned(draft)
+    }
+
+    /// Exchange answers "not found" for an ID that never existed or that a move, send or delete used up.
+    private func existing(_ id: String, _ scope: MicrosoftGraphMailboxScope) throws -> MicrosoftGraphMessage {
+        guard let message = messagesByScope[scope.mailboxKey]?.first(where: { $0.id == id }) else {
+            throw MicrosoftGraphError.notFound(id)
+        }
+        return message
+    }
+
+    /// Changes only the fields in `patch` and gives the message a new version, like PATCH.
+    private func apply(
+        _ patch: MicrosoftGraphMessagePatch,
+        to id: String,
+        scope: MicrosoftGraphMailboxScope
+    ) throws -> MicrosoftGraphMessage {
+        let updated = try Self.copy(existing(id, scope), id: id, patch: patch)
+        versions[id, default: 0] += 1
+        messagesByScope[scope.mailboxKey] = messagesByScope[scope.mailboxKey]?.map { $0.id == id ? updated : $0 }
+        return versioned(updated)
+    }
+
+    private static func copy(
+        _ message: MicrosoftGraphMessage,
+        id: String,
+        folderID: String? = nil,
+        isDraft: Bool? = nil,
+        patch: MicrosoftGraphMessagePatch = MicrosoftGraphMessagePatch()
+    ) -> MicrosoftGraphMessage {
+        MicrosoftGraphMessage(
+            id: id,
+            conversationId: message.conversationId,
+            parentFolderId: folderID ?? message.parentFolderId,
+            subject: patch.subject ?? message.subject,
+            bodyPreview: message.bodyPreview,
+            receivedDateTime: message.receivedDateTime,
+            isRead: patch.isRead ?? message.isRead,
+            isDraft: isDraft ?? message.isDraft,
+            hasAttachments: message.hasAttachments,
+            flag: patch.flag ?? message.flag,
+            from: message.from,
+            toRecipients: patch.toRecipients ?? message.toRecipients,
+            ccRecipients: patch.ccRecipients ?? message.ccRecipients,
+            bccRecipients: patch.bccRecipients ?? message.bccRecipients,
+            internetMessageId: message.internetMessageId,
+            internetMessageHeaders: message.internetMessageHeaders,
+            categories: patch.categories ?? message.categories,
+            body: patch.body ?? message.body
+        )
+    }
+
+    /// Moves a message, which uses up its ID.
+    private func relocate(
+        _ message: MicrosoftGraphMessage,
+        to folderID: String,
+        isDraft: Bool? = nil,
+        scope: MicrosoftGraphMailboxScope
+    ) -> MicrosoftGraphMessage {
+        nextIDCounter += 1
+        let moved = Self.copy(message, id: "moved-\(nextIDCounter)", folderID: folderID, isDraft: isDraft)
+        versions[moved.id] = 1
+        attachmentsByMessageID[moved.id] = attachmentsByMessageID[message.id]
+        messagesByScope[scope.mailboxKey]?.removeAll { $0.id == message.id }
+        messagesByScope[scope.mailboxKey, default: []].append(moved)
+        return versioned(moved)
+    }
+
+    /// What the server has in a folder, read without counting as a call.
+    func onServer(in folderID: String = "drafts") -> [MicrosoftGraphMessage] {
+        (messagesByScope["me"] ?? []).filter { $0.parentFolderId == folderID }
     }
 
     private func versioned(_ message: MicrosoftGraphMessage) -> MicrosoftGraphMessage {
@@ -189,6 +277,10 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         }
         if let index = queuedFailures.firstIndex(where: { call.hasPrefix($0.callPrefix) }) {
             throw queuedFailures.remove(at: index).error
+        }
+        if let removal = queuedRemoval, call.hasPrefix(removal.callPrefix) {
+            queuedRemoval = nil
+            removeElsewhere(removal.id)
         }
     }
 
@@ -279,19 +371,20 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         }
         deltaCounter += 1
         let items = (messagesByScope[scope.mailboxKey] ?? []).filter { $0.parentFolderId == folderID }
+        let ids = Set(items.map(\.id))
+        let removedIDs = deltaLink == nil ? [] : (deltaListedIDs[folderID] ?? []).subtracting(ids).sorted()
+        deltaListedIDs[folderID] = ids
+        try await runQueuedAction(during: "deltaMessages")
         return MicrosoftGraphMessageDeltaResult(
             upserted: items,
-            removedIDs: [],
+            removedIDs: removedIDs,
             deltaLink: "https://graph.microsoft.com/v1.0/me/mailFolders/\(folderID)/messages/delta?$deltatoken=d\(deltaCounter)"
         )
     }
 
     func fetchMessage(id: String, scope: MicrosoftGraphMailboxScope, includeBody: Bool) async throws -> MicrosoftGraphMessage {
         try guardOnline("fetchMessage:\(scope.mailboxKey):\(id)")
-        guard let msg = (messagesByScope[scope.mailboxKey] ?? []).first(where: { $0.id == id }) else {
-            throw MicrosoftGraphError.notFound(id)
-        }
-        return versioned(msg)
+        return try versioned(existing(id, scope))
     }
 
     func fetchRawMIME(messageID: String, scope: MicrosoftGraphMailboxScope) async throws -> Data {
@@ -304,6 +397,7 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
 
     func listAttachments(messageID: String, scope: MicrosoftGraphMailboxScope) async throws -> [MicrosoftGraphAttachment] {
         try guardOnline("listAttachments:\(scope.mailboxKey):\(messageID)")
+        _ = try existing(messageID, scope)
         return attachmentsByMessageID[messageID] ?? []
     }
 
@@ -319,28 +413,7 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
     func updateMessage(id: String, patch: MicrosoftGraphMessagePatch,
                        scope: MicrosoftGraphMailboxScope) async throws -> MicrosoftGraphMessage {
         try guardOnline("updateMessage:\(scope.mailboxKey):\(id)")
-        guard let existing = (messagesByScope[scope.mailboxKey] ?? []).first(where: { $0.id == id }) else {
-            return MicrosoftGraphMessage(id: id, isRead: patch.isRead, flag: patch.flag, categories: patch.categories)
-        }
-        let updated = MicrosoftGraphMessage(
-            id: existing.id,
-            conversationId: existing.conversationId,
-            parentFolderId: existing.parentFolderId,
-            subject: patch.subject ?? existing.subject,
-            bodyPreview: existing.bodyPreview,
-            receivedDateTime: existing.receivedDateTime,
-            isRead: patch.isRead ?? existing.isRead,
-            hasAttachments: existing.hasAttachments,
-            flag: patch.flag ?? existing.flag,
-            from: existing.from,
-            toRecipients: patch.toRecipients ?? existing.toRecipients,
-            categories: patch.categories ?? existing.categories,
-            body: patch.body ?? existing.body
-        )
-        if let idx = messagesByScope[scope.mailboxKey]?.firstIndex(where: { $0.id == id }) {
-            messagesByScope[scope.mailboxKey]?[idx] = updated
-        }
-        return updated
+        return try apply(patch, to: id, scope: scope)
     }
 
     func moveMessage(id: String, destinationFolderID: String,
@@ -350,23 +423,7 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
             failingMove = move.remaining > 1 ? (move.remaining - 1, move.error) : nil
             if move.remaining == 1 { throw move.error }
         }
-        guard retiredMessageIDs.insert(id).inserted else { throw MicrosoftGraphError.notFound(id) }
-        nextIDCounter += 1
-        let movedID = "moved-\(nextIDCounter)"
-        let existing = (messagesByScope[scope.mailboxKey] ?? []).first(where: { $0.id == id })
-        let moved = MicrosoftGraphMessage(
-            id: movedID,
-            conversationId: existing?.conversationId ?? "conv-1",
-            parentFolderId: destinationFolderID,
-            subject: existing?.subject ?? "Moved",
-            bodyPreview: existing?.bodyPreview ?? "",
-            receivedDateTime: existing?.receivedDateTime ?? "2026-12-01T12:00:00Z",
-            isRead: existing?.isRead ?? false,
-            from: existing?.from
-        )
-        messagesByScope[scope.mailboxKey]?.removeAll { $0.id == id }
-        messagesByScope[scope.mailboxKey, default: []].append(moved)
-        return moved
+        return try relocate(existing(id, scope), to: destinationFolderID, scope: scope)
     }
 
     func copyMessage(id: String, destinationFolderID: String,
@@ -385,11 +442,9 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
 
     func deleteMessage(id: String, scope: MicrosoftGraphMailboxScope) async throws {
         try guardOnline("deleteMessage:\(scope.mailboxKey):\(id)")
-        guard retiredMessageIDs.insert(id).inserted else { throw MicrosoftGraphError.notFound(id) }
+        _ = try existing(id, scope)
         messagesByScope[scope.mailboxKey]?.removeAll { $0.id == id }
-        let action = duringDelete
-        duringDelete = nil
-        try await action?()
+        try await runQueuedAction(during: "deleteMessage")
     }
 
     func createDraft(_ payload: MicrosoftGraphDraftPayload,
@@ -426,16 +481,13 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
                      scope: MicrosoftGraphMailboxScope) async throws -> MicrosoftGraphMessage {
         updatedDraftPayloads.append(payload)
         try guardOnline("updateDraft:\(scope.mailboxKey):\(id)")
-        guard !retiredMessageIDs.contains(id) else { throw MicrosoftGraphError.notFound(id) }
-        return storeDraft(MicrosoftGraphMessage(
-            id: id,
-            parentFolderId: "drafts",
+        return try apply(MicrosoftGraphMessagePatch(
             subject: payload.subject,
-            receivedDateTime: "2026-12-01T12:00:00Z",
-            isDraft: true,
+            body: payload.body,
             toRecipients: payload.toRecipients,
-            body: payload.body
-        ), scope: scope)
+            ccRecipients: payload.ccRecipients,
+            bccRecipients: payload.bccRecipients
+        ), to: id, scope: scope)
     }
 
     func addAttachment(
@@ -447,6 +499,7 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
         if let error = queuedUploadFailures.removeValue(forKey: attachment.name) {
             throw error
         }
+        _ = try existing(messageID, scope)
         nextIDCounter += 1
         let uploaded = MicrosoftGraphAttachment(
             id: "att-\(nextIDCounter)",
@@ -463,6 +516,7 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
 
     func deleteAttachment(messageID: String, attachmentID: String, scope: MicrosoftGraphMailboxScope) async throws {
         try guardOnline("deleteAttachment:\(scope.mailboxKey):\(attachmentID)")
+        _ = try existing(messageID, scope)
         deletedAttachments.append((messageID, attachmentID))
         attachmentsByMessageID[messageID]?.removeAll { $0.id == attachmentID }
         versions[messageID, default: 0] += 1
@@ -470,13 +524,15 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
 
     func sendDraft(id: String, scope: MicrosoftGraphMailboxScope) async throws {
         try guardOnline("sendDraft:\(scope.mailboxKey):\(id)")
+        _ = try relocate(existing(id, scope), to: "sent", isDraft: false, scope: scope)
         sentDraftScopes.append((id, scope))
-        messagesByScope[scope.mailboxKey]?.removeAll { $0.id == id }
+        try await runQueuedAction(during: "sendDraft")
     }
 
     func sendMail(_ request: MicrosoftGraphSendMailRequest, scope: MicrosoftGraphMailboxScope) async throws {
         try guardOnline("sendMail:\(scope.mailboxKey)")
         sentMailScopes.append(scope)
+        sentMail.append(request)
     }
 
     func searchMessages(query: String, folderID: String?, scope: MicrosoftGraphMailboxScope,

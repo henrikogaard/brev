@@ -1119,40 +1119,57 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
     // MARK: Staged drafts & attachments
 
     public func upsertStagedDraft(
-        _ draft: Draft,
-        remoteID: String,
-        changeKey: String? = nil,
+        _ record: MicrosoftGraphStagedDraft,
         accountID: String,
         mailboxKey: String
     ) async throws {
         try validate(accountID)
         try validate(mailboxKey)
-        try validate(remoteID)
-        try validate(draft.id)
-        let record = MicrosoftGraphStagedDraft(draft: draft, changeKey: changeKey, savedAt: Date())
-        let data = try cipher.seal(JSONEncoder().encode(record))
+        try inTransaction {
+            try ensureAccountRow(accountID: accountID)
+            if let remoteID = record.draft.remoteID,
+               let other = try? readStagedDraft(idOrRemoteID: remoteID, accountID: accountID, mailboxKey: mailboxKey),
+               other.draft.id != record.draft.id, other.isUnsynced {
+                try writeStagedDraft(other.withoutServerCopy(), accountID: accountID, mailboxKey: mailboxKey)
+            }
+            try writeStagedDraft(record, accountID: accountID, mailboxKey: mailboxKey)
+        }
+    }
+
+    @discardableResult
+    public func changeStagedDraft(
+        idOrRemoteID: String,
+        accountID: String,
+        mailboxKey: String,
+        _ change: @Sendable (MicrosoftGraphStagedDraft) -> MicrosoftGraphStagedDraft?
+    ) async throws -> (before: MicrosoftGraphStagedDraft?, after: MicrosoftGraphStagedDraft?) {
+        try validate(accountID)
+        try validate(mailboxKey)
+        try validate(idOrRemoteID)
+        return try inTransaction {
+            guard let before = try readStagedDraft(idOrRemoteID: idOrRemoteID, accountID: accountID, mailboxKey: mailboxKey)
+            else { return (nil, nil) }
+            let after = change(before)
+            if let after {
+                if after != before { try writeStagedDraft(after, accountID: accountID, mailboxKey: mailboxKey) }
+            } else {
+                try execute(
+                    "DELETE FROM graph_staged_drafts WHERE account_id = ? AND mailbox_key = ? AND local_id = ?;",
+                    bindings: [.text(accountID), .text(mailboxKey), .text(before.draft.id)]
+                )
+            }
+            return (before, after)
+        }
+    }
+
+    /// Runs `body` as one transaction while holding the lock.
+    private func inTransaction<Result>(_ body: () throws -> Result) throws -> Result {
         try lock.withLock {
             try begin()
             do {
-                try ensureAccountRow(accountID: accountID)
-                try execute(
-                    "DELETE FROM graph_staged_drafts WHERE account_id = ? AND mailbox_key = ? AND local_id = ? AND remote_id != ?;",
-                    bindings: [.text(accountID), .text(mailboxKey), .text(draft.id), .text(remoteID)]
-                )
-                try execute("""
-                INSERT INTO graph_staged_drafts (account_id, mailbox_key, remote_id, local_id, draft_json)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(account_id, mailbox_key, remote_id) DO UPDATE SET
-                    local_id = excluded.local_id,
-                    draft_json = excluded.draft_json;
-                """, bindings: [
-                    .text(accountID),
-                    .text(mailboxKey),
-                    .text(remoteID),
-                    .text(draft.id),
-                    .blob(data)
-                ])
+                let result = try body()
                 try commit()
+                return result
             } catch {
                 try? rollback()
                 throw normalized(error)
@@ -1160,26 +1177,29 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         }
     }
 
-    public func setStagedDraftChangeKey(
-        _ changeKey: String?,
-        for draft: Draft,
-        accountID: String,
-        mailboxKey: String
-    ) async throws {
-        try validate(accountID)
-        try validate(mailboxKey)
-        try validate(draft.id)
-        try lock.withLock {
-            guard var record = try readStagedDraft(idOrRemoteID: draft.id, accountID: accountID, mailboxKey: mailboxKey),
-                  record.draft.isIdentical(to: draft) else { return }
-            record.changeKey = changeKey
-            try execute(
-                "UPDATE graph_staged_drafts SET draft_json = ? WHERE account_id = ? AND mailbox_key = ? AND local_id = ?;",
-                bindings: [
-                    .blob(cipher.seal(JSONEncoder().encode(record))), .text(accountID), .text(mailboxKey), .text(draft.id)
-                ]
-            )
-        }
+    /// Stores the only row of a draft, keyed by its remote ID or, without a server copy, by its local ID.
+    private func writeStagedDraft(_ record: MicrosoftGraphStagedDraft, accountID: String, mailboxKey: String) throws {
+        let key = record.draft.remoteID ?? record.draft.id
+        try validate(key)
+        try validate(record.draft.id)
+        let data = try cipher.seal(JSONEncoder().encode(record))
+        try execute(
+            "DELETE FROM graph_staged_drafts WHERE account_id = ? AND mailbox_key = ? AND local_id = ? AND remote_id != ?;",
+            bindings: [.text(accountID), .text(mailboxKey), .text(record.draft.id), .text(key)]
+        )
+        try execute("""
+        INSERT INTO graph_staged_drafts (account_id, mailbox_key, remote_id, local_id, draft_json)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(account_id, mailbox_key, remote_id) DO UPDATE SET
+            local_id = excluded.local_id,
+            draft_json = excluded.draft_json;
+        """, bindings: [
+            .text(accountID),
+            .text(mailboxKey),
+            .text(key),
+            .text(record.draft.id),
+            .blob(data)
+        ])
     }
 
     public func stagedDraftRecord(
@@ -1218,16 +1238,24 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         }
     }
 
-    public func localOnlyDraftCount(accountID: String) async throws -> Int {
+    public func unsyncedDraftCount(accountID: String) async throws -> Int {
         try validate(accountID)
         return try lock.withLock {
             let statement = try prepare(
-                "SELECT COUNT(*) FROM graph_staged_drafts WHERE account_id = ? AND remote_id = local_id;"
+                "SELECT draft_json, remote_id = local_id FROM graph_staged_drafts WHERE account_id = ?;"
             )
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
-            guard sqlite3_step(statement) == SQLITE_ROW else { throw MicrosoftGraphAccountStoreError.databaseFailure }
-            return Int(sqlite3_column_int64(statement, 0))
+            var count = 0
+            var step = sqlite3_step(statement)
+            while step == SQLITE_ROW {
+                // A damaged row still counts when the server has no copy of it.
+                let hasNoServerCopy = sqlite3_column_int(statement, 1) != 0
+                if hasNoServerCopy || (try? decodeStagedDraftRow(statement))?.isUnsynced == true { count += 1 }
+                step = sqlite3_step(statement)
+            }
+            guard step == SQLITE_DONE else { throw MicrosoftGraphAccountStoreError.databaseFailure }
+            return count
         }
     }
 
@@ -1261,22 +1289,6 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             throw MicrosoftGraphAccountStoreError.malformedStoredRecord
         }
         return record
-    }
-
-    public func removeStagedDraft(
-        idOrRemoteID: String,
-        accountID: String,
-        mailboxKey: String
-    ) async throws {
-        try validate(accountID)
-        try validate(mailboxKey)
-        try validate(idOrRemoteID)
-        try lock.withLock {
-            try execute(
-                "DELETE FROM graph_staged_drafts WHERE account_id = ? AND mailbox_key = ? AND (remote_id = ? OR local_id = ?);",
-                bindings: [.text(accountID), .text(mailboxKey), .text(idOrRemoteID), .text(idOrRemoteID)]
-            )
-        }
     }
 
     public func upsertStagedAttachment(
