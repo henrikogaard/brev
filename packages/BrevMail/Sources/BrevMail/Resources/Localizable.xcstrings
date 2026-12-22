@@ -21370,6 +21370,17 @@
           }
         }
       }
+    },
+    "Not sent. You left Brev before Undo Send ended, so this is now a draft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ikke sendt. Du forlot Brev før tiden for Angre sending var ute, så dette er nå et utkast."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

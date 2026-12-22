@@ -392,6 +392,7 @@ public struct ComposeView: View {
     /// formatting, attachments, options), for the Mac close.
     @State private var closeBaseline: ComposeCloseBaseline?
     #if os(iOS)
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showsCancelOptions = false
     @State private var showsDiscardConfirmation = false
     @State private var isAttachPhotoPickerPresented = false
@@ -430,10 +431,14 @@ public struct ComposeView: View {
         var isDismissalSaveInFlight = false
         // The tracked save owns recovery cleanup even if it finishes before onDisappear.
         var dismissalOwnsRecovery = false
+        /// The editor went away; a save still running then does its cleanup.
+        var isEditorGone = false
         var staged: [String: ComposeStagedInlineAttachment] = [:]
         var activeAutoSaveTask: Task<Void, Never>?
         var latestSavedRemoteID: String?
         var attemptedPersistence = false
+        /// What the draft held after the last save that kept this compose open.
+        var lastSavedFingerprint: ComposeAutoSaveFingerprint?
     }
 
     /// Synchronously captured editor/draft state at `close()` time so a dismissal
@@ -896,9 +901,13 @@ public struct ComposeView: View {
                 )
                 .brevSheetAppearance(theme)
             }
-            .onAppear { captureDismissalBaselineIfNeeded() }
+            .onAppear {
+                inlineAttachmentSession.isEditorGone = false
+                captureDismissalBaselineIfNeeded()
+            }
             .task { await applyInitialFocusIfNeeded() }
             .onDisappear {
+                inlineAttachmentSession.isEditorGone = true
                 if let request = inlineImageRegistry.pendingImport { inlineImageRegistry.finishImport(request) }
                 // A dismissed editor ends recovery only after restoration succeeded.
                 // If `close()` started a dismissal save, keep inline-image state
@@ -942,6 +951,9 @@ public struct ComposeView: View {
             }
         #if os(iOS)
         return content
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { handleEnteredBackground() }
+            }
             .photosPicker(
                 isPresented: $isInlineImagePickerPresented,
                 selection: $selectedInlineImageItem,
@@ -1772,14 +1784,55 @@ public struct ComposeView: View {
             break
         }
     }
+
+    /// iOS can end Brev at any time in the background. Edits are saved as a
+    /// draft now, and an undo-send countdown stops: the message stays here as a
+    /// draft instead of being cut off mid-send.
+    private func handleEnteredBackground() {
+        switch ComposeDismissalPolicy.backgroundDecision(
+            for: flushedDismissalState(),
+            isSendingOrSaving: isSending || isSavingDraft || isStartingImmediateSend,
+            hasWrittenDraftInSession: hasSavedDraftInSession || inlineAttachmentSession.activeAutoSaveTask != nil,
+            matchesLastSave: matchesLastSave
+        ) {
+        case .doNothing:
+            return
+        case .finishRunningOperation:
+            break
+        case .cancelCountdownThenSave:
+            cancelUndoSend()
+            draftRecoveryNotice = .sendStoppedInBackground
+            ComposeDismissalSaveTracker.shared.track { await saveForBackground() }
+        case .save:
+            ComposeDismissalSaveTracker.shared.track { await saveForBackground() }
+        }
+        ComposeBackgroundTime.finishPendingSaves()
+    }
+
+    private func saveForBackground() async {
+        cancelAutoSaveDraftTask()
+        // An autosave already writing finishes first: this save then reuses its
+        // remote ID, or finds nothing left to add.
+        await inlineAttachmentSession.activeAutoSaveTask?.value
+        guard !isDismissalSaveInFlight, !hasCompletedExplicitOperation, !matchesLastSave else { return }
+        await autoSaveDraft(requireApplicableResponse: true, dismissalSnapshot: nil, isLastChance: true)
+    }
+
+    /// The draft already holds what is on screen, files included.
+    private var matchesLastSave: Bool {
+        inlineAttachmentSession.lastSavedFingerprint == autoSaveFingerprint
+            && ComposeAttachmentUploadState.attachmentsNeedingUpload(pendingAttachments).isEmpty
+    }
     #endif
 
     #if os(macOS)
     /// The toolbar's Close and the window's close button, Command-W and
     /// File > Close (before the window closes) land here. Edits are saved as a
-    /// draft; an untouched compose closes without leaving one.
-    /// Quitting Brev and closing the main window land here with `.teardown`.
-    /// - Returns: Whether the compose closed.
+    /// draft first, and the compose closes itself once that save succeeded; an
+    /// untouched compose closes without leaving a draft.
+    /// Quitting Brev and closing the main window land here with `.teardown`,
+    /// which closes at once and saves behind the close.
+    /// - Returns: Whether the compose closed. `false` while its save runs.
     @discardableResult
     func handleMacCloseRequest(_ reason: ComposeMacCloseReason = .window) -> Bool {
         switch ComposeDismissalPolicy.macCloseDecision(
@@ -1794,15 +1847,18 @@ public struct ComposeView: View {
             // Skip the close-time autosave, as iOS Cancel does on a clean draft.
             hasCompletedExplicitOperation = true
             close()
-        case .saveAndClose:
-            // The window can still veto a close while a file needs uploading.
-            // Leave the retry controls available if the provider refuses it.
-            if reason == .window,
-               hasFailedAttachment || !ComposeAttachmentUploadState.attachmentsNeedingUpload(pendingAttachments).isEmpty {
-                Task { @MainActor in await saveDraft() }
-                return false
+        case .saveThenClose:
+            // Nothing a draft could hold, or a draft that never loaded.
+            guard !restorationBlocksWork, hasContentToSave || hasPersistedDraft else {
+                close()
+                return true
             }
-            close(savingWhileBusy: reason == .teardown)
+            // An image still being read is not in the message yet.
+            guard inlineImageRegistry.pendingImport == nil else { return false }
+            Task { @MainActor in await saveDraft(isClosing: true) }
+            return false
+        case .saveAndClose:
+            close(savingWhileBusy: true)
         case .cancelCountdownThenSaveAndClose:
             cancelUndoSend()
             close(savingWhileBusy: true)
@@ -2418,7 +2474,7 @@ public struct ComposeView: View {
         isInteractionBlocked || (!canSend && pendingUndoSendTask == nil)
     }
 
-    private func performSendButtonAction() {
+    func performSendButtonAction() {
         guard !isSendButtonDisabled else { return }
         if pendingUndoSendTask != nil {
             cancelUndoSend()
@@ -3939,6 +3995,7 @@ public struct ComposeView: View {
     // MARK: - Undo-send
 
     private func beginUndoSend(action: @escaping @MainActor () async -> Void) {
+        if draftRecoveryNotice == .sendStoppedInBackground { draftRecoveryNotice = nil }
         let delaySeconds = ComposeUndoSendPolicy.delaySeconds()
         guard delaySeconds > 0 else {
             // Until `send()` sets `isSending`, this keeps a close from
@@ -4742,7 +4799,7 @@ public struct ComposeView: View {
         inlineAttachmentSession.staged = [:]
     }
 
-    private var canSave: Bool {
+    private var hasContentToSave: Bool {
         ComposeDraftBuilder.canSave(
             to: to + [toInputText], cc: cc + [ccInputText], bcc: bcc + [bccInputText],
             subject: subject,
@@ -4750,7 +4807,11 @@ public struct ComposeView: View {
             hasAttachments: !pendingAttachments.isEmpty,
             hasPreservedQuotedHTML: restoredBody?.preservedQuotedHTML != nil,
             hasInlineImages: !activeInlineImages.isEmpty
-        ) && !ComposeQuotedBodyUpgradePolicy.blocksSending(
+        )
+    }
+
+    private var canSave: Bool {
+        hasContentToSave && !ComposeQuotedBodyUpgradePolicy.blocksSending(
             isUpgradePending: isQuotedBodyUpgradePending
         )
     }
@@ -4833,8 +4894,14 @@ public struct ComposeView: View {
             return
         }
         cancelAutoSaveDraftTask()
-        let request = startComposeOperation(kind: .send)
         isSending = true
+        if let autosave = inlineAttachmentSession.activeAutoSaveTask {
+            // A draft write already running assigns the remote ID. Sending past
+            // it would leave that draft behind in Drafts.
+            await autosave.value
+            guard isSending else { return }
+        }
+        let request = startComposeOperation(kind: .send)
         errorMessage = nil
         defer { finishComposeOperation(request) }
 
@@ -4861,8 +4928,33 @@ public struct ComposeView: View {
         }
     }
 
-    func saveDraft() async {
-        guard !isSaveDraftBlocked else { return }
+    /// Saves the compose as a draft and closes it once the save succeeded. A
+    /// failed save leaves it open with the error.
+    /// - Parameter isClosing: The Mac window is asked to close. The save then
+    ///   also runs while the mailbox refreshes or a quoted original still loads:
+    ///   refusing it would leave a window that does not close and says nothing.
+    func saveDraft(isClosing: Bool = false) async {
+        // Tracked so quitting or leaving Brev waits for the write (bounded).
+        await ComposeDismissalSaveTracker.shared.perform {
+            guard isClosing else { return await saveDraftAndClose(isClosing: false) }
+            guard !isBusy, !restorationBlocksWork, !isDismissalSaveInFlight, !hasCompletedExplicitOperation else { return }
+            // The main window can take this compose down while the save runs.
+            // The save then still owns its result: a failed one keeps the
+            // crash-recovery record.
+            let session = inlineAttachmentSession
+            session.dismissalOwnsRecovery = true
+            session.isDismissalSaveInFlight = true
+            await saveDraftAndClose(isClosing: true)
+            session.isDismissalSaveInFlight = false
+            if session.isEditorGone {
+                invalidateComposeOperation()
+                cleanupInlineImageSession()
+            }
+        }
+    }
+
+    private func saveDraftAndClose(isClosing: Bool) async {
+        guard isClosing || !isSaveDraftBlocked else { return }
         if let autosave = inlineAttachmentSession.activeAutoSaveTask {
             // Reserve the command without superseding the write that assigns the
             // remote draft ID. Teardown invalidates the reservation.
@@ -4870,12 +4962,13 @@ public struct ComposeView: View {
             isSavingDraft = true
             defer { isSavingDraft = false }
             await autosave.value
-            guard isSavingDraft, !Task.isCancelled, !isDismissalSaveInFlight, !hasCompletedExplicitOperation else { return }
+            guard isSavingDraft, !Task.isCancelled, isClosing || !isDismissalSaveInFlight,
+                  !hasCompletedExplicitOperation else { return }
         }
-        guard !ComposeQuotedBodyUpgradePolicy.blocksSending(
+        guard isClosing || !ComposeQuotedBodyUpgradePolicy.blocksSending(
             isUpgradePending: isQuotedBodyUpgradePending
         ) else { return }
-        guard canStartComposeOperation(kind: .saveDraft) else { return }
+        guard canStartComposeOperation(kind: .saveDraft, isLastChance: isClosing) else { return }
         let request = startComposeOperation(kind: .saveDraft)
         isSavingDraft = true
         errorMessage = nil
@@ -4940,11 +5033,13 @@ public struct ComposeView: View {
         close()
     }
 
-    private func canStartComposeOperation(kind: ComposeOperationKind) -> Bool {
+    /// - Parameter isLastChance: The text could be lost if the save waited, so
+    ///   a mailbox refresh or AI Writer does not hold it back.
+    private func canStartComposeOperation(kind: ComposeOperationKind, isLastChance: Bool = false) -> Bool {
         ComposeOperationStartPolicy.canStartOperation(
             requestedKind: kind,
-            isInteractionBusy: isBusy,
-            isBlocked: isWorkBlocked || restorationBlocksWork
+            isInteractionBusy: isLastChance ? isSending || isSavingDraft : isBusy,
+            isBlocked: (isWorkBlocked && !isLastChance) || restorationBlocksWork
                 || (kind != .autoSaveDraft && inlineImageRegistry.pendingImport != nil),
             activeRequest: activeComposeOperationRequest
         )
@@ -5121,6 +5216,16 @@ public struct ComposeView: View {
         draftRestorationTask?.cancel()
     }
 
+    /// The error shown under the message; tests read it.
+    var currentErrorMessage: String? {
+        errorMessage
+    }
+
+    /// The note above the message; tests read it.
+    var currentRecoveryNotice: ComposeDraftRecoveryNotice? {
+        draftRecoveryNotice
+    }
+
     var hasFailedAttachment: Bool {
         pendingAttachments.contains { $0.uploadErrorMessage != nil }
     }
@@ -5143,7 +5248,7 @@ public struct ComposeView: View {
         // save records it again, so forget it only after that save completes.
         let closingDraftID = draftID
         if !restorationBlocksWork, ComposeAutoSavePolicy.shouldAutoSaveOnDismiss(
-            canSave: canSave,
+            canSave: hasContentToSave,
             hasPersistedDraft: hasPersistedDraft,
             isBusy: isBusy && !savingWhileBusy,
             hasCompletedExplicitOperation: hasCompletedExplicitOperation
@@ -5195,25 +5300,23 @@ public struct ComposeView: View {
         await autoSaveDraft(requireApplicableResponse: true, dismissalSnapshot: nil, isDismissal: false)
     }
 
+    /// - Parameter isLastChance: iOS may end Brev after this, so files are
+    ///   uploaded too, and a mailbox refresh or AI Writer does not hold it back.
     private func autoSaveDraft(
         requireApplicableResponse: Bool,
         dismissalSnapshot: DismissalSaveSnapshot?,
-        isDismissal: Bool = false
+        isDismissal: Bool = false,
+        isLastChance: Bool = false
     ) async {
         if dismissalSnapshot != nil {
-            guard !isWorkBlocked, !restorationBlocksWork else { return }
+            // The compose is gone after this, so a mailbox refresh must not stop it.
+            guard !restorationBlocksWork else { return }
         } else {
-            guard canStartComposeOperation(kind: .autoSaveDraft) else { return }
+            guard canStartComposeOperation(kind: .autoSaveDraft, isLastChance: isLastChance) else { return }
+            htmlPublicationFlushBox.performFlush()
         }
-        let hasContentToSave = ComposeDraftBuilder.canSave(
-            to: to + [toInputText], cc: cc + [ccInputText], bcc: bcc + [bccInputText],
-            subject: subject,
-            bodyText: bodyTextExcludingManagedSignature,
-            hasAttachments: !pendingAttachments.isEmpty,
-            hasPreservedQuotedHTML: restoredBody?.preservedQuotedHTML != nil,
-            hasInlineImages: !activeInlineImages.isEmpty
-        )
         guard dismissalSnapshot != nil || hasContentToSave || hasPersistedDraft else { return }
+        let fingerprint = autoSaveFingerprint
         let request = startComposeOperation(kind: .autoSaveDraft)
         let task = Task { @MainActor in
             defer {
@@ -5226,11 +5329,13 @@ public struct ComposeView: View {
                 let saved = try await persistDraft(
                     for: request,
                     dismissalSnapshot: dismissalSnapshot,
-                    isDismissal: isDismissal
+                    isDismissal: isDismissal,
+                    uploadsAttachments: isLastChance
                 )
                 if requireApplicableResponse {
                     guard canApplyComposeOperationResponse(request) else { return }
                 }
+                inlineAttachmentSession.lastSavedFingerprint = fingerprint
                 savedDraftRemoteID = saved.remoteID
                 inlineAttachmentSession.latestSavedRemoteID = saved.remoteID
                 hasSavedDraftInSession = true
@@ -5344,19 +5449,21 @@ public struct ComposeView: View {
     private func persistDraft(
         for request: ComposeOperationRequest,
         dismissalSnapshot: DismissalSaveSnapshot? = nil,
-        isDismissal: Bool = false
+        isDismissal: Bool = false,
+        uploadsAttachments: Bool = false
     ) async throws -> Draft {
         let effectiveDismissal = isDismissal || dismissalSnapshot != nil
         if dismissalSnapshot == nil {
             htmlPublicationFlushBox.performFlush()
         }
         var attachmentsToPersist = dismissalSnapshot?.pendingAttachments ?? pendingAttachments
-        let shouldUploadAttachments = ComposeAttachmentUploadState.shouldUploadAttachments(
+        let shouldUploadAttachments = uploadsAttachments || ComposeAttachmentUploadState.shouldUploadAttachments(
             for: request.kind,
             isDismissal: effectiveDismissal
         )
-        if shouldUploadAttachments,
-           ComposeAttachmentUploadState.unresolvedFailureMessage(for: attachmentsToPersist) != nil {
+        let hasUnresolvedAttachment = shouldUploadAttachments
+            && ComposeAttachmentUploadState.unresolvedFailureMessage(for: attachmentsToPersist) != nil
+        if hasUnresolvedAttachment, request.kind == .send {
             throw ComposeAttachmentRetryRequiredError()
         }
 
@@ -5392,6 +5499,10 @@ public struct ComposeView: View {
         savedDraftRemoteID = saved.remoteID
         inlineAttachmentSession.latestSavedRemoteID = saved.remoteID
         hasSavedDraftInSession = true
+        // The text is safe now. The file still needs the user's retry or removal.
+        if hasUnresolvedAttachment {
+            throw ComposeAttachmentRetryRequiredError()
+        }
         if !effectiveDismissal {
             guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
         }

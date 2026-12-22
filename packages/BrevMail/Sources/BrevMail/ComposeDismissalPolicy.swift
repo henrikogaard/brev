@@ -104,7 +104,11 @@ enum ComposeMacCloseReason: Equatable {
 enum ComposeMacCloseDecision: Equatable {
     /// Nothing new to keep: close without writing a draft.
     case closeWithoutSaving
-    /// Close and save the compose as a draft, even while AI Writer runs.
+    /// Save the compose as a draft and close once that save succeeded. A failed
+    /// save leaves the compose open with the error, so closing again retries.
+    case saveThenClose
+    /// Close at once and save behind it, even while AI Writer runs. Quit and
+    /// main-window teardown cannot keep the compose open.
     case saveAndClose
     /// Stop the undo-send countdown without sending, then save and close.
     case cancelCountdownThenSaveAndClose
@@ -205,11 +209,12 @@ enum ComposeDismissalPolicy {
     /// than asked about, and so is a compose an autosave already wrote, so the
     /// saved draft ends up matching what was on screen.
     ///
-    /// A window close is refused mid-operation, like Cancel. Quit and
-    /// main-window teardown cannot wait for the user, so they keep the text
-    /// instead: a pending undo-send countdown is cancelled and the message
-    /// saved as a draft, and a compose busy with AI Writer is closed like an
-    /// idle one. Only a send or save already under way is left to finish.
+    /// A window close is refused mid-operation, like Cancel, and waits for its
+    /// save so a failed one leaves the edits on screen. Quit and main-window
+    /// teardown cannot wait for the user, so they keep the text instead: a
+    /// pending undo-send countdown is cancelled and the message saved as a
+    /// draft, and a compose busy with AI Writer is closed like an idle one.
+    /// Only a send or save already under way is left to finish.
     /// - Parameters:
     ///   - isSendingOrSaving: A send (after the countdown) or explicit save is
     ///     running. `state.isBusy` also covers AI Writer.
@@ -232,7 +237,7 @@ enum ComposeDismissalPolicy {
         }
         if state.hasCompletedExplicitOperation { return .closeWithoutSaving }
         if !state.isDirty, !hasWrittenDraftInSession { return .closeWithoutSaving }
-        return .saveAndClose
+        return reason == .window ? .saveThenClose : .saveAndClose
     }
 
     /// Whether the inactivity autosave may write a draft on Mac. An untouched

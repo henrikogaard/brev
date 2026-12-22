@@ -848,6 +848,33 @@ struct ComposeRichTextV2Tests {
         #expect(await backend.recordedSavedDrafts().count == 1)
     }
 
+    @Test("Send waits for a running autosave, so it sends that draft instead of leaving it in Drafts")
+    func sendWaitsForRunningAutosave() async throws {
+        let backing = MockBackend()
+        let original = try await backing.save(draft: Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Send after autosave",
+            htmlBody: "Body"
+        ))
+        let backend = GatedFirstSaveBackend(backing: backing)
+        let harness = try ComposeViewHarness(backend: backend, existingDraft: original)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        let autosave = Task { await mounted.autoSaveDraftAfterInactivity() }
+        try await backend.waitForFirstSavePaused()
+        let send = Task { await mounted.send(bypassingSendGuard: true) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await backend.sentDrafts().isEmpty)
+        await backend.releaseFirstSave()
+        await autosave.value
+        await send.value
+        let saved = try #require(await backend.recordedSavedDrafts().first)
+        #expect(await backend.sentDrafts().map(\.remoteID) == [saved.remoteID])
+        #expect(harness.didUnmountOnClose)
+    }
+
     enum NextSave: CaseIterable, Sendable {
         case close, explicit, inactivity
     }
@@ -1132,7 +1159,12 @@ struct ComposeRichTextV2Tests {
             try await backing.discard(draftID: draftID)
         }
 
-        func send(draft: Draft) async throws -> SendResult { try await backing.send(draft: draft) }
+        func sentDrafts() async -> [Draft] { await gate.sentDrafts }
+        func send(draft: Draft) async throws -> SendResult {
+            await gate.record(sent: draft)
+            return try await backing.send(draft: draft)
+        }
+
         func search(_ query: SearchQuery) async throws -> [MessageHeader] {
             try await backing.search(query)
         }
@@ -1162,6 +1194,9 @@ struct ComposeRichTextV2Tests {
         private var savedDrafts: [Draft] = []
         private var rejectDiscard = false
         private(set) var discards: [String] = []
+        private(set) var sentDrafts: [Draft] = []
+
+        func record(sent draft: Draft) { sentDrafts.append(draft) }
 
         func rejectNextDiscard() { rejectDiscard = true }
 

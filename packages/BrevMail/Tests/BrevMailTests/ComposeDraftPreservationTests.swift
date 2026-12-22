@@ -1153,7 +1153,67 @@ struct ComposeDraftPreservationTests {
         )
         #expect(restored.draft.id == original.id)
         #expect(restored.draft.htmlBody == original.htmlBody)
-        #expect(await backend.saveAttemptCount() == 1)
+        // A file that failed to upload no longer holds the text back: the
+        // teardown saves the text again before it reports the file.
+        #expect(await backend.saveAttemptCount() == (upload ? 2 : 1))
+        #expect(harness.completions.isEmpty)
+    }
+
+    @Test("a window close waits for its save: a failed one keeps the edits on screen and closing again retries")
+    func failedWindowCloseStaysOpenAndRetries() async throws {
+        let backing = MockBackend()
+        let original = try await backing.save(draft: Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Offline close",
+            htmlBody: "<strong>Body</strong>"
+        ))
+        let backend = NormalizingDraftSaveBackend(backing: backing, behavior: .failFirstSaves(1))
+        let harness = try Harness(backend: backend, original: original, recovery: true)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let editor = try #require(harness.editor)
+        let mounted = try #require(harness.mounted)
+        let end = (editor.string as NSString).length
+        editor.insertText(" typed since autosave", replacementRange: NSRange(location: end, length: 0))
+        await harness.render { mounted.flushedDismissalState().isDirty }
+
+        #expect(!mounted.handleMacCloseRequest(.window), "the window stays open while its draft is saved")
+        await harness.render { mounted.currentErrorMessage != nil }
+        #expect(mounted.currentErrorMessage != nil)
+        #expect(harness.closeCount == 0)
+        #expect(harness.editor?.string.hasSuffix("typed since autosave") == true)
+        #expect(harness.storedRecovery != nil)
+
+        #expect(!mounted.handleMacCloseRequest(.window))
+        await harness.render { harness.closeCount == 1 }
+        #expect(harness.closeCount == 1)
+        #expect(harness.completions.count == 1)
+        #expect(harness.storedRecovery == nil)
+        let saved = try #require(await backing.draft(for: original.remoteID ?? original.id))
+        #expect(saved.id == original.id)
+        #expect(saved.htmlBody.contains("typed since autosave"))
+        #expect(await backend.saveAttemptCount() == 2)
+    }
+
+    @Test("the main window closing during a window close's save keeps the recovery record when that save fails")
+    func teardownDuringFailingWindowCloseKeepsRecovery() async throws {
+        let backing = MockBackend()
+        let original = try await backing.save(draft: Draft(
+            id: UUID().uuidString, subject: "Recovered", htmlBody: "<strong>Body</strong>"
+        ))
+        let backend = NormalizingDraftSaveBackend(backing: backing, behavior: .failSlowly)
+        let harness = try Harness(backend: backend, original: original, recovery: true)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        let save = Task { await mounted.saveDraft(isClosing: true) }
+        await harness.render { mounted.isDismissalSaveInFlight }
+        #expect(!mounted.handleMacCloseRequest(.teardown), "the save under way is left to finish")
+        harness.host?.rootView = AnyView(EmptyView())
+        harness.host?.layoutSubtreeIfNeeded()
+        await save.value
+        #expect(harness.storedRecovery != nil)
         #expect(harness.completions.isEmpty)
     }
 
@@ -1217,6 +1277,9 @@ struct ComposeDraftPreservationTests {
             case stripIntentFromResponse
             case failUpload
             case fail
+            case failSlowly
+            /// Offline for this many saves, then back.
+            case failFirstSaves(Int)
         }
 
         private let backing: MockBackend
@@ -1320,6 +1383,13 @@ struct ComposeDraftPreservationTests {
             save: (Draft) async throws -> Draft
         ) async throws -> Draft {
             guard behavior != .fail else { throw DraftSaveFailure.failed }
+            if behavior == .failSlowly {
+                try await Task.sleep(for: .milliseconds(300))
+                throw DraftSaveFailure.failed
+            }
+            if case .failFirstSaves(let count) = behavior, await saveAttempts.count() <= count {
+                throw DraftSaveFailure.failed
+            }
             var replacement = draft
             if behavior == .failUpload { replacement.remoteID = UUID().uuidString }
             var saved = try await save(replacement)
