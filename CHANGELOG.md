@@ -4,6 +4,11 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Compose keeps your latest edits and inline images when you pause typing during an autosave (#278, #281).
+- Gmail sends your current recipients, text and attachments even if the last autosave is out of date (#284).
+- Sending an IMAP draft preserves edits made during delivery. If a queued draft changed or an older queue entry can’t verify its contents, Brev leaves the draft for you to review and send again (#278, #284).
+- Sign-in notices use delivery time to pick the newest code in a refresh and keep similarly named services on different domains separate (#239).
+- Moving a calendar event or editing future occurrences waits for the destination calendar to confirm the new event before changing the original (#3).
 - Saving while autosave is running keeps the latest edits and inline images in a single draft (#278, #281).
 - Discarding an older IMAP draft now protects a newer copy and its attachments if another editor has saved it (#278, #284).
 - Calendar and task edits stop if a CalDAV server reuses an item's address. Queued changes also check the saved version after a rename (#3).
