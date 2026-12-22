@@ -85,6 +85,17 @@
         }
       }
     },
+    "Earlier changes to this event are not sent yet. Try to move it again when they are.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tidligere endringer i denne hendelsen er ikke sendt ennå. Prøv å flytte den igjen når de er sendt."
+          }
+        }
+      }
+    },
     "Editing needs a fresh Google grant. Reconnect the calendar in Settings.": {
       "extractionState": "manual",
       "localizations": {
@@ -327,6 +338,17 @@
         }
       }
     },
+    "Some dates of this repeating event were changed or deleted, and Brev cannot move them to this calendar. The event stays where it is.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noen datoer i denne gjentakende hendelsen er endret eller slettet, og Brev kan ikke flytte dem til denne kalenderen. Hendelsen blir værende der den er."
+          }
+        }
+      }
+    },
     "Syncing…": {
       "extractionState": "manual",
       "localizations": {
@@ -390,6 +412,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Forbindelsen ble brutt før serveren svarte. Endringen kan allerede være lagret. Synkroniser og kontroller før du prøver igjen."
+          }
+        }
+      }
+    },
+    "The event was copied, but the original could not be deleted. It is now in both calendars.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hendelsen ble kopiert, men originalen kunne ikke slettes. Den ligger nå i begge kalenderne."
           }
         }
       }
@@ -621,6 +654,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Denne hendelsen endret seg på serveren. Synkroniser, og prøv igjen."
+          }
+        }
+      }
+    },
+    "This event has details that Brev cannot move to this calendar, such as guests, files or a video call. The event stays where it is.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne hendelsen har opplysninger som Brev ikke kan flytte til denne kalenderen, for eksempel gjester, filer eller en videosamtale. Hendelsen blir værende der den er."
           }
         }
       }

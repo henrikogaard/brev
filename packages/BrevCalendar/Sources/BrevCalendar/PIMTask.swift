@@ -152,6 +152,14 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         status == .completed || status == .cancelled || completedAt != nil
     }
 
+    /// Whether the task stands for a whole repeating task, so that deleting it deletes every
+    /// occurrence, also those with changes of their own.
+    public var isRepeatingSeries: Bool {
+        guard recurrenceID == nil, let rawPayload, let object = PIMICSComponent(calendar: rawPayload) else { return false }
+        let tasks = object.indices(of: "VTODO").compactMap { object[$0] }
+        return tasks.count > 1 || tasks.contains { !$0.lines("RRULE").isEmpty || !$0.lines("RDATE").isEmpty }
+    }
+
     /// True when `due` should be interpreted as a floating UTC calendar date
     /// rather than an exact instant. Checks the explicit `dueIsDateOnly` flag
     /// first and falls back to inspecting `rawPayload` only for legacy records

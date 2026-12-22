@@ -47,13 +47,13 @@ public struct TasksListView: View {
             List {
                 ForEach(sections) { section in
                     Section {
-                        ForEach(section.tasks) { task in
-                            let selected = selectedTaskID == task.id
+                        ForEach(section.tasks, id: \.rowID) { task in
+                            let selected = selectedTaskID == task.rowID
                             TaskRowView(
                                 task: task,
                                 onToggleCompleted: canEdit(task) ? onToggleCompleted : nil,
                                 now: now, listTitle: listTitle(task), isSelected: selected,
-                                onSelect: { selectedTaskID = task.id },
+                                onSelect: { selectedTaskID = task.rowID },
                                 section: section
                             )
                             .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 16))
@@ -90,7 +90,7 @@ public struct TasksListView: View {
                 .scrollContentBackground(.hidden)
                 .accessibilityLabel(String(localized: "Tasks", bundle: .module))
                 .modifier(DirectorySelection(selection: $selectedTaskID, proxy: proxy) {
-                    sections.flatMap { $0.tasks.map(\.id) }
+                    sections.flatMap { $0.tasks.map(\.rowID) }
                 })
         }
     }

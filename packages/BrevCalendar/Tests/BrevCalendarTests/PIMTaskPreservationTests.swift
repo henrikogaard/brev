@@ -359,6 +359,153 @@ struct PIMTaskPreservationTests {
         #expect(cached.map(\.recurrenceID) == before.map(\.recurrenceID))
     }
 
+    @Test("deleting a changed occurrence keeps the rest of the repeating task", arguments: [false, true])
+    func deleteOccurrence(offline: Bool) async throws {
+        let fixture = try await Fixture(original: Self.calendar(adding: Self.orchids))
+        let occurrence = try #require(await fixture.cachedTasks().last)
+        #expect(occurrence.title == "Water the orchids")
+        if offline { await fixture.server.goOffline(true) }
+        try await fixture.service.delete(occurrence, in: fixture.home, source: fixture.source)
+        #expect(try await fixture.cachedTasks().map(\.title) == ["Water the plants"])
+        if offline {
+            await fixture.server.goOffline(false)
+            #expect(await fixture.service.replayPendingWrites(for: fixture.source.id).succeededCount == 1)
+        }
+        // The series does not show an unchanged occurrence on that date instead.
+        #expect(try await fixture.lastBody() == Self.edited([:], adding: ["EXDATE;TZID=Europe/Oslo:20261110T090000"]))
+        let cached = try await fixture.cachedTask()
+        #expect(await cached.providerVersion == fixture.server.resources[href]?.etag)
+        #expect(try await fixture.cachedTasks().count == 1)
+    }
+
+    @Test("the date of a deleted occurrence is excluded in its own form, and only once", arguments: [
+        ("RECURRENCE-ID;VALUE=DATE:20261110", nil, "EXDATE;VALUE=DATE:20261110"),
+        ("RECURRENCE-ID:20261110T080000Z", nil, "EXDATE:20261110T080000Z"),
+        ("RECURRENCE-ID:20261110T080000Z", "EXDATE;TZID=Europe/Oslo:20261103T090000,20261110T090000", nil),
+        // A change that also covers later occurrences cannot be deleted for one date.
+        ("RECURRENCE-ID;RANGE=THISANDFUTURE:20261110T080000Z", nil, nil),
+    ] as [(String, String?, String?)])
+    func excludedDate(recurrenceID: String, stored: String?, added: String?) throws {
+        let kept = stored.map { [$0] } ?? []
+        var stored = Self.edited([:], adding: kept)
+        let occurrenceLines = Self.orchids.map { $0.hasPrefix("RECURRENCE-ID") ? recurrenceID : $0 }
+        stored.insert(contentsOf: occurrenceLines, at: stored.count - 1)
+        let document = stored.joined(separator: "\r\n") + "\r\n"
+        let occurrence = try #require(ICSParser.parseTasks(from: document).last)
+        let rest = try PIMTaskICSWriter.removingOccurrence(
+            #require(occurrence.recurrenceID), uid: occurrence.uid, from: document, dtstamp: Self.now
+        )
+        guard let added = added.map({ [$0] }) ?? (kept.isEmpty ? nil : []) else {
+            #expect(rest == nil)
+            return
+        }
+        #expect(rest?.isEmpty == false)
+        #expect(rest.map { BrevCalendarTests.lines($0.ics) } == Self.edited([:], adding: kept + added))
+    }
+
+    @Test("a queued delete of an occurrence keeps the changes queued around it")
+    func deleteOccurrenceBetweenEdits() async throws {
+        let fixture = try await Fixture(original: Self.calendar(adding: Self.orchids))
+        await fixture.server.goOffline(true)
+        // The editor has a copy from before the first change.
+        let occurrence = try #require(await fixture.cachedTasks().last)
+        var series = try await fixture.cachedTask()
+        series.title = "Water, then feed"
+        _ = try await fixture.service.update(series, in: fixture.home, source: fixture.source)
+        try await fixture.service.delete(occurrence, in: fixture.home, source: fixture.source)
+        series = try await fixture.cachedTask()
+        series.notes = "Use rain water"
+        _ = try await fixture.service.update(series, in: fixture.home, source: fixture.source)
+        await fixture.server.goOffline(false)
+        #expect(await fixture.service.replayPendingWrites(for: fixture.source.id).succeededCount == 3)
+        #expect(try await fixture.lastBody() == Self.edited([
+            "SUMMARY;LANGUAGE=en:Water the plants": ["SUMMARY:Water\\, then feed"],
+        ], adding: ["EXDATE;TZID=Europe/Oslo:20261110T090000", "DESCRIPTION:Use rain water"]))
+    }
+
+    @Test("an occurrence that Brev cannot find in the stored task is not deleted", arguments: [false, true])
+    func deleteUnknownOccurrence(offline: Bool) async throws {
+        let fixture = try await Fixture(original: Self.calendar(adding: Self.orchids))
+        let occurrence = try #require(await fixture.cachedTasks().last)
+        try await fixture.serverChanged(Self.original)
+        await fixture.server.goOffline(offline)
+        await #expect(throws: PIMTaskWriteService.WriteError.conflict) {
+            try await fixture.service.delete(occurrence, in: fixture.home, source: fixture.source)
+        }
+        #expect(await fixture.server.resources.count == 1)
+        #expect(await fixture.server.bodies.isEmpty)
+        #expect(try await fixture.cachedTasks().count == 1)
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+    }
+
+    @Test("a queued delete of an occurrence never touches a task that changed on the server", arguments: [false, true])
+    func deleteOccurrenceConflict(synced: Bool) async throws {
+        let fixture = try await Fixture(original: Self.calendar(adding: Self.orchids))
+        let occurrence = try #require(await fixture.cachedTasks().last)
+        await fixture.server.goOffline(true)
+        try await fixture.service.delete(occurrence, in: fixture.home, source: fixture.source)
+        await fixture.server.goOffline(false)
+        let changed = Self.calendar(adding: Self.orchids).map { $0 == "PRIORITY:1" ? "PRIORITY:9" : $0 }
+        try await fixture.serverChanged(changed, sync: synced)
+        #expect(await fixture.service.replayPendingWrites(for: fixture.source.id).conflictCount == 1)
+        #expect(await fixture.server.bodies.isEmpty)
+        #expect(await fixture.server.resources.count == 1)
+
+        // Trying again after a sync deletes the same occurrence from the newer task.
+        try await fixture.serverChanged(changed)
+        let conflict = try #require(await fixture.queue.allConflicts().first)
+        _ = try await fixture.queue.requeueConflict(id: conflict.id, for: fixture.source.id)
+        #expect(await fixture.service.replayPendingWrites(for: fixture.source.id).succeededCount == 1)
+        #expect(try await fixture.lastBody() == Self.edited(
+            ["PRIORITY:1": ["PRIORITY:9"]], adding: ["EXDATE;TZID=Europe/Oslo:20261110T090000"]
+        ))
+    }
+
+    @Test("deleting an occurrence of an offline list move keeps the series in the new list")
+    func deleteMovedOccurrence() async throws {
+        let fixture = try await Fixture(original: Self.calendar(adding: Self.orchids))
+        await fixture.server.goOffline(true)
+        let occurrence = try #require(await fixture.cachedTasks().last)
+        let moved = try await fixture.service.move(
+            occurrence, to: fixture.work, in: fixture.home, source: fixture.source
+        )
+        try await fixture.service.delete(moved, in: fixture.work, source: fixture.source)
+        await fixture.server.goOffline(false)
+        _ = await fixture.service.replayPendingWrites(for: fixture.source.id)
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        #expect(await fixture.server.resources.count == 1)
+        let left = try await ICSParser.parseTasks(from: #require(fixture.server.resources.values.first?.body))
+        #expect(left.map(\.summary) == ["Water the plants"])
+    }
+
+    @Test("deleting a repeating task deletes all of it", arguments: [false, true])
+    func deleteSeries(offline: Bool) async throws {
+        let fixture = try await Fixture(original: Self.calendar(adding: Self.orchids))
+        await fixture.server.goOffline(offline)
+        try await fixture.service.delete(fixture.cachedTask(), in: fixture.home, source: fixture.source)
+        #expect(try await fixture.cachedTasks().isEmpty)
+        await fixture.server.goOffline(false)
+        _ = await fixture.service.replayPendingWrites(for: fixture.source.id)
+        #expect(await fixture.server.resources.isEmpty)
+        #expect(await fixture.server.bodies.isEmpty)
+    }
+
+    @Test("deleting the only occurrence in a stored task deletes the task", arguments: [false, true])
+    func deleteLoneOccurrence(offline: Bool) async throws {
+        // Someone who was given one occurrence has only that one.
+        var original = Self.calendar(adding: Self.orchids)
+        let series = try #require(original.firstIndex(of: "BEGIN:VTODO")) ... #require(original.firstIndex(of: "END:VTODO"))
+        original.removeSubrange(series)
+        let fixture = try await Fixture(original: original)
+        await fixture.server.goOffline(offline)
+        try await fixture.service.delete(fixture.cachedTask(), in: fixture.home, source: fixture.source)
+        #expect(try await fixture.cachedTasks().isEmpty)
+        await fixture.server.goOffline(false)
+        _ = await fixture.service.replayPendingWrites(for: fixture.source.id)
+        #expect(await fixture.server.resources.isEmpty)
+        #expect(await fixture.server.bodies.isEmpty)
+    }
+
     @Test("a new task does not take over another task that has its file name")
     func takenFileName() async throws {
         let fixture = try await Fixture(original: Self.original)

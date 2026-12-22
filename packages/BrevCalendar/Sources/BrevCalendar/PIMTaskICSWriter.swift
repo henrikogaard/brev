@@ -227,6 +227,55 @@ extension PIMTaskICSWriter {
         return (root.serialized, index)
     }
 
+    /// Removes one changed occurrence from the task object last read from the server.
+    ///
+    /// The series excludes the date with EXDATE, or it would show an unchanged occurrence there instead.
+    ///
+    /// - Returns: The rest of the object and whether it still holds a task, or `nil` when `document` has
+    ///   neither the occurrence nor its exclusion, or when the change also covers later occurrences.
+    static func removingOccurrence(
+        _ recurrenceID: Date,
+        uid: String?,
+        from document: String,
+        dtstamp: Date = Date()
+    ) -> (ics: String, isEmpty: Bool)? {
+        guard var root = PIMICSComponent(calendar: document) else { return nil }
+        let parsed = ICSParser.parseTasks(from: document)
+        let slots = root.indices(of: "VTODO")
+        guard slots.count == parsed.count else { return nil }
+        let positions = parsed.indices.filter { parsed[$0].uid == uid }
+        let removed = positions.filter { parsed[$0].recurrenceID == recurrenceID }.map { slots[$0] }
+        let dates = removed.compactMap { root[$0]?.lines("RECURRENCE-ID").first }
+        guard dates.allSatisfy({ $0.parameter("RANGE") == nil }) else { return nil }
+
+        let tzOffsets = root.tzOffsets
+        func excludes(_ line: PIMICSLine) -> Bool {
+            line.value.split(separator: ",").contains { value in
+                PIMEventICSWriter.parseICSDate(
+                    String(value), isAllDay: line.isDateOnly, tzid: line.parameter("TZID"), tzOffsets: tzOffsets
+                ) == recurrenceID
+            }
+        }
+        var isExcluded = false
+        for slot in positions.filter({ parsed[$0].recurrenceID == nil }).map({ slots[$0] }) {
+            guard var series = root[slot] else { continue }
+            if series.lines("EXDATE").contains(where: excludes) {
+                isExcluded = true
+            } else if let date = dates.first {
+                let form = date.parameters.filter { ["VALUE", "TZID"].contains($0.name.uppercased()) }
+                series.append("EXDATE" + form.map { ";\($0.name)=\($0.value)" }.joined() + ":" + date.value)
+                series.markRevised(dtstamp)
+                root[slot] = series
+            }
+        }
+        guard isExcluded || !removed.isEmpty else { return nil }
+        for slot in removed.reversed() {
+            root.items.remove(at: slot)
+        }
+        root.replace("METHOD", with: [])
+        return (root.serialized, root.indices(of: "VTODO").isEmpty)
+    }
+
     private struct DueValue: Equatable {
         let date: Date?
         let isDateOnly: Bool

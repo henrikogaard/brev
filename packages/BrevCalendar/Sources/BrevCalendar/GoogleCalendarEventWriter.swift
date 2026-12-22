@@ -192,6 +192,26 @@ public struct GoogleCalendarEventWriter: Sendable {
         try requireSuccess(response, allowed: Self.deleted)
     }
 
+    /// Moves an event to another calendar of the same account. A repeating event moves with all its
+    /// occurrences, and every ID stays the same.
+    func move(
+        eventID: String,
+        from origin: PIMCollection,
+        to target: PIMCollection,
+        accessToken: String
+    ) async throws -> WriteResult {
+        let event = try eventURL(collection: origin, eventID: eventID, notifyGuests: true)
+        var components = URLComponents(url: event, resolvingAgainstBaseURL: false)
+        components?.percentEncodedPath += "/move"
+        components?.queryItems?.append(URLQueryItem(name: "destination", value: target.providerKey))
+        components?.encodePlusSigns()
+        guard let url = components?.url else { throw WriteError.invalidResponse }
+        let request = try jsonRequest(url: url, method: "POST", accessToken: accessToken)
+        let (data, response) = try await send(request)
+        try requireSuccess(response, allowed: [200])
+        return try parseResult(data)
+    }
+
     // MARK: - Single-occurrence instance writes
 
     /// Fetches one event or recurring instance by ID and returns its current
@@ -226,9 +246,42 @@ public struct GoogleCalendarEventWriter: Sendable {
         in collection: PIMCollection,
         accessToken: String
     ) async throws -> WriteResult? {
+        // Changed occurrences share the UID of their series.
+        let event = try await listing(uid: uid, in: collection, accessToken: accessToken).items.first {
+            $0["iCalUID"] as? String == uid && $0["recurringEventId"] == nil && $0["status"] as? String != "cancelled"
+        }
+        return try event.map { try parseResult(JSONSerialization.data(withJSONObject: $0)) }
+    }
+
+    /// What a repeating event would lose if Brev rebuilt it elsewhere, or `nil` for nothing. Asks Google,
+    /// since the cache leaves out changed occurrences far from today.
+    func seriesLoss(
+        of event: PIMEvent,
+        in collection: PIMCollection,
+        accessToken: String
+    ) async throws -> PIMSeriesLoss? {
+        guard let uid = event.uid else { return .details }
+        let (items, isComplete) = try await listing(
+            uid: uid, in: collection, accessToken: accessToken, showsDeleted: true
+        )
+        let key = event.providerItemKey
+        guard isComplete, !items.contains(where: { $0["recurringEventId"] as? String == key }) else { return .occurrences }
+        guard let series = items.first(where: { $0["id"] as? String == key }),
+              series["etag"] as? String == event.providerVersion else { throw WriteError.conflict }
+        return Self.hasOnlyPlainFields(series) ? nil : .details
+    }
+
+    /// The events with an iCalendar UID, and whether all of them fit in one answer.
+    private func listing(
+        uid: String,
+        in collection: PIMCollection,
+        accessToken: String,
+        showsDeleted: Bool = false
+    ) async throws -> (items: [[String: Any]], isComplete: Bool) {
         let events = try eventsURL(collection: collection, notifyGuests: false)
         var components = URLComponents(url: events, resolvingAgainstBaseURL: false)
         components?.queryItems = [URLQueryItem(name: "iCalUID", value: uid)]
+            + (showsDeleted ? [URLQueryItem(name: "showDeleted", value: "true")] : [])
         components?.encodePlusSigns()
         guard let url = components?.url else { throw WriteError.invalidResponse }
         var request = URLRequest(url: url)
@@ -238,11 +291,7 @@ public struct GoogleCalendarEventWriter: Sendable {
         guard let page = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             throw WriteError.invalidResponse
         }
-        // Changed occurrences share the UID of their series.
-        let event = (page["items"] as? [[String: Any]])?.first {
-            $0["iCalUID"] as? String == uid && $0["recurringEventId"] == nil && $0["status"] as? String != "cancelled"
-        }
-        return try event.map { try parseResult(JSONSerialization.data(withJSONObject: $0)) }
+        return (page["items"] as? [[String: Any]] ?? [], page["nextPageToken"] == nil)
     }
 
     /// Computes Google Calendar's deterministic recurring instance ID for an

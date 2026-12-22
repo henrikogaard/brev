@@ -35,6 +35,23 @@ enum TaskRowPresentation {
         return calendar.compare(localDue, to: now, toGranularity: .day) == .orderedDescending ? .upcoming : .today
     }
 
+    /// Tells how much of a repeating task a delete removes, or `nil` for a task that does not repeat.
+    static func deletionMessage(for task: PIMTask) -> String? {
+        if task.recurrenceID != nil {
+            String(
+                localized: "Only this occurrence is deleted. The rest of the repeating task stays.",
+                bundle: .module
+            )
+        } else if task.isRepeatingSeries {
+            String(
+                localized: "This task repeats. All its occurrences are deleted, including changed ones.",
+                bundle: .module
+            )
+        } else {
+            nil
+        }
+    }
+
     /// Smallest touch target for the completion toggle, in points.
     static let minimumToggleSize: CGFloat = 44
 
@@ -142,5 +159,13 @@ enum TaskRowPresentation {
         }
         style.locale = calendar.locale ?? .current
         return due.formatted(style)
+    }
+}
+
+extension PIMTask {
+    /// Tells the rows of a repeating task apart. Its changed occurrences have the same `id` as the
+    /// series, because the server stores them as one object.
+    var rowID: ID {
+        recurrenceID.map { "\(id)|\($0.timeIntervalSinceReferenceDate)" } ?? id
     }
 }

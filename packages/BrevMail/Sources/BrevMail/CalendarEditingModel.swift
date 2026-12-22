@@ -54,6 +54,17 @@ public protocol CalendarEventWriting: Sendable {
         source: PIMSource
     ) async throws
 
+    /// Moves an event, or a whole repeating event, to another calendar. Throws and keeps the
+    /// original when a part of it would be lost.
+    @discardableResult
+    func move(
+        _ event: PIMEvent,
+        from origin: PIMCollection,
+        source: PIMSource,
+        to target: PIMCollection,
+        targetSource: PIMSource
+    ) async throws -> PIMEvent
+
     /// Edits a single occurrence of a recurring series (`RECURRENCE-ID`
     /// exception on CalDAV, concrete instance PATCH on Google Calendar).
     @discardableResult
@@ -103,6 +114,18 @@ public extension CalendarEventWriting {
             throw PIMEventWriteService.WriteError.transportFailed
         }
         return saved
+    }
+
+    /// A writer that does not copy the whole event cannot move it.
+    @discardableResult
+    func move(
+        _: PIMEvent,
+        from _: PIMCollection,
+        source _: PIMSource,
+        to _: PIMCollection,
+        targetSource _: PIMSource
+    ) async throws -> PIMEvent {
+        throw PIMEventWriteService.WriteError.unsupportedProvider
     }
 
     @discardableResult
@@ -583,19 +606,19 @@ public final class CalendarEditingModel {
             effectiveDraft.start = masterStart.addingTimeInterval(delta)
             effectiveDraft.end = effectiveDraft.start.addingTimeInterval(max(0, duration))
         }
-        // A moved event (target differs from the original collection)
-        // is a portable create+delete: providers share no move
-        // primitive, and an update addressed to the old provider key
-        // inside the new collection would miss. The new record lands
-        // first — carrying the same UID so the event keeps its
-        // identity — and the old one is removed only after the create
-        // succeeds.
+        // The event goes to the writer with the identity and the stored
+        // object it has in its own calendar, so the move can carry over
+        // what the draft does not show.
         if origin.id != target.id {
-            return try await move(
-                effectiveDraft,
-                from: origin,
-                to: target,
-                writeService: writeService
+            return try await writeService.move(
+                effectiveDraft.makeEvent(
+                    sourceID: origin.source.id,
+                    collectionID: origin.collection.id
+                ),
+                from: origin.collection,
+                source: origin.source,
+                to: target.collection,
+                targetSource: target.source
             )
         }
         return try await writeService.update(
@@ -666,56 +689,6 @@ public final class CalendarEditingModel {
             in: target.collection,
             source: target.source
         )
-    }
-
-    /// Moves an event between writable collections: create in the
-    /// target (same UID, fresh provider key), then delete the original
-    /// record. A delete failure after a successful create surfaces as
-    /// an error — the event exists in both places until the next sync
-    /// reconciles, which is safer than losing it.
-    private func move(
-        _ draft: CalendarEventDraft,
-        from originalTarget: CalendarWriteTarget,
-        to target: CalendarWriteTarget,
-        writeService: any CalendarEventWriting
-    ) async throws -> PIMEvent {
-        var moved = draft
-        // Fresh provider identity in the new collection; the UID stays
-        // so the event remains the same logical event.
-        moved.providerItemKey = nil
-        moved.providerVersion = nil
-        moved.rawPayload = nil
-        // A synced conference cannot be carried into a Google create —
-        // conferenceData is provider-assigned — so a moved event with
-        // one asks the target for a fresh conference instead of
-        // silently losing the video call (#13). CalDAV targets keep
-        // the conference: it round-trips through the ICS payload.
-        if moved.conference != nil,
-           moved.conference?.isCreationRequest == false,
-           target.source.provider == .google {
-            moved.conference = PIMConference(
-                kind: .meet,
-                status: .pending,
-                isCreationRequest: true
-            )
-        }
-        let created = try await writeService.createConfirmed(
-            moved.makeEvent(
-                sourceID: target.source.id,
-                collectionID: target.collection.id
-            ),
-            in: target.collection,
-            source: target.source
-        )
-        try await writeService.delete(
-            draft.makeEvent(
-                sourceID: originalTarget.source.id,
-                collectionID: originalTarget.collection.id
-            ),
-            in: originalTarget.collection,
-            source: originalTarget.source
-        )
-        return created
     }
 
     /// Confirm the new series before shortening the original. A failed

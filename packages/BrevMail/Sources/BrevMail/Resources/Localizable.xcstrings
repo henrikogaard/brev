@@ -1,6 +1,17 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Only this occurrence is deleted. The rest of the repeating task stays.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bare denne forekomsten blir slettet. Resten av den gjentakende oppgaven beholdes."
+          }
+        }
+      }
+    },
     "Prepare for my next meeting": {
       "extractionState": "manual",
       "localizations": {
@@ -99,6 +110,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "KI-innstillinger"
+          }
+        }
+      }
+    },
+    "This task repeats. All its occurrences are deleted, including changed ones.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne oppgaven gjentas. Alle forekomstene blir slettet, også de som er endret."
           }
         }
       }
