@@ -1813,7 +1813,10 @@ public struct ComposeView: View {
         // An autosave that still stages files has not read the text it will write.
         if inlineAttachmentSession.activeAutoSaveTask != nil { return true }
         return inlineAttachmentSession.accountCopy.differs(
-            from: ComposeAccountCopy.Version(screen: autoSaveFingerprint, attachmentIDs: Set(currentAttachmentIDs)),
+            from: ComposeAccountCopy.Version(
+                screen: autoSaveFingerprint,
+                attachmentIDs: Set(currentAttachmentIDs)
+            ),
             isEdited: isEdited,
             hasUnsentFiles: pendingAttachments.contains { $0.uploadedAttachmentID == nil }
                 || inlineImageRegistry.pendingImport != nil
