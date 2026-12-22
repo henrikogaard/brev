@@ -998,6 +998,28 @@ struct PIMWaitingSeriesTests {
         #expect(try await fixture.serverTitles() == titles)
     }
 
+    @Test("an edit of a Google date that another device deleted brings it back", arguments: [false, true])
+    func editOfDeletedDate(offline: Bool) async throws {
+        let fixture = try await Fixture(.google)
+        _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        try await fixture.apply(.edit, number: 0)
+        var occurrence = try #require(await fixture.cached().first { $0.recurrenceID != nil })
+        let series = try #require(await fixture.cached().first { $0.recurrenceID == nil })
+        await fixture.google.remove(occurrence.providerItemKey)
+        try await fixture.sync()
+        #expect(try await fixture.shown().count == 3)
+        await fixture.goOffline(offline)
+        occurrence.summary = "Title 1"
+        _ = try await fixture.events.updateOccurrence(
+            occurrence, originalStart: #require(occurrence.recurrenceID), master: series, in: fixture.list,
+            source: fixture.source
+        )
+        await fixture.goOffline(false)
+        _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+        #expect(try await fixture.shown() == ["Standup", "Title 1", "Standup", "Standup"])
+        #expect(try await fixture.serverTitles() == ["Standup", "Title 1", "Standup", "Standup"])
+    }
+
     // MARK: - Fixture
 
     /// The part of the Google Calendar API that a series needs. An event ID it does not know gets a 404.

@@ -286,7 +286,7 @@ public actor PIMEventWriteService {
                 attachments: draft.attachments,
                 recurrenceRule: draft.recurrenceRule,
                 recurrenceID: draft.recurrenceID,
-                rawPayload: draft.rawPayload,
+                rawPayload: source.provider == .google ? googleWriter.payload(forNew: draft) : draft.rawPayload,
                 providerUpdatedAt: draft.providerUpdatedAt,
                 syncedAt: now(),
                 recurrenceDescriptor: Self.resolvedDescriptor(for: draft),
@@ -328,6 +328,7 @@ public actor PIMEventWriteService {
             let result = try await insertGoogleEvent(draft, in: collection, accessToken: token, existing: policy)
             draft.providerItemKey = result.eventID
             draft.providerVersion = result.etag
+            draft.rawPayload = googleWriter.payload(forNew: draft)
             // The provider's conference (pending until entry points
             // arrive) replaces the local create intent (#13).
             if let conference = result.conference {
@@ -579,7 +580,8 @@ public actor PIMEventWriteService {
                 in: collection, source: source, superseding: supersedingID
             )
         } else {
-            record = Self.withResolvedDescriptor(queued)
+            let shown = source.provider == .google ? googleWriter.applyingChanges(of: queued, to: stored) : queued
+            record = Self.withResolvedDescriptor(shown)
             try await store(record, in: collection, superseding: supersedingID)
         }
         try await queue.enqueue(
@@ -780,6 +782,7 @@ public actor PIMEventWriteService {
                     accessToken: token
                 )
             }
+            updated = googleWriter.applyingChanges(of: updated, to: stored)
             updated.providerVersion = result.etag
             // Patch responses carry the full resource — refresh the
             // conference so a pending create resolves in place (#13).
@@ -861,6 +864,7 @@ public actor PIMEventWriteService {
             originalStart: originalStart,
             in: collection, source: source
         )
+        let exception = Self.restoring(exception, in: resolved, source: source)
         if let offlineQueue, try await isWaiting(resolved.master) {
             return try await enqueueOptimisticUpdateOccurrence(
                 exception, originalStart: originalStart, resolved: resolved,
@@ -884,6 +888,17 @@ public actor PIMEventWriteService {
                 in: collection, source: source, queue: offlineQueue
             )
         }
+    }
+
+    /// An edit of a date that was deleted in the meantime brings it back. Google then needs all of it, not only
+    /// what the user changed.
+    private static func restoring(
+        _ exception: PIMEvent, in resolved: ResolvedSeriesContext, source: PIMSource
+    ) -> PIMEvent {
+        guard source.provider == .google, resolved.matchingException?.status == .cancelled else { return exception }
+        var exception = exception
+        exception.rawPayload = nil
+        return exception
     }
 
     private func enqueueOptimisticUpdateOccurrence(
@@ -1831,7 +1846,7 @@ public actor PIMEventWriteService {
                 guard hasSeries else { throw WriteError.eventGone }
                 throw operation == nil ? WriteError.conflict : .occurrenceGone
             }
-            var normalized = exception
+            var normalized = Self.restoring(exception, in: resolved, source: source)
             normalized.uid = master.uid ?? exception.uid
             normalized.recurrenceRule = nil
             normalized.recurrenceDescriptor = nil
@@ -1849,6 +1864,9 @@ public actor PIMEventWriteService {
                     accessToken: token
                 )
             }
+            normalized = googleWriter.applyingChanges(
+                of: normalized, originalStart: originalStart, to: resolved.matchingException
+            )
             if let conference = result.conference {
                 normalized.conference = conference
                 normalized.conferenceURL = conference.joinURL
@@ -2059,6 +2077,11 @@ public actor PIMEventWriteService {
                 master: master,
                 matchingException: resolved.matchingException,
                 originalStart: originalStart
+            )
+            var exception = exception
+            exception.seriesMasterItemKey = master.seriesItemKey
+            exception = googleWriter.applyingChanges(
+                of: exception, originalStart: originalStart, to: resolved.matchingException
             )
             let optimistic = PIMEvent(
                 id: PIMEvent.makeID(
@@ -2430,7 +2453,9 @@ public actor PIMEventWriteService {
             event.providerVersion = version
         }
         let retry = context.resolveLatestPrecondition && context.rekeyedItemKey == nil && context.updatedVersion == nil
-        guard retry || source.provider == .calDAV else { return (event, pending.id, nil) }
+        guard retry || source.provider == .calDAV else {
+            return try await (event, pending.id, storedRecord(matching: event, in: collection, source: source))
+        }
         if retry { event = try await withLastSeenVersion(event, in: collection, source: source) }
         guard let stored = try await storedRecord(matching: event, in: collection, source: source) else {
             return (event, pending.id, nil)

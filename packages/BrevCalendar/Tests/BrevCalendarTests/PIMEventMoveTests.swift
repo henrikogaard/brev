@@ -397,6 +397,8 @@ struct PIMEventMoveTests {
             #expect(try await fixture.lastBody().contains("DTSTART;TZID=Europe/Oslo:20261103T180000"))
         } else {
             #expect(await fixture.google.titles(in: "other@example.com").values.sorted() == ["Choir"])
+            let copy = await fixture.google.calendars["other@example.com"]?.values.first
+            #expect((copy?["reminders"] as? [String: Any])?["useDefault"] as? Bool == true)
         }
     }
 

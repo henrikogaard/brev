@@ -140,7 +140,7 @@ public struct GoogleCalendarEventWriter: Sendable {
         return try parseResult(data)
     }
 
-    /// Replaces the writable fields of an existing event. The cached
+    /// Sends what the user changed in an existing event. The cached
     /// `providerVersion` (Google etag) rides along as an
     /// `If-Match` precondition so a stale edit never clobbers a newer
     /// remote change — a 412 maps to `conflict`.
@@ -149,18 +149,19 @@ public struct GoogleCalendarEventWriter: Sendable {
         in collection: PIMCollection,
         accessToken: String
     ) async throws -> WriteResult {
+        let fields = changedFields(of: event)
         let url = try eventURL(
             collection: collection,
             eventID: event.providerItemKey,
             notifyGuests: true,
             requestConference: event.conference?.isCreationRequest == true,
-            supportsAttachments: !event.attachments.isEmpty
+            supportsAttachments: fields["attachments"] != nil
         )
         var request = try jsonRequest(url: url, method: "PATCH", accessToken: accessToken)
         if let etag = event.providerVersion {
             request.setValue(etag, forHTTPHeaderField: "If-Match")
         }
-        request.httpBody = try patchBody(for: event)
+        request.httpBody = try Self.json(fields)
         let (data, response) = try await send(request)
         try requireSuccess(response, allowed: 200 ..< 300)
         return try parseResult(data)
@@ -322,23 +323,24 @@ public struct GoogleCalendarEventWriter: Sendable {
         in collection: PIMCollection,
         accessToken: String
     ) async throws -> WriteResult {
-        let url = try eventURL(
-            collection: collection,
-            eventID: instanceID,
-            notifyGuests: true,
-            requestConference: exception.conference?.isCreationRequest == true,
-            supportsAttachments: !exception.attachments.isEmpty
-        )
-        var request = try jsonRequest(url: url, method: "PATCH", accessToken: accessToken)
-        if let etag {
-            request.setValue(etag, forHTTPHeaderField: "If-Match")
-        }
-        request.httpBody = try instanceBody(
+        let fields = instanceFields(
             for: exception,
             originalStart: originalStart,
             masterIsAllDay: masterIsAllDay,
             masterTimeZoneIdentifier: masterTimeZoneIdentifier
         )
+        let url = try eventURL(
+            collection: collection,
+            eventID: instanceID,
+            notifyGuests: true,
+            requestConference: exception.conference?.isCreationRequest == true,
+            supportsAttachments: fields["attachments"] != nil
+        )
+        var request = try jsonRequest(url: url, method: "PATCH", accessToken: accessToken)
+        if let etag {
+            request.setValue(etag, forHTTPHeaderField: "If-Match")
+        }
+        request.httpBody = try Self.json(fields)
         let (data, response) = try await send(request)
         try requireSuccess(response, allowed: 200 ..< 300)
         return try parseResult(data)
@@ -379,6 +381,11 @@ public struct GoogleCalendarEventWriter: Sendable {
     /// out — a PATCH only touches the keys it carries, and the cached
     /// rawPayload keeps the full provider record for the next sync.
     public func body(for event: PIMEvent) throws -> Data {
+        try Self.json(fields(for: event))
+    }
+
+    /// The fields of an event with everything that Brev knows about it.
+    func fields(for event: PIMEvent) -> [String: Any] {
         var dict: [String: Any] = [:]
         dict["summary"] = event.summary ?? ""
         if let description = event.eventDescription {
@@ -407,14 +414,7 @@ public struct GoogleCalendarEventWriter: Sendable {
         let recurrence = recurrenceEntries(for: event)
         if !recurrence.isEmpty { dict["recurrence"] = recurrence }
         if !event.attendees.isEmpty {
-            dict["attendees"] = event.attendees.map { person in
-                var entry: [String: Any] = ["email": person.email]
-                if let name = person.name { entry["displayName"] = name }
-                if let response = googleRSVP(person.rsvp) {
-                    entry["responseStatus"] = response
-                }
-                return entry
-            }
+            dict["attendees"] = event.attendees.map(Self.entry(for:))
         }
         if let organizer = event.organizer {
             dict["organizer"] = [
@@ -423,14 +423,7 @@ public struct GoogleCalendarEventWriter: Sendable {
             ]
         }
         if !event.reminders.isEmpty {
-            dict["reminders"] = [
-                "useDefault": false,
-                "overrides": event.reminders.compactMap { reminder in
-                    reminder.minutesBefore.map {
-                        ["method": "popup", "minutes": $0] as [String: Any]
-                    }
-                },
-            ]
+            dict["reminders"] = Self.remindersEntry(for: event)
         }
         if let uid = event.uid {
             dict["iCalUID"] = uid
@@ -439,19 +432,7 @@ public struct GoogleCalendarEventWriter: Sendable {
         // links and requires supportsAttachments=true on the request;
         // the drive.file grant covers the picked file IDs.
         if !event.attachments.isEmpty {
-            dict["attachments"] = event.attachments.map { attachment in
-                var entry: [String: Any] = ["fileUrl": attachment.url]
-                if let title = attachment.title {
-                    entry["title"] = title
-                }
-                if let mimeType = attachment.mimeType {
-                    entry["mimeType"] = mimeType
-                }
-                if let iconURL = attachment.iconURL {
-                    entry["iconLink"] = iconURL
-                }
-                return entry
-            }
+            dict["attachments"] = event.attachments.map(Self.entry(for:))
         }
         // Meet creation (#13): each request carries a fresh requestId
         // so retried writes can never reuse a code across events.
@@ -463,27 +444,48 @@ public struct GoogleCalendarEventWriter: Sendable {
                 ],
             ]
         }
+        return dict
+    }
+
+    private static func json(_ fields: [String: Any]) throws -> Data {
         do {
-            return try JSONSerialization.data(withJSONObject: dict)
+            return try JSONSerialization.data(withJSONObject: fields)
         } catch {
             throw WriteError.invalidResponse
         }
     }
 
-    /// The body for changing an existing event. An unchanged repeat rule is left out, so Google
-    /// keeps its own copy. An empty list turns repeat off.
-    private func patchBody(for event: PIMEvent) throws -> Data {
-        let baseData = try body(for: event)
-        guard var dict = (try? JSONSerialization.jsonObject(with: baseData)) as? [String: Any] else {
-            throw WriteError.invalidResponse
+    static func entry(for person: PIMEventPerson) -> [String: Any] {
+        var entry: [String: Any] = ["email": person.email]
+        if let name = person.name { entry["displayName"] = name }
+        if let response = googleRSVP(person.rsvp) {
+            entry["responseStatus"] = response
         }
-        dict["recurrence"] = event.rruleValues == (event.recurrenceDescriptor?.rrules ?? [])
-            ? nil : recurrenceEntries(for: event)
-        do {
-            return try JSONSerialization.data(withJSONObject: dict)
-        } catch {
-            throw WriteError.invalidResponse
+        return entry
+    }
+
+    static func entry(for attachment: PIMEventAttachment) -> [String: Any] {
+        var entry: [String: Any] = ["fileUrl": attachment.url]
+        if let title = attachment.title {
+            entry["title"] = title
         }
+        if let mimeType = attachment.mimeType {
+            entry["mimeType"] = mimeType
+        }
+        if let iconURL = attachment.iconURL {
+            entry["iconLink"] = iconURL
+        }
+        return entry
+    }
+
+    /// A reminder without a time stands for the default reminders of the calendar. Google does not
+    /// accept both kinds.
+    static func remindersEntry(for event: PIMEvent) -> [String: Any] {
+        let minutes = event.reminders.compactMap(\.minutesBefore)
+        return [
+            "useDefault": minutes.isEmpty && !event.reminders.isEmpty,
+            "overrides": minutes.map { ["method": "popup", "minutes": $0] as [String: Any] },
+        ]
     }
 
     /// The Google `events` resource body for patching a single recurring
@@ -494,24 +496,27 @@ public struct GoogleCalendarEventWriter: Sendable {
         masterIsAllDay: Bool,
         masterTimeZoneIdentifier: String?
     ) throws -> Data {
-        var single = exception
-        single.recurrenceRule = nil
-        let baseData = try body(for: single)
-        guard var dict = (try? JSONSerialization.jsonObject(with: baseData)) as? [String: Any]
-        else {
-            throw WriteError.invalidResponse
-        }
-        dict.removeValue(forKey: "recurrence")
+        try Self.json(instanceFields(
+            for: exception,
+            originalStart: originalStart,
+            masterIsAllDay: masterIsAllDay,
+            masterTimeZoneIdentifier: masterTimeZoneIdentifier
+        ))
+    }
+
+    private func instanceFields(
+        for exception: PIMEvent,
+        originalStart: Date,
+        masterIsAllDay: Bool,
+        masterTimeZoneIdentifier: String?
+    ) -> [String: Any] {
+        var dict = changedFields(of: exception, originalStart: originalStart)
         dict["originalStartTime"] = startEndDict(
             date: originalStart,
             isAllDay: masterIsAllDay,
             timeZoneIdentifier: masterIsAllDay ? nil : masterTimeZoneIdentifier
         )
-        do {
-            return try JSONSerialization.data(withJSONObject: dict)
-        } catch {
-            throw WriteError.invalidResponse
-        }
+        return dict
     }
 
     // MARK: - Helpers
@@ -687,7 +692,7 @@ public struct GoogleCalendarEventWriter: Sendable {
         }
     }
 
-    private func googleRSVP(_ rsvp: PIMEventPerson.RSVP) -> String? {
+    private static func googleRSVP(_ rsvp: PIMEventPerson.RSVP) -> String? {
         switch rsvp {
         case .accepted: "accepted"
         case .declined: "declined"
@@ -699,7 +704,7 @@ public struct GoogleCalendarEventWriter: Sendable {
 
     /// The `recurrence` list to store: the rules, then the added and removed dates, which Brev
     /// does not edit. Dates it cannot show come from the provider's own record.
-    private func recurrenceEntries(for event: PIMEvent) -> [String] {
+    func recurrenceEntries(for event: PIMEvent) -> [String] {
         let rules = event.rruleValues.map { "RRULE:" + $0 }
         guard !rules.isEmpty else { return [] }
         let stored = event.rawPayload.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) }
