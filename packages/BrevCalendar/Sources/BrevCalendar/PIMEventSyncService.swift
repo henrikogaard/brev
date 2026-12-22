@@ -222,6 +222,64 @@ public actor PIMEventSyncService {
         return summary
     }
 
+    // MARK: - Discarding an offline change
+
+    /// Puts the server's copy back when the user discards a rejected
+    /// offline change. An event the server never received is removed.
+    ///
+    /// Throws before changing the cache when the server copy cannot be
+    /// read, so the change can stay listed.
+    public func restoreServerCopy(
+        discarding operation: PIMOfflineWriteOperation
+    ) async throws {
+        guard operation.kind == .calendar, let collectionID = operation.payload.targetCollectionID
+        else { throw PIMEventSyncServiceError.unsupportedKind }
+        let itemKey = operation.payload.targetProviderItemKey
+        var current: [PIMEvent] = []
+        if let itemKey {
+            // The unsent create still owns an event the server never had.
+            guard !PIMOfflineWriteOperation.isOfflinePendingKey(itemKey) else { return }
+            current = try await serverEvents(
+                itemKey: itemKey,
+                collectionID: collectionID,
+                sourceID: operation.sourceID
+            )
+        }
+        let currentIDs = Set(current.map(\.id))
+        let others = try await eventStore
+            .events(for: operation.sourceID, collectionID: collectionID)
+            .filter {
+                // A Google exception has its own key and names its series.
+                $0.id != operation.localItemID && !currentIDs.contains($0.id)
+                    && (itemKey == nil || ($0.providerItemKey != itemKey && $0.seriesMasterItemKey != itemKey))
+            }
+        try await eventStore.saveEvents(others + current, for: operation.sourceID, collectionID: collectionID)
+    }
+
+    private func serverEvents(
+        itemKey: String,
+        collectionID: PIMCollection.ID,
+        sourceID: PIMSource.ID
+    ) async throws -> [PIMEvent] {
+        guard let source = try await coordinator.source(id: sourceID) else {
+            throw PIMEventSyncServiceError.unknownSource
+        }
+        guard Self.syncableStatuses.contains(source.status) else {
+            throw PIMEventSyncServiceError.sourceNotReady
+        }
+        // The calendar itself can be gone from the server.
+        guard let collection = try await collectionStore.collections(for: sourceID)
+            .first(where: { $0.id == collectionID })
+        else { return [] }
+        return try await adapterSync(
+            collection: collection,
+            source: source,
+            cursorToken: nil,
+            cachedVersions: [:],
+            itemKey: itemKey
+        ).events
+    }
+
     // MARK: - Per-collection sync
 
     private func syncCollection(
@@ -345,11 +403,13 @@ public actor PIMEventSyncService {
         }
     }
 
+    /// Reads one collection, or only `itemKey` and its series when set.
     private func adapterSync(
         collection: PIMCollection,
         source: PIMSource,
         cursorToken: String?,
-        cachedVersions: [String: String]
+        cachedVersions: [String: String],
+        itemKey: String? = nil
     ) async throws -> PIMEventSyncResult {
         let windowStart = now().addingTimeInterval(-windowPast)
         let windowEnd = now().addingTimeInterval(windowFuture)
@@ -362,6 +422,14 @@ public actor PIMEventSyncService {
                 throw PIMEventSyncServiceError.googleAuthorizationUnavailable
             }
             let token = try await googleAccessToken(accountID)
+            if let itemKey {
+                return try await PIMEventSyncResult(events: googleSync.currentEvents(
+                    itemKey: itemKey,
+                    collection: collection,
+                    source: source,
+                    accessToken: token
+                ))
+            }
             return try await googleSync.syncCollection(
                 collection,
                 source: source,
@@ -377,6 +445,14 @@ public actor PIMEventSyncService {
                   )
             else {
                 throw PIMEventSyncServiceError.missingCredential
+            }
+            if let itemKey {
+                return try await PIMEventSyncResult(events: davSync.currentEvents(
+                    itemKey: itemKey,
+                    collection: collection,
+                    source: source,
+                    credential: credential
+                ))
             }
             return try await davSync.syncCollection(
                 collection,

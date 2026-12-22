@@ -238,6 +238,74 @@ public actor PIMContactSyncService {
         return summary
     }
 
+    // MARK: - Discarding an offline change
+
+    /// Puts the server's copy back when the user discards a rejected
+    /// offline change. A contact the server never received is removed.
+    ///
+    /// Throws before changing the cache when the server copy cannot be
+    /// read, so the change can stay listed.
+    public func restoreServerCopy(
+        discarding operation: PIMOfflineWriteOperation
+    ) async throws {
+        guard operation.kind == .contacts else { throw PIMContactSyncServiceError.unsupportedKind }
+        let itemKey = operation.payload.targetProviderItemKey
+        var current: [PIMContact] = []
+        if let itemKey {
+            // The unsent create still owns a contact the server never had.
+            guard !PIMOfflineWriteOperation.isOfflinePendingKey(itemKey) else { return }
+            current = try await serverContacts(
+                collectionID: operation.payload.targetCollectionID,
+                sourceID: operation.sourceID
+            ).filter { $0.providerItemKey == itemKey }
+        }
+        let others = try await contactStore
+            .contacts(for: operation.sourceID)
+            .filter { $0.id != operation.localItemID && $0.providerItemKey != itemKey }
+        try await contactStore.saveContacts(others + current, for: operation.sourceID)
+    }
+
+    /// Lists every contact because an incremental feed cannot return one
+    /// that has not changed on the server.
+    private func serverContacts(
+        collectionID: PIMCollection.ID?,
+        sourceID: PIMSource.ID
+    ) async throws -> [PIMContact] {
+        guard let source = try await coordinator.source(id: sourceID) else {
+            throw PIMContactSyncServiceError.unknownSource
+        }
+        guard Self.syncableStatuses.contains(source.status) else {
+            throw PIMContactSyncServiceError.sourceNotReady
+        }
+        if source.provider == .google {
+            guard let accountID = source.linkedAccountID else {
+                throw PIMContactSyncServiceError.missingCredential
+            }
+            guard let googleAccessToken else {
+                throw PIMContactSyncServiceError.googleAuthorizationUnavailable
+            }
+            return try await googleSync.syncContacts(
+                source: source,
+                cursorToken: nil,
+                accessToken: googleAccessToken(accountID)
+            ).contacts
+        }
+        guard let account = source.credentialAccount,
+              let credential = try await credentials.credential(for: account)
+        else { throw PIMContactSyncServiceError.missingCredential }
+        // The address book itself can be gone from the server.
+        guard let collection = try await collectionStore.collections(for: sourceID)
+            .first(where: { $0.id == collectionID })
+        else { return [] }
+        return try await davSync.syncCollection(
+            collection,
+            source: source,
+            cursorToken: nil,
+            cachedVersions: [:],
+            credential: credential
+        ).contacts
+    }
+
     // MARK: - Google (account-wide)
 
     private func syncGoogleSource(
