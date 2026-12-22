@@ -494,7 +494,8 @@ public enum AppSessionFactory {
                 pimOfflineWriteReplayer: pimOfflineWriteReplayer,
                 googleDriveFeature: googleDriveFeature,
                 aiProviderAssignmentCleanup: cleanupAIProviderAssignment,
-                agentMemoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral())
+                agentMemoryStore: AgentMemoryStore(fileURL: nil, cipher: .ephemeral()),
+                widgetSnapshotPublisher: .shared
             )
         }
         #endif
@@ -679,7 +680,8 @@ public enum AppSessionFactory {
             googleDriveFeature: googleDriveFeature,
             googlePIMEnablementCoordinator: configuration.googlePIMEnablementCoordinator,
             googleMailSettingsEnablementCoordinator: configuration.googleMailSettingsEnablementCoordinator,
-            aiProviderAssignmentCleanup: cleanupAIProviderAssignment
+            aiProviderAssignmentCleanup: cleanupAIProviderAssignment,
+            widgetSnapshotPublisher: .shared
         )
     }
 
