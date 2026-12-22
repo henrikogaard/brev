@@ -686,6 +686,8 @@ public struct MicrosoftGraphMessage: Sendable, Hashable, Codable, Identifiable {
     public let createdDateTime: String?
     /// ISO 8601 last-modified timestamp.
     public let lastModifiedDateTime: String?
+    /// Version of the message. Exchange assigns a new one on every change.
+    public internal(set) var changeKey: String?
     /// Read status flag.
     public let isRead: Bool?
     /// Draft marker.
@@ -733,6 +735,7 @@ public struct MicrosoftGraphMessage: Sendable, Hashable, Codable, Identifiable {
         sentDateTime: String? = nil,
         createdDateTime: String? = nil,
         lastModifiedDateTime: String? = nil,
+        changeKey: String? = nil,
         isRead: Bool? = nil,
         isDraft: Bool? = nil,
         hasAttachments: Bool? = nil,
@@ -759,6 +762,7 @@ public struct MicrosoftGraphMessage: Sendable, Hashable, Codable, Identifiable {
         self.sentDateTime = sentDateTime
         self.createdDateTime = createdDateTime
         self.lastModifiedDateTime = lastModifiedDateTime
+        self.changeKey = changeKey
         self.isRead = isRead
         self.isDraft = isDraft
         self.hasAttachments = hasAttachments
@@ -787,6 +791,7 @@ public struct MicrosoftGraphMessage: Sendable, Hashable, Codable, Identifiable {
         case sentDateTime
         case createdDateTime
         case lastModifiedDateTime
+        case changeKey
         case isRead
         case isDraft
         case hasAttachments
