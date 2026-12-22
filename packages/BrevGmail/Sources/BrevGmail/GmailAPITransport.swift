@@ -620,10 +620,14 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
             }
 
             guard let response = result.1 as? HTTPURLResponse else {
+                if Self.isSendRequest(request) { throw GmailAPIError.ambiguousSendOutcome }
                 throw GmailAPIError.invalidResponse
             }
             let success = (200 ..< 300).contains(response.statusCode)
             let limit = isAttachment && success ? configuration.maxAttachmentResponseBytes : configuration.maxResponseBytes
+            if success, Self.isSendRequest(request), response.statusCode == 202 || result.0.count > limit {
+                throw GmailAPIError.ambiguousSendOutcome
+            }
             guard result.0.count <= limit else { throw GmailAPIError.responseTooLarge(limit: limit) }
             if success { return result.0 }
             let error = classify(response: response, body: result.0)

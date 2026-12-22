@@ -807,7 +807,7 @@ public final class AppSession {
         } else {
             assessment = await assessor.signInTrustAssessment(for: route.messageID)
         }
-        guard case .pass = assessment else {
+        guard case .pass(let domain) = assessment else {
             return nil
         }
         guard let body = try? await backend.body(for: route.messageID),
@@ -821,23 +821,20 @@ public final class AppSession {
         case .link(let destination, let host):
             content = .link(destination: destination, host: host)
         }
-        var sender = ""
         let folderList = await (try? backend.folders()) ?? []
-        if let folder = folderList.first(where: { $0.id == route.folderID && $0.role == .inbox }) {
-            let headers = await (try? backend.messages(in: folder, pageToken: nil).headers) ?? []
-            if let header = headers.first(where: { $0.id == route.messageID }) {
-                let name = header.from.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                sender = name.isEmpty ? header.from.email : name
-            }
-        }
+        guard let folder = folderList.first(where: { $0.id == route.folderID && $0.role == .inbox }),
+              let metadata = await SignInCodeArrivalController.senderMetadata(for: route.messageID, in: folder, backend: backend)
+        else { return nil }
         return SignInCodePresentation(
             accountID: route.accountID,
             messageID: route.messageID,
             folderID: route.folderID,
-            sender: sender,
+            sender: metadata.sender,
             content: content,
             timeout: SignInCodeSettings.panelTimeout,
-            sourceID: route.sourceID
+            receivedAt: metadata.receivedAt,
+            sourceID: route.sourceID,
+            senderDomain: domain
         )
     }
 

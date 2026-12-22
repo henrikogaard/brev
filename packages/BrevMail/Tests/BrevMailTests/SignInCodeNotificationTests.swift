@@ -179,11 +179,13 @@ struct SignInCodeNotificationTests {
         )
         // Showing the confirmation, or cancelling it, never acts on the message.
         #expect(confirmation?.folderID == "INBOX")
-        presenter.clearPendingLinkConfirmation()
+        if let confirmation { presenter.clearPendingLinkConfirmation(id: confirmation.id) }
         #expect(used.isEmpty)
 
-        if let confirmation { await presenter.noteLinkOpened(confirmation) }
-        #expect(used == [SignInCodeUsedMessage(accountID: "acct-1", messageID: "link", folderID: "INBOX")])
+        if let confirmation {
+            #expect(!presenter.openConfirmedLink(confirmation) { _ in Issue.record("Canceled link opened") })
+        }
+        #expect(used.isEmpty)
 
         present("copied", .code("482913"))
         let copied = await presenter.handleCopyCodeAction(
@@ -191,6 +193,95 @@ struct SignInCodeNotificationTests {
         )
         #expect(copied)
         #expect(used.last == SignInCodeUsedMessage(accountID: "acct-1", messageID: "copied", folderID: "INBOX"))
+    }
+
+    @Test("a pending link expires with the original receipt even after a cold start", arguments: [false, true])
+    func pendingLinkExpiry(cold: Bool) async throws {
+        let (defaults, name) = isolatedProvenanceDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let receipt = Date(timeIntervalSince1970: 1_700_000_000)
+        var current = receipt
+        var consent = SignInCodeSettings()
+        consent.setAccountOverride(accountID: "a", codesEnabled: true, linksEnabled: true)
+        func makePresenter() -> SignInCodeNotificationPresenter {
+            SignInCodeNotificationPresenter(
+                scheduler: MockSignInNotificationScheduler(), pasteboard: RecordingSignInPasteboard(),
+                settings: { consent }, now: { current }, provenanceDefaults: defaults
+            )
+        }
+        let route = NotificationMailRoute(accountID: "a", folderID: "inbox", messageID: "m")
+        let link = SignInCodePresentation(
+            accountID: "a", messageID: "m", sender: "Example",
+            content: .link(destination: "https://login.example.test/start", host: "login.example.test"), timeout: 60
+        )
+        let original = makePresenter()
+        original.present(link)
+        current = receipt.addingTimeInterval(599)
+        let presenter = cold ? makePresenter() : original
+        presenter.backgroundReextractor = { _ in link }
+        let pending = try #require(await presenter.handleOpenLinkAction(route: route))
+        #expect(presenter.pendingLinkConfirmation == pending)
+        current = receipt.addingTimeInterval(600)
+        presenter.pruneExpired()
+        #expect(presenter.pendingLinkConfirmation == nil)
+    }
+
+    @Test("only the current consented link can open once", arguments: ["expired", "disabled", "replaced", "valid"])
+    func confirmOnlyCurrentLink(scenario: String) async throws {
+        let (defaults, name) = isolatedProvenanceDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        var consent = SignInCodeSettings()
+        consent.setAccountOverride(accountID: "a", codesEnabled: true, linksEnabled: true)
+        var current = Date(timeIntervalSince1970: 1_700_000_000)
+        let presenter = SignInCodeNotificationPresenter(
+            scheduler: MockSignInNotificationScheduler(), pasteboard: RecordingSignInPasteboard(),
+            settings: { consent }, now: { current }, provenanceDefaults: defaults
+        )
+        let route = NotificationMailRoute(accountID: "a", folderID: "inbox", messageID: "m")
+        let link = SignInCodePresentation(
+            accountID: "a", messageID: "m", sender: "Example",
+            content: .link(destination: "https://login.example.test/start", host: "login.example.test"),
+            timeout: 60, senderDomain: "example.test"
+        )
+        var used: [String] = []
+        var opened: [URL] = []
+        presenter.onUsed = { used.append($0.messageID) }
+        presenter.present(link)
+        let first = try #require(await presenter.handleOpenLinkAction(route: route))
+        if scenario == "expired" { current = current.addingTimeInterval(600) }
+        if scenario == "disabled" { consent.setAccountOverride(accountID: "a", codesEnabled: true, linksEnabled: false) }
+        if scenario == "replaced" {
+            presenter.present(link)
+            let next = try #require(await presenter.handleOpenLinkAction(route: route))
+            #expect(next.id != first.id)
+            presenter.clearPendingLinkConfirmation(id: first.id)
+            #expect(!presenter.openConfirmedLink(first) { opened.append($0) })
+            #expect(presenter.pendingLinkConfirmation == next)
+            presenter.present(SignInCodePresentation(
+                accountID: "a", messageID: "another", sender: "Example", content: .code("111222"),
+                timeout: 60, senderDomain: "different.test"
+            ))
+            #expect(presenter.pendingLinkConfirmation == next)
+            presenter.present(SignInCodePresentation(
+                accountID: "a", messageID: "new", sender: "Example", content: .code("111222"),
+                timeout: 60, senderDomain: "example.test"
+            ))
+            #expect(presenter.pendingLinkConfirmation == nil)
+        }
+        let accepted = presenter.openConfirmedLink(first) { opened.append($0) }
+        #expect(accepted == (scenario == "valid"))
+        #expect(!presenter.openConfirmedLink(first) { opened.append($0) })
+        #expect(presenter.pendingLinkConfirmation == nil)
+        if accepted {
+            for _ in 0 ..< 100 where used.isEmpty {
+                await Task.yield()
+            }
+            #expect(opened.map(\.absoluteString) == ["https://login.example.test/start"])
+            #expect(used == ["m"])
+        } else {
+            #expect(opened.isEmpty)
+            #expect(used.isEmpty)
+        }
     }
 
     private func isolatedProvenanceDefaults() -> (defaults: UserDefaults, suiteName: String) {
@@ -255,8 +346,8 @@ struct SignInCodeNotificationTests {
         #expect(pasteboard.written == ["111222"])
     }
 
-    @Test("A cold action cannot consume a new presentation that arrived during re-extraction")
-    func replacementDuringReextraction() async {
+    @Test("A cold action cannot consume a new presentation during re-extraction", arguments: ["one", "two"])
+    func replacementDuringReextraction(newID: String) async {
         let (defaults, suiteName) = isolatedProvenanceDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let scheduler = MockSignInNotificationScheduler()
@@ -277,7 +368,7 @@ struct SignInCodeNotificationTests {
         let current = makePresenter()
         current.backgroundReextractor = { [weak current] _ in
             current?.present(SignInCodePresentation(
-                accountID: "a", messageID: "one", sender: "Sender", content: .code("333444"), timeout: 60
+                accountID: "a", messageID: newID, sender: "Sender", content: .code("333444"), timeout: 60
             ))
             return old
         }
@@ -286,8 +377,9 @@ struct SignInCodeNotificationTests {
         #expect(!copied)
         #expect(pasteboard.written.isEmpty)
         await current.settlePosts()
-        #expect(current.hasValidDeliveredProvenance(accountID: "a", messageID: "one"))
-        #expect(await current.handleCopyCodeAction(route: route))
+        let replacement = NotificationMailRoute(accountID: "a", folderID: "INBOX", messageID: newID)
+        #expect(current.hasValidDeliveredProvenance(accountID: "a", messageID: newID))
+        #expect(await current.handleCopyCodeAction(route: replacement))
         #expect(pasteboard.written == ["333444"])
     }
 

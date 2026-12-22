@@ -171,6 +171,8 @@ struct BrevApp: App {
 
     var body: some Scene {
         WindowGroup(for: ReaderCommandWindowPayload.self) { $readerCommandHandoff in
+            let linkPresenter = session.signInCodeNotificationPresenter
+            let pendingLink = linkPresenter.pendingLinkConfirmation
             Group {
                 if AppSessionRestorePresentationPolicy.shouldShowMailboxRoot(
                     visibleBackendCount: session.visibleBackends.count,
@@ -315,31 +317,26 @@ struct BrevApp: App {
                     "One or more accounts couldn't be restored. Open Settings → Accounts to update credentials or remove the affected account."
                 )
             }
-            .alert(
-                session.signInCodeNotificationPresenter.pendingLinkConfirmation?.alertTitle ?? "",
-                isPresented: Binding(
-                    get: { session.signInCodeNotificationPresenter.pendingLinkConfirmation != nil },
-                    set: { isPresented in
-                        if !isPresented {
-                            session.signInCodeNotificationPresenter.clearPendingLinkConfirmation()
+            .alert(item: Binding<SignInCodeLinkConfirmation?>(
+                get: { pendingLink },
+                set: { value in
+                    guard value == nil, let id = pendingLink?.id else { return }
+                    // SwiftUI can reset the binding before dispatching the button action.
+                    Task { @MainActor in linkPresenter.clearPendingLinkConfirmation(id: id) }
+                }
+            )) { confirmation in
+                Alert(
+                    title: Text(confirmation.alertTitle),
+                    message: Text(confirmation.alertMessage),
+                    primaryButton: .default(Text(confirmation.openButtonTitle)) {
+                        linkPresenter.openConfirmedLink(confirmation) { url in
+                            _ = browserLinkOpener.open(url)
                         }
+                    },
+                    secondaryButton: .cancel(Text(confirmation.cancelButtonTitle)) {
+                        linkPresenter.clearPendingLinkConfirmation(id: confirmation.id)
                     }
-                ),
-                presenting: session.signInCodeNotificationPresenter.pendingLinkConfirmation
-            ) { confirmation in
-                Button(confirmation.openButtonTitle) {
-                    if let url = confirmation.destinationURL {
-                        _ = browserLinkOpener.open(url)
-                        let presenter = session.signInCodeNotificationPresenter
-                        Task { await presenter.noteLinkOpened(confirmation) }
-                    }
-                    session.signInCodeNotificationPresenter.clearPendingLinkConfirmation()
-                }
-                Button(confirmation.cancelButtonTitle, role: .cancel) {
-                    session.signInCodeNotificationPresenter.clearPendingLinkConfirmation()
-                }
-            } message: { confirmation in
-                Text(confirmation.alertMessage)
+                )
             }
             // While Settings is open it presents the add-account sheet itself.
             .sheet(isPresented: Binding(

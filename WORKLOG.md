@@ -1,5 +1,12 @@
 # Worklog
 
+## 2026-12-22 — Checking a pending action against the original item (#278, #281, #284, #239, #3)
+
+- Compose stages files and inline images under the stable local ID. Older Gmail attachments can carry the provider ID. Accept that alias only when the account’s staged draft still maps it to the same local owner. Treat unreadable successful send responses as uncertain, including for Send Later.
+- Keep the iPhone confirmation ID and sender in memory. Recheck account consent and delivery age at Open. An old alert or delayed notification action must leave a newer presentation alone.
+- After an offline cross-list task copy, persist the destination identity for dependent edits and replace the move with a conditional delete in one queue write. Retry cannot authorize deletion of a newer source. The provider write and local checkpoint are separate, so a crash between them can still leave an extra copy.
+
+
 ## 2026-12-22 — Recovering interrupted writes (#278, #281, #284, #239, #3)
 
 - A queued or scheduled IMAP send needs evidence of the exact draft the user submitted. Leave older schedules without a revision available for cancellation and manual review. Keep the scheduled time separate so changing it does not rewrite the draft.

@@ -151,6 +151,31 @@ struct GmailAPIWriteClientTests {
         try await Self.client(executor: emptyExecutor).deleteMessage(id: "m1")
     }
 
+    @Test("a successful HTTP status without a message ID leaves delivery uncertain",
+          arguments: ["", "invalid", "{}", #"{"id":""}"#, #"{"id":"  "}"#], [false, true])
+    func missingSendAcknowledgement(body: String, saved: Bool) async {
+        let executor = WriteRecordingExecutor(body: body)
+        let client = Self.client(executor: executor)
+        await #expect(throws: GmailAPIError.ambiguousSendOutcome) {
+            if saved {
+                _ = try await client.sendDraft(id: "d1")
+            } else {
+                _ = try await client.sendMessage(rawMIME: "Subject: Test\r\n\r\nHello")
+            }
+        }
+        #expect(await executor.requests().count == 1)
+    }
+
+    @Test("an accepted but pending send is not a final delivery acknowledgement")
+    func pendingSend() async {
+        let executor = WriteRecordingExecutor(statusCode: 202, body: #"{"id":"pending"}"#)
+        let client = Self.client(executor: executor)
+        await #expect(throws: GmailAPIError.ambiguousSendOutcome) {
+            try await client.sendDraft(id: "d1")
+        }
+        #expect(await executor.requests().count == 1)
+    }
+
     @Test("maps a lost send response to an ambiguous outcome without exposing body")
     func ambiguousSend() async {
         let executor = WriteThrowingExecutor(error: GmailAPIRequestFailurePhase.postDispatch)

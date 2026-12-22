@@ -2058,7 +2058,7 @@ public extension SQLiteGmailAccountStore {
                 var staged = try stagedDraft(accountID: accountID, draftID: draftID)
                 draft.scheduledFor = nil
                 staged?.scheduledFor = nil
-                let canCleanUp = staged == nil || staged == draft
+                let canCleanUp = staged.map { sameGmailDraft($0, draft) } ?? true
                 if canCleanUp {
                     try execute("DELETE FROM gmail_staged_attachments WHERE account_id = ? AND draft_id IN (?, ?);",
                                 bindings: [.text(accountID), .text(draft.id), .text(draft.remoteID ?? draft.id)])

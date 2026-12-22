@@ -5379,8 +5379,9 @@ public struct ComposeView: View {
 
         for att in shouldUploadAttachments ? ComposeAttachmentUploadState.attachmentsNeedingUpload(attachmentsToPersist) : [] {
             do {
+                // Stage regular and inline parts against the same stable ID across provider saves.
                 let attID = try await uploadAttachment(
-                    draftID: saved.remoteID ?? saved.id,
+                    draftID: saved.id,
                     data: att.data,
                     filename: att.filename,
                     mimeType: att.mimeType

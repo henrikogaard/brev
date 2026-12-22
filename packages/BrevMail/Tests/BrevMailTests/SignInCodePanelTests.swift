@@ -163,6 +163,49 @@ struct SignInCodePanelTests {
     }
 
     #if os(macOS)
+    @Test("expired arrivals cannot supersede an active code or enter the queue")
+    func stalePanelArrival() {
+        let state = SignInCodePanelStateController(pasteboard: MockConcealedPasteboard())
+        state.present(SignInCodePresentation(
+            accountID: "a", messageID: "fresh", sender: "Bank", content: .code("111222"), timeout: 60, receivedAt: Date()
+        ))
+        for sender in ["Bank", "Other"] {
+            state.present(SignInCodePresentation(
+                accountID: "a", messageID: "stale", sender: sender, content: .code("333444"), timeout: 60,
+                receivedAt: Date().addingTimeInterval(-700)
+            ))
+        }
+        #expect(state.activePresentation?.messageID == "fresh")
+        #expect(state.queuedCount == 0)
+    }
+
+    @Test("wake after expiry skips old queued notices and rejects both Copy and Open", arguments: [false, true])
+    func expiredPanelActions(link: Bool) throws {
+        let pasteboard = MockConcealedPasteboard()
+        var clock = Self.now
+        let state = SignInCodePanelStateController(pasteboard: pasteboard, now: { clock })
+        let url = try #require(URL(string: "https://login.example.test/confirm"))
+        let content: SignInCodePresentation.Content = link
+            ? .link(destination: url.absoluteString, host: "login.example.test") : .code("111222")
+        let host = SignInCodePanelHostView(stateController: state, openURL: { _ in
+            Issue.record("Expired link opened")
+            return true
+        }, didFinishOpening: {})
+        state.onUsed = { _ in Issue.record("Expired message used") }
+        for id in ["first", "second", "recent"] {
+            state.present(SignInCodePresentation(
+                accountID: "account", messageID: id, sender: id, content: content,
+                timeout: 60, receivedAt: id == "recent" ? clock : clock.addingTimeInterval(-599)
+            ))
+        }
+        let first = try #require(host.content)
+        clock = clock.addingTimeInterval(1)
+        if link { first.onOpenLink(url) } else { first.onCopy() }
+        #expect(pasteboard.storedString == nil)
+        #expect(state.activePresentation?.messageID == "recent")
+        #expect(state.queuedCount == 0)
+    }
+
     @Test("Queued sign-in links with identical destinations cannot reuse the previous Open action")
     func queuedLinkActions() throws {
         let state = SignInCodePanelStateController(pasteboard: MockConcealedPasteboard())

@@ -13,11 +13,17 @@
 import BrevBackend
 import Foundation
 
+// Swift String equality folds canonically equivalent text. Recovery and scheduled
+// cleanup must also preserve the exact bytes the composer most recently saved.
+func sameGmailDraft(_ lhs: Draft, _ rhs: Draft) -> Bool {
+    lhs == rhs && lhs.subject.utf8.elementsEqual(rhs.subject.utf8) && lhs.htmlBody.utf8.elementsEqual(rhs.htmlBody.utf8)
+}
+
 /// An attachment staged locally until Gmail receives the complete MIME draft.
 public struct GmailStagedAttachment: Sendable, Hashable, Codable {
     /// Stable staging identifier included in the draft's attachment list.
     public let id: String
-    /// Local draft identifier owning this attachment.
+    /// Stable local ID or the confirmed Gmail draft ID used at upload.
     public let draftID: String
     /// Display filename.
     public let filename: String

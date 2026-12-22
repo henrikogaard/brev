@@ -685,14 +685,15 @@ public actor PIMTaskWriteService {
         else {
             throw WriteError.notWritable
         }
-        let stored = try await storedRecord(matching: task, in: collection, source: source)
-        var resolvedTask = task
-        if let stored {
-            resolvedTask.providerItemKey = stored.providerItemKey
-            resolvedTask.providerVersion = stored.providerVersion
+        guard target.id != collection.id, target.providerKey != collection.providerKey else {
+            throw WriteError.notWritable
         }
-        let originIDs = [task.id, stored?.id, resolvedTask.id].compactMap { $0 }
-        let originLocalItemID = stored?.id ?? resolvedTask.id
+        guard let stored = try await storedRecord(matching: task, in: collection, source: source),
+              stored.providerVersion == task.providerVersion else { throw WriteError.conflict }
+        var resolvedTask = task
+        resolvedTask.providerItemKey = stored.providerItemKey
+        let originIDs = [task.id, stored.id]
+        let originLocalItemID = stored.id
         let preservedTaskFields = Self.unchangedTaskFields(
             candidate: resolvedTask,
             comparedTo: stored,
@@ -713,14 +714,19 @@ public actor PIMTaskWriteService {
             )
         }
         do {
-            return try await performCrossCollectionMove(
-                resolvedTask,
-                to: target,
-                in: collection,
-                source: source,
-                supersedingTargetID: nil,
-                extraOriginIDs: [task.id, stored?.id].compactMap { $0 }
+            let created = try await copyForMove(
+                resolvedTask, to: target, in: collection, source: source, supersedingTargetID: nil
             )
+            do {
+                try await validateMoveSource(resolvedTask, in: collection, source: source)
+                try await performDelete(
+                    resolvedTask, extraRemovedIDs: originIDs, in: collection, source: source, isMoveCleanup: true
+                )
+            } catch {
+                // The destination already exists. Never enqueue the entire move on a delete failure.
+                throw WriteError.conflict
+            }
+            return created
         } catch {
             guard let offlineQueue,
                   PIMOfflineWriteErrorClassifier.shouldQueueOffline(error)
@@ -806,14 +812,30 @@ public actor PIMTaskWriteService {
         return optimistic
     }
 
-    private func performCrossCollectionMove(
+    private func validateMoveSource(
+        _ task: PIMTask, in collection: PIMCollection, source: PIMSource, replay: Bool = false
+    ) async throws {
+        guard let version = task.providerVersion?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !version.isEmpty, version != "*", !PIMOfflineWriteOperation.isOfflinePendingKey(task.providerItemKey)
+        else { throw WriteError.conflict }
+        // Optimistic moves evict the source before replay. If sync restored it, it must still match.
+        guard let stored = try await storedRecord(matching: task, in: collection, source: source) else {
+            if replay { return }
+            throw WriteError.conflict
+        }
+        guard stored.providerItemKey == task.providerItemKey, stored.providerVersion == task.providerVersion,
+              stored.uid == task.uid else { throw WriteError.conflict }
+    }
+
+    private func copyForMove(
         _ task: PIMTask,
         to target: PIMCollection,
         in collection: PIMCollection,
         source: PIMSource,
-        supersedingTargetID: PIMTask.ID?,
-        extraOriginIDs: [PIMTask.ID]
+        supersedingTargetID: PIMTask.ID?
     ) async throws -> PIMTask {
+        guard target.id != collection.id, target.providerKey != collection.providerKey else { throw WriteError.notWritable }
+        try await validateMoveSource(task, in: collection, source: source, replay: supersedingTargetID != nil)
         // A fresh record in the target: provider identity fields reset,
         // user-facing fields carry over. Parent links are list-scoped
         // on Google and UID-scoped on DAV — a moved task re-roots.
@@ -824,23 +846,12 @@ public actor PIMTaskWriteService {
         draft.providerVersion = nil
         draft.parentKey = nil
         draft.position = nil
-        let created = try await performCreate(
+        return try await performCreate(
             draft,
             in: target,
             source: source,
             supersedingLocalID: supersedingTargetID
         )
-        do {
-            try await performDelete(
-                task,
-                extraRemovedIDs: extraOriginIDs,
-                in: collection,
-                source: source
-            )
-        } catch {
-            throw WriteError.conflict
-        }
-        return created
     }
 
     // MARK: - Delete
@@ -918,7 +929,8 @@ public actor PIMTaskWriteService {
         _ target: PIMTask,
         extraRemovedIDs: [PIMTask.ID],
         in collection: PIMCollection,
-        source: PIMSource
+        source: PIMSource,
+        isMoveCleanup: Bool = false
     ) async throws {
         switch source.provider {
         case .google:
@@ -953,20 +965,27 @@ public actor PIMTaskWriteService {
         try await removeFromCache(
             ids: removedIDs,
             sourceID: source.id,
-            collectionID: collection.id
+            collectionID: collection.id,
+            matching: isMoveCleanup ? target : nil
         )
     }
 
     private func removeFromCache(
         ids: [PIMTask.ID],
         sourceID: PIMSource.ID,
-        collectionID: PIMCollection.ID
+        collectionID: PIMCollection.ID,
+        matching original: PIMTask? = nil
     ) async throws {
         var remaining = try await taskStore.tasks(
             for: sourceID,
             collectionID: collectionID
         )
-        remaining.removeAll { ids.contains($0.id) }
+        remaining.removeAll { cached in
+            guard let original else { return ids.contains(cached.id) }
+            // Sync can replace the source while the conditional DELETE is in flight.
+            return cached.providerItemKey == original.providerItemKey && cached.uid == original.uid
+                && cached.providerVersion == original.providerVersion
+        }
         try await taskStore.saveTasks(
             remaining,
             for: sourceID,
@@ -1077,27 +1096,23 @@ public actor PIMTaskWriteService {
                 else {
                     throw WriteError.notWritable
                 }
-                let (targetTask, staleID) = try await replayTarget(
+                let (targetTask, _) = try await replayTarget(
                     task, in: origin, source: source, context: context,
-                    preservedFields: operation.preservedUnchangedTaskFields
+                    preservedFields: operation.preservedUnchangedTaskFields, allowRetryRebase: false
                 )
-                let created = try await performCrossCollectionMove(
-                    targetTask,
-                    to: target,
-                    in: origin,
-                    source: source,
-                    supersedingTargetID: operation.localItemID,
-                    extraOriginIDs: [task.id, staleID]
+                let created = try await copyForMove(
+                    targetTask, to: target, in: origin, source: source, supersedingTargetID: operation.localItemID
                 )
-                return .succeeded(
-                    rekeyedItemKey: created.providerItemKey,
-                    updatedVersion: created.providerVersion,
-                    canonicalTaskState: PIMOfflineChainedTaskState(task: created)
-                )
+                return .taskCopied(original: targetTask, created: created)
 
             case .deleteTask(let task, let collection):
                 guard canWrite(task, in: collection, source: source) else {
                     throw WriteError.notWritable
+                }
+                if operation.isMoveCleanup {
+                    try await validateMoveSource(task, in: collection, source: source, replay: true)
+                    try await performDelete(task, extraRemovedIDs: [], in: collection, source: source, isMoveCleanup: true)
+                    return .succeeded()
                 }
                 let (targetTask, staleID) = try await replayTarget(
                     task, in: collection, source: source, context: context,
@@ -1195,7 +1210,8 @@ public actor PIMTaskWriteService {
         in collection: PIMCollection,
         source: PIMSource,
         context: PIMOfflineWriteReplayContext,
-        preservedFields: Set<PIMOfflinePreservedTaskField>
+        preservedFields: Set<PIMOfflinePreservedTaskField>,
+        allowRetryRebase: Bool = true
     ) async throws -> (PIMTask, PIMTask.ID) {
         var task = pending
         if let key = context.rekeyedItemKey {
@@ -1209,7 +1225,8 @@ public actor PIMTaskWriteService {
             return (task, pending.id)
         }
         PIMOfflineChainedTaskState(task: stored).applying(to: &task, preservedFields: preservedFields)
-        let retry = context.resolveLatestPrecondition && context.rekeyedItemKey == nil && context.updatedVersion == nil
+        let retry = allowRetryRebase && context.resolveLatestPrecondition
+            && context.rekeyedItemKey == nil && context.updatedVersion == nil
         if try retry || (source.provider == .calDAV && task.canReplayRename(to: stored, conflict: WriteError.conflict)) {
             task.providerItemKey = stored.providerItemKey
             task.providerVersion = stored.providerVersion
