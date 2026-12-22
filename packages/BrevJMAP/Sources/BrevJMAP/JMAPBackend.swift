@@ -1434,53 +1434,73 @@ public final class JMAPBackend: MailBackend,
 
         switch target {
         case .localOnly(let localID):
-            lock.withLock {
-                stagedDraftsByLocalID.removeValue(forKey: localID)
-                remoteDraftIDByLocalID.removeValue(forKey: localID)
-                stagedAttachmentsByID = stagedAttachmentsByID.filter { $0.value.draftID != localID }
-            }
-            return
+            lock.withLock { clearStagedDraftUnlocked(localID) }
         case .remote(let remoteID, let localID):
-            let (session, accountId) = try requireConnectedSession()
-            do {
-                _ = try await client.setEmails(
-                    session: session,
-                    accountId: accountId,
-                    destroy: [remoteID]
-                )
-            } catch let error as JMAPError {
-                if case .notFound = error {
-                    // Remote draft was already removed on the server; proceed to clear local staging.
-                } else {
-                    recordSyncFailure(error)
-                    throw error.asMailBackendError()
-                }
+            try await destroyDraft(remoteID: remoteID, localID: localID ?? draftID)
+        }
+    }
+
+    /// Discards only the server revision this composer confirmed, even if another editor has saved a newer one.
+    public func discard(draftID: String, confirmedRemoteID: String?, sourceID: MailSourceID?) async throws {
+        if let sourceID { try validateSource(sourceID) }
+        let confirmedID = confirmedRemoteID?.isEmpty == true ? nil : confirmedRemoteID
+        let localID = try lock.withLock {
+            let localID = stagedDraftsByRemoteID[draftID]?.id ?? draftID
+            if let currentID = remoteDraftIDByLocalID[localID], currentID != confirmedID {
+                throw MailBackendError.notFound(id: draftID)
             }
-            var removedFromFolders: [String] = []
-            lock.withLock {
+            if confirmedID == nil { clearStagedDraftUnlocked(localID) }
+            return localID
+        }
+        guard let confirmedID else { return }
+        try await destroyDraft(remoteID: confirmedID, localID: localID)
+    }
+
+    /// Call with `lock` held.
+    private func clearStagedDraftUnlocked(_ localID: String) {
+        stagedDraftsByLocalID.removeValue(forKey: localID)
+        remoteDraftIDByLocalID.removeValue(forKey: localID)
+        stagedAttachmentsByID = stagedAttachmentsByID.filter { $0.value.draftID != localID }
+    }
+
+    private func destroyDraft(remoteID: String, localID: String) async throws {
+        let (session, accountId) = try requireConnectedSession()
+        let discarded = lock.withLock { stagedDraftsByLocalID[localID] }
+        do {
+            _ = try await client.setEmails(
+                session: session,
+                accountId: accountId,
+                destroy: [remoteID]
+            )
+        } catch let error as JMAPError {
+            if case .notFound = error {
+                // Remote draft was already removed on the server; proceed to clear local staging.
+            } else {
+                recordSyncFailure(error)
+                throw error.asMailBackendError()
+            }
+        }
+        var removedFromFolders: [String] = []
+        lock.withLock {
+            // Another editor may have staged a newer version while the server worked.
+            if stagedDraftsByLocalID[localID] == discarded {
                 stagedDraftsByRemoteID.removeValue(forKey: remoteID)
-                if let localID {
-                    stagedDraftsByLocalID.removeValue(forKey: localID)
-                    remoteDraftIDByLocalID.removeValue(forKey: localID)
-                    stagedAttachmentsByID = stagedAttachmentsByID.filter { $0.value.draftID != localID }
-                } else {
-                    stagedAttachmentsByID = stagedAttachmentsByID.filter { $0.value.draftID != draftID }
-                }
-                emailsByID.removeValue(forKey: remoteID)
-                bodiesByID.removeValue(forKey: remoteID)
-                rawSourceDataByID.removeValue(forKey: remoteID)
-                for (folderID, list) in headersByFolderID where list.contains(where: { $0.id == remoteID }) {
-                    headersByFolderID[folderID] = list.filter { $0.id != remoteID }
-                    removedFromFolders.append(folderID)
-                }
+                clearStagedDraftUnlocked(localID)
             }
-            _ = try? await store?.removeMessages(accountID: account.id, messageIDs: [remoteID])
-            for folderID in removedFromFolders {
-                broadcast(.messagesRemoved(folderID: folderID, messageIDs: [remoteID]))
+            emailsByID.removeValue(forKey: remoteID)
+            bodiesByID.removeValue(forKey: remoteID)
+            rawSourceDataByID.removeValue(forKey: remoteID)
+            for (folderID, list) in headersByFolderID where list.contains(where: { $0.id == remoteID }) {
+                headersByFolderID[folderID] = list.filter { $0.id != remoteID }
+                removedFromFolders.append(folderID)
             }
-            if let draftsMailboxID = lock.withLock({ mailboxesByID.values.first(where: { $0.folderRole == .drafts })?.id }) {
-                broadcast(.folderRefreshed(folderID: draftsMailboxID))
-            }
+        }
+        _ = try? await store?.removeMessages(accountID: account.id, messageIDs: [remoteID])
+        for folderID in removedFromFolders {
+            broadcast(.messagesRemoved(folderID: folderID, messageIDs: [remoteID]))
+        }
+        if let draftsMailboxID = lock.withLock({ mailboxesByID.values.first(where: { $0.folderRole == .drafts })?.id }) {
+            broadcast(.folderRefreshed(folderID: draftsMailboxID))
         }
     }
 

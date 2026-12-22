@@ -37,6 +37,8 @@ actor FakeJMAPServer {
     private var requestFailure: (@Sendable (JMAPRequest) throws -> Void)?
     /// Applied after the server has acted, to model a lost or damaged reply.
     private var replyFailure: (@Sendable (JMAPRequest, JMAPHTTPResponse) throws -> JMAPHTTPResponse)?
+    /// Runs once, while the next destroy is on its way to the server.
+    private var destroyInterruption: (@Sendable () async throws -> Void)?
     private var nextID = 1
 
     var submissions: [JMAPInvocation] { calls.filter { $0.name == "EmailSubmission/set" } }
@@ -53,6 +55,8 @@ actor FakeJMAPServer {
     func alterReplies(_ failure: (@Sendable (JMAPRequest, JMAPHTTPResponse) throws -> JMAPHTTPResponse)?) {
         replyFailure = failure
     }
+
+    func interruptNextDestroy(_ action: @escaping @Sendable () async throws -> Void) { destroyInterruption = action }
 
     func mailboxes(of id: String) -> Set<String>? {
         emails[id].map { Set($0["mailboxIds"]?.objectValue?.keys.map { $0 } ?? []) }
@@ -82,9 +86,19 @@ actor FakeJMAPServer {
             account: Self.account,
             sessionURL: Self.sessionURL,
             tokenProvider: StaticJMAPAccessTokenProvider(token: "test-token"),
-            transport: MockJMAPHTTPTransport { try await self.respond(to: $0) },
+            transport: MockJMAPHTTPTransport { try await self.serve($0) },
             store: store
         )
+    }
+
+    private func serve(_ request: JMAPHTTPRequest) async throws -> JMAPHTTPResponse {
+        if let interruption = destroyInterruption,
+           let decoded = try? JSONDecoder().decode(JMAPRequest.self, from: request.body ?? Data()),
+           decoded.methodCalls.contains(where: { $0.arguments["destroy"] != nil }) {
+            destroyInterruption = nil
+            try await interruption()
+        }
+        return try respond(to: request)
     }
 
     func respond(to request: JMAPHTTPRequest) throws -> JMAPHTTPResponse {

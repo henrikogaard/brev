@@ -50,6 +50,7 @@ Brev is standards-first and multi-provider behind one `MailBackend` contract:
 - **Unknown delivery:** Offline, DNS and connection errors occur before the server can act and stay retryable. After the submission is dispatched, a timeout, a lost connection, HTTP 5xx or an unreadable reply leaves delivery open. The composer then asks the user to check Sent. Keep the saved draft, its staged attachments and any copy the server created. Only an explicit rejection may remove that copy.
 - **Permanent delete:** A JMAP email has one ID for all its mailboxes, so a cached Trash row never decides what is destroyed. Delete from Trash and Empty Trash/Junk read the current `mailboxIds` just before the change. Brev destroys an email only when that mailbox is its last one, and otherwise removes only that membership. An email that has already left Trash is kept, its cached rows are refreshed and the delete reports it.
 - **Draft staging:** `save` stages the draft in memory before it contacts the server, and still throws when the save fails. The composer can then recover the attempted version and its attachments while the older server draft stays in place. This copy lasts until Brev quits. It is not written to SQLite.
+- **Draft discard:** Every save gives the draft a new server ID. Discard destroys only the ID the composer confirmed. If a newer version has been saved, it fails with `notFound` and leaves that version and its attachments alone. A version staged while the destroy is running is also kept.
 
 ## Native Microsoft Graph Adapter (`BrevMicrosoftGraph` — Shipped)
 

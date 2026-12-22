@@ -73,4 +73,65 @@ struct JMAPDraftSafetyTests {
         #expect(await server.mailboxes(of: firstID) == nil)
         #expect(try await server.mailboxes(of: #require(retried.remoteID)) == ["mb-drafts"])
     }
+
+    @Test("discarding an older confirmed version leaves the newer draft and its attachment alone")
+    func staleDiscardKeepsNewerDraft() async throws {
+        let server = FakeJMAPServer()
+        let backend = server.makeBackend()
+        try await backend.connect()
+        let first = try await backend.save(draft: Self.newDraft(on: backend))
+        let firstID = try #require(first.remoteID)
+        var edited = first
+        edited.htmlBody = "<p>Second</p>"
+        let second = try await backend.save(draft: edited)
+        let secondID = try #require(second.remoteID)
+
+        // An unconfirmed discard is stale too: the draft has since been saved.
+        for confirmed in [firstID, nil] {
+            await #expect(throws: MailBackendError.self) {
+                try await backend.discard(draftID: "draft-1", confirmedRemoteID: confirmed, sourceID: Self.sourceID)
+            }
+        }
+        #expect(await server.mailboxes(of: secondID) == ["mb-drafts"])
+        #expect(try await backend.draft(for: secondID, sourceID: Self.sourceID) == second)
+        #expect(try await backend.localDraftAttachments(for: second, sourceID: Self.sourceID).count == 1)
+
+        try await backend.discard(draftID: "draft-1", confirmedRemoteID: secondID, sourceID: Self.sourceID)
+        #expect(await server.mailboxes(of: secondID) == nil)
+        #expect(try await backend.draft(for: "draft-1", sourceID: Self.sourceID) == nil)
+    }
+
+    @Test("a version saved while a discard is on its way to the server is kept")
+    func draftSavedDuringDiscardIsKept() async throws {
+        let server = FakeJMAPServer()
+        let backend = server.makeBackend()
+        try await backend.connect()
+        let first = try await backend.save(draft: Self.newDraft(on: backend))
+        let firstID = try #require(first.remoteID)
+        var edit = first
+        edit.htmlBody = "<p>Second</p>"
+        let edited = edit
+        await server.interruptNextDestroy { _ = try await backend.save(draft: edited) }
+
+        try await backend.discard(draftID: "draft-1", confirmedRemoteID: firstID, sourceID: Self.sourceID)
+
+        let second = try #require(await backend.draft(for: "draft-1", sourceID: Self.sourceID))
+        #expect(second.htmlBody == "<p>Second</p>")
+        #expect(try await server.mailboxes(of: #require(second.remoteID)) == ["mb-drafts"])
+        #expect(try await backend.localDraftAttachments(for: second, sourceID: Self.sourceID).count == 1)
+    }
+
+    @Test("discarding the confirmed server draft works after a restart, when nothing is staged")
+    func discardAfterRestartDestroysConfirmedDraft() async throws {
+        let server = FakeJMAPServer()
+        let earlier = server.makeBackend()
+        try await earlier.connect()
+        let remoteID = try #require(await earlier.save(draft: Self.newDraft(on: earlier)).remoteID)
+        let backend = server.makeBackend()
+        try await backend.connect()
+
+        try await backend.discard(draftID: "draft-1", confirmedRemoteID: remoteID, sourceID: Self.sourceID)
+
+        #expect(await server.mailboxes(of: remoteID) == nil)
+    }
 }
