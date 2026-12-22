@@ -1809,19 +1809,8 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
 
         do {
             for messageID in messageIDs {
-                let existingCategories: [String]
-                if let cached = try await store.message(
-                    accountID: account.id,
-                    mailboxKey: scope.mailboxKey,
-                    messageID: messageID
-                ) {
-                    existingCategories = cached.labels
-                } else {
-                    let remote = try await client.fetchMessage(id: messageID, scope: scope, includeBody: false)
-                    existingCategories = remote.categories ?? []
-                }
-
-                var updated = existingCategories
+                // The update replaces the whole list, and the cached copy may miss categories added in Outlook.
+                var updated = try await client.fetchMessage(id: messageID, scope: scope, includeBody: false).categories ?? []
                 if isEnabled {
                     for name in targetNames where !updated.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
                         updated.append(name)

@@ -700,4 +700,33 @@ struct MicrosoftGraphDataSafetyTests {
         }
         #expect(try await Self.subjects(in: "inbox", fixture) == ["Subject a"])
     }
+
+    // MARK: Categories
+
+    @Test("a label change starts from the categories on the server, not the cached ones")
+    func labelChangeKeepsServerCategories() async throws {
+        func onServer(_ id: String) -> MicrosoftGraphMessage {
+            MicrosoftGraphMessage(
+                id: id, conversationId: "conv-\(id)", parentFolderId: "inbox", subject: id,
+                receivedDateTime: "2026-12-01T10:00:00Z", categories: ["A", "B"]
+            )
+        }
+        let fixture = try await Self.makeFixture { client in
+            await client.seedMessages([onServer("adding"), onServer("removing")], scopeKey: "me")
+        }
+        // B was added in Outlook after the last sync of this folder.
+        try await fixture.store.upsertMessages(["adding", "removing"].map { id in
+            var header = onServer(id).toMessageHeader(fallbackFolderID: "inbox")
+            header.labels = ["A"]
+            return header
+        }, accountID: fixture.accountID, mailboxKey: "me")
+
+        try await fixture.backend.setLabels(["C"], isEnabled: true, for: ["adding"], sourceID: fixture.source)
+        try await fixture.backend.setLabels(["A"], isEnabled: false, for: ["removing"], sourceID: fixture.source)
+        for (id, expected) in [("adding", ["A", "B", "C"]), ("removing", ["B"])] {
+            #expect(try await fixture.client.fetchMessage(id: id, scope: .me, includeBody: false).categories == expected)
+            let cached = try await fixture.store.message(accountID: fixture.accountID, mailboxKey: "me", messageID: id)
+            #expect(cached?.labels == expected)
+        }
+    }
 }
