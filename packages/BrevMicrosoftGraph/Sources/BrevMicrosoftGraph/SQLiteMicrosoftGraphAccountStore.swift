@@ -86,10 +86,9 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         do {
             try configureAndMigrate(onKeyRecovery: onKeyRecovery)
         } catch let error as MicrosoftGraphAccountStoreError {
-            sqlite3_close(pointer)
+            // deinit closes the connection. It also runs when this initializer throws.
             throw error
         } catch {
-            sqlite3_close(pointer)
             throw MicrosoftGraphAccountStoreError.migrationFailed
         }
     }

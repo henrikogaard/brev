@@ -78,11 +78,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                 }
             }
         } catch {
-            if let readDatabase {
-                sqlite3_close(readDatabase)
-                self.readDatabase = nil
-            }
-            sqlite3_close(pointer)
+            // deinit closes the connections. It also runs when this initializer throws.
             if error is LocalStoreCipherError {
                 throw error
             }

@@ -269,13 +269,9 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         database = pointer
         sqlite3_busy_timeout(pointer, 3000)
 
-        do {
-            try configureAndMigrate(isDiskBacked: true)
-            Self.applyDatabaseFileProtection(databaseURL: databaseURL)
-        } catch {
-            sqlite3_close(pointer)
-            throw error
-        }
+        // deinit closes the connection. It also runs when this initializer throws from here on.
+        try configureAndMigrate(isDiskBacked: true)
+        Self.applyDatabaseFileProtection(databaseURL: databaseURL)
     }
 
     /// Creates an isolated in-memory (`:memory:`) SQLite JMAP cache for unit tests.
@@ -296,12 +292,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         database = pointer
         sqlite3_busy_timeout(pointer, 3000)
 
-        do {
-            try configureAndMigrate(isDiskBacked: false)
-        } catch {
-            sqlite3_close(pointer)
-            throw error
-        }
+        try configureAndMigrate(isDiskBacked: false)
     }
 
     deinit {
