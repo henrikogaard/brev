@@ -11155,17 +11155,6 @@
         }
       }
     },
-    "Remove account %@ from Brev": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fjern kontoen %@ fra Brev"
-          }
-        }
-      }
-    },
     "Remove account?": {
       "extractionState": "manual",
       "localizations": {
@@ -16425,6 +16414,105 @@
           "stringUnit": {
             "state": "translated",
             "value": "1 usynkronisert endring går tapt."
+          }
+        }
+      }
+    },
+    "%lld mail drafts and changes exist only on this device and will be lost.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld mail draft or change exists only on this device and will be lost."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld mail drafts and changes exist only on this device and will be lost."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld e-postutkast eller -endring finnes bare på denne enheten og går tapt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld e-postutkast og -endringer finnes bare på denne enheten og går tapt."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld unsynced calendar, contact and task changes will be lost.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld unsynced calendar, contact or task change will be lost."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld unsynced calendar, contact and task changes will be lost."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld usynkronisert endring i kalender, kontakter eller oppgaver går tapt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld usynkroniserte endringer i kalender, kontakter og oppgaver går tapt."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Brev cannot count this account's unsynced mail right now. Drafts and changes that exist only on this device will be lost.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev cannot count this account's unsynced mail right now. Drafts and changes that exist only on this device will be lost."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kan ikke telle usynkronisert e-post for denne kontoen akkurat nå. Utkast og endringer som bare finnes på denne enheten, går tapt."
           }
         }
       }

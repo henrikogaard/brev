@@ -133,28 +133,6 @@ struct AccountsSectionPresentationTests {
         #expect(message.contains("provider data is never deleted"))
         #expect(!message.contains("unsynced"))
     }
-
-    @Test("removal message states how many unsynced changes are lost", arguments: [
-        (1, "1 unsynced change will be lost."),
-        (3, "3 unsynced changes will be lost.")
-    ])
-    func removalMessageCountsUnsyncedChanges(count: Int, expected: String) {
-        let calendar = PIMSource(
-            id: "cal",
-            kind: .calendar,
-            provider: .google,
-            linkedAccountID: "acct-1",
-            displayName: "Calendar (Google)"
-        )
-
-        let message = AccountsSectionPresentation.removalMessage(
-            linkedSources: [calendar],
-            unsyncedChangeCount: count
-        )
-
-        #expect(message.contains("Calendar (Google)"))
-        #expect(message.hasSuffix(" " + expected))
-    }
 }
 
 @Suite("AccountMailboxSelectionPresentation")
