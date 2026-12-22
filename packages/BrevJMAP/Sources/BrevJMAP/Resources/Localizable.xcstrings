@@ -527,6 +527,23 @@
           }
         }
       }
+    },
+    "The message may have been delivered, but the JMAP server did not confirm it. Check Sent before trying again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The message may have been delivered, but the JMAP server did not confirm it. Check Sent before trying again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingen kan ha blitt levert, men JMAP-tjeneren bekreftet det ikke. Sjekk Sendt før du prøver igjen."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

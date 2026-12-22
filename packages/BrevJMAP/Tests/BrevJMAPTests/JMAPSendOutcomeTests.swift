@@ -1,0 +1,144 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+import BrevBackend
+@testable import BrevJMAP
+import Foundation
+import Testing
+
+@Suite("JMAP send outcome")
+struct JMAPSendOutcomeTests {
+    /// What happens to the reply after the server has accepted the submission.
+    enum LostReply: CaseIterable, Sendable {
+        case timeout, connectionLost, badGateway, gatewayTimeout, proxyPage, missingSubmission
+
+        func apply(to reply: JMAPHTTPResponse) throws -> JMAPHTTPResponse {
+            func response(_ status: Int, _ body: Data) -> JMAPHTTPResponse {
+                JMAPHTTPResponse(statusCode: status, body: body, finalURL: reply.finalURL)
+            }
+            switch self {
+            case .timeout: throw URLError(.timedOut)
+            case .connectionLost: throw URLError(.networkConnectionLost)
+            case .badGateway: return response(502, Data())
+            case .gatewayTimeout: return response(504, Data())
+            case .proxyPage: return response(200, Data("<html>Please sign in</html>".utf8))
+            case .missingSubmission:
+                let decoded = try JSONDecoder().decode(JMAPResponse.self, from: reply.body)
+                let truncated = JMAPResponse(
+                    methodResponses: decoded.methodResponses.filter { $0.callID != "sub0" }, sessionState: "s1"
+                )
+                return try response(200, JSONEncoder().encode(truncated))
+            }
+        }
+    }
+
+    private static func isSubmission(_ request: JMAPRequest) -> Bool {
+        request.methodCalls.contains { $0.name == "EmailSubmission/set" }
+    }
+
+    private static func connectedBackend(to server: FakeJMAPServer) async throws -> JMAPBackend {
+        let backend = JMAPBackend(
+            account: FakeJMAPServer.account,
+            sessionURL: FakeJMAPServer.sessionURL,
+            tokenProvider: StaticJMAPAccessTokenProvider(token: "test-token"),
+            transport: FakeJMAPURLProtocol.makeTransport(for: server)
+        )
+        try await backend.connect()
+        return backend
+    }
+
+    private static func savedDraft(on backend: JMAPBackend) async throws -> Draft {
+        let attachmentID = try await backend.uploadAttachment(
+            draftID: "draft-1", data: Data("minutes".utf8), filename: "minutes.txt", mimeType: "text/plain"
+        )
+        return try await backend.save(draft: Draft(
+            id: "draft-1",
+            to: [Correspondent(email: "ola@example.net")],
+            subject: "Minutes",
+            htmlBody: "<p>Attached</p>",
+            attachmentIDs: [attachmentID]
+        ))
+    }
+
+    @Test("a reply lost after the submission reports unknown delivery and keeps the draft", arguments: LostReply.allCases)
+    func lostReplyReportsUnknownDelivery(_ lost: LostReply) async throws {
+        let server = FakeJMAPServer()
+        let backend = try await Self.connectedBackend(to: server)
+        let saved = try await Self.savedDraft(on: backend)
+        await server.alterReplies { request, reply in
+            Self.isSubmission(request) ? try lost.apply(to: reply) : reply
+        }
+
+        let error = await #expect(throws: MailBackendError.self) { _ = try await backend.send(draft: saved) }
+
+        guard case .backendSpecific(let message) = error else {
+            Issue.record("Expected unknown delivery, got \(String(describing: error))")
+            return
+        }
+        #expect(message.contains("may have been delivered"))
+        #expect(message.contains("Check Sent before trying again"))
+        #expect(await server.submissions.count == 1)
+        // The delivered copy, the saved draft and its attachment all stay available.
+        #expect(await server.destroyedIDs.isEmpty)
+        #expect(try await backend.draft(for: #require(saved.remoteID)) == saved)
+        #expect(try await backend.localDraftAttachments(for: saved).map(\.filename) == ["minutes.txt"])
+    }
+
+    @Test(
+        "a request that never reached the server stays a retryable network error",
+        arguments: [URLError.Code.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed]
+    )
+    func undispatchedRequestStaysRetryable(_ code: URLError.Code) async throws {
+        let server = FakeJMAPServer()
+        let backend = try await Self.connectedBackend(to: server)
+        let saved = try await Self.savedDraft(on: backend)
+        await server.failRequests { if Self.isSubmission($0) { throw URLError(code) } }
+
+        let error = await #expect(throws: MailBackendError.self) { _ = try await backend.send(draft: saved) }
+        #expect(error?.isNetwork == true)
+        #expect(await server.submissions.isEmpty)
+
+        await server.failRequests(nil)
+        let result = try await backend.send(draft: saved)
+        #expect(result.warnings.isEmpty)
+        #expect(await server.submissions.count == 1)
+    }
+
+    @Test("an explicit rejection stays an ordinary failure and removes the unsent copy")
+    func explicitRejectionStaysOrdinaryFailure() async throws {
+        let server = FakeJMAPServer()
+        let backend = try await Self.connectedBackend(to: server)
+        let saved = try await Self.savedDraft(on: backend)
+        await server.alterReplies { request, reply in
+            guard Self.isSubmission(request) else { return reply }
+            let accepted = try JSONDecoder().decode(JMAPResponse.self, from: reply.body)
+            let rejected = JMAPInvocation(
+                name: "EmailSubmission/set",
+                arguments: [
+                    "accountId": .string("u1"),
+                    "notCreated": .object(["send": .object(["type": .string("forbiddenToSend")])])
+                ],
+                callID: "sub0"
+            )
+            let body = JMAPResponse(methodResponses: [accepted.methodResponses[0], rejected], sessionState: "s1")
+            return try JMAPHTTPResponse(statusCode: 200, body: JSONEncoder().encode(body), finalURL: reply.finalURL)
+        }
+
+        let error = await #expect(throws: MailBackendError.self) { _ = try await backend.send(draft: saved) }
+
+        #expect(error?.localizedDescription.contains("forbiddenToSend") == true)
+        #expect(error?.localizedDescription.contains("may have been delivered") == false)
+        let destroyed = await server.destroyedIDs
+        #expect(destroyed.count == 1)
+        #expect(destroyed.first != saved.remoteID)
+    }
+}

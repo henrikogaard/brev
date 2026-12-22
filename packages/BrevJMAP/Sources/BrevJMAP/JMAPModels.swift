@@ -123,8 +123,12 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
     case serverError(statusCode: Int)
     /// Server returned an unexpected HTTP status code.
     case httpError(statusCode: Int)
-    /// Underlying network transport failure.
+    /// The request could not reach the server.
     case networkFailure
+    /// The connection failed after the server may have received the request.
+    case responseLost
+    /// A message was handed over for submission, but the server did not confirm the outcome.
+    case deliveryOutcomeUnknown
     /// Server returned malformed or unreadable JMAP JSON.
     case invalidResponse
     /// Session resource did not advertise a primary JMAP mail account.
@@ -197,8 +201,13 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
             String(localized: "The JMAP server is temporarily unavailable (HTTP \(statusCode)).", bundle: .module)
         case .httpError(let statusCode):
             String(localized: "The JMAP server rejected the request (HTTP \(statusCode)).", bundle: .module)
-        case .networkFailure:
+        case .networkFailure, .responseLost:
             String(localized: "Brev could not reach the JMAP server.", bundle: .module)
+        case .deliveryOutcomeUnknown:
+            String(
+                localized: "The message may have been delivered, but the JMAP server did not confirm it. Check Sent before trying again.",
+                bundle: .module
+            )
         case .invalidResponse:
             String(localized: "The JMAP server returned a response Brev could not read.", bundle: .module)
         case .missingPrimaryMailAccount:
@@ -248,7 +257,7 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
             .rateLimited(retryAfter: retryAfter)
         case .notFound(let id):
             .notFound(id: id)
-        case .networkFailure, .serverError:
+        case .networkFailure, .responseLost, .serverError:
             .network(underlying: localizedDescription)
         case .uploadTooLarge:
             .quotaExceeded
