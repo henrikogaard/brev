@@ -136,7 +136,7 @@ jobs:
           fi
 
       - name: Tuist install
-        run: mise exec -- tuist install
+        uses: ./.github/actions/tuist-install
 
       - name: Tuist generate
         run: mise exec -- tuist generate --no-open

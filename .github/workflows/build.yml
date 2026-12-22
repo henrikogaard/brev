@@ -43,7 +43,7 @@ jobs:
           fi
 
       - name: Tuist install
-        run: mise exec -- tuist install
+        uses: ./.github/actions/tuist-install
 
       - name: Tuist generate
         run: mise exec -- tuist generate --no-open
@@ -510,6 +510,9 @@ jobs:
 
       - name: Install ripgrep
         run: brew install ripgrep
+
+      - name: Test the Tuist install retry
+        run: .github/actions/tuist-install/test-retry.sh
 
       - name: Repository self-tests
         run: scripts/test.sh --self-tests-only

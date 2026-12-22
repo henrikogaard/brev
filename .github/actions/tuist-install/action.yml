@@ -1,0 +1,17 @@
+name: Tuist install
+description: Resolve Tuist dependencies with a cached Sparkle archive and up to three attempts.
+
+runs:
+  using: composite
+  steps:
+    # SwiftPM keeps downloaded binary archives here and checks each one against
+    # the checksum in its package manifest before use, also when it is cached.
+    - name: Cache SwiftPM binary artifacts
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/Library/Caches/org.swift.swiftpm/artifacts
+        key: swiftpm-artifacts-${{ runner.os }}-${{ hashFiles('Tuist/Package.swift') }}
+
+    - name: Resolve dependencies
+      shell: bash
+      run: .github/actions/tuist-install/retry.sh mise exec -- tuist install
