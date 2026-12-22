@@ -4,6 +4,11 @@ All notable changes to Brev are documented here.
 
 ## [Unreleased]
 
+- Files added after the first Gmail draft save now reopen with the message. An old editor can no longer discard a replacement draft with a different Gmail ID (#278, #281, #284).
+- If Gmail accepts a send without confirming the message ID, Brev keeps the draft so you can check Sent before trying again (#284).
+- Sign-in codes and links now expire while a panel or confirmation is open, including after your Mac wakes up (#239).
+- Once Brev records a successful task copy, retrying the offline move only removes the original if its version still matches (#3).
+
 - Send Later now holds changed or unverifiable IMAP drafts for review. Canceling a schedule keeps newer edits intact (#278, #284).
 - If the connection drops before a queued send is confirmed, Brev asks you to check Sent before trying again. Settings keeps the warning visible if a retry fails (#281, #284).
 - Brev checks the original delivery time before showing a sign-in code or link, even when downloading the message takes a while (#239).
