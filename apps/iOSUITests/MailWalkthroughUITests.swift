@@ -102,6 +102,10 @@ final class MailWalkthroughUITests: XCTestCase {
         body.typeText("bold words")
         try capture("compose-filled")
         app.buttons["Send"].firstMatch.tap()
+        // The recipient is outside the demo account's domain, so Brev asks first.
+        let sendAnyway = app.alerts.buttons["Send Anyway"]
+        XCTAssertTrue(sendAnyway.waitForExistence(timeout: 10), "Brev does not ask about an external recipient")
+        sendAnyway.tap()
         // Undo Send holds the message for five seconds first.
         XCTAssertTrue(field("Subject").waitForNonExistence(timeout: 40), "Compose stays open after Send")
 
@@ -243,7 +247,8 @@ final class MailWalkthroughUITests: XCTestCase {
 
     private func openMessage(containing text: String) {
         XCTAssertTrue(row(containing: text).waitForExistence(timeout: 15), "\(text) is not in the list")
-        row(containing: text).tap()
+        // The upper half of a thread row also holds the message count, which expands the thread. Tap the preview.
+        row(containing: text).coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.8)).tap()
     }
 
     private func startMessage(subject: String) throws {
