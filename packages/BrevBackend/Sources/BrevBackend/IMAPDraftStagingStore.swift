@@ -101,7 +101,7 @@ public protocol IMAPDraftStagingStore: Sendable {
     /// Lists each draft once, by its local ID. Superseded server aliases are skipped.
     func localDrafts(accountID: BrevAccount.ID) async -> [IMAPLocalDraft]
     /// Stage an edit before its upload. Returns false if another editor saved a
-    /// newer server revision or owns the UID.
+    /// newer server revision or owns the UID, or if the edit could not be written.
     func stageBeforeUpload(_ draft: Draft, accountID: BrevAccount.ID, uidValidity: Int?) async -> Bool
     /// Compare and stage an uploaded revision. Returns false if the draft changed meanwhile.
     func replaceDraft(
@@ -216,13 +216,16 @@ struct IMAPStagedDraft: Sendable, Codable {
     }
 }
 
-/// The rules both stores share. A record is kept under its local ID and, while
-/// the UID still names its server copy, under that UID too.
+/// The rules both stores share. A record is kept under its local ID, and that
+/// copy is the truth. While the UID still names its server copy, the record is
+/// also kept under the UID. That copy only leads to the local ID, because a write
+/// that stopped halfway, or an earlier version, can leave an older text there.
 private protocol IMAPStagedDraftStorage: Actor {
     var uidValidityByFolder: [BrevAccount.ID: [Folder.ID: Int]] { get set }
     func read(_ key: Draft.ID, accountID: BrevAccount.ID) -> IMAPStagedDraft?
-    /// Writing with `keepsDate` leaves the time of the last save alone.
-    func write(_ record: IMAPStagedDraft, key: Draft.ID, accountID: BrevAccount.ID, keepsDate: Bool)
+    /// Writing with `keepsDate` leaves the time of the last save alone. Returns false on a full disk.
+    @discardableResult
+    func write(_ record: IMAPStagedDraft, key: Draft.ID, accountID: BrevAccount.ID, keepsDate: Bool) -> Bool
     func delete(_ key: Draft.ID, accountID: BrevAccount.ID)
     func keys(accountID: BrevAccount.ID) -> [Draft.ID]
     func attachment(accountID: BrevAccount.ID, attachmentID: String) -> IMAPDraftStagedAttachment?
@@ -240,35 +243,68 @@ private extension IMAPStagedDraftStorage {
     }
 
     func find(_ key: Draft.ID, accountID: BrevAccount.ID) -> IMAPStagedDraft? {
-        guard let record = read(key, accountID: accountID),
-              key == record.draft.id || indexedUID(record, accountID: accountID) != nil else { return nil }
-        return record
+        let record = read(key, accountID: accountID)
+        if record?.draft.id == key { return record }
+        let indexed = record.flatMap { indexedUID($0, accountID: accountID) == nil ? nil : $0 }
+        if let indexed, let current = read(indexed.draft.id, accountID: accountID),
+           indexedUID(current, accountID: accountID) == key { return current }
+        // An older copy still proves who owns the files that were uploaded under this UID.
+        return findUnindexed(key, accountID: accountID) ?? indexed
     }
 
-    func store(_ record: IMAPStagedDraft, accountID: BrevAccount.ID) {
-        write(record, key: record.draft.id, accountID: accountID, keepsDate: false)
-        guard let uid = indexedUID(record, accountID: accountID), uid != record.draft.id else { return }
-        if read(uid, accountID: accountID) != nil, find(uid, accountID: accountID) == nil {
-            dropIndex(uid, accountID: accountID)
+    /// The draft whose UID was never written to the index, because the disk was full or the app stopped.
+    func findUnindexed(_ uid: Draft.ID, accountID: BrevAccount.ID) -> IMAPStagedDraft? {
+        guard isServerReference(uid) else { return nil }
+        for key in keys(accountID: accountID) where !isServerReference(key) {
+            if let record = read(key, accountID: accountID), record.draft.id == key,
+               indexedUID(record, accountID: accountID) == uid { return record }
         }
+        return nil
+    }
+
+    func isServerReference(_ key: Draft.ID) -> Bool { (try? IMAPSMTPBackend.messageReference(from: key)) != nil }
+
+    /// The draft whose server copy this UID names now. Older copies and listing placeholders own nothing.
+    func owner(of uid: Draft.ID, accountID: BrevAccount.ID) -> Draft.ID? {
+        guard let found = find(uid, accountID: accountID)?.draft, !isIMAPListingPlaceholder(found) else { return nil }
+        let current = read(found.id, accountID: accountID)?.draft ?? found
+        return current.remoteID == uid ? current.id : nil
+    }
+
+    /// Returns false if the text could not be written. Then what was stored before is untouched.
+    @discardableResult
+    func store(_ record: IMAPStagedDraft, accountID: BrevAccount.ID) -> Bool {
+        guard write(record, key: record.draft.id, accountID: accountID, keepsDate: false) else { return false }
+        guard let uid = indexedUID(record, accountID: accountID), uid != record.draft.id else { return true }
+        // Another draft's older copy may still lead to files that were uploaded under this UID.
+        if let old = read(uid, accountID: accountID), old.draft.id != record.draft.id,
+           !dropIndex(uid, accountID: accountID) { return true }
         write(record, key: uid, accountID: accountID, keepsDate: false)
+        return true
     }
 
     /// Removes a UID from the index. Files uploaded under it move to the draft's local ID, which proves
-    /// their owner when the UID belongs to another message.
-    func dropIndex(_ uid: Draft.ID, accountID: BrevAccount.ID) {
-        guard let record = read(uid, accountID: accountID), record.draft.id != uid else { return }
-        for id in record.draft.attachmentIDs {
+    /// their owner when the UID belongs to another message. Returns false, and keeps the UID, if a file
+    /// could not be moved.
+    @discardableResult
+    func dropIndex(_ uid: Draft.ID, accountID: BrevAccount.ID) -> Bool {
+        guard let record = read(uid, accountID: accountID), record.draft.id != uid else { return true }
+        let localID = record.draft.id
+        // The older copy under the UID can lack files that were added after it.
+        let attachmentIDs = record.draft.attachmentIDs + (read(localID, accountID: accountID)?.draft.attachmentIDs ?? [])
+        for id in Set(attachmentIDs) {
             guard let file = attachment(accountID: accountID, attachmentID: id), file.draftID == uid else { continue }
             setAttachment(
                 IMAPDraftStagedAttachment(
-                    id: file.id, draftID: record.draft.id, filename: file.filename, mimeType: file.mimeType,
+                    id: file.id, draftID: localID, filename: file.filename, mimeType: file.mimeType,
                     data: file.data, isInline: file.isInline, contentID: file.contentID
                 ),
                 accountID: accountID
             )
+            guard attachment(accountID: accountID, attachmentID: id)?.draftID == localID else { return false }
         }
         delete(uid, accountID: accountID)
+        return true
     }
 
     /// The record for a local write. It is unsynced unless the server already has the same content.
@@ -285,32 +321,34 @@ private extension IMAPStagedDraftStorage {
     }
 
     func stageLocally(_ draft: Draft, accountID: BrevAccount.ID, uidValidity: Int?, ifMatching expected: Draft?) -> Bool {
-        let record = localRecord(draft, accountID: accountID, uidValidity: uidValidity)
-        guard sameIMAPDraft(read(draft.id, accountID: accountID)?.draft, expected),
-              expected == nil || expected?.remoteID == draft.remoteID else { return false }
-        if let uid = indexedUID(record, accountID: accountID), let owner = find(uid, accountID: accountID),
-           !sameIMAPDraft(owner.draft, expected) { return false }
-        store(record, accountID: accountID)
-        return sameIMAPDraft(read(draft.id, accountID: accountID)?.draft, draft)
+        sameIMAPDraft(read(draft.id, accountID: accountID)?.draft, expected)
+            && stageEdit(draft, accountID: accountID, uidValidity: uidValidity)
     }
 
     func stageEdit(_ draft: Draft, accountID: BrevAccount.ID, uidValidity: Int?) -> Bool {
         let current = read(draft.id, accountID: accountID)?.draft
         guard current == nil || current?.remoteID == draft.remoteID else { return false }
         let record = localRecord(draft, accountID: accountID, uidValidity: uidValidity)
-        if let uid = indexedUID(record, accountID: accountID), let owner = find(uid, accountID: accountID)?.draft,
-           !sameIMAPDraft(owner, current), !isIMAPListingPlaceholder(owner) { return false }
-        store(record, accountID: accountID)
-        return true
+        if let uid = indexedUID(record, accountID: accountID), let owner = owner(of: uid, accountID: accountID),
+           owner != draft.id { return false }
+        return store(record, accountID: accountID)
     }
 
+    /// The server has this text. If it cannot be written here, the older copy goes, so that it is
+    /// neither shown nor taken for another editor's work.
     func storeUploaded(_ draft: Draft, accountID: BrevAccount.ID, uidValidity: Int?, ifMatching expected: Draft?) -> Bool {
         let current = read(draft.id, accountID: accountID)
         guard sameIMAPDraft(current?.draft, expected) else { return false }
         let former = current?.server.formerRemoteID
-        store(IMAPStagedDraft(draft, server: IMAPDraftServerState(
+        let record = IMAPStagedDraft(draft, server: IMAPDraftServerState(
             uidValidity: uidValidity, formerRemoteID: former == draft.remoteID ? nil : former
-        )), accountID: accountID)
+        ))
+        if !store(record, accountID: accountID) {
+            if let uid = current?.draft.remoteID, read(uid, accountID: accountID)?.draft.id == draft.id {
+                dropIndex(uid, accountID: accountID)
+            }
+            delete(draft.id, accountID: accountID)
+        }
         return true
     }
 
@@ -353,14 +391,13 @@ private extension IMAPStagedDraftStorage {
 
     func remove(accountID: BrevAccount.ID, draftID: Draft.ID) {
         var ids: Set<Draft.ID> = [draftID]
-        if let stored = find(draftID, accountID: accountID)?.draft {
-            ids.insert(stored.id)
-            if let uid = stored.remoteID, (read(uid, accountID: accountID)?.draft.id ?? stored.id) == stored.id {
-                ids.insert(uid)
-            }
-        } else {
-            // The UID can still index a draft from before the folder was renumbered. That draft stays.
-            dropIndex(draftID, accountID: accountID)
+        if let stored = find(draftID, accountID: accountID) {
+            ids.insert(stored.draft.id)
+            if let uid = indexedUID(stored, accountID: accountID),
+               (read(uid, accountID: accountID)?.draft.id ?? stored.draft.id) == stored.draft.id { ids.insert(uid) }
+        } else if !dropIndex(draftID, accountID: accountID) {
+            // The UID still leads to a draft from before the folder was renumbered. That draft stays.
+            return
         }
         for id in ids {
             delete(id, accountID: accountID)
@@ -467,9 +504,10 @@ public actor InMemoryIMAPDraftStagingStore: IMAPDraftStagingStore, IMAPStagedDra
         recordsByIDByAccount[accountID]?[key]
     }
 
-    fileprivate func write(_ record: IMAPStagedDraft, key: Draft.ID, accountID: BrevAccount.ID, keepsDate: Bool) {
+    fileprivate func write(_ record: IMAPStagedDraft, key: Draft.ID, accountID: BrevAccount.ID, keepsDate: Bool) -> Bool {
         recordsByIDByAccount[accountID, default: [:]][key] = record
         if !keepsDate { savedAtByIDByAccount[accountID, default: [:]][key] = Date() }
+        return true
     }
 
     fileprivate func delete(_ key: Draft.ID, accountID: BrevAccount.ID) {
@@ -490,9 +528,16 @@ public actor InMemoryIMAPDraftStagingStore: IMAPDraftStagingStore, IMAPStagedDra
 public actor FileIMAPDraftStagingStore: IMAPDraftStagingStore, IMAPStagedDraftStorage {
     fileprivate var uidValidityByFolder: [BrevAccount.ID: [Folder.ID: Int]] = [:]
     private let rootDirectory: URL
+    private let writeFile: @Sendable (Data, URL) throws -> Void
 
     public init(rootDirectory: URL) {
+        self.init(rootDirectory: rootDirectory) { try $0.write(to: $1, options: .atomic) }
+    }
+
+    /// Lets a test refuse writes, as a full disk does.
+    init(rootDirectory: URL, writeFile: @escaping @Sendable (Data, URL) throws -> Void) {
         self.rootDirectory = rootDirectory
+        self.writeFile = writeFile
     }
 
     public func draft(accountID: BrevAccount.ID, draftID: Draft.ID) -> Draft? {
@@ -565,7 +610,7 @@ public actor FileIMAPDraftStagingStore: IMAPDraftStagingStore, IMAPStagedDraftSt
                 withIntermediateDirectories: true
             )
             let data = try JSONEncoder().encode(attachment)
-            try data.write(to: url, options: .atomic)
+            try writeFile(data, url)
         } catch {
             return
         }
@@ -591,7 +636,7 @@ public actor FileIMAPDraftStagingStore: IMAPDraftStagingStore, IMAPStagedDraftSt
         return try? JSONDecoder().decode(IMAPStagedDraft.self, from: data)
     }
 
-    fileprivate func write(_ record: IMAPStagedDraft, key: Draft.ID, accountID: BrevAccount.ID, keepsDate: Bool) {
+    fileprivate func write(_ record: IMAPStagedDraft, key: Draft.ID, accountID: BrevAccount.ID, keepsDate: Bool) -> Bool {
         let url = draftURL(accountID: accountID, draftID: key)
         let savedAt = keepsDate ? modificationDate(of: url) : nil
         do {
@@ -599,11 +644,12 @@ public actor FileIMAPDraftStagingStore: IMAPDraftStagingStore, IMAPStagedDraftSt
                 at: draftsDirectory(accountID: accountID),
                 withIntermediateDirectories: true
             )
-            try JSONEncoder().encode(record).write(to: url, options: .atomic)
+            try writeFile(JSONEncoder().encode(record), url)
         } catch {
-            return
+            return false
         }
         if let savedAt { try? FileManager.default.setAttributes([.modificationDate: savedAt], ofItemAtPath: url.path) }
+        return true
     }
 
     fileprivate func delete(_ key: Draft.ID, accountID: BrevAccount.ID) {
