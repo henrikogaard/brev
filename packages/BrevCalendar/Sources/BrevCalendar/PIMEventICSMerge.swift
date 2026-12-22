@@ -18,19 +18,23 @@ extension PIMEventICSWriter {
     /// Compares `event` with `event.rawPayload`, the object the edit started from, and rewrites
     /// only the properties that changed, in the component the event came from. Everything else in
     /// `document` keeps its original text: other occurrences, time zones, alarms and properties
-    /// Brev does not read. Without a usable `document` the event is written on its own.
-    static func calendarData(for event: PIMEvent, into document: String?, dtstamp: Date = Date()) -> String {
-        guard let document, var root = PIMICSComponent(calendar: document) else {
-            return vcalendar(for: event, dtstamp: dtstamp)
-        }
+    /// Brev does not read.
+    ///
+    /// - Parameter addingOccurrence: Whether an occurrence that `document` does not list still follows
+    ///   the series, and so becomes a changed occurrence beside it.
+    /// - Returns: `nil` when `document` does not hold the event. Writing the event on its own would
+    ///   then replace everything else in the object.
+    static func calendarData(
+        for event: PIMEvent, into document: String, addingOccurrence: Bool = true, dtstamp: Date = Date()
+    ) -> String? {
+        guard var root = PIMICSComponent(calendar: document) else { return nil }
         let parsed = ICSParser.parseEvents(from: document)
         let slots = root.indices(of: "VEVENT")
         guard slots.count == parsed.count, let index = parsed.firstIndex(where: event.isStored(as:)),
               let component = root[slots[index]] else {
-            guard let recurrenceID = event.recurrenceID,
+            guard addingOccurrence, let recurrenceID = event.recurrenceID,
                   parsed.contains(where: { $0.recurrenceID == nil && $0.uid == event.uid })
-            else { return vcalendar(for: event, dtstamp: dtstamp) }
-            // This occurrence still follows the series. Add it beside the series instead of replacing it.
+            else { return nil }
             var series = event
             series.recurrenceID = nil
             series.rawPayload = document

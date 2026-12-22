@@ -239,7 +239,7 @@ extension PIMTaskICSWriter {
 
     /// The component `task` was read from. A series and its changed occurrences differ only in
     /// `RECURRENCE-ID`; every other field can be part of the edit.
-    private static func editedComponent(for task: PIMTask, in parsed: [ICSParser.ParsedTask]) -> Int? {
+    static func editedComponent(for task: PIMTask, in parsed: [ICSParser.ParsedTask]) -> Int? {
         let occurrences = parsed.indices.filter { parsed[$0].recurrenceID == task.recurrenceID }
         return closestComponent(to: task, in: parsed, among: occurrences)
     }

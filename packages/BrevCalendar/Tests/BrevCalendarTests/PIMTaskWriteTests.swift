@@ -210,7 +210,7 @@ struct PIMTaskWriteTests {
         title: String? = "Buy milk",
         status: PIMTaskStatus = .needsAction
     ) -> PIMTask {
-        PIMTask(
+        var task = PIMTask(
             id: PIMTask.makeID(
                 collectionID: collectionID,
                 providerItemKey: providerItemKey
@@ -223,6 +223,9 @@ struct PIMTaskWriteTests {
             title: title,
             status: status
         )
+        // A cached CalDAV task always keeps the object it was read from.
+        if providerItemKey.hasPrefix("https://") { task.rawPayload = PIMTaskICSWriter.vcalendar(for: task) }
+        return task
     }
 
     private static func makeService(

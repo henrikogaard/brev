@@ -614,7 +614,8 @@ public enum PIMEventICSWriter {
         if let raw = master.rawPayload,
            !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let parsed = parseDocument(from: raw)
-            if parsed.segments.contains(where: isMasterSegment) {
+            // An object can hold changed occurrences without their series, for a guest invited to those only.
+            if parsed.segments.contains(where: { if case .vevent = $0 { true } else { false } }) {
                 return parsed
             }
         }
