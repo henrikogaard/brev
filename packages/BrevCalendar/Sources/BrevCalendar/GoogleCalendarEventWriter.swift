@@ -134,7 +134,7 @@ public struct GoogleCalendarEventWriter: Sendable {
         var request = try jsonRequest(url: url, method: "POST", accessToken: accessToken)
         request.httpBody = try body(for: event)
         let (data, response) = try await send(request)
-        try requireSuccess(response, allowed: 200 ..< 300)
+        try requireSuccess(response, allowed: [200, 201])
         return try parseResult(data)
     }
 

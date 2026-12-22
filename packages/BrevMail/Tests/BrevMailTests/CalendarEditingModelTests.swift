@@ -94,6 +94,7 @@ struct CalendarEditingModelTests {
         }
 
         private(set) var calls: [Call] = []
+        var rejectCreate = false
         var offlineWriteQueue: PIMOfflineWriteQueue?
         var onReplay: (@Sendable (PIMSource.ID) async -> PIMOfflineWriteReplaySummary)?
 
@@ -111,6 +112,7 @@ struct CalendarEditingModelTests {
             source: PIMSource
         ) async throws -> PIMEvent {
             calls.append(.create(event, collection.id))
+            if rejectCreate { throw PIMEventWriteService.WriteError.conflict }
             return event
         }
 
@@ -542,8 +544,8 @@ struct CalendarEditingModelTests {
         #expect(saved.id == updated.id)
     }
 
-    @Test("later future scope preserves the original master and creates an edited series")
-    func saveFutureScope() async throws {
+    @Test("future edits keep the original series until the replacement is saved", arguments: [false, true])
+    func saveFutureScope(rejected: Bool) async throws {
         let (model, writer) = try await makeModel(
             sources: [Self.source(id: "s1")],
             collections: [
@@ -561,13 +563,25 @@ struct CalendarEditingModelTests {
         draft.start = Self.fixedNow.addingTimeInterval(3 * 86400)
         draft.end = draft.start.addingTimeInterval(1800)
 
+        if rejected {
+            writer.rejectCreate = true
+            await #expect(throws: PIMEventWriteService.WriteError.conflict) {
+                _ = try await model.save(draft, scope: .future)
+            }
+            try #require(writer.calls.count == 1)
+            guard case .create = writer.calls[0] else {
+                Issue.record("Edited the original before creating the series")
+                return
+            }
+            return
+        }
         _ = try await model.save(draft, scope: .future)
 
-        #expect(writer.calls.count == 2)
-        guard case .update(let truncated, _) = writer.calls[0],
-              case .create(let newSeries, let newCollection) = writer.calls[1]
+        try #require(writer.calls.count == 2)
+        guard case .create(let newSeries, let newCollection) = writer.calls[0],
+              case .update(let truncated, _) = writer.calls[1]
         else {
-            Issue.record("expected update(master) then create(series)")
+            Issue.record("expected create(series) then update(master)")
             return
         }
         // The master ends the day before the edited occurrence.
