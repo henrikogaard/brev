@@ -32,6 +32,18 @@ import Testing
         }
     }
 
+    @Test("the draft that UI tests ask for sits in Drafts with its file")
+    func attachedDraft() async throws {
+        let backend = MockBackend()
+        let draft = try await backend.saveAttachedDraft()
+        let folder = try #require(await backend.folders().first { $0.role == .drafts })
+        let row = try #require(await backend.messages(in: folder, pageToken: nil).headers.first { $0.id == draft.remoteID })
+        #expect(row.subject == draft.subject)
+        #expect(row.hasAttachments)
+        #expect(try await backend.draft(for: row.id) == draft)
+        #expect(try await backend.localDraftAttachments(for: draft).map(\.filename) == ["Packing list.txt"])
+    }
+
     @Test("local draft staging IDs remain isolated across mailboxes")
     func localDraftSourceIsolation() async throws {
         let account = BrevAccount(id: "account", displayName: "Account", emailAddress: "me@example.test")

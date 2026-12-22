@@ -843,11 +843,15 @@ extension AppSession {
                     makeLocalSearchIndex(accountID: accountID)
                 },
                 makeDemoBackend: {
-                    MockBackend(
+                    let mock = MockBackend(
                         capabilities: .full.union(.smtpOAuth),
                         persistenceDirectory: applicationSupportURL
                             .appendingPathComponent("Brev/MockScheduledSends/Demo", isDirectory: true)
                     )
+                    if MockBackend.isAttachedDraftRequested {
+                        Task { _ = try? await mock.saveAttachedDraft() }
+                    }
+                    return mock
                 },
                 googleOAuthAccountProvisioningCoordinator: { result in
                     let connected = try await gmailConnector.provision(result)
