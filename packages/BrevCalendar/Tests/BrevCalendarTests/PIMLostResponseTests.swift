@@ -405,13 +405,16 @@ struct PIMLostResponseTests {
         let older = try JSONDecoder().decode(PIMOfflineWriteOperation.self, from: JSONEncoder().encode(operation))
         #expect(!older.isPhotoOnly)
         #expect(older.photoChange == nil)
+        #expect(!older.mayHaveSentPhoto)
         operation.isPhotoOnly = true
+        operation.mayHaveSentPhoto = true
         operation.photoChange = .remove(replacing: "https://photos.example.com/1")
         let saved = try JSONDecoder().decode(PIMOfflineWriteOperation.self, from: JSONEncoder().encode(operation))
         #expect(saved.isPhotoOnly)
         #expect(saved == operation)
         #expect(saved.applyingChainedIdentity(itemKey: "people/g-2", version: "r2").isPhotoOnly)
         #expect(saved.applyingChainedIdentity(itemKey: "people/g-2", version: "r2").photoChange == operation.photoChange)
+        #expect(saved.applyingChainedIdentity(itemKey: "people/g-2", version: "r2").mayHaveSentPhoto)
     }
 
     @Test("a repeated Google delete accepts that the event is already gone")
