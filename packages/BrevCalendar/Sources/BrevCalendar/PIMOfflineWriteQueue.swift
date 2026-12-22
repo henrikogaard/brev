@@ -286,6 +286,8 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
     /// Set to `true` when the user explicitly retries a 412 conflict so replay
     /// re-resolves the freshest cached ETag precondition before sending.
     public var resolveLatestPrecondition: Bool
+    // After a cross-list copy only the original version may be deleted, even on explicit Retry.
+    var isMoveCleanup = false
     /// Writable task content fields that this offline operation left unchanged
     /// relative to the cached record at enqueue time, so replay preserves any
     /// canonical updates produced by earlier queued operations on those fields.
@@ -340,6 +342,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         case attemptCount
         case lastError
         case resolveLatestPrecondition
+        case isMoveCleanup
         case preservedUnchangedTaskFields
         case preservesUnchangedDueOnReplay
     }
@@ -356,6 +359,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         attemptCount = try container.decode(Int.self, forKey: .attemptCount)
         lastError = try container.decodeIfPresent(String.self, forKey: .lastError)
+        isMoveCleanup = try container.decodeIfPresent(Bool.self, forKey: .isMoveCleanup) ?? false
         resolveLatestPrecondition = try container.decodeIfPresent(Bool.self, forKey: .resolveLatestPrecondition) ?? false
         var fields = try container.decodeIfPresent(
             Set<PIMOfflinePreservedTaskField>.self,
@@ -379,6 +383,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         try container.encode(createdAt, forKey: .createdAt)
         try container.encode(attemptCount, forKey: .attemptCount)
         try container.encodeIfPresent(lastError, forKey: .lastError)
+        if isMoveCleanup { try container.encode(true, forKey: .isMoveCleanup) }
         try container.encode(resolveLatestPrecondition, forKey: .resolveLatestPrecondition)
         try container.encode(preservedUnchangedTaskFields, forKey: .preservedUnchangedTaskFields)
         try container.encode(preservesUnchangedDueOnReplay, forKey: .preservesUnchangedDueOnReplay)
@@ -389,6 +394,7 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         version: String?,
         canonicalTaskState: PIMOfflineChainedTaskState? = nil
     ) -> PIMOfflineWriteOperation {
+        guard !isMoveCleanup else { return self }
         let updatedTitle: String = if preservedUnchangedTaskFields.contains(.title),
                                       let canonicalTitle = canonicalTaskState?.title {
             canonicalTitle
@@ -576,6 +582,8 @@ public enum PIMOfflineWriteReplayOutcome: Sendable, Equatable {
         updatedVersion: String? = nil,
         canonicalTaskState: PIMOfflineChainedTaskState? = nil
     )
+    /// The destination committed a task copy. Persist its identity and the remaining conditional delete together.
+    case taskCopied(original: PIMTask, created: PIMTask)
     /// Still offline or transient transport error; keeps the op queued and
     /// stops FIFO replay for this source until next reconnect.
     case deferred(errorMessage: String)
@@ -804,9 +812,8 @@ public actor PIMOfflineWriteQueue {
         changeBroadcaster.emit()
     }
 
-    /// Moves a surfaced conflict back to the pending queue with
-    /// `resolveLatestPrecondition = true` so the next replay re-attempts it
-    /// against the latest synced ETag.
+    /// Retries against the latest synced ETag except for a cross-list task move.
+    /// Its copy and cleanup must both refer to the original version.
     @discardableResult
     public func requeueConflict(
         id: UUID,
@@ -820,7 +827,7 @@ public actor PIMOfflineWriteQueue {
         try saveConflicts(conflicts, for: sourceID)
 
         var op = conflict.operation
-        op.resolveLatestPrecondition = true
+        op.resolveLatestPrecondition = !op.isMoveCleanup && !op.payload.isCrossItemMove
         op.lastError = nil
         var pending = try loadPending(for: sourceID)
         pending.append(op)
@@ -892,8 +899,8 @@ public actor PIMOfflineWriteQueue {
         var conflictedLocalIDs: Set<String> = []
         var mutated = false
 
-        let snapshotIDs = snapshot.map(\.id)
-        for opID in snapshotIDs {
+        var snapshotIDs = ArraySlice(snapshot.map(\.id))
+        while let opID = snapshotIDs.popFirst() {
             // Reload the latest persisted copy so chained identity/ETag updates
             // from earlier operations are visible and concurrent source purges
             // stop replay immediately.
@@ -943,6 +950,26 @@ public actor PIMOfflineWriteQueue {
             }
 
             switch outcome {
+            case .taskCopied(let original, let created):
+                guard case .moveTaskCollection(_, _, let origin) = op.payload else { return summary }
+                // Checkpoint before DELETE so a lost response or a restart cannot repeat the POST.
+                var cleanup = PIMOfflineWriteOperation(
+                    id: op.id, sourceID: sourceID, payload: .deleteTask(task: original, collection: origin),
+                    localItemID: original.id, itemTitle: op.itemTitle, createdAt: op.createdAt
+                )
+                cleanup.isMoveCleanup = true
+                do {
+                    try completePendingAndPropagateWithoutBroadcast(
+                        completed: op, newKey: created.providerItemKey, newVersion: created.providerVersion,
+                        canonicalTaskState: PIMOfflineChainedTaskState(task: created), replacingWith: cleanup
+                    )
+                } catch {
+                    summary.deferredCount += 1
+                    return summary
+                }
+                snapshotIDs.insert(op.id, at: snapshotIDs.startIndex)
+                mutated = true
+
             case .succeeded(let newKey, let newVersion, let canonicalTaskState):
                 // Persist resolved server identities, ETags, and canonical task
                 // fields into remaining dependent operations atomically alongside
@@ -1037,10 +1064,12 @@ public actor PIMOfflineWriteQueue {
         completed: PIMOfflineWriteOperation,
         newKey: String?,
         newVersion: String?,
-        canonicalTaskState: PIMOfflineChainedTaskState?
+        canonicalTaskState: PIMOfflineChainedTaskState?,
+        replacingWith replacement: PIMOfflineWriteOperation? = nil
     ) throws {
         var list = try loadPending(for: completed.sourceID)
-        list.removeAll { $0.id == completed.id }
+        guard let position = list.firstIndex(where: { $0.id == completed.id }) else { return }
+        list.remove(at: position)
         if newKey != nil || newVersion != nil || canonicalTaskState != nil {
             let previousKey = completed.payload.targetProviderItemKey
             let effectiveKey = newKey ?? previousKey
@@ -1073,6 +1102,7 @@ public actor PIMOfflineWriteQueue {
                 }
             }
         }
+        if let replacement { list.insert(replacement, at: position) }
         try savePending(list, for: completed.sourceID)
     }
 
