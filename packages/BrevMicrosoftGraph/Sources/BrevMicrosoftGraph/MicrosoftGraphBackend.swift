@@ -108,6 +108,8 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     private var draftRemoteIDByLocalID: [String: String] = [:]
     private var stagedDraftsByRemoteID: [String: Draft] = [:]
     private var freshDeliveries: [String: Date] = [:]
+    /// Messages already handled by a move or delete batch that then failed, until a retry finishes the batch.
+    private var completedMoves: [CompletedMoveKey: CompletedMove] = [:]
     /// Well-known folders Graph reported as missing this session, keyed by mailbox.
     private var absentWellKnownFolders: [String: Set<String>] = [:]
     private var subscribers: [UUID: AsyncStream<MailEvent>.Continuation] = [:]
@@ -252,6 +254,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             let existingLiveTask = liveSyncTask
             liveSyncTask = nil
             freshDeliveries.removeAll()
+            completedMoves.removeAll()
             let continuations = Array(subscribers.values)
             subscribers.removeAll()
             return (continuations, existingLiveTask)
@@ -895,26 +898,12 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         guard !movedMap.isEmpty else { return nil }
         return MailMoveUndo(sourceID: sourceID, originalFolder: sourceFolder) { [weak self] in
             guard let self else { return [:] }
-            var restored: [MessageHeader.ID: MessageHeader.ID] = [:]
-            let scope = try await resolveScope(for: sourceID)
-            for (originalID, movedID) in movedMap {
-                let returned = try await client.moveMessage(
-                    id: movedID,
-                    destinationFolderID: sourceFolder.id,
-                    scope: scope
-                )
-                let header = returned.toMessageHeader(fallbackFolderID: sourceFolder.id)
-                try await store.moveMessageLocally(
-                    accountID: account.id,
-                    mailboxKey: scope.mailboxKey,
-                    oldMessageID: movedID,
-                    newHeader: header
-                )
-                restored[originalID] = returned.id
-            }
-            emit(.messagesRemoved(folderID: destination.id, messageIDs: Array(movedMap.values)))
-            emit(.messagesAdded(folderID: sourceFolder.id, messageIDs: Array(restored.values)))
-            return restored
+            let returned = try await moveMessagesInternal(
+                messageIDs: Array(movedMap.values),
+                to: sourceFolder,
+                sourceID: sourceID
+            )
+            return movedMap.compactMapValues { returned[$0] }
         }
     }
 
@@ -960,6 +949,16 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
 
         var removedByFolder: [String: [String]] = [:]
         var movedToTrashIDs: [String] = []
+        let messageIDs = Self.withoutDuplicates(messageIDs)
+        // Messages handled before a failure have really moved, so report them even when the batch throws.
+        defer {
+            for (folderID, ids) in removedByFolder {
+                emit(.messagesRemoved(folderID: folderID, messageIDs: ids))
+            }
+            if !movedToTrashIDs.isEmpty {
+                emit(.messagesAdded(folderID: trashFolderID, messageIDs: movedToTrashIDs))
+            }
+        }
         do {
             for id in messageIDs {
                 let cached = try await store.message(
@@ -969,21 +968,19 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                 )
                 let sourceFolderID = cached?.folderID ?? ""
                 if sourceFolderID != trashFolderID {
-                    let moved = try await client.moveMessage(
-                        id: id,
-                        destinationFolderID: trashFolderID,
-                        scope: scope
-                    )
-                    let header = moved.toMessageHeader(fallbackFolderID: trashFolderID)
-                    try await store.moveMessageLocally(
-                        accountID: account.id,
-                        mailboxKey: scope.mailboxKey,
-                        oldMessageID: id,
-                        newHeader: header
-                    )
-                    movedToTrashIDs.append(moved.id)
+                    if let movedID = try await moveMessage(id, to: trashFolderID, scope: scope) {
+                        movedToTrashIDs.append(movedID)
+                    }
                 } else {
-                    try await client.deleteMessage(id: id, scope: scope)
+                    do {
+                        try await client.deleteMessage(id: id, scope: scope)
+                    } catch MicrosoftGraphError.notFound {
+                        // Already gone, which is what the user asked for.
+                    }
+                    lock.withLock {
+                        completedMoves[CompletedMoveKey(mailboxKey: scope.mailboxKey, messageID: id)] =
+                            CompletedMove(destinationFolderID: trashFolderID, header: nil)
+                    }
                     try await store.removeMessages(
                         ids: [id],
                         accountID: account.id,
@@ -994,12 +991,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                     removedByFolder[sourceFolderID, default: []].append(id)
                 }
             }
-            for (folderID, ids) in removedByFolder {
-                emit(.messagesRemoved(folderID: folderID, messageIDs: ids))
-            }
-            if !movedToTrashIDs.isEmpty {
-                emit(.messagesAdded(folderID: trashFolderID, messageIDs: movedToTrashIDs))
-            }
+            forgetCompletedMoves(messageIDs, scope: scope)
         } catch {
             throw Self.mapError(error)
         }
@@ -2265,8 +2257,18 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         guard !messageIDs.isEmpty else { return [:] }
         try requireConnected()
         let scope = try await resolveScope(for: sourceID)
+        let messageIDs = Self.withoutDuplicates(messageIDs)
         var movedMap: [String: String] = [:]
         var removedByFolder: [String: [String]] = [:]
+        // Messages handled before a failure have really moved, so report them even when the batch throws.
+        defer {
+            for (oldFolderID, ids) in removedByFolder {
+                emit(.messagesRemoved(folderID: oldFolderID, messageIDs: ids))
+            }
+            if !movedMap.isEmpty {
+                emit(.messagesAdded(folderID: folder.id, messageIDs: Array(movedMap.values)))
+            }
+        }
         do {
             for id in messageIDs {
                 let previousFolderID = try await (store.message(
@@ -2274,31 +2276,74 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                     mailboxKey: scope.mailboxKey,
                     messageID: id
                 ))?.folderID
-                let moved = try await client.moveMessage(
-                    id: id,
-                    destinationFolderID: folder.id,
-                    scope: scope
-                )
-                let header = moved.toMessageHeader(fallbackFolderID: folder.id)
-                try await store.moveMessageLocally(
-                    accountID: account.id,
-                    mailboxKey: scope.mailboxKey,
-                    oldMessageID: id,
-                    newHeader: header
-                )
-                movedMap[id] = moved.id
+                guard let movedID = try await moveMessage(id, to: folder.id, scope: scope) else { continue }
+                movedMap[id] = movedID
                 if let previousFolderID, !previousFolderID.isEmpty, previousFolderID != folder.id {
                     removedByFolder[previousFolderID, default: []].append(id)
                 }
             }
-            for (oldFolderID, ids) in removedByFolder {
-                emit(.messagesRemoved(folderID: oldFolderID, messageIDs: ids))
-            }
-            emit(.messagesAdded(folderID: folder.id, messageIDs: Array(movedMap.values)))
+            forgetCompletedMoves(messageIDs, scope: scope)
             return movedMap
         } catch {
             throw Self.mapError(error)
         }
+    }
+
+    private struct CompletedMoveKey: Hashable {
+        let mailboxKey: String
+        let messageID: String
+    }
+
+    private struct CompletedMove {
+        let destinationFolderID: String
+        /// The message under its new ID, or `nil` after a permanent delete.
+        let header: MessageHeader?
+    }
+
+    /// Moves one message and returns its new ID. Exchange assigns a new ID on every move, so when an earlier
+    /// attempt at the same batch already moved the message, "not found" for the old ID means it is done.
+    /// Returns `nil` when that attempt deleted the message permanently.
+    private func moveMessage(
+        _ id: String,
+        to folderID: String,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws -> String? {
+        let key = CompletedMoveKey(mailboxKey: scope.mailboxKey, messageID: id)
+        let header: MessageHeader
+        do {
+            header = try await client.moveMessage(id: id, destinationFolderID: folderID, scope: scope)
+                .toMessageHeader(fallbackFolderID: folderID)
+            lock.withLock { completedMoves[key] = CompletedMove(destinationFolderID: folderID, header: header) }
+        } catch let error as MicrosoftGraphError {
+            guard case .notFound = error, let earlier = lock.withLock({ completedMoves[key] }),
+                  earlier.destinationFolderID == folderID else { throw error }
+            guard let movedHeader = earlier.header else { return nil }
+            header = movedHeader
+            // The cached row is only left when the earlier attempt failed after Graph had moved the message.
+            guard try await store.message(accountID: account.id, mailboxKey: scope.mailboxKey, messageID: id) != nil else {
+                return header.id
+            }
+        }
+        try await store.moveMessageLocally(
+            accountID: account.id,
+            mailboxKey: scope.mailboxKey,
+            oldMessageID: id,
+            newHeader: header
+        )
+        return header.id
+    }
+
+    private func forgetCompletedMoves(_ messageIDs: [String], scope: MicrosoftGraphMailboxScope) {
+        lock.withLock {
+            for id in messageIDs {
+                completedMoves.removeValue(forKey: CompletedMoveKey(mailboxKey: scope.mailboxKey, messageID: id))
+            }
+        }
+    }
+
+    private static func withoutDuplicates(_ messageIDs: [String]) -> [String] {
+        var seen: Set<String> = []
+        return messageIDs.filter { seen.insert($0).inserted }
     }
 
     /// Creates the server draft for a new reply from its cached parent, or returns `nil` when the draft is not a

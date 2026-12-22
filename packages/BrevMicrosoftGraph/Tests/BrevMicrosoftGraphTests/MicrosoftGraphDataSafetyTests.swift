@@ -598,4 +598,106 @@ struct MicrosoftGraphDataSafetyTests {
             ["id": "String 0x1039", "value": "<quote-1@contoso.com>"]
         ])
     }
+
+    // MARK: Batches that stop halfway
+
+    private static func makeFixture(cachedIn folder: String, ids: [String]) async throws -> Fixture {
+        let messages = ids.map { message($0, in: folder) }
+        let fixture = try await makeFixture { await $0.seedMessages(messages, scopeKey: "me") }
+        try await fixture.store.upsertMessages(
+            messages.map { $0.toMessageHeader(fallbackFolderID: folder) }, accountID: fixture.accountID, mailboxKey: "me"
+        )
+        return fixture
+    }
+
+    private static func subjects(in folder: String, _ fixture: Fixture) async throws -> [String] {
+        try await fixture.store.boundedMessages(
+            accountID: fixture.accountID, mailboxKey: "me", folderID: folder, since: nil, limit: Int.max
+        ).map(\.subject).sorted()
+    }
+
+    @Test("a delete that stops halfway reports what moved, and a retry finishes the rest")
+    func partialDeleteCanBeRetried() async throws {
+        let fixture = try await Self.makeFixture(cachedIn: "inbox", ids: ["a", "b", "c"])
+        let events = fixture.backend.subscribeToChanges()
+        await fixture.client.failNext("moveMessage:me:b", with: .networkFailure)
+        let error = await Self.backendError {
+            try await fixture.backend.delete(messageIDs: ["a", "b", "c"], sourceID: fixture.source)
+        }
+        #expect(error?.isNetwork == true)
+        #expect(try await Self.subjects(in: "inbox", fixture) == ["Subject b", "Subject c"])
+        #expect(try await Self.subjects(in: "trash", fixture) == ["Subject a"])
+
+        try await fixture.backend.delete(messageIDs: ["a", "b", "c"], sourceID: fixture.source)
+        #expect(try await Self.subjects(in: "inbox", fixture).isEmpty)
+        #expect(try await Self.subjects(in: "trash", fixture) == ["Subject a", "Subject b", "Subject c"])
+
+        await fixture.backend.disconnect()
+        var removals: [[String]] = []
+        for await event in events {
+            if case .messagesRemoved(folderID: "inbox", let ids) = event { removals.append(ids) }
+        }
+        #expect(removals == [["a"], ["b", "c"]])
+    }
+
+    @Test("a permanent delete from Trash that stops halfway can be retried")
+    func partialPermanentDeleteCanBeRetried() async throws {
+        let fixture = try await Self.makeFixture(cachedIn: "trash", ids: ["a", "b"])
+        await fixture.client.failNext("deleteMessage:me:b", with: .networkFailure)
+        _ = await Self.backendError {
+            try await fixture.backend.delete(messageIDs: ["a", "b"], sourceID: fixture.source)
+        }
+        try await fixture.backend.delete(messageIDs: ["a", "b"], sourceID: fixture.source)
+        #expect(try await Self.subjects(in: "trash", fixture).isEmpty)
+        #expect(await fixture.client.calls("deleteMessage").count == 3)
+    }
+
+    @Test("undo restores every message after both the move and the undo stop halfway")
+    func partialMoveAndUndoCanBeRetried() async throws {
+        let fixture = try await Self.makeFixture(cachedIn: "inbox", ids: ["a", "b", "c"])
+        let folders = try await fixture.backend.folders()
+        let inbox = try #require(folders.first(where: { $0.role == .inbox }))
+        let archive = try #require(folders.first(where: { $0.role == .archive }))
+        func move() async throws -> MailMoveUndo? {
+            try await fixture.backend.moveWithUndo(
+                messageIDs: ["a", "b", "c"], from: inbox, to: archive, sourceID: fixture.source
+            )
+        }
+        await fixture.client.failNext("moveMessage:me:b", with: .networkFailure)
+        #expect(await Self.backendError { _ = try await move() }?.isNetwork == true)
+        let undo = try #require(try await move())
+        #expect(try await Self.subjects(in: "archive", fixture) == ["Subject a", "Subject b", "Subject c"])
+
+        await fixture.client.failNextMove(number: 2, with: .networkFailure)
+        #expect(await Self.backendError { _ = try await undo.restore() }?.isNetwork == true)
+        #expect(try await Self.subjects(in: "inbox", fixture).count == 1)
+        let restored = try await undo.restore()
+        #expect(Set(restored.keys) == ["a", "b", "c"])
+        #expect(try await Self.subjects(in: "inbox", fixture) == ["Subject a", "Subject b", "Subject c"])
+        #expect(try await Self.subjects(in: "archive", fixture).isEmpty)
+        #expect(try await Self.cachedIDs(fixture) == Set(restored.values))
+    }
+
+    @Test("a selection that lists a message twice moves and deletes it once")
+    func duplicateSelectionIsHandledOnce() async throws {
+        let fixture = try await Self.makeFixture(cachedIn: "inbox", ids: ["a", "b"])
+        let archive = try #require(try await fixture.backend.folders().first(where: { $0.role == .archive }))
+        try await fixture.backend.move(messageIDs: ["a", "a"], to: archive, sourceID: fixture.source)
+        try await fixture.backend.delete(messageIDs: ["b", "b"], sourceID: fixture.source)
+        #expect(await fixture.client.calls("moveMessage") == ["moveMessage:me:a->archive", "moveMessage:me:b->trash"])
+    }
+
+    @Test("a message that is gone without an earlier attempt is still an error")
+    func unknownMissingMessageStaysAnError() async throws {
+        let fixture = try await Self.makeFixture(cachedIn: "inbox", ids: ["a"])
+        await fixture.client.failNext("moveMessage", with: .notFound("a"))
+        let error = await Self.backendError {
+            try await fixture.backend.delete(messageIDs: ["a"], sourceID: fixture.source)
+        }
+        guard case .notFound = error else {
+            Issue.record("Expected not found, got \(String(describing: error))")
+            return
+        }
+        #expect(try await Self.subjects(in: "inbox", fixture) == ["Subject a"])
+    }
 }

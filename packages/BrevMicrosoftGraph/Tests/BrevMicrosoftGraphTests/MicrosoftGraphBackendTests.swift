@@ -96,6 +96,9 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
     private var nextIDCounter = 1
     private var deltaCounter = 0
     private(set) var requestedDeltaLinks: [String?] = []
+    /// IDs that a move or delete used up. Exchange answers them with "not found" afterwards.
+    private var retiredMessageIDs: Set<String> = []
+    private var failingMove: (remaining: Int, error: MicrosoftGraphError)?
     private(set) var createdDraftPayloads: [MicrosoftGraphDraftPayload] = []
     private(set) var updatedDraftPayloads: [MicrosoftGraphDraftPayload] = []
     private var queuedDeltas: [MicrosoftGraphMessageDeltaResult] = []
@@ -105,6 +108,11 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
     /// Records the next call that starts with `callPrefix`, then throws `error` once.
     func failNext(_ callPrefix: String, with error: MicrosoftGraphError) {
         queuedFailures.append((callPrefix, error))
+    }
+
+    /// Fails the move that is `number` moves from now, whichever message it is for.
+    func failNextMove(number: Int, with error: MicrosoftGraphError) {
+        failingMove = (number, error)
     }
 
     func failNextUpload(named name: String, with error: MicrosoftGraphError) {
@@ -312,6 +320,11 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
     func moveMessage(id: String, destinationFolderID: String,
                      scope: MicrosoftGraphMailboxScope) async throws -> MicrosoftGraphMessage {
         try guardOnline("moveMessage:\(scope.mailboxKey):\(id)->\(destinationFolderID)")
+        if let move = failingMove {
+            failingMove = move.remaining > 1 ? (move.remaining - 1, move.error) : nil
+            if move.remaining == 1 { throw move.error }
+        }
+        guard retiredMessageIDs.insert(id).inserted else { throw MicrosoftGraphError.notFound(id) }
         nextIDCounter += 1
         let movedID = "moved-\(nextIDCounter)"
         let existing = (messagesByScope[scope.mailboxKey] ?? []).first(where: { $0.id == id })
@@ -346,6 +359,7 @@ actor MockGraphClient: MicrosoftGraphClientProtocol {
 
     func deleteMessage(id: String, scope: MicrosoftGraphMailboxScope) async throws {
         try guardOnline("deleteMessage:\(scope.mailboxKey):\(id)")
+        guard retiredMessageIDs.insert(id).inserted else { throw MicrosoftGraphError.notFound(id) }
         messagesByScope[scope.mailboxKey]?.removeAll { $0.id == id }
     }
 
