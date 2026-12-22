@@ -10,12 +10,12 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
-#if os(macOS)
-import AppKit
 import BrevBackend
 @testable import BrevMail
 import SwiftUI
 import Testing
+#if os(macOS)
+import AppKit
 
 @Suite("Message list appear load", .serialized)
 @MainActor
@@ -230,17 +230,20 @@ private struct HostedList {
         try await Task.sleep(for: .milliseconds(300))
     }
 }
+#endif
 
 /// Counts first-page fetches. It answers on the main actor without suspending, like a
 /// backend serving the page from a warm cache, so a load has always finished before the
 /// next main-actor job runs and a redundant one cannot hide behind the in-flight check.
-private final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
+/// `MessageListPagingIOSTests` pages through it too.
+final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
     let account = BrevAccount(id: "counting", displayName: "Counting", emailAddress: "counting@example.org")
     let capabilities: BackendCapabilities = []
     private let folder: Folder
     @MainActor private var headers: [MessageHeader]
     private let pageSize: Int?
     @MainActor var rejectFirstPage = false
+    @MainActor var firstPageError: any Error = URLError(.networkConnectionLost)
     @MainActor var rejectOlderPage: (String?) -> Bool = { _ in false }
     @MainActor private(set) var rejectedPageCount = 0
     @MainActor private(set) var firstPageFetchCount = 0
@@ -284,7 +287,7 @@ private final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
         }
         if pageToken == nil {
             firstPageFetchCount += 1
-            if rejectFirstPage { throw URLError(.networkConnectionLost) }
+            if rejectFirstPage { throw firstPageError }
         }
         guard let pageSize else { return (headers, nil) }
         let start = pageToken.flatMap(Int.init) ?? 0
@@ -345,4 +348,3 @@ private final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
 
     func extensionService<Service>(_: Service.Type) -> Service? { nil }
 }
-#endif

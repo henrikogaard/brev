@@ -82,66 +82,69 @@ struct ComposeBodyEditorAppearanceIOSTests {
         harness.flush.performFlush()
         let originalHTML = try #require(harness.html)
 
-        // Set selection and emphasized typingAttributes with inline-code surface.
-        let selection = Self.range("Both", in: editor.text)
-        editor.selectedRange = selection
-        let boldItalicFont = Self.emphasizedFont([.traitBold, .traitItalic])
-        editor.typingAttributes[.font] = boldItalicFont
-        editor.typingAttributes[.kern] = 1.25
-        editor.typingAttributes[ComposeRichTextAttribute.inlineCode] = true
-        editor.typingAttributes[.backgroundColor] = UIColor(BrevTheme.brevMonoLight.bgSecondary.color)
+        // Set a selection and then a plain caret, both with emphasized typingAttributes and an
+        // inline-code surface. The caret sits in plain text, so its typing styles are not in the text.
+        let caret = NSRange(location: NSMaxRange(Self.range("Testing", in: editor.text)), length: 0)
+        for selection in [Self.range("Both", in: editor.text), caret] {
+            editor.selectedRange = selection
+            let boldItalicFont = Self.emphasizedFont([.traitBold, .traitItalic])
+            editor.typingAttributes[.font] = boldItalicFont
+            editor.typingAttributes[.kern] = 1.25
+            editor.typingAttributes[ComposeRichTextAttribute.inlineCode] = true
+            editor.typingAttributes[.backgroundColor] = UIColor(BrevTheme.brevMonoLight.bgSecondary.color)
 
-        for appearance in [ComposeBodyAppearance.light, .dark, .light] {
-            harness.appearance = appearance
-            try harness.rerender(mounted)
-            harness.flush.performFlush()
+            for appearance in [ComposeBodyAppearance.light, .dark, .light] {
+                harness.appearance = appearance
+                try harness.rerender(mounted)
+                harness.flush.performFlush()
 
-            let expectedText = UIColor(appearance.editorTheme.textPrimary.color)
-            let expectedCanvas = UIColor(appearance.editorTheme.bgPrimary.color)
-            let expectedSurface = UIColor(appearance.editorTheme.bgSecondary.color)
-            let expectedQuote = UIColor(appearance.editorTheme.textTertiary.color)
+                let expectedText = UIColor(appearance.editorTheme.textPrimary.color)
+                let expectedCanvas = UIColor(appearance.editorTheme.bgPrimary.color)
+                let expectedSurface = UIColor(appearance.editorTheme.bgSecondary.color)
+                let expectedQuote = UIColor(appearance.editorTheme.textTertiary.color)
 
-            // Default body text, formatted runs, and table cells adapt with > 4.5:1 contrast.
-            for word in ["Testing", "Bold", "Italic", "Both", "Link", "Header 1", "Cell 1"] {
-                let loc = Self.range(word, in: editor.text).location
-                let fg = try #require(storage.attribute(.foregroundColor, at: loc, effectiveRange: nil) as? UIColor)
-                #expect(Self.colorsMatch(fg, expectedText))
-                #expect(Self.contrastRatio(between: fg, and: expectedCanvas) > 4.5)
+                // Default body text, formatted runs, and table cells adapt with > 4.5:1 contrast.
+                for word in ["Testing", "Bold", "Italic", "Both", "Link", "Header 1", "Cell 1"] {
+                    let loc = Self.range(word, in: editor.text).location
+                    let fg = try #require(storage.attribute(.foregroundColor, at: loc, effectiveRange: nil) as? UIColor)
+                    #expect(Self.colorsMatch(fg, expectedText))
+                    #expect(Self.contrastRatio(between: fg, and: expectedCanvas) > 4.5)
+                }
+
+                // Explicit user-authored color is preserved untouched.
+                let customLoc = Self.range("Custom", in: editor.text).location
+                let preserved = try #require(storage.attribute(.foregroundColor, at: customLoc, effectiveRange: nil) as? UIColor)
+                #expect(Self.colorsMatch(preserved, customColor))
+
+                // Inline code and code block surfaces adapt with > 4.5:1 contrast.
+                for snippet in ["git status", "let x = 1"] {
+                    let loc = Self.range(snippet, in: editor.text).location
+                    let bg = try #require(storage.attribute(.backgroundColor, at: loc, effectiveRange: nil) as? UIColor)
+                    let fg = try #require(storage.attribute(.foregroundColor, at: loc, effectiveRange: nil) as? UIColor)
+                    #expect(Self.colorsMatch(bg, expectedSurface))
+                    #expect(Self.colorsMatch(fg, expectedText))
+                    #expect(Self.contrastRatio(between: fg, and: bg) > 4.5)
+                }
+
+                // Protected reply quote adapts to textTertiary.
+                let quoteLoc = Self.range("Keep this quote", in: editor.text).location
+                let quoteColor = try #require(storage.attribute(.foregroundColor, at: quoteLoc, effectiveRange: nil) as? UIColor)
+                #expect(Self.colorsMatch(quoteColor, expectedQuote))
+
+                // typingAttributes adapt without losing bold/italic/kern.
+                #expect(Self.colorsMatch(editor.typingAttributes[.foregroundColor] as? UIColor, expectedText))
+                #expect(Self.colorsMatch(editor.typingAttributes[.backgroundColor] as? UIColor, expectedSurface))
+                let typingFont = try #require(editor.typingAttributes[.font] as? UIFont)
+                #expect(typingFont.fontDescriptor.symbolicTraits.contains([.traitBold, .traitItalic]))
+                #expect(editor.typingAttributes[.kern] as? Double == 1.25)
+
+                // Formatting traits, links, selection, and serialized HTML remain intact.
+                #expect(editor.selectedRange == selection)
+                let linkLoc = Self.range("Link", in: editor.text).location
+                #expect(storage.attribute(.link, at: linkLoc, effectiveRange: nil) as? URL == Self.link)
+                #expect(storage.attribute(.underlineStyle, at: linkLoc, effectiveRange: nil) as? Int == 1)
+                #expect(harness.html == originalHTML)
             }
-
-            // Explicit user-authored color is preserved untouched.
-            let customLoc = Self.range("Custom", in: editor.text).location
-            let preserved = try #require(storage.attribute(.foregroundColor, at: customLoc, effectiveRange: nil) as? UIColor)
-            #expect(Self.colorsMatch(preserved, customColor))
-
-            // Inline code and code block surfaces adapt with > 4.5:1 contrast.
-            for snippet in ["git status", "let x = 1"] {
-                let loc = Self.range(snippet, in: editor.text).location
-                let bg = try #require(storage.attribute(.backgroundColor, at: loc, effectiveRange: nil) as? UIColor)
-                let fg = try #require(storage.attribute(.foregroundColor, at: loc, effectiveRange: nil) as? UIColor)
-                #expect(Self.colorsMatch(bg, expectedSurface))
-                #expect(Self.colorsMatch(fg, expectedText))
-                #expect(Self.contrastRatio(between: fg, and: bg) > 4.5)
-            }
-
-            // Protected reply quote adapts to textTertiary.
-            let quoteLoc = Self.range("Keep this quote", in: editor.text).location
-            let quoteColor = try #require(storage.attribute(.foregroundColor, at: quoteLoc, effectiveRange: nil) as? UIColor)
-            #expect(Self.colorsMatch(quoteColor, expectedQuote))
-
-            // typingAttributes adapt without losing bold/italic/kern.
-            #expect(Self.colorsMatch(editor.typingAttributes[.foregroundColor] as? UIColor, expectedText))
-            #expect(Self.colorsMatch(editor.typingAttributes[.backgroundColor] as? UIColor, expectedSurface))
-            let typingFont = try #require(editor.typingAttributes[.font] as? UIFont)
-            #expect(typingFont.fontDescriptor.symbolicTraits.contains([.traitBold, .traitItalic]))
-            #expect(editor.typingAttributes[.kern] as? Double == 1.25)
-
-            // Formatting traits, links, selection, and serialized HTML remain intact.
-            #expect(editor.selectedRange == selection)
-            let linkLoc = Self.range("Link", in: editor.text).location
-            #expect(storage.attribute(.link, at: linkLoc, effectiveRange: nil) as? URL == Self.link)
-            #expect(storage.attribute(.underlineStyle, at: linkLoc, effectiveRange: nil) as? Int == 1)
-            #expect(harness.html == originalHTML)
         }
     }
 

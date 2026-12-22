@@ -6165,7 +6165,8 @@ public struct ComposeView: View {
         ComposeDraftBuilder.recipientAddresses(from: bcc + [bccInputText])
     }
 
-    private func handleFilePick(_ result: Result<[URL], Error>) {
+    /// Takes the answer from the system file picker. Tests hand it a file, because they cannot tap in the picker.
+    func handleFilePick(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
             #if os(iOS)

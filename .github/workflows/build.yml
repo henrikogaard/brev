@@ -287,7 +287,9 @@ jobs:
             -only-testing:BrevMailTests/ComposeHeaderAlignmentIOSTests \
             -only-testing:BrevMailTests/ComposeListIOSTests \
             -only-testing:BrevMailTests/IMAPAccountSetupKeyboardTraitsTests \
+            -only-testing:BrevMailTests/IOSAttachmentShareTests \
             -only-testing:BrevMailTests/IOSNativeAcceptanceHostedTests \
+            -only-testing:BrevMailTests/MessageListPagingIOSTests \
             -only-testing:BrevMailTests/ThreadMessageCardHeaderAlignmentIOSTests \
             '-only-testing:BrevMailTests/ComposeViewSnapshotTests/compactOverflowExposesNoReplyFollowUpToggle()' \
             test
