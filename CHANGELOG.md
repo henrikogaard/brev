@@ -26,17 +26,22 @@ All notable changes to Brev are documented here.
 
 - Closing a compose or message window, closing the main window or quitting now saves unsaved changes as a draft, including replies written under a message. On Mac, a compose window stays open if the draft can't be saved, so you can try again.
 - On iPhone and iPad, Brev saves what you are writing when you leave the app. Leaving during the Undo Send countdown stops the send and keeps the message as a draft.
-- IMAP and Microsoft 365 drafts are stored on this device before they are uploaded. If the upload fails, the draft stays in Drafts, also after a restart, and you can close the compose window.
+- IMAP, Gmail and Microsoft 365 drafts are stored on this device before they are uploaded. If the upload fails, the draft stays in Drafts, also after a restart, and you can close the compose window.
 - Deleting a draft that exists only on this device asks first, because it can't go to Trash. You can't move, archive or report such a draft until it has been saved to the server, and rules and the assistant leave it alone.
 - A quick reply that Brev saved to Drafts stays there until the full composer has saved, sent or deleted its own copy. The quick reply bar doesn't touch that draft while it is in Outbox, scheduled or open in another window.
-- If a Microsoft 365 draft is sent or deleted in another app while you edit it, Brev keeps your text. Before it sends, it asks you to check Sent, because the message may already have gone out.
-- A Microsoft 365 message is never sent without an image or attachment that Brev can no longer read. Brev stops and tells you which file is missing.
-- When Brev can't discard a draft, it says why.
+- If a Gmail or Microsoft 365 draft is sent or deleted in another app while you edit it, Brev keeps your text in a new draft. Before it sends, it asks you to check Sent, because the message may already have gone out.
+- A JMAP or Microsoft 365 message is never saved or sent without an image or attachment that Brev can no longer read. Brev stops and tells you which file is missing.
+- If you sign in to a JMAP account again while a message is open, its text, attachments and inline images are kept.
+- Signing out of or removing a Gmail or JMAP account warns you about draft text that exists only on this device.
+- Closing a draft that you only opened leaves it as it is.
+- When Brev can't discard a draft or send a quick reply, it says why.
+- IMAP drafts keep their newest text and attachments after a full disk or an interrupted save.
+- Undo after deleting drafts can be tried again if the server refuses. A failed message can be sent again even if its draft is gone from the server.
 - After a crash, Brev reopens the latest version of a formatted draft with its text, formatting, inline images and attachments in place.
 - If the connection drops before a send is confirmed, Brev keeps the draft and asks you to check Sent before you try again. If it drops right after the server accepted the message, Brev counts it as sent and doesn't send it twice.
 - An older copy of a draft can no longer replace or delete a newer one that you saved in another window or on another device. When an IMAP server renumbers the Drafts folder, Brev no longer mixes up drafts.
 - An edit to an IMAP draft that couldn't be uploaded stays in Drafts, even if another device sent or deleted the server's copy.
-- Send Later holds a message for review if its draft changed or can't be verified. Canceling a schedule keeps newer edits.
+- Send Later holds a message for review if its draft changed or can't be verified. Canceling a schedule keeps newer edits. A Gmail message that is due while you are offline is tried again later.
 - The attachment reminder, the external recipient warning and S/MIME errors appear when you press Send, before the Undo Send countdown. The reminder also works in Norwegian.
 - Preview attachments before sending, insert images into the text, and pick recipients from contacts and recent mail.
 - Bulleted and numbered lists show their markers, and Return on an empty item ends the list.
@@ -51,7 +56,7 @@ All notable changes to Brev are documented here.
 - Home on iPhone and iPad and Today on Mac gather replies, events and tasks.
 - All Attachments, Subscriptions, Smart Views and saved searches show cached results at once and say when a list is incomplete.
 - Subscriptions, saved searches and the assistant stay open when Brev reloads your mailboxes. Before, Brev could jump back to Inbox.
-- Changing an IMAP password or signing in again keeps cached mail, drafts and queued changes.
+- Changing an IMAP password or signing in again keeps cached mail, drafts and queued changes. The offer to update a password goes away when you remove that account or sign in again.
 - If the connection drops while IMAP messages are being copied, Brev asks you to check the destination folder instead of copying them again.
 - Brev recognizes Norwegian, Swedish, Danish and German names for Trash and Junk when the mail server doesn't identify those folders. It uses one folder for each, and a folder that the server identifies always wins.
 - On JMAP accounts, Brev checks where a message is before it deletes it for good. It keeps a message that is also in another mailbox, that another device moved out of Trash, or that you already sent from another app. Emptying Trash or Junk removes everything that was there when you confirmed and keeps mail that arrives meanwhile.
@@ -62,17 +67,17 @@ All notable changes to Brev are documented here.
 
 ### Calendar, Contacts and Tasks
 
-- Changes made offline wait in a queue and show **Pending sync**. If the item changed on the server, Brev asks what to keep.
+- Changes made offline wait in a queue and show **Pending sync**. If the item changed on the server, Brev asks what to keep. Changes to the same event are sent in the order you made them, and later ones wait while you decide about an earlier one.
 - Moving or editing an event, contact or task removes the original only after the server confirms the new copy.
 - Editing a repeating event keeps dates you changed or removed earlier, alarms, time zones and details that Brev doesn't show. **This and Future** keeps the total number of repeats.
 - Checking off or editing a CalDAV task keeps its repeat rule, alarms and other fields. Editing, moving or deleting one date of a repeating task changes only that date, and the delete dialog says what will be deleted.
 - Moving a repeating event to another calendar keeps its changed dates, deleted dates and other details. If it can't be moved to another account without losing something, Brev leaves it where it is and says why.
-- You can change single dates of a repeating event that you created offline. Brev sends those changes after the event itself.
+- You can change or delete single dates of a repeating event offline, also before the event itself has been sent. Changing one date and then the whole series no longer gives duplicate, missing or leftover dates.
 - Tasks without a time zone keep their time of day when you travel. An invitation to only some dates of an event keeps the other dates.
 - If a server may already have saved a new item, Brev checks for it or asks you, so you don't get two copies.
 - When a calendar, contact or task server is busy or down for a while, your changes wait and are sent later. A read-only calendar no longer asks you to sign in again.
 - Discarding a change that the server rejected brings back the server's version. Discarding a new item also removes its changed dates and any copy you moved to another list.
-- If the photo of a Google contact can't be uploaded or removed, Brev tries again with only the photo, so your later edits are kept. It asks before a delayed photo replaces a newer one.
+- If the photo of a Google contact can't be uploaded or removed, Brev tries again with only the photo, so your later edits are kept. When you change a photo several times, the newest one is used. Brev asks before a delayed photo replaces one from another device.
 - Attach from Google Drive only offers choices that work for the file you picked.
 - All-day events stay on the same dates across time zones.
 - Pick a 12-hour or 24-hour clock. Week, Month and Agenda have new layouts on every device.
