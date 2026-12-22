@@ -2241,6 +2241,7 @@ public extension SQLiteGmailAccountStore {
                 record.draft.scheduledFor = nil
                 // While it was scheduled, its Gmail draft may have been removed or changed.
                 record.isUnsynced = true
+                record.savedAt = Date()
                 try setStagedDraftWithoutLock(record, accountID: accountID)
                 try commit()
                 return record.draft

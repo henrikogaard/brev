@@ -94,6 +94,16 @@ public struct GmailStagedDraft: Codable, Sendable, Equatable {
         try container.encodeIfPresent(savedAt, forKey: .savedAt)
     }
 
+    /// Another text for the same Gmail draft and schedule. Gmail may lack it.
+    func holding(_ text: Draft) -> Self {
+        var record = self
+        record.draft = text
+        record.draft.remoteID = draft.remoteID
+        record.draft.scheduledFor = draft.scheduledFor
+        record.isUnsynced = true
+        return record
+    }
+
     /// The same text as a draft that exists only on this device.
     func withoutServerCopy(lost lostID: String? = nil) -> Self {
         var record = self

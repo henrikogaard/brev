@@ -26,6 +26,7 @@ struct TestMailbox: Sendable {
 
     let server = GmailDraftServer()
     let queue = PendingChanges()
+    let conflicts = RefusedChanges()
     let store: SQLiteGmailAccountStore
     let source = MailSourceID(accountID: account.id, mailboxID: account.id)
     private let directory: URL
@@ -47,6 +48,7 @@ struct TestMailbox: Sendable {
             client: server,
             syncReconciler: GmailSyncReconciler(client: server, store: store, accountID: Self.account.id),
             offlineMutationQueue: queue,
+            offlineMutationConflictStore: conflicts,
             outboundMessagePreparer: UnchangedMessagePreparer()
         )
     }
@@ -86,12 +88,24 @@ struct UnchangedMessagePreparer: OutboundMessagePreparing {
 
 actor PendingChanges: OfflineMutationQueue {
     private var values: [PendingMutation] = []
-    func enqueue(_ mutation: PendingMutation) { values.append(mutation) }
+    func enqueue(_ mutation: PendingMutation) {
+        values.removeAll { $0.dedupKey == mutation.dedupKey }
+        values.append(mutation)
+    }
+
     func pending() -> [PendingMutation] { values }
     func update(_ mutation: PendingMutation) {
         if let index = values.firstIndex(where: { $0.id == mutation.id }) { values[index] = mutation }
     }
 
+    func remove(id: UUID) { values.removeAll { $0.id == id } }
+    func removeAll() { values.removeAll() }
+}
+
+actor RefusedChanges: OfflineMutationConflictStore {
+    private var values: [MutationConflict] = []
+    func append(_ conflicts: [MutationConflict]) { values += conflicts }
+    func conflicts() -> [MutationConflict] { values }
     func remove(id: UUID) { values.removeAll { $0.id == id } }
     func removeAll() { values.removeAll() }
 }

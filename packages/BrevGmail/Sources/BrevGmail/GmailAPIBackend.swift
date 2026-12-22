@@ -2990,7 +2990,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             // Drafts either way.
             guard let record = try? await self.draftStaging.stagedDraft(accountID: self.account.id, draftID: id),
                   let version = await self.promptServerVersion(of: record) else { return draft }
-            _ = try? await self.settle(record, as: version, isScheduled: false, lease: lease)
+            _ = try? await self.settle(record, as: version, lease: lease)
             return await (try? self.draftStaging.draft(accountID: self.account.id, draftID: id)) ?? draft
         }
         refreshDraftsList()
@@ -3371,13 +3371,15 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         }
     }
 
-    private func performMove(messageIDs: [String], to folder: Folder) async throws {
+    private func performMove(messageIDs: [String], to folder: Folder, requestedAt: Date? = nil) async throws {
         var moved: [String] = []
-        try await performMove(messageIDs: messageIDs, to: folder, moved: &moved)
+        try await performMove(messageIDs: messageIDs, to: folder, requestedAt: requestedAt, moved: &moved)
     }
 
     /// `moved` gets each message that Gmail confirmed, also when a later one fails.
-    private func performMove(messageIDs: [String], to folder: Folder, moved: inout [String]) async throws {
+    private func performMove(
+        messageIDs: [String], to folder: Folder, requestedAt: Date? = nil, moved: inout [String]
+    ) async throws {
         guard let client else { throw unsupported() }
         try requireConnected()
         try await requireServerMessages(messageIDs)
@@ -3385,7 +3387,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             for messageID in messageIDs {
                 _ = try await client.trashMessage(id: messageID)
                 moved.append(messageID)
-                await movedToTrash(messageID)
+                await movedToTrash(messageID, requestedAt: requestedAt)
             }
             try await refreshStoredMessages(messageIDs)
             return
@@ -4377,19 +4379,23 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     /// Moving a draft to Trash ends the Gmail draft. Text that Gmail lacks stays as a draft on this device, and a
-    /// scheduled message still goes out.
-    private func movedToTrash(_ messageID: String) async {
+    /// scheduled message still goes out. A move can have waited for a network since `requestedAt`. Text that was
+    /// saved, or whose schedule was canceled, after that stays too.
+    private func movedToTrash(_ messageID: String, requestedAt: Date? = nil) async {
         let records = await (try? draftStaging.stagedDrafts(accountID: account.id)) ?? []
         let known = lock.withLock { draftMessageIDs.first { $0.value.contains(messageID) }?.key }
         guard let id = known ?? records.first(where: { $0.messageID == messageID })?.draft.remoteID else { return }
         rememberVersion(messageID, of: id)
-        lock.withLock { goneServerDrafts[id] = false }
-        guard let draftID = records.first(where: { $0.draft.remoteID == id })?.draft.id else { return }
+        // When the draft was already gone, Brev dealt with its text then.
+        let wasGone = lock.withLock { goneServerDrafts.updateValue(false, forKey: id) != nil }
+        guard !wasGone, let draftID = records.first(where: { $0.draft.remoteID == id })?.draft.id else { return }
         let isScheduled = await scheduledDraftIDs().contains(draftID)
         _ = try? await draftOperations.withOperation(identifiers: [draftID, id]) { lease in
             guard var stored = try await self.draftStaging.stagedDraft(accountID: self.account.id, draftID: draftID),
-                  stored.draft.remoteID == id, stored.isUnsynced || isScheduled else { return }
-            if !isScheduled, await stored.serverTexts == [self.text(of: stored)] {
+                  stored.draft.remoteID == id else { return }
+            let isNewer = requestedAt.map { $0 < stored.savedAt ?? .distantPast } ?? false
+            guard stored.isUnsynced || isScheduled || isNewer else { return }
+            if !isScheduled, !isNewer, await stored.serverTexts == [self.text(of: stored)] {
                 // The user deleted exactly this text, although an action with it had failed.
                 stored.isUnsynced = false
                 try await self.setStored(stored, lease: lease)
@@ -4436,7 +4442,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             // A composer that owns the draft right now finds out by itself.
             _ = try? await draftOperations.withOperation(identifiers: [record.draft.id, remoteID]) { lease in
                 if let found {
-                    try await self.settle(record, as: found, isScheduled: isScheduled, lease: lease)
+                    try await self.settle(record, as: found, lease: lease)
                 } else if !isWaiting,
                           try await self.draftStaging.stagedDraft(
                               accountID: self.account.id, draftID: record.draft.id
@@ -4452,8 +4458,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     /// Makes a stored draft follow what Gmail has, unless it was saved again since the lookup.
     private func settle(
-        _ record: GmailStagedDraft, as version: ServerVersion, isScheduled: Bool,
-        lease: GmailDraftOperationCoordinator.Lease
+        _ record: GmailStagedDraft, as version: ServerVersion, lease: GmailDraftOperationCoordinator.Lease
     ) async throws {
         guard try await draftStaging.stagedDraft(accountID: account.id, draftID: record.draft.id) == record else { return }
         switch version {
@@ -4466,7 +4471,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         case .changed:
             _ = try await separate(record, lease: lease)
             // A scheduled message still goes out as it is.
-            if !isScheduled { emit(.draftKeptSeparately) }
+            if await !isInOutbox(record) { emit(.draftKeptSeparately) }
         }
     }
 
@@ -4519,14 +4524,14 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             guard try await self.draftStaging.stagedDraft(accountID: self.account.id, draftID: id) == old else {
                 throw GmailDraftOperationError.busy
             }
-            let isScheduled = await self.scheduledDraftIDs().contains(old?.draft.id ?? "")
             var replaced: RemovedDraft?
             if let old {
+                let isScheduled = await self.scheduledDraftIDs().contains(old.draft.id)
                 if old.isUnsynced || old.serverTexts == nil || isScheduled {
                     _ = try await self.separate(old, lease: lease)
-                    if !isScheduled { self.emit(.draftKeptSeparately) }
+                    if await !self.isInOutbox(old) { self.emit(.draftKeptSeparately) }
                 } else {
-                    replaced = await (old, self.ownedFiles(of: old))
+                    replaced = await RemovedDraft(record: old, files: self.ownedFiles(of: old))
                     try await self.draftOperations.withStaging(lease) {
                         try await self.draftStaging.removeDraft(accountID: self.account.id, draftID: old.draft.id)
                     }
@@ -4641,16 +4646,19 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         await Set((try? scheduledStore?.scheduledSends(accountID: account.id))?.map(\.draftID) ?? [])
     }
 
-    /// Text that Gmail lacks and that no row of a Gmail draft stands for. Outbox lists a scheduled message, so it is
-    /// not among them.
+    /// Whether Outbox lists exactly this text. Text typed after scheduling is a draft again.
+    private func isInOutbox(_ record: GmailStagedDraft) async -> Bool {
+        let submitted = try? await scheduledStore?.scheduledDraft(accountID: account.id, draftID: record.draft.id)
+        return submitted?.hasSameContent(as: record.draft) == true
+    }
+
+    /// Text that Gmail lacks and that neither a row of a Gmail draft nor Outbox stands for.
     private func deviceOnlyDrafts() async throws -> [GmailStagedDraft] {
         let records = try await draftStaging.stagedDrafts(accountID: account.id).filter(\.isUnsynced)
-        guard !records.isEmpty else { return [] }
-        let scheduled = await scheduledDraftIDs()
         var result: [GmailStagedDraft] = []
-        for record in records where !scheduled.contains(record.draft.id) {
+        for record in records {
             if liveServerDraftID(of: record) != nil, await hasRow(record) { continue }
-            result.append(record)
+            if await !isInOutbox(record) { result.append(record) }
         }
         return result
     }
@@ -4704,10 +4712,16 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         }
     }
 
-    private typealias RemovedDraft = (record: GmailStagedDraft, files: [GmailStagedAttachment])
+    private struct RemovedDraft {
+        let record: GmailStagedDraft
+        let files: [GmailStagedAttachment]
+        /// The text that is stored instead.
+        var replacement: Draft?
+    }
 
-    /// Deletes text that is listed as a draft on this device, all or none. An older version in Gmail stays. The
-    /// returned closure puts the text and files back.
+    /// Deletes text that is listed as a draft on this device, all or none. An older version in Gmail stays, and so
+    /// does the message in Outbox when the text was typed after scheduling. The returned closure puts the text and
+    /// files back.
     private func removeDeviceOnlyDrafts(_ ids: Set<String>) async throws -> @Sendable () async throws -> Void {
         var removed: [RemovedDraft] = []
         do {
@@ -4715,12 +4729,15 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 let draft = try await draftOperations.withOperation(identifiers: [id]) { lease -> RemovedDraft? in
                     guard let record = try await self.draftStaging.stagedDraft(accountID: self.account.id, draftID: id)
                     else { return nil }
-                    guard await !self.scheduledDraftIDs().contains(id) else { throw GmailScheduledSendError.inFlight }
                     let files = await self.ownedFiles(of: record)
+                    if let submitted = try await self.scheduledStore?.scheduledDraft(accountID: self.account.id, draftID: id) {
+                        try await self.setStored(record.holding(submitted), lease: lease)
+                        return RemovedDraft(record: record, files: files, replacement: submitted)
+                    }
                     try await self.draftOperations.withStaging(lease) {
                         try await self.draftStaging.removeDraft(accountID: self.account.id, draftID: id)
                     }
-                    return (record, files)
+                    return RemovedDraft(record: record, files: files)
                 }
                 guard let draft else { continue }
                 removed.append(draft)
@@ -4735,14 +4752,15 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     private func restoreDeviceOnlyDrafts(_ drafts: [RemovedDraft]) async throws {
-        for (record, files) in drafts {
+        for removed in drafts {
+            let record = removed.record
             try await draftOperations.withOperation(identifiers: [record.draft.id]) { lease in
                 try await self.draftOperations.withStaging(lease) {
+                    let stored = try await self.draftStaging.stagedDraft(accountID: self.account.id, draftID: record.draft.id)
+                    guard let stored else { return try await self.put(removed.files, record) }
                     // A window that is still open may have saved newer text under the same ID.
-                    guard try await self.draftStaging.stagedDraft(
-                        accountID: self.account.id, draftID: record.draft.id
-                    ) == nil else { return }
-                    try await self.put(files, record)
+                    guard removed.replacement?.hasSameContent(as: stored.draft) == true else { return }
+                    try await self.put(removed.files, stored.holding(record.draft))
                 }
             }
         }
@@ -4872,7 +4890,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         case .move(let folderID):
             guard let folder = try? await folders().first(where: { $0.id == folderID })
             else { throw MailBackendError.notFound(id: folderID) }
-            try await performMove(messageIDs: mutation.messageIDs, to: folder)
+            try await performMove(messageIDs: mutation.messageIDs, to: folder, requestedAt: mutation.createdAt)
         case .setJunk(let value):
             try await applyLabelMutation(
                 messageIDs: mutation.messageIDs,
@@ -4889,7 +4907,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             guard let client else { throw unsupported() }
             for id in mutation.messageIDs {
                 _ = try await client.trashMessage(id: id)
-                await movedToTrash(id)
+                await movedToTrash(id, requestedAt: mutation.createdAt)
             }
             try await refreshStoredMessages(mutation.messageIDs)
         case .setFlagColor, .copy, .send, .sendStagedDraft:
