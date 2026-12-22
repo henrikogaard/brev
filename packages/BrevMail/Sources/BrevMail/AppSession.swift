@@ -2745,6 +2745,10 @@ public final class AppSession {
         if result.account.backendIdentifier != BrevAccount.demoBackendIdentifier {
             await accountStore.add(result.account)
         }
+        // Last before the swap, so a save that fails until then is not missed.
+        if let existing = backends[result.account.id] {
+            result.backend.extensionService(StagedDraftAdopting.self)?.adoptStagedDrafts(from: existing)
+        }
         backends[result.account.id] = result.backend
         widgetSnapshotPublisher?.accountAdded(result.account.id)
         #if os(macOS)

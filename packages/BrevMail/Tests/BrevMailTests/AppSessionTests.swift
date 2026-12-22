@@ -2483,6 +2483,28 @@ struct AppSessionTests {
         #expect(session.backend === renewed)
     }
 
+    @Test("signing in again keeps a draft that only the replaced session holds")
+    func signingInAgainKeepsAnUnsavedDraft() async throws {
+        let account = Self.account("renewed", backendIdentifier: BrevAccount.jmapBackendIdentifier)
+        let expired = try Self.jmapBackend(for: account)
+        let renewed = try Self.jmapBackend(for: account)
+        let draft = Draft(id: "draft-1", subject: "Minutes", htmlBody: "<p>Unsaved</p>")
+        await #expect(throws: MailBackendError.self) { try await expired.save(draft: draft) }
+        let session = AppSession(
+            backend: expired,
+            accountStore: InMemoryAccountStore(accounts: [account], current: account),
+            tokenStore: InMemoryTokenStore(),
+            loginCoordinator: { AppSession.LoginResult(backend: renewed, account: account) },
+            aiProviderAssignmentCleanup: { _ in }
+        )
+
+        await session.signIn()
+
+        #expect(session.backend === renewed)
+        #expect(try await renewed.draft(for: draft.id) == draft)
+        #expect(await renewed.unsyncedChangeCount() == 1)
+    }
+
     @Test("removeAccount removes linked PIM sources and deletes caches on request")
     func removeAccountRemovesLinkedSourcesDeletingCaches() async throws {
         let backend = MockBackend()

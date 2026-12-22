@@ -92,6 +92,12 @@ actor FakeJMAPServer {
         interruptionsLeft = count
     }
 
+    /// Runs `action` while the next new email is on its way to the server.
+    func interruptNextCreate(with action: @escaping @Sendable () async throws -> Void) {
+        interruption = ({ $0.arguments["create"] != nil }, action)
+        interruptionsLeft = 1
+    }
+
     /// Runs `action` before the server answers a request for a later page of a query.
     func interruptLaterPages(_ count: Int = 1, with action: @escaping @Sendable () async throws -> Void) {
         interruption = ({ $0.name == "Email/query" && $0.arguments["position"] != .int(0) }, action)

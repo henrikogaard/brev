@@ -344,6 +344,16 @@ public protocol CardDAVContactSyncSupporting: AnyObject, Sendable {
     func setContactLookupProvider(_ provider: (any ContactLookupProviding)?)
 }
 
+/// Takes over the drafts and files that only the previous session of an account holds.
+///
+/// Signing in again puts a new backend in place of the old one. A backend that keeps staged drafts on
+/// disk finds them there, so only one that holds them in memory needs this.
+public protocol StagedDraftAdopting: AnyObject, Sendable {
+    /// Copies the staged drafts and their attachments from the backend being replaced.
+    /// - Parameter previous: The earlier backend of the same account. Another kind of backend is ignored.
+    func adoptStagedDrafts(from previous: any MailBackend)
+}
+
 /// Returns a locally cached message body without performing any network fetch.
 /// Used by surfaces such as Triage preloading (#293, ADR-0006) so cache misses
 /// never trigger unrequested provider requests.
