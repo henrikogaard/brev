@@ -220,12 +220,18 @@ struct SignInCodeNotificationTests {
         let presenter = makePresenter()
         for (account, id, sender) in [("a", "old", " Acme "), ("b", "other", "Acme"), ("a", "new", "ACME")] {
             presenter.present(SignInCodePresentation(
-                accountID: account, messageID: id, sender: sender, content: .code("111222"), timeout: 60
+                accountID: account, messageID: id, sender: sender, content: .code("111222"), timeout: 60,
+                senderDomain: "example.test"
             ))
         }
+        presenter.present(SignInCodePresentation(
+            accountID: "a", messageID: "separate", sender: "Acme", content: .code("111222"), timeout: 60,
+            senderDomain: "separate.test"
+        ))
         await presenter.settlePosts()
         let posted = scheduler.posted.compactMap { $0.payload.userInfo["messageID"] }
-        #expect(posted.sorted() == ["new", "other"])
+        #expect(posted.sorted() == ["new", "other", "separate"])
+        #expect(!scheduler.posted.contains { $0.payload.userInfo.values.contains("separate.test") })
         let relaunched = makePresenter()
         #expect(!relaunched.hasValidDeliveredProvenance(accountID: "a", messageID: "old"))
         #expect(relaunched.hasValidDeliveredProvenance(accountID: "a", messageID: "new"))

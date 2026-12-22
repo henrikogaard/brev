@@ -167,14 +167,15 @@ struct SignInCodeArrivalControllerTests {
         #expect(controller.pendingInspectionCount == 0)
     }
 
-    @Test("a late inspection cannot replace a newer notice from the same sender", arguments: [false, true])
-    func lateInspection(sameSender: Bool) async {
+    @Test("only notices from the same name and domain replace each other", arguments: [false, true], [false, true])
+    func lateInspection(sameSender: Bool, sameDomain: Bool) async {
         let (backend, box) = makeBackend()
-        backend.assessments["m2"] = .pass(fromDomain: "example.test")
+        let domain = sameDomain ? "example.test" : "other.test"
+        backend.assessments["m2"] = .pass(fromDomain: domain)
         backend.bodies["m2"] = backend.bodies["m1"]
         backend.headers.append(MessageHeader(
             id: "m2", threadID: "t2", folderID: "inbox",
-            from: Correspondent(name: sameSender ? "example LOGIN" : "Other", email: "login@example.test"),
+            from: Correspondent(name: sameSender ? "example LOGIN" : "Other", email: "login@\(domain)"),
             subject: "Code", snippet: "", date: .distantPast
         ))
         let (gate, release) = AsyncStream<Void>.makeStream()
@@ -191,8 +192,36 @@ struct SignInCodeArrivalControllerTests {
         }
         release.finish()
         await controller.settle()
-        #expect(presenter.presented.map(\.messageID) == (sameSender ? ["m2"] : ["m2", "m1"]))
+        #expect(presenter.presented.map(\.messageID) == (sameSender && sameDomain ? ["m2"] : ["m2", "m1"]))
         #expect(controller.pendingInspectionCount == 0)
+    }
+
+    @Test("a single refresh keeps the newest eligible code by delivery date", arguments: [false, true], [false, true])
+    func simultaneousArrivals(newestFirst: Bool, newestTrusted: Bool) async {
+        let (backend, box) = makeBackend()
+        backend.headers[0].internalDate = Date(timeIntervalSince1970: 100)
+        backend.headers.append(MessageHeader(
+            id: "m2", threadID: "t2", folderID: "inbox",
+            from: backend.headers[0].from, subject: "Code", snippet: "", date: .distantPast,
+            internalDate: Date(timeIntervalSince1970: 101)
+        ))
+        if newestTrusted { backend.assessments["m2"] = .pass(fromDomain: "example.test") }
+        backend.bodies["m2"] = backend.bodies["m1"]
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        backend.beforeBody = { id in
+            if id == "m1" { for await _ in gate {} }
+        }
+        let presenter = SpyPresenter()
+        let controller = SignInCodeArrivalController(settings: { box.settings }, presenter: presenter)
+        let ids = newestFirst ? ["m2", "m1"] : ["m1", "m2"]
+        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: ids), from: backend)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while controller.pendingInspectionCount > 1, ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        release.finish()
+        await controller.settle()
+        #expect(presenter.presented.map(\.messageID) == [newestTrusted ? "m2" : "m1"])
     }
 
     @Test("no consent means no assessment and no body read")
