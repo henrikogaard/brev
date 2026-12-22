@@ -189,13 +189,20 @@ struct PIMEventMoveTests {
         #expect(try await fixture.titles(in: fixture.home) == ["Choir", "Choir with cake"])
     }
 
-    @Test("an event with changes that are not sent stays until they are", arguments: [false, true])
-    func unsentChanges(rejected: Bool) async throws {
+    @Test("an event with changes that are not sent stays until they are", arguments: [false, true], [false, true])
+    func unsentChanges(rejected: Bool, toOccurrence: Bool) async throws {
         let fixture = try await Fixture(dav: Self.choir)
         var event = try await fixture.cached(in: fixture.home)
         await fixture.dav.goOffline(true)
-        event.summary = "Rehearsal"
-        event = try await fixture.service.update(event, in: fixture.home, source: fixture.account)
+        if toOccurrence {
+            try await fixture.service.deleteOccurrence(
+                originalStart: #require(event.start), master: event, in: fixture.home, source: fixture.account
+            )
+            event = try await fixture.cached(in: fixture.home)
+        } else {
+            event.summary = "Rehearsal"
+            event = try await fixture.service.update(event, in: fixture.home, source: fixture.account)
+        }
         await fixture.dav.goOffline(false)
         if rejected {
             try await fixture.serverChanged(Self.choir, sync: false)
@@ -206,6 +213,33 @@ struct PIMEventMoveTests {
         }
         #expect(await fixture.dav.bodies.isEmpty)
         #expect(await fixture.dav.resources.count == 1)
+    }
+
+    @Test("an event does not move back while its old original waits to be deleted", arguments: [false, true])
+    func movedBack(refused: Bool) async throws {
+        let fixture = try await Fixture(google: [])
+        let draft = PIMEvent(
+            id: "draft", sourceID: fixture.account.id, collectionID: fixture.home.id, providerItemKey: "draft",
+            uid: "lunch@example.com", summary: "Lunch", start: Self.now, end: Self.now + 1800
+        )
+        let event = try await fixture.service.create(draft, in: fixture.home, source: fixture.account)
+        await fixture.dav.refuse(after: 1, ServerRefusal(status: 503))
+        let moved = try await fixture.move(event, from: fixture.home, to: fixture.work)
+        if refused {
+            await fixture.dav.refuseNext(ServerRefusal(status: 412))
+            #expect(await fixture.service.replayPendingWrites(for: fixture.account.id).conflictCount == 1)
+        }
+        await #expect(throws: PIMEventWriteService.WriteError.unsentChanges) {
+            try await fixture.move(moved, from: fixture.work, to: fixture.home)
+        }
+        for conflict in try await fixture.queue.allConflicts() {
+            _ = try await fixture.queue.requeueConflict(id: conflict.id, for: fixture.account.id)
+        }
+        _ = await fixture.service.replayPendingWrites(for: fixture.account.id)
+        #expect(await fixture.dav.resources.keys.map(\.self) == [fixture.work.providerKey + "lunch-example.com.ics"])
+        #expect(try await fixture.titles(in: fixture.work) == ["Lunch"])
+        _ = try await fixture.move(moved, from: fixture.work, to: fixture.home)
+        #expect(await fixture.dav.resources.keys.map(\.self) == [fixture.home.providerKey + "lunch-example.com.ics"])
     }
 
     // MARK: - Within one Google account

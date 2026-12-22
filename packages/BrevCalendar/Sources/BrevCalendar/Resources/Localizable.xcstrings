@@ -680,6 +680,17 @@
         }
       }
     },
+    "This event was deleted or never reached the server, so it cannot be changed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hendelsen er slettet eller kom aldri fram til serveren, så den kan ikke endres."
+          }
+        }
+      }
+    },
     "This server does not support CalDAV or CardDAV.": {
       "extractionState": "manual",
       "localizations": {
