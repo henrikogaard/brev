@@ -43,7 +43,7 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
     ///
     /// Defaults to `.defaultForDiskStore()` (persistent device-only Keychain key outside
     /// automated test harnesses) for Layer B AES-256-GCM payload encryption at rest.
-    /// `onKeyRecovery` receives local-only attachments that were lost because their key is gone.
+    /// `onKeyRecovery` receives the drafts and attachments that were lost because their key is gone.
     public convenience init(
         databaseURL: URL,
         cipher: LocalStoreCipher = .defaultForDiskStore(),
@@ -1620,6 +1620,16 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
                 .init("graph_attachments", "data")
             ]
         ) {
+            // A failed save leaves a draft that exists only here, with its local ID in place of the remote one.
+            let drafts = try recovery.deleteUnreadableRows(
+                table: "graph_staged_drafts", encryptedColumns: ["draft_json"],
+                returning: ["account_id", "local_id", "remote_id", "mailbox_key"]
+            )
+            let attachments = try recovery.deleteUnreadableRows(
+                table: "graph_staged_attachments", encryptedColumns: ["filename", "data"],
+                returning: ["account_id", "draft_id", "remote_attachment_id"]
+            )
+            losses = try recoveryLosses(drafts: drafts, unsentAttachments: attachments.filter { $0[2] == nil })
             // The folder link stays with its folders. A message link would skip the discarded mail.
             try executeScript("""
             DELETE FROM graph_messages;
@@ -1628,22 +1638,49 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             DELETE FROM graph_attachments;
             DELETE FROM graph_delta_links WHERE scope_key != '\(Self.folderDeltaScopeKey)';
             """)
-            // Every staged draft was saved to the server first, so only unsent attachments can be lost.
-            _ = try recovery.deleteUnreadableRows(
-                table: "graph_staged_drafts", encryptedColumns: ["draft_json"], returning: []
-            )
-            let attachments = try recovery.deleteUnreadableRows(
-                table: "graph_staged_attachments", encryptedColumns: ["filename", "data"],
-                returning: ["account_id", "draft_id", "remote_attachment_id"]
-            )
-            let localOnly = Dictionary(grouping: attachments.filter { $0[2] == nil }) { $0[0] ?? "" }
-            losses = localOnly.sorted { $0.key < $1.key }.map { accountID, rows in
-                let prefix = "\(BrevAccount.microsoftGraphBackendIdentifier):"
-                let name = accountID.hasPrefix(prefix) ? String(accountID.dropFirst(prefix.count)) : accountID
-                return LocalStoreRecoveryLoss(accountName: name, localDrafts: Set(rows.map { $0[1] }).count)
-            }
         }
         if recovered { onKeyRecovery(losses) }
+    }
+
+    /// Counts each lost draft once per account, also when both its text and its attachments are gone.
+    private func recoveryLosses(
+        drafts: [[String?]],
+        unsentAttachments: [[String?]]
+    ) throws -> [LocalStoreRecoveryLoss] {
+        var localDrafts: [String: Set<String?>] = [:]
+        var savedDrafts: [String: Set<String?>] = [:]
+        for row in drafts {
+            guard let accountID = row[0], let remoteID = row[2] else { continue }
+            if row[1] == remoteID {
+                localDrafts[accountID, default: []].insert(row[1])
+            } else if try isMessageCached(remoteID, accountID: accountID, mailboxKey: row[3] ?? "") {
+                // The stored text of a draft that was sent or deleted elsewhere is no loss.
+                savedDrafts[accountID, default: []].insert(row[1])
+            }
+        }
+        for row in unsentAttachments {
+            localDrafts[row[0] ?? "", default: []].insert(row[1])
+        }
+        return Set(localDrafts.keys).union(savedDrafts.keys).sorted().map { accountID in
+            let prefix = "\(BrevAccount.microsoftGraphBackendIdentifier):"
+            let local = localDrafts[accountID] ?? []
+            return LocalStoreRecoveryLoss(
+                accountName: accountID.hasPrefix(prefix) ? String(accountID.dropFirst(prefix.count)) : accountID,
+                localDrafts: local.count,
+                savedDrafts: savedDrafts[accountID]?.subtracting(local).count ?? 0
+            )
+        }
+    }
+
+    private func isMessageCached(_ messageID: String, accountID: String, mailboxKey: String) throws -> Bool {
+        let statement = try prepare(
+            "SELECT 1 FROM graph_messages WHERE account_id = ? AND mailbox_key = ? AND message_id = ?;"
+        )
+        defer { sqlite3_finalize(statement) }
+        bind(accountID, to: statement, at: 1)
+        bind(mailboxKey, to: statement, at: 2)
+        bind(messageID, to: statement, at: 3)
+        return sqlite3_step(statement) == SQLITE_ROW
     }
 
     private static let schemaSQL = """

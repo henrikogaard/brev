@@ -507,4 +507,43 @@ struct MicrosoftGraphLocalDraftTests {
         try await backend.discard(draftID: "local", confirmedRemoteID: "remote", sourceID: Self.source)
         #expect(await client.calls("deleteMessage") == ["deleteMessage:me:remote"])
     }
+
+    // MARK: Lost encryption key
+
+    @Test("a replaced encryption key reports each lost draft once, per account")
+    func replacedKeyReportsLostDrafts() async throws {
+        let (directory, url) = Self.temporaryDatabase()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let keyA = try LocalStoreCipher(rawKeyData: Data(repeating: 0xA1, count: 32))
+        let keyB = try LocalStoreCipher(rawKeyData: Data(repeating: 0xB2, count: 32))
+        let client = MockGraphClient()
+        do {
+            let store = try SQLiteMicrosoftGraphAccountStore(databaseURL: url, cipher: keyA)
+            let backend = MicrosoftGraphBackend(account: Self.account, client: client, store: store)
+            try await backend.connect()
+            let gone = try await backend.save(draft: Draft(id: "deleted-later", subject: "Gone"), sourceID: Self.source)
+            try await backend.delete(messageIDs: [#require(gone.remoteID)], sourceID: Self.source)
+            _ = try await backend.save(draft: Draft(id: "on-server", subject: "Saved"), sourceID: Self.source)
+            var withFile = Draft(id: "with-file", subject: "With file")
+            withFile.attachmentIDs = try await [backend.uploadAttachment(
+                draftID: "with-file", data: Data("x".utf8), filename: "x.txt", mimeType: "text/plain", sourceID: Self.source
+            )]
+            await client.setNetworkOffline(true)
+            for draft in [Self.offer, withFile] {
+                _ = await Self.backendError { _ = try await backend.save(draft: draft, sourceID: Self.source) }
+            }
+            // An account whose only loss is a draft without attachments.
+            try await store.upsertStagedDraft(
+                Self.offer, remoteID: "local", accountID: "microsoft-graph:other@contoso.com", mailboxKey: "me"
+            )
+            await backend.disconnect()
+        }
+
+        var losses: [LocalStoreRecoveryLoss]?
+        _ = try SQLiteMicrosoftGraphAccountStore(databaseURL: url, cipher: keyB) { losses = $0 }
+        #expect(losses == [
+            .init(accountName: "henrik@contoso.com", localDrafts: 2, savedDrafts: 1),
+            .init(accountName: "other@contoso.com", localDrafts: 1)
+        ])
+    }
 }
