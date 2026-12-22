@@ -5,6 +5,7 @@ All notable changes to Brev are documented here.
 ## [Unreleased]
 
 - The warning about an unverified sender always shows its full advice instead of cutting it off when space is tight.
+- Subscriptions, saved searches and the assistant stay open when Brev reloads your mailboxes. Before, Brev could jump back to Inbox.
 - On Mac, closing a draft with a pending file waits for the upload. If the upload fails, you can retry in the same window. Brev also remembers edits that change how an accented subject is encoded (#278, #281).
 - Gmail moves repeated selections to Trash once and checks that a message is still there before permanently deleting it. A limited refresh keeps older cached mail (#284).
 - Scrolling older IMAP mail back onto the first page after a deletion no longer triggers a new sign-in notice (#239).
