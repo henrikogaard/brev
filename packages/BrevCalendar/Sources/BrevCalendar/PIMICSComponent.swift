@@ -143,7 +143,8 @@ struct PIMICSComponent {
         })
     }
 
-    private var unfoldedLines: [String] {
+    /// The content lines of this component and those in it, without folds.
+    var unfoldedLines: [String] {
         ["BEGIN:" + name] + items.flatMap { item in
             switch item {
             case .line(let line): [line.text]

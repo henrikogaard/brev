@@ -91,10 +91,12 @@ struct CalendarEditingModelTests {
             case delete(PIMEvent, PIMCollection.ID)
             case updateOccurrence(PIMEvent, Date, PIMEvent, PIMCollection.ID)
             case deleteOccurrence(Date, PIMEvent, PIMCollection.ID)
+            case move(PIMEvent, from: PIMCollection.ID, to: PIMCollection.ID)
         }
 
         private(set) var calls: [Call] = []
         var rejectCreate = false
+        var moveError: PIMEventWriteService.WriteError?
         var offlineWriteQueue: PIMOfflineWriteQueue?
         var onReplay: (@Sendable (PIMSource.ID) async -> PIMOfflineWriteReplaySummary)?
 
@@ -131,6 +133,18 @@ struct CalendarEditingModelTests {
             source: PIMSource
         ) async throws {
             calls.append(.delete(event, collection.id))
+        }
+
+        func move(
+            _ event: PIMEvent,
+            from origin: PIMCollection,
+            source: PIMSource,
+            to target: PIMCollection,
+            targetSource: PIMSource
+        ) async throws -> PIMEvent {
+            calls.append(.move(event, from: origin.id, to: target.id))
+            if let moveError { throw moveError }
+            return event
         }
 
         func updateOccurrence(
@@ -405,107 +419,60 @@ struct CalendarEditingModelTests {
         #expect(writer.calls.count == 1)
     }
 
-    @Test("a moved event is created in the target then deleted from the source")
-    func saveMoves() async throws {
+    @Test("another calendar moves the event as it is stored, with the edit", arguments: [nil, CalendarRecurringEditScope.series])
+    func saveMoves(scope: CalendarRecurringEditScope?) async throws {
         let (model, writer) = try await makeModel(
-            sources: [Self.source(id: "s1")],
-            collections: [
-                "s1": [
-                    Self.collection(id: "c1", sourceID: "s1"),
-                    Self.collection(id: "c2", sourceID: "s1"),
-                ],
-            ]
-        )
-        await model.load()
-        var draft = CalendarEventDraft(
-            event: Self.event(collectionID: "c1")
-        )
-        draft.targetCollectionID = "c2"
-
-        _ = try await model.save(draft)
-
-        #expect(writer.calls.count == 2)
-        guard case .create(let created, let createCollection) =
-            writer.calls[0],
-            case .delete(let deleted, let deleteCollection) =
-            writer.calls[1]
-        else {
-            Issue.record("expected create(c2) then delete(c1)")
-            return
-        }
-        #expect(createCollection == "c2")
-        #expect(deleteCollection == "c1")
-        // The UID survives the move; the provider key does not.
-        #expect(created.uid == "uid-e1@brev")
-        #expect(deleted.providerItemKey == "e1")
-    }
-
-    @Test("a move to Google re-requests the conference instead of losing it")
-    func moveToGoogleReRequestsConference() async throws {
-        let (model, writer) = try await makeModel(
-            sources: [
-                Self.source(id: "s1", provider: .calDAV),
-                Self.source(id: "g1", provider: .google),
-            ],
+            sources: [Self.source(id: "s1"), Self.source(id: "g1", provider: .google)],
             collections: [
                 "s1": [Self.collection(id: "c1", sourceID: "s1")],
                 "g1": [Self.collection(id: "gc1", sourceID: "g1")],
             ]
         )
         await model.load()
-        var event = Self.event(collectionID: "c1")
-        event.conference = PIMConference(
-            kind: .meet,
-            providerKey: "hangoutsMeet",
-            joinURL: "https://meet.google.com/old",
-            status: .success
-        )
+        var event = Self.event(collectionID: "c1", recurrenceRule: scope == nil ? nil : Self.dailyRule())
+        event.providerVersion = "version-1"
+        event.rawPayload = "BEGIN:VCALENDAR"
+        event.conference = PIMConference(kind: .other, name: "Zoom", joinURL: "https://zoom.us/j/9", status: .success)
         var draft = CalendarEventDraft(event: event)
         draft.targetCollectionID = "gc1"
+        draft.summary = "Renamed"
 
-        _ = try await model.save(draft)
+        _ = try await model.save(draft, scope: scope)
 
-        guard case .create(let created, _) = writer.calls.first else {
-            Issue.record("expected a create into the Google target")
+        guard case .move(let moved, let origin, let target) = writer.calls.first, writer.calls.count == 1 else {
+            Issue.record("expected one move, and no create or delete of its own")
             return
         }
-        // The old Meet link cannot ride along on a Google create —
-        // the record asks for a fresh conference instead.
-        #expect(created.conference?.isCreationRequest == true)
-        #expect(created.conference?.status == .pending)
-        #expect(created.conference?.joinURL == nil)
+        #expect(origin == "c1")
+        #expect(target == "gc1")
+        // The writer needs all of this to carry over what the draft does not show.
+        #expect(moved.sourceID == "s1")
+        #expect(moved.collectionID == "c1")
+        #expect(moved.providerItemKey == "e1")
+        #expect(moved.providerVersion == "version-1")
+        #expect(moved.uid == "uid-e1@brev")
+        #expect(moved.rawPayload == "BEGIN:VCALENDAR")
+        #expect(moved.conference == event.conference)
+        #expect(moved.summary == "Renamed")
     }
 
-    @Test("a move between CalDAV calendars keeps the synced conference")
-    func moveToDAVKeepsConference() async throws {
+    @Test("a refused move changes nothing and says why")
+    func refusedMove() async throws {
         let (model, writer) = try await makeModel(
-            sources: [Self.source(id: "s1", provider: .calDAV)],
-            collections: [
-                "s1": [
-                    Self.collection(id: "c1", sourceID: "s1"),
-                    Self.collection(id: "c2", sourceID: "s1"),
-                ],
-            ]
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [
+                Self.collection(id: "c1", sourceID: "s1"), Self.collection(id: "c2", sourceID: "s1"),
+            ]]
         )
         await model.load()
-        var event = Self.event(collectionID: "c1")
-        event.conference = PIMConference(
-            kind: .other,
-            name: "Zoom",
-            joinURL: "https://zoom.us/j/9",
-            status: .success
-        )
-        var draft = CalendarEventDraft(event: event)
+        writer.moveError = .moveLosesOccurrences
+        var draft = CalendarEventDraft(event: Self.event(collectionID: "c1", recurrenceRule: Self.dailyRule()))
         draft.targetCollectionID = "c2"
-
-        _ = try await model.save(draft)
-
-        guard case .create(let created, _) = writer.calls.first else {
-            Issue.record("expected a create into the DAV target")
-            return
+        await #expect(throws: PIMEventWriteService.WriteError.moveLosesOccurrences) {
+            try await model.save(draft, scope: .series)
         }
-        #expect(created.conference?.joinURL == "https://zoom.us/j/9")
-        #expect(created.conference?.isCreationRequest == false)
+        #expect(writer.calls.count == 1)
+        #expect(model.lastError?.contains("changed or deleted") == true)
     }
 
     @Test("future scope at the first occurrence updates the original series")

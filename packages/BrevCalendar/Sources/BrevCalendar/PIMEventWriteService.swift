@@ -44,6 +44,16 @@ public actor PIMEventWriteService {
         case transportFailed
         /// The provider is not served by this write path.
         case unsupportedProvider
+        /// Another account's calendar could not get the changed or deleted dates of the repeating
+        /// event. Nothing was sent.
+        case moveLosesOccurrences
+        /// Another account's calendar could not get everything in the event. Nothing was sent.
+        case moveLosesDetails
+        /// An earlier change to the event is still queued or rejected, so the server does not have the
+        /// event as the user sees it. Nothing was sent.
+        case unsentChanges
+        /// The copy in the other calendar is complete, but the original changed or could not be deleted.
+        case originalKept
 
         public var errorDescription: String? {
             switch self {
@@ -87,6 +97,30 @@ public actor PIMEventWriteService {
                 String(
                     localized:
                     "This source does not support editing.",
+                    bundle: .module
+                )
+            case .moveLosesOccurrences:
+                String(
+                    localized:
+                    "Some dates of this repeating event were changed or deleted, and Brev cannot move them to this calendar. The event stays where it is.",
+                    bundle: .module
+                )
+            case .moveLosesDetails:
+                String(
+                    localized:
+                    "This event has details that Brev cannot move to this calendar, such as guests, files or a video call. The event stays where it is.",
+                    bundle: .module
+                )
+            case .unsentChanges:
+                String(
+                    localized:
+                    "Earlier changes to this event are not sent yet. Try to move it again when they are.",
+                    bundle: .module
+                )
+            case .originalKept:
+                String(
+                    localized:
+                    "The event was copied, but the original could not be deleted. It is now in both calendars.",
                     bundle: .module
                 )
             }
@@ -162,7 +196,7 @@ public actor PIMEventWriteService {
 
     // MARK: - Create
 
-    /// Creates the destination of a move or series split. A queued create
+    /// Creates the destination of a moved occurrence or a series split. A queued create
     /// cannot authorize deleting or shortening the original event.
     ///
     /// When the answer is lost, the event is looked up before this fails, so
@@ -257,12 +291,15 @@ public actor PIMEventWriteService {
         }
     }
 
+    /// - Parameter original: The stored CalDAV object that a move copies, and its ETag. The event deletes
+    ///   the original next, so a copy without the rest of it is no copy.
     private func performCreate(
         _ event: PIMEvent,
         in collection: PIMCollection,
         source: PIMSource,
         supersedingLocalID: PIMEvent.ID?,
-        existing policy: PIMExistingItemPolicy
+        existing policy: PIMExistingItemPolicy,
+        copying original: (document: String, version: String?)? = nil
     ) async throws -> PIMEvent {
         var draft = event
         draft.uid = event.uid ?? "\(UUID().uuidString)@brev"
@@ -298,10 +335,8 @@ public actor PIMEventWriteService {
                     credential: credential
                 )
             }
-            let ics = PIMEventICSWriter.vcalendar(
-                for: draft,
-                dtstamp: now()
-            )
+            let ics = try original.map { try calendarData(for: draft, into: $0.document, stored: draft) }
+                ?? PIMEventICSWriter.vcalendar(for: draft, dtstamp: now())
             let result: PIMDAVEventWriter.WriteResult
             do {
                 result = try await mapDAVError {
@@ -314,7 +349,8 @@ public actor PIMEventWriteService {
                 }
             } catch {
                 guard let saved = try await savedEvent(
-                    draft, ics: ics, in: collection, credential: credential, after: error, existing: policy
+                    draft, ics: ics, in: collection, credential: credential, after: error, existing: policy,
+                    copying: original
                 ) else { throw error }
                 draft.providerItemKey = saved.resourceURL.absoluteString
                 return try await storeResource(
@@ -325,6 +361,11 @@ public actor PIMEventWriteService {
             draft.providerItemKey = result.resourceURL.absoluteString
             draft.providerVersion = result.etag
             draft.rawPayload = ics
+            if original != nil {
+                return try await storeResource(
+                    ics, for: draft, etag: result.etag, in: collection, source: source, superseding: supersedingLocalID
+                )
+            }
         case .cardDAV:
             throw WriteError.unsupportedProvider
         }
@@ -401,7 +442,8 @@ public actor PIMEventWriteService {
         in collection: PIMCollection,
         credential: CalDAVCredential,
         after error: any Error,
-        existing policy: PIMExistingItemPolicy
+        existing policy: PIMExistingItemPolicy,
+        copying original: (document: String, version: String?)?
     ) async throws -> (body: String, etag: String?, resourceURL: URL)? {
         let isTaken = error as? WriteError == .conflict
         let isUnclear = policy == .adoptSameContent && PIMOfflineWriteErrorClassifier.mayHaveBeenSaved(error)
@@ -413,6 +455,10 @@ public actor PIMEventWriteService {
             throw isTaken ? lookupError : error
         }
         guard let saved else { return nil }
+        if let original {
+            // Two addresses can lead to one calendar. The same ETag may then be the original itself.
+            return saved.etag != original.version && PIMEventICSWriter.holdsAll(of: ics, in: saved.body) ? saved : nil
+        }
         let (sent, found) = (ICSParser.parseEvents(from: ics), ICSParser.parseEvents(from: saved.body))
         let isSame = policy == .adoptSameUID
             ? found.contains { $0.uid == event.uid && $0.recurrenceID == event.recurrenceID }
@@ -922,6 +968,207 @@ public actor PIMEventWriteService {
         )
     }
 
+    // MARK: - Move
+
+    /// Moves an event to another calendar, a repeating one with all its occurrences. The original goes
+    /// away only when nothing of it would be lost.
+    ///
+    /// - Between CalDAV calendars, the stored object is copied as it is, with the edit in it.
+    /// - Within one Google account, Google moves the event itself.
+    /// - Otherwise Brev rebuilds the event from the fields it reads. For a repeating event that would lose
+    ///   something, this throws `moveLosesOccurrences` or `moveLosesDetails` before anything is sent.
+    ///
+    /// A move is never queued. Only the delete of the original can wait for the connection, since the copy
+    /// is confirmed by then.
+    ///
+    /// - Parameter event: The edited event, still with the identity it has in `origin`.
+    @discardableResult
+    public func move(
+        _ event: PIMEvent,
+        from origin: PIMCollection,
+        source: PIMSource,
+        to target: PIMCollection,
+        targetSource: PIMSource
+    ) async throws -> PIMEvent {
+        guard canWrite(source: source, collection: origin), canWrite(source: targetSource, collection: target),
+              source.provider != targetSource.provider || origin.providerKey != target.providerKey
+        else { throw WriteError.notWritable }
+        guard let stored = try await storedRecord(matching: event, in: origin, source: source) else {
+            throw WriteError.conflict
+        }
+        if let offlineQueue, try await hasUnsentChanges(stored, in: offlineQueue) { throw WriteError.unsentChanges }
+        // Without a version, the delete could not tell whether the original changed after the copy.
+        guard let version = stored.providerVersion, !version.isEmpty else { throw WriteError.conflict }
+        var edited = event
+        edited.providerItemKey = stored.providerItemKey
+        edited.providerVersion = version
+        if source.provider == .google, source.id == targetSource.id {
+            return try await moveWithinGoogle(edited, stored: stored, from: origin, to: target, source: source)
+        }
+
+        var document: String?
+        if source.provider == .calDAV {
+            document = try await self.document(for: stored, stored: stored, credential: davCredential(for: source))
+        }
+        let created: PIMEvent
+        if targetSource.provider == .calDAV, let document {
+            // The other server does not have the files that this one manages (RFC 8607).
+            guard source.id == targetSource.id || !document.contains(";MANAGED-ID=") else {
+                throw WriteError.moveLosesDetails
+            }
+            created = try await performCreate(
+                edited, in: target, source: targetSource, supersedingLocalID: nil, existing: .adoptSameContent,
+                copying: (document, version)
+            )
+        } else {
+            created = try await performCreate(
+                rebuilt(edited, stored: stored, document: document, from: origin, source: source, for: targetSource),
+                in: target, source: targetSource, supersedingLocalID: nil, existing: .adoptSameContent
+            )
+        }
+        try await deleteOriginal(stored, in: origin, source: source)
+        return created
+    }
+
+    /// Whether the server lacks a change to `event` that the cache shows.
+    private func hasUnsentChanges(_ event: PIMEvent, in queue: PIMOfflineWriteQueue) async throws -> Bool {
+        if try await isWaiting(event, in: queue) { return true }
+        return try await queue.conflicts(for: event.sourceID).contains {
+            $0.operation.payload.targetProviderItemKey == event.providerItemKey
+                && $0.operation.payload.targetCollectionID == event.collectionID
+        }
+    }
+
+    /// Changes which calendar of a Google account holds the event. An edit made at the same time goes
+    /// first, so a move that fails leaves the edited event in its old calendar.
+    private func moveWithinGoogle(
+        _ event: PIMEvent,
+        stored: PIMEvent,
+        from origin: PIMCollection,
+        to target: PIMCollection,
+        source: PIMSource
+    ) async throws -> PIMEvent {
+        // Google cannot move one occurrence away from its series.
+        guard stored.recurrenceID == nil else { throw WriteError.moveLosesOccurrences }
+        if Self.isEdited(event, from: stored) {
+            _ = try await performUpdate(event, stored: stored, in: origin, source: source, supersedingID: stored.id)
+        }
+        let token = try await googleToken(for: source)
+        let key = stored.providerItemKey
+        let version: String?
+        do {
+            version = try await mapGoogleError {
+                try await googleWriter.move(eventID: key, from: origin, to: target, accessToken: token).etag
+            }
+        } catch {
+            // Google may have moved the event before the answer was lost.
+            guard PIMOfflineWriteErrorClassifier.mayHaveBeenSaved(error), let uid = stored.uid,
+                  let found = try? await googleWriter.findEvent(uid: uid, in: target, accessToken: token),
+                  found.eventID == key else { throw error }
+            version = found.etag
+        }
+        let group = try await itemGroup(of: stored, in: origin)
+        let moved = group.map { record in
+            var record = record
+            // The next change to an occurrence asks Google for the ETag it has now.
+            record.providerVersion = record.providerItemKey == key ? version : nil
+            record.syncedAt = now()
+            return reanchored(record, in: target)
+        }
+        guard let result = moved.first(where: { $0.providerItemKey == key }) else { throw WriteError.invalidResponse }
+        let movedIDs = Set(moved.map(\.id))
+        let others = try await eventStore.events(for: source.id, collectionID: target.id)
+            .filter { !movedIDs.contains($0.id) }
+        try await eventStore.saveEvents(others + moved, for: source.id, collectionID: target.id)
+        try await removeFromCache(ids: group.map(\.id), sourceID: source.id, collectionID: origin.id)
+        return result
+    }
+
+    /// Whether the editor changed anything that Google stores.
+    private static func isEdited(_ event: PIMEvent, from stored: PIMEvent) -> Bool {
+        func texts(_ event: PIMEvent) -> [String?] {
+            [event.summary, event.location, event.eventDescription, event.isAllDay ? nil : event.timeZoneIdentifier].map {
+                ($0?.trimmingCharacters(in: .whitespacesAndNewlines)).nonEmpty
+            }
+        }
+        guard texts(event) == texts(stored), event.start == stored.start, event.end == stored.end,
+              event.isAllDay == stored.isAllDay, event.status == stored.status,
+              event.attendees == stored.attendees, event.attachments == stored.attachments,
+              event.reminders.compactMap(\.minutesBefore) == stored.reminders.compactMap(\.minutesBefore)
+        else { return true }
+        return event.conference?.isCreationRequest == true
+            || event.recurrenceRule != stored.recurrenceRule
+            && event.rruleValues != (stored.recurrenceDescriptor?.rrules ?? [])
+    }
+
+    /// The event as Brev builds it for another provider or account. Throws when a repeating event would
+    /// lose something on the way.
+    private func rebuilt(
+        _ event: PIMEvent,
+        stored: PIMEvent,
+        document: String?,
+        from origin: PIMCollection,
+        source: PIMSource,
+        for target: PIMSource
+    ) async throws -> PIMEvent {
+        var copy = event
+        copy.rawPayload = nil
+        var loss: PIMSeriesLoss?
+        if let document {
+            let edited = try calendarData(for: event, into: document, stored: event)
+            // Turning repeat off drops the occurrences on purpose.
+            if PIMEventICSWriter.isSeries(document), PIMEventICSWriter.isSeries(edited) {
+                loss = PIMEventICSWriter.seriesLoss(in: document)
+                // Excluded dates follow a new start.
+                copy.recurrenceDescriptor = ICSParser.parseEvents(from: edited).first?.recurrenceDescriptor
+            }
+        } else if stored.recurrenceRule != nil || stored.recurrenceDescriptor != nil,
+                  stored.recurrenceRule == nil || !event.rruleValues.isEmpty {
+            let token = try await googleToken(for: source)
+            loss = try await mapGoogleError {
+                try await googleWriter.seriesLoss(of: event, in: origin, accessToken: token)
+            }
+        }
+        if stored.recurrenceID != nil { loss = .occurrences }
+        switch loss {
+        case .occurrences: throw WriteError.moveLosesOccurrences
+        case .details: throw WriteError.moveLosesDetails
+        case nil: break
+        }
+        // Google assigns video calls itself, so the event asks for a new one instead of losing it.
+        if target.provider == .google, let conference = copy.conference, !conference.isCreationRequest {
+            copy.conference = PIMConference(kind: .meet, status: .pending, isCreationRequest: true)
+        }
+        return copy
+    }
+
+    /// Deletes what was copied, and nothing newer. When the server cannot be reached the delete waits, and
+    /// a Retry of it does not adopt a later version either.
+    private func deleteOriginal(_ original: PIMEvent, in origin: PIMCollection, source: PIMSource) async throws {
+        let ids = try await itemGroup(of: original, in: origin).map(\.id)
+        do {
+            try await performDelete(original, extraRemovedIDs: ids, in: origin, source: source)
+        } catch {
+            guard let offlineQueue, PIMOfflineWriteErrorClassifier.shouldQueueOffline(error) else {
+                throw WriteError.originalKept
+            }
+            var operation = PIMOfflineWriteOperation(
+                sourceID: source.id, payload: .deleteEvent(event: original, collection: origin),
+                localItemID: original.id, itemTitle: original.summary ?? "", createdAt: now()
+            )
+            operation.isMoveCleanup = true
+            guard await (try? offlineQueue.enqueue(operation)) != nil else { throw WriteError.originalKept }
+            try await removeFromCache(ids: ids + [original.id], sourceID: source.id, collectionID: origin.id)
+        }
+    }
+
+    /// The cached records of an event and its changed or deleted occurrences.
+    private func itemGroup(of event: PIMEvent, in collection: PIMCollection) async throws -> [PIMEvent] {
+        try await eventStore.events(for: event.sourceID, collectionID: collection.id).filter {
+            $0.providerItemKey == event.providerItemKey || $0.seriesMasterItemKey == event.providerItemKey
+        }
+    }
+
     // MARK: - Offline replay
 
     /// Replays queued calendar event writes for `sourceID` in strict FIFO order.
@@ -1086,7 +1333,8 @@ public actor PIMEventWriteService {
                 return .pausedForAuthentication(
                     errorMessage: writeError.errorDescription ?? error.localizedDescription
                 )
-            case .notWritable, .invalidResponse, .unsupportedProvider:
+            case .notWritable, .invalidResponse, .unsupportedProvider,
+                 .moveLosesOccurrences, .moveLosesDetails, .unsentChanges, .originalKept:
                 return .conflicted(
                     reason: .rejectedByServer,
                     message: writeError.errorDescription ?? error.localizedDescription
