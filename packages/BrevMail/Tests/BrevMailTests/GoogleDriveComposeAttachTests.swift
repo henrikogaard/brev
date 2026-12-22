@@ -136,9 +136,11 @@ struct GoogleDriveComposeAttachTests {
         let pick = pick("Plan", mimeType)
         let choices = GoogleDriveAttachModel.choices(for: pick)
 
-        #expect(choices.compactMap { choice in
-            if case .attachFile(_, let export) = choice { export?.label } else { nil }
-        } == formats)
+        let exportLabels = choices.compactMap { choice -> String? in
+            guard case .attachFile(_, let export) = choice else { return nil }
+            return export?.label
+        }
+        #expect(exportLabels == formats)
         #expect(choices.count == formats.count + 1)
         #expect(choices.last == .attachLink(pick))
     }
