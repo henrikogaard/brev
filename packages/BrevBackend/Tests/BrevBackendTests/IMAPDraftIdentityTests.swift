@@ -262,7 +262,9 @@ struct IMAPDraftIdentityTests {
                 IMAPFolderListing(path: $0.id, displayName: $0.name, delimiter: "/", flags: [], role: $0.role)
             } },
             listMessages: { _, _, folderID, token, limit in
-                guard folderID == draftsFolder.id else { return IMAPMessageListingPage(messages: []) }
+                guard folderID == draftsFolder.id else {
+                    return await IMAPMessageListingPage(messages: [], uidValidity: server.uidValidity)
+                }
                 return try await server.page(before: token, limit: limit)
             },
             fetchMessageBody: { _, _, _, uid in try await server.body(uid) },
@@ -983,11 +985,11 @@ struct IMAPDraftIdentityTests {
 
     @Test(
         "after a renumbering, a record from 0.3.0 never opens as the draft that has its UID now",
-        arguments: ["full disk", "no file under the UID"]
+        arguments: ["full disk", "no file under the UID", "another folder first"]
     )
     func recordFrom030DoesNotClaimARenumberedUID(kind: String) async throws {
         let old = Self.draft("A", remoteID: "Drafts:5")
-        for key in kind == "full disk" ? [old.id, "Drafts:5"] : [old.id] {
+        for key in kind == "no file under the UID" ? [old.id] : [old.id, "Drafts:5"] {
             try Self.write(JSONEncoder().encode(old), draftID: key, accountID: account.id, in: stores.directory)
         }
         let server = DraftsServer([Message(uid: 5, subject: "A")], nextUID: 6)
@@ -995,13 +997,16 @@ struct IMAPDraftIdentityTests {
         let headers = InMemoryIMAPMailboxHeaderCache()
         let before = makeBackend(server, store: InMemoryIMAPDraftStagingStore(), headers: headers)
         try await before.connect()
-        _ = try await listedDrafts(before)
+        try await before.refresh(folder: Self.archive)
+        try await before.refresh(folder: Self.drafts)
         await before.disconnect()
         await server.renumber([Message(uid: 5, subject: "B"), Message(uid: 9, subject: "A")])
 
         if kind == "full disk" { stores.refuseWrites { _ in true } }
         let updated = makeBackend(server, store: stores.open(.disk), headers: headers)
         try await updated.connect()
+        // The whole server was renumbered. Listing another folder first clears the caches of every folder.
+        if kind == "another folder first" { try await updated.refresh(folder: Self.archive) }
         try await updated.refresh(folder: Self.drafts)
         #expect(try await updated.draft(for: "Drafts:5") == nil)
         let known = await stores.open(.disk).serverState(accountID: account.id, draftID: old.id)

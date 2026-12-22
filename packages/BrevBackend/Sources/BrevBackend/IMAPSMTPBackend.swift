@@ -5263,6 +5263,14 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         )
         guard didChange else { return false }
         freshDeliveryRegistry.removeAll(in: folderID)
+        // The caches also say which numbering the drafts from 0.3.0 used. The server can have renumbered Drafts too.
+        if let drafts = try? await state.draftsFolder(), drafts.id != folderID,
+           await state.uidValidity(folderID: drafts.id) == nil,
+           let cached = await cachedHeaderMetadata(folderID: drafts.id)?.uidValidity {
+            await draftStagingStore?.recordUIDValidity(
+                cached, replacing: nil, folderID: drafts.id, accountID: account.id
+            )
+        }
         await clearLocalCaches()
         _ = await state.recordUIDValidity(uidValidity, folderID: folderID)
         // The folder's UIDs were reassigned, so any queued offline mutation
