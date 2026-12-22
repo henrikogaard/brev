@@ -23,26 +23,39 @@ private actor DraftsServer {
 
     static let offline = IMAPClientError.transport("Connection reset.")
 
-    private(set) var messages: [Message]
+    private(set) var messages: [Message] {
+        didSet { if messages != oldValue { modSeq += 1 } }
+    }
+
+    private(set) var trash: [Message] = []
     private(set) var uidValidity = 100
+    private(set) var listCount = 0
+    private(set) var sentCount = 0
     private(set) var deletedSubjects: [String] = []
     private(set) var movedUIDs: [Int] = []
     private(set) var flaggedUIDs: [Int] = []
     private(set) var copiedUIDs: [Int] = []
+    private let supportsUIDPLUS: Bool
+    private var modSeq: UInt64 = 1
     private var nextUID: Int
     private var isFailing = false
     private var refusesMoves = false
+    private var refusesAppends = false
+    private var sendError: (any Error)?
     private var beforeAppend: (@Sendable () async -> Void)?
 
-    init(_ messages: [Message] = [], nextUID: Int = 5) {
+    init(_ messages: [Message] = [], nextUID: Int = 5, supportsUIDPLUS: Bool = true) {
         self.messages = messages
         self.nextUID = nextUID
+        self.supportsUIDPLUS = supportsUIDPLUS
     }
 
     var subjects: [String] { messages.map(\.subject) }
 
     func setFailing(_ value: Bool) { isFailing = value }
     func setRefusesMoves(_ value: Bool) { refusesMoves = value }
+    func setRefusesAppends(_ value: Bool) { refusesAppends = value }
+    func setSendError(_ error: (any Error)?) { sendError = error }
     func setBeforeAppend(_ hook: (@Sendable () async -> Void)?) { beforeAppend = hook }
 
     /// The folder is recreated with the same mail under new UIDs.
@@ -58,11 +71,19 @@ private actor DraftsServer {
     func append(_ data: Data) async throws -> IMAPAppendResult {
         await beforeAppend?()
         if isFailing { throw Self.offline }
+        if refusesAppends { throw IMAPClientError.commandFailed(command: "APPEND", response: "NO [OVERQUOTA] Full") }
         defer { nextUID += 1 }
         let subject = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline)
             .first { $0.hasPrefix("Subject: ") }?.dropFirst("Subject: ".count)
         messages.append(Message(uid: nextUID, subject: subject.map(String.init) ?? ""))
-        return IMAPAppendResult(uidValidity: uidValidity, uid: nextUID)
+        // Without UIDPLUS the message is stored, but the answer does not name it.
+        return supportsUIDPLUS ? IMAPAppendResult(uidValidity: uidValidity, uid: nextUID) : IMAPAppendResult()
+    }
+
+    func send() throws -> SendResult {
+        if let sendError { throw sendError }
+        sentCount += 1
+        return SendResult(sentMessageID: "accepted")
     }
 
     /// `UID EXPUNGE` after a SELECT that must still show the expected UIDVALIDITY.
@@ -71,23 +92,46 @@ private actor DraftsServer {
         if let expected, expected != uidValidity {
             throw IMAPClientError.commandFailed(command: "SELECT", response: "UIDVALIDITY changed")
         }
+        guard supportsUIDPLUS else {
+            throw IMAPClientError.commandNotSupported(command: "UID EXPUNGE", response: "No UIDPLUS")
+        }
         deletedSubjects += messages.filter { uids.contains($0.uid) }.map(\.subject)
         messages.removeAll { uids.contains($0.uid) }
     }
 
-    func move(_ uids: [Int]) throws -> IMAPMoveResult {
+    /// Moves between Drafts and Trash. Each message gets a new UID where it lands.
+    func move(_ uids: [Int], from folderID: Folder.ID) throws -> IMAPMoveResult {
         if isFailing { throw Self.offline }
         if refusesMoves { throw IMAPClientError.commandFailed(command: "UID MOVE", response: "NO") }
         movedUIDs += uids
-        messages.removeAll { uids.contains($0.uid) }
-        return IMAPMoveResult(uidValidity: 1, uidMappings: Dictionary(uniqueKeysWithValues: uids.map { ($0, $0) }))
+        var mappings: [Int: Int] = [:]
+        for uid in uids {
+            if folderID == "Trash" {
+                guard let index = trash.firstIndex(where: { $0.uid == uid }) else { continue }
+                mappings[uid] = nextUID
+                messages.append(Message(uid: nextUID, subject: trash.remove(at: index).subject))
+                nextUID += 1
+            } else {
+                guard let index = messages.firstIndex(where: { $0.uid == uid }) else { continue }
+                mappings[uid] = 900 + trash.count
+                trash.append(Message(uid: 900 + trash.count, subject: messages.remove(at: index).subject))
+            }
+        }
+        return supportsUIDPLUS ? IMAPMoveResult(uidValidity: 1, uidMappings: mappings) : IMAPMoveResult()
     }
 
     func flag(_ uids: [Int]) { flaggedUIDs += uids }
     func copy(_ uids: [Int]) { copiedUIDs += uids }
 
+    /// What SELECT and FETCH CHANGEDSINCE answer. Flags never change here.
+    func changes() throws -> (highestModSeq: UInt64?, uidValidity: Int?, changes: [(uid: Int, flags: [String])]) {
+        if isFailing { throw Self.offline }
+        return (modSeq, uidValidity, [])
+    }
+
     func page(before token: String?, limit: Int) throws -> IMAPMessageListingPage {
         if isFailing { throw Self.offline }
+        listCount += 1
         let boundary = token.flatMap { Int($0.dropFirst("before:".count)) } ?? .max
         let candidates = messages.filter { $0.uid < boundary }.sorted { $0.uid < $1.uid }
         let shown = candidates.suffix(limit)
@@ -99,7 +143,7 @@ private actor DraftsServer {
                     date: Date(timeIntervalSince1970: Double($0.uid)), isRead: true, isFlagged: false, isAnswered: false
                 )
             },
-            uidValidity: uidValidity,
+            uidValidity: uidValidity, highestModSeq: modSeq,
             nextPageToken: candidates.count > shown.count ? "before:\(shown.first?.uid ?? 0)" : nil
         )
     }
@@ -151,9 +195,36 @@ private actor DraftsWire: IMAPSessionTransport {
     func readData(maxLength _: Int) async throws -> Data { throw IMAPClientError.transport("Nothing to read.") }
 }
 
+/// Both stores follow the same rules, so the tests run against each of them.
+enum DraftStorage: CaseIterable, Sendable { case memory, disk }
+
+/// The stores of one test. Opening again after a relaunch gives the same files, or the same memory.
+private final class DraftStores: @unchecked Sendable {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("IMAPDraftIdentity-\(UUID().uuidString)")
+    private let memory = InMemoryIMAPDraftStagingStore()
+    private let lock = NSLock()
+    private var isRefused: (@Sendable (URL) -> Bool)?
+
+    deinit { try? FileManager.default.removeItem(at: directory) }
+
+    func open(_ storage: DraftStorage) -> any IMAPDraftStagingStore {
+        guard storage == .disk else { return memory }
+        return FileIMAPDraftStagingStore(rootDirectory: directory) { [self] data, url in
+            if lock.withLock({ isRefused })?(url) == true { throw CocoaError(.fileWriteOutOfSpace) }
+            try data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// A full disk refuses writes. Reading and deleting still work.
+    func refuseWrites(_ isRefused: (@Sendable (URL) -> Bool)?) { lock.withLock { self.isRefused = isRefused } }
+}
+
 @Suite("IMAP drafts keep their identity when UIDs change")
 struct IMAPDraftIdentityTests {
     private typealias Message = DraftsServer.Message
+
+    private let stores = DraftStores()
 
     /// Each test has its own account, because scheduled sends are kept in the shared defaults.
     private let account = BrevAccount(
@@ -181,9 +252,11 @@ struct IMAPDraftIdentityTests {
 
     private func makeBackend(
         _ server: DraftsServer, store: any IMAPDraftStagingStore, queue: (any OfflineMutationQueue)? = nil,
-        draftsFolder: Folder = drafts
+        conflicts: (any OfflineMutationConflictStore)? = nil, headers: (any IMAPMailboxHeaderCache)? = nil,
+        condstore: Bool = false, draftsFolder: Folder = drafts
     ) -> IMAPSMTPBackend {
-        IMAPSMTPBackend(
+        let changes: IMAPSMTPBackend.CONDSTORESyncOperation = { _, _, _, _ in try await server.changes() }
+        return IMAPSMTPBackend(
             account: account, configuration: configuration, credential: Self.credential,
             listFolders: { _, _ in [draftsFolder, Self.trash, Self.archive].map {
                 IMAPFolderListing(path: $0.id, displayName: $0.name, delimiter: "/", flags: [], role: $0.role)
@@ -194,15 +267,18 @@ struct IMAPDraftIdentityTests {
             },
             fetchMessageBody: { _, _, _, uid in try await server.body(uid) },
             setMessageFlag: { _, _, _, uids, _, _ in await server.flag(uids) },
-            moveMessages: { _, _, _, uids, _ in _ = try await server.move(uids) },
-            moveMessagesWithResult: { _, _, _, uids, _, _ in try await server.move(uids) },
+            moveMessages: { _, _, folderID, uids, _ in _ = try await server.move(uids, from: folderID) },
+            moveMessagesWithResult: { _, _, folderID, uids, _, _ in try await server.move(uids, from: folderID) },
             copyMessages: { _, _, _, uids, _ in await server.copy(uids) },
             permanentlyDeleteMessages: { _, _, _, uids in try await server.delete(uids) },
-            sendMessage: { _, _, _ in SendResult(sentMessageID: "accepted") },
+            sendMessage: { _, _, _ in try await server.send() },
             appendDraftMessageWithResult: { _, _, _, data, _ in try await server.append(data) },
             deleteDraft: { _, _, _, uid, uidValidity in try await server.delete([uid], expecting: uidValidity) },
+            condstoreSync: condstore ? changes : nil,
+            headerCache: headers,
             draftStagingStore: store,
-            offlineMutationQueue: queue
+            offlineMutationQueue: queue,
+            offlineMutationConflictStore: conflicts
         )
     }
 
@@ -214,16 +290,15 @@ struct IMAPDraftIdentityTests {
         try await backend.messages(in: Self.drafts, sourceID: sourceID, pageToken: nil).headers
     }
 
-    private static func temporaryDirectory() -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("IMAPDraftIdentity-\(UUID().uuidString)")
-    }
-
     // MARK: A renumbered Drafts folder
 
-    @Test("after a renumbering, the old UID opens and replaces only the message that now has it")
-    func renumberedUIDBelongsToAnotherDraft() async throws {
+    @Test(
+        "after a renumbering, the old UID opens and replaces only the message that now has it",
+        arguments: DraftStorage.allCases
+    )
+    func renumberedUIDBelongsToAnotherDraft(storage: DraftStorage) async throws {
         let server = DraftsServer()
-        let store = InMemoryIMAPDraftStagingStore()
+        let store = stores.open(storage)
         let backend = makeBackend(server, store: store)
         try await backend.connect()
         #expect(try await backend.save(draft: Self.draft("A")).remoteID == "Drafts:5")
@@ -242,10 +317,13 @@ struct IMAPDraftIdentityTests {
         await backend.disconnect()
     }
 
-    @Test("an editor that was open before the renumbering cannot delete another draft", arguments: ["save", "send", "discard"])
-    func openEditorKeepsItsHandsOff(action: String) async throws {
+    @Test(
+        "an editor that was open before the renumbering cannot delete another draft",
+        arguments: ["save", "send", "discard"], DraftStorage.allCases
+    )
+    func openEditorKeepsItsHandsOff(action: String, storage: DraftStorage) async throws {
         let server = DraftsServer()
-        let store = InMemoryIMAPDraftStagingStore()
+        let store = stores.open(storage)
         let backend = makeBackend(server, store: store)
         try await backend.connect()
         var open = try await backend.save(draft: Self.draft("A"))
@@ -277,10 +355,13 @@ struct IMAPDraftIdentityTests {
         await backend.disconnect()
     }
 
-    @Test("a renumbering that Brev has not listed yet cannot delete another draft", arguments: ["save", "send", "discard"])
-    func unnoticedRenumbering(action: String) async throws {
+    @Test(
+        "a renumbering that Brev has not listed yet cannot delete another draft",
+        arguments: ["save", "send", "discard"], DraftStorage.allCases
+    )
+    func unnoticedRenumbering(action: String, storage: DraftStorage) async throws {
         let server = DraftsServer()
-        let store = InMemoryIMAPDraftStagingStore()
+        let store = stores.open(storage)
         let backend = makeBackend(server, store: store)
         try await backend.connect()
         var open = try await backend.save(draft: Self.draft("A"))
@@ -338,14 +419,12 @@ struct IMAPDraftIdentityTests {
 
     @Test("a draft that an earlier version stored lets go of its UID after a renumbering")
     func recordFromEarlierVersion() async throws {
-        let directory = Self.temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
         let old = Self.draft("A", remoteID: "Drafts:5")
         for key in [old.id, "Drafts:5"] {
-            try Self.write(JSONEncoder().encode(old), draftID: key, accountID: account.id, in: directory)
+            try Self.write(JSONEncoder().encode(old), draftID: key, accountID: account.id, in: stores.directory)
         }
         let server = DraftsServer([Message(uid: 5, subject: "A")], nextUID: 6)
-        let backend = makeBackend(server, store: FileIMAPDraftStagingStore(rootDirectory: directory))
+        let backend = makeBackend(server, store: stores.open(.disk))
         try await backend.connect()
         _ = try await listedDrafts(backend)
         #expect(try await backend.draft(for: "Drafts:5") == old)
@@ -360,20 +439,18 @@ struct IMAPDraftIdentityTests {
 
     @Test("a renumbering between launches is noticed without a header cache")
     func renumberedBetweenLaunches() async throws {
-        let directory = Self.temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
         let old = Self.draft("A", remoteID: "Drafts:5")
         for key in [old.id, "Drafts:5"] {
-            try Self.write(JSONEncoder().encode(old), draftID: key, accountID: account.id, in: directory)
+            try Self.write(JSONEncoder().encode(old), draftID: key, accountID: account.id, in: stores.directory)
         }
         let server = DraftsServer([Message(uid: 5, subject: "A")], nextUID: 6)
-        let first = makeBackend(server, store: FileIMAPDraftStagingStore(rootDirectory: directory))
+        let first = makeBackend(server, store: stores.open(.disk))
         try await first.connect()
         _ = try await listedDrafts(first)
         await first.disconnect()
         await server.renumber([Message(uid: 5, subject: "B"), Message(uid: 9, subject: "A")])
 
-        let relaunched = makeBackend(server, store: FileIMAPDraftStagingStore(rootDirectory: directory))
+        let relaunched = makeBackend(server, store: stores.open(.disk))
         try await relaunched.connect()
         _ = try await listedDrafts(relaunched)
         #expect(try await relaunched.draft(for: "Drafts:5") == nil)
@@ -381,40 +458,122 @@ struct IMAPDraftIdentityTests {
         await relaunched.disconnect()
     }
 
-    @Test("files uploaded under an earlier UID still belong to the draft after a renumbering", arguments: [true, false])
-    func attachmentsKeepTheirOwner(onDisk: Bool) async throws {
-        let directory = Self.temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store: any IMAPDraftStagingStore = onDisk
-            ? FileIMAPDraftStagingStore(rootDirectory: directory) : InMemoryIMAPDraftStagingStore()
+    /// What 0.3.0 left after it saved, filed an upload under that UID and saved again.
+    private func draftFrom030(_ storage: DraftStorage) async throws -> (store: any IMAPDraftStagingStore, draft: Draft) {
+        let first = Self.draft("X", id: "X-local", remoteID: "Drafts:5")
+        var second = first
+        second.remoteID = "Drafts:6"
+        second.attachmentIDs = ["file"]
         let file = IMAPDraftStagedAttachment(
             id: "file", draftID: "Drafts:5", filename: "notes.txt", mimeType: "text/plain", data: Data([1])
         )
+        if storage == .memory {
+            let store = InMemoryIMAPDraftStagingStore(
+                draftsByIDByAccount: [account.id: ["Drafts:5": first, "Drafts:6": second, second.id: second]],
+                attachmentsByIDByAccount: [account.id: [file.id: file]]
+            )
+            return (store, second)
+        }
+        for (key, draft) in [("Drafts:5", first), ("Drafts:6", second), (second.id, second)] {
+            try Self.write(JSONEncoder().encode(draft), draftID: key, accountID: account.id, in: stores.directory)
+        }
+        let store = stores.open(.disk)
         await store.setAttachment(file, accountID: account.id)
-        var draft = Self.draft("A", remoteID: "Drafts:5")
-        draft.attachmentIDs = ["file"]
-        await store.setDraft(draft, accountID: account.id, uidValidity: 100)
-        var uploaded = draft
-        uploaded.remoteID = "Drafts:10"
-        #expect(await store.replaceDraft(uploaded, accountID: account.id, ifMatching: draft, uidValidity: 100))
-        await store.recordUIDValidity(200, replacing: 100, folderID: "Drafts", accountID: account.id)
-
-        let backend = makeBackend(DraftsServer(), store: store)
-        #expect(try await backend.localDraftAttachments(for: uploaded).map(\.data) == [Data([1])])
-        // Another draft with the old UID does not take the files along when it is removed.
-        let other = Self.draft("B", id: "editor-b", remoteID: "Drafts:5")
-        await store.setDraft(other, accountID: account.id, uidValidity: 200)
-        await store.removeDraft(accountID: account.id, draftID: other.id)
-        #expect(try await backend.localDraftAttachments(for: uploaded).count == 1)
+        return (store, second)
     }
 
-    @Test("an upload from another editor does not replace an edit that exists only here")
-    func uploadKeepsAnotherEditorsUnsyncedEdit() async throws {
-        let server = DraftsServer()
-        let store = InMemoryIMAPDraftStagingStore()
+    @Test(
+        "a file that 0.3.0 kept under an older UID stays with its draft after a renumbering",
+        arguments: ["discard", "send"], DraftStorage.allCases
+    )
+    func attachmentsKeepTheirOwner(actionOnOtherDraft: String, storage: DraftStorage) async throws {
+        let (store, second) = try await draftFrom030(storage)
+        let server = DraftsServer([Message(uid: 6, subject: "X")], nextUID: 7)
         let backend = makeBackend(server, store: store)
         try await backend.connect()
-        var first = try await backend.save(draft: Self.draft("Start"))
+        _ = try await listedDrafts(backend)
+        var edited = try #require(try await backend.draft(for: "Drafts:6"))
+        #expect(try await backend.localDraftAttachments(for: edited).map(\.data) == [Data([1])])
+        edited.subject = "X edited offline"
+        await server.setFailing(true)
+        await #expect(throws: DraftsServer.offline) { _ = try await backend.save(draft: edited) }
+        await server.setFailing(false)
+        await server.renumber([Message(uid: 5, subject: "B"), Message(uid: 9, subject: "X")])
+        #expect(try await listedDrafts(backend).map(\.subject) == ["X edited offline", "X", "B"])
+        let reopened = try #require(try await backend.draft(for: second.id))
+        #expect(try await backend.localDraftAttachments(for: reopened).map(\.data) == [Data([1])])
+
+        // B has the UID that the file was kept under.
+        #expect(try await backend.draft(for: "Drafts:5") == nil)
+        if actionOnOtherDraft == "send" {
+            #expect(try await backend.send(draft: Self.draft("B", id: "editor-b", remoteID: "Drafts:5")).warnings.isEmpty)
+        } else {
+            let editor: any MailBackend = backend
+            try await editor.discard(draftID: "Drafts:5", confirmedRemoteID: "Drafts:5", sourceID: sourceID)
+        }
+        #expect(await server.subjects == ["X"])
+        #expect(try await backend.localDraftAttachments(for: reopened).map(\.data) == [Data([1])])
+        _ = try await backend.save(draft: reopened)
+        #expect(await server.subjects == ["X", "X edited offline"])
+        await backend.disconnect()
+    }
+
+    @Test(
+        "a scheduled message from 0.3.0 keeps its file after a renumbering and is sent",
+        arguments: DraftStorage.allCases
+    )
+    func scheduledAttachmentsKeepTheirOwner(storage: DraftStorage) async throws {
+        defer { ScheduledSendStore.purge(accountID: account.id) }
+        let (store, _) = try await draftFrom030(storage)
+        let server = DraftsServer([Message(uid: 6, subject: "X")], nextUID: 7)
+        let backend = makeBackend(server, store: store)
+        try await backend.connect()
+        _ = try await listedDrafts(backend)
+        var scheduled = try #require(try await backend.draft(for: "Drafts:6"))
+        scheduled.scheduledFor = Date().addingTimeInterval(3600)
+        _ = try await backend.send(draft: scheduled)
+        await server.renumber([Message(uid: 5, subject: "B"), Message(uid: 9, subject: "X")])
+        _ = try await listedDrafts(backend)
+        // B has the UID that the file was kept under. Open it and discard it.
+        #expect(try await backend.draft(for: "Drafts:5") == nil)
+        let editor: any MailBackend = backend
+        try await editor.discard(draftID: "Drafts:5", confirmedRemoteID: "Drafts:5", sourceID: sourceID)
+        #expect(await server.subjects == ["X"])
+        try await backend.rescheduleSend(id: scheduled.id, for: .distantPast)
+        await backend.deliverDueScheduledSends()
+        #expect(backend.pendingScheduledSends().isEmpty)
+        #expect(await server.sentCount == 1)
+        await backend.disconnect()
+    }
+
+    @Test("a full disk during a renumbering does not cost a draft its file", arguments: [true, false])
+    func attachmentsSurviveFullDisk(refusesOnlyFiles: Bool) async throws {
+        let (store, draft) = try await draftFrom030(.disk)
+        await store.recordUIDValidity(100, replacing: nil, folderID: "Drafts", accountID: account.id)
+        // A draft can still fit when its larger file does not.
+        stores.refuseWrites { !refusesOnlyFiles || $0.path.contains("/attachments/") }
+        await store.recordUIDValidity(200, replacing: 100, folderID: "Drafts", accountID: account.id)
+        let backend = makeBackend(DraftsServer(), store: store)
+        // The old UID finds nothing, and discarding the draft that has it now leaves the file alone.
+        #expect(try await backend.draft(for: "Drafts:5") == nil)
+        await store.removeDraft(accountID: account.id, draftID: "Drafts:5")
+        #expect(await store.attachment(accountID: account.id, attachmentID: "file") != nil)
+        let other = Self.draft("B", id: "editor-b", remoteID: "Drafts:5")
+        await store.setDraft(other, accountID: account.id, uidValidity: 200)
+        #expect(await store.draft(accountID: account.id, draftID: "Drafts:5") == (refusesOnlyFiles ? other : nil))
+        stores.refuseWrites(nil)
+        await store.setDraft(other, accountID: account.id, uidValidity: 200)
+        await store.removeDraft(accountID: account.id, draftID: other.id)
+        #expect(try await backend.localDraftAttachments(for: draft).map(\.data) == [Data([1])])
+    }
+
+    // MARK: Two editors
+
+    /// Two editors have the same draft open, and the second one's last edit exists only on this device.
+    private func twoEditors(
+        _ backend: IMAPSMTPBackend, _ server: DraftsServer
+    ) async throws -> (first: Draft, second: Draft) {
+        let first = try await backend.save(draft: Self.draft("Start"))
         var second = first
         second.subject = "Second editor"
         second = try await backend.save(draft: second)
@@ -422,18 +581,432 @@ struct IMAPDraftIdentityTests {
         await server.setFailing(true)
         await #expect(throws: DraftsServer.offline) { _ = try await backend.save(draft: second) }
         await server.setFailing(false)
+        return (first, second)
+    }
 
-        first.subject = "First editor"
-        _ = try await backend.save(draft: first)
-        #expect(await store.draft(accountID: account.id, draftID: second.id) == second)
-        #expect(await server.subjects == ["Second editor", "First editor"])
+    @Test(
+        "an upload from another editor does not replace an edit that exists only here",
+        arguments: DraftStorage.allCases
+    )
+    func uploadKeepsAnotherEditorsUnsyncedEdit(storage: DraftStorage) async throws {
+        let server = DraftsServer()
+        let store = stores.open(storage)
+        let backend = makeBackend(server, store: store)
+        try await backend.connect()
+        var (first, second) = try await twoEditors(backend, server)
+        for number in 1 ... 3 {
+            first.subject = "First editor \(number)"
+            first = try await backend.save(draft: first)
+            #expect(await store.draft(accountID: account.id, draftID: second.id) == second)
+            // Each editor has one copy on the server.
+            #expect(await server.subjects == ["Second editor", "First editor \(number)"])
+        }
+        second.subject = "Second editor, online"
+        _ = try await backend.save(draft: second)
+        #expect(await server.subjects == ["First editor 3", "Second editor, online"])
         await backend.disconnect()
     }
 
-    @Test("a server draft opened before the renumbering is not mistaken for the one that took its UID")
-    func serverDraftOpenedBeforeRenumbering() async throws {
+    @Test(
+        "another editor cannot erase an edit that exists only here",
+        arguments: ["save", "send", "queued send", "scheduled send"], DraftStorage.allCases
+    )
+    func otherEditorsActionsKeepTheEdit(action: String, storage: DraftStorage) async throws {
+        try await otherEditorActs(action, storage: storage, afterRenumbering: false)
+    }
+
+    @Test(
+        "another editor cannot erase that edit after a renumbering either",
+        arguments: ["save", "send", "queued send", "scheduled send"], DraftStorage.allCases
+    )
+    func otherEditorsActionsKeepTheEditAfterRenumbering(action: String, storage: DraftStorage) async throws {
+        try await otherEditorActs(action, storage: storage, afterRenumbering: true)
+    }
+
+    private func otherEditorActs(_ action: String, storage: DraftStorage, afterRenumbering: Bool) async throws {
+        let suite = "IMAPDraftIdentity.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            ScheduledSendStore.purge(accountID: account.id)
+        }
+        let queue = UserDefaultsMutationQueue(defaults: defaults, storageKey: "queue")
+        let server = DraftsServer()
+        let store = stores.open(storage)
+        let backend = makeBackend(server, store: store, queue: queue)
+        try await backend.connect()
+        _ = try await listedDrafts(backend)
+        var (first, second) = try await twoEditors(backend, server)
+        if afterRenumbering {
+            await server.renumber([Message(uid: 5, subject: "B"), Message(uid: 9, subject: "Second editor")])
+            #expect(try await listedDrafts(backend).map(\.isOnlyOnThisDevice) == [true, false, false])
+        }
+        first.subject = "First editor"
+        switch action {
+        case "save":
+            for number in 1 ... 3 {
+                first.subject = "First editor \(number)"
+                first = try await backend.save(draft: first)
+            }
+            #expect(await server.subjects.filter { $0.hasPrefix("First") } == ["First editor 3"])
+        case "send":
+            #expect(try await backend.send(draft: first).warnings.contains(.remoteDraftCleanupFailed))
+        case "queued send":
+            await server.setSendError(IMAPClientError.transport("offline"))
+            await #expect(throws: IMAPClientError.self) { _ = try await backend.send(draft: first) }
+            #expect(try await queue.pending().isEmpty)
+        default:
+            first.scheduledFor = Date().addingTimeInterval(3600)
+            await #expect(throws: ScheduledSendEditingError.self) { _ = try await backend.send(draft: first) }
+            #expect(backend.pendingScheduledSends().isEmpty)
+        }
+        #expect(await store.draft(accountID: account.id, draftID: second.id)?.subject == second.subject)
+        #expect(await !server.deletedSubjects.contains("B"))
+        #expect(await server.subjects.contains("Second editor"))
+        // The second editor's text is still reachable from Drafts.
+        let row = try #require(try await listedDrafts(backend).first {
+            $0.subject == second.subject || $0.subject == "Second editor"
+        })
+        #expect(try await backend.draft(for: row.id)?.subject == second.subject)
+        await backend.disconnect()
+    }
+
+    @Test(
+        "a save from another window does not remove the row of an edit that exists only here",
+        arguments: DraftStorage.allCases
+    )
+    func saveKeepsTheOtherEditorsRow(storage: DraftStorage) async throws {
+        let server = DraftsServer()
+        let backend = makeBackend(server, store: stores.open(storage))
+        try await backend.connect()
+        _ = try await listedDrafts(backend)
+        var (first, second) = try await twoEditors(backend, server)
+        await server.renumber([Message(uid: 5, subject: "B"), Message(uid: 9, subject: "Second editor")])
+        let row = try #require(try await listedDrafts(backend).first)
+        #expect(row.isOnlyOnThisDevice)
+        let events = backend.subscribeToChanges()
+        for number in 1 ... 2 {
+            first.subject = "First editor \(number)"
+            first = try await backend.save(draft: first)
+        }
+        second = try #require(try await backend.draft(for: row.id))
+        try await backend.discard(draftID: second.id)
+        // The row goes when its own draft is deleted, after the first window replaced its first copy.
+        var removed: [String] = []
+        for await event in events {
+            if case .messagesRemoved(_, let ids) = event { removed += ids }
+            if removed.contains(row.id) { break }
+        }
+        #expect(removed == ["Drafts:10", row.id])
+        await backend.disconnect()
+    }
+
+    @Test("two windows with the same server draft both keep their failed edits", arguments: DraftStorage.allCases)
+    func secondWindowKeepsItsFailedEdit(storage: DraftStorage) async throws {
+        let server = DraftsServer([Message(uid: 77, subject: "Report")], nextUID: 78)
+        let backend = makeBackend(server, store: stores.open(storage))
+        try await backend.connect()
+        // Compose gave the server's draft a new identity in each window.
+        let saved = try await backend.save(draft: Self.draft("First window", id: "window-1", remoteID: "Drafts:77"))
+        let other = Self.draft("Second window", id: "window-2", remoteID: "Drafts:77")
+        await server.setFailing(true)
+        await #expect(throws: DraftsServer.offline) { _ = try await backend.save(draft: other) }
+        #expect(await backend.keepsLocalCopy(of: other))
+        await server.setFailing(false)
+        #expect(try await listedDrafts(backend).map(\.subject) == ["Second window", "First window"])
+        #expect(try await backend.draft(for: "Drafts:78") == saved)
+        await backend.disconnect()
+    }
+
+    @Test(
+        "an editor with an outdated UID does not change what Brev knows about the draft",
+        arguments: ["discard", "send", "save"], DraftStorage.allCases
+    )
+    func staleEditorLeavesTheDraftAlone(action: String, storage: DraftStorage) async throws {
+        let server = DraftsServer([Message(uid: 77, subject: "Report")], nextUID: 78)
+        let backend = makeBackend(server, store: stores.open(storage))
+        try await backend.connect()
+        var stale = Self.draft("First", remoteID: "Drafts:77")
+        await server.setFailing(true)
+        await #expect(throws: DraftsServer.offline) { _ = try await backend.save(draft: stale) }
+        await server.setFailing(false)
+        await server.removeElsewhere(77)
+        let row = try #require(try await listedDrafts(backend).first)
+        #expect(row.isOnlyOnThisDevice)
+        var current = try #require(try await backend.draft(for: row.id))
+        current.subject = "Second"
+        current = try await backend.save(draft: current)
+        #expect(current.remoteID == "Drafts:78")
+
+        stale.subject = "Stale"
+        await server.setFailing(true)
+        await #expect(throws: DraftsServer.offline) { _ = try await backend.save(draft: stale) }
+        #expect(await !backend.keepsLocalCopy(of: stale))
+        await server.setFailing(false)
+        switch action {
+        case "send":
+            #expect(try await backend.send(draft: current).warnings.isEmpty)
+        case "save":
+            current.subject = "Second again"
+            current = try await backend.save(draft: current)
+            #expect(await server.subjects == ["Second again"])
+            fallthrough
+        default:
+            let editor: any MailBackend = backend
+            try await editor.discard(draftID: current.id, confirmedRemoteID: current.remoteID, sourceID: sourceID)
+        }
+        #expect(await server.messages.isEmpty)
+        #expect(try await listedDrafts(backend).isEmpty)
+        await backend.disconnect()
+    }
+
+    @Test(
+        "deleting the server's copy keeps an edit from another window that exists only here",
+        arguments: DraftStorage.allCases
+    )
+    func discardKeepsAnUnseenEdit(storage: DraftStorage) async throws {
+        let server = DraftsServer([Message(uid: 77, subject: "Report")], nextUID: 78)
+        let backend = makeBackend(server, store: stores.open(storage))
+        try await backend.connect()
+        await server.setFailing(true)
+        let edited = Self.draft("Edited", id: "window-1", remoteID: "Drafts:77")
+        await #expect(throws: DraftsServer.offline) { _ = try await backend.save(draft: edited) }
+        await server.setFailing(false)
+        // The other window opened the server's copy before that edit, so it knows the draft only by its UID.
+        let window: any MailBackend = backend
+        try await window.discard(draftID: "Drafts:77", confirmedRemoteID: "Drafts:77", sourceID: sourceID)
+        #expect(await server.messages.isEmpty)
+        let headers = try await listedDrafts(backend)
+        #expect(headers.map(\.subject) == ["Edited"])
+        #expect(headers.map(\.isOnlyOnThisDevice) == [true])
+        await backend.disconnect()
+    }
+
+    @Test(
+        "a sent message does not stay in Drafts when another window had saved the draft",
+        arguments: ["scheduled", "queued"], DraftStorage.allCases
+    )
+    func sentDraftLeavesDrafts(kind: String, storage: DraftStorage) async throws {
+        let suite = "IMAPDraftIdentity.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            ScheduledSendStore.purge(accountID: account.id)
+        }
+        let queue = UserDefaultsMutationQueue(defaults: defaults, storageKey: "queue")
+        let server = DraftsServer([Message(uid: 77, subject: "Report")], nextUID: 78)
+        let store = stores.open(storage)
+        let backend = makeBackend(server, store: store, queue: queue)
+        try await backend.connect()
+        var first = try await backend.save(draft: Self.draft("First", id: "window-1", remoteID: "Drafts:77"))
+        var second = first
+        second.subject = "Second"
+        second = try await backend.save(draft: second)
+        if kind == "scheduled" {
+            first.scheduledFor = Date().addingTimeInterval(3600)
+            _ = try await backend.send(draft: first)
+            try await backend.rescheduleSend(id: first.id, for: .distantPast)
+            await backend.deliverDueScheduledSends()
+            #expect(await server.sentCount == 1)
+            #expect(await server.subjects == ["Second"])
+        } else {
+            // This window still has the UID that the draft was opened under.
+            await server.setSendError(IMAPClientError.transport("offline"))
+            let other = Self.draft("Other", id: "window-2", remoteID: "Drafts:77")
+            #expect(try await backend.send(draft: other).warnings == [.queuedForRetry])
+            await server.setSendError(nil)
+            #expect(try await backend.send(draft: second).warnings.isEmpty)
+            await backend.replayOfflineMutations()
+            #expect(await server.sentCount == 2)
+            #expect(await server.messages.isEmpty)
+        }
+        #expect(await store.localDrafts(accountID: account.id).isEmpty)
+        await backend.disconnect()
+    }
+
+    @Test("a queued message leaves Drafts although a full disk kept the other window's copy off this device")
+    func queuedDraftLeavesDraftsAfterFullDisk() async throws {
+        let suite = "IMAPDraftIdentity.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let queue = UserDefaultsMutationQueue(defaults: defaults, storageKey: "queue")
+        let server = DraftsServer()
+        let store = stores.open(.disk)
+        let backend = makeBackend(server, store: store, queue: queue)
+        try await backend.connect()
+        stores.refuseWrites { _ in true }
+        #expect(try await backend.save(draft: Self.draft("Report", id: "window-1")).remoteID == "Drafts:5")
+        stores.refuseWrites(nil)
+        #expect(try await backend.draft(for: "Drafts:5") == nil)
+        await server.setSendError(IMAPClientError.transport("offline"))
+        let other = Self.draft("Report", id: "window-2", remoteID: "Drafts:5")
+        #expect(try await backend.send(draft: other).warnings == [.queuedForRetry])
+        await server.setSendError(nil)
+        await backend.replayOfflineMutations()
+        #expect(await server.sentCount == 1)
+        #expect(await server.messages.isEmpty)
+        #expect(await store.localDrafts(accountID: account.id).isEmpty)
+        await backend.disconnect()
+    }
+
+    // MARK: Interrupted and refused writes
+
+    @Test("a save that stopped before it wrote the UID recovers", arguments: ["older copy", "no copy"])
+    func interruptedSaveRecovers(leftover: String) async throws {
+        let server = DraftsServer([Message(uid: 4, subject: "T1")])
+        let backend = makeBackend(server, store: stores.open(.disk))
+        try await backend.connect()
+        var draft = Self.draft("T1", remoteID: "Drafts:4")
+        if leftover == "older copy" { draft = try await backend.save(draft: draft) }
+        let uid = try #require(draft.remoteID)
+        // The local ID is written first. The app stops before it writes the UID.
+        let uidFile = Self.draftFile(uid, accountID: account.id, in: stores.directory).lastPathComponent
+        stores.refuseWrites { $0.lastPathComponent == uidFile }
+        draft.subject = "T2"
+        await server.setFailing(true)
+        await #expect(throws: DraftsServer.offline) { _ = try await backend.save(draft: draft) }
+        #expect(await backend.keepsLocalCopy(of: draft))
+        await server.setFailing(false)
+        stores.refuseWrites(nil)
+
+        let relaunched = makeBackend(server, store: stores.open(.disk))
+        try await relaunched.connect()
+        #expect(try await listedDrafts(relaunched).map(\.id) == [uid])
+        #expect(try await relaunched.draft(for: uid) == draft)
+        #expect(await relaunched.unsyncedChangeCount() == 1)
+        for subject in ["T3", "T4", "T5"] {
+            draft.subject = subject
+            draft = try await relaunched.save(draft: draft)
+            #expect(await server.subjects == [subject])
+        }
+        #expect(try await relaunched.draft(for: draft.id) == draft)
+        draft.subject = "T6"
+        await server.setFailing(true)
+        await #expect(throws: DraftsServer.offline) { _ = try await relaunched.save(draft: draft) }
+        #expect(await relaunched.keepsLocalCopy(of: draft))
+        await server.setFailing(false)
+        let editor: any MailBackend = relaunched
+        try await editor.discard(draftID: draft.id, confirmedRemoteID: draft.remoteID, sourceID: sourceID)
+        #expect(await server.messages.isEmpty)
+        #expect(try await listedDrafts(relaunched).isEmpty)
+        await relaunched.disconnect()
+    }
+
+    @Test("a full disk leaves one copy on the server and nothing outdated here", arguments: [true, false])
+    func fullDiskLeavesOneCopy(hadUnsyncedEdit: Bool) async throws {
+        let server = DraftsServer()
+        let store = stores.open(.disk)
+        let backend = makeBackend(server, store: store)
+        try await backend.connect()
+        var draft = try await backend.save(draft: Self.draft("T1"))
+        if hadUnsyncedEdit {
+            draft.subject = "T1 edited offline"
+            await server.setFailing(true)
+            await #expect(throws: DraftsServer.offline) { _ = try await backend.save(draft: draft) }
+            await server.setFailing(false)
+        }
+        stores.refuseWrites { _ in true }
+        draft.subject = "Never stored"
+        await server.setFailing(true)
+        await #expect(throws: DraftsServer.offline) { _ = try await backend.save(draft: draft) }
+        #expect(await !backend.keepsLocalCopy(of: draft))
+        await server.setFailing(false)
+        for subject in ["T2", "T3"] {
+            draft.subject = subject
+            draft = try await backend.save(draft: draft)
+            #expect(await server.subjects == [subject])
+        }
+        #expect(await store.localDrafts(accountID: account.id).isEmpty)
+        #expect(try await listedDrafts(backend).map(\.subject) == ["T3"])
+
+        // Once there is room again, the draft is kept here as before.
+        stores.refuseWrites(nil)
+        draft.subject = "T4"
+        await server.setFailing(true)
+        await #expect(throws: DraftsServer.offline) { _ = try await backend.save(draft: draft) }
+        #expect(await backend.keepsLocalCopy(of: draft))
+        await server.setFailing(false)
+        let editor: any MailBackend = backend
+        try await editor.discard(draftID: draft.id, confirmedRemoteID: draft.remoteID, sourceID: sourceID)
+        #expect(await server.messages.isEmpty)
+        await backend.disconnect()
+    }
+
+    // MARK: Opened before a renumbering
+
+    @Test(
+        "an editor never deletes another message that has its older UID now",
+        arguments: ["second window", "server copy"], DraftStorage.allCases
+    )
+    func olderUIDNeverDeletesAnotherMessage(editor: String, storage: DraftStorage) async throws {
+        let server = DraftsServer([Message(uid: 6, subject: "Report")], nextUID: 7)
+        let store = stores.open(storage)
+        let backend = makeBackend(server, store: store)
+        try await backend.connect()
+        _ = try await listedDrafts(backend)
+        if editor == "second window" {
+            // Two windows have the draft. One saved it again, so only the other still has the older UID.
+            var stale = try await backend.save(draft: Self.draft("A"))
+            #expect(stale.remoteID == "Drafts:7")
+            var current = stale
+            current.subject = "A2"
+            current = try await backend.save(draft: current)
+            await server.renumber([Message(uid: 7, subject: "B"), Message(uid: 9, subject: "A2")])
+            _ = try await listedDrafts(backend)
+            #expect(try await backend.draft(for: "Drafts:7") == nil)
+            stale.subject = "A3"
+            _ = try await backend.save(draft: stale)
+            #expect(await server.subjects == ["B", "A2", "A3"])
+        } else {
+            #expect(try await backend.draft(for: "Drafts:6") == nil)
+            await server.renumber([Message(uid: 5, subject: "Report")])
+            _ = try await listedDrafts(backend)
+            let other = try await backend.save(draft: Self.draft("Other"))
+            #expect(other.remoteID == "Drafts:6")
+            let window: any MailBackend = backend
+            await #expect(throws: MailBackendError.self) {
+                try await window.discard(draftID: "Drafts:6", confirmedRemoteID: "Drafts:6", sourceID: sourceID)
+            }
+            #expect(await server.subjects == ["Report", "Other"])
+            #expect(await store.draft(accountID: account.id, draftID: other.id) == other)
+        }
+        await backend.disconnect()
+    }
+
+    @Test("an editor that lost track of its UID keeps its newest failed edit", arguments: DraftStorage.allCases)
+    func outdatedEditorKeepsNewestEdit(storage: DraftStorage) async throws {
+        let server = DraftsServer([Message(uid: 5, subject: "Report")])
+        let backend = makeBackend(server, store: stores.open(storage))
+        try await backend.connect()
+        _ = try await listedDrafts(backend)
+        // The UID was opened both before and after the renumbering, so it proves nothing.
+        #expect(try await backend.draft(for: "Drafts:5") == nil)
+        await server.renumber([Message(uid: 5, subject: "Report")])
+        _ = try await listedDrafts(backend)
+        #expect(try await backend.draft(for: "Drafts:5") == nil)
+        var open = Self.draft("Report", remoteID: "Drafts:5")
+        await server.setFailing(true)
+        for subject in ["v1", "v2"] {
+            open.subject = subject
+            await #expect(throws: DraftsServer.offline) { _ = try await backend.save(draft: open) }
+            #expect(await backend.keepsLocalCopy(of: open))
+        }
+        await server.setFailing(false)
+        #expect(try await listedDrafts(backend).map(\.subject) == ["v2", "Report"])
+        open.subject = "v3"
+        _ = try await backend.save(draft: open)
+        #expect(try await listedDrafts(backend).map(\.subject) == ["v3", "Report"])
+        #expect(await backend.unsyncedChangeCount() == 0)
+        await backend.disconnect()
+    }
+
+    @Test(
+        "a server draft opened before the renumbering is not mistaken for the one that took its UID",
+        arguments: DraftStorage.allCases
+    )
+    func serverDraftOpenedBeforeRenumbering(storage: DraftStorage) async throws {
         let server = DraftsServer([Message(uid: 5, subject: "A")], nextUID: 6)
-        let backend = makeBackend(server, store: InMemoryIMAPDraftStagingStore())
+        let backend = makeBackend(server, store: stores.open(storage))
         try await backend.connect()
         _ = try await listedDrafts(backend)
         #expect(try await backend.draft(for: "Drafts:5") == nil)
@@ -445,11 +1018,14 @@ struct IMAPDraftIdentityTests {
         await backend.disconnect()
     }
 
-    @Test("a scheduled send still goes out after a renumbering and leaves the other draft alone")
-    func scheduledSendSurvivesRenumbering() async throws {
+    @Test(
+        "a scheduled send still goes out after a renumbering and leaves the other draft alone",
+        arguments: DraftStorage.allCases
+    )
+    func scheduledSendSurvivesRenumbering(storage: DraftStorage) async throws {
         defer { ScheduledSendStore.purge(accountID: account.id) }
         let server = DraftsServer()
-        let store = InMemoryIMAPDraftStagingStore()
+        let store = stores.open(storage)
         let backend = makeBackend(server, store: store)
         try await backend.connect()
         var scheduled = try await backend.save(draft: Self.draft("A"))
@@ -475,11 +1051,11 @@ struct IMAPDraftIdentityTests {
         await backend.disconnect()
     }
 
-    @Test("a withdrawn scheduled send opens its own text after a renumbering")
-    func withdrawnScheduledSend() async throws {
+    @Test("a withdrawn scheduled send opens its own text after a renumbering", arguments: DraftStorage.allCases)
+    func withdrawnScheduledSend(storage: DraftStorage) async throws {
         defer { ScheduledSendStore.purge(accountID: account.id) }
         let server = DraftsServer()
-        let backend = makeBackend(server, store: InMemoryIMAPDraftStagingStore())
+        let backend = makeBackend(server, store: stores.open(storage))
         try await backend.connect()
         var scheduled = try await backend.save(draft: Self.draft("A"))
         scheduled.scheduledFor = Date().addingTimeInterval(3600)
@@ -493,10 +1069,13 @@ struct IMAPDraftIdentityTests {
         await backend.disconnect()
     }
 
-    @Test("an edit that never reached the server is listed on its own after a renumbering")
-    func unsyncedEditSurvivesRenumbering() async throws {
+    @Test(
+        "an edit that never reached the server is listed on its own after a renumbering",
+        arguments: DraftStorage.allCases
+    )
+    func unsyncedEditSurvivesRenumbering(storage: DraftStorage) async throws {
         let server = DraftsServer()
-        let store = InMemoryIMAPDraftStagingStore()
+        let store = stores.open(storage)
         let backend = makeBackend(server, store: store)
         try await backend.connect()
         var edited = try await backend.save(draft: Self.draft("A"))
@@ -522,10 +1101,10 @@ struct IMAPDraftIdentityTests {
         await backend.disconnect()
     }
 
-    @Test("an unsynced edit is listed when the server has another Drafts folder")
-    func draftsFolderWasRenamed() async throws {
+    @Test("an unsynced edit is listed when the server has another Drafts folder", arguments: DraftStorage.allCases)
+    func draftsFolderWasRenamed(storage: DraftStorage) async throws {
         let server = DraftsServer([Message(uid: 5, subject: "A")], nextUID: 6)
-        let store = InMemoryIMAPDraftStagingStore()
+        let store = stores.open(storage)
         let first = makeBackend(server, store: store)
         try await first.connect()
         await server.setFailing(true)
@@ -548,10 +1127,8 @@ struct IMAPDraftIdentityTests {
 
     @Test("a failed edit stays reachable after a relaunch when another device removed the server draft")
     func failedEditSurvivesRemovalElsewhere() async throws {
-        let directory = Self.temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
         let server = DraftsServer([Message(uid: 77, subject: "Report")], nextUID: 78)
-        let first = makeBackend(server, store: FileIMAPDraftStagingStore(rootDirectory: directory))
+        let first = makeBackend(server, store: stores.open(.disk))
         try await first.connect()
         _ = try await listedDrafts(first)
         // Compose files an upload under the UID when it opened the server's version.
@@ -566,7 +1143,7 @@ struct IMAPDraftIdentityTests {
         await server.setFailing(false)
         await server.removeElsewhere(77)
 
-        let relaunched = makeBackend(server, store: FileIMAPDraftStagingStore(rootDirectory: directory))
+        let relaunched = makeBackend(server, store: stores.open(.disk))
         try await relaunched.connect()
         let header = try #require(try await listedDrafts(relaunched).first)
         #expect(header.subject == "Edited offline")
@@ -582,26 +1159,86 @@ struct IMAPDraftIdentityTests {
         await relaunched.disconnect()
     }
 
+    @Test(
+        "a failed edit is listed although Brev already saw that its server draft was gone",
+        arguments: [true, false], DraftStorage.allCases
+    )
+    func failedEditAfterKnownRemoval(condstore: Bool, storage: DraftStorage) async throws {
+        let server = DraftsServer([Message(uid: 12, subject: "Other")], nextUID: 78)
+        let backend = makeBackend(
+            server, store: stores.open(storage), headers: InMemoryIMAPMailboxHeaderCache(), condstore: condstore
+        )
+        try await backend.connect()
+        var open = try await backend.save(draft: Self.draft("Report"))
+        try await backend.refresh(folder: Self.drafts)
+        await server.removeElsewhere(78)
+        try await backend.refresh(folder: Self.drafts)
+        #expect(try await listedDrafts(backend).map(\.id) == ["Drafts:12"])
+
+        open.subject = "Report v2"
+        await server.setRefusesAppends(true)
+        await #expect(throws: IMAPClientError.self) { _ = try await backend.save(draft: open) }
+        #expect(await backend.keepsLocalCopy(of: open))
+        try await backend.refresh(folder: Self.drafts)
+        let headers = try await listedDrafts(backend)
+        #expect(headers.map(\.subject) == ["Report v2", "Other"])
+        #expect(headers.map(\.isOnlyOnThisDevice) == [true, false])
+        #expect(try await backend.draft(for: open.id)?.subject == "Report v2")
+        if condstore {
+            // With no UID left to check, an unchanged folder is not listed again.
+            let listings = await server.listCount
+            try await backend.refresh(folder: Self.drafts)
+            #expect(await server.listCount == listings)
+        }
+        await backend.disconnect()
+    }
+
+    @Test(
+        "a listing that overlaps a failing save is repeated, so the edit is still listed",
+        arguments: [true, false], DraftStorage.allCases
+    )
+    func listingDuringFailingSave(condstore: Bool, storage: DraftStorage) async throws {
+        let server = DraftsServer(nextUID: 78)
+        let backend = makeBackend(
+            server, store: stores.open(storage), headers: InMemoryIMAPMailboxHeaderCache(), condstore: condstore
+        )
+        try await backend.connect()
+        var open = try await backend.save(draft: Self.draft("Report"))
+        try await backend.refresh(folder: Self.drafts)
+        open.subject = "Report v2"
+        await server.setRefusesAppends(true)
+        await server.setBeforeAppend {
+            await server.removeElsewhere(78)
+            try? await backend.refresh(folder: Self.drafts)
+        }
+        await #expect(throws: IMAPClientError.self) { _ = try await backend.save(draft: open) }
+        await server.setBeforeAppend(nil)
+        try await backend.refresh(folder: Self.drafts)
+        #expect(try await listedDrafts(backend).map(\.subject) == ["Report v2"])
+        await backend.disconnect()
+    }
+
     @Test("a saved draft that another device sent or deleted does not come back")
     func syncedDraftRemovedElsewhereStaysGone() async throws {
-        let directory = Self.temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
         let server = DraftsServer()
-        let first = makeBackend(server, store: FileIMAPDraftStagingStore(rootDirectory: directory))
+        let first = makeBackend(server, store: stores.open(.disk))
         try await first.connect()
         _ = try await first.save(draft: Self.draft("Sent from the phone"))
         await first.disconnect()
         await server.removeElsewhere(5)
-        let relaunched = makeBackend(server, store: FileIMAPDraftStagingStore(rootDirectory: directory))
+        let relaunched = makeBackend(server, store: stores.open(.disk))
         try await relaunched.connect()
         #expect(try await listedDrafts(relaunched).isEmpty)
         await relaunched.disconnect()
     }
 
-    @Test("a missing UID is found even when Drafts has more messages than one page", arguments: [true, false])
-    func missingUIDBeyondFirstPage(isRemoved: Bool) async throws {
+    @Test(
+        "a missing UID is found even when Drafts has more messages than one page",
+        arguments: [true, false], DraftStorage.allCases
+    )
+    func missingUIDBeyondFirstPage(isRemoved: Bool, storage: DraftStorage) async throws {
         let server = DraftsServer((1 ... 60).map { Message(uid: $0, subject: "Draft \($0)") }, nextUID: 61)
-        let backend = makeBackend(server, store: InMemoryIMAPDraftStagingStore())
+        let backend = makeBackend(server, store: stores.open(storage))
         try await backend.connect()
         await server.setFailing(true)
         await #expect(throws: DraftsServer.offline) {
@@ -614,10 +1251,13 @@ struct IMAPDraftIdentityTests {
         await backend.disconnect()
     }
 
-    @Test("an open editor keeps saving after its server draft was removed", arguments: [true, false])
-    func openEditorAfterRemovalElsewhere(uploadWorks: Bool) async throws {
+    @Test(
+        "an open editor keeps saving after its server draft was removed",
+        arguments: [true, false], DraftStorage.allCases
+    )
+    func openEditorAfterRemovalElsewhere(uploadWorks: Bool, storage: DraftStorage) async throws {
         let server = DraftsServer([Message(uid: 77, subject: "Report")], nextUID: 78)
-        let backend = makeBackend(server, store: InMemoryIMAPDraftStagingStore())
+        let backend = makeBackend(server, store: stores.open(storage))
         try await backend.connect()
         var open = Self.draft("First edit", remoteID: "Drafts:77")
         await server.setFailing(true)
@@ -644,14 +1284,14 @@ struct IMAPDraftIdentityTests {
         await backend.disconnect()
     }
 
-    @Test("a queued send whose server draft is gone stays in Outbox and is sent once")
-    func queuedSendKeepsItsRevision() async throws {
+    @Test("a queued send whose server draft is gone stays in Outbox and is sent once", arguments: DraftStorage.allCases)
+    func queuedSendKeepsItsRevision(storage: DraftStorage) async throws {
         let suite = "IMAPDraftIdentity.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let queue = UserDefaultsMutationQueue(defaults: defaults, storageKey: "queue")
         let server = DraftsServer([Message(uid: 77, subject: "Report")], nextUID: 78)
-        let store = InMemoryIMAPDraftStagingStore()
+        let store = stores.open(storage)
         let backend = makeBackend(server, store: store, queue: queue)
         // Not connected yet, so the send is queued.
         let result = try await backend.send(draft: Self.draft("Report", remoteID: "Drafts:77"))
@@ -666,14 +1306,63 @@ struct IMAPDraftIdentityTests {
         await backend.disconnect()
     }
 
+    @Test(
+        "a failed send can be retried after its server draft disappeared, unless it was edited",
+        arguments: ["untouched", "saved again", "edited"], DraftStorage.allCases
+    )
+    func failedSendAfterRemovalElsewhere(since: String, storage: DraftStorage) async throws {
+        let suite = "IMAPDraftIdentity.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let queue = UserDefaultsMutationQueue(defaults: defaults, storageKey: "queue")
+        let conflicts = UserDefaultsMutationConflictStore(defaults: defaults, storageKey: "conflicts")
+        let server = DraftsServer([Message(uid: 77, subject: "Report")], nextUID: 78)
+        let backend = makeBackend(server, store: stores.open(storage), queue: queue, conflicts: conflicts)
+        try await backend.connect()
+        await server.setSendError(IMAPClientError.transport("offline"))
+        let draft = Self.draft("Report", remoteID: "Drafts:77")
+        #expect(try await backend.send(draft: draft).warnings == [.queuedForRetry])
+        await server.setSendError(MailBackendError.permissionDenied(message: "550 rejected"))
+        await backend.replayOfflineMutations()
+        let conflict = try #require(try await conflicts.conflicts().first)
+        await server.removeElsewhere(77)
+        // Nothing but this device has the failed message, so Drafts must show it.
+        let row = try #require(try await listedDrafts(backend).first)
+        #expect(row.isOnlyOnThisDevice)
+        await server.setSendError(nil)
+
+        var opened = try #require(try await backend.draft(for: row.id))
+        if since == "edited" { opened.subject = "Another message" }
+        if since != "untouched" { _ = try await backend.save(draft: opened) }
+        if since == "edited" {
+            await #expect(throws: MailBackendError.self) {
+                try await backend.retryConflict(id: conflict.id, sourceID: sourceID)
+            }
+            #expect(try await conflicts.conflicts().map(\.id) == [conflict.id])
+            #expect(try await queue.pending().isEmpty)
+            #expect(await server.sentCount == 0)
+        } else {
+            try await backend.retryConflict(id: conflict.id, sourceID: sourceID)
+            await backend.replayOfflineMutations()
+            await backend.replayOfflineMutations()
+            #expect(await server.sentCount == 1)
+            #expect(try await conflicts.conflicts().isEmpty)
+            #expect(try await queue.pending().isEmpty)
+            #expect(try await listedDrafts(backend).isEmpty)
+        }
+        await backend.disconnect()
+    }
+
     // MARK: Selections that include a draft on this device
 
     /// Drafts shows a local-only draft and Drafts:12.
     private func mixedSelection(
-        queue: (any OfflineMutationQueue)? = nil
-    ) async throws -> (IMAPSMTPBackend, DraftsServer, InMemoryIMAPDraftStagingStore) {
-        let server = DraftsServer([Message(uid: 12, subject: "Server draft")], nextUID: 13)
-        let store = InMemoryIMAPDraftStagingStore()
+        _ storage: DraftStorage, queue: (any OfflineMutationQueue)? = nil, supportsUIDPLUS: Bool = true
+    ) async throws -> (IMAPSMTPBackend, DraftsServer, any IMAPDraftStagingStore) {
+        let server = DraftsServer(
+            [Message(uid: 12, subject: "Server draft")], nextUID: 13, supportsUIDPLUS: supportsUIDPLUS
+        )
+        let store = stores.open(storage)
         let backend = makeBackend(server, store: store, queue: queue)
         try await backend.connect()
         await server.setFailing(true)
@@ -685,13 +1374,13 @@ struct IMAPDraftIdentityTests {
 
     @Test("moving, copying or flagging a selection with a local draft changes nothing and says why", arguments: [
         "moveWithUndo", "move", "copy", "flag", "read", "offline move",
-    ])
-    func localDraftStopsTheWholeSelection(action: String) async throws {
+    ], DraftStorage.allCases)
+    func localDraftStopsTheWholeSelection(action: String, storage: DraftStorage) async throws {
         let suite = "IMAPDraftIdentity.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let queue = UserDefaultsMutationQueue(defaults: defaults, storageKey: "queue")
-        let (backend, server, store) = try await mixedSelection(queue: queue)
+        let (backend, server, store) = try await mixedSelection(storage, queue: queue)
         let ids = ["Drafts:12", "9C1F-new"]
         let error = await #expect(throws: MailBackendError.self) {
             switch action {
@@ -716,9 +1405,12 @@ struct IMAPDraftIdentityTests {
         await backend.disconnect()
     }
 
-    @Test("a refused server delete does not erase the only copy of a local draft", arguments: [true, false])
-    func refusedDeleteKeepsLocalDraft(withUndo: Bool) async throws {
-        let (backend, server, store) = try await mixedSelection()
+    @Test(
+        "a refused server delete does not erase the only copy of a local draft",
+        arguments: [true, false], DraftStorage.allCases
+    )
+    func refusedDeleteKeepsLocalDraft(withUndo: Bool, storage: DraftStorage) async throws {
+        let (backend, server, store) = try await mixedSelection(storage)
         await server.setRefusesMoves(true)
         let ids = ["9C1F-new", "Drafts:12"]
         await #expect(throws: IMAPClientError.self) {
@@ -738,9 +1430,12 @@ struct IMAPDraftIdentityTests {
         await backend.disconnect()
     }
 
-    @Test("undo gives back the text on this device even when the server refuses to restore the rest", arguments: [true, false])
-    func undoRestoresLocalDraftFirst(serverRestores: Bool) async throws {
-        let (backend, server, store) = try await mixedSelection()
+    @Test(
+        "undo gives back the text on this device even when the server refuses to restore the rest",
+        arguments: [true, false], DraftStorage.allCases
+    )
+    func undoRestoresLocalDraftFirst(serverRestores: Bool, storage: DraftStorage) async throws {
+        let (backend, server, store) = try await mixedSelection(storage)
         let ids = ["Drafts:12", "9C1F-new"]
         let undo = try #require(
             try await backend.moveWithUndo(messageIDs: ids, from: Self.drafts, to: Self.trash, sourceID: sourceID)
@@ -757,23 +1452,156 @@ struct IMAPDraftIdentityTests {
         await backend.disconnect()
     }
 
+    @Test(
+        "an undo that the server refused once can be finished, whatever happened to the text here since",
+        arguments: ["nothing", "edited", "sent"], DraftStorage.allCases
+    )
+    func undoCanBeRetried(since: String, storage: DraftStorage) async throws {
+        let (backend, server, store) = try await mixedSelection(storage)
+        let undo = try #require(try await backend.moveWithUndo(
+            messageIDs: ["Drafts:12", "9C1F-new"], from: Self.drafts, to: Self.trash, sourceID: sourceID
+        ))
+        await server.setFailing(true)
+        await #expect(throws: DraftsServer.offline) { _ = try await undo.restore() }
+        await server.setFailing(false)
+        var local = try #require(await store.draft(accountID: account.id, draftID: "9C1F-new"))
+        if since == "edited" {
+            local.subject = "Edited"
+            local = try await backend.save(draft: local)
+        } else if since == "sent" {
+            _ = try await backend.send(draft: local)
+        }
+        let restored = try await undo.restore()
+        #expect(Set(restored.keys) == ["Drafts:12", "9C1F-new"])
+        #expect(await server.subjects.contains("Server draft"))
+        #expect(await server.trash.isEmpty)
+        #expect(await store.draft(accountID: account.id, draftID: "9C1F-new") == (since == "sent" ? nil : local))
+        #expect(await server.sentCount == (since == "sent" ? 1 : 0))
+        await backend.disconnect()
+    }
+
+    @Test(
+        "undo keeps the newer text when an open editor saved the deleted draft again",
+        arguments: DraftStorage.allCases
+    )
+    func undoAfterEditorSavedAgain(storage: DraftStorage) async throws {
+        let (backend, server, store) = try await mixedSelection(storage)
+        let undo = try #require(try await backend.moveWithUndo(
+            messageIDs: ["Drafts:12", "9C1F-new"], from: Self.drafts, to: Self.trash, sourceID: sourceID
+        ))
+        await server.setFailing(true)
+        await #expect(throws: DraftsServer.offline) { _ = try await backend.save(draft: Self.draft("Typed later")) }
+        await server.setFailing(false)
+        _ = try await undo.restore()
+        #expect(await store.draft(accountID: account.id, draftID: "9C1F-new")?.subject == "Typed later")
+        #expect(await server.subjects == ["Server draft"])
+        await backend.disconnect()
+    }
+
+    @Test(
+        "after an undo, an open editor and a failed send still find the draft",
+        arguments: ["save", "send", "retry"], DraftStorage.allCases
+    )
+    func undoKeepsTheFormerUID(action: String, storage: DraftStorage) async throws {
+        let suite = "IMAPDraftIdentity.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let queue = UserDefaultsMutationQueue(defaults: defaults, storageKey: "queue")
+        let conflicts = UserDefaultsMutationConflictStore(defaults: defaults, storageKey: "conflicts")
+        let server = DraftsServer([Message(uid: 77, subject: "Report")], nextUID: 78)
+        let backend = makeBackend(server, store: stores.open(storage), queue: queue, conflicts: conflicts)
+        try await backend.connect()
+        var open = Self.draft("Report", remoteID: "Drafts:77")
+        await server.setSendError(IMAPClientError.transport("offline"))
+        _ = try await backend.send(draft: open)
+        await server.setSendError(MailBackendError.permissionDenied(message: "550 rejected"))
+        await backend.replayOfflineMutations()
+        await server.setSendError(nil)
+        let conflict = try #require(try await conflicts.conflicts().first)
+        await server.removeElsewhere(77)
+        let row = try #require(try await listedDrafts(backend).first)
+        let undo = try #require(try await backend.moveWithUndo(
+            messageIDs: [row.id], from: Self.drafts, to: Self.trash, sourceID: sourceID
+        ))
+        _ = try await undo.restore()
+        switch action {
+        case "save":
+            open.subject = "Report v2"
+            _ = try await backend.save(draft: open)
+            #expect(try await listedDrafts(backend).map(\.subject) == ["Report v2"])
+            #expect(await backend.unsyncedChangeCount() == 0)
+        case "send":
+            _ = try await backend.send(draft: open)
+        default:
+            try await backend.retryConflict(id: conflict.id, sourceID: sourceID)
+            await backend.replayOfflineMutations()
+        }
+        #expect(await server.sentCount == (action == "save" ? 0 : 1))
+        if action != "save" { #expect(try await listedDrafts(backend).isEmpty) }
+        await backend.disconnect()
+    }
+
+    @Test("undo on a full disk says so and gives back text and files once there is room", arguments: [true, false])
+    func undoOnFullDisk(refusesOnlyFiles: Bool) async throws {
+        let server = DraftsServer()
+        let store = stores.open(.disk)
+        let backend = makeBackend(server, store: store)
+        try await backend.connect()
+        var draft = Self.draft("Only here")
+        draft.attachmentIDs = try await [backend.uploadAttachment(
+            draftID: draft.id, data: Data([1, 2]), filename: "notes.txt", mimeType: "text/plain"
+        )]
+        await server.setFailing(true)
+        await #expect(throws: DraftsServer.offline) { _ = try await backend.save(draft: draft) }
+        await server.setFailing(false)
+        let undo = try #require(try await backend.moveWithUndo(
+            messageIDs: [draft.id], from: Self.drafts, to: Self.trash, sourceID: sourceID
+        ))
+        stores.refuseWrites { !refusesOnlyFiles || $0.path.contains("/attachments/") }
+        let error = await #expect(throws: MailBackendError.self) { _ = try await undo.restore() }
+        #expect(error?.errorDescription?.contains(draft.id) == false)
+        #expect(await store.localDrafts(accountID: account.id).isEmpty)
+        stores.refuseWrites(nil)
+        _ = try await undo.restore()
+        #expect(try await backend.draft(for: draft.id) == draft)
+        #expect(try await backend.localDraftAttachments(for: draft).map(\.data) == [Data([1, 2])])
+        await backend.disconnect()
+    }
+
+    @Test("a server without UIDPLUS never costs the user the text", arguments: DraftStorage.allCases)
+    func serverWithoutUIDPLUS(storage: DraftStorage) async throws {
+        let (backend, server, store) = try await mixedSelection(storage, supportsUIDPLUS: false)
+        // The server stored the message but did not say where, so the text stays here too.
+        await #expect(throws: IMAPClientError.self) { _ = try await backend.save(draft: Self.draft("Only here")) }
+        #expect(await store.draft(accountID: account.id, draftID: "9C1F-new")?.subject == "Only here")
+        #expect(await backend.keepsLocalCopy(of: Self.draft("Only here")))
+        // Without the new UID there is nothing to undo the move by.
+        let undo = try await backend.moveWithUndo(
+            messageIDs: ["Drafts:12"], from: Self.drafts, to: Self.trash, sourceID: sourceID
+        )
+        #expect(undo == nil)
+        #expect(await store.draft(accountID: account.id, draftID: "9C1F-new")?.subject == "Only here")
+        #expect(try await backend.send(draft: Self.draft("Only here")).warnings.isEmpty)
+        #expect(await store.localDrafts(accountID: account.id).isEmpty)
+        #expect(await server.sentCount == 1)
+        await backend.disconnect()
+    }
+
     // MARK: Files on disk
 
     @Test("drafts stored by earlier versions open, and earlier versions can read new files")
     func stagedFileFormat() async throws {
-        let directory = Self.temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
         let old = Self.draft("Before the update", remoteID: "Drafts:5")
-        try Self.write(JSONEncoder().encode(old), draftID: old.id, accountID: account.id, in: directory)
+        try Self.write(JSONEncoder().encode(old), draftID: old.id, accountID: account.id, in: stores.directory)
         let damaged = try JSONSerialization.data(withJSONObject: {
             var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Self.draft("Damaged", id: "damaged")))
                 as? [String: Any]
             object?["brevServerState"] = "unreadable"
             return try #require(object)
         }())
-        try Self.write(damaged, draftID: "damaged", accountID: account.id, in: directory)
+        try Self.write(damaged, draftID: "damaged", accountID: account.id, in: stores.directory)
 
-        let store: any IMAPDraftStagingStore = FileIMAPDraftStagingStore(rootDirectory: directory)
+        let store: any IMAPDraftStagingStore = stores.open(.disk)
         #expect(await store.draft(accountID: account.id, draftID: old.id) == old)
         #expect(await store.serverState(accountID: account.id, draftID: old.id) == IMAPDraftServerState())
         #expect(await store.draft(accountID: account.id, draftID: "damaged")?.subject == "Damaged")
@@ -782,9 +1610,9 @@ struct IMAPDraftIdentityTests {
         var edited = old
         edited.subject = "After the update"
         #expect(await store.stageBeforeUpload(edited, accountID: account.id, uidValidity: 100))
-        let file = Self.draftFile(old.id, accountID: account.id, in: directory)
+        let file = Self.draftFile(old.id, accountID: account.id, in: stores.directory)
         #expect(try JSONDecoder().decode(Draft.self, from: Data(contentsOf: file)) == edited)
-        let reopened = FileIMAPDraftStagingStore(rootDirectory: directory)
+        let reopened = stores.open(.disk)
         #expect(
             await reopened.serverState(accountID: account.id, draftID: "Drafts:5")
                 == IMAPDraftServerState(uidValidity: 100, isUnsynced: true)
@@ -806,10 +1634,10 @@ struct IMAPDraftIdentityTests {
 
     // MARK: What exists only on this device
 
-    @Test("compose may close only when exactly this draft is stored here and listed")
-    func keepsLocalCopyIsExact() async throws {
+    @Test("compose may close only when exactly this draft is stored here and listed", arguments: DraftStorage.allCases)
+    func keepsLocalCopyIsExact(storage: DraftStorage) async throws {
         let server = DraftsServer([Message(uid: 12, subject: "Server draft")], nextUID: 13)
-        let store = InMemoryIMAPDraftStagingStore()
+        let store = stores.open(storage)
         let backend = makeBackend(server, store: store)
         let draft = Self.draft("Only here")
         #expect(await !backend.keepsLocalCopy(of: draft))
@@ -832,11 +1660,11 @@ struct IMAPDraftIdentityTests {
         #expect(await backend.keepsLocalCopy(of: edit))
         #expect(try await backend.draft(for: "Drafts:12") == edit)
         await backend.disconnect()
-        #expect(await makeBackend(server, store: InMemoryIMAPDraftStagingStore()).keepsLocalCopy(of: edit) == false)
+        #expect(await makeBackend(server, store: stores.open(storage)).keepsLocalCopy(of: edit) == false)
     }
 
-    @Test("unsynced changes count each local draft and queued change once")
-    func unsyncedChangesAreCountedOnce() async throws {
+    @Test("unsynced changes count each local draft and queued change once", arguments: DraftStorage.allCases)
+    func unsyncedChangesAreCountedOnce(storage: DraftStorage) async throws {
         let suite = "IMAPDraftIdentity.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer {
@@ -844,7 +1672,7 @@ struct IMAPDraftIdentityTests {
             ScheduledSendStore.purge(accountID: account.id)
         }
         let queue = UserDefaultsMutationQueue(defaults: defaults, storageKey: "queue")
-        let (backend, server, _) = try await mixedSelection(queue: queue)
+        let (backend, server, _) = try await mixedSelection(storage, queue: queue)
         #expect(await backend.unsyncedChangeCount() == 1)
         _ = try await backend.save(draft: Self.draft("Uploaded", id: "uploaded"))
         #expect(await backend.unsyncedChangeCount() == 1)

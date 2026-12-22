@@ -56,10 +56,11 @@ actor IMAPSMTPBackendState {
     private var draftSyncMetadataByID: [String: DraftSyncMetadata] = [:]
     private var stagedAttachmentsByID: [String: StagedAttachment] = [:]
     private var uidValidityByFolderID: [Folder.ID: Int] = [:]
-    /// The next two outlive a disconnect, because an editor can stay open across one.
+    /// The next three outlive a disconnect, because an editor can stay open across one.
     private var renumberedFolderIDs: Set<Folder.ID> = []
-    /// Each UIDVALIDITY under which a server draft without a local copy was opened.
-    private var openedDraftUIDValidities: [Draft.ID: Set<Int>] = [:]
+    /// Each UIDVALIDITY under which an editor got a UID.
+    private var openedUIDValidities: [OpenedUID: Set<Int>] = [:]
+    private var releasedUIDByDraftID: [Draft.ID: Draft.ID] = [:]
     private var highestListedUID: [Folder.ID: Int] = [:]
     private var knownMessageIDsByFolderID: [Folder.ID: Set<MessageHeader.ID>] = [:]
     private var activeIdleFolderID: Folder.ID?
@@ -431,20 +432,35 @@ actor IMAPSMTPBackendState {
         uidValidityByFolderID[folderID]
     }
 
-    func recordOpenedDraft(_ remoteID: Draft.ID, uidValidity: Int) {
-        openedDraftUIDValidities[remoteID, default: []].insert(uidValidity)
+    /// A UID and the draft it was handed out for. The draft is nil when an editor opened the server's copy,
+    /// because the composer chooses the local ID.
+    private struct OpenedUID: Hashable {
+        let remoteID: Draft.ID
+        let draftID: Draft.ID?
     }
 
-    /// Whether the folder was renumbered after an editor opened this server draft.
-    /// A UID opened under two numberings is ambiguous, so it counts too.
-    func namesOtherMessage(_ remoteID: Draft.ID, folderID: Folder.ID, uidValidity: Int?) -> Bool {
-        if let uidValidity, let opened = openedDraftUIDValidities[remoteID] { return opened != [uidValidity] }
+    func recordOpenedUID(_ remoteID: Draft.ID, draftID: Draft.ID?, uidValidity: Int) {
+        openedUIDValidities[OpenedUID(remoteID: remoteID, draftID: draftID), default: []].insert(uidValidity)
+    }
+
+    /// Whether the folder was renumbered after an editor got this UID.
+    /// A UID handed out under two numberings is ambiguous, so it counts too.
+    func namesOtherMessage(_ remoteID: Draft.ID, draftID: Draft.ID, folderID: Folder.ID, uidValidity: Int?) -> Bool {
+        let opened = openedUIDValidities[OpenedUID(remoteID: remoteID, draftID: draftID)]
+            ?? openedUIDValidities[OpenedUID(remoteID: remoteID, draftID: nil)]
+        if let uidValidity, let opened { return opened != [uidValidity] }
         return renumberedFolderIDs.contains(folderID)
     }
 
+    /// Remembers the UID that an editor or a failed send can still use for a draft stored without it.
+    func recordReleasedUID(_ uid: Draft.ID, draftID: Draft.ID) { releasedUIDByDraftID[draftID] = uid }
+
+    func releasedUID(draftID: Draft.ID) -> Draft.ID? { releasedUIDByDraftID[draftID] }
+
     /// Matches `IMAPDraftStagingStore.releaseUID(of:accountID:unless:)` for the copy in memory.
-    func releaseDraftUID(draftID: Draft.ID) {
-        guard var draft = stagedDraftsByID[draftID], let uid = draft.remoteID else { return }
+    /// A copy that has moved on to another UID stays as it is.
+    func releaseDraftUID(_ uid: Draft.ID?, draftID: Draft.ID) {
+        guard var draft = stagedDraftsByID[draftID], let uid, draft.remoteID == uid else { return }
         draft.remoteID = nil
         stagedDraftsByID[draftID] = draft
         if stagedDraftsByID[uid]?.id == draftID { stagedDraftsByID.removeValue(forKey: uid) }
