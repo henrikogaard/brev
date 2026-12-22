@@ -506,6 +506,38 @@ struct GmailDraftConflictTests {
         await backend.disconnect()
     }
 
+    @Test(
+        "a schedule canceled offline is found after the next sync, whatever happened to its Gmail draft",
+        arguments: ["unchanged", "changed", "deleted", "sent"]
+    )
+    func cancelOffline(_ gmailDraft: String) async throws {
+        let mailbox = try TestMailbox()
+        defer { mailbox.remove() }
+        let backend = try await mailbox.connect()
+        var draft = try await Self.savedDraft(backend)
+        let remoteID = try #require(draft.remoteID)
+        draft.scheduledFor = Date().addingTimeInterval(3600)
+        _ = try await backend.send(draft: draft)
+        switch gmailDraft {
+        case "changed": await mailbox.server.editElsewhere(draftID: remoteID, html: Self.newer)
+        case "deleted", "sent": await mailbox.server.removeElsewhere(draftID: remoteID, sends: gmailDraft == "sent")
+        default: break
+        }
+        await mailbox.server.setOffline(true)
+        #expect(try await backend.cancelScheduledSend(id: "local")?.htmlBody == "<p>First</p>")
+        #expect(backend.pendingScheduledSends().isEmpty)
+        await mailbox.server.setOffline(false)
+        try await backend.refresh(folder: TestMailbox.drafts)
+
+        var texts: [String] = []
+        for row in try await mailbox.rows(backend) {
+            try await texts.append(mailbox.open(row.id, backend: backend)?.htmlBody ?? "nothing")
+        }
+        #expect(texts.sorted() == ["<p>First</p>"] + (gmailDraft == "changed" ? [Self.newer] : []))
+        #expect(await backend.unsyncedChangeCount() == (gmailDraft == "unchanged" ? 0 : 1))
+        await backend.disconnect()
+    }
+
     @Test("a canceled schedule whose Gmail draft is unchanged is an ordinary draft")
     func cancelKeepsServerDraft() async throws {
         let mailbox = try TestMailbox()
