@@ -138,13 +138,35 @@ struct MicrosoftGraphDraftOpeningTests {
         <table><tr><td><strong>Item</strong></td><td>Price</td><td></td></tr>\
         <tr><td>Boat</td><td>100</td><td>NOK</td></tr></table>\
         <p><img src="cid:image001.png@01DB5A2C.7F3E1B60" alt="A logo Description automatically generated"></p>\
-        <p><a href="https://example.org/banner.png">Our banner</a></p>\
+        <p><a href="https://example.org/banner.png">Our banner</a>[Image]</p>\
         <p><strong>From:</strong> Bob &lt;bob@example.org&gt;</p><p><strong>Subject:</strong> The boat</p>\
         <blockquote>Is it still for sale?<br><br>Bob<br>&gt; Yes</blockquote>
         """)
         #expect(opened.body.preservedQuotedHTML == nil)
         #expect(!opened.body.attributedText.string.contains("Hidden"))
         #expect(opened.draft.attachmentIDs.count == 2)
+    }
+
+    @Test("list numbers, raised digits and pictures that the composer has no form for are in its text")
+    func opensStepsAndPictures() async throws {
+        let opened = try await Self.open(Server(html: """
+        <ol start="1"><li>Open</li><li>Log in</li></ol><p><img src="cid:shot"></p><ol start="3"><li>Choose Export</li></ol>\
+        <ol start="4"><li>Repeat step 3 for 10<sup>6</sup> rows</li></ol>\
+        <a href="https://sign.example.org/abc"><img src="https://sign.example.org/button.png"></a>
+        """, attachments: [
+            MicrosoftGraphAttachment(
+                id: "A1", name: "shot.svg", contentType: "image/svg+xml", isInline: true, contentId: "shot",
+                contentBytes: "c3Zn"
+            )
+        ]))
+        let text = opened.body.attributedText
+        #expect(text.string == "Open\nLog in\n[Image]\n3. Choose Export\n4. Repeat step 3 for 10⁶ rows\n[Image]")
+        #expect(ComposeListMarkers.items(in: text).map(\.marker) == ["1.", "2."])
+        #expect(text.attribute(.link, at: text.length - 1, effectiveRange: nil).map { "\($0)" } == "https://sign.example.org/abc")
+        // Without an edit the composer saves the text it got, so the backend sees nothing to write.
+        #expect(opened.body.htmlBodyForSave(
+            currentBodyText: text.string, currentBodyHTML: opened.body.initialEditorHTML, editedTopHTML: ""
+        ) == opened.draft.htmlBody)
     }
 
     @Test("a draft that Brev wrote opens the same way after Exchange has wrapped it in a document", arguments: [
@@ -191,6 +213,7 @@ struct MicrosoftGraphDraftOpeningTests {
             "p", "p", "div", "div style=\"font-weight:bold\"", "span style='font-style: italic; color:red'", "b", "STRONG",
             "i", "em", "u", "s", "strike", "code", "pre", "h1", "h2", "h5", "ul", "ol", "li", "li", "blockquote", "table",
             "tbody", "tr", "tr", "td", "td colspan=2", "td rowspan=\"2\"", "th", "center", "o:p", "body", "dl", "section", "sup",
+            "sub", "ol start=3", "ol reversed type=a", "li value=\"7\"",
             "font face=\"A > B\"", "a name=top", "a href=\"https://example.org/?a=1&amp;b=%20x\"",
             "a href=mailto:bob@example.org", "a href='javascript:x'", "a href=\" HTTPS://exa mple.org/ø?q=[x]&y={z}#'a' \"",
             "a href=\"https://\"",
@@ -200,6 +223,7 @@ struct MicrosoftGraphDraftOpeningTests {
             " ", " ", "\r\n", "\n", "\t", "&nbsp;", "&#160;", "&#8232;", "\u{2028}", "<br>", "<br/>", "<BR >", "<hr>",
             "<!-- no > no -->", "<![endif]-->", "<!--[if mso]><p>no</p><![endif]-->", "<style>no { a > b }</style>",
             "<script>no</script>", "<img src=\"cid:logo\">", "<img src=cid:logo alt=\"\">", "<img src='cid:gone'>",
+            "<img src=\"https://example.org/a.png?b=1&c\">", "<img src=\"data:image/png;base64,aQ==\">",
             "<o:p></o:p>", "<o:p/>", "</p>", "</div>", "</b>", "</td>", "</table>", "</li>", "</blockquote>", "< ", "& ",
             "<>", "</>", "<3", "\u{0}", "\u{FFFC}"
         ]

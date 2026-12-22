@@ -21,7 +21,8 @@ import Foundation
 ///
 /// It keeps all text, links to web and mail addresses, bold, italic, underline, strikethrough, code, headings,
 /// lists, quotes, simple tables and inline images. Fonts, colors, the grid of other tables and images on the web
-/// are lost.
+/// are lost. What a reader would miss is written as text: list numbers that the composer would count differently,
+/// raised and lowered characters, and a stand-in for a picture.
 struct MicrosoftGraphComposerHTML {
     /// The result, which is empty for a draft without text.
     let html: String
@@ -72,7 +73,11 @@ struct MicrosoftGraphComposerHTML {
         var isStruck = false
         var isCode = false
         var link: String?
+        /// Only while the source is read. `Reader.append` writes it into the text.
+        var script: Script?
     }
+
+    fileprivate enum Script { case raised, lowered }
 
     /// Text or an image in one style, as HTML.
     private struct Run {
@@ -100,6 +105,17 @@ struct MicrosoftGraphComposerHTML {
         var quoteDepth = 0
         /// Where the line belongs while its table is being read.
         var cell: Cell?
+        /// The number in front of the first line of an item in an ordered list, such as "2.".
+        var marker: String?
+
+        /// The line as ordinary text that starts with its number.
+        var numbered: Line {
+            var line = self
+            if line.kind == .item(isOrdered: true) { line.kind = .text }
+            if let marker { line.runs.insert(Run(html: marker + " "), at: 0) }
+            line.marker = nil
+            return line
+        }
 
         var isBlank: Bool {
             !isTable && runs.allSatisfy {
@@ -136,7 +152,24 @@ struct MicrosoftGraphComposerHTML {
         }
     }
 
-    private static func html(of allLines: [Line]) -> String {
+    /// Keeps an ordered list only where the composer counts it the same way: from 1, for all ordered items in a row.
+    /// The other numbers become text.
+    private static func withNumbers(_ lines: [Line]) -> [Line] {
+        var result: [Line] = []
+        while result.count < lines.count {
+            let rest = lines[result.count...]
+            let list = rest.prefix { $0.quoteDepth == 0 && $0.kind == .item(isOrdered: true) }
+            if !list.isEmpty, zip(1..., list).allSatisfy({ $1.marker == "\($0)." }) {
+                result += list
+            } else {
+                result += rest.prefix(max(list.count, 1)).map(\.numbered)
+            }
+        }
+        return result
+    }
+
+    private static func html(of lines: [Line]) -> String {
+        let allLines = withNumbers(lines)
         var rest = allLines[...]
         // The composer does not keep blank lines at the end.
         while rest.last?.isBlank == true {
@@ -197,8 +230,13 @@ struct MicrosoftGraphComposerHTML {
             var style = Style()
             var kind = Kind.text
             var quoteDepth = 0
-            /// The kind of the outermost list.
-            var isOrdered: Bool?
+            /// How an ordered list writes its numbers, as in the `type` attribute.
+            var numbering: Character?
+            /// The next number in an ordered list.
+            var number = 1
+            var step = 1
+            /// The number of a list item, until its first line has it.
+            var marker: String?
         }
 
         private struct Table {
@@ -231,6 +269,10 @@ struct MicrosoftGraphComposerHTML {
         private var endsWithSpace = true
         /// Whether the next line is the first one of its list item.
         private var startsItem = false
+        /// No element before this one has a `marker`.
+        private var firstMarker = Int.max
+        /// Only read when a reversed list needs it.
+        private var itemCounts: [Int: Int]?
         /// Whether a line break here is only how the source of `<pre>` is laid out.
         private var startsCode = false
         private var table: Table?
@@ -262,7 +304,7 @@ struct MicrosoftGraphComposerHTML {
                            let contentEnd = Self.end(of: Array("</\(tag.name)".utf8), in: bytes, from: end + 1) {
                             end = Self.tagEnd(in: bytes, from: contentEnd, hasAttributes: false) ?? contentEnd
                         } else {
-                            open(tag)
+                            open(tag, at: start, in: bytes)
                         }
                     }
                 }
@@ -309,7 +351,52 @@ struct MicrosoftGraphComposerHTML {
             return nil
         }
 
-        private mutating func open(_ tag: Tag) {
+        /// The number of items in each list, by the position of its start tag.
+        private static func itemCounts(in bytes: [UInt8]) -> [Int: Int] {
+            var counts: [Int: Int] = [:]
+            var lists: [Int] = []
+            for position in bytes.indices where bytes[position] == UInt8(ascii: "<") {
+                let tag = String(decoding: bytes[position...].prefix(4), as: UTF8.self).lowercased()
+                if tag == "</ol" || tag == "</ul" {
+                    _ = lists.popLast()
+                } else if tag.hasPrefix("<ol") || tag.hasPrefix("<ul") {
+                    lists.append(position)
+                } else if tag.hasPrefix("<li"), tag != "<lin", let list = lists.last {
+                    counts[list, default: 0] += 1
+                }
+            }
+            return counts
+        }
+
+        private static let romanNumerals = [
+            (1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"),
+            (9, "ix"), (5, "v"), (4, "iv"), (1, "i")
+        ]
+
+        /// The number of a list item as a reader sees it. Letters and Roman numerals have no zero or negative numbers.
+        private static func marker(_ number: Int, _ numbering: Character?) -> String {
+            var letters = ""
+            var rest = number
+            switch numbering {
+            case "a", "A":
+                while rest > 0 {
+                    letters = String(UnicodeScalar(UInt8(ascii: "a") + UInt8((rest - 1) % 26))) + letters
+                    rest = (rest - 1) / 26
+                }
+            case "i" where number < 4000, "I" where number < 4000:
+                for (value, numeral) in romanNumerals {
+                    while rest >= value {
+                        letters += numeral
+                        rest -= value
+                    }
+                }
+            default: break
+            }
+            if letters.isEmpty { return "\(number)." }
+            return (numbering?.isUppercase == true ? letters.uppercased() : letters) + "."
+        }
+
+        private mutating func open(_ tag: Tag, at position: Int, in bytes: [UInt8]) {
             let name = tag.name
             if Self.blocks.contains(name) {
                 endLine()
@@ -324,6 +411,7 @@ struct MicrosoftGraphComposerHTML {
             guard !Self.voids.contains(name), !(name.contains(":") && tag.isSelfClosing) else { return }
             var element = current
             element.name = name
+            element.marker = nil
             element.style.apply(tag)
             switch name {
             case "h1", "h2", "h3", "h4", "h5", "h6": element.kind = .heading(min(Int(name.dropFirst()) ?? 3, 3))
@@ -331,9 +419,28 @@ struct MicrosoftGraphComposerHTML {
                 element.kind = .code
                 startsCode = true
             case "blockquote": element.quoteDepth += 1
-            case "ul", "ol": element.isOrdered = element.isOrdered ?? (name == "ol")
+            case "ol":
+                element.numbering = tag.numbering
+                element.step = tag.text("reversed") == nil ? 1 : -1
+                element.number = 1
+                if let start = Int(tag.text("start") ?? "") {
+                    element.number = start
+                } else if element.step < 0 {
+                    // It counts down to 1.
+                    let counts = itemCounts ?? Self.itemCounts(in: bytes)
+                    itemCounts = counts
+                    element.number = counts[position] ?? 0
+                }
             case "li":
-                element.kind = .item(isOrdered: element.isOrdered ?? false)
+                let list = open.lastIndex { $0.name == "ol" || $0.name == "ul" }
+                element.kind = .item(isOrdered: false)
+                if let list, open[list].name == "ol" {
+                    let number = Int(tag.text("value") ?? "") ?? open[list].number
+                    open[list].number = number &+ open[list].step
+                    element.kind = .item(isOrdered: true)
+                    element.marker = Self.marker(number, tag.numbering ?? open[list].numbering)
+                    firstMarker = min(firstMarker, open.count)
+                }
                 startsItem = true
             case "table":
                 tableDepth += 1
@@ -447,7 +554,27 @@ struct MicrosoftGraphComposerHTML {
             guard !html.isEmpty else { return }
             var style = current.style
             if current.kind == .code { style.isCode = false }
-            runs.append(Run(html: html, style: style))
+            style.script = nil
+            runs.append(Run(html: current.style.script.map { Self.scripted(html, $0) } ?? html, style: style))
+        }
+
+        private static let raised = Dictionary(uniqueKeysWithValues: zip(
+            " 0123456789+-−=()abcdefghijklmnoprstuvwxyz", " ⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ"
+        ))
+        private static let lowered = Dictionary(uniqueKeysWithValues: zip(
+            " 0123456789+-−=()aehijklmnoprstuvx", " ₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ"
+        ))
+
+        /// Raised or lowered text in the characters that Unicode has for it, or as `^(text)` or `_(text)`, so that 10⁶
+        /// does not become 106.
+        private static func scripted(_ html: String, _ script: Script) -> String {
+            let forms = script == .raised ? raised : lowered
+            let converted = html.compactMap { forms[$0] }
+            if converted.count == html.count { return String(converted) }
+            // A sign such as ® says the same on the line.
+            let words = html.replacingOccurrences(of: "&[A-Za-z0-9]+;", with: "", options: .regularExpression)
+            guard words.contains(where: { $0.isLetter || $0.isNumber }) else { return html }
+            return (script == .raised ? "^(" : "_(") + html + ")"
         }
 
         private mutating func addImage(_ tag: Tag) {
@@ -461,11 +588,13 @@ struct MicrosoftGraphComposerHTML {
                 let label = alt.isEmpty ? "" : " alt=\"\(Self.escaped(alt))\""
                 runs.append(Run(html: "<img src=\"cid:\(id)\"\(label)>", isImage: true))
                 endsWithSpace = false
-            } else if !alt.isEmpty {
+            } else if !alt.isEmpty || !(source.isEmpty || tag.isOnePixel) {
                 // The text stands in for an image that the composer cannot show, with a link to it when it is on the web.
                 var style = current.style
+                style.script = nil
                 style.link = style.link ?? Style.webLink(source)
-                runs.append(Run(html: Self.escaped(alt), style: style))
+                let text = alt.isEmpty ? String(localized: "[Image]", bundle: .module) : alt
+                runs.append(Run(html: Self.escaped(text), style: style))
                 endsWithSpace = false
             }
         }
@@ -498,9 +627,19 @@ struct MicrosoftGraphComposerHTML {
                     return
                 }
                 guard !line.isBlank else { return }
-                startsItem = false
             } else if line.isBlank {
                 line.runs = []
+            }
+            if startsItem, !line.isBlank {
+                startsItem = false
+                // An item that starts with another list has both numbers on its first line.
+                let items = min(firstMarker, open.count) ..< open.count
+                let markers = open[items].compactMap(\.marker)
+                if !markers.isEmpty { line.marker = markers.joined(separator: " ") }
+                for index in items {
+                    open[index].marker = nil
+                }
+                firstMarker = .max
             }
             lines.append(line)
         }
@@ -539,7 +678,7 @@ struct MicrosoftGraphComposerHTML {
                         cellLines.removeLast()
                     }
                     let tag = column < headings.count && headings[column] ? "th" : "td"
-                    html += "<\(tag)>" + cellLines.map(\.formatted).joined(separator: "<br>") + "</\(tag)>"
+                    html += "<\(tag)>" + cellLines.map(\.numbered.formatted).joined(separator: "<br>") + "</\(tag)>"
                 }
                 html += "</tr>"
             }
@@ -571,7 +710,10 @@ private struct Tag {
             let nameEnd = rest.dropFirst().firstIndex { $0.isWhitespace || $0 == "=" || $0 == "/" } ?? rest.endIndex
             let attribute = rest[..<nameEnd].lowercased()
             rest = rest[nameEnd...].drop(while: \.isWhitespace)
-            guard rest.first == "=" else { continue }
+            guard rest.first == "=" else {
+                attributes[attribute] = attributes[attribute] ?? ""
+                continue
+            }
             rest = rest.dropFirst().drop(while: \.isWhitespace)
             var value = rest.prefix { !$0.isWhitespace }
             if let quote = rest.first, quote == "\"" || quote == "'" {
@@ -588,6 +730,33 @@ private struct Tag {
     func text(_ attribute: String) -> String? {
         attributes[attribute].map(HTMLTextStripper.plainText)
     }
+
+    /// What the `style` attribute says, in lower case.
+    var declarations: [(name: String, value: String)] {
+        (text("style")?.lowercased().split(separator: ";") ?? []).compactMap { declaration in
+            let parts = declaration.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            return parts.count == 2 ? (parts[0], parts[1]) : nil
+        }
+    }
+
+    /// How a list or an item writes its numbers, in the letters of the `type` attribute.
+    var numbering: Character? {
+        switch declarations.last(where: { $0.name == "list-style-type" })?.value {
+        case "decimal": "1"
+        case "lower-alpha", "lower-latin": "a"
+        case "upper-alpha", "upper-latin": "A"
+        case "lower-roman": "i"
+        case "upper-roman": "I"
+        default: text("type").flatMap { $0.count == 1 ? $0.first : nil }
+        }
+    }
+
+    /// Whether an image is too small to see, like one that only tracks readers or makes space.
+    var isOnePixel: Bool {
+        let sizes = ["width", "height"].compactMap(text)
+            + declarations.filter { $0.name == "width" || $0.name == "height" }.map(\.value)
+        return sizes.contains { (Double($0.replacingOccurrences(of: "px", with: "")) ?? 2) <= 1 }
+    }
 }
 
 private extension MicrosoftGraphComposerHTML.Style {
@@ -599,18 +768,21 @@ private extension MicrosoftGraphComposerHTML.Style {
         case "u", "ins": isUnderlined = true
         case "s", "del", "strike": isStruck = true
         case "code", "tt", "kbd", "samp": isCode = true
+        case "sup": script = .raised
+        case "sub": script = .lowered
         case "a": link = Self.webLink(tag.text("href") ?? "") ?? link
         default: break
         }
-        for declaration in tag.text("style")?.lowercased().split(separator: ";") ?? [] {
-            let parts = declaration.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            guard parts.count == 2 else { continue }
-            switch parts[0] {
-            case "font-weight": isBold = parts[1].hasPrefix("bold") || (Int(parts[1].prefix(3)) ?? 0) >= 600
-            case "font-style": isItalic = parts[1].hasPrefix("italic") || parts[1].hasPrefix("oblique")
+        for (name, value) in tag.declarations {
+            switch name {
+            case "font-weight": isBold = value.hasPrefix("bold") || (Int(value.prefix(3)) ?? 0) >= 600
+            case "font-style": isItalic = value.hasPrefix("italic") || value.hasPrefix("oblique")
             case "text-decoration", "text-decoration-line":
-                isUnderlined = isUnderlined || parts[1].contains("underline")
-                isStruck = isStruck || parts[1].contains("line-through")
+                isUnderlined = isUnderlined || value.contains("underline")
+                isStruck = isStruck || value.contains("line-through")
+            case "vertical-align" where value.hasPrefix("super"): script = .raised
+            case "vertical-align" where value.hasPrefix("sub"): script = .lowered
+            case "vertical-align" where value.hasPrefix("baseline"): script = nil
             default: break
             }
         }
