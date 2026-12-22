@@ -118,8 +118,8 @@ public struct PIMDAVContactSync: Sendable {
         for member in report.members {
             let href = member.href
             if let addressData = member.payload {
-                guard let contact = mapAddressData(
-                    addressData,
+                guard let contact = Self.record(
+                    from: addressData,
                     href: href,
                     etag: member.etag,
                     collection: collection,
@@ -232,8 +232,8 @@ public struct PIMDAVContactSync: Sendable {
                 for member in report.members {
                     let href = member.href
                     guard let addressData = member.payload,
-                          let contact = mapAddressData(
-                              addressData,
+                          let contact = Self.record(
+                              from: addressData,
                               href: href,
                               etag: member.etag,
                               collection: collection,
@@ -254,8 +254,8 @@ public struct PIMDAVContactSync: Sendable {
     // MARK: - Mapping
 
     /// A malformed card prevents the calling collection from advancing its cursor.
-    private func mapAddressData(
-        _ addressData: String,
+    static func record(
+        from addressData: String,
         href: String,
         etag: String?,
         collection: PIMCollection,

@@ -19,10 +19,10 @@ import Foundation
 /// DTSTART/DTEND (VALUE=DATE with an exclusive end for all-day events,
 /// TZID for timed events whose zone is known), SUMMARY, LOCATION,
 /// DESCRIPTION, STATUS, RRULE, ORGANIZER, ATTENDEE, VALARM reminders,
-/// and the conference URL as URL. Provider payload fields the model does
-/// not read are preserved separately via `PIMEvent.rawPayload` — the
-/// write path merges them where the provider requires it, but this
-/// writer emits a clean canonical VEVENT.
+/// and the conference URL as URL. Repeat rules keep the provider's own
+/// text. `vcalendar(for:dtstamp:)` writes a new object. Edits to a stored
+/// one go through `calendarData(for:into:dtstamp:)`, which keeps the
+/// fields the model does not read.
 public enum PIMEventICSWriter {
     /// The product identifier emitted in PRODID.
     public static let productID = "-//Brev//Brev Calendar//EN"
@@ -44,7 +44,6 @@ public enum PIMEventICSWriter {
             "VERSION:2.0",
             "PRODID:\(productID)",
             "CALSCALE:GREGORIAN",
-            "METHOD:PUBLISH",
         ]
         lines.append("BEGIN:VEVENT")
         lines.append(contentsOf: eventPropertyLines(for: event, dtstamp: dtstamp))
@@ -230,9 +229,7 @@ public enum PIMEventICSWriter {
         if event.status != .confirmed {
             lines.append("STATUS:" + statusText(event.status))
         }
-        if let rule = event.recurrenceRule {
-            lines.append("RRULE:" + recurrenceText(rule, isAllDay: event.isAllDay))
-        }
+        lines.append(contentsOf: event.rruleValues.map { "RRULE:" + $0 })
         if let exdates = event.recurrenceDescriptor?.exdates,
            !exdates.isEmpty,
            event.recurrenceID == nil {
@@ -266,14 +263,7 @@ public enum PIMEventICSWriter {
         // the flat link.
         if let conference = event.conference,
            let joinURL = conference.joinURL, !joinURL.isEmpty {
-            var line = "CONFERENCE;VALUE=URI"
-            if let name = conference.name, !name.isEmpty {
-                line += ";LABEL=" + name
-                    .replacingOccurrences(of: ";", with: "-")
-                    .replacingOccurrences(of: ":", with: "-")
-                    .replacingOccurrences(of: "\n", with: " ")
-            }
-            lines.append(line + ":" + joinURL)
+            lines.append(conferenceLine(name: conference.name, joinURL: joinURL))
         }
         if let conferenceURL = event.conferenceURL, !conferenceURL.isEmpty,
            conferenceURL != event.conference?.joinURL {
@@ -282,19 +272,34 @@ public enum PIMEventICSWriter {
         // #14: link attachments ride as ATTACH;VALUE=URI with FMTTYPE
         // and X-FILENAME display metadata — the parser reads both back.
         for attachment in event.attachments where !attachment.url.isEmpty {
-            var line = "ATTACH;VALUE=URI"
-            if let mimeType = attachment.mimeType, !mimeType.isEmpty {
-                line += ";FMTTYPE=" + escapeParam(mimeType)
-            }
-            if let title = attachment.title, !title.isEmpty {
-                line += ";X-FILENAME=" + escapeParam(title)
-            }
-            lines.append(line + ":" + attachment.url)
+            lines.append(attachmentLine(attachment))
         }
         for reminder in event.reminders {
             lines.append(contentsOf: alarmLines(reminder))
         }
         return lines
+    }
+
+    static func conferenceLine(name: String?, joinURL: String) -> String {
+        var line = "CONFERENCE;VALUE=URI"
+        if let name, !name.isEmpty {
+            line += ";LABEL=" + name
+                .replacingOccurrences(of: ";", with: "-")
+                .replacingOccurrences(of: ":", with: "-")
+                .replacingOccurrences(of: "\n", with: " ")
+        }
+        return line + ":" + joinURL
+    }
+
+    static func attachmentLine(_ attachment: PIMEventAttachment) -> String {
+        var line = "ATTACH;VALUE=URI"
+        if let mimeType = attachment.mimeType, !mimeType.isEmpty {
+            line += ";FMTTYPE=" + escapeParam(mimeType)
+        }
+        if let title = attachment.title, !title.isEmpty {
+            line += ";X-FILENAME=" + escapeParam(title)
+        }
+        return line + ":" + attachment.url
     }
 
     // MARK: - Dates
@@ -341,6 +346,29 @@ public enum PIMEventICSWriter {
             return ";TZID=" + tzid + ":" + zonedStamp(date, in: zone)
         }
         return ":" + utcStamp(date)
+    }
+
+    /// The suffix for a changed date in a stored object. It keeps the zone the property already
+    /// had, including floating times and zones that only the object's VTIMEZONE defines.
+    static func dateValueSuffix(
+        _ date: Date,
+        isAllDay: Bool,
+        timeZoneIdentifier: String?,
+        replacing line: PIMICSLine?,
+        tzOffsets: [String: Int]
+    ) -> String {
+        if isAllDay { return ";VALUE=DATE:" + utcDayStamp(date) }
+        guard let tzid = timeZoneIdentifier else {
+            guard let line, !line.isDateOnly, line.parameter("TZID") == nil, !line.value.hasSuffix("Z")
+            else { return ":" + utcStamp(date) }
+            return ":" + zonedStamp(date, in: .current)
+        }
+        return ";TZID=" + tzid + ":" + zonedStamp(date, in: zone(tzid, tzOffsets: tzOffsets))
+    }
+
+    /// The zone `ICSParser` reads `tzid` in, so that a rewritten value parses back to the same time.
+    static func zone(_ tzid: String?, tzOffsets: [String: Int]) -> TimeZone {
+        tzid.flatMap { TimeZone(identifier: $0) ?? tzOffsets[$0].flatMap(TimeZone.init(secondsFromGMT:)) } ?? .current
     }
 
     /// The parameter + value suffix for a date property given an explicit
@@ -390,7 +418,7 @@ public enum PIMEventICSWriter {
 
     // MARK: - People
 
-    private static func personLine(
+    static func personLine(
         _ property: String,
         _ person: PIMEventPerson
     ) -> String {
@@ -411,7 +439,7 @@ public enum PIMEventICSWriter {
         value.contains(":") ? value : "mailto:" + value
     }
 
-    private static func partstat(_ rsvp: PIMEventPerson.RSVP) -> String {
+    static func partstat(_ rsvp: PIMEventPerson.RSVP) -> String {
         switch rsvp {
         case .accepted: "ACCEPTED"
         case .declined: "DECLINED"
@@ -423,7 +451,7 @@ public enum PIMEventICSWriter {
 
     // MARK: - Reminders
 
-    private static func alarmLines(_ reminder: PIMEventReminder) -> [String] {
+    static func alarmLines(_ reminder: PIMEventReminder) -> [String] {
         guard let minutes = reminder.minutesBefore else {
             // Provider-default reminders have no portable trigger —
             // emit nothing rather than inventing one.
@@ -439,7 +467,7 @@ public enum PIMEventICSWriter {
 
     // MARK: - Status
 
-    private static func statusText(_ status: PIMEventStatus) -> String {
+    static func statusText(_ status: PIMEventStatus) -> String {
         switch status {
         case .confirmed: "CONFIRMED"
         case .tentative: "TENTATIVE"
@@ -451,7 +479,7 @@ public enum PIMEventICSWriter {
 
     /// RFC 5545 TEXT escaping: backslash first, then semicolon, comma,
     /// and newline.
-    private static func escape(_ text: String) -> String {
+    static func escape(_ text: String) -> String {
         text.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: ";", with: "\\;")
             .replacingOccurrences(of: ",", with: "\\,")
@@ -465,7 +493,7 @@ public enum PIMEventICSWriter {
 
     /// Folds a content line at 75 octets per RFC 5545 §3.1 — continuation
     /// lines open with a single space.
-    private static func fold(_ line: String) -> String {
+    static func fold(_ line: String) -> String {
         var bytes = Array(line.utf8)
         guard bytes.count > 75 else { return line }
         var folded = ""
@@ -498,7 +526,7 @@ public enum PIMEventICSWriter {
     // MARK: - Date stamps
 
     /// "yyyyMMddTHHmmssZ" in UTC — the DTSTAMP and floating-free fallback.
-    private static func utcStamp(_ date: Date) -> String {
+    static func utcStamp(_ date: Date) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let c = calendar.dateComponents(
@@ -513,7 +541,7 @@ public enum PIMEventICSWriter {
     }
 
     /// "yyyyMMdd" in UTC — the VALUE=DATE form for all-day events.
-    private static func utcDayStamp(_ date: Date) -> String {
+    static func utcDayStamp(_ date: Date) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let c = calendar.dateComponents(
@@ -527,7 +555,7 @@ public enum PIMEventICSWriter {
     }
 
     /// "yyyyMMddTHHmmss" in the named zone — the TZID form.
-    private static func zonedStamp(_ date: Date, in zone: TimeZone) -> String {
+    static func zonedStamp(_ date: Date, in zone: TimeZone) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
         let c = calendar.dateComponents(
@@ -669,7 +697,8 @@ public enum PIMEventICSWriter {
         for segment in document.segments {
             switch segment {
             case .raw(let rawLines):
-                lines.append(contentsOf: rawLines)
+                // RFC 4791 §4.1: a stored calendar object has no METHOD.
+                lines.append(contentsOf: rawLines.filter { parseLine($0)?.name != "METHOD" })
             case .vevent(let eventLines):
                 lines.append("BEGIN:VEVENT")
                 lines.append(contentsOf: eventLines)
@@ -846,7 +875,7 @@ public enum PIMEventICSWriter {
         return kept
     }
 
-    private static func datesMatch(
+    static func datesMatch(
         _ lhs: Date,
         _ rhs: Date,
         isDateOnly: Bool
@@ -890,7 +919,7 @@ public enum PIMEventICSWriter {
         )
     }
 
-    private static func parseTimezoneOffsets(from lines: [String]) -> [String: Int] {
+    static func parseTimezoneOffsets(from lines: [String]) -> [String: Int] {
         var result: [String: Int] = [:]
         var inVTZ = false
         var inStandard = false
@@ -952,7 +981,7 @@ public enum PIMEventICSWriter {
         return sign * (hh * 3600 + mm * 60 + ss)
     }
 
-    private static func parseICSDate(
+    static func parseICSDate(
         _ raw: String,
         isAllDay: Bool,
         tzid: String?,

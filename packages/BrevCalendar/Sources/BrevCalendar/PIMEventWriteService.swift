@@ -164,13 +164,18 @@ public actor PIMEventWriteService {
 
     /// Creates the destination of a move or series split. A queued create
     /// cannot authorize deleting or shortening the original event.
+    ///
+    /// When the answer is lost, the event is looked up before this fails, so
+    /// that trying again does not leave a second copy.
     public func createConfirmed(
         _ event: PIMEvent,
         in collection: PIMCollection,
         source: PIMSource
     ) async throws -> PIMEvent {
         guard canWrite(source: source, collection: collection) else { throw WriteError.notWritable }
-        return try await performCreate(event, in: collection, source: source, supersedingLocalID: nil)
+        return try await performCreate(
+            event, in: collection, source: source, supersedingLocalID: nil, existing: .adoptSameContent
+        )
     }
 
     /// Creates an event in a writable collection and stores the
@@ -193,7 +198,8 @@ public actor PIMEventWriteService {
                 draft,
                 in: collection,
                 source: source,
-                supersedingLocalID: nil
+                supersedingLocalID: nil,
+                existing: .conflict
             )
         } catch {
             guard let offlineQueue,
@@ -255,20 +261,15 @@ public actor PIMEventWriteService {
         _ event: PIMEvent,
         in collection: PIMCollection,
         source: PIMSource,
-        supersedingLocalID: PIMEvent.ID?
+        supersedingLocalID: PIMEvent.ID?,
+        existing policy: PIMExistingItemPolicy
     ) async throws -> PIMEvent {
         var draft = event
         draft.uid = event.uid ?? "\(UUID().uuidString)@brev"
         switch source.provider {
         case .google:
             let token = try await googleToken(for: source)
-            let result = try await mapGoogleError {
-                try await googleWriter.insert(
-                    draft,
-                    into: collection,
-                    accessToken: token
-                )
-            }
+            let result = try await insertGoogleEvent(draft, in: collection, accessToken: token, existing: policy)
             draft.providerItemKey = result.eventID
             draft.providerVersion = result.etag
             // The provider's conference (pending until entry points
@@ -301,12 +302,24 @@ public actor PIMEventWriteService {
                 for: draft,
                 dtstamp: now()
             )
-            let result = try await mapDAVError {
-                try await davWriter.create(
-                    draft,
-                    ics: ics,
-                    in: collection,
-                    credential: credential
+            let result: PIMDAVEventWriter.WriteResult
+            do {
+                result = try await mapDAVError {
+                    try await davWriter.create(
+                        draft,
+                        ics: ics,
+                        in: collection,
+                        credential: credential
+                    )
+                }
+            } catch {
+                guard let saved = try await savedEvent(
+                    draft, ics: ics, in: collection, credential: credential, after: error, existing: policy
+                ) else { throw error }
+                draft.providerItemKey = saved.resourceURL.absoluteString
+                return try await storeResource(
+                    saved.body, for: draft, etag: saved.etag, in: collection, source: source,
+                    superseding: supersedingLocalID
                 )
             }
             draft.providerItemKey = result.resourceURL.absoluteString
@@ -355,6 +368,58 @@ public actor PIMEventWriteService {
         return stored
     }
 
+    /// Google has no conditional create. A replay therefore looks the event up first, since any
+    /// earlier attempt may have got through and a second insert could invite the guests again.
+    private func insertGoogleEvent(
+        _ event: PIMEvent,
+        in collection: PIMCollection,
+        accessToken: String,
+        existing policy: PIMExistingItemPolicy
+    ) async throws -> GoogleCalendarEventWriter.WriteResult {
+        func find() async throws -> GoogleCalendarEventWriter.WriteResult? {
+            guard let uid = event.uid else { return nil }
+            return try await mapGoogleError {
+                try await googleWriter.findEvent(uid: uid, in: collection, accessToken: accessToken)
+            }
+        }
+        if policy == .adoptSameUID, let saved = try await find() { return saved }
+        do {
+            return try await mapGoogleError {
+                try await googleWriter.insert(event, into: collection, accessToken: accessToken)
+            }
+        } catch {
+            guard policy == .adoptSameContent, PIMOfflineWriteErrorClassifier.mayHaveBeenSaved(error),
+                  let saved = try? await find() else { throw error }
+            return saved
+        }
+    }
+
+    /// The event an earlier or interrupted create left on the server, when `policy` allows taking it over.
+    private func savedEvent(
+        _ event: PIMEvent,
+        ics: String,
+        in collection: PIMCollection,
+        credential: CalDAVCredential,
+        after error: any Error,
+        existing policy: PIMExistingItemPolicy
+    ) async throws -> (body: String, etag: String?, resourceURL: URL)? {
+        let isTaken = error as? WriteError == .conflict
+        let isUnclear = policy == .adoptSameContent && PIMOfflineWriteErrorClassifier.mayHaveBeenSaved(error)
+        guard policy != .conflict, isTaken || isUnclear else { return nil }
+        let saved: (body: String, etag: String?, resourceURL: URL)?
+        do {
+            saved = try await mapDAVError { try await davWriter.existing(event, in: collection, credential: credential) }
+        } catch let lookupError {
+            throw isTaken ? lookupError : error
+        }
+        guard let saved else { return nil }
+        let (sent, found) = (ICSParser.parseEvents(from: ics), ICSParser.parseEvents(from: saved.body))
+        let isSame = policy == .adoptSameUID
+            ? found.contains { $0.uid == event.uid && $0.recurrenceID == event.recurrenceID }
+            : sent.count == found.count && zip(sent, found).allSatisfy { $0.hasSameContent(as: $1) }
+        return isSame ? saved : nil
+    }
+
     // MARK: - Update
 
     /// Replaces the writable fields of a cached event under its stored
@@ -375,10 +440,11 @@ public actor PIMEventWriteService {
             throw WriteError.notWritable
         }
         var target = event
-        if let stored = try await storedRecord(
+        let stored = try await storedRecord(
             matching: event,
             in: collection, source: source
-        ) {
+        )
+        if let stored {
             target.providerItemKey = stored.providerItemKey
             target.providerVersion = stored.providerVersion
         }
@@ -386,6 +452,7 @@ public actor PIMEventWriteService {
            PIMOfflineWriteOperation.isOfflinePendingKey(target.providerItemKey) {
             return try await enqueueOptimisticUpdate(
                 target,
+                stored: stored,
                 supersedingID: event.id,
                 in: collection,
                 source: source,
@@ -395,6 +462,7 @@ public actor PIMEventWriteService {
         do {
             return try await performUpdate(
                 target,
+                stored: stored,
                 in: collection,
                 source: source,
                 supersedingID: event.id
@@ -405,6 +473,7 @@ public actor PIMEventWriteService {
             else { throw error }
             return try await enqueueOptimisticUpdate(
                 target,
+                stored: stored,
                 supersedingID: event.id,
                 in: collection,
                 source: source,
@@ -415,20 +484,32 @@ public actor PIMEventWriteService {
 
     private func enqueueOptimisticUpdate(
         _ target: PIMEvent,
+        stored: PIMEvent?,
         supersedingID: PIMEvent.ID,
         in collection: PIMCollection,
         source: PIMSource,
         queue: PIMOfflineWriteQueue
     ) async throws -> PIMEvent {
-        var optimistic = target
-        optimistic.syncedAt = now()
-        optimistic.recurrenceDescriptor = Self.resolvedDescriptor(for: optimistic)
-        let record = reanchored(optimistic, in: collection)
-        try await store(record, in: collection, superseding: supersedingID)
+        var queued = reanchored(target, in: collection)
+        queued.syncedAt = now()
+        let record: PIMEvent
+        if source.provider == .calDAV, let document = Self.document(for: target, stored: stored) {
+            // The queued copy keeps the object the edit started from, so replay can tell the
+            // user's changes from later ones on the server.
+            queued.rawPayload = target.rawPayload ?? document
+            record = try await storeResource(
+                PIMEventICSWriter.calendarData(for: target, into: document, dtstamp: now()),
+                for: target, etag: target.providerVersion,
+                in: collection, source: source, superseding: supersedingID
+            )
+        } else {
+            record = Self.withResolvedDescriptor(queued)
+            try await store(record, in: collection, superseding: supersedingID)
+        }
         try await queue.enqueue(
             PIMOfflineWriteOperation(
                 sourceID: source.id,
-                payload: .updateEvent(event: record, collection: collection),
+                payload: .updateEvent(event: queued, collection: collection),
                 localItemID: record.id,
                 itemTitle: record.summary ?? "",
                 createdAt: now()
@@ -437,8 +518,42 @@ public actor PIMEventWriteService {
         return record
     }
 
+    /// The object to edit: the cached one when it has the version this write expects,
+    /// otherwise the one captured with the edit.
+    private static func document(for event: PIMEvent, stored: PIMEvent?) -> String? {
+        guard let stored, stored.providerVersion == event.providerVersion, let raw = stored.rawPayload
+        else { return event.rawPayload }
+        return raw
+    }
+
+    /// Caches every event in a written object, since one resource holds a series and its changed
+    /// occurrences. Returns the record for `event`.
+    private func storeResource(
+        _ ics: String,
+        for event: PIMEvent,
+        etag: String?,
+        in collection: PIMCollection,
+        source: PIMSource,
+        superseding staleID: PIMEvent.ID?
+    ) async throws -> PIMEvent {
+        let records = Self.mapDAVCalendarData(
+            ics, href: event.providerItemKey, etag: etag, collection: collection, source: source, syncedAt: now()
+        )
+        try await replaceItemGroup(
+            providerItemKey: event.providerItemKey,
+            with: records,
+            superseding: staleID,
+            sourceID: source.id,
+            collectionID: collection.id
+        )
+        let id = reanchored(event, in: collection).id
+        guard let record = records.first(where: { $0.id == id }) else { throw WriteError.invalidResponse }
+        return record
+    }
+
     private func performUpdate(
         _ event: PIMEvent,
+        stored: PIMEvent?,
         in collection: PIMCollection,
         source: PIMSource,
         supersedingID: PIMEvent.ID?
@@ -471,9 +586,8 @@ public actor PIMEventWriteService {
                     credential: credential
                 )
             }
-            let ics = PIMEventICSWriter.vcalendar(
-                for: updated,
-                dtstamp: now()
+            let ics = PIMEventICSWriter.calendarData(
+                for: updated, into: Self.document(for: updated, stored: stored), dtstamp: now()
             )
             let result = try await mapDAVError {
                 try await davWriter.update(
@@ -483,14 +597,14 @@ public actor PIMEventWriteService {
                     credential: credential
                 )
             }
-            updated.providerVersion = result.etag
-            updated.rawPayload = ics
+            return try await storeResource(
+                ics, for: updated, etag: result.etag, in: collection, source: source, superseding: supersedingID
+            )
         case .cardDAV:
             throw WriteError.unsupportedProvider
         }
         updated.syncedAt = now()
-        updated.recurrenceDescriptor = Self.resolvedDescriptor(for: updated)
-        let record = reanchored(updated, in: collection)
+        let record = Self.withResolvedDescriptor(reanchored(updated, in: collection))
         try await store(
             record,
             in: collection,
@@ -786,7 +900,8 @@ public actor PIMEventWriteService {
                     event,
                     in: collection,
                     source: source,
-                    supersedingLocalID: operation.localItemID
+                    supersedingLocalID: operation.localItemID,
+                    existing: .adoptSameUID
                 )
                 return .succeeded(
                     rekeyedItemKey: created.providerItemKey,
@@ -797,11 +912,12 @@ public actor PIMEventWriteService {
                 guard canWrite(source: source, collection: collection) else {
                     throw WriteError.notWritable
                 }
-                let (event, staleID) = try await replayTarget(
+                let (event, staleID, stored) = try await replayTarget(
                     pending, in: collection, source: source, context: context
                 )
                 let saved = try await performUpdate(
                     event,
+                    stored: stored,
                     in: collection,
                     source: source,
                     supersedingID: staleID
@@ -815,7 +931,7 @@ public actor PIMEventWriteService {
                 guard canWrite(source: source, collection: collection) else {
                     throw WriteError.notWritable
                 }
-                let (event, staleID) = try await replayTarget(
+                let (event, staleID, _) = try await replayTarget(
                     pending, in: collection, source: source, context: context
                 )
                 try await performDelete(
@@ -1537,7 +1653,7 @@ public actor PIMEventWriteService {
         return abs(lhs.timeIntervalSince(rhs)) < 1.0
     }
 
-    private static func mapDAVCalendarData(
+    static func mapDAVCalendarData(
         _ calendarData: String,
         href: String,
         etag: String?,
@@ -1614,11 +1730,14 @@ public actor PIMEventWriteService {
         }
     }
 
+    /// The repeat metadata after a write, in the provider's own rule text.
     private static func resolvedDescriptor(
         for event: PIMEvent
     ) -> PIMRecurrenceDescriptor? {
-        guard let rule = event.recurrenceRule, event.recurrenceID == nil else {
-            return event.recurrenceDescriptor
+        guard event.recurrenceID == nil else { return event.recurrenceDescriptor }
+        guard event.recurrenceRule != nil else {
+            // Turning repeat off clears the rule. A rule Brev cannot read stays.
+            return event.rruleValues == (event.recurrenceDescriptor?.rrules ?? []) ? event.recurrenceDescriptor : nil
         }
         let basis: PIMRecurrenceDescriptor.StartBasis = if event.isAllDay {
             .dateOnly
@@ -1629,13 +1748,19 @@ public actor PIMEventWriteService {
         }
         let exdates = event.recurrenceDescriptor?.exdates ?? []
         return PIMRecurrenceDescriptor(
-            rrules: [PIMEventICSWriter.rruleValue(for: rule, isAllDay: event.isAllDay)],
+            rrules: event.rruleValues,
             hasRDate: event.recurrenceDescriptor?.hasRDate ?? false,
             hasExDate: !exdates.isEmpty || (event.recurrenceDescriptor?.hasExDate ?? false),
             exdates: exdates,
             hasUnrecognizedEntries: event.recurrenceDescriptor?.hasUnrecognizedEntries ?? false,
             startBasis: basis
         )
+    }
+
+    private static func withResolvedDescriptor(_ event: PIMEvent) -> PIMEvent {
+        var event = event
+        event.recurrenceDescriptor = resolvedDescriptor(for: event)
+        return event
     }
 
     // MARK: - Cache
@@ -1670,10 +1795,12 @@ public actor PIMEventWriteService {
     }
 
     /// Replaces every cached record sharing `providerItemKey` (CalDAV master +
-    /// exception VEVENTs) atomically with `replacement`.
+    /// exception VEVENTs) atomically with `replacement`. `superseding` also
+    /// clears the records cached under the name the item had before.
     private func replaceItemGroup(
         providerItemKey: String,
         with replacement: [PIMEvent],
+        superseding staleID: PIMEvent.ID? = nil,
         sourceID: PIMSource.ID,
         collectionID: PIMCollection.ID
     ) async throws {
@@ -1681,7 +1808,8 @@ public actor PIMEventWriteService {
             for: sourceID,
             collectionID: collectionID
         )
-        events.removeAll { $0.providerItemKey == providerItemKey }
+        let staleKey = events.first { $0.id == staleID }?.providerItemKey
+        events.removeAll { $0.providerItemKey == providerItemKey || $0.providerItemKey == staleKey }
         events.append(contentsOf: replacement)
         try await eventStore.saveEvents(
             events,
@@ -1712,7 +1840,7 @@ public actor PIMEventWriteService {
         in collection: PIMCollection,
         source: PIMSource,
         context: PIMOfflineWriteReplayContext
-    ) async throws -> (PIMEvent, PIMEvent.ID) {
+    ) async throws -> (PIMEvent, PIMEvent.ID, PIMEvent?) {
         var event = pending
         if let key = context.rekeyedItemKey {
             event.providerItemKey = key
@@ -1721,16 +1849,16 @@ public actor PIMEventWriteService {
             event.providerVersion = version
         }
         let retry = context.resolveLatestPrecondition && context.rekeyedItemKey == nil && context.updatedVersion == nil
-        guard retry || source.provider == .calDAV else { return (event, pending.id) }
+        guard retry || source.provider == .calDAV else { return (event, pending.id, nil) }
         guard let stored = try await storedRecord(matching: event, in: collection, source: source) else {
-            return (event, pending.id)
+            return (event, pending.id, nil)
         }
         if try retry || event.canReplayRename(to: stored, conflict: WriteError.conflict) {
             event.providerItemKey = stored.providerItemKey
             event.providerVersion = stored.providerVersion
-            return (event, stored.id)
+            return (event, stored.id, stored)
         }
-        return (event, pending.id)
+        return (event, pending.id, stored)
     }
 
     private func storedRecord(
@@ -1877,5 +2005,15 @@ public actor PIMEventWriteService {
                 throw WriteError.invalidResponse
             }
         }
+    }
+}
+
+private extension ICSParser.ParsedEvent {
+    /// Whether a person would call both the same event. A server may add details of its own.
+    func hasSameContent(as other: ICSParser.ParsedEvent) -> Bool {
+        uid == other.uid && recurrenceID == other.recurrenceID && summary == other.summary
+            && start == other.start && end == other.end && isAllDay == other.isAllDay
+            && location == other.location && description == other.description && recurrenceRule == other.recurrenceRule
+            && Set(attendees.map { $0.email.lowercased() }) == Set(other.attendees.map { $0.email.lowercased() })
     }
 }

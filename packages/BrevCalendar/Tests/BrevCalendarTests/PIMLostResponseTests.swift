@@ -1,0 +1,359 @@
+/*
+ Brev - Mail Client for macOS and iOS
+ Copyright (c) 2026 Brev contributors
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the conditions in the LICENSE file.
+ */
+
+@testable import BrevCalendar
+import Foundation
+import Testing
+
+/// A create whose answer is lost may already be on the server. It must never be sent again blindly.
+@Suite("PIMLostResponse")
+struct PIMLostResponseTests {
+    private static let start = Date(timeIntervalSince1970: 1_792_500_000)
+
+    @Test("a DAV create with a lost answer takes over the saved item on replay")
+    func davCreates() async throws {
+        let calendar = try await Fixture(.calendar, .calDAV)
+        await calendar.dav.dropNextResponse()
+        var event = calendar.event()
+        event.uid = nil
+        _ = try await calendar.events.create(event, in: calendar.list, source: calendar.source)
+        #expect(await calendar.events.replayPendingWrites(for: calendar.source.id).succeededCount == 1)
+        let saved = try #require(await calendar.eventStore.events(for: calendar.source.id).first)
+        #expect(await calendar.dav.resources.keys.sorted() == [saved.providerItemKey])
+        #expect(await calendar.dav.resources[saved.providerItemKey]?.etag == saved.providerVersion)
+        #expect(try await calendar.eventStore.events(for: calendar.source.id).count == 1)
+
+        let tasks = try await Fixture(.tasks, .calDAV)
+        await tasks.dav.dropNextResponse()
+        _ = try await tasks.tasks.create(tasks.task(), in: tasks.list, source: tasks.source)
+        #expect(await tasks.tasks.replayPendingWrites(for: tasks.source.id).succeededCount == 1)
+        let task = try #require(await tasks.taskStore.tasks(for: tasks.source.id).first)
+        #expect(await tasks.dav.resources.keys.sorted() == [task.providerItemKey])
+
+        let contacts = try await Fixture(.contacts, .cardDAV)
+        await contacts.dav.dropNextResponse()
+        _ = try await contacts.contacts.create(contacts.contact(), in: contacts.list, source: contacts.source)
+        #expect(await contacts.contacts.replayPendingWrites(for: contacts.source.id).succeededCount == 1)
+        let contact = try #require(await contacts.contactStore.contacts(for: contacts.source.id).first)
+        #expect(await contacts.dav.resources.keys.sorted() == [contact.providerItemKey])
+        for fixture in [calendar, tasks, contacts] {
+            #expect(try await fixture.queue.allConflicts().isEmpty)
+            #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        }
+    }
+
+    @Test("a task move with a lost answer leaves one copy and removes the original")
+    func davListMove() async throws {
+        let fixture = try await Fixture(.tasks, .calDAV)
+        let task = try await fixture.tasks.create(fixture.task(), in: fixture.list, source: fixture.source)
+        await fixture.dav.dropNextResponse()
+        _ = try await fixture.tasks.move(task, to: fixture.otherList, in: fixture.list, source: fixture.source)
+        #expect(await fixture.tasks.replayPendingWrites(for: fixture.source.id).conflictCount == 0)
+        let hrefs = await fixture.dav.resources.keys.sorted()
+        #expect(hrefs.count == 1)
+        #expect(hrefs.first?.hasPrefix(fixture.otherList.providerKey) == true)
+        #expect(try await fixture.taskStore.tasks(for: fixture.source.id).map(\.providerItemKey) == hrefs)
+    }
+
+    @Test("a Google event with a lost answer is looked up before it is sent again", arguments: [false, true])
+    func googleEvent(reachedServer: Bool) async throws {
+        let fixture = try await Fixture(.calendar, .google)
+        await fixture.google.interruptNextCreate(committed: reachedServer)
+        _ = try await fixture.events.create(fixture.event(), in: fixture.list, source: fixture.source)
+        #expect(await fixture.events.replayPendingWrites(for: fixture.source.id).succeededCount == 1)
+        #expect(await fixture.google.items.count == 1)
+        #expect(await fixture.google.creates == (reachedServer ? 1 : 2))
+        let events = try await fixture.eventStore.events(for: fixture.source.id)
+        #expect(events.map(\.providerItemKey) == ["g-1"])
+        #expect(events.first?.providerVersion == "\"g-1\"")
+    }
+
+    @Test("a Google task or contact with a lost answer waits for the user, also during replay", arguments: [
+        PIMSourceKind.tasks, .contacts,
+    ], [false, true])
+    func googleHeld(kind: PIMSourceKind, duringReplay: Bool) async throws {
+        let fixture = try await Fixture(kind, .google)
+        if duringReplay { await fixture.google.goOffline(true) }
+        if !duringReplay { await fixture.google.interruptNextCreate(committed: true) }
+        try await fixture.createItem()
+        if duringReplay {
+            await fixture.google.goOffline(false)
+            await fixture.google.interruptNextCreate(committed: true)
+            #expect(await fixture.replay().conflictCount == 1)
+        }
+        #expect(await fixture.google.creates == 1)
+        #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        let held = try #require(await fixture.queue.allConflicts().first)
+        #expect(held.reason == .outcomeUnknown)
+        #expect(held.message.contains("may already be saved"))
+        // Nothing is sent until the user has checked and chooses Retry.
+        _ = await fixture.replay()
+        #expect(await fixture.google.creates == 1)
+        try await fixture.queue.requeueConflict(id: held.id, for: fixture.source.id)
+        #expect(await fixture.replay().succeededCount == 1)
+        #expect(await fixture.google.creates == 2)
+    }
+
+    @Test("a Google create that Brev quit in the middle of waits for the user", arguments: [
+        PIMSourceKind.tasks, .contacts,
+    ])
+    func googleCrash(kind: PIMSourceKind) async throws {
+        let fixture = try await Fixture(kind, .google)
+        await fixture.google.goOffline(true)
+        try await fixture.createItem()
+        await fixture.google.goOffline(false)
+        var operation = try #require(await fixture.queue.allPendingWrites().first)
+        operation.isSending = true
+        try await fixture.queue.updatePendingWrite(operation)
+
+        #expect(await fixture.replay().conflictCount == 1)
+        #expect(await fixture.google.creates == 0)
+        let held = try #require(await fixture.queue.allConflicts().first)
+        #expect(held.reason == .outcomeUnknown)
+        try await fixture.queue.requeueConflict(id: held.id, for: fixture.source.id)
+        #expect(await fixture.replay().succeededCount == 1)
+        #expect(await fixture.google.creates == 1)
+    }
+
+    @Test("an edit to a held task waits for it, and goes away with it", arguments: [false, true])
+    func heldTaskEdit(discard: Bool) async throws {
+        let fixture = try await Fixture(.tasks, .google)
+        await fixture.google.interruptNextCreate(committed: true)
+        var task = try await fixture.tasks.create(fixture.task(), in: fixture.list, source: fixture.source)
+        task.title = "Buy oat milk"
+        _ = try await fixture.tasks.update(task, in: fixture.list, source: fixture.source)
+        #expect(await fixture.replay() == PIMOfflineWriteReplaySummary())
+        let held = try await fixture.queue.allConflicts()
+        #expect(held.map(\.reason) == [.outcomeUnknown])
+        if discard {
+            try await fixture.queue.discardConflict(id: held[0].id, for: fixture.source.id)
+            #expect(try await fixture.queue.allPendingWrites().isEmpty)
+        } else {
+            try await fixture.queue.requeueConflict(id: held[0].id, for: fixture.source.id)
+            #expect(await fixture.replay().succeededCount == 2)
+            #expect(try await fixture.taskStore.tasks(for: fixture.source.id).map(\.title) == ["Buy oat milk"])
+        }
+    }
+
+    @Test("a Google item created offline is still sent once", arguments: [
+        PIMSourceKind.calendar, .tasks, .contacts,
+    ])
+    func googleOffline(kind: PIMSourceKind) async throws {
+        let fixture = try await Fixture(kind, .google)
+        await fixture.google.goOffline(true)
+        try await fixture.createItem()
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        await fixture.google.goOffline(false)
+        #expect(await fixture.replay().succeededCount == 1)
+        #expect(await fixture.google.creates == 1)
+    }
+
+    @Test("a confirmed create finds its own event after a lost answer", arguments: [
+        PIMSourceProvider.calDAV, .google,
+    ])
+    func confirmedCreate(provider: PIMSourceProvider) async throws {
+        let fixture = try await Fixture(.calendar, provider)
+        await fixture.dav.dropNextResponse()
+        await fixture.google.interruptNextCreate(committed: true)
+        let created = try await fixture.events.createConfirmed(fixture.event(), in: fixture.list, source: fixture.source)
+        #expect(created.providerVersion != nil)
+        #expect(await fixture.dav.resources.count + fixture.google.items.count == 1)
+
+        // Nothing was saved, so the original event must stay.
+        await fixture.dav.goOffline(true)
+        await fixture.google.interruptNextCreate(committed: false)
+        var other = fixture.event()
+        other.uid = "other@example.com"
+        await #expect(throws: (any Error).self) {
+            try await fixture.events.createConfirmed(other, in: fixture.list, source: fixture.source)
+        }
+    }
+
+    @Test("a confirmed create never takes over a different event with the same UID")
+    func confirmedCreateConflict() async throws {
+        let fixture = try await Fixture(.calendar, .calDAV)
+        let created = try await fixture.events.createConfirmed(fixture.event(), in: fixture.list, source: fixture.source)
+        // Saving again after an unclear answer finds the same content.
+        let again = try await fixture.events.createConfirmed(fixture.event(), in: fixture.list, source: fixture.source)
+        #expect(again.id == created.id)
+        var different = fixture.event()
+        different.summary = "Something else"
+        await #expect(throws: PIMEventWriteService.WriteError.conflict) {
+            try await fixture.events.createConfirmed(different, in: fixture.list, source: fixture.source)
+        }
+        #expect(await fixture.dav.bodies.count == 1)
+    }
+
+    @Test("a failed photo upload never creates the contact twice", arguments: [URLError.Code.notConnectedToInternet, .timedOut])
+    func contactPhoto(code: URLError.Code) async throws {
+        let fixture = try await Fixture(.contacts, .google)
+        await fixture.google.failNextPhoto(code)
+        var contact = fixture.contact()
+        contact.photoData = Data([1, 2, 3])
+        let created = try await fixture.contacts.create(contact, in: nil, source: fixture.source)
+        #expect(created.providerItemKey == "people/g-1")
+        #expect(created.photoData == contact.photoData)
+        #expect(try await fixture.queue.allPendingWrites().map(\.payload.targetProviderItemKey) == ["people/g-1"])
+        #expect(await fixture.replay().succeededCount == 1)
+        #expect(await fixture.google.creates == 1)
+        #expect(await fixture.google.photos == 1)
+        #expect(try await fixture.contactStore.contacts(for: fixture.source.id).count == 1)
+    }
+
+    // MARK: - Fixture
+
+    /// The parts of the Google APIs a create needs. It accepts repeated creates, as Google Tasks does.
+    private actor GoogleServer {
+        private(set) var items: [String: [String: Any]] = [:]
+        private(set) var creates = 0
+        private(set) var photos = 0
+        private var offline = false
+        private var interruptedCreate: Bool?
+        private var photoFailure: URLError.Code?
+
+        func goOffline(_ value: Bool) { offline = value }
+        func interruptNextCreate(committed: Bool) { interruptedCreate = committed }
+        func failNextPhoto(_ code: URLError.Code) { photoFailure = code }
+
+        func send(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
+            if offline { throw URLError(.notConnectedToInternet) }
+            let url = request.url!
+            var answer: [String: Any] = [:]
+            let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            if url.lastPathComponent.hasSuffix(":updateContactPhoto") {
+                defer { photoFailure = nil }
+                if let photoFailure { throw URLError(photoFailure) }
+                photos += 1
+                answer = ["person": ["resourceName": "people/g-1", "etag": "photo"]]
+            } else if request.httpMethod == "POST" {
+                creates += 1
+                defer { interruptedCreate = nil }
+                if interruptedCreate == false { throw URLError(.networkConnectionLost) }
+                let id = "g-\(items.count + 1)"
+                answer = body.merging(
+                    ["id": id, "etag": "\"\(id)\"", "resourceName": "people/" + id], uniquingKeysWith: { $1 }
+                )
+                items[id] = answer
+                if interruptedCreate == true { throw URLError(.timedOut) }
+            } else if request.httpMethod == "GET" {
+                let uid = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                    .first { $0.name == "iCalUID" }?.value
+                answer = ["items": items.values.filter { $0["iCalUID"] as? String == uid }]
+            } else {
+                answer = body.merging(
+                    ["id": url.lastPathComponent, "resourceName": "people/g-1", "etag": "patched"], uniquingKeysWith: { $1 }
+                )
+            }
+            return try (
+                JSONSerialization.data(withJSONObject: answer),
+                HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            )
+        }
+    }
+
+    private struct Fixture {
+        let dav = DAVMemoryServer()
+        let google = GoogleServer()
+        let queue = PIMOfflineWriteQueue.inMemory()
+        let source: PIMSource
+        let list: PIMCollection
+        let otherList: PIMCollection
+        let eventStore: JSONPIMEventStore
+        let taskStore: JSONPIMTaskStore
+        let contactStore: JSONPIMContactStore
+        let events: PIMEventWriteService
+        let tasks: PIMTaskWriteService
+        let contacts: PIMContactWriteService
+
+        init(_ kind: PIMSourceKind, _ provider: PIMSourceProvider) async throws {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let localData = FilePIMSourceLocalDataStore(rootURL: root)
+            source = PIMSource(
+                id: "source", kind: kind, provider: provider, linkedAccountID: "account",
+                displayName: "Source", credentialAccount: "source",
+                enabledCapabilities: [.read, .write], status: .ready
+            )
+            func collection(_ name: String) -> PIMCollection {
+                let key = provider == .google ? name : "https://dav.example.com/\(name)/"
+                return PIMCollection(
+                    id: PIMCollection.makeID(sourceID: "source", providerKey: key),
+                    sourceID: "source", kind: kind, displayName: name, providerKey: key
+                )
+            }
+            list = collection("home")
+            otherList = collection("work")
+            eventStore = JSONPIMEventStore(localDataStore: localData)
+            taskStore = JSONPIMTaskStore(localDataStore: localData)
+            contactStore = JSONPIMContactStore(localDataStore: localData)
+            let sources = JSONPIMSourceStore(fileURL: root.appendingPathComponent("sources.json"))
+            try await sources.save(source)
+            let credentials = SyntheticDAVCredentials()
+            let coordinator = PIMSourceCoordinator(store: sources, credentials: credentials, localData: localData)
+            let collections = JSONPIMCollectionStore(localDataStore: localData)
+            let (dav, google) = (dav, google)
+            events = PIMEventWriteService(
+                coordinator: coordinator, collectionStore: collections, eventStore: eventStore, credentials: credentials,
+                googleWriter: GoogleCalendarEventWriter(transport: { try await google.send($0) }),
+                davWriter: PIMDAVEventWriter(transport: { try await dav.send($0) }),
+                offlineQueue: queue, googleAccessToken: { _ in "synthetic" }
+            )
+            tasks = PIMTaskWriteService(
+                coordinator: coordinator, collectionStore: collections, taskStore: taskStore, credentials: credentials,
+                googleWriter: GoogleTaskWriter(transport: { try await google.send($0) }),
+                davWriter: PIMDAVTaskWriter(transport: { try await dav.send($0) }),
+                offlineQueue: queue, googleAccessToken: { _ in "synthetic" }
+            )
+            contacts = PIMContactWriteService(
+                coordinator: coordinator, contactStore: contactStore, credentials: credentials,
+                googleWriter: GooglePeopleContactWriter(transport: { try await google.send($0) }),
+                davWriter: PIMDAVContactWriter(transport: { try await dav.send($0) }),
+                offlineQueue: queue, googleAccessToken: { _ in "synthetic" }
+            )
+        }
+
+        func event() -> PIMEvent {
+            PIMEvent(
+                id: "draft", sourceID: source.id, collectionID: list.id, providerItemKey: "draft",
+                uid: "lunch@example.com", summary: "Lunch",
+                start: PIMLostResponseTests.start, end: PIMLostResponseTests.start.addingTimeInterval(3600),
+                attendees: [.init(email: "guest@example.com", rsvp: .needsAction)]
+            )
+        }
+
+        func task() -> PIMTask {
+            PIMTask(id: "draft", sourceID: source.id, collectionID: list.id, providerItemKey: "draft", title: "Buy milk")
+        }
+
+        func contact() -> PIMContact {
+            PIMContact(
+                id: "draft", sourceID: source.id, collectionID: nil, providerItemKey: "draft",
+                displayName: "Kari Nordmann", givenName: "Kari", familyName: "Nordmann"
+            )
+        }
+
+        func createItem() async throws {
+            switch source.kind {
+            case .calendar: _ = try await events.create(event(), in: list, source: source)
+            case .tasks: _ = try await tasks.create(task(), in: list, source: source)
+            case .contacts: _ = try await contacts.create(contact(), in: nil, source: source)
+            }
+        }
+
+        func replay() async -> PIMOfflineWriteReplaySummary {
+            switch source.kind {
+            case .calendar: await events.replayPendingWrites(for: source.id)
+            case .tasks: await tasks.replayPendingWrites(for: source.id)
+            case .contacts: await contacts.replayPendingWrites(for: source.id)
+            }
+        }
+    }
+}

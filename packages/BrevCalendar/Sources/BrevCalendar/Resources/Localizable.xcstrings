@@ -377,6 +377,23 @@
         }
       }
     },
+    "The connection was lost before the server answered. The change may already be saved. Sync and check before you try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection was lost before the server answered. The change may already be saved. Sync and check before you try again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forbindelsen ble brutt før serveren svarte. Endringen kan allerede være lagret. Synkroniser og kontroller før du prøver igjen."
+          }
+        }
+      }
+    },
     "The provider returned a response Brev could not use.": {
       "extractionState": "manual",
       "localizations": {

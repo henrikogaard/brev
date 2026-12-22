@@ -925,7 +925,8 @@ struct PIMOfflineWriteQueueTests {
                 200,
                 body: #"{"id":"srv-origin-42","etag":"\"t-1\"","title":"Buy milk","status":"needsAction","due":"2026-12-12T00:00:00.000Z"}"#
             ),
-            .error(URLError(.timedOut)),
+            // A timed-out create would wait for the user instead (PIMLostResponseTests).
+            .error(URLError(.notConnectedToInternet)),
             .response(
                 200,
                 body: #"{"id":"srv-dest-99","etag":"\"t-2\"","title":"Buy milk","status":"needsAction"}"#

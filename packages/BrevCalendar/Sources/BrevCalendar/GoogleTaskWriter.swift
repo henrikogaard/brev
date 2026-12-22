@@ -39,7 +39,7 @@ public struct GoogleTaskWriter: Sendable {
         case conflict
         /// The provider answered with a status or body Brev cannot use.
         case invalidResponse
-        /// Connectivity or an unspecified transport failure.
+        /// The server could not be reached, so nothing was sent.
         case transportFailed
 
         public var errorDescription: String? {
@@ -339,6 +339,7 @@ public struct GoogleTaskWriter: Sendable {
         } catch let error as WriteError {
             throw error
         } catch {
+            if let interruption = PIMWriteInterruption(transportError: error) { throw interruption }
             throw WriteError.transportFailed
         }
     }
