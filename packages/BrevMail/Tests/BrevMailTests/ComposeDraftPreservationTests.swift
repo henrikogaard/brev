@@ -1556,8 +1556,10 @@ struct ComposeDraftPreservationTests {
     private func storedFiles(_ expected: [String], of id: Draft.ID, in backing: MockBackend) async throws -> [String] {
         var names: [String] = []
         for _ in 0 ..< 500 {
-            if let draft = try await backing.draft(for: id) {
-                names = try await backing.localDraftAttachments(for: draft).map(\.filename)
+            // A save between the two reads makes the first one outdated, and the next round reads again.
+            if let draft = try await backing.draft(for: id),
+               let files = try? await backing.localDraftAttachments(for: draft) {
+                names = files.map(\.filename)
             }
             if names == expected { break }
             try await Task.sleep(for: .milliseconds(10))
