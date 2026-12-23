@@ -4804,7 +4804,7 @@ hair-triggering.
   (default `EmptyView` via convenience init); ComposeView passes
   `carbonCopyControls` there and drops the outer HStack — Cc/Bcc stay on
   the To line while the suggestion list spans the field width below.
-- Verified on iPhone 17 sim (mock): typed `henrik.ogard@mailo.com` +
+- Verified on iPhone 17 sim (mock): typed a full email address +
   space → exactly one valid chip; "he " leaves input untouched with the
   full-width suggestion list under the Cc/Bcc line; screenshots in
   /Users/devin/evidence/composer/. macOS compose row visually unchanged.
