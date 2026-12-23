@@ -683,6 +683,32 @@ struct HTMLBodyDocumentTests {
         #expect(!rule.contains("cid:"))
     }
 
+    #if DEBUG
+    @MainActor
+    @Test("loopback test override only applies when remote content is allowed and scopes strictly to 127.0.0.1")
+    func loopbackTestOverrideIsScopedToAllowedRemoteLoopback() throws {
+        HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP = false
+        #expect(HTMLRemoteContentBlockerMode.resolved(allowRemoteContent: false) == .blockAllRemote)
+        #expect(HTMLRemoteContentBlockerMode.resolved(allowRemoteContent: true) == .blockInsecureHTTPOnly)
+
+        HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP = true
+        defer { HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP = false }
+
+        #expect(HTMLRemoteContentBlockerMode.resolved(allowRemoteContent: false) == .blockAllRemote)
+        let allowedMode = HTMLRemoteContentBlockerMode.resolved(allowRemoteContent: true)
+        #expect(allowedMode == .blockInsecureHTTPExceptLoopbackForTesting)
+
+        let ruleData = Data(HTMLRemoteContentBlockerRule.encodedInsecureHTTPExceptLoopbackTestRuleList.utf8)
+        let object = try JSONSerialization.jsonObject(with: ruleData)
+        let rules = try #require(object as? [[String: [String: String]]])
+        #expect(rules.count == 2)
+        #expect(rules[0]["trigger"]?["url-filter"] == "^http://")
+        #expect(rules[0]["action"]?["type"] == "block")
+        #expect(rules[1]["trigger"]?["url-filter"] == #"^http://127\.0\.0\.1:[0-9]+/"#)
+        #expect(rules[1]["action"]?["type"] == "ignore-previous-rules")
+    }
+    #endif
+
     @Test("wrapped message documents set a no-referrer meta policy")
     func wrappedDocumentSetsNoReferrerPolicy() {
         let document = HTMLBodyDocument.wrap("<p>Hello</p>", linkColorHex: "#7A6DFF")

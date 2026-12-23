@@ -716,12 +716,12 @@ extension WebViewRepresentable {
             lastAllowRemote = allowRemoteContent
             lastStripTrackingPixels = stripTrackingPixels
             lastStyle = style
+            let targetBlockerMode = HTMLRemoteContentBlockerMode.resolved(
+                allowRemoteContent: allowRemoteContent
+            )
             loadTask = Task { [weak self, weak webView] in
                 // Keep unencrypted http:// subresources blocked even when the
                 // user allows remote content, so remote assets load over HTTPS only.
-                let targetBlockerMode: HTMLRemoteContentBlockerMode = allowRemoteContent
-                    ? .blockInsecureHTTPOnly
-                    : .blockAllRemote
                 let blocker = await HTMLBlocker.shared.list(for: targetBlockerMode)
                 let plan = HTMLBodyLoadPlan.resolve(
                     allowRemoteContent: allowRemoteContent,
@@ -1487,6 +1487,23 @@ enum HTMLRemoteContentBlockerMode: Hashable, Sendable {
     case blockAllRemote
     /// Allows `https://` subresources while blocking unencrypted `http://`.
     case blockInsecureHTTPOnly
+    #if DEBUG
+    /// Test-only variant of `.blockInsecureHTTPOnly` that exempts loopback
+    /// `http://127.0.0.1:<port>/` so local `LoopbackServer` tests can verify
+    /// remote-image loading without a self-signed TLS certificate.
+    case blockInsecureHTTPExceptLoopbackForTesting
+    #endif
+
+    @MainActor
+    static func resolved(allowRemoteContent: Bool) -> HTMLRemoteContentBlockerMode {
+        guard allowRemoteContent else { return .blockAllRemote }
+        #if DEBUG
+        if HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP {
+            return .blockInsecureHTTPExceptLoopbackForTesting
+        }
+        #endif
+        return .blockInsecureHTTPOnly
+    }
 
     var identifier: String {
         switch self {
@@ -1494,6 +1511,10 @@ enum HTMLRemoteContentBlockerMode: Hashable, Sendable {
             return "brev.block-all-subresources"
         case .blockInsecureHTTPOnly:
             return "brev.block-insecure-http-subresources"
+        #if DEBUG
+        case .blockInsecureHTTPExceptLoopbackForTesting:
+            return "brev.block-insecure-http-except-loopback-test"
+        #endif
         }
     }
 
@@ -1503,9 +1524,23 @@ enum HTMLRemoteContentBlockerMode: Hashable, Sendable {
             return HTMLRemoteContentBlockerRule.encodedContentRuleList
         case .blockInsecureHTTPOnly:
             return HTMLRemoteContentBlockerRule.encodedInsecureHTTPContentRuleList
+        #if DEBUG
+        case .blockInsecureHTTPExceptLoopbackForTesting:
+            return HTMLRemoteContentBlockerRule.encodedInsecureHTTPExceptLoopbackTestRuleList
+        #endif
         }
     }
 }
+
+#if DEBUG
+/// Main-actor test override that lets local loopback fixtures opt into
+/// `http://127.0.0.1:<port>/` after remote content is allowed. Compiled out
+/// of Release builds so shipping binaries never exempt loopback HTTP.
+@MainActor
+enum HTMLRemoteContentBlockerTestPolicy {
+    static var allowsLoopbackHTTP = false
+}
+#endif
 
 /// Lazy-compiled `WKContentRuleList` cache for reader subresource enforcement.
 /// Re-used across web views to avoid recompilation on every message open.
@@ -1539,4 +1574,13 @@ enum HTMLRemoteContentBlockerRule {
     static let encodedInsecureHTTPContentRuleList = """
     [{"trigger":{"url-filter":"^http://"},"action":{"type":"block"}}]
     """
+
+    #if DEBUG
+    static let encodedInsecureHTTPExceptLoopbackTestRuleList = #"""
+    [
+        {"trigger":{"url-filter":"^http://"},"action":{"type":"block"}},
+        {"trigger":{"url-filter":"^http://127\\.0\\.0\\.1:[0-9]+/"},"action":{"type":"ignore-previous-rules"}}
+    ]
+    """#
+    #endif
 }

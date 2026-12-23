@@ -27,6 +27,10 @@ extension HTMLBodyDocumentTests {
     @MainActor
     @Test("Hostile HTML runs no script and asks for nothing while blocked, and only shows its images after Load")
     func hostileHTML() async throws {
+        #if DEBUG
+        HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP = true
+        defer { HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP = false }
+        #endif
         let picture = try Self.picture()
         let server = try await LoopbackServer.start(picture: picture)
         defer { server.stop() }
@@ -81,6 +85,36 @@ extension HTMLBodyDocumentTests {
         #expect(Set(server.requests) == ["GET /picture.png", "GET /background.png", "GET /style.css"])
     }
 
+    @MainActor
+    @Test("Unencrypted HTTP subresources stay blocked even after remote content is allowed")
+    func insecureHTTPStaysBlockedAfterAllowingRemoteContent() async throws {
+        #if DEBUG
+        #expect(!HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP)
+        #endif
+        let server = try await LoopbackServer.start(picture: Self.picture())
+        defer { server.stop() }
+        let html = """
+        <p>Your parcel is waiting.</p>
+        <img id="remote" src="\(server.base)/picture.png" alt="Remote picture" width="40" height="30">
+        """
+        let store = HTMLBodyWebViewStore()
+        var paints = 0
+        let host = NSHostingView(rootView: HTMLBodyWebView(
+            store: store, html: html, allowRemoteContent: true, stripTrackingPixels: true,
+            fontFamily: .system, textSize: .medium, renderingMode: .dark,
+            onOpenURL: { _ in }, onDidFinishRendering: { paints += 1 }
+        ).frame(width: 480, height: 320))
+        host.frame = CGRect(x: 0, y: 0, width: 480, height: 320)
+        defer { store.webView.stopLoading() }
+
+        try await Self.wait(for: "the HTTPS-only remote load", in: host) { paints >= 1 && !store.webView.isLoading }
+        let state = try await PageState.read(store.webView)
+        #expect(state.hasText)
+        #expect(state.pictures.isEmpty)
+        #expect(store.installedBlockerMode == .blockInsecureHTTPOnly)
+        #expect(server.requests.isEmpty)
+    }
+
     /// A remote image in a message of its own, and whether the reader offers to download it.
     /// The disguised ones are blocked without a banner. `HOST` is replaced by the server.
     private static let remoteImages: [(html: String, showsBanner: Bool)] = [
@@ -98,6 +132,10 @@ extension HTMLBodyDocumentTests {
     @Test("The message reader fetches no remote image, however it is written, before Download images is pressed",
           arguments: remoteImages)
     func readerBlocksByDefault(html: String, showsBanner: Bool) async throws {
+        #if DEBUG
+        HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP = true
+        defer { HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP = false }
+        #endif
         let server = try await LoopbackServer.start(picture: Self.picture())
         defer { server.stop() }
         let suite = "HTMLBodyHostileContent-\(UUID().uuidString)"
