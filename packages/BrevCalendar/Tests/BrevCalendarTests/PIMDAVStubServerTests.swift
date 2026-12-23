@@ -158,7 +158,7 @@ struct PIMDAVStubServerTests {
 
     // MARK: - Fixture
 
-    private static let series = """
+    static let series = """
     BEGIN:VCALENDAR
     VERSION:2.0
     PRODID:-//Other client//EN
@@ -188,8 +188,10 @@ struct PIMDAVStubServerTests {
     """.replacingOccurrences(of: "\n", with: "\r\n")
 
     /// The stub on a free loopback port, stopped with the last reference.
-    private final class StubServer: @unchecked Sendable {
+    private final class StubServer: PIMDAVTestServer, @unchecked Sendable {
         let url: URL
+        let user = "user"
+        let password = "synthetic"
         private let process = Process()
         private let session = URLSession(configuration: .ephemeral)
 
@@ -244,8 +246,9 @@ struct PIMDAVStubServerTests {
     }
 
     /// One connected source with the transports the app uses.
-    private struct Client {
-        let server: StubServer
+    struct Client<Server: PIMDAVTestServer> {
+        let server: Server
+        let localData: FilePIMSourceLocalDataStore
         let queue = PIMOfflineWriteQueue.inMemory()
         let coordinator: PIMSourceCoordinator
         let source: PIMSource
@@ -261,10 +264,10 @@ struct PIMDAVStubServerTests {
         let taskSync: PIMTaskSyncService
         let contactSync: PIMContactSyncService
 
-        init(_ server: StubServer, _ kind: PIMSourceKind, password: String = "synthetic") async throws {
+        init(_ server: Server, _ kind: PIMSourceKind, password: String? = nil) async throws {
             self.server = server
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            let localData = FilePIMSourceLocalDataStore(rootURL: root)
+            localData = FilePIMSourceLocalDataStore(rootURL: root)
             let credentials = InMemoryCalDAVCredentialStore()
             coordinator = PIMSourceCoordinator(
                 store: JSONPIMSourceStore(fileURL: root.appendingPathComponent("sources.json")),
@@ -272,12 +275,13 @@ struct PIMDAVStubServerTests {
             )
             source = try await coordinator.connectDAVSource(
                 kind: kind, endpoint: .manual(server.url), displayName: "Stub",
-                credential: .basic(username: "user", password: password), syncEnabled: true, writeEnabled: true
+                credential: .basic(username: server.user, password: password ?? server.password),
+                syncEnabled: true, writeEnabled: true
             )
             let store = JSONPIMCollectionStore(localDataStore: localData)
             collections = try await PIMCollectionService(coordinator: coordinator, store: store, credentials: credentials)
                 .refreshCollections(for: source.id)
-            main = try #require(collections.first { $0.displayName.hasPrefix("Stub") })
+            main = try #require(collections.first { !$0.isReadOnly })
             eventStore = JSONPIMEventStore(localDataStore: localData)
             taskStore = JSONPIMTaskStore(localDataStore: localData)
             contactStore = JSONPIMContactStore(localDataStore: localData)
@@ -330,5 +334,12 @@ struct PIMDAVStubServerTests {
             )
         }
     }
+}
+
+/// A server for `PIMDAVStubServerTests.Client`, and an account on it.
+protocol PIMDAVTestServer {
+    var url: URL { get }
+    var user: String { get }
+    var password: String { get }
 }
 #endif

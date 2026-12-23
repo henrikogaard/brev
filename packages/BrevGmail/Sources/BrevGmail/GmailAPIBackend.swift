@@ -3085,7 +3085,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             // Both endpoints take recipients from the MIME headers. Sending just
             // a saved ID would use the recipients and body of the last autosave.
             try await MIMEMessageBuilder(
-                draft: draft, from: sender(for: draft), attachments: staged.files, includeBccHeader: true
+                draft: draft, from: requiredSender(for: draft), attachments: staged.files, includeBccHeader: true
             ).build()
         }
         let raw = String(decoding: message, as: UTF8.self)
@@ -3147,7 +3147,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         try await requireNoLostCopy(of: staged.record, lease: lease)
         // Protected drafts store plaintext MIME and are prepared at delivery time, as on IMAP.
         // Delivery uses `messages.send`, which needs the Bcc header to reach Bcc recipients.
-        let mime = try await MIMEMessageBuilder(draft: draft, from: sender(for: draft),
+        let mime = try await MIMEMessageBuilder(draft: draft, from: requiredSender(for: draft),
                                                 attachments: staged.files,
                                                 includeBccHeader: true).build()
         try await draftOperations.withStaging(lease) {
@@ -3443,7 +3443,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         let stored = try await draftStaging.stagedDraft(accountID: account.id, draftID: scheduled.id)
         let record = stored ?? GmailStagedDraft(draft: scheduled, serverTexts: [])
         guard record.lostRemoteID == nil else { return .missing(record) }
-        let sender: Correspondent? = scheduled.securityMode == .none ? nil : try await sender(for: scheduled)
+        // Gmail may use the main address for a sender it doesn't know, without an error.
+        let isProtected = scheduled.securityMode != .none
+        let chosen = isProtected || scheduled.identityID != nil ? try await requiredSender(for: scheduled) : nil
+        let sender = isProtected ? chosen : nil
         guard let remoteID = liveServerDraftID(of: record) else { return .ready(sender: sender, removing: nil) }
         switch try await serverVersion(of: record) {
         case .known: return .ready(sender: sender, removing: remoteID)
@@ -4269,7 +4272,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     private func preparedProtectedMIME(
         for draft: Draft, attachments: [MIMEMessageAttachment]
     ) async throws -> Data {
-        let from = try await sender(for: draft)
+        let from = try await requiredSender(for: draft)
         let mime = try MIMEMessageBuilder(
             draft: draft,
             from: from,
@@ -4803,8 +4806,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 isInline: contentID != nil, contentID: contentID
             ))
         }
+        let identityID = await identityID(of: header.from, replacing: old?.draft)
         let draft = Draft(
-            id: localID, remoteID: id, identityID: old?.draft.identityID,
+            id: localID, remoteID: id, identityID: identityID,
             threadID: message.threadID ?? old?.draft.threadID, inReplyToMessageID: header.inReplyTo,
             forwardedMessageID: old?.draft.forwardedMessageID, to: header.to, cc: header.cc, bcc: header.bcc,
             subject: header.subject, htmlBody: html, attachmentIDs: files.map(\.id),
@@ -5110,6 +5114,30 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         return files
     }
 
+    /// The address a message goes out from. Someone who chose an alias must not reveal the main address instead.
+    private func requiredSender(for draft: Draft) async throws -> Correspondent {
+        // The address may have been removed since the list was read, so an old list is no answer.
+        if let chosen = draft.identityID, chosen != account.emailAddress { _ = try await loadSendAs(again: true) }
+        let sender = try await sender(for: draft)
+        guard draft.identityID == nil || draft.identityID == sender.email else {
+            throw DraftValidationError.senderUnavailable
+        }
+        return sender
+    }
+
+    /// The alias another app chose for a draft, or the one chosen here when Gmail's list doesn't tell.
+    private func identityID(of from: Correspondent, replacing old: Draft?) async -> String? {
+        func isFrom(_ email: String) -> Bool { email.caseInsensitiveCompare(from.email) == .orderedSame }
+        var aliases = await (try? loadSendAs()) ?? []
+        // It may have been added in Gmail since the list was read.
+        if !isFrom(account.emailAddress), !aliases.contains(where: { isFrom($0.sendAsEmail) }) {
+            aliases = await (try? loadSendAs(again: true)) ?? aliases
+        }
+        guard let alias = aliases.first(where: { Self.isUsableSendAs($0) && isFrom($0.sendAsEmail) })
+        else { return old?.identityID }
+        return alias.isPrimary == true ? nil : alias.sendAsEmail
+    }
+
     private func sender(for draft: Draft) async throws -> Correspondent {
         let aliases: [GmailSendAs]
         do {
@@ -5128,8 +5156,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         return Correspondent(email: account.emailAddress)
     }
 
-    private func loadSendAs() async throws -> [GmailSendAs] {
-        if let cached = lock.withLock({ sendAsAliases }) { return cached }
+    private func loadSendAs(again: Bool = false) async throws -> [GmailSendAs] {
+        if !again, let cached = lock.withLock({ sendAsAliases }) { return cached }
         guard hasSendAsScope else { throw MailBackendError.notSupported(.aliases) }
         let fetched = try await transport.listSendAs()
         lock.withLock {

@@ -74,6 +74,8 @@ All notable changes to Brev are documented here.
 - Deleting messages for good, emptying folders and saving a draft again work on IMAP servers that say only after sign-in that they support it, such as Gmail. Before, Brev refused to delete there, and old copies of a draft stayed in Drafts.
 - The warning about an unverified sender always shows its full advice.
 - Emails with inline images, wide receipts and dark backgrounds are easier to read. Remote images stay blocked until you allow them, also when a message hides them in unusual HTML.
+- On iPhone and iPad, Save on an attachment asks where to put the file. Before, Brev said the file was saved, but it wasn't.
+- If an address you chose under From has been removed from a Gmail or JMAP account, Brev says so and doesn't send. Before, the message went out from your main address. A Gmail draft written from another of your addresses in another app keeps that address.
 - Brev tells you when an attachment can't be saved to the place you chose.
 - Opt in to index cached mail in Spotlight. Continue reading or writing on another device with Handoff. Share attachments from iPhone.
 

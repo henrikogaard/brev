@@ -17,6 +17,17 @@ import Testing
 
 @Suite("ComposeSenderIdentity")
 struct ComposeSenderIdentityTests {
+    @Test("From shows the chosen alias, also when the account no longer lists it", arguments: [
+        (nil, "me@example.org"), ("id-2", "team@example.org"),
+        ("gone@example.org", "gone@example.org"), ("id-9", "me@example.org")
+    ])
+    func fromAddress(chosen: String?, shown: String) {
+        let aliases = [ServerAlias(id: "id-2", email: "team@example.org")]
+        #expect(ComposeSenderIdentity.address(
+            selectedAliasID: chosen, aliases: aliases, accountAddress: "me@example.org"
+        ) == shown)
+    }
+
     @Test("active mailbox identity wins over account identity")
     func activeMailboxIdentityWinsOverAccountIdentity() {
         let account = BrevAccount(

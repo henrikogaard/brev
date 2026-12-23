@@ -106,6 +106,16 @@ struct ComposeReplyAccountRouting: Equatable, Sendable {
 }
 
 enum ComposeSenderIdentity {
+    /// The address to show under From and use for read receipts: the chosen alias, otherwise the account's own.
+    ///
+    /// A chosen alias that is not in the list is gone or not loaded yet. When its ID is an address, that is shown,
+    /// so the account's own address never stands there while another one is chosen.
+    static func address(selectedAliasID: String?, aliases: [ServerAlias], accountAddress: String) -> String {
+        guard let selectedAliasID else { return accountAddress }
+        if let alias = aliases.first(where: { $0.id == selectedAliasID }) { return alias.email }
+        return selectedAliasID.contains("@") ? selectedAliasID : accountAddress
+    }
+
     static func senderSections(
         from sourceSections: [MailSourceSection],
         selectedSourceID: MailSourceID?,

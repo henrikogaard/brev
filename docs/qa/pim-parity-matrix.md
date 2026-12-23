@@ -113,10 +113,10 @@ Stub pass 2026-10-03 (iOS sim, `main` @ ed631a71): rows 2.7, 2.8 and 4.3 (iOS) v
 |-------|--------|-------|
 | Implementation | ✓ | `BrevCalendar`, `BrevMail` Calendar/Contacts/Tasks; see [the design document](../design/calendar-contacts-tasks.md) |
 | Automated tests | ✓ | Required `Build` checks on every merge to `main` |
-| Live providers | partial / blocked | Generic IMAP/SMTP: full lifecycle pass on `fix/imap-smtp-provider-compat` — macOS (add → inbox → send/receive → reconnect → remove, keychain clean) AND iOS (signed sim build: add → inbox → self-send → relaunch-restore → remove). Google, regular account (2026-12-23): Calendar, Contacts, Tasks and Drive services pass, see [the results](results/live-mail-2026-12-23.md). Google Workspace, guests and invitations: not run |
-| macOS runtime | stub DAV complete | this matrix, mac column |
-| iOS runtime | stub DAV complete | this matrix, iOS column |
-| Maintainer acceptance | | sign-off below |
+| Live providers | partial | Generic IMAP/SMTP: full lifecycle pass on `fix/imap-smtp-provider-compat` — macOS (add → inbox → send/receive → reconnect → remove, keychain clean) AND iOS (signed sim build: add → inbox → self-send → relaunch-restore → remove). Google, regular account (2026-12-23): Calendar, Contacts, Tasks and Drive services pass, see [the results](results/live-mail-2026-12-23.md). CalDAV and CardDAV (2026-12-23): the services pass against [Radicale 3.9.4](results/live-mail-2026-12-23.md#a-real-caldav-and-carddav-server). Google Workspace, and guests and replies to invitations on a live account: not run |
+| macOS runtime | stub DAV, partial | this matrix, mac column. Not run in the app: 2.7 attendees and 2.8 replies. 1.8 and 2.5 have not been run again since their fixes, and 4.3 not since background refresh was added |
+| iOS runtime | stub DAV, partial | this matrix, iOS column. Only partly run in the app, on 2026-10-15: 2.2, 2.6, 3.2, 3.3 and 4.5, see [v3](pim-parity-v3-2026-10-15.md) and [v4](pim-parity-v4-2026-10-15.md). Not run: 4.6. [The pass of 2026-10-17](pim-parity-v8-2026-10-17.md) adds Radicale 3.8.1 and an event created in Google |
+| Maintainer acceptance | accepted | sign-off below |
 
 ## Defects (stub-DAV run 2026-09-26)
 
@@ -137,4 +137,13 @@ Stub pass 2026-10-03 (iOS sim, `main` @ ed631a71): rows 2.7, 2.8 and 4.3 (iOS) v
 | O6 | obs — resolved in round 3 | iOS unsigned sim builds cannot persist Keychain credentials (-34018) | `CODE_SIGNING_ALLOWED=NO` Debug build: securityd rejects every SecItem write (no application-identifier). Environment limitation, not an app defect — **DEVELOPMENT_TEAM-signed build completed the full iOS lifecycle** (round 3). |
 | O7–O12 | obs (stub-DAV iOS pass 2026-10-03) | Raw `missingCredential` enum in source row; RSVP badges/confirmations unlocalized in nb UI; attendee PUT lacks ORGANIZER (`METHOD:PUBLISH`); attendee field accepts non-addresses; iOS dark-theme contrast in agenda titles and event sheets (O11 fixed in #187: PIM surfaces now get the root theme); Settings cached-event count stale after background sync | Details and screenshots: pim-parity-stub-dav-2026-10-03/README.md § Observations |
 
-Maintainer sign-off: ________  Date: ________
+Maintainer sign-off: Henrik Øgård  Date: 2026-12-23
+
+The maintainer accepted Calendar and Contacts on the live run with a regular Google account and the automated tests.
+Not tested, and accepted as such:
+
+- Google Workspace.
+- Guests, and replies to invitations, on a live account.
+
+VoiceOver, a real iPhone, and Google's consent pages and file picker are checked by hand in
+[#522](https://github.com/henrikogaard/brev/issues/522).

@@ -67,6 +67,7 @@ actor FakeJMAPServer {
     private var omitsEmailState = false
     /// `SetError` type for every submission, which then delivers nothing.
     private var submissionRejection: String?
+    private var identities = [(id: "id-1", email: "kari@example.org")]
     private var nextID = 1
 
     /// Delayed sends are offered only by a server with a mailbox for them.
@@ -127,6 +128,8 @@ actor FakeJMAPServer {
     }
 
     func omitEmailState() { omitsEmailState = true }
+
+    func addIdentity(id: String, email: String) { identities.append((id, email)) }
 
     private func emailIDs(in mailbox: String) -> [String] {
         emails.keys.sorted().filter { mailboxes(of: $0)?.contains(mailbox) == true }
@@ -280,9 +283,9 @@ actor FakeJMAPServer {
                 .object(["id": .string("mb-\($0)"), "name": .string($0.capitalized), "role": .string($0)])
             })
         case "Identity/get":
-            arguments["list"] = .array([
-                .object(["id": .string("id-1"), "name": .string("Kari"), "email": .string("kari@example.org")])
-            ])
+            arguments["list"] = .array(identities.map {
+                .object(["id": .string($0.id), "name": .string("Kari"), "email": .string($0.email)])
+            })
         case "Mailbox/changes":
             arguments.merge(Self.changes(from: "s1", to: "s1")) { _, new in new }
         case "Email/changes":

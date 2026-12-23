@@ -1356,6 +1356,17 @@
         }
       }
     },
+    "The address chosen for this message can't be used any more. Choose another one under From and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adressen som er valgt for denne meldingen, kan ikke brukes lenger. Velg en annen under Fra og prøv igjen."
+          }
+        }
+      }
+    },
     "The conversation changed. Load related messages again.": {
       "extractionState": "manual",
       "localizations": {

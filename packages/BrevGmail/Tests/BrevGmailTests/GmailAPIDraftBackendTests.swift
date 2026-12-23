@@ -10,7 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
-import BrevBackend
+@testable import BrevBackend
 @testable import BrevGmail
 import Foundation
 import SQLite3
@@ -835,6 +835,214 @@ struct GmailAPIDraftBackendTests {
         #expect(backend.extendedCapabilities.contains(.serverSignatures))
     }
 
+    @Test("a draft written as an alias reaches Gmail with that address and display name")
+    func savesDraftFromChosenAlias() async throws {
+        let transport = DraftBackendTransport.withAlias()
+        let backend = Self.backend(transport: transport, grantedScopes: DraftBackendTransport.sendAsScope)
+        try await backend.connect()
+
+        let saved = try await backend.save(draft: Draft(
+            id: "from-alias",
+            identityID: "team@example.com",
+            to: [.init(email: "to@example.org")],
+            subject: "From the team"
+        ))
+
+        #expect(saved.identityID == "team@example.com")
+        #expect(try await fromHeader(transport.createdRawMIME()) == "Team Blå <team@example.com>")
+        await backend.disconnect()
+    }
+
+    @Test("choosing another sender alone updates the draft in Gmail")
+    func switchingSenderUpdatesSavedDraft() async throws {
+        let transport = DraftBackendTransport.withAlias()
+        let backend = Self.backend(transport: transport, grantedScopes: DraftBackendTransport.sendAsScope)
+        try await backend.connect()
+        var draft = try await backend.save(draft: Draft(
+            id: "switched",
+            to: [.init(email: "to@example.org")],
+            subject: "Same text"
+        ))
+        #expect(try await fromHeader(transport.createdRawMIME()) == "Primary <primary@example.com>")
+
+        draft.identityID = "team@example.com"
+        _ = try await backend.save(draft: draft)
+
+        #expect(await transport.updatedDraftID() == draft.remoteID)
+        #expect(try await fromHeader(transport.createdRawMIME()) == "Team Blå <team@example.com>")
+        await backend.disconnect()
+    }
+
+    @Test("mail is sent from the chosen alias, with and without a draft in Gmail", arguments: [true, false])
+    func sendsFromChosenAlias(isSaved: Bool) async throws {
+        let transport = DraftBackendTransport.withAlias()
+        let backend = Self.backend(transport: transport, grantedScopes: DraftBackendTransport.sendAsScope)
+        try await backend.connect()
+        var draft = Draft(
+            id: "from-alias",
+            identityID: "team@example.com",
+            to: [.init(email: "to@example.org")],
+            subject: "From the team"
+        )
+        if isSaved { draft = try await backend.save(draft: draft) }
+
+        _ = try await backend.send(draft: draft)
+
+        #expect(await transport.sentDraftID() == draft.remoteID)
+        #expect(await transport.rawSendCount() == (isSaved ? 0 : 1))
+        #expect(try await fromHeader(transport.sentRawMIME()) == "Team Blå <team@example.com>")
+        await backend.disconnect()
+    }
+
+    @Test("without a chosen sender, mail is saved and sent from the primary address")
+    func usesPrimaryAddressWithoutChoice() async throws {
+        let transport = DraftBackendTransport.withAlias()
+        let backend = Self.backend(transport: transport, grantedScopes: DraftBackendTransport.sendAsScope)
+        try await backend.connect()
+
+        let saved = try await backend.save(draft: Draft(
+            id: "no-choice",
+            to: [.init(email: "to@example.org")],
+            subject: "Usual sender"
+        ))
+        #expect(try await fromHeader(transport.createdRawMIME()) == "Primary <primary@example.com>")
+
+        _ = try await backend.send(draft: saved)
+        #expect(try await fromHeader(transport.sentRawMIME()) == "Primary <primary@example.com>")
+        await backend.disconnect()
+    }
+
+    @Test("Send Later keeps the chosen alias")
+    func scheduledSendKeepsChosenAlias() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-schedule-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = DraftBackendTransport.withAlias()
+        let backend = try GmailAPIBackend(
+            account: Self.account,
+            transport: transport,
+            store: SQLiteGmailAccountStore(databaseURL: url),
+            grantedScopes: DraftBackendTransport.sendAsScope
+        )
+        try await backend.connect()
+        _ = try await backend.send(draft: Draft(
+            id: "alias-later",
+            identityID: "team@example.com",
+            to: [.init(email: "to@example.org")],
+            subject: "Later",
+            scheduledFor: .distantPast
+        ))
+        #expect(await transport.rawSendCount() == 0)
+
+        await backend.deliverDueScheduledSends()
+
+        #expect(await transport.rawSendCount() == 1)
+        #expect(try await fromHeader(transport.sentRawMIME()) == "Team Blå <team@example.com>")
+        await backend.disconnect()
+    }
+
+    @Test("an alias that is gone keeps the text but never sends from the main address", arguments: [false, true])
+    func refusesMissingAlias(isScheduled: Bool) async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-sender-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = DraftBackendTransport.withAlias()
+        let backend = try GmailAPIBackend(
+            account: Self.account,
+            transport: transport,
+            store: SQLiteGmailAccountStore(databaseURL: url),
+            grantedScopes: DraftBackendTransport.sendAsScope
+        )
+        try await backend.connect()
+        await transport.removeAliases()
+        var draft = try await backend.save(draft: Draft(
+            id: "gone-alias",
+            identityID: "team@example.com",
+            to: [.init(email: "to@example.org")],
+            subject: "From the team"
+        ))
+        #expect(draft.remoteID != nil)
+        draft.scheduledFor = isScheduled ? .distantPast : nil
+
+        await #expect(throws: DraftValidationError.senderUnavailable) { _ = try await backend.send(draft: draft) }
+
+        #expect(backend.pendingScheduledSends().isEmpty)
+        #expect(await transport.sentRawMIME() == nil)
+        draft.subject = "Still being written"
+        draft = try await backend.save(draft: draft)
+        #expect(await transport.createdRawMIME()?.contains("Still being written") == true)
+        // Another sender is all it takes.
+        draft.identityID = nil
+        _ = try await backend.send(draft: draft)
+        await backend.deliverDueScheduledSends()
+        #expect(try await fromHeader(transport.sentRawMIME()) == "Primary <primary@example.com>")
+        await backend.disconnect()
+    }
+
+    @Test("a scheduled message stops when its alias has been removed since")
+    func scheduledSendStopsWithoutAlias() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-schedule-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = DraftBackendTransport.withAlias()
+        let backend = try GmailAPIBackend(
+            account: Self.account,
+            transport: transport,
+            store: SQLiteGmailAccountStore(databaseURL: url),
+            grantedScopes: DraftBackendTransport.sendAsScope
+        )
+        try await backend.connect()
+        _ = try await backend.send(draft: Draft(
+            id: "alias-later",
+            identityID: "team@example.com",
+            to: [.init(email: "to@example.org")],
+            subject: "Later",
+            scheduledFor: .distantPast
+        ))
+        await transport.removeAliases()
+
+        await backend.deliverDueScheduledSends()
+
+        #expect(await transport.rawSendCount() == 0)
+        let stopped = try #require(backend.pendingScheduledSends().first)
+        #expect(stopped.state == .needsReview)
+        #expect(stopped.lastError == DraftValidationError.senderUnavailable.errorDescription)
+        #expect(stopped.nextAttemptAt == nil)
+        await backend.disconnect()
+    }
+
+    @Test("while Gmail can't say which addresses exist, mail from an alias waits", arguments: [false, true])
+    func waitsForAliasList(isScheduled: Bool) async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-sender-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = DraftBackendTransport.withAlias()
+        let backend = try GmailAPIBackend(
+            account: Self.account,
+            transport: transport,
+            store: SQLiteGmailAccountStore(databaseURL: url),
+            grantedScopes: DraftBackendTransport.sendAsScope
+        )
+        try await backend.connect()
+        let draft = Draft(
+            id: "unknown-alias",
+            identityID: "team@example.com",
+            to: [.init(email: "to@example.org")],
+            subject: "Waiting",
+            scheduledFor: isScheduled ? .distantPast : nil
+        )
+        if isScheduled { _ = try await backend.send(draft: draft) }
+        await transport.failSendAs(.transportFailure)
+
+        if isScheduled {
+            await backend.deliverDueScheduledSends()
+            let waiting = try #require(backend.pendingScheduledSends().first)
+            #expect(waiting.state == .waiting)
+            #expect(waiting.nextAttemptAt != nil)
+        } else {
+            await #expect(throws: GmailAPIError.transportFailure) { _ = try await backend.send(draft: draft) }
+        }
+
+        #expect(await transport.rawSendCount() == 0)
+        await backend.disconnect()
+    }
+
     @Test("does not advertise send-as capabilities without a granted settings scope")
     func hidesSendAsWithoutScope() async throws {
         let backend = Self.backend(transport: DraftBackendTransport(sendAs: []))
@@ -1105,14 +1313,16 @@ private actor FailingDraftStaging: GmailDraftStagingStore {
 }
 
 actor DraftBackendTransport: GmailAPITransporting {
-    private let sendAs: [GmailSendAs]
-    private let sendAsError: GmailAPIError?
+    private var sendAs: [GmailSendAs]
+    private var sendAsError: GmailAPIError?
     private var createdMIME: String?
     private var sentMIME: String?
     private var rawSendAttempts = 0
     private var sentID = "sent-message-1"
 
     func omitDeliveryID() { sentID = " " }
+    func removeAliases() { sendAs.removeAll { $0.isPrimary != true } }
+    func failSendAs(_ error: GmailAPIError?) { sendAsError = error }
 
     private var updatedID: String?
     private var deletedIDs: [String] = []
@@ -1293,6 +1503,35 @@ actor DraftBackendTransport: GmailAPITransporting {
     func createdThreadID() -> String? { createdThread }
     func updatedThreadID() -> String? { updatedThread }
     func sentThreadID() -> String? { sentThread }
+}
+
+private extension DraftBackendTransport {
+    static let sendAsScope: Set = ["https://www.googleapis.com/auth/gmail.settings.basic"]
+
+    /// A user with two addresses. The alias comes first, so that taking any address is not enough.
+    static func withAlias() -> DraftBackendTransport {
+        DraftBackendTransport(sendAs: [
+            GmailSendAs(
+                sendAsEmail: "team@example.com",
+                displayName: "Team Blå",
+                isPrimary: false,
+                isDefault: false,
+                verificationStatus: "accepted"
+            ),
+            GmailSendAs(
+                sendAsEmail: "primary@example.com",
+                displayName: "Primary",
+                isPrimary: true,
+                isDefault: true
+            )
+        ])
+    }
+}
+
+/// The sender as a mail app shows it.
+private func fromHeader(_ rawMIME: String?) throws -> String {
+    let raw = try #require(rawMIME)
+    return try RFC2047HeaderDecoder.decode(#require(IMAPDateParser.headerValue(named: "From", in: raw)))
 }
 
 // MARK: - S/MIME protected sends
@@ -1494,6 +1733,33 @@ struct GmailAPISMIMESendTests {
         _ = try await backend.send(draft: draft)
         await backend.deliverDueScheduledSends()
         #expect(try #require(await preparer.lastRequest()).senderEmail == "alias@custom.example")
+        await backend.disconnect()
+    }
+
+    @Test("protected mail is written and signed as the chosen alias, now and with Send Later", arguments: [false, true])
+    func protectedSendUsesChosenAlias(isScheduled: Bool) async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-smime-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = DraftBackendTransport.withAlias()
+        let preparer = FakeOutboundPreparer()
+        let backend = try Self.backend(transport: transport, preparer: preparer,
+                                       store: SQLiteGmailAccountStore(databaseURL: url),
+                                       grantedScopes: DraftBackendTransport.sendAsScope)
+        try await backend.connect()
+        _ = try await backend.send(draft: Draft(
+            id: "signed-alias",
+            identityID: "team@example.com",
+            to: [.init(email: "to@example.org")],
+            subject: "Signed",
+            scheduledFor: isScheduled ? .distantPast : nil,
+            securityMode: .sign
+        ))
+        await backend.deliverDueScheduledSends()
+
+        #expect(await transport.rawSendCount() == 1)
+        #expect(try #require(await preparer.lastRequest()).senderEmail == "team@example.com")
+        let input = try String(decoding: #require(await preparer.lastInput()), as: UTF8.self)
+        #expect(try fromHeader(input) == "Team Blå <team@example.com>")
         await backend.disconnect()
     }
 

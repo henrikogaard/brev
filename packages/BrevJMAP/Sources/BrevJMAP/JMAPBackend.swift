@@ -1326,7 +1326,9 @@ public final class JMAPBackend: MailBackend,
             throw JMAPError.missingDraftsMailbox.asMailBackendError()
         }
         do {
-            let fromIdentity = try await resolveIdentity(for: draft, session: session, accountId: accountId)
+            let fromIdentity = try await resolveIdentity(
+                for: draft, isForSending: false, session: session, accountId: accountId
+            )
             let sender = JMAPEmailAddress(
                 name: fromIdentity?.name.isEmpty == false ? fromIdentity?.name : account.displayName,
                 email: fromIdentity?.email ?? account.emailAddress
@@ -1636,7 +1638,9 @@ public final class JMAPBackend: MailBackend,
                 _ = try await currentDraft(versionID, withText: false, session: session, accountId: accountId)
             }
             guard !staging.stops(attempt) else { throw JMAPError.draftMayBeSent.asMailBackendError() }
-            guard let identity = try await resolveIdentity(for: draft, session: session, accountId: accountId) else {
+            guard let identity = try await resolveIdentity(
+                for: draft, isForSending: true, session: session, accountId: accountId
+            ) else {
                 throw JMAPError.missingIdentity
             }
             var onSuccessPatch: [String: JMAPJSONValue] = [
@@ -2691,14 +2695,18 @@ public final class JMAPBackend: MailBackend,
         }
     }
 
+    /// The identity chosen for a draft, or the account's own. Saving also falls back to the account's own when the
+    /// chosen one is gone. Sending doesn't, because that would reveal an address the user didn't choose.
     private func resolveIdentity(
         for draft: Draft,
+        isForSending: Bool,
         session: JMAPSession,
         accountId: String
     ) async throws -> JMAPIdentity? {
         let cached = lock.withLock { identities }
+        let isMissing = draft.identityID.map { id in !cached.contains { $0.id == id } } ?? false
         let candidates: [JMAPIdentity]
-        if !cached.isEmpty {
+        if !cached.isEmpty, !(isForSending && isMissing) {
             candidates = cached
         } else {
             let response = try await client.getIdentities(session: session, accountId: accountId)
@@ -2706,9 +2714,9 @@ public final class JMAPBackend: MailBackend,
             try? await persistAccountState()
             candidates = response.list
         }
-        if let requestedID = draft.identityID,
-           let matched = candidates.first(where: { $0.id == requestedID }) {
-            return matched
+        if let requestedID = draft.identityID {
+            if let matched = candidates.first(where: { $0.id == requestedID }) { return matched }
+            if isForSending { throw DraftValidationError.senderUnavailable }
         }
         if let matchedEmail = candidates.first(where: {
             $0.email.caseInsensitiveCompare(account.emailAddress) == .orderedSame
@@ -2730,9 +2738,10 @@ public final class JMAPBackend: MailBackend,
         }
         let cached = lock.withLock { identities }
         let candidates: [JMAPIdentity]
-        if !cached.isEmpty {
+        if cached.contains(where: { $0.email.caseInsensitiveCompare(rawEmail) == .orderedSame }) {
             candidates = cached
         } else if session.supportsSubmission(forAccountID: accountId) {
+            // Another app may use an identity added since the list was read.
             // Best-effort alias restoration: never block opening a draft if Identity/get is unavailable.
             do {
                 let response = try await client.getIdentities(session: session, accountId: accountId)

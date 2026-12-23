@@ -81,6 +81,39 @@ struct GmailDraftConflictTests {
         #expect(await Self.notices(in: events, after: backend) == 0)
     }
 
+    @Test("a draft continued in another app opens with the sender chosen there", arguments: [
+        ("Team@example.com", "team@example.com"), ("primary@example.com", nil), ("unknown@example.com", "sales@example.com")
+    ])
+    func opensNewerSender(from sender: String, expected: String?) async throws {
+        let mailbox = try TestMailbox()
+        defer { mailbox.remove() }
+        let addresses = [
+            GmailSendAs(sendAsEmail: "sales@example.com", verificationStatus: "accepted"),
+            GmailSendAs(sendAsEmail: "primary@example.com", isPrimary: true)
+        ]
+        await mailbox.server.setSendAs(addresses)
+        let backend = try await mailbox.connect(grantedScopes: ["https://www.googleapis.com/auth/gmail.settings.basic"])
+        let draft = try await backend.save(draft: Draft(
+            id: "local", identityID: "sales@example.com", to: [.init(email: "to@example.org")], subject: "Draft"
+        ))
+        let remoteID = try #require(draft.remoteID)
+        // The other address is newer than the list Brev has.
+        await mailbox.server.setSendAs(addresses + [
+            GmailSendAs(sendAsEmail: "team@example.com", verificationStatus: "accepted")
+        ])
+        await mailbox.server.editElsewhere(draftID: remoteID, from: sender, html: Self.newer)
+        try await backend.refresh(folder: TestMailbox.drafts)
+
+        let row = try #require(try await mailbox.rows(backend).first)
+        let opened = try #require(try await mailbox.open(row.id, backend: backend))
+
+        #expect(opened.htmlBody == Self.newer)
+        #expect(opened.identityID == expected)
+        _ = try await backend.send(draft: opened)
+        #expect(await mailbox.server.sent.count == 1)
+        await backend.disconnect()
+    }
+
     @Test("without an answer from Gmail, a draft opens with the text on this device")
     func opensOffline() async throws {
         let mailbox = try TestMailbox()

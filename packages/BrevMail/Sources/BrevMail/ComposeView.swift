@@ -3134,8 +3134,9 @@ public struct ComposeView: View {
         senderOptions.count > 1
     }
 
+    /// A chosen alias also counts when the account no longer has any, so the user can go back to the main address.
     private var hasAliasOptions: Bool {
-        selectedComposeBackend.capabilities.contains(.aliases) && !aliases.isEmpty
+        selectedAliasID != nil || selectedComposeBackend.capabilities.contains(.aliases) && !aliases.isEmpty
     }
 
     private var shouldShowFromPicker: Bool {
@@ -4941,14 +4942,10 @@ public struct ComposeView: View {
     // MARK: - Logic
 
     /// The email address the composer is currently sending as.
-    /// Resolves the selected alias when one is set, otherwise falls
-    /// back to the account's default identity.
     private var currentFromEmail: String {
-        if let selectedAliasID,
-           let alias = aliases.first(where: { $0.id == selectedAliasID }) {
-            return alias.email
-        }
-        return selectedSenderOption.email
+        ComposeSenderIdentity.address(
+            selectedAliasID: selectedAliasID, aliases: aliases, accountAddress: selectedSenderOption.email
+        )
     }
 
     private var canSend: Bool {
