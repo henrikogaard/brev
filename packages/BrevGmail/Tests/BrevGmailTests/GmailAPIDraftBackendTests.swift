@@ -1002,7 +1002,7 @@ struct GmailAPIDraftBackendTests {
 
         #expect(await transport.rawSendCount() == 0)
         let stopped = try #require(backend.pendingScheduledSends().first)
-        #expect(stopped.state == .failed)
+        #expect(stopped.state == .needsReview)
         #expect(stopped.lastError == DraftValidationError.senderUnavailable.errorDescription)
         #expect(stopped.nextAttemptAt == nil)
         await backend.disconnect()
