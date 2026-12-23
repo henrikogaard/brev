@@ -453,6 +453,19 @@ struct PIMEventMoveTests {
         #expect(await fixture.google.changes.isEmpty)
     }
 
+    @Test("Google can hold up a save only for a while", arguments: [false, true])
+    func slowGoogle(hasToken: Bool) async throws {
+        let fixture = try await Fixture(google: [Self.googleSeries, Self.googleException], answerLimit: .milliseconds(50))
+        let series = try await fixture.cached(in: fixture.primary)
+        try await fixture.store.saveEvents([series], for: fixture.googleAccount.id, collectionID: fixture.primary.id)
+        let gate = hasToken ? fixture.googleGate : fixture.tokenGate
+        await gate.close()
+        let check = Task { try await fixture.undoesSingleDates(.start, in: fixture.primary) }
+        try await gate.waitForVisitor()
+        #expect(try await !check.value)
+        await gate.open()
+    }
+
     @Test("a new Google series from a later date undoes the single dates after it", arguments: [Edit.title, .start, .repeatOff], [
         (10, true), (17, true), (24, true), (31, false)
     ])
@@ -611,9 +624,35 @@ struct PIMEventMoveTests {
 
     // MARK: - Fixture
 
+    /// Holds everyone who passes while it is closed, also when they are cancelled.
+    private actor Gate {
+        private var isClosed = false
+        private var held: [CheckedContinuation<Void, Never>] = []
+
+        func close() { isClosed = true }
+
+        func open() {
+            isClosed = false
+            held.forEach { $0.resume() }
+            held = []
+        }
+
+        func pass() async {
+            if isClosed { await withCheckedContinuation { held.append($0) } }
+        }
+
+        func waitForVisitor() async throws {
+            while held.isEmpty {
+                try await Task.sleep(for: .milliseconds(2))
+            }
+        }
+    }
+
     private struct Fixture {
         let dav = DAVMemoryServer()
         let google = GoogleServer()
+        let tokenGate = Gate()
+        let googleGate = Gate()
         let queue = PIMOfflineWriteQueue.inMemory()
         let store: JSONPIMEventStore
         let service: PIMEventWriteService
@@ -635,8 +674,8 @@ struct PIMEventMoveTests {
             try await serverChanged(lines)
         }
 
-        init(google events: [[String: any Sendable]]) async throws {
-            try await self.init()
+        init(google events: [[String: any Sendable]], answerLimit: Duration = .seconds(10)) async throws {
+            try await self.init(answerLimit: answerLimit)
             for event in events {
                 await google.save(event, in: "primary")
             }
@@ -647,7 +686,7 @@ struct PIMEventMoveTests {
             try await store.saveEvents(synced.events, for: googleAccount.id, collectionID: primary.id)
         }
 
-        private init() async throws {
+        private init(answerLimit: Duration = .seconds(10)) async throws {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             let localData = FilePIMSourceLocalDataStore(rootURL: root)
             store = JSONPIMEventStore(localDataStore: localData)
@@ -655,7 +694,7 @@ struct PIMEventMoveTests {
             for source in [account, otherAccount, googleAccount, otherGoogleAccount] {
                 try await sources.save(source)
             }
-            let (dav, google) = (dav, google)
+            let (dav, google, tokenGate, googleGate) = (dav, google, tokenGate, googleGate)
             service = PIMEventWriteService(
                 coordinator: PIMSourceCoordinator(
                     store: sources, credentials: SyntheticDAVCredentials(), localData: localData
@@ -663,7 +702,10 @@ struct PIMEventMoveTests {
                 collectionStore: JSONPIMCollectionStore(localDataStore: localData),
                 eventStore: store,
                 credentials: SyntheticDAVCredentials(),
-                googleWriter: GoogleCalendarEventWriter(transport: { try await google.send($0) }),
+                googleWriter: GoogleCalendarEventWriter(transport: { request in
+                    await googleGate.pass()
+                    return try await google.send(request)
+                }),
                 davWriter: PIMDAVEventWriter(transport: { request in
                     // The calendar "alias" is another address of "home", where every object has one name.
                     var request = request
@@ -673,8 +715,12 @@ struct PIMEventMoveTests {
                     return try await dav.send(request)
                 }),
                 offlineQueue: queue,
-                googleAccessToken: { _ in "synthetic" },
-                now: { PIMEventMoveTests.now }
+                googleAccessToken: { _ in
+                    await tokenGate.pass()
+                    return "synthetic"
+                },
+                now: { PIMEventMoveTests.now },
+                answerLimit: answerLimit
             )
         }
 

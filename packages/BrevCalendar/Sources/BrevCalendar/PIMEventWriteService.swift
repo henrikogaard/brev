@@ -156,6 +156,8 @@ public actor PIMEventWriteService {
     /// injected by the session so this package stays provider-agnostic.
     private let googleAccessToken: (@Sendable (String) async throws -> String)?
     private let now: () -> Date
+    /// How long Google can hold up a save that waits for an answer.
+    private let answerLimit: Duration
 
     public init(
         coordinator: PIMSourceCoordinator,
@@ -166,7 +168,8 @@ public actor PIMEventWriteService {
         davWriter: PIMDAVEventWriter = PIMDAVEventWriter(),
         offlineQueue: PIMOfflineWriteQueue? = nil,
         googleAccessToken: (@Sendable (String) async throws -> String)? = nil,
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        answerLimit: Duration = .seconds(10)
     ) {
         self.coordinator = coordinator
         self.collectionStore = collectionStore
@@ -177,6 +180,7 @@ public actor PIMEventWriteService {
         self.offlineQueue = offlineQueue
         self.googleAccessToken = googleAccessToken
         self.now = now
+        self.answerLimit = answerLimit
     }
 
     // MARK: - Capability
@@ -855,8 +859,8 @@ public actor PIMEventWriteService {
     /// - From a later date on: the new series starts without the changed dates. It keeps the dates that the rule
     ///   leaves out, as long as they have the same time.
     ///
-    /// The cache does not hold single dates far from today, so Google is asked when there are none. When it cannot be
-    /// reached, the cache decides.
+    /// The cache does not hold single dates far from today, so Google is asked when there are none. When it does not
+    /// answer in time, the cache decides.
     ///
     /// - Parameters:
     ///   - event: The whole series as edited, with the identity it has in `collection`.
@@ -874,11 +878,34 @@ public actor PIMEventWriteService {
         let dates = await (try? itemGroup(of: stored))?.compactMap(\.recurrenceID) ?? []
         if dates.contains(where: { $0 >= split ?? .distantPast }) { return true }
         if hasNewStart, Self.leavesOutDates(stored, from: split) { return true }
-        guard source.provider == .google, let token = try? await googleToken(for: source) else { return false }
-        let isFound = try? await googleWriter.hasSingleDates(
-            in: stored, from: split, collection: collection, accessToken: token
-        )
+        guard source.provider == .google else { return false }
+        let isFound = await Self.answer(within: answerLimit) {
+            try await self.googleWriter.hasSingleDates(
+                in: stored, from: split, collection: collection, accessToken: self.googleToken(for: source)
+            )
+        }
         return isFound ?? false
+    }
+
+    /// What `work` returns, or `nil` when it fails or takes longer than `limit`. Work that ignores a cancellation,
+    /// such as a shared token refresh, goes on without the caller.
+    private static func answer<Answer: Sendable>(
+        within limit: Duration, of work: @escaping @Sendable () async throws -> Answer
+    ) async -> Answer? {
+        let (answers, continuation) = AsyncStream<Answer?>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let working = Task {
+            let answer = try? await work()
+            continuation.yield(answer)
+        }
+        let waiting = Task {
+            try? await Task.sleep(for: limit)
+            continuation.yield(nil)
+        }
+        defer {
+            working.cancel()
+            waiting.cancel()
+        }
+        return await answers.first { _ in true } ?? nil
     }
 
     /// Whether the rule of a series leaves out dates. When Brev cannot read them, any of them counts.

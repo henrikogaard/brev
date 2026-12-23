@@ -289,9 +289,8 @@ public struct GoogleCalendarEventWriter: Sendable {
         accessToken: String
     ) async throws -> Bool {
         guard let uid = series.uid else { return false }
-        // The user waits for this answer, so a slow connection must not hold up the save.
         let (items, isComplete) = try await listing(
-            uid: uid, in: collection, accessToken: accessToken, showsDeleted: true, timeout: 10
+            uid: uid, in: collection, accessToken: accessToken, showsDeleted: true
         )
         return !isComplete || items.contains { item in
             guard item["recurringEventId"] as? String == series.providerItemKey else { return false }
@@ -305,8 +304,7 @@ public struct GoogleCalendarEventWriter: Sendable {
         uid: String,
         in collection: PIMCollection,
         accessToken: String,
-        showsDeleted: Bool = false,
-        timeout: TimeInterval? = nil
+        showsDeleted: Bool = false
     ) async throws -> (items: [[String: Any]], isComplete: Bool) {
         let events = try eventsURL(collection: collection, notifyGuests: false)
         var components = URLComponents(url: events, resolvingAgainstBaseURL: false)
@@ -315,7 +313,6 @@ public struct GoogleCalendarEventWriter: Sendable {
         components?.encodePlusSigns()
         guard let url = components?.url else { throw WriteError.invalidResponse }
         var request = URLRequest(url: url)
-        if let timeout { request.timeoutInterval = timeout }
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await send(request)
         try requireSuccess(response, allowed: [200])
