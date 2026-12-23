@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261221</title><pubDate>Tue, 22 Dec 2026 00:16:53 GMT</pubDate><sparkle:version>2026122123</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261221</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at 048132be0893b235f5d49b381ebff172144088ec.
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261222</title><pubDate>Wed, 23 Dec 2026 00:20:20 GMT</pubDate><sparkle:version>2026122223</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261222</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at 1d10e7c7e48f6e13c209e5941e6c0b04536e811a.
+
+- ci: compare snapshot pixels, build with new SDKs and verify live mail delivery (#517) (1d10e7c7)
+- fix: protect draft recovery, Gmail Trash, sign-in alerts and calendar sync (#516) (1c00e447)
+- fix: protect Gmail drafts, expire sign-in actions and resume task moves safely (#515) (b30fd379)
+- fix: protect queued mail, sign-in notices and calendar edits during retries (#514) (405cabdc)
+- fix: preserve edits across mail delivery, sign-in notices and calendar moves (#513) (0f0eb54e)
+- fix(mail): preserve draft edits and prevent stale IMAP and CalDAV deletes (#512) (40256618)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261222.dmg" length="47333989" type="application/octet-stream" sparkle:edSignature="bYXsmsmE5E8DQNPsBeKzI5KiGLuigJd8816AFs/Pz6vBccFyroAh/jfrOQD/GWPlV94np1FyvsE5PfEhNewLBw==" /></item><item><title>0.3.0-nightly.20261221</title><pubDate>Tue, 22 Dec 2026 00:16:53 GMT</pubDate><sparkle:version>2026122123</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261221</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 048132be0893b235f5d49b381ebff172144088ec.
 
 - fix(mail): preserve IMAP drafts, compose choices and contact edits (#511) (048132be)
 - fix(mail): protect Gmail changes, recover Drive saves and keep the iPhone reader open (#510) (d4136884)
@@ -15,7 +22,7 @@
 - docs(qa): record #278 native controls and interrupted draft recovery (#500) (6d90a5d1)
 - docs(qa): record #278 native draft and reader checks (#499) (0f35ac21)
 - fix(mail): restore macOS print preview and keep saved drafts current (#498) (6e5f6bfb)
-- fix(mail): fix iOS AX3 title truncation, Norwegian AX labels, and record Round 3 QA (#281, #278) (#497) (271b49b8)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261221.dmg" length="47080177" type="application/octet-stream" sparkle:edSignature="pKb3NP/Zr+3w8GL+kAoezMmRQjrIEXORp83RoqsOyVChPrEUL/wkiNequhAHU3GRQnMrHZxD0uK+C3uHjgCMDw==" /></item><item><title>0.3.0-nightly.20261220</title><pubDate>Mon, 21 Dec 2026 00:23:24 GMT</pubDate><sparkle:version>2026122023</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261220</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at c257bd0852f6d8b9e9aed11c337e03188fde3276.
+- fix(mail): fix iOS AX3 title truncation, Norwegian AX labels, and record Round 3 QA (#281, #278) (#497) (271b49b8)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261221.dmg" length="47080177" type="application/octet-stream" sparkle:edSignature="pKb3NP/Zr+3w8GL+kAoezMmRQjrIEXORp83RoqsOyVChPrEUL/wkiNequhAHU3GRQnMrHZxD0uK+C3uHjgCMDw==" /></item><item><title>0.3.0-nightly.20261220</title><pubDate>Mon, 21 Dec 2026 00:23:24 GMT</pubDate><sparkle:version>2026122023</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261220</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at c257bd0852f6d8b9e9aed11c337e03188fde3276.
 
 - fix(mail): fix dark-theme light-paper link contrast and record round 2 QA (#401, #278, #281, #239) (#496) (c257bd08)
 - test(mail): backlog QA closeout for #278, #401, #281 and #427 (#495) (d564e0bd)
@@ -494,11 +501,4 @@
 - Merge pull request #437 from henrikogaard/fix/nightly-microsoft-oauth (716db818)
 - docs: keep Microsoft setup notes alongside other December 12 changes (3ea28139)
 - test(ci): isolate hosted Find and concurrent mailbox tests from main actor contention (53b1ed9a)
-- fix(mail): enable Microsoft 365 sign-in in Nightly and recognize work domains (a84215aa)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261213.dmg" length="42410263" type="application/octet-stream" sparkle:edSignature="xO+9MFwvBqMVKF/rlde1EI7j7ADwbMwzwEKk6dx2C7JrKQjMR+jZw+noWhkg2p2UfHUDXWdp7OhG8hWL6ITYBg==" /></item><item><title>0.3.0-nightly.20261213</title><pubDate>Sun, 13 Dec 2026 00:24:48 GMT</pubDate><sparkle:version>2026121300</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261213</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 9b6753c7c5cb0d6b68a485f2e3d2efcb1963c9fe.
-
-- Merge pull request #435 from henrikogaard/fix/inbox-disclosure-and-delete (9b6753c7)
-- test(mail): wait for the rejected folder refresh before retrying (0c1e1322)
-- test(reader): drive host layout before checking replacement documents (11ba55eb)
-- test(mail): verify persistent thread disclosure before and after hover (173352f0)
-- test(mail): refresh macOS 26 thread rows and record only snapshot cases (9a68c64a)
-- fix(mail): keep confirmed deletes and streamline inbox disclosure and reading (cd4384a3)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261213.dmg" length="42022270" type="application/octet-stream" sparkle:edSignature="60i/rhT6MfoT5EZ/QJ2Wnj/RdzUuzgU6J1tgotHHT8D9DbZKuaF9ado9Pp/ypd0wcv8IlNbrrtGbZjV8ebOgDg==" /></item></channel></rss>
+- fix(mail): enable Microsoft 365 sign-in in Nightly and recognize work domains (a84215aa)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261213.dmg" length="42410263" type="application/octet-stream" sparkle:edSignature="xO+9MFwvBqMVKF/rlde1EI7j7ADwbMwzwEKk6dx2C7JrKQjMR+jZw+noWhkg2p2UfHUDXWdp7OhG8hWL6ITYBg==" /></item></channel></rss>
