@@ -877,6 +877,8 @@ public struct ComposeView: View {
             // that window, retitle it or take over its toolbar.
             .modifier(ComposeWindowTranslucency(isEnabled: hostStyle == .window))
         #if os(macOS)
+            // Tab reaches the banner's button only when keyboard navigation is on in System Settings.
+            .onExitCommand(perform: shownErrorMessage == nil ? nil : dismissError)
             .background(ComposeWindowReader { [inlineAttachmentSession] in inlineAttachmentSession.window = $0 })
             .background {
                 if hostStyle == .window {

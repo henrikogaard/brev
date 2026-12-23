@@ -10,6 +10,10 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+#if os(macOS)
+import AppKit
+import SwiftUI
+#endif
 @testable import BrevMail
 import Testing
 
@@ -83,8 +87,72 @@ struct MailKeyboardShortcutInventoryTests {
 
         // Compose window.
         #expect(entry("Send")?.shortcut == "⌘↵")
+        #if os(macOS)
+        #expect(entry("Cancel / Close Compose")?.shortcut == "⌘W")
+        #else
         #expect(entry("Cancel / Close Compose")?.shortcut == "Escape")
+        #endif
     }
+
+    #if os(macOS)
+    /// Every item with a shortcut in the menu AppKit gets from SwiftUI, submenus included.
+    @available(macOS 14.4, *)
+    @MainActor
+    private func shortcuts(in content: some View) -> [(title: String, keys: Set<Character>)] {
+        func shortcuts(in menu: NSMenu) -> [(title: String, keys: Set<Character>)] {
+            menu.update()
+            return menu.items.flatMap { item -> [(title: String, keys: Set<Character>)] in
+                if let submenu = item.submenu { return shortcuts(in: submenu) }
+                guard let character = item.keyEquivalent.first else { return [] }
+                let names: [Character: Character] = ["\u{F700}": "↑", "\u{F701}": "↓", "\u{8}": "⌫", "\u{7F}": "⌫"]
+                var keys: Set<Character> = [names[character] ?? Character(character.uppercased())]
+                let modifiers: [(NSEvent.ModifierFlags, Character)] = [
+                    (.command, "⌘"), (.shift, "⇧"), (.option, "⌥"), (.control, "⌃"),
+                ]
+                for (flag, name) in modifiers where item.keyEquivalentModifierMask.contains(flag) {
+                    keys.insert(name)
+                }
+                return [(item.title, keys)]
+            }
+        }
+        return shortcuts(in: NSHostingMenu(rootView: content))
+    }
+
+    /// The menu is the real one without a selected message. It has no Report Junk then, and the items that the
+    /// app target, the Undo menu, the compose window and the message list add are not in it.
+    @available(macOS 14.4, *)
+    @Test("the menu and the list have the same shortcuts for the same actions")
+    @MainActor
+    func menuMatchesInventory() throws {
+        let commands = MailCommands()
+        let menu = shortcuts(in: commands.newItemItems) + shortcuts(in: commands.printItems)
+            + shortcuts(in: commands.pasteboardItems) + shortcuts(in: commands.messageMenuItems)
+            + shortcuts(in: commands.viewMenuItems)
+        let sections = MailKeyboardShortcutInventory.sections
+        let listed = sections.flatMap(\.entries).flatMap { entry in
+            [entry.shortcut, entry.alternates].compactMap { $0 }.map { (action: entry.action, keys: Set($0)) }
+        }
+        let titles = ["Mark as Read": "Toggle Read / Unread", "Mark as Unread": "Toggle Read / Unread", "Flag": "Flag / Unflag"]
+        for item in menu {
+            let action = titles[item.title] ?? item.title
+            #expect(
+                listed.contains { $0.action == action && $0.keys == item.keys },
+                "\(item.title) \(String(item.keys.sorted())) is not in the list"
+            )
+        }
+
+        let elsewhere: Set = [
+            "Send", "Cancel / Close Compose", "Report Junk", "Undo Mail Action", "Redo",
+            "Search Mail", "Command Palette…", "Import Mail…", "Export Mail…", "Settings", "Message Viewer",
+        ]
+        let messageList = try #require(sections.first { $0.title == "Message List" }).entries.map(\.action)
+        for entry in listed where !elsewhere.contains(entry.action) {
+            guard entry.action == "Select All Messages" || !messageList.contains(entry.action) else { continue }
+            #expect(menu.contains { $0.keys == entry.keys }, "\(entry.action) is not in the menu")
+        }
+        #expect(menu.count == Set(menu.map { String($0.keys.sorted()) }).count, "SwiftUI drops a shortcut used twice.")
+    }
+    #endif
 
     @Test("message-list keys are listed as macOS-only bare keys")
     func messageListKeysAreListed() {
@@ -134,6 +202,7 @@ struct MailKeyboardShortcutInventoryTests {
         let expectedPlatformEntry: Bool? = nil
         #endif
         #expect(isMacOSOnly("Search Mail") == expectedPlatformEntry)
+        #expect(isMacOSOnly("Command Palette…") == expectedPlatformEntry)
         #expect(isMacOSOnly("Print…") == expectedPlatformEntry)
         #expect(isMacOSOnly("Export as PDF…") == expectedPlatformEntry)
         #expect(isMacOSOnly("Import Mail…") == expectedPlatformEntry)

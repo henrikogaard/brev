@@ -24,6 +24,7 @@ Composing, replying, forwarding, and reopening drafts across devices must feel a
 - **Recipient autocomplete** starts at two characters in To, Cc or Bcc. The active field, query and sending source own the lookup. Exact matches, saved contacts and previous recipients rank ahead of incidental header matches. Deduplication excludes addresses already selected in any field before limiting the list to eight rows. The address book uses synced Google and CardDAV contacts, optional Apple Contacts and the existing configured CardDAV lookup. The demo uses fixture contacts.
 - **Recent correspondents** come from the sending account. Compose also reads at most 250 cached Inbox and 250 cached Sent headers from the selected mailbox, including in detached windows. Header observations never establish that the user sent a message. Removing a suggestion or clearing history suppresses older cached matches.
 - **Send warnings** check for missing attachments in the subject and the sender’s own text in English and Norwegian. When the external recipient warning also applies, the same alert explains both risks before Undo Send starts.
+- **Errors** show in a banner under the message. In the Mac composer, Escape dismisses it while the keyboard focus is in the message.
 - **Other compose controls** include per-account signature selection (including explicit "No signature"), single-flight Save/Send guards, and optional Send Later, Undo Send and no-reply follow-up reminders.
 
 ## Draft Reopening & Quote Preservation (Relaxed from Former ADRs `0038`/`0093`)
