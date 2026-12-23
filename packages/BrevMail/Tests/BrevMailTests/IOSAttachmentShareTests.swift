@@ -17,6 +17,7 @@ import Foundation
 import Testing
 #if os(iOS)
 import QuickLook
+import SwiftUI
 import UIKit
 #endif
 
@@ -177,6 +178,52 @@ struct IOSAttachmentShareTests {
         defer { controller.finishShare(pending) }
         #expect(try Data(contentsOf: pending.fileURL) == image)
         #expect(controller.error == nil)
+    }
+
+    /// How the user ends the question where to save a file.
+    enum SaveEnding: CaseIterable, Sendable { case saved, cancelled, failed }
+
+    @Test("Save asks where to put the file and says it is saved only when it is", arguments: SaveEnding.allCases)
+    @MainActor
+    func save(ending: SaveEnding) async throws {
+        let controller = MessageAttachmentController()
+        let bytes = Data("%PDF-1.4".utf8)
+        let attachment = Attachment(id: "att-3", name: "receipt.pdf", mimeType: "application/pdf",
+                                    sizeBytes: bytes.count, resource: "res-3")
+        let context = MessageAttachmentController.Context(
+            messageID: "msg-1", sourceID: nil, isWorkBlocked: false,
+            download: { _ in bytes }, currentSelection: { (nil, "msg-1") }
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UIHostingController(rootView: MessageAttachmentsSection(
+            attachments: [attachment], controller: controller, context: context, driveAvailable: false
+        ))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        await controller.run(.save, attachment: attachment, context: context)
+        let staged = try #require(controller.pendingSave).fileURL
+        #expect(staged.lastPathComponent == "receipt.pdf")
+        #expect(try Data(contentsOf: staged) == bytes)
+        #expect(controller.saveToast == nil)
+
+        var picker: UIDocumentPickerViewController?
+        for _ in 0 ..< 200 where picker == nil {
+            try await Task.sleep(for: .milliseconds(50))
+            picker = window.rootViewController?.presentedViewController as? UIDocumentPickerViewController
+        }
+        #expect(picker != nil, "The system does not ask where to save the file")
+
+        switch ending {
+        case .saved: controller.finishSave(.success(URL(fileURLWithPath: "/chosen/My receipt.pdf")))
+        case .cancelled: controller.finishSave(nil)
+        case .failed: controller.finishSave(.failure(CocoaError(.fileWriteOutOfSpace)))
+        }
+        #expect(controller.saveToast?.contains("My receipt.pdf") == (ending == .saved ? true : nil))
+        #expect((controller.error != nil) == (ending == .failed))
+        #expect(controller.pendingSave == nil)
+        #expect(!controller.isChoosingSavePlace)
+        #expect(!FileManager.default.fileExists(atPath: staged.path))
     }
     #endif
 

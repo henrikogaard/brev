@@ -15456,6 +15456,17 @@
         }
       }
     },
+    "Saved “%@”": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagret «%@»"
+          }
+        }
+      }
+    },
     "Saved draft “%@” to Drafts for your review.": {
       "extractionState": "manual",
       "localizations": {

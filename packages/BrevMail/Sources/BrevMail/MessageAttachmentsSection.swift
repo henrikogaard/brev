@@ -132,6 +132,12 @@ final class MessageAttachmentController: ObservableObject {
     @Published var quickLookURL: URL?
     @Published var pendingDriveSave: PendingDriveSave?
     @Published var pendingShare: PendingAttachmentShare?
+    #if os(iOS)
+    /// The downloaded file that waits while the user picks a place for it.
+    @Published private(set) var pendingSave: PendingAttachmentShare?
+    /// Whether the system asks where to save `pendingSave`.
+    @Published var isChoosingSavePlace = false
+    #endif
 
     private var activeRequest: MessageAttachmentDownloadRequest?
     private var downloadedURLs: [String: URL] = [:]
@@ -198,9 +204,9 @@ final class MessageAttachmentController: ObservableObject {
 
     /// Save the attachment to a user-selected destination.
     private func save(_ attachment: Attachment, context: Context) async {
+        #if canImport(AppKit)
         do {
             let url = try await downloadFile(attachment, purpose: .savePanelStaging, context: context)
-            #if canImport(AppKit)
             do {
                 guard try saveAs(url: url, suggestedName: attachment.name) != nil else {
                     return
@@ -212,11 +218,44 @@ final class MessageAttachmentController: ObservableObject {
                 )
                 return
             }
-            #endif
-            saveToast = "Saved \"\(MessageDetailPresentation.attachmentDisplayName(attachment.name))\""
+            reportSaved(attachment.name)
         } catch {
             // Error is already surfaced by the helper.
         }
+        #else
+        guard let url = await stageForSystemSheet(attachment, context: context) else { return }
+        if let previous = pendingSave {
+            AttachmentShareStaging.cleanupStagedFile(at: previous.fileURL)
+        }
+        pendingSave = PendingAttachmentShare(fileURL: url)
+        isChoosingSavePlace = true
+        #endif
+    }
+
+    #if os(iOS)
+    /// Ends a save. `result` has the file's new place, or is `nil` when the user cancelled.
+    func finishSave(_ result: Result<URL, any Error>?) {
+        guard let saved = pendingSave else { return }
+        pendingSave = nil
+        isChoosingSavePlace = false
+        AttachmentShareStaging.cleanupStagedFile(at: saved.fileURL)
+        switch result {
+        case .success(let url):
+            reportSaved(url.lastPathComponent)
+        case .failure(let error):
+            self.error = MessageDetailPresentation.attachmentDownloadErrorStatus(
+                filename: saved.fileURL.lastPathComponent,
+                error: error
+            )
+        case nil:
+            break
+        }
+    }
+    #endif
+
+    private func reportSaved(_ filename: String) {
+        let name = MessageDetailPresentation.attachmentDisplayName(filename)
+        saveToast = String(localized: "Saved “\(name)”", bundle: .module)
     }
 
     /// Open the attachment inline using QuickLook / system preview.
@@ -228,15 +267,25 @@ final class MessageAttachmentController: ObservableObject {
         }
     }
 
-    /// Downloads the attachment bytes, stages them to a sanitized temporary file, and triggers the Share Sheet.
+    /// Downloads the attachment and triggers the Share Sheet.
     private func share(_ attachment: Attachment, context: Context) async {
+        guard let url = await stageForSystemSheet(attachment, context: context) else { return }
+        if let previous = pendingShare {
+            AttachmentShareStaging.cleanupStagedFile(at: previous.fileURL)
+        }
+        pendingShare = PendingAttachmentShare(fileURL: url)
+    }
+
+    /// Downloads the attachment to a temporary file with its own name, for a system sheet to hand on.
+    /// Returns `nil` when that failed or the reader has moved on. A failure is already shown.
+    private func stageForSystemSheet(_ attachment: Attachment, context: Context) async -> URL? {
         guard MessageAttachmentDownloadStartPolicy.canStartDownload(
             activeRequest: activeRequest,
             isBlocked: context.isWorkBlocked
         ),
             attachment.resource != nil
         else {
-            return
+            return nil
         }
         let request = MessageAttachmentDownloadRequest(
             messageID: context.messageID,
@@ -265,11 +314,8 @@ final class MessageAttachmentController: ObservableObject {
                 AttachmentShareStaging.cleanupStagedFile(at: stagedURL)
                 throw CancellationError()
             }
-            if let previous = pendingShare {
-                AttachmentShareStaging.cleanupStagedFile(at: previous.fileURL)
-            }
-            pendingShare = PendingAttachmentShare(fileURL: stagedURL)
             finish(request)
+            return stagedURL
         } catch is CancellationError {
             if canApply(request, context: context) {
                 finish(request)
@@ -283,6 +329,7 @@ final class MessageAttachmentController: ObservableObject {
                 finish(request)
             }
         }
+        return nil
     }
 
     /// Cleans up the staged temporary file after the Share Sheet finishes or dismisses.
@@ -677,6 +724,12 @@ struct MessageAttachmentsSection: View {
                 controller.finishShare(item)
             }
             .frame(width: 0, height: 0)
+        )
+        .fileMover(
+            isPresented: $controller.isChoosingSavePlace,
+            file: controller.pendingSave?.fileURL,
+            onCompletion: { controller.finishSave($0) },
+            onCancellation: { controller.finishSave(nil) }
         )
         #endif
     }
