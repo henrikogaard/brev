@@ -29,6 +29,7 @@ Required:
 
 Optional:
   BREV_LIVE_GMAIL_CLIENT_SECRET   client secret, when the OAuth client needs one
+  BREV_LIVE_PIM_CALENDAR_ONLY     set to 1 to leave out Contacts, Tasks and Drive
 
 Steps: grant and first sync for each service; events, all-day events and a
 repeating event with a changed and a deleted date; contacts with photo and

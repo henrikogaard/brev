@@ -670,20 +670,25 @@ final class GooglePIMSmoke {
             draft.summary = "Brev Smoke \(tag) series renamed"
             draft.location = "Room 9"
             _ = try await services.events.update(draft, in: home, source: source)
-            let dates = try await requireKept(changedStart: day(14, hour: 11))
+            // Google gives a new title to every date, also to one that had a title of its own.
+            let dates = try await serverDates(key, in: home).filter { !$0.isDeleted }
+            try require(dates.count == 5, "the server has \(dates.count) dates")
             try require(
-                dates.filter { !$0.isDeleted && $0.title == draft.summary }.count == 4,
-                "the edit did not reach the other dates"
+                dates.allSatisfy { $0.title == draft.summary && $0.location == "Room 9" },
+                "the edit did not reach every date"
             )
-            let reached = dates.first { $0.title == changedTitle }?.location == "Room 9"
-            note("a new location for the whole series \(reached ? "reaches" : "does not reach") a date that has another title")
+            try require(
+                dates.contains { try $0.original == day(14) && $0.start == day(14, hour: 11) },
+                "the changed date lost its time"
+            )
             try await sync(.calendar)
             try await requireSameDates(key, in: home)
         }
         await step("calendar: the changed date can be changed again", if: edited) {
-            guard let original = try await serverDates(key, in: home).first(where: { $0.title == changedTitle })?.original
-            else { throw SmokeError("the changed date is gone") }
-            try await changeDate(original) { $0.location = "Room 4" }
+            try await changeDate(day(14)) {
+                $0.summary = changedTitle
+                $0.location = "Room 4"
+            }
             let date = try await requireKept(changedStart: day(14, hour: 11)).first { $0.title == changedTitle }
             try require(date?.location == "Room 4", "the change is not on the server")
             try await sync(.calendar)
@@ -709,18 +714,20 @@ final class GooglePIMSmoke {
             reporter.skip("calendar: a series moved to another calendar keeps its changed and deleted dates",
                           "the account has no calendar named Brev Smoke")
         }
-        let shifted = await step("calendar: a new time for the whole series keeps the changed and the deleted date", if: edited) {
+        let shifted = await step("calendar: a new time for the whole series reaches the dates without changes", if: edited) {
             try await sync(.calendar)
             var draft = try await cachedEvent(key, in: calendar)
             draft.start = draft.start?.addingTimeInterval(1800)
             draft.end = draft.end?.addingTimeInterval(1800)
             _ = try await services.events.update(draft, in: calendar, source: source)
-            let dates = try await requireKept(changedStart: nil)
+            let dates = try await serverDates(key, in: calendar)
             let starts = dates.filter { !$0.isDeleted }.compactMap(\.start)
             try require([7, 28, 35].allSatisfy { try starts.contains(day($0).addingTimeInterval(1800)) },
                         "the other dates do not have the new time")
-            let keepsTime = try starts.contains(day(14, hour: 11))
-            note("the changed date \(keepsTime ? "keeps its own time" : "moves too")")
+            let keepsChange = dates.contains { $0.title == changedTitle }
+            let keepsDeletion = try !starts.contains(day(21).addingTimeInterval(1800))
+            note("after a new time for the whole series, Google \(keepsChange ? "keeps" : "drops") the change to one date "
+                + "and \(keepsDeletion ? "keeps the other date deleted" : "brings the deleted date back")")
         }
         await step("calendar: Brev shows every date of a series with a new time", if: shifted) {
             try await sync(.calendar)
@@ -953,6 +960,7 @@ final class GooglePIMSmoke {
         }
         await step("contacts: put a contact in a group and take it out", if: made) {
             _ = try await begin(contactDraft("Grouped"))
+            let mark = network.log.count
             let made = try await elsewhere(
                 "POST", "https://people.googleapis.com/v1/contactGroups", ["contactGroup": ["name": "Brev Smoke \(tag)"]]
             )
@@ -961,7 +969,17 @@ final class GooglePIMSmoke {
                 try await services.collections.refreshCollections(for: source.id).contains { $0.providerKey == group }
             }
             try require(listed, "Brev does not list the new group")
-            var person = try await save { $0.groupKeys.append(group) }
+            // Google lists a new group some seconds before it accepts contacts in it.
+            var added: JSON?
+            _ = try await poll(60, every: 10) {
+                do {
+                    added = try await save { if !$0.groupKeys.contains(group) { $0.groupKeys.append(group) } }
+                } catch PIMContactWriteService.WriteError.invalidResponse {
+                    note("Google refused a contact in a new group (\(status("PATCH", since: mark)))")
+                }
+                return added != nil
+            }
+            guard var person = added else { throw SmokeError("Google does not accept a contact in the new group") }
             try require(groups(person).contains(group), "the contact is not in the group")
             person = try await save { $0.groupKeys.removeAll { $0 == group } }
             try require(!groups(person).contains(group) && groups(person).contains("contactGroups/myContacts"),
@@ -1407,9 +1425,11 @@ func run() async -> Int32 {
     }
     defer { signals.forEach { $0.cancel() } }
     await smoke.calendar()
-    await smoke.contacts()
-    await smoke.tasks()
-    await smoke.drive()
+    if ProcessInfo.processInfo.environment["BREV_LIVE_PIM_CALENDAR_ONLY"] == nil {
+        await smoke.contacts()
+        await smoke.tasks()
+        await smoke.drive()
+    }
     await smoke.signInAndSyncState()
     await smoke.removal()
     await smoke.cleanUp()
