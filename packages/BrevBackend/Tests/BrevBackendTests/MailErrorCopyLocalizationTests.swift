@@ -32,6 +32,18 @@ struct MailErrorCopyLocalizationTests {
             == "The mail account couldn't complete this action.")
     }
 
+    @Test("a refused mail rules command keeps the server's own words as detail")
+    func manageSieveErrors() {
+        #expect(ManageSieveClientError.commandRejected(command: "PUTSCRIPT", message: "quota").localizedDescription
+            == "ManageSieve PUTSCRIPT was rejected: quota")
+        #expect(ManageSieveClientError.commandRejected(command: "PUTSCRIPT", message: nil).localizedDescription
+            == "ManageSieve PUTSCRIPT was rejected.")
+        #expect(ManageSieveClientError.authenticationFailed(message: "try later").localizedDescription
+            == "ManageSieve authentication failed: try later")
+        #expect(ManageSieveClientError.authenticationFailed(message: nil).localizedDescription
+            == "ManageSieve authentication failed.")
+    }
+
     @Test("a queued flag color change names the color", arguments: FlagColor.allCases)
     func flagColorNames(color: FlagColor) throws {
         #expect(PendingMutation.Kind.setFlagColor(color).operationDescription == "Set flag color (\(color))")
@@ -58,7 +70,12 @@ struct MailErrorCopyLocalizationTests {
         "This account does not support the requested change.",
         "Mark read",
         "Move to %@",
-        "Delete"
+        "Delete",
+        // Mail rules on the server.
+        "ManageSieve %@ was rejected.",
+        "ManageSieve %@ was rejected: %@",
+        "ManageSieve authentication failed.",
+        "ManageSieve authentication failed: %@"
     ]
 
     @Test("error copy has a Norwegian translation", arguments: keys)

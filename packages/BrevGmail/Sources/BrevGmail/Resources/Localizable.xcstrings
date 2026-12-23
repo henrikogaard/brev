@@ -162,6 +162,23 @@
         }
       }
     },
+    "The Gmail account configuration is invalid.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Gmail account configuration is invalid."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gmail-kontooppsettet er ugyldig."
+          }
+        }
+      }
+    },
     "The Gmail account identifier is invalid.": {
       "localizations": {
         "nb": {
