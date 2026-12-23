@@ -370,6 +370,29 @@ struct PerformanceArchitectureRegressionTests {
         #expect(navigation.selectedHeader?.id == "E")
     }
 
+    @Test("MailNavigationState invalidates threadIndicesByThreadIDCache when a growing replacement revises prefix threadIDs")
+    @MainActor
+    func navigationThreadIndexInvalidatesWhenPrefixRevisesThreadMembership() {
+        let a = Self.makeHeader(id: "A", threadID: "T1", secondsAgo: 30)
+        let bOld = Self.makeHeader(id: "B", threadID: "T2", secondsAgo: 20)
+        let bMerged = Self.makeHeader(id: "B", threadID: "T1", secondsAgo: 20)
+        let c = Self.makeHeader(id: "C", threadID: "T1", secondsAgo: 10)
+
+        let navigation = MailNavigationState(
+            selectedFolderID: "INBOX",
+            selectedMessageID: "A",
+            currentFolderHeaders: [a, bOld]
+        )
+        #expect(navigation.selectedThreadHeaders.map(\.id) == ["A"])
+
+        // Same ID prefix [A, B] while growing to [A, B, C], but B's threadID revised from T2 -> T1.
+        navigation.currentFolderHeaders = [a, bMerged, c]
+        #expect(navigation.selectedThreadHeaders.map(\.id) == ["A", "B", "C"])
+
+        navigation.selectedMessageID = "B"
+        #expect(navigation.selectedThreadHeaders.map(\.id) == ["A", "B", "C"])
+    }
+
     private static func makeHeader(
         id: String,
         threadID: String,

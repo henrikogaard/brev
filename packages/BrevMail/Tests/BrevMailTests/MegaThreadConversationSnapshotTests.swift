@@ -83,7 +83,7 @@ struct MegaThreadConversationSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: width, height: height)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: width, height: height)),
             named: variant,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

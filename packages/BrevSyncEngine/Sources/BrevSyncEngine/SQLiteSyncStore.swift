@@ -50,6 +50,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
 
     private let lock = NSLock()
     private let readLock = NSLock()
+    private let statsLock = NSLock()
     private let db: OpaquePointer?
     private var readDB: OpaquePointer?
     private let databaseURL: URL
@@ -59,12 +60,12 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
 
     /// Number of SQLite conversation-candidate queries executed by this store (testing hook).
     var conversationCandidateQueryCount: Int {
-        lock.withLock { conversationCandidateQueryCountStorage }
+        statsLock.withLock { conversationCandidateQueryCountStorage }
     }
 
     /// Number of `header_json` rows decoded by `threadingCandidates` (testing hook).
     var threadingDecodedHeaderCount: Int {
-        lock.withLock { threadingDecodedHeaderCountStorage }
+        statsLock.withLock { threadingDecodedHeaderCountStorage }
     }
 
     // Shared encoder/decoder. DateEncodingStrategy must match SQLite date_ts extraction.
@@ -133,6 +134,46 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         }
         return try lock.withLock {
             try operation(db)
+        }
+    }
+
+    /// Isolates a multi-chunk search on its own short-lived read-only SQLite
+    /// connection when backed by a file so an active `SQLITE_ROW` cursor never
+    /// pins the shared `readDB` handle to a pre-write WAL snapshot across chunks.
+    final class SearchReadSession {
+        private var ownedConnection: OpaquePointer?
+        private let store: SQLiteSyncStore
+
+        init(store: SQLiteSyncStore) {
+            self.store = store
+            if store.databaseURL.path != ":memory:" {
+                var ptr: OpaquePointer?
+                let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
+                if sqlite3_open_v2(store.databaseURL.path, &ptr, flags, nil) == SQLITE_OK, let ptr {
+                    sqlite3_busy_timeout(ptr, 3000)
+                    ownedConnection = ptr
+                } else {
+                    sqlite3_close(ptr)
+                }
+            }
+        }
+
+        deinit {
+            close()
+        }
+
+        func close() {
+            if let conn = ownedConnection {
+                ownedConnection = nil
+                sqlite3_close(conn)
+            }
+        }
+
+        func withConnection<T>(_ operation: (OpaquePointer?) throws -> T) rethrows -> T {
+            if let ownedConnection {
+                return try operation(ownedConnection)
+            }
+            return try store.withReadConnection(operation)
         }
     }
 
@@ -288,7 +329,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     }
 
     func syncState(accountID: String, folderID: String) -> FolderSyncState? {
-        lock.withLock {
+        withReadConnection { connection in
             var stmt: OpaquePointer?
             let sql = """
                 SELECT uid_validity, highest_mod_seq, uid_next,
@@ -297,7 +338,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                 WHERE account_id = ? AND folder_id = ?
                 LIMIT 1;
             """
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+            guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
             defer { sqlite3_finalize(stmt) }
 
             sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
@@ -391,8 +432,8 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
 
     func conversationCandidates(identifiers: [String], source: MailSourceID, limit: Int) throws -> [ConversationMember] {
         guard limit > 0, !identifiers.isEmpty else { return [] }
-        return try lock.withLock {
-            conversationCandidateQueryCountStorage += 1
+        statsLock.withLock { conversationCandidateQueryCountStorage += 1 }
+        let rawRows: [(data: Data, generation: UInt64?)] = try withReadConnection { connection in
             var statement: OpaquePointer?
             let placeholders = Array(repeating: "?", count: identifiers.count).joined(separator: ",")
             let sql = """
@@ -403,8 +444,9 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             GROUP BY c.folder_id, c.uid
             ORDER BY c.folder_id, c.uid LIMIT ?;
             """
-            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-                throw SyncStoreError.prepareFailed(errMsg())
+            guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK else {
+                let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
+                throw SyncStoreError.prepareFailed(message)
             }
             defer { sqlite3_finalize(statement) }
             sqlite3_bind_text(statement, 1, source.accountID, -1, Self.transient)
@@ -412,23 +454,35 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                 sqlite3_bind_text(statement, Int32(offset + 2), identifier, -1, Self.transient)
             }
             sqlite3_bind_int64(statement, Int32(identifiers.count + 2), Int64(limit))
-            var result: [ConversationMember] = []
+            var rows: [(data: Data, generation: UInt64?)] = []
             var step = sqlite3_step(statement)
             while step == SQLITE_ROW {
                 guard let bytes = sqlite3_column_blob(statement, 0) else { throw ConversationLookupError.invalidMetadata }
                 let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 0)))
-                let header = try decodeStoredHeader(data)
-                let generation = sqlite3_column_type(statement, 1) == SQLITE_NULL ? nil : UInt64(exactly: sqlite3_column_int64(
-                    statement,
-                    1
-                ))
-                result.append(ConversationMember(sourceID: source, header: header, folderGeneration: generation,
-                                                 references: header.references))
+                let generation = sqlite3_column_type(statement, 1) == SQLITE_NULL
+                    ? nil
+                    : UInt64(exactly: sqlite3_column_int64(statement, 1))
+                rows.append((data, generation))
                 step = sqlite3_step(statement)
             }
-            guard step == SQLITE_DONE else { throw SyncStoreError.executeFailed(errMsg()) }
-            return result
+            guard step == SQLITE_DONE else {
+                let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
+                throw SyncStoreError.executeFailed(message)
+            }
+            return rows
         }
+        var result: [ConversationMember] = []
+        result.reserveCapacity(rawRows.count)
+        for row in rawRows {
+            let header = try decodeStoredHeader(row.data)
+            result.append(ConversationMember(
+                sourceID: source,
+                header: header,
+                folderGeneration: row.generation,
+                references: header.references
+            ))
+        }
+        return result
     }
 
     /// Walks reply links for `imapThreadingHeaders` while decoding `header_json`
@@ -442,8 +496,15 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         limit: Int
     ) throws -> [ThreadingCandidate] {
         guard limit > 0, !identifiers.isEmpty else { return [] }
-        return try lock.withLock {
-            conversationCandidateQueryCountStorage += 1
+        statsLock.withLock { conversationCandidateQueryCountStorage += 1 }
+        struct RawThreadingCandidate {
+            let folderID: Folder.ID
+            let uid: Int
+            let headerData: Data?
+            let generation: UInt64?
+            let linkIdentifiers: [String]
+        }
+        let rawRows: [RawThreadingCandidate] = try withReadConnection { connection in
             var statement: OpaquePointer?
             let placeholders = (2 ..< identifiers.count + 2).map { "?\($0)" }.joined(separator: ",")
             let limitIndex = identifiers.count + 2
@@ -473,8 +534,9 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                 ON s.account_id = ?1 AND s.folder_id = m.folder_id
             ORDER BY m.folder_id, m.uid;
             """
-            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-                throw SyncStoreError.prepareFailed(errMsg())
+            guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK else {
+                let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
+                throw SyncStoreError.prepareFailed(message)
             }
             defer { sqlite3_finalize(statement) }
             sqlite3_bind_text(statement, 1, source.accountID, -1, Self.transient)
@@ -484,7 +546,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             sqlite3_bind_int64(statement, Int32(identifiers.count + 2), Int64(limit))
             sqlite3_bind_text(statement, Int32(identifiers.count + 3), targetFolderID, -1, Self.transient)
 
-            var result: [ThreadingCandidate] = []
+            var rows: [RawThreadingCandidate] = []
             var step = sqlite3_step(statement)
             while step == SQLITE_ROW {
                 guard let folderPtr = sqlite3_column_text(statement, 0) else {
@@ -492,16 +554,14 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                 }
                 let folderID = String(cString: folderPtr)
                 let uid = Int(sqlite3_column_int64(statement, 1))
-                let header: MessageHeader?
+                let headerData: Data?
                 if sqlite3_column_type(statement, 2) != SQLITE_NULL {
                     guard let bytes = sqlite3_column_blob(statement, 2) else {
                         throw ConversationLookupError.invalidMetadata
                     }
-                    let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 2)))
-                    header = try decodeStoredHeader(data)
-                    threadingDecodedHeaderCountStorage += 1
+                    headerData = Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 2)))
                 } else {
-                    header = nil
+                    headerData = nil
                 }
                 let generation = sqlite3_column_type(statement, 3) == SQLITE_NULL
                     ? nil
@@ -514,18 +574,45 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                 } else {
                     linkIdentifiers = []
                 }
-                result.append(ThreadingCandidate(
+                rows.append(RawThreadingCandidate(
                     folderID: folderID,
                     uid: uid,
-                    folderGeneration: generation,
-                    header: header,
+                    headerData: headerData,
+                    generation: generation,
                     linkIdentifiers: linkIdentifiers
                 ))
                 step = sqlite3_step(statement)
             }
-            guard step == SQLITE_DONE else { throw SyncStoreError.executeFailed(errMsg()) }
-            return result
+            guard step == SQLITE_DONE else {
+                let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
+                throw SyncStoreError.executeFailed(message)
+            }
+            return rows
         }
+
+        var decodedCount = 0
+        var result: [ThreadingCandidate] = []
+        result.reserveCapacity(rawRows.count)
+        for row in rawRows {
+            let header: MessageHeader?
+            if let data = row.headerData {
+                header = try decodeStoredHeader(data)
+                decodedCount += 1
+            } else {
+                header = nil
+            }
+            result.append(ThreadingCandidate(
+                folderID: row.folderID,
+                uid: row.uid,
+                folderGeneration: row.generation,
+                header: header,
+                linkIdentifiers: row.linkIdentifiers
+            ))
+        }
+        if decodedCount > 0 {
+            statsLock.withLock { threadingDecodedHeaderCountStorage += decodedCount }
+        }
+        return result
     }
 
     private func createConversationSchema() throws {
@@ -738,6 +825,9 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                         uid: uid,
                         statement: storedHeaderStmt
                     )
+                    if previous?.isDirty == true {
+                        continue
+                    }
                     var header = header
                     let storedHeader: MessageHeader?
                     if let previousHeaderBytes = previous?.headerJSON {
@@ -756,6 +846,26 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                         header.internalDate = storedHeader.internalDate
                     }
                     let previousMessageID = previous?.messageID
+                    let needsRecoveryConfirmation = imapPage != nil && recovery != nil && recovery?.headerConfirmed == false
+                    var precomputedRowID: Int64?
+                    var didPrecomputeRowID = false
+                    if !needsRecoveryConfirmation,
+                       let previousHeaderBytes = previous?.headerJSON,
+                       LocalStoreCipher.isEncrypted(previousHeaderBytes),
+                       previousMessageID == header.id,
+                       let storedHeader,
+                       storedHeader == header {
+                        precomputedRowID = searchRowID(
+                            accountID: accountID,
+                            messageID: header.id,
+                            statements: searchRow
+                        )
+                        didPrecomputeRowID = true
+                        if let precomputedRowID,
+                           searchRowExists(ftsRowID: precomputedRowID, statements: searchRow) {
+                            continue
+                        }
+                    }
                     let sealedData = try encodeAndSealHeader(header)
                     sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
                     sqlite3_bind_text(stmt, 2, header.folderID, -1, Self.transient)
@@ -787,11 +897,13 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                         // absent row means this header was never indexed and
                         // takes the full path below. A changed stored message_id
                         // likewise takes the full path so stale-row cleanup runs.
-                        let existingRowID = searchRowID(
-                            accountID: accountID,
-                            messageID: header.id,
-                            statements: searchRow
-                        )
+                        let existingRowID = didPrecomputeRowID
+                            ? precomputedRowID
+                            : searchRowID(
+                                accountID: accountID,
+                                messageID: header.id,
+                                statements: searchRow
+                            )
                         let indexedContentUnchanged = storedHeader.map {
                             Self.hasSameIndexedContent($0, header)
                         } ?? false
@@ -854,7 +966,9 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
 
     /// Reads folder paging metadata without materializing any headers.
     func imapPageState(accountID: String, folderID: String) throws -> IMAPPageState? {
-        try lock.withLock { try readIMAPPageState(accountID: accountID, folderID: folderID) }
+        try withReadConnection { connection in
+            try readIMAPPageState(accountID: accountID, folderID: folderID, on: connection)
+        }
     }
 
     func storeIMAPSnapshot(_ snapshot: IMAPMailboxHeaderCacheSnapshot, accountID: String,
@@ -896,47 +1010,66 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     }
 
     func hasPendingIMAPRecovery(accountID: String, folderID: String) throws -> Bool {
-        try lock.withLock {
+        try withReadConnection { connection in
             try recoveryQuery("""
                 SELECT 1 FROM imap_legacy_recovery WHERE account_id = ? AND folder_id = ?
                 AND header_json IS NOT NULL AND header_confirmed = 0 LIMIT 1;
-            """, accountID: accountID, value: folderID)
+            """, accountID: accountID, value: folderID, on: connection)
         }
     }
 
     func hasIMAPRecoveryRecord(accountID: String, messageID: String) throws -> Bool {
-        try lock.withLock { try recoveryState(accountID: accountID, messageID: messageID) != nil }
+        try withReadConnection { connection in
+            try recoveryQuery("""
+                SELECT 1 FROM imap_legacy_recovery WHERE account_id = ? AND message_id = ? LIMIT 1;
+            """, accountID: accountID, value: messageID, on: connection)
+        }
     }
 
     /// Reads and decrypts a quarantined legacy recovery header, failing closed on corrupted `BRV1:` rows.
     func legacyRecoveryHeader(accountID: String, messageID: String) throws -> MessageHeader? {
-        try lock.withLock {
+        let encryptedText: String? = try withReadConnection { connection in
             var stmt: OpaquePointer?
             let sql = """
                 SELECT header_json FROM imap_legacy_recovery
                 WHERE account_id = ? AND message_id = ?
                 LIMIT 1;
             """
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
-                throw SyncStoreError.prepareFailed(errMsg())
+            guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else {
+                let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
+                throw SyncStoreError.prepareFailed(message)
             }
             defer { sqlite3_finalize(stmt) }
             sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
             sqlite3_bind_text(stmt, 2, messageID, -1, Self.transient)
             let step = sqlite3_step(stmt)
             if step == SQLITE_DONE { return nil }
-            guard step == SQLITE_ROW else { throw SyncStoreError.executeFailed(errMsg()) }
+            guard step == SQLITE_ROW else {
+                let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
+                throw SyncStoreError.executeFailed(message)
+            }
             guard sqlite3_column_type(stmt, 0) != SQLITE_NULL,
                   let ptr = sqlite3_column_text(stmt, 0)
             else { return nil }
-            let decrypted = try cipher.openString(String(cString: ptr))
-            return try Self.decoder.decode(MessageHeader.self, from: Data(decrypted.utf8))
+            return String(cString: ptr)
         }
+        guard let encryptedText else { return nil }
+        let decrypted = try cipher.openString(encryptedText)
+        return try Self.decoder.decode(MessageHeader.self, from: Data(decrypted.utf8))
     }
 
-    private func recoveryQuery(_ sql: String, accountID: String, value: String) throws -> Bool {
+    private func recoveryQuery(
+        _ sql: String,
+        accountID: String,
+        value: String,
+        on connection: OpaquePointer? = nil
+    ) throws -> Bool {
+        let handle = connection ?? db
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { throw SyncStoreError.prepareFailed(errMsg()) }
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK else {
+            let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
+            throw SyncStoreError.prepareFailed(message)
+        }
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
         sqlite3_bind_text(stmt, 2, value, -1, Self.transient)
@@ -992,13 +1125,67 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     }
 
     func headersByID(_ ids: [String], accountID: String, folderID: String) throws -> [MessageHeader] {
-        try lock.withLock {
-            try ids.compactMap { id in
-                guard let row = storedHeaderRow(accountID: accountID, folderID: folderID, uid: Self.uid(from: id)),
-                      row.messageID == id, let data = row.headerJSON else { return nil }
-                return try decodeStoredHeader(data)
+        guard !ids.isEmpty else { return [] }
+        var requestedUIDs: [Int] = []
+        requestedUIDs.reserveCapacity(ids.count)
+        for id in ids {
+            let uid = Self.uid(from: id)
+            if uid > 0 {
+                requestedUIDs.append(uid)
             }
         }
+        guard !requestedUIDs.isEmpty else { return [] }
+        let uniqueUIDs = Array(Set(requestedUIDs))
+
+        let blobsByID: [String: Data] = try withReadConnection { connection in
+            var map: [String: Data] = [:]
+            map.reserveCapacity(uniqueUIDs.count)
+            var start = 0
+            while start < uniqueUIDs.count {
+                let end = min(start + Self.messageIDChunkSize, uniqueUIDs.count)
+                let chunk = uniqueUIDs[start ..< end]
+                start = end
+
+                let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
+                let sql = """
+                    SELECT uid, message_id, header_json FROM message_headers
+                    WHERE account_id = ? AND folder_id = ? AND uid IN (\(placeholders));
+                """
+                var stmt: OpaquePointer?
+                guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else {
+                    let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
+                    throw SyncStoreError.prepareFailed(message)
+                }
+                defer { sqlite3_finalize(stmt) }
+                sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
+                sqlite3_bind_text(stmt, 2, folderID, -1, Self.transient)
+                for (offset, uid) in chunk.enumerated() {
+                    sqlite3_bind_int64(stmt, Int32(offset + 3), Int64(uid))
+                }
+                var step = sqlite3_step(stmt)
+                while step == SQLITE_ROW {
+                    if let idPtr = sqlite3_column_text(stmt, 1),
+                       let bytes = sqlite3_column_blob(stmt, 2) {
+                        let storedID = String(cString: idPtr)
+                        map[storedID] = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 2)))
+                    }
+                    step = sqlite3_step(stmt)
+                }
+                guard step == SQLITE_DONE else {
+                    let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
+                    throw SyncStoreError.executeFailed(message)
+                }
+            }
+            return map
+        }
+
+        var result: [MessageHeader] = []
+        result.reserveCapacity(ids.count)
+        for id in ids where Self.uid(from: id) > 0 {
+            guard let data = blobsByID[id] else { continue }
+            try result.append(decodeStoredHeader(data))
+        }
+        return result
     }
 
     func selectIMAPHeaders(_ selection: IMAPHeaderSelection, accountID: String, folderID: String) throws -> [MessageHeader] {
@@ -1141,28 +1328,64 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                      bindings: [.text(accountID), .text(write.folderID)])
         var windows = write.snapshot.pageHeaderIDsByToken
         if let first = write.snapshot.firstPageHeaderIDs { windows["first"] = first }
+        guard !windows.isEmpty else { return }
+        let storedHeaderStmt = try prepareStoredHeaderRowStatement()
+        defer { sqlite3_finalize(storedHeaderStmt) }
+        var insertStmt: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            db,
+            "INSERT OR IGNORE INTO imap_page_windows VALUES (?, ?, ?, ?);",
+            -1,
+            &insertStmt,
+            nil
+        ) == SQLITE_OK else {
+            throw SyncStoreError.prepareFailed(errMsg())
+        }
+        defer { sqlite3_finalize(insertStmt) }
         for (key, ids) in windows {
             for id in ids {
                 let uid = Self.uid(from: id)
-                guard uid > 0, storedHeaderRow(accountID: accountID, folderID: write.folderID, uid: uid) != nil else { continue }
-                try execStmt("INSERT OR IGNORE INTO imap_page_windows VALUES (?, ?, ?, ?);",
-                             bindings: [.text(accountID), .text(write.folderID), .text(key), .int64(Int64(uid))])
+                guard uid > 0,
+                      storedHeaderRow(
+                          accountID: accountID,
+                          folderID: write.folderID,
+                          uid: uid,
+                          statement: storedHeaderStmt
+                      ) != nil
+                else { continue }
+                sqlite3_bind_text(insertStmt, 1, accountID, -1, Self.transient)
+                sqlite3_bind_text(insertStmt, 2, write.folderID, -1, Self.transient)
+                sqlite3_bind_text(insertStmt, 3, key, -1, Self.transient)
+                sqlite3_bind_int64(insertStmt, 4, Int64(uid))
+                let step = sqlite3_step(insertStmt)
+                sqlite3_reset(insertStmt)
+                sqlite3_clear_bindings(insertStmt)
+                guard step == SQLITE_DONE else { throw SyncStoreError.executeFailed(errMsg()) }
             }
         }
     }
 
-    private func readIMAPPageState(accountID: String, folderID: String) throws -> IMAPPageState? {
+    private func readIMAPPageState(
+        accountID: String,
+        folderID: String,
+        on connection: OpaquePointer? = nil
+    ) throws -> IMAPPageState? {
+        let handle = connection ?? db
         var stmt: OpaquePointer?
         let sql = "SELECT uid_validity, highest_mod_seq, next_page_token FROM folder_sync_state WHERE account_id = ? AND folder_id = ?;"
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
-            throw SyncStoreError.prepareFailed(errMsg())
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK else {
+            let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
+            throw SyncStoreError.prepareFailed(message)
         }
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
         sqlite3_bind_text(stmt, 2, folderID, -1, Self.transient)
         let step = sqlite3_step(stmt)
         if step == SQLITE_DONE { return nil }
-        guard step == SQLITE_ROW else { throw SyncStoreError.executeFailed(errMsg()) }
+        guard step == SQLITE_ROW else {
+            let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
+            throw SyncStoreError.executeFailed(message)
+        }
         return IMAPPageState(
             uidValidity: sqlite3_column_type(stmt, 0) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(stmt, 0)),
             highestModSeq: sqlite3_column_type(stmt, 1) == SQLITE_NULL ? nil : UInt64(bitPattern: sqlite3_column_int64(stmt, 1)),
@@ -1172,31 +1395,51 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
 
     /// Reads one server window's membership, not the whole folder's header array.
     func imapPageUIDs(accountID: String, folderID: String, pageKey: String) throws -> [Int] {
-        try lock.withLock {
-            var stmt: OpaquePointer?
-            let sql = "SELECT uid FROM imap_page_windows WHERE account_id = ? AND folder_id = ? AND page_key = ? ORDER BY uid;"
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
-                throw SyncStoreError.prepareFailed(errMsg())
-            }
-            defer { sqlite3_finalize(stmt) }
-            sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
-            sqlite3_bind_text(stmt, 2, folderID, -1, Self.transient)
-            sqlite3_bind_text(stmt, 3, pageKey, -1, Self.transient)
-            var result: [Int] = []
-            var step = sqlite3_step(stmt)
-            while step == SQLITE_ROW {
-                result.append(Int(sqlite3_column_int64(stmt, 0)))
-                step = sqlite3_step(stmt)
-            }
-            guard step == SQLITE_DONE else { throw SyncStoreError.executeFailed(errMsg()) }
-            return result
+        try withReadConnection { connection in
+            try readIMAPPageUIDs(accountID: accountID, folderID: folderID, pageKey: pageKey, on: connection)
         }
+    }
+
+    private func readIMAPPageUIDs(
+        accountID: String,
+        folderID: String,
+        pageKey: String,
+        on connection: OpaquePointer? = nil
+    ) throws -> [Int] {
+        let handle = connection ?? db
+        var stmt: OpaquePointer?
+        let sql = "SELECT uid FROM imap_page_windows WHERE account_id = ? AND folder_id = ? AND page_key = ? ORDER BY uid;"
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK else {
+            let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
+            throw SyncStoreError.prepareFailed(message)
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
+        sqlite3_bind_text(stmt, 2, folderID, -1, Self.transient)
+        sqlite3_bind_text(stmt, 3, pageKey, -1, Self.transient)
+        var result: [Int] = []
+        var step = sqlite3_step(stmt)
+        while step == SQLITE_ROW {
+            result.append(Int(sqlite3_column_int64(stmt, 0)))
+            step = sqlite3_step(stmt)
+        }
+        guard step == SQLITE_DONE else {
+            let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
+            throw SyncStoreError.executeFailed(message)
+        }
+        return result
     }
 
     private func writeIMAPPageState(_ page: IMAPPageWrite, accountID: String) throws {
         let previous = try readIMAPPageState(accountID: accountID, folderID: page.folderID)
         if let old = previous?.uidValidity, let new = page.state.uidValidity, old != new {
             throw SyncStoreError.imapGenerationMismatch
+        }
+        if let previous,
+           (page.state.uidValidity ?? previous.uidValidity) == previous.uidValidity,
+           (page.state.highestModSeq ?? previous.highestModSeq) == previous.highestModSeq,
+           page.state.nextPageToken == previous.nextPageToken {
+            return
         }
         try execStmt("""
         INSERT INTO folder_sync_state (account_id, folder_id, uid_validity, highest_mod_seq, next_page_token)
@@ -1214,11 +1457,34 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     }
 
     private func replaceIMAPWindow(_ page: IMAPPageWrite, headers: [MessageHeader], accountID: String) throws {
+        let targetUIDs = Set(headers.map { Self.uid(from: $0.id) }).sorted()
+        let existingUIDs = try readIMAPPageUIDs(accountID: accountID, folderID: page.folderID, pageKey: page.pageKey)
+        if existingUIDs == targetUIDs {
+            return
+        }
         try execStmt("DELETE FROM imap_page_windows WHERE account_id = ? AND folder_id = ? AND page_key = ?;",
                      bindings: [.text(accountID), .text(page.folderID), .text(page.pageKey)])
-        for uid in Set(headers.map { Self.uid(from: $0.id) }) {
-            try execStmt("INSERT INTO imap_page_windows (account_id, folder_id, page_key, uid) VALUES (?, ?, ?, ?);",
-                         bindings: [.text(accountID), .text(page.folderID), .text(page.pageKey), .int64(Int64(uid))])
+        guard !targetUIDs.isEmpty else { return }
+        var insertStmt: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            db,
+            "INSERT INTO imap_page_windows (account_id, folder_id, page_key, uid) VALUES (?, ?, ?, ?);",
+            -1,
+            &insertStmt,
+            nil
+        ) == SQLITE_OK else {
+            throw SyncStoreError.prepareFailed(errMsg())
+        }
+        defer { sqlite3_finalize(insertStmt) }
+        for uid in targetUIDs {
+            sqlite3_bind_text(insertStmt, 1, accountID, -1, Self.transient)
+            sqlite3_bind_text(insertStmt, 2, page.folderID, -1, Self.transient)
+            sqlite3_bind_text(insertStmt, 3, page.pageKey, -1, Self.transient)
+            sqlite3_bind_int64(insertStmt, 4, Int64(uid))
+            let step = sqlite3_step(insertStmt)
+            sqlite3_reset(insertStmt)
+            sqlite3_clear_bindings(insertStmt)
+            guard step == SQLITE_DONE else { throw SyncStoreError.executeFailed(errMsg()) }
         }
     }
 
@@ -1251,15 +1517,13 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             try execSQL("BEGIN IMMEDIATE;")
             do {
                 try forEachMessageIDChunk(messageIDs) { chunk in
-                    for id in chunk {
-                        try execStmt("""
-                            UPDATE imap_legacy_recovery SET header_json = NULL, uid_validity = NULL, header_confirmed = 0, source_confirmed = 0
-                            WHERE account_id = ? AND message_id = ?;
-                        """, bindings: [.text(accountID), .text(id)])
-                    }
+                    let placeholders = chunk.map { _ in "?" }.joined(separator: ", ")
+                    try execStmt("""
+                        UPDATE imap_legacy_recovery SET header_json = NULL, uid_validity = NULL, header_confirmed = 0, source_confirmed = 0
+                        WHERE account_id = ? AND message_id IN (\(placeholders));
+                    """, bindings: [.text(accountID)] + chunk.map { .text($0) })
                     try deleteSearchRows(messageIDs: chunk, accountID: accountID)
                     try deleteBodies(messageIDs: chunk, accountID: accountID)
-                    let placeholders = chunk.map { _ in "?" }.joined(separator: ", ")
                     let sql = """
                         DELETE FROM message_headers
                         WHERE account_id = ? AND message_id IN (\(placeholders));
@@ -1333,10 +1597,10 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     }
 
     func allUIDs(accountID: String, folderID: String) -> [Int] {
-        lock.withLock {
+        withReadConnection { connection in
             var stmt: OpaquePointer?
             let sql = "SELECT uid FROM message_headers WHERE account_id = ? AND folder_id = ?;"
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+            guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
             defer { sqlite3_finalize(stmt) }
 
             sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
@@ -1386,13 +1650,13 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     }
 
     func dirtyMessageIDs(accountID: String) -> [MessageHeader.ID] {
-        lock.withLock {
+        withReadConnection { connection in
             var stmt: OpaquePointer?
             let sql = """
                 SELECT message_id FROM message_headers
                 WHERE account_id = ? AND is_dirty = 1;
             """
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+            guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
             defer { sqlite3_finalize(stmt) }
 
             sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
@@ -1622,24 +1886,28 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     }
 
     func metrics(accountID: String) -> LocalSearchIndexMetrics? {
-        lock.withLock {
+        withReadConnection { connection in
             LocalSearchIndexMetrics(
                 databaseBytes: Self.databaseBytes(at: databaseURL),
                 indexedHeaderCount: countRows(
                     "SELECT COUNT(*) FROM message_headers WHERE account_id = ?;",
-                    bindings: [.text(accountID)]
+                    bindings: [.text(accountID)],
+                    on: connection
                 ),
                 cachedBodyCount: countRows(
                     "SELECT COUNT(*) FROM message_bodies WHERE account_id = ?;",
-                    bindings: [.text(accountID)]
+                    bindings: [.text(accountID)],
+                    on: connection
                 ),
                 searchDocumentCount: countRows(
                     "SELECT COUNT(*) FROM message_search_index WHERE account_id = ?;",
-                    bindings: [.text(accountID)]
+                    bindings: [.text(accountID)],
+                    on: connection
                 ),
                 syncedFolderCount: countRows(
                     "SELECT COUNT(*) FROM folder_sync_state WHERE account_id = ?;",
-                    bindings: [.text(accountID)]
+                    bindings: [.text(accountID)],
+                    on: connection
                 )
             )
         }
@@ -1653,93 +1921,137 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         limit: Int
     ) -> [MessageHeader] {
         guard query.hasSearchCriteria, limit > 0 else { return [] }
-        return lock.withLock {
-            let text = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            let prepared = query.prepared()
-            let ftsQueries = Self.ftsQueries(for: text)
-            let folderScope = Self.folderScope(for: query)
-            let chunkSize = Self.searchCandidateChunkSize(limit: limit)
+        let text = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prepared = query.prepared()
+        let ftsQueries = Self.ftsQueries(for: text)
+        let folderScope = Self.folderScope(for: query)
+        let chunkSize = Self.searchCandidateChunkSize(limit: limit)
+        let session = SearchReadSession(store: self)
+        defer { session.close() }
 
-            if !ftsQueries.isEmpty {
-                return searchFTSHeaders(
-                    ftsQueries: ftsQueries,
-                    query: query,
-                    prepared: prepared,
-                    accountID: accountID,
-                    folderScope: folderScope,
-                    limit: limit,
-                    chunkSize: chunkSize
-                )
-            }
+        if !ftsQueries.isEmpty {
+            return searchFTSHeaders(
+                session: session,
+                ftsQueries: ftsQueries,
+                query: query,
+                prepared: prepared,
+                accountID: accountID,
+                folderScope: folderScope,
+                limit: limit,
+                chunkSize: chunkSize
+            )
+        }
 
-            // No usable FTS tokens: scan the header table directly. The
-            // stream order (date_ts DESC, uid DESC) is the result order, so
-            // the scan stops as soon as `limit` rows pass the filter. The
-            // LEFT JOIN to message_search is only needed when a tokenless
-            // non-empty text makes the body column part of the text check —
-            // an empty text never reads it, and joining on the unindexed
-            // account_id/message_id columns would cost a lookup per row.
-            var stream = headerCandidateStream(
+        // No usable FTS tokens: scan the header table directly on the isolated
+        // search read session so multi-chunk cursors never pin `readDB`.
+        let includeBody = !text.isEmpty
+        var stream = session.withConnection { connection in
+            headerCandidateStream(
+                on: connection,
                 accountID: accountID,
                 folderScope: folderScope,
                 dateRange: query.dateRange,
                 hasAttachments: query.hasAttachments,
-                includeBody: !text.isEmpty
+                includeBody: includeBody
             )
-            defer { sqlite3_finalize(stream.stmt) }
-            var seen = Set<MessageHeader.ID>()
-            var results: [MessageHeader] = []
-            while !stream.exhausted {
-                for (header, bodyText) in nextCandidateChunk(&stream, count: chunkSize) {
-                    guard seen.insert(header.id).inserted,
-                          Self.searchQuery(prepared, matches: header, bodyText: bodyText)
-                    else { continue }
-                    results.append(header)
-                    if results.count == limit { return results }
+        }
+        defer {
+            session.withConnection { _ in
+                _ = sqlite3_finalize(stream.stmt)
+            }
+        }
+        var seen = Set<MessageHeader.ID>()
+        var results: [MessageHeader] = []
+        while !stream.exhausted {
+            let rawChunk = session.withConnection { connection in
+                fetchNextRawCandidateChunk(&stream, on: connection, count: chunkSize)
+            }
+            if rawChunk.isEmpty { continue }
+
+            var bodyCheckQueue: [(header: MessageHeader, ftsRowID: Int64)] = []
+            var orderedDecisions: [(header: MessageHeader, needsBody: Bool)] = []
+            orderedDecisions.reserveCapacity(rawChunk.count)
+
+            for raw in rawChunk {
+                guard let header = try? decodeStoredHeader(raw.headerBlob),
+                      seen.insert(header.id).inserted,
+                      prepared.matchesMetadata(header)
+                else { continue }
+                if !includeBody || prepared.matches(header) {
+                    orderedDecisions.append((header, false))
+                } else if let ftsRowID = raw.ftsRowID {
+                    orderedDecisions.append((header, true))
+                    bodyCheckQueue.append((header, ftsRowID))
                 }
             }
-            return results
+
+            let bodiesByRowID: [Int64: String] = bodyCheckQueue.isEmpty
+                ? [:]
+                : session.withConnection { connection in
+                    fetchSearchBodies(rowIDs: bodyCheckQueue.map(\.ftsRowID), on: connection)
+                }
+            var bodyIndex = 0
+            for item in orderedDecisions {
+                if !item.needsBody {
+                    results.append(item.header)
+                    if results.count == limit { return results }
+                } else {
+                    let ftsRowID = bodyCheckQueue[bodyIndex].ftsRowID
+                    bodyIndex += 1
+                    if Self.searchQuery(prepared, matches: item.header, bodyText: bodiesByRowID[ftsRowID]) {
+                        results.append(item.header)
+                        if results.count == limit { return results }
+                    }
+                }
+            }
         }
+        return results
     }
 
-    /// Message-search FTS path: every `message_search`/`attachment_search`
-    /// hit used to be fetched and decoded before the metadata filter ran.
-    /// Instead each FTS stream is read in chunks and filtered as rows
-    /// arrive, stopping once `limit` post-filter hits exist and no unread
-    /// row can still displace them.
+    /// Message-search FTS path: streams sort only lightweight 8-byte rowids +
+    /// timestamps on a search-owned WAL read connection, decrypt `header_json`
+    /// outside any lock, and fetch `message_search.body` lazily only when
+    /// metadata passes and header fields did not already match `prepared`.
     private func searchFTSHeaders(
+        session: SearchReadSession,
         ftsQueries: [String],
-        query: SearchQuery,
+        query _: SearchQuery,
         prepared: PreparedSearchQuery,
         accountID: String,
         folderScope: Set<String>?,
         limit: Int,
         chunkSize: Int
     ) -> [MessageHeader] {
-        var streams = ftsQueries.map {
-            ftsCandidateStream(ftsQuery: $0, accountID: accountID, folderScope: folderScope)
+        var streams = session.withConnection { connection in
+            ftsQueries.map {
+                ftsCandidateStream(on: connection, ftsQuery: $0, accountID: accountID, folderScope: folderScope)
+            }
         }
-        defer { for stream in streams {
-            sqlite3_finalize(stream.stmt)
-        } }
+        defer {
+            session.withConnection { _ in
+                for stream in streams {
+                    _ = sqlite3_finalize(stream.stmt)
+                }
+            }
+        }
 
         // `seen` doubles as the message-match ID set used below to keep
         // attachment hits out of the message path (ADR-0078 §5); it is
         // complete whenever the streams run to exhaustion.
         var seen = Set<MessageHeader.ID>()
-        var passing: [(MessageHeader, String?)] = []
+        var passing: [MessageHeader] = []
+        var cachedKthDate: Date?
 
-        /// True once `limit` post-filter hits exist AND every stream's
-        /// unread tail is strictly older than the current limit-th hit —
-        /// the point where no unread row can still sort ahead of a
-        /// collected result under the (date DESC, id DESC) ordering.
-        /// Unread rows have `date_ts <= lastDateTs`; requiring
-        /// `lastDateTs < trunc(kth.date) - 1` keeps every unread row's date
-        /// strictly below the limit-th hit's, for positive and negative
-        /// timestamps alike.
         func horizonReached() -> Bool {
             guard passing.count >= limit else { return false }
-            let kthDate = Self.deduplicatedSearchCandidates(passing)[limit - 1].0.date
+            let kthDate: Date
+            if let existing = cachedKthDate {
+                kthDate = existing
+            } else {
+                let computed = Self.deduplicatedSearchHeaders(passing)[limit - 1].date
+                cachedKthDate = computed
+                kthDate = computed
+            }
             let cutoff = Int64(kthDate.timeIntervalSince1970) - 1
             return streams.allSatisfy { $0.exhausted || $0.lastDateTs < cutoff }
         }
@@ -1747,40 +2059,66 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         while true {
             var progressed = false
             for index in streams.indices where !streams[index].exhausted {
-                for (header, bodyText) in nextCandidateChunk(&streams[index], count: chunkSize) {
+                let rawChunk = session.withConnection { connection in
+                    fetchNextRawCandidateChunk(&streams[index], on: connection, count: chunkSize)
+                }
+                if !rawChunk.isEmpty {
                     progressed = true
-                    guard seen.insert(header.id).inserted else { continue }
-                    if Self.searchQuery(prepared, matches: header, bodyText: bodyText) {
-                        passing.append((header, bodyText))
+                }
+                var pendingBodyChecks: [(header: MessageHeader, ftsRowID: Int64)] = []
+                for raw in rawChunk {
+                    guard let header = try? decodeStoredHeader(raw.headerBlob),
+                          seen.insert(header.id).inserted,
+                          prepared.matchesMetadata(header)
+                    else { continue }
+                    if prepared.matches(header) {
+                        passing.append(header)
+                        cachedKthDate = nil
+                    } else if let ftsRowID = raw.ftsRowID {
+                        pendingBodyChecks.append((header, ftsRowID))
+                    } else if Self.searchQuery(prepared, matches: header, bodyText: nil) {
+                        passing.append(header)
+                        cachedKthDate = nil
+                    }
+                }
+                if !pendingBodyChecks.isEmpty {
+                    let bodiesByRowID = session.withConnection { connection in
+                        fetchSearchBodies(rowIDs: pendingBodyChecks.map(\.ftsRowID), on: connection)
+                    }
+                    for candidate in pendingBodyChecks {
+                        if Self.searchQuery(prepared, matches: candidate.header, bodyText: bodiesByRowID[candidate.ftsRowID]) {
+                            passing.append(candidate.header)
+                            cachedKthDate = nil
+                        }
                     }
                 }
             }
             if !progressed || horizonReached() { break }
         }
 
-        let ordered = Self.deduplicatedSearchCandidates(passing)
+        let ordered = Self.deduplicatedSearchHeaders(passing)
         guard ordered.count < limit else {
-            // The page is full of message hits; attachment hits are appended
-            // after all message hits and could not appear in the output.
-            return Array(ordered.prefix(limit).map(\.0))
+            return Array(ordered.prefix(limit))
         }
 
-        // ADR-0078 §5: union attachment_search hits into the candidate set
-        // under the same folder scope. Messages that also matched
-        // message_search keep the message path (no attachment badge).
-        // Attachment-only hits fill at most the slots left after the
-        // message hits and are appended in dictionary order, so the scan is
-        // bounded — a bound that is only observable once a query matches
-        // more attachment rows than it.
-        var results = ordered.map(\.0)
+        var results = ordered
         var headerByID: [MessageHeader.ID: MessageHeader] = [:]
+        let candidateCap = Self.searchCandidateChunkSize(limit: limit)
         for ftsQuery in ftsQueries {
-            for (header, _) in attachmentFTSCandidates(
-                ftsQuery: ftsQuery,
-                accountID: accountID,
-                folderScope: folderScope,
-                limit: Self.searchCandidateChunkSize(limit: limit)
-            ) where !seen.contains(header.id) {
+            let rawAttachmentCandidates = session.withConnection { connection in
+                attachmentFTSRawCandidates(
+                    on: connection,
+                    ftsQuery: ftsQuery,
+                    accountID: accountID,
+                    folderScope: folderScope,
+                    limit: candidateCap
+                )
+            }
+            for raw in rawAttachmentCandidates {
+                guard let header = try? decodeStoredHeader(raw.headerBlob),
+                      !seen.contains(header.id),
+                      headerByID[header.id] == nil
+                else { continue }
                 headerByID[header.id] = header
             }
         }
@@ -1866,13 +2204,13 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     }
 
     func attachmentIndexBytes(accountID: String) -> Int {
-        lock.withLock {
+        withReadConnection { connection in
             var stmt: OpaquePointer?
             let sql = """
                 SELECT COALESCE(SUM(LENGTH(content)), 0)
                 FROM attachment_search WHERE account_id = ?;
             """
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return 0 }
+            guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else { return 0 }
             defer { sqlite3_finalize(stmt) }
             sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
             guard sqlite3_step(stmt) == SQLITE_ROW else { return 0 }
@@ -1881,13 +2219,13 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     }
 
     func indexedAttachmentMessageIDs(accountID: String) -> Set<MessageHeader.ID> {
-        lock.withLock {
+        withReadConnection { connection in
             var stmt: OpaquePointer?
             let sql = """
                 SELECT DISTINCT message_id FROM attachment_search
                 WHERE account_id = ?;
             """
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+            guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
             defer { sqlite3_finalize(stmt) }
             sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
             var result = Set<MessageHeader.ID>()
@@ -1900,13 +2238,13 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     }
 
     func indexedAttachmentIDs(accountID: String) -> [MessageHeader.ID: Set<String>] {
-        lock.withLock {
+        withReadConnection { connection in
             var stmt: OpaquePointer?
             let sql = """
                 SELECT message_id, attachment_id FROM attachment_search
                 WHERE account_id = ?;
             """
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [:] }
+            guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else { return [:] }
             defer { sqlite3_finalize(stmt) }
             sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
             var result: [MessageHeader.ID: Set<String>] = [:]
@@ -1927,7 +2265,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         let text = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let ftsQueries = Self.ftsQueries(for: text)
         guard !ftsQueries.isEmpty else { return [] }
-        return lock.withLock {
+        return withReadConnection { connection in
             var result = Set<MessageHeader.ID>()
             for ftsQuery in ftsQueries {
                 var stmt: OpaquePointer?
@@ -1936,7 +2274,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                     WHERE attachment_search MATCH ?
                       AND account_id = ?;
                 """
-                guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { continue }
+                guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else { continue }
                 defer { sqlite3_finalize(stmt) }
                 sqlite3_bind_text(stmt, 1, ftsQuery, -1, Self.transient)
                 sqlite3_bind_text(stmt, 2, accountID, -1, Self.transient)
@@ -1962,7 +2300,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         let text = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let ftsQueries = Self.ftsQueries(for: text)
         guard !ftsQueries.isEmpty else { return [:] }
-        return lock.withLock {
+        return withReadConnection { connection in
             var result: [MessageHeader.ID: String] = [:]
             for ftsQuery in ftsQueries {
                 try? forEachMessageIDChunk(messageIDs) { chunk in
@@ -1981,7 +2319,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                           )
                         ORDER BY a.name COLLATE NOCASE, a.attachment_id;
                     """
-                    guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+                    guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else { return }
                     defer { sqlite3_finalize(stmt) }
                     var index: Int32 = 1
                     sqlite3_bind_text(stmt, index, ftsQuery, -1, Self.transient)
@@ -2012,7 +2350,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         accountID: String,
         messageID: MessageHeader.ID
     ) -> [LocalIndexedAttachmentText] {
-        lock.withLock {
+        withReadConnection { connection in
             var stmt: OpaquePointer?
             let sql = """
                 SELECT message_id, folder_id, attachment_id, name, content
@@ -2021,7 +2359,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                   AND message_id = ?
                 ORDER BY name COLLATE NOCASE, attachment_id;
             """
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+            guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
             defer { sqlite3_finalize(stmt) }
             sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
             sqlite3_bind_text(stmt, 2, messageID, -1, Self.transient)
@@ -2146,7 +2484,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             messageChunks = [nil]
         }
 
-        return lock.withLock {
+        return withReadConnection { connection in
             var results: [LocalIndexedAttachmentText] = []
             var seenKeys = Set<String>()
             for chunk in messageChunks {
@@ -2165,7 +2503,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                           AND account_id = ?\(folderClause)\(exclusionClause)\(excludedMessageClause)\(messageClause)
                         ORDER BY name COLLATE NOCASE, message_id, attachment_id\(limitClause);
                     """
-                    guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { continue }
+                    guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else { continue }
                     defer { sqlite3_finalize(stmt) }
                     var bindIndex: Int32 = 1
                     sqlite3_bind_text(stmt, bindIndex, ftsQuery, -1, Self.transient)
@@ -2733,7 +3071,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     private func prepareStoredHeaderRowStatement() throws -> OpaquePointer? {
         var stmt: OpaquePointer?
         let sql = """
-            SELECT message_id, header_json FROM message_headers
+            SELECT message_id, header_json, is_dirty FROM message_headers
             WHERE account_id = ? AND folder_id = ? AND uid = ?
             LIMIT 1;
         """
@@ -2747,7 +3085,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         accountID: String,
         folderID: String,
         uid: Int
-    ) -> (messageID: MessageHeader.ID, headerJSON: Data?)? {
+    ) -> (messageID: MessageHeader.ID, headerJSON: Data?, isDirty: Bool)? {
         guard let stmt = try? prepareStoredHeaderRowStatement() else { return nil }
         defer { sqlite3_finalize(stmt) }
         return storedHeaderRow(accountID: accountID, folderID: folderID, uid: uid, statement: stmt)
@@ -2758,11 +3096,11 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         folderID: String,
         uid: Int,
         statement stmt: OpaquePointer?
-    ) -> (messageID: MessageHeader.ID, headerJSON: Data?)? {
+    ) -> (messageID: MessageHeader.ID, headerJSON: Data?, isDirty: Bool)? {
         sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
         sqlite3_bind_text(stmt, 2, folderID, -1, Self.transient)
         sqlite3_bind_int64(stmt, 3, Int64(uid))
-        let result: (messageID: MessageHeader.ID, headerJSON: Data?)?
+        let result: (messageID: MessageHeader.ID, headerJSON: Data?, isDirty: Bool)?
         if sqlite3_step(stmt) == SQLITE_ROW, let ptr = sqlite3_column_text(stmt, 0) {
             let json: Data?
             if let bytes = sqlite3_column_blob(stmt, 1) {
@@ -2770,7 +3108,8 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             } else {
                 json = nil
             }
-            result = (String(cString: ptr), json)
+            let isDirty = sqlite3_column_int(stmt, 2) != 0
+            result = (String(cString: ptr), json, isDirty)
         } else {
             result = nil
         }
@@ -3475,37 +3814,91 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         return min(max(quadrupled, 100), 4000)
     }
 
-    /// Steps the stream up to `count` rows and returns the decoded
-    /// candidates. Column layout for every stream: `header_json` (0),
-    /// `date_ts` (1), optional `body` text (2).
-    private func nextCandidateChunk(
+    private struct RawSearchCandidate {
+        let headerBlob: Data
+        let ftsRowID: Int64?
+    }
+
+    /// Steps `stream` up to `count` lightweight `(header_rowid, date_ts, fts_rowid)`
+    /// rows on `connection` and fetches their encrypted `header_json` blobs by
+    /// `rowid` without touching `message_search.body` overflow pages.
+    private func fetchNextRawCandidateChunk(
         _ stream: inout CandidateStream,
+        on connection: OpaquePointer?,
         count: Int
-    ) -> [(header: MessageHeader, body: String?)] {
-        var rows: [(MessageHeader, String?)] = []
+    ) -> [RawSearchCandidate] {
+        var headerLookup: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            connection,
+            "SELECT header_json FROM message_headers WHERE rowid = ? LIMIT 1;",
+            -1,
+            &headerLookup,
+            nil
+        ) == SQLITE_OK else {
+            stream.exhausted = true
+            return []
+        }
+        defer { sqlite3_finalize(headerLookup) }
+
+        var rows: [RawSearchCandidate] = []
         rows.reserveCapacity(count)
+        let hasFTSColumn = sqlite3_column_count(stream.stmt) > 2
         while rows.count < count {
             guard sqlite3_step(stream.stmt) == SQLITE_ROW else {
                 stream.exhausted = true
                 break
             }
+            let headerRowID = sqlite3_column_int64(stream.stmt, 0)
             stream.lastDateTs = sqlite3_column_int64(stream.stmt, 1)
-            guard let bytes = sqlite3_column_blob(stream.stmt, 0) else { continue }
-            let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stream.stmt, 0)))
-            guard let header = try? decodeStoredHeader(data) else {
-                continue
+            let ftsRowID: Int64? = if hasFTSColumn, sqlite3_column_type(stream.stmt, 2) != SQLITE_NULL {
+                sqlite3_column_int64(stream.stmt, 2)
+            } else {
+                nil
             }
-            var body: String?
-            if sqlite3_column_count(stream.stmt) > 2,
-               let text = sqlite3_column_text(stream.stmt, 2) {
-                body = String(cString: text)
+
+            sqlite3_bind_int64(headerLookup, 1, headerRowID)
+            if sqlite3_step(headerLookup) == SQLITE_ROW,
+               let bytes = sqlite3_column_blob(headerLookup, 0) {
+                let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(headerLookup, 0)))
+                rows.append(RawSearchCandidate(headerBlob: data, ftsRowID: ftsRowID))
             }
-            rows.append((header, body))
+            sqlite3_reset(headerLookup)
+            sqlite3_clear_bindings(headerLookup)
         }
         return rows
     }
 
+    private func fetchSearchBodies(
+        rowIDs: [Int64],
+        on connection: OpaquePointer?
+    ) -> [Int64: String] {
+        guard !rowIDs.isEmpty else { return [:] }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            connection,
+            "SELECT body FROM message_search WHERE rowid = ? LIMIT 1;",
+            -1,
+            &stmt,
+            nil
+        ) == SQLITE_OK else { return [:] }
+        defer { sqlite3_finalize(stmt) }
+
+        var bodies: [Int64: String] = [:]
+        bodies.reserveCapacity(rowIDs.count)
+        for rowID in rowIDs where bodies[rowID] == nil {
+            sqlite3_bind_int64(stmt, 1, rowID)
+            if sqlite3_step(stmt) == SQLITE_ROW,
+               let textPtr = sqlite3_column_text(stmt, 0) {
+                bodies[rowID] = String(cString: textPtr)
+            }
+            sqlite3_reset(stmt)
+            sqlite3_clear_bindings(stmt)
+        }
+        return bodies
+    }
+
     private func ftsCandidateStream(
+        on connection: OpaquePointer?,
         ftsQuery: String,
         accountID: String,
         folderScope: Set<String>?
@@ -3513,10 +3906,11 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         var stmt: OpaquePointer?
         let folderPredicate = Self.folderPredicate(column: "message_search.folder_id", scope: folderScope)
         let folderClause = folderPredicate.sql.isEmpty ? "" : "AND \(folderPredicate.sql)"
-        // No LIMIT: the caller stops stepping the moment the result limit is
-        // satisfied instead of bounding (or un-bounding) the row set here.
+        // Sort only 24 bytes per match (`h.rowid, h.date_ts, message_search.rowid`)
+        // instead of materializing multi-KB `header_json` + `body` payloads for the
+        // entire FTS hit set inside SQLite's temp B-tree sorter.
         let sql = """
-            SELECT h.header_json, h.date_ts, message_search.body
+            SELECT h.rowid, h.date_ts, message_search.rowid
             FROM message_search
             JOIN message_headers h
               ON h.account_id = message_search.account_id
@@ -3526,7 +3920,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
               \(folderClause)
             ORDER BY h.date_ts DESC, h.uid DESC;
         """
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+        guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else {
             return CandidateStream(stmt: nil, exhausted: true)
         }
 
@@ -3543,6 +3937,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     }
 
     private func headerCandidateStream(
+        on connection: OpaquePointer?,
         accountID: String,
         folderScope: Set<String>?,
         dateRange: ClosedRange<Date>?,
@@ -3550,33 +3945,27 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         includeBody: Bool
     ) -> CandidateStream {
         var stmt: OpaquePointer?
-        // Push the column-backed predicates (folder, date range, attachment flag)
-        // into SQL to shrink the candidate set; non-column predicates are filtered in
-        // Swift. `includeBody` adds the message_search LEFT JOIN — only the
-        // tokenless non-empty-text path reads the body column.
         var predicates = ["h.account_id = ?"]
         let folderPredicate = Self.folderPredicate(column: "h.folder_id", scope: folderScope)
         if !folderPredicate.sql.isEmpty { predicates.append(folderPredicate.sql) }
         if dateRange != nil { predicates.append("h.date_ts BETWEEN ? AND ?") }
         if hasAttachments != nil { predicates.append("h.has_attachments = ?") }
-        let bodyColumn = includeBody ? ", message_search.body" : ""
+        let ftsRowIDColumn = includeBody ? ", msi.fts_rowid" : ""
         let joinClause = includeBody
             ? """
             LEFT JOIN message_search_index msi
               ON msi.account_id = h.account_id
              AND msi.message_id = h.message_id
-            LEFT JOIN message_search
-              ON message_search.rowid = msi.fts_rowid
             """
             : ""
         let sql = """
-            SELECT h.header_json, h.date_ts\(bodyColumn)
+            SELECT h.rowid, h.date_ts\(ftsRowIDColumn)
             FROM message_headers h
             \(joinClause)
             WHERE \(predicates.joined(separator: "\n              AND "))
             ORDER BY h.date_ts DESC, h.uid DESC;
         """
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+        guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else {
             return CandidateStream(stmt: nil, exhausted: true)
         }
 
@@ -3600,18 +3989,15 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         return CandidateStream(stmt: stmt)
     }
 
-    /// FTS candidates from `attachment_search` (ADR-0078 §5), joined to
-    /// `message_headers` under the same folder scope as message candidates.
-    /// Rows arrive ordered by attachment name so the first row per message is
-    /// the deterministic badge name. `limit` bounds the rows scanned (and
-    /// therefore the `header_json` decodes) — attachment-only hits can fill
-    /// at most `limit` result slots, so a generous bound is sufficient.
-    private func attachmentFTSCandidates(
+    /// Raw FTS candidates from `attachment_search` (ADR-0078 §5) fetched on
+    /// `connection` so AES-GCM decryption happens outside `readLock`.
+    private func attachmentFTSRawCandidates(
+        on connection: OpaquePointer?,
         ftsQuery: String,
         accountID: String,
         folderScope: Set<String>?,
         limit: Int
-    ) -> [(MessageHeader, String)] {
+    ) -> [(headerBlob: Data, attachmentName: String)] {
         var stmt: OpaquePointer?
         let folderPredicate = Self.folderPredicate(column: "a.folder_id", scope: folderScope)
         let folderClause = folderPredicate.sql.isEmpty ? "" : "AND \(folderPredicate.sql)"
@@ -3627,7 +4013,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             ORDER BY a.name COLLATE NOCASE, a.attachment_id
             LIMIT ?;
         """
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
         defer { sqlite3_finalize(stmt) }
 
         var index: Int32 = 1
@@ -3641,17 +4027,13 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         }
         sqlite3_bind_int64(stmt, index, Int64(limit))
 
-        var rows: [(MessageHeader, String)] = []
-        var seen = Set<MessageHeader.ID>()
+        var rows: [(headerBlob: Data, attachmentName: String)] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             guard let bytes = sqlite3_column_blob(stmt, 0),
                   let namePtr = sqlite3_column_text(stmt, 1)
             else { continue }
             let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))
-            guard let header = try? decodeStoredHeader(data),
-                  seen.insert(header.id).inserted
-            else { continue }
-            rows.append((header, String(cString: namePtr)))
+            rows.append((data, String(cString: namePtr)))
         }
         return rows
     }
@@ -3822,19 +4204,17 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         return parsedText.isEmpty ? rawMessage : parsedText
     }
 
-    private static func deduplicatedSearchCandidates(
-        _ candidates: [(MessageHeader, String?)]
-    ) -> [(MessageHeader, String?)] {
+    private static func deduplicatedSearchHeaders(
+        _ candidates: [MessageHeader]
+    ) -> [MessageHeader] {
         var seen = Set<MessageHeader.ID>()
         return candidates
-            .filter { header, _ in
-                seen.insert(header.id).inserted
-            }
+            .filter { seen.insert($0.id).inserted }
             .sorted { first, second in
-                if first.0.date != second.0.date {
-                    return first.0.date > second.0.date
+                if first.date != second.date {
+                    return first.date > second.date
                 }
-                return first.0.id > second.0.id
+                return first.id > second.id
             }
     }
 
@@ -3923,9 +4303,14 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         }
     }
 
-    private func countRows(_ sql: String, bindings: [Binding]) -> Int {
+    private func countRows(
+        _ sql: String,
+        bindings: [Binding],
+        on connection: OpaquePointer? = nil
+    ) -> Int {
+        let handle = connection ?? db
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK else {
             return 0
         }
         defer { sqlite3_finalize(stmt) }
