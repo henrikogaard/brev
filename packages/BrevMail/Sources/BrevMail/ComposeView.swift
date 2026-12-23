@@ -1759,7 +1759,7 @@ public struct ComposeView: View {
     /// iOS Mail's Cancel dismiss control (circular Liquid Glass `xmark` on iOS 26+,
     /// text "Cancel" fallback on earlier OS / Reduce Transparency). On a dirty draft
     /// it asks Delete Draft / Save Draft; a clean draft just closes.
-    private var cancelButton: some View {
+    var cancelButton: some View {
         #if os(iOS)
         let usesGlass = ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
         let circleDiameter = ComposeLayoutPolicy.sendButtonVisualDiameter(for: composeLayoutPlatform)
@@ -1791,6 +1791,7 @@ public struct ComposeView: View {
         .accessibilityLabel(String(localized: "Cancel", bundle: .module))
         .disabled(isBusy || pendingUndoSendTask != nil)
         .keyboardShortcut(.cancelAction)
+        .composeLargeContentViewer(String(localized: "Cancel", bundle: .module), systemImage: "xmark")
         .confirmationDialog(
             Text("Draft options", bundle: .module),
             isPresented: $showsCancelOptions,
@@ -2552,7 +2553,7 @@ public struct ComposeView: View {
         }
     }
 
-    private var scheduleSendButton: some View {
+    var scheduleSendButton: some View {
         ComposeLaterButtonView(
             isScheduled: scheduledSendDate != nil,
             isEnabled: canPresentScheduleSend,
@@ -2618,7 +2619,7 @@ public struct ComposeView: View {
         )
     }
 
-    private var sendButton: some View {
+    var sendButton: some View {
         let isDisabled = isSendButtonDisabled
         let usesGlass = ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
         return Button(action: performSendButtonAction) {
@@ -2694,6 +2695,12 @@ public struct ComposeView: View {
                 pendingUndoSendTask != nil
                     ? String(localized: "Cancel Send", bundle: .module)
                     : sendButtonLabel
+            )
+            .composeLargeContentViewer(
+                pendingUndoSendTask != nil
+                    ? String(localized: "Cancel Send", bundle: .module)
+                    : sendButtonLabel,
+                systemImage: "paperplane.fill"
             )
     }
 

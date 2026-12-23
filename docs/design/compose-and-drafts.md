@@ -25,6 +25,7 @@ Composing, replying, forwarding, and reopening drafts across devices must feel a
 - **Recent correspondents** come from the sending account. Compose also reads at most 250 cached Inbox and 250 cached Sent headers from the selected mailbox, including in detached windows. Header observations never establish that the user sent a message. Removing a suggestion or clearing history suppresses older cached matches.
 - **Send warnings** check for missing attachments in the subject and the sender’s own text in English and Norwegian. When the external recipient warning also applies, the same alert explains both risks before Undo Send starts.
 - **Errors** show in a banner under the message. In the Mac composer, Escape dismisses it while the keyboard focus is in the message.
+- **Large text on iPhone and iPad:** The header keeps Cancel, Send Later and Send at one size, so the title and the fields have room. At accessibility text sizes, holding one of them shows its icon and name enlarged.
 - **Other compose controls** include per-account signature selection (including explicit "No signature"), single-flight Save/Send guards, and optional Send Later, Undo Send and no-reply follow-up reminders.
 
 ## Draft Reopening & Quote Preservation (Relaxed from Former ADRs `0038`/`0093`)
