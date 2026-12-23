@@ -382,10 +382,15 @@ struct GmailRuntimeSyncTests {
         let consumer = Task {
             for await _ in stream {}
         }
-        // Wait briefly for the doorbell stream to attach, then fire a wake.
-        try await Task.sleep(for: .milliseconds(40))
+        // A busy CI machine can be late to listen and to react, so wait for both instead of a fixed time.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !doorbell.isHeard, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         doorbell.triggerWake()
-        try await Task.sleep(for: .milliseconds(120))
+        while await client.historyCalls() <= baseline, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(await client.historyCalls() > baseline)
 
         consumer.cancel()
@@ -434,6 +439,9 @@ struct GmailRuntimeSyncTests {
 private final class StubGmailWakeDoorbell: GmailLiveWakeDoorbell, @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: AsyncStream<Void>.Continuation?
+
+    /// Whether somebody listens. A wake before that is lost.
+    var isHeard: Bool { lock.withLock { continuation != nil } }
 
     func wakeEvents() -> AsyncStream<Void> {
         AsyncStream { continuation in
