@@ -56,8 +56,10 @@ struct ConversationWorkspaceSnapshotTests {
         )
         .frame(width: 560, height: 560)
         .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
         let host = NSHostingController(rootView: view)
         host.view.frame = CGRect(x: 0, y: 0, width: 560, height: 560)
+        host.view.appearance = NSAppearance(named: .darkAqua)
         assertSnapshot(
             of: host,
             as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 560)),

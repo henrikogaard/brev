@@ -24,7 +24,8 @@ import Testing
 @Suite("Background mail status snapshots")
 @MainActor
 struct BackgroundMailStatusViewSnapshotTests {
-    private static let lastCheck = Date(timeIntervalSince1970: 1_800_000_000)
+    // The view formats this in the machine's zone, so the fixture is a local wall-clock time.
+    private static let lastCheck = Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 15, hour: 8))!
 
     @Test("in-flight check reports Checking", arguments: ["light", "dark"])
     func checking(mode: String) {

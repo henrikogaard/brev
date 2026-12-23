@@ -44,8 +44,10 @@ struct ServerSearchSyntaxHintSnapshotTests {
             .frame(width: 32, height: 32)
             .background(theme.bgPrimary.color)
             .brevTheme(theme)
+            .environment(\.colorScheme, .light)
         let host = NSHostingController(rootView: view)
         host.view.frame = CGRect(x: 0, y: 0, width: 32, height: 32)
+        host.view.appearance = NSAppearance(named: .aqua)
 
         assertSnapshot(
             of: host,

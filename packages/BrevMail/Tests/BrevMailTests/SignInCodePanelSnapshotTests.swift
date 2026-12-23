@@ -134,7 +134,8 @@ struct SignInCodePanelSnapshotTests {
     func todayPageWithActiveSignInCode(_ mode: String) {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        // The page formats its times in the machine's zone, so the fixture uses that zone too.
+        calendar.timeZone = .current
         let now = calendar.date(from: DateComponents(year: 2026, month: 11, day: 12, hour: 9, minute: 30))!
         let source = MailSourceID(accountID: "acct", mailboxID: "box")
         let activeCode = SignInCodeSurfaceMatch(
@@ -198,7 +199,9 @@ struct SignInCodePanelSnapshotTests {
         .brevTheme(theme)
         .environment(\.colorScheme, theme.mode.colorScheme)
         .environment(\.locale, Locale(identifier: "en_US"))
-        .environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
+        // The CI Mac has Reduce Transparency on, which draws a plain fallback instead of the usual look.
+        .environment(\._accessibilityReduceTransparency, false)
+        .environment(\.timeZone, .current)
 
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)

@@ -169,6 +169,8 @@ struct ComposeViewMacOSSnapshotTests {
         .defaultAppStorage(defaults)
         .environment(\.colorScheme, theme.mode.colorScheme)
         .environment(\.locale, Locale(identifier: "en_US"))
+        // The CI Mac has Reduce Transparency on, which draws a plain fallback instead of the usual look.
+        .environment(\._accessibilityReduceTransparency, false)
 
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)

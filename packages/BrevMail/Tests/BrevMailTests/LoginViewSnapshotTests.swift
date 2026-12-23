@@ -365,6 +365,14 @@ struct LoginViewSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 560, height: 680)
+        // Without a window the email field settled at two different heights on CI.
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 560, height: 680),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = host
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        defer { window.contentViewController = nil; window.close() }
 
         assertSnapshot(
             of: host,

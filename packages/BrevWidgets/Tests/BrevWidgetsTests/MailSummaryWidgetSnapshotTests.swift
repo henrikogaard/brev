@@ -21,7 +21,9 @@ import WidgetKit
 @Suite("Mail summary widget snapshots", .serialized)
 @MainActor
 struct MailSummaryWidgetSnapshotTests {
-    private let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
+    // The widget shows the age of each date against the real clock, so keep the age fixed instead of the date.
+    // The extra 15 minutes keep the hours the same while a test runs.
+    private let fixedDate = Date(timeIntervalSinceNow: -(2 * 86400 + 3 * 3600 + 900))
 
     private var populatedEntry: MailSummaryEntry {
         MailSummaryEntry(
@@ -63,6 +65,8 @@ struct MailSummaryWidgetSnapshotTests {
         let size = widgetSize(for: family)
         let view = MailSummaryWidgetView(entry: populatedEntry, familyOverride: family)
             .environment(\.colorScheme, dark ? .dark : .light)
+            // A change to or from summer time would move the hours.
+            .environment(\.timeZone, .gmt)
             .frame(width: size.width, height: size.height)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)

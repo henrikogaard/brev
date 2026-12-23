@@ -325,11 +325,13 @@ struct AIWriterSectionMacSnapshotTests {
                                             showsAdvanced: .constant(false), onChange: {})
             .padding(24).frame(width: 680, height: 470, alignment: .topLeading)
             .background(theme.bgPrimary.color).brevTheme(theme)
+            // The CI Mac has Reduce Transparency on, which disables the sliders and adds a warning.
+            .environment(\._accessibilityReduceTransparency, false)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: .darkAqua)
         assertSnapshot(
-            of: host,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 680, height: 470)),
+            of: Self.retinaImage(of: host, size: CGSize(width: 680, height: 470)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: String(describing: selection),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -346,7 +348,8 @@ struct AIWriterSectionMacSnapshotTests {
         let view = SettingsView(accountStore: InMemoryAccountStore(), activeTheme: .constant(theme),
                                 initialSection: .appearance, settingsStore: SettingsPersistenceStore(defaults: defaults))
         // Keep the text width independent of the host Mac’s scrollbar preference.
-        capture(view.scrollIndicators(.hidden), theme: theme, name: large ? "desktop-large-spacious" : "desktop-small-compact",
+        // `.hidden` still leaves room for scroll bars on a Mac that always shows them.
+        capture(view.scrollIndicators(.never), theme: theme, name: large ? "desktop-large-spacious" : "desktop-small-compact",
                 size: CGSize(width: 960, height: 640))
     }
 
@@ -355,7 +358,9 @@ struct AIWriterSectionMacSnapshotTests {
         var settings = AppearanceThemeSettings.defaults
         settings.selectTheme(theme)
         let picker = ThemePickerSheet(themeSettings: .constant(settings), initialMode: .dark, onSettingsChanged: {})
-        capture(picker, theme: theme, name: "theme-picker-" + theme.id, size: CGSize(width: 640, height: 560))
+        // An always visible scroll bar takes the room of the fourth column.
+        capture(picker.scrollIndicators(.never), theme: theme, name: "theme-picker-" + theme.id,
+                size: CGSize(width: 640, height: 560))
     }
 
     @Test("Appearance previews both saved themes and the resolved control accent", arguments: ["light", "dark"])
@@ -365,7 +370,7 @@ struct AIWriterSectionMacSnapshotTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = SettingsPersistenceStore(defaults: defaults)
         let theme = AppearanceThemeSettings.defaults.resolvedTheme(prefersDark: mode == "dark")
-        capture(AppearanceSection(activeTheme: .constant(theme), settingsStore: store),
+        capture(AppearanceSection(activeTheme: .constant(theme), settingsStore: store).scrollIndicators(.never),
                 theme: theme, name: "appearance-" + mode, size: CGSize(width: 700, height: 800))
     }
 

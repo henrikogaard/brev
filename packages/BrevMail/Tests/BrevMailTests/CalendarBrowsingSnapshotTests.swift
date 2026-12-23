@@ -30,6 +30,14 @@ import Testing
 struct CalendarBrowsingSnapshotTests {
     private static let start = Date(timeIntervalSince1970: 1_800_000_000)
 
+    /// The detail pane takes the zone and the 12 or 24 hour clock from this calendar, not from the machine.
+    private static var utcCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        calendar.locale = Locale(identifier: "en_US")
+        return calendar
+    }
+
     private static func event(
         id: String,
         summary: String?,
@@ -219,6 +227,7 @@ struct CalendarBrowsingSnapshotTests {
         let view = CalendarEventDetailView(event: event)
             .frame(width: 420, height: 560)
             .brevTheme(theme)
+            .environment(\.calendar, Self.utcCalendar)
             .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
@@ -242,6 +251,7 @@ struct CalendarBrowsingSnapshotTests {
         )
         .frame(width: 200, height: 560)
         .brevTheme(theme)
+        .environment(\.calendar, Self.utcCalendar)
         .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
@@ -270,6 +280,7 @@ struct CalendarBrowsingSnapshotTests {
         )
         .frame(width: 420, height: 560)
         .brevTheme(theme)
+        .environment(\.calendar, Self.utcCalendar)
         .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
@@ -340,6 +351,7 @@ struct CalendarBrowsingSnapshotTests {
         )
         .frame(width: 420, height: 560)
         .brevTheme(theme)
+        .environment(\.calendar, Self.utcCalendar)
         .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
@@ -377,6 +389,7 @@ struct CalendarBrowsingSnapshotTests {
         )
         .frame(width: 420, height: 560)
         .brevTheme(theme)
+        .environment(\.calendar, Self.utcCalendar)
         .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
@@ -404,6 +417,7 @@ struct CalendarBrowsingSnapshotTests {
         )
         .frame(width: 420, height: 560)
         .brevTheme(theme)
+        .environment(\.calendar, Self.utcCalendar)
         .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
@@ -464,6 +478,7 @@ struct CalendarBrowsingSnapshotTests {
         )
         .frame(width: 420, height: 560)
         .brevTheme(theme)
+        .environment(\.calendar, Self.utcCalendar)
         .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)

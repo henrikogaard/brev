@@ -382,6 +382,7 @@ struct MailContextColumnSnapshotTests {
 
             let host = NSHostingController(rootView: view)
             host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 420)
+            host.view.appearance = NSAppearance(named: .aqua)
 
             assertSnapshot(
                 of: host,
@@ -415,6 +416,7 @@ struct MailContextColumnSnapshotTests {
 
             let host = NSHostingController(rootView: view)
             host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 360)
+            host.view.appearance = NSAppearance(named: .aqua)
 
             assertSnapshot(
                 of: host,
@@ -449,6 +451,7 @@ struct MailContextColumnSnapshotTests {
 
             let host = NSHostingController(rootView: view)
             host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 360)
+            host.view.appearance = NSAppearance(named: .aqua)
 
             assertSnapshot(
                 of: host,

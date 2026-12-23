@@ -33,6 +33,8 @@ struct MailUndoToastSnapshotTests {
             .background(theme.bgPrimary.color)
             .brevTheme(theme)
             .environment(\.colorScheme, dark ? .dark : .light)
+            // An offscreen capture never draws Liquid Glass, so only this fallback shows the pill's background.
+            .environment(\._accessibilityReduceTransparency, true)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 600, height: 120)

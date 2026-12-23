@@ -25,7 +25,8 @@ import Testing
 @Suite("Contacts browsing snapshots")
 @MainActor
 struct ContactsBrowsingSnapshotTests {
-    private static let syncedAt = Date(timeIntervalSince1970: 1_800_000_000)
+    // The view formats this in the machine's zone, so the fixture is a local wall-clock time.
+    private static let syncedAt = Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 15, hour: 8))!
 
     /// A 1x1 transparent PNG — enough for the photo previews.
     private static let onePixelPNG = Data(
