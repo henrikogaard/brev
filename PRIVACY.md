@@ -230,12 +230,17 @@ mail & attachments in background". Defaults to off.
 ### Remote HTML assets
 
 When remote content is allowed, Brev lets message HTML load remote images
-and fonts from the hosts referenced by the message. Those hosts can see your
-IP address and the time of the request. By default, images that look like
-tracking pixels (1x1 or hidden images, tracker-style URLs, and a small list
-of tracking-only hosts that ships with the app) are removed before the
-message renders, even when remote content is allowed. The reader shows how
-many were removed. The tracker list is never fetched from the network.
+and fonts over **HTTPS only** from the hosts referenced by the message;
+unencrypted `http://` subresources stay blocked by a WebKit content rule list
+and Apple App Transport Security. The reader runs in a non-persistent WebKit
+data store (`WKWebsiteDataStore.nonPersistent()`) with `no-referrer` metadata
+so remote asset loads cannot share cookies across messages or leak a Referer
+header. Remote hosts can still see your IP address and the time of the
+request. By default, images that look like tracking pixels (1x1 or hidden
+images, tracker-style URLs, and a small list of tracking-only hosts that ships
+with the app) are removed before the message renders, even when remote content
+is allowed. The reader shows how many were removed. The tracker list is never
+fetched from the network.
 
 **Remove tracking pixels** is on by default in Settings → Privacy & Security
 → Privacy. Turning it off leaves likely tracker images in the message; they
@@ -421,18 +426,57 @@ empty. The non-ephemeral session may reuse system browser cookies for SSO, but
 Brev cannot read those cookies. Cancelling stops the web session on both
 platforms; only macOS also stops the loopback listener.
 
-**How Brev uses Google data:** Brev requests Google access to provide the
+**How Brev uses Google data:** Brev requests Google access only to provide the
 Gmail, Calendar, Contacts, Tasks, and Drive features you choose. Requests
 go directly from the app to Google's APIs; account data is stored on your
 device as described below and in "Where Brev stores data." Ogard Labs does
 not receive a copy of your Google account content, sell it, or use it for
 advertising. If you explicitly invoke an AI feature on selected mail,
-that content goes directly to the AI endpoint you configured, subject to
-that provider's policy; see "AI Writer and mailbox chat" below. Removing
-the Google account clears its token and Brev-owned mail cache. Linked
-calendar, contacts, and tasks caches may be kept disconnected if you choose
-that option when removing the account; files you exported remain where you
-saved them.
+that content goes directly to the local model or AI endpoint you configured,
+subject to that provider's policy; see "AI Writer and mailbox chat" below.
+Removing a Google account deletes its Keychain tokens, Gmail configuration,
+pending provider work, and Brev-owned mail cache, and sends a best-effort token
+revocation request (`POST https://oauth2.googleapis.com/revoke`) to end Brev's
+access at Google. If you remove the account while offline, local data and
+tokens are still deleted immediately; you can also revoke Brev's access at any
+time at `myaccount.google.com/permissions`. Linked calendar, contacts, and
+tasks caches may be kept disconnected if you choose that option when removing
+the account; files you exported remain where you saved them.
+
+#### Google API Services User Data Policy (Limited Use)
+
+Brev's use and transfer to any other app of information received from Google
+APIs will adhere to the
+[Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy),
+including the Limited Use requirements. In particular:
+
+- **User-facing mail and PIM features only:** Google user data is accessed and
+  used solely to provide and improve the user-facing email, calendar, contacts,
+  tasks, and Drive attachment features visible in Brev.
+- **No transfer or sale:** Google user data is never sent to Ogard Labs, never
+  sold or rented, and never transferred to third parties except as directly
+  initiated by you (for example, sending selected text to an optional AI
+  provider you explicitly configured, or exposing already-cached mail to a
+  local MCP/ACP agent you explicitly enabled on your Mac).
+- **No advertising:** Google user data is never used or transferred for serving
+  advertisements, retargeting, or profiling.
+- **No generalized AI/ML model training:** Google user data is never used to
+  develop, improve, or train generalized or foundational artificial
+  intelligence or machine learning models.
+- **No human reading:** Brev operates without a mail backend server; Ogard Labs
+  never receives or reads your Google account data.
+
+**Google OAuth scopes requested by Brev:**
+
+| Scope | When requested | Why |
+|---|---|---|
+| `openid`, `email` | Baseline Google sign-in | Verify the signed-in email address and stable account identifier via Google's OpenID UserInfo endpoint |
+| `https://mail.google.com/` | Baseline Google sign-in | Read, organize, draft, send, and manage Gmail via Gmail API (including permanent Empty Trash / Empty Spam via `messages.batchDelete`), plus optional IMAP/SMTP XOAUTH2 fallback and opt-in read-only IMAP `IDLE` wake doorbell |
+| `https://www.googleapis.com/auth/gmail.settings.basic` | Incremental opt-in (only when saving Gmail Auto-Reply, server rules, or Block Sender) | Update your Gmail vacation responder and Gmail filters on your behalf |
+| `https://www.googleapis.com/auth/calendar.readonly` / `calendar.events` | Incremental opt-in (only when connecting Google Calendar read-only or with editing) | Sync and optionally create, update, or delete events in your Google Calendars |
+| `https://www.googleapis.com/auth/contacts.readonly` / `contacts` | Incremental opt-in (only when connecting Google Contacts read-only or with editing) | Sync and optionally create, update, or delete contacts in Google Contacts |
+| `https://www.googleapis.com/auth/tasks.readonly` / `tasks` | Incremental opt-in (only when connecting Google Tasks read-only or with editing) | Sync and optionally create, update, or delete items in Google Tasks |
+| `https://www.googleapis.com/auth/drive.file` | Incremental opt-in (only when attaching from or saving to Google Drive) | Access only the specific Google Drive files you choose in Google Picker or save from Brev |
 
 When you choose Calendar, Contacts, or Tasks for a Gmail API account during
 setup or in Settings → Accounts & Connections → Calendar & Contacts, Brev
@@ -526,8 +570,11 @@ removal clears the queue. Changing an autosaved draft does not itself schedule m
 
 Gmail API access is on only after the user explicitly adds a Google account.
 Removing the account clears its Keychain token, Gmail configuration, pending
-provider work, and Brev-owned local Gmail cache. The standards-based IMAP/SMTP
-fallback remains available as an explicit alternative.
+provider work, and Brev-owned local Gmail cache, and sends a best-effort token
+revocation request to `https://oauth2.googleapis.com/revoke`. The
+standards-based IMAP/SMTP fallback remains available as an explicit
+alternative (and also sends a best-effort Google token revocation request when
+a Google XOAUTH2 IMAP account is removed).
 
 Brev's installed macOS/iOS Gmail implementation uses local foreground,
 background-refresh, and periodic Gmail history synchronization. It does not
@@ -1193,9 +1240,13 @@ provider's own synchronization settings apply.
 - **Avatar cache:** in-memory cache for the current app session plus
   local SQLite cache in the app's Caches directory. You can clear it
   from Settings → Privacy & Security → Privacy → "Clear cached avatars."
-- **Logs:** Brev writes diagnostic messages to Apple's system log on your
-  device. It keeps no log file of its own and never sends logs anywhere. macOS
-  and iOS remove old entries.
+- **Logs:** Brev writes diagnostic messages to Apple's system log (`OSLog`,
+  subsystem `eu.brevmail.brev`) on your device. It keeps no log file of its own,
+  marks free-form error text private so the system redacts it, never logs
+  secrets, tokens, message bodies, or sign-in codes, and never sends logs
+  anywhere. macOS and iOS remove old entries. See
+  [Get help with Brev](docs/support.md) for how to inspect and redact
+  diagnostics before sharing them.
 - **Files you export:** mail exports and `.brevbackup` packages are
   written to a location you choose. They can contain full messages and
   attachments; deleting Brev does not delete copies you saved elsewhere.
@@ -1390,4 +1441,4 @@ notes. The current version of this document lives at
 
 **Data controller:** Ogard Labs.
 **Contact:** `privacy@brevmail.eu`.
-**Last updated:** 27 September 2026.
+**Last updated:** 22 December 2026.

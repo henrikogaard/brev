@@ -48,6 +48,7 @@ extension HTMLBodyDocumentTests {
                 fontFamily: .system, textSize: .medium, renderingMode: .dark,
                 onOpenURL: { opened.append($0) }, onDidFinishRendering: { paints += 1 }
             )
+            .allowLoopbackHTTPInTestReader()
             .frame(width: 480, height: 320)
         }
         let host = NSHostingView(rootView: reader(allowed: false))
@@ -79,6 +80,33 @@ extension HTMLBodyDocumentTests {
         #expect(opened == [Self.webLink, Self.webLink])
         // No script, form, frame, redirect or tracking pixel, also after Load.
         #expect(Set(server.requests) == ["GET /picture.png", "GET /background.png", "GET /style.css"])
+    }
+
+    @MainActor
+    @Test("Unencrypted HTTP subresources stay blocked even after remote content is allowed")
+    func insecureHTTPStaysBlockedAfterAllowingRemoteContent() async throws {
+        let server = try await LoopbackServer.start(picture: Self.picture())
+        defer { server.stop() }
+        let html = """
+        <p>Your parcel is waiting.</p>
+        <img id="remote" src="\(server.base)/picture.png" alt="Remote picture" width="40" height="30">
+        """
+        let store = HTMLBodyWebViewStore()
+        var paints = 0
+        let host = NSHostingView(rootView: HTMLBodyWebView(
+            store: store, html: html, allowRemoteContent: true, stripTrackingPixels: true,
+            fontFamily: .system, textSize: .medium, renderingMode: .dark,
+            onOpenURL: { _ in }, onDidFinishRendering: { paints += 1 }
+        ).frame(width: 480, height: 320))
+        host.frame = CGRect(x: 0, y: 0, width: 480, height: 320)
+        defer { store.webView.stopLoading() }
+
+        try await Self.wait(for: "the HTTPS-only remote load", in: host) { paints >= 1 && !store.webView.isLoading }
+        let state = try await PageState.read(store.webView)
+        #expect(state.hasText)
+        #expect(state.pictures.isEmpty)
+        #expect(store.installedBlockerMode == .blockInsecureHTTPOnly)
+        #expect(server.requests.isEmpty)
     }
 
     /// A remote image in a message of its own, and whether the reader offers to download it.
@@ -116,6 +144,7 @@ extension HTMLBodyDocumentTests {
         )
         let host = NSHostingView(rootView: MessageDetailView(backend: MockBackend(), header: header, preloadedBody: body)
             .defaultAppStorage(defaults)
+            .allowLoopbackHTTPInTestReader()
             .frame(width: 700, height: 600))
         host.frame = CGRect(x: 0, y: 0, width: 700, height: 600)
         var webView: WKWebView?
@@ -287,6 +316,16 @@ private final class LoopbackServer: @unchecked Sendable {
             let head = "HTTP/1.1 200 OK\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
             connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
         }
+    }
+}
+
+private extension View {
+    func allowLoopbackHTTPInTestReader() -> some View {
+        #if DEBUG
+        htmlBodyAllowsLoopbackHTTPForTesting()
+        #else
+        self
+        #endif
     }
 }
 #endif
