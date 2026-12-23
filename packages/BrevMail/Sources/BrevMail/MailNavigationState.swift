@@ -322,7 +322,23 @@ public final class MailNavigationState {
     public var currentFolderHeaders: [MessageHeader] {
         didSet {
             if !isUpdatingHeaderMetadata,
-               !currentFolderHeaders.sharesRetainedBuffer(with: oldValue) { headerIndexByIDCache = nil }
+               !currentFolderHeaders.sharesRetainedBuffer(with: oldValue) {
+                if var existingIndex = headerIndexByIDCache,
+                   currentFolderHeaders.count > oldValue.count,
+                   !oldValue.isEmpty,
+                   oldValue[0].id == currentFolderHeaders[0].id,
+                   oldValue[oldValue.count - 1].id == currentFolderHeaders[oldValue.count - 1].id {
+                    for position in oldValue.count ..< currentFolderHeaders.count {
+                        let id = currentFolderHeaders[position].id
+                        if existingIndex[id] == nil {
+                            existingIndex[id] = position
+                        }
+                    }
+                    headerIndexByIDCache = existingIndex
+                } else {
+                    headerIndexByIDCache = nil
+                }
+            }
             let nonEmpty = !currentFolderHeaders.isEmpty
             if nonEmpty != hasCurrentFolderHeaders {
                 hasCurrentFolderHeaders = nonEmpty

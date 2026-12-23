@@ -41,6 +41,12 @@ public struct SettingsPersistenceStore: Equatable {
         } else {
             defaults.removeObject(forKey: key)
         }
+        if key == LocalMessageWorkflowStateStorage.storageKey {
+            NotificationCenter.default.post(
+                name: .brevLocalMessageWorkflowStateDidChange,
+                object: defaults
+            )
+        }
     }
 
     public static func == (

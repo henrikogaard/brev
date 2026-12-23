@@ -511,7 +511,6 @@ public actor JSONPIMTaskStore: PIMTaskStore {
 private extension JSONEncoder {
     static let pimTaskStore: JSONEncoder = {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         return encoder
     }()

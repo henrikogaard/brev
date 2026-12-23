@@ -381,7 +381,7 @@ public struct MessageListView: View {
                 if !newValue { triageStore?.clearAll() }
                 rebuildProactiveTriageThreadIndex()
             }
-            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: .brevSignInCodeSettingsDidChange)) { _ in
                 let latest = SignInCodeSettings.load(from: .standard)
                 if latest != signInCodeSettings {
                     signInCodeSettings = latest
@@ -3590,19 +3590,30 @@ public struct MessageListView: View {
         let interval = MailUIPerformanceDiagnostics.beginInterval("Message List Load More")
         defer { MailUIPerformanceDiagnostics.endInterval(interval) }
         do {
+            let knownBeforeFetch = Set(headers.map(\.id))
             let result = try await MessageListRefreshMerge.olderPage(
-                start: token, knownIDs: Set(headers.map(\.id)), visited: visitedOlderPageTokens, fallbackStart: pageReplayFallback
+                start: token, knownIDs: knownBeforeFetch, visited: visitedOlderPageTokens, fallbackStart: pageReplayFallback
             ) { cursor in
                 let page = try await messages(in: folder, pageToken: cursor)
                 guard canApplyPageResponse(request) else { throw CancellationError() }
                 return page
             }
             guard canApplyPageResponse(request) else { return }
-            let currentIDs = Set(headers.map(\.id))
+            let previousHeaders = headers
+            let currentIDs = previousHeaders.count == knownBeforeFetch.count
+                ? knownBeforeFetch
+                : Set(previousHeaders.map(\.id))
             let new = result.headers.filter { !currentIDs.contains($0.id) }
             if !new.isEmpty {
                 loadedFolderHeaders.append(contentsOf: new)
                 headers.append(contentsOf: new)
+                presentationSnapshotCache.appendTailInPlace(
+                    previousHeaders: previousHeaders,
+                    appended: new,
+                    newHeaders: headers,
+                    calendar: calendar,
+                    now: Date()
+                )
                 recordRecentRecipients(from: new)
                 reconcileNavigationHeaders()
             }

@@ -120,14 +120,33 @@ enum MessageSecurityWarningPolicy {
         if let cached = analysisCache.object(forKey: key) {
             return cached.analysis
         }
-        let analysis = computeAnalysis(header: header, bodyHTML: bodyHTML, replyTo: replyTo)
+        let analysis = computeAnalysis(
+            header: header,
+            resolvedLinkWarnings: linkWarnings(in: bodyHTML),
+            replyTo: replyTo
+        )
         analysisCache.setObject(CachedAnalysis(analysis), forKey: key)
         return analysis
     }
 
+    /// Combines sender/reply-to checks with link warnings already extracted off
+    /// the main actor by `BodyRenderer`, avoiding main-thread regex scans and
+    /// large `NSString` cache-key allocations inside `View.body`.
+    static func analyze(
+        header: MessageHeader,
+        precomputedLinkWarnings: [MessageSecurityLinkWarning],
+        replyTo: [Correspondent] = []
+    ) -> MessageSecurityAnalysis {
+        computeAnalysis(
+            header: header,
+            resolvedLinkWarnings: precomputedLinkWarnings,
+            replyTo: replyTo
+        )
+    }
+
     private static func computeAnalysis(
         header: MessageHeader,
-        bodyHTML: String?,
+        resolvedLinkWarnings: [MessageSecurityLinkWarning],
         replyTo: [Correspondent]
     ) -> MessageSecurityAnalysis {
         var warnings: [MessageSecurityWarning] = []
@@ -144,7 +163,7 @@ enum MessageSecurityWarningPolicy {
             warnings.append(warning)
         }
 
-        for linkWarning in linkWarnings(in: bodyHTML) {
+        for linkWarning in resolvedLinkWarnings {
             linkWarningResults.append(linkWarning)
             let warning = warning(for: linkWarning)
             if seenKinds.insert(warning.kind).inserted {
@@ -199,7 +218,7 @@ enum MessageSecurityWarningPolicy {
         )
     }
 
-    private static func linkWarnings(in html: String?) -> [MessageSecurityLinkWarning] {
+    static func linkWarnings(in html: String?) -> [MessageSecurityLinkWarning] {
         guard let html, !html.isEmpty else { return [] }
         return htmlLinks(in: html).compactMap { link in
             guard let destinationHost = host(from: link.url) else { return nil }

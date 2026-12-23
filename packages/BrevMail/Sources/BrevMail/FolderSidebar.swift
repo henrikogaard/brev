@@ -525,6 +525,7 @@ public struct FolderSidebar: View {
                     .padding(.bottom, BrevSpacing.sm)
             }
             ScrollViewReader { proxy in
+                let activeKeyboardSelection = sidebarKeyboardSelectionItem
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: sidebarMetrics.sectionSpacing) {
                         if !sourceSections.isEmpty || !profiles.isEmpty {
@@ -550,7 +551,7 @@ public struct FolderSidebar: View {
                 .focusSection()
                 .focusable()
                 .focused($sidebarKeyboardFocus)
-                .mailPaneFocus(sidebarKeyboardFocus, hasSelection: sidebarKeyboardSelectionItem != nil)
+                .mailPaneFocus(sidebarKeyboardFocus, hasSelection: activeKeyboardSelection != nil)
                 .onKeyPress(.upArrow) {
                     // Arrow input may arrive via a focused child — claim
                     // container focus so the selected row reflects keyboard use.
@@ -587,7 +588,7 @@ public struct FolderSidebar: View {
                     }
                     return .handled
                 }
-                .onChange(of: sidebarKeyboardSelectionItem) { _, item in
+                .onChange(of: activeKeyboardSelection) { _, item in
                     guard let item else { return }
                     proxy.scrollTo(item)
                 }
@@ -2007,8 +2008,7 @@ public struct FolderSidebar: View {
     private static let allAttachmentsSmartViewVisibilityID = "all-attachments"
 
     private var smartViewSettings: SmartMailboxSettings {
-        _ = smartMailboxData
-        return SmartMailboxSettings.load()
+        SmartMailboxSettings.decode(from: smartMailboxData)
     }
 
     private var hasSelectedSmartView: Bool {

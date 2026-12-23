@@ -159,16 +159,21 @@ struct MailRootSystemIntegrationModifier: ViewModifier {
 
 /// Observes `navigation.currentFolderHeaders` in a zero-layout leaf view so
 /// scroll pagination does not invalidate `BrevMailRootView`'s 3-pane split view.
+/// Stays unmounted when Spotlight indexing is disabled so disabled sessions
+/// pay zero `[MessageHeader]` retention or `O(N)` diffing cost on `@MainActor`.
 private struct SpotlightHeaderIndexObserver: View {
+    @AppStorage(SpotlightIndexingSettings.Key.isEnabled) private var isSpotlightEnabled = false
     let navigation: MailNavigationState
     let onIndexHeaders: ([MessageHeader]) -> Void
 
     var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
-            .onChange(of: navigation.currentFolderHeaders) { _, headers in
-                onIndexHeaders(headers)
-            }
+        if isSpotlightEnabled {
+            Color.clear
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+                .onChange(of: navigation.currentFolderHeaders, initial: true) { _, headers in
+                    onIndexHeaders(headers)
+                }
+        }
     }
 }

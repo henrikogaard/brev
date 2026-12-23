@@ -11,6 +11,52 @@
  */
 
 import Foundation
+import Observation
+
+/// Isolates live editor cursor/selection updates from `ComposeView.body` so
+/// caret movement (`selectedRange.length == 0`) never invalidates the parent
+/// compose view hierarchy, and selection highlights only invalidate AI menu
+/// scopes that explicitly observe `selection`.
+@MainActor
+@Observable
+final class ComposeBodyCursorBox {
+    private(set) var selection: ComposeBodyTextSelection?
+    private(set) var hasInsertionPoint = false
+
+    @ObservationIgnored
+    private var insertionPointStorage: ComposeBodyInsertionPoint?
+
+    var insertionPoint: ComposeBodyInsertionPoint? {
+        get {
+            _ = hasInsertionPoint
+            return insertionPointStorage
+        }
+        set {
+            insertionPointStorage = newValue
+            let nextHas = newValue != nil
+            if hasInsertionPoint != nextHas {
+                hasInsertionPoint = nextHas
+            }
+        }
+    }
+
+    func setSelection(_ next: ComposeBodyTextSelection?) {
+        guard selection != next else { return }
+        selection = next
+    }
+}
+
+/// Fast O(1) check whether two Swift `String` values share identical contiguous UTF-8 storage.
+func composeStringsShareStorage(_ lhs: String, _ rhs: String) -> Bool {
+    guard lhs.utf8.count == rhs.utf8.count else { return false }
+    if lhs.isEmpty { return true }
+    let matched: Bool? = lhs.utf8.withContiguousStorageIfAvailable { lhsBuf in
+        rhs.utf8.withContiguousStorageIfAvailable { rhsBuf in
+            lhsBuf.baseAddress == rhsBuf.baseAddress && lhsBuf.count == rhsBuf.count
+        } ?? false
+    }
+    return matched ?? false
+}
 
 /// Storage changes matter even for canonically equivalent text. The native editor uses UTF-16 ranges.
 struct ComposeEditorBody: Equatable {

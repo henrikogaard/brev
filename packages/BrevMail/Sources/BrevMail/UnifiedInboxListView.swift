@@ -456,7 +456,7 @@ struct UnifiedInboxListView: View {
                 if !newValue { triageStore?.clearAll() }
                 rebuildUnifiedProactiveTriageThreadIndex()
             }
-            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: .brevSignInCodeSettingsDidChange)) { _ in
                 let latest = SignInCodeSettings.load(from: .standard)
                 if latest != signInCodeSettings {
                     signInCodeSettings = latest

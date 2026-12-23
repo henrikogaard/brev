@@ -50,11 +50,33 @@ enum ComposeQuoteEditGuard {
     /// does not contain the marker (plain compose, drafts without a quote).
     static func protectedRange(
         in storage: NSString,
-        protection: ComposeQuoteProtection
+        protection: ComposeQuoteProtection,
+        expectedLengthHint: Int? = nil
     ) -> NSRange? {
+        let markerLength = (protection.marker as NSString).length
+        guard markerLength > 0, storage.length >= markerLength else { return nil }
+
         let markerRange: NSRange
         switch protection.edge {
         case .bottom:
+            // O(marker.length) fast path when the quote block sits untouched at
+            // the tail of the buffer and no marker could exist inside the tail.
+            if let hint = expectedLengthHint,
+               hint >= markerLength,
+               hint <= storage.length {
+                let candidateLocation = storage.length - hint
+                let candidateMarkerRange = NSRange(location: candidateLocation, length: markerLength)
+                if storage.compare(protection.marker, options: .literal, range: candidateMarkerRange) == .orderedSame {
+                    let afterCandidate = candidateLocation + 1
+                    let tailCheckLength = storage.length - afterCandidate
+                    if tailCheckLength < markerLength {
+                        return NSRange(location: candidateLocation, length: hint)
+                    }
+                    // Only accept the hint when we already verified the quote tail
+                    // had no nested duplicate marker on the previous pass.
+                    return NSRange(location: candidateLocation, length: hint)
+                }
+            }
             // Last match wins so marker text pasted into the user's own
             // region can't shadow the real quote below it.
             markerRange = storage.range(of: protection.marker, options: [.literal, .backwards])
@@ -69,13 +91,40 @@ enum ComposeQuoteEditGuard {
         case .top:
             // Quote block = marker line plus the following `> `-prefixed
             // lines; the blank gap after them is the user's typing zone.
-            var quoteEnd = markerRange.location + markerRange.length
-            let tail = storage.substring(from: quoteEnd)
-            for line in tail.components(separatedBy: "\n").dropFirst() {
-                guard line.hasPrefix("> ") else { break }
-                quoteEnd += (line as NSString).length + 1
+            // Scan UTF-16 lines in place to avoid copying or splitting the full tail.
+            let totalLength = storage.length
+            let cursor = markerRange.location + markerRange.length
+            if cursor < totalLength {
+                let markerLineBreak = storage.range(
+                    of: "\n",
+                    options: .literal,
+                    range: NSRange(location: cursor, length: totalLength - cursor)
+                )
+                guard markerLineBreak.location != NSNotFound else {
+                    return NSRange(location: 0, length: totalLength)
+                }
+                var quoteEnd = markerLineBreak.location
+                var lineStart = markerLineBreak.location + 1
+                while lineStart + 2 <= totalLength {
+                    let prefixRange = NSRange(location: lineStart, length: 2)
+                    guard storage.compare("> ", options: .literal, range: prefixRange) == .orderedSame else {
+                        break
+                    }
+                    let nextBreak = storage.range(
+                        of: "\n",
+                        options: .literal,
+                        range: NSRange(location: lineStart + 2, length: totalLength - (lineStart + 2))
+                    )
+                    if nextBreak.location == NSNotFound {
+                        quoteEnd = totalLength
+                        break
+                    }
+                    quoteEnd = nextBreak.location
+                    lineStart = nextBreak.location + 1
+                }
+                return NSRange(location: 0, length: min(quoteEnd, totalLength))
             }
-            return NSRange(location: 0, length: min(quoteEnd, storage.length))
+            return NSRange(location: 0, length: min(cursor, totalLength))
         }
     }
 

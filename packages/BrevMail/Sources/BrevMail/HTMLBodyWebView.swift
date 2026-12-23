@@ -302,6 +302,8 @@ struct HTMLBodyWebView: View {
     let onOpenURL: (URL) -> Void
     var onDidFinishRendering: () -> Void = {}
     var fallbackText: String?
+    var initialMeasuredHeight: CGFloat?
+    var onMeasuredHeightChange: ((CGFloat) -> Void)?
 
     private struct Document: Equatable {
         let identity: HTMLBodyContentIdentity?
@@ -433,6 +435,9 @@ struct HTMLBodyWebView: View {
             onDidFinishRendering: {
                 presented = document
                 failure = nil
+                if measuredHeight > 0 {
+                    onMeasuredHeightChange?(measuredHeight)
+                }
                 onDidFinishRendering()
             },
             onInterrupted: { exhausted in
@@ -441,7 +446,12 @@ struct HTMLBodyWebView: View {
                 if exhausted { failure = document }
             }
         )
-        .frame(height: ready ? measuredHeight : min(200, measuredHeight))
+        .onChange(of: measuredHeight) { _, newHeight in
+            if ready, newHeight > 0 {
+                onMeasuredHeightChange?(newHeight)
+            }
+        }
+        .frame(height: ready ? measuredHeight : (initialMeasuredHeight ?? min(200, measuredHeight)))
         .opacity(ready ? 1 : 0)
         .accessibilityHidden(!ready)
         .allowsHitTesting(ready)

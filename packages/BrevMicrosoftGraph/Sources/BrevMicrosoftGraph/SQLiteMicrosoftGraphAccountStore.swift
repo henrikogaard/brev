@@ -28,7 +28,9 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
     private static let folderDeltaScopeKey = "__folders__"
 
     private let lock = NSLock()
+    private let readLock = NSLock()
     private let database: OpaquePointer?
+    private var readDatabase: OpaquePointer?
     private let isInMemory: Bool
     private let cipher: LocalStoreCipher
 
@@ -85,8 +87,18 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
 
         do {
             try configureAndMigrate(onKeyRecovery: onKeyRecovery)
+            if !isInMemory {
+                var openedRead: OpaquePointer?
+                let readFlags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
+                if sqlite3_open_v2(databasePath, &openedRead, readFlags, nil) == SQLITE_OK, let openedRead {
+                    sqlite3_busy_timeout(openedRead, 3000)
+                    readDatabase = openedRead
+                } else {
+                    sqlite3_close(openedRead)
+                }
+            }
         } catch let error as MicrosoftGraphAccountStoreError {
-            // deinit closes the connection. It also runs when this initializer throws.
+            // deinit closes the connections. It also runs when this initializer throws.
             throw error
         } catch {
             throw MicrosoftGraphAccountStoreError.migrationFailed
@@ -94,7 +106,22 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
     }
 
     deinit {
+        if let readDatabase {
+            sqlite3_close(readDatabase)
+        }
         sqlite3_close(database)
+    }
+
+    private func withReadConnection<T>(_ operation: (OpaquePointer) throws -> T) throws -> T {
+        if let readDatabase {
+            return try readLock.withLock {
+                try operation(readDatabase)
+            }
+        }
+        return try lock.withLock {
+            guard let database else { throw MicrosoftGraphAccountStoreError.databaseFailure }
+            return try operation(database)
+        }
     }
 
     // MARK: Diagnostic helpers (for verification tests)
@@ -367,14 +394,14 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try validate(mailboxKey)
         try validate(folderID)
         guard limit > 0 else { return [] }
-        return try lock.withLock {
+        let blobs: [Data] = try withReadConnection { connection in
             let sincePredicate = since == nil ? "" : " AND received_at >= ?"
             let statement = try prepare("""
             SELECT header_json FROM graph_messages
             WHERE account_id = ? AND mailbox_key = ? AND folder_id = ?\(sincePredicate)
             ORDER BY received_at DESC, message_id ASC
             LIMIT ?;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             var index: Int32 = 1
             bind(accountID, to: statement, at: index)
@@ -388,8 +415,9 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
                 index += 1
             }
             sqlite3_bind_int64(statement, index, Int64(limit))
-            return try decodeHeaderRows(from: statement)
+            return try collectHeaderBlobs(from: statement)
         }
+        return try decodeHeaderBlobs(blobs)
     }
 
     public func messagesPage(
@@ -403,21 +431,22 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try validate(mailboxKey)
         try validate(folderID)
         guard limit > 0 else { return [] }
-        return try lock.withLock {
+        let blobs: [Data] = try withReadConnection { connection in
             let statement = try prepare("""
             SELECT header_json FROM graph_messages
             WHERE account_id = ? AND mailbox_key = ? AND folder_id = ?
             ORDER BY received_at DESC, message_id ASC
             LIMIT ? OFFSET ?;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             bind(mailboxKey, to: statement, at: 2)
             bind(folderID, to: statement, at: 3)
             sqlite3_bind_int64(statement, 4, Int64(limit))
             sqlite3_bind_int64(statement, 5, Int64(max(0, offset)))
-            return try decodeHeaderRows(from: statement)
+            return try collectHeaderBlobs(from: statement)
         }
+        return try decodeHeaderBlobs(blobs)
     }
 
     public func conversationMessages(
@@ -428,18 +457,19 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try validate(accountID)
         try validate(mailboxKey)
         try validate(conversationID)
-        return try lock.withLock {
+        let blobs: [Data] = try withReadConnection { connection in
             let statement = try prepare("""
             SELECT header_json FROM graph_messages
             WHERE account_id = ? AND mailbox_key = ? AND conversation_id = ?
             ORDER BY received_at ASC, message_id ASC;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             bind(mailboxKey, to: statement, at: 2)
             bind(conversationID, to: statement, at: 3)
-            return try decodeHeaderRows(from: statement)
+            return try collectHeaderBlobs(from: statement)
         }
+        return try decodeHeaderBlobs(blobs)
     }
 
     public func searchCachedMessages(
@@ -451,7 +481,7 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try validate(accountID)
         try validate(mailboxKey)
         guard limit > 0 else { return [] }
-        return try lock.withLock {
+        return try {
             var clauses = ["account_id = ?", "mailbox_key = ?"]
             var bindings: [SQLiteBinding] = [.text(accountID), .text(mailboxKey)]
 
@@ -486,34 +516,43 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             WHERE \(clauses.joined(separator: " AND "))
             ORDER BY received_at DESC, message_id ASC;
             """
-            let statement = try prepare(sql)
-            defer { sqlite3_finalize(statement) }
-            bindAll(bindings, to: statement)
+            let rawBlobs: [Data] = try withReadConnection { connection in
+                let statement = try prepare(sql, on: connection)
+                defer { sqlite3_finalize(statement) }
+                bindAll(bindings, to: statement)
+
+                var blobs: [Data] = []
+                var step = sqlite3_step(statement)
+                while step == SQLITE_ROW {
+                    guard let rawData = blob(statement, column: 0) else {
+                        throw MicrosoftGraphAccountStoreError.malformedStoredRecord
+                    }
+                    blobs.append(rawData)
+                    step = sqlite3_step(statement)
+                }
+                guard step == SQLITE_DONE else {
+                    throw MicrosoftGraphAccountStoreError.databaseFailure
+                }
+                return blobs
+            }
 
             let decoder = JSONDecoder()
+            let prepared = query.prepared()
             var matches: [MessageHeader] = []
-            var step = sqlite3_step(statement)
-            while step == SQLITE_ROW {
-                guard let rawData = blob(statement, column: 0) else {
-                    throw MicrosoftGraphAccountStoreError.malformedStoredRecord
-                }
+            for rawData in rawBlobs {
                 let data = try cipher.open(rawData)
                 guard let header = try? decoder.decode(MessageHeader.self, from: data) else {
                     throw MicrosoftGraphAccountStoreError.malformedStoredRecord
                 }
-                if query.matches(header) {
+                if prepared.matches(header) {
                     matches.append(header)
                     if matches.count >= limit {
                         break
                     }
                 }
-                step = sqlite3_step(statement)
-            }
-            guard step == SQLITE_DONE || matches.count >= limit else {
-                throw MicrosoftGraphAccountStoreError.databaseFailure
             }
             return matches
-        }
+        }()
     }
 
     public func updateMessageRead(
@@ -2069,23 +2108,36 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         }
     }
 
-    private func decodeHeaderRows(from statement: OpaquePointer) throws -> [MessageHeader] {
-        let decoder = JSONDecoder()
-        var headers: [MessageHeader] = []
+    private func collectHeaderBlobs(from statement: OpaquePointer) throws -> [Data] {
+        var blobs: [Data] = []
         var step = sqlite3_step(statement)
         while step == SQLITE_ROW {
             guard let rawData = blob(statement, column: 0) else {
                 throw MicrosoftGraphAccountStoreError.malformedStoredRecord
             }
+            blobs.append(rawData)
+            step = sqlite3_step(statement)
+        }
+        guard step == SQLITE_DONE else { throw MicrosoftGraphAccountStoreError.databaseFailure }
+        return blobs
+    }
+
+    private func decodeHeaderBlobs(_ blobs: [Data]) throws -> [MessageHeader] {
+        let decoder = JSONDecoder()
+        var headers: [MessageHeader] = []
+        headers.reserveCapacity(blobs.count)
+        for rawData in blobs {
             let data = try cipher.open(rawData)
             guard let header = try? decoder.decode(MessageHeader.self, from: data) else {
                 throw MicrosoftGraphAccountStoreError.malformedStoredRecord
             }
             headers.append(header)
-            step = sqlite3_step(statement)
         }
-        guard step == SQLITE_DONE else { throw MicrosoftGraphAccountStoreError.databaseFailure }
         return headers
+    }
+
+    private func decodeHeaderRows(from statement: OpaquePointer) throws -> [MessageHeader] {
+        try decodeHeaderBlobs(collectHeaderBlobs(from: statement))
     }
 
     private func begin() throws {
@@ -2100,10 +2152,10 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try execute("ROLLBACK;")
     }
 
-    private func prepare(_ sql: String) throws -> OpaquePointer {
-        guard let database else { throw MicrosoftGraphAccountStoreError.databaseFailure }
+    private func prepare(_ sql: String, on connection: OpaquePointer? = nil) throws -> OpaquePointer {
+        guard let target = connection ?? database else { throw MicrosoftGraphAccountStoreError.databaseFailure }
         var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+        guard sqlite3_prepare_v2(target, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
             throw MicrosoftGraphAccountStoreError.databaseFailure
         }
         return statement

@@ -332,18 +332,37 @@ public struct ComposeView: View {
     @State private var showFrom = false
     @State private var subject = ""
     @State private var editorBody = ComposeEditorBody(text: "", html: nil)
+    @State private var bodyEditRevision: UInt64 = 0
+    @State private var autoSaveCoalesceTask: Task<Void, Never>?
+    @State private var hasUnreconciledBodyEdit = false
     private var bodyText: String {
         get { editorBody.text }
-        nonmutating set { editorBody.text = newValue }
+        nonmutating set {
+            editorBody.text = newValue
+            bodyEditRevision &+= 1
+            hasUnreconciledBodyEdit = true
+        }
     }
 
     private var bodyHTML: String? {
         get { editorBody.html }
-        nonmutating set { editorBody.html = newValue }
+        nonmutating set {
+            editorBody.html = newValue
+            bodyEditRevision &+= 1
+        }
     }
 
-    @State private var bodySelection: ComposeBodyTextSelection?
-    @State private var bodyInsertionPoint: ComposeBodyInsertionPoint?
+    @State private var cursorBox = ComposeBodyCursorBox()
+    private var bodySelection: ComposeBodyTextSelection? {
+        get { cursorBox.selection }
+        nonmutating set { cursorBox.setSelection(newValue) }
+    }
+
+    private var bodyInsertionPoint: ComposeBodyInsertionPoint? {
+        get { cursorBox.insertionPoint }
+        nonmutating set { cursorBox.insertionPoint = newValue }
+    }
+
     @State private var isSending = false
     @State private var isSavingDraft = false
     @State private(set) var errorMessage: String?
@@ -993,16 +1012,20 @@ public struct ComposeView: View {
                 cancelAutoSaveDraftTask()
                 pendingUndoSendTask?.cancel()
             }
-            .onChange(of: autoSaveFingerprint) {
-                closeBaseline?.observe(autoSaveFingerprint)
-                scheduleAutoSaveAfterInactivity()
+            .onChange(of: autoSaveTriggerToken) {
+                scheduleCoalescedAutoSaveObservation()
             }
             .modifier(ComposeFileImporter(
                 isPickingFile: $isPickingFile,
                 insertImage: insertFileInline,
                 handleFilePick: handleFilePick
             ))
-            .brevComposeHandoff(payload: composeHandoffPayload, backend: selectedComposeBackend)
+            .brevComposeHandoff(
+                revision: handoffRevisionToken,
+                backend: selectedComposeBackend
+            ) {
+                composeHandoffPayload
+            }
             .modifier(ComposeAIConsentAlert(
                 showAIConsent: $showAIConsent,
                 aiEnabled: $aiEnabled,
@@ -1841,6 +1864,9 @@ public struct ComposeView: View {
         guard !restorationBlocksWork, dismissalBaseline != nil else { return false }
         // An autosave that still stages files has not read the text it will write.
         if inlineAttachmentSession.activeAutoSaveTask != nil { return true }
+        // While a body keystroke is coalescing inside the 250 ms debounce window,
+        // avoid running full-body SHA-256 on every keystroke for interactiveDismissDisabled.
+        if cachedBodyDirtyFlag && hasUnreconciledBodyEdit { return true }
         return inlineAttachmentSession.accountCopy.differs(
             from: ComposeAccountCopy.Version(
                 screen: autoSaveFingerprint,
@@ -1852,10 +1878,19 @@ public struct ComposeView: View {
         )
     }
 
+    @State private var cachedBodyDirtyFlag = false
+
     /// The screen differs from what this compose opened with.
     private var isEdited: Bool {
         guard !restorationBlocksWork, let dismissalBaseline else { return false }
-        if ComposeDismissalPolicy.isDirty(current: currentDismissalContent, baseline: dismissalBaseline) { return true }
+        if cachedBodyDirtyFlag && hasUnreconciledBodyEdit {
+            return true
+        }
+        return computeExactIsDirtyForDismissal(baseline: dismissalBaseline)
+    }
+
+    private func computeExactIsDirtyForDismissal(baseline: ComposeDismissalContent) -> Bool {
+        if ComposeDismissalPolicy.isDirty(current: currentDismissalContent, baseline: baseline) { return true }
         #if os(iOS)
         guard canSave || hasPersistedDraft else { return false }
         #endif
@@ -1864,8 +1899,19 @@ public struct ComposeView: View {
 
     /// Flush before deciding to close. Formatting may still be waiting for the editor's next HTML publication.
     func flushedDismissalState() -> ComposeDismissalState {
+        let hadPendingCoalesce = autoSaveCoalesceTask != nil
+        autoSaveCoalesceTask?.cancel()
+        autoSaveCoalesceTask = nil
         htmlPublicationFlushBox.performFlush()
-        closeBaseline?.observe(autoSaveFingerprint)
+        let fingerprint = autoSaveFingerprint
+        closeBaseline?.observe(fingerprint)
+        hasUnreconciledBodyEdit = false
+        if let dismissalBaseline {
+            cachedBodyDirtyFlag = computeExactIsDirtyForDismissal(baseline: dismissalBaseline)
+        }
+        if hadPendingCoalesce {
+            scheduleAutoSaveAfterInactivity()
+        }
         return dismissalState
     }
 
@@ -2027,6 +2073,10 @@ public struct ComposeView: View {
             carriesQuickReplyText: replyingTo != nil && restoredDraft == nil && prefill?.bodyText.isEmpty == false
         )
         closeBaseline = ComposeCloseBaseline(autoSaveFingerprint)
+        hasUnreconciledBodyEdit = false
+        if let dismissalBaseline {
+            cachedBodyDirtyFlag = computeExactIsDirtyForDismissal(baseline: dismissalBaseline)
+        }
     }
 
     #if os(iOS)
@@ -3405,10 +3455,32 @@ public struct ComposeView: View {
 
     private var composeBodyEditor: some View {
         ComposeBodyEditor(
-            text: $editorBody.text,
-            richHTML: $editorBody.html,
-            selection: $bodySelection,
-            insertionPoint: $bodyInsertionPoint,
+            text: Binding(
+                get: { editorBody.text },
+                set: { newValue in
+                    editorBody.text = newValue
+                    bodyEditRevision &+= 1
+                    hasUnreconciledBodyEdit = true
+                    if !cachedBodyDirtyFlag, let dismissalBaseline {
+                        cachedBodyDirtyFlag = computeExactIsDirtyForDismissal(baseline: dismissalBaseline)
+                    }
+                }
+            ),
+            richHTML: Binding(
+                get: { editorBody.html },
+                set: { newValue in
+                    editorBody.html = newValue
+                    bodyEditRevision &+= 1
+                }
+            ),
+            selection: Binding(
+                get: { cursorBox.selection },
+                set: { cursorBox.setSelection($0) }
+            ),
+            insertionPoint: Binding(
+                get: { cursorBox.insertionPoint },
+                set: { cursorBox.insertionPoint = $0 }
+            ),
             bodyFormat: composeBodyFormat,
             appearance: bodyAppearance,
             htmlPublicationFlushBox: htmlPublicationFlushBox,
@@ -3812,46 +3884,48 @@ public struct ComposeView: View {
     }
 
     private func aiPreviewActions(_ preview: ComposeAIPreviewState) -> some View {
-        HStack(spacing: BrevSpacing.sm) {
-            if preview.generatedText != nil {
-                Button(preview.replaceActionTitle) {
-                    applyAIPreview(.replaceTarget)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!canApplyAIPreview(preview, action: .replaceTarget))
+        ObservationScope {
+            HStack(spacing: BrevSpacing.sm) {
+                if preview.generatedText != nil {
+                    Button(preview.replaceActionTitle) {
+                        applyAIPreview(.replaceTarget)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canApplyAIPreview(preview, action: .replaceTarget))
 
-                if preview.applyTarget == .body, bodyInsertionPoint != nil {
-                    Button(String(localized: "Insert at Cursor", bundle: .module)) {
-                        applyAIPreview(.insertAtCursor)
+                    if preview.applyTarget == .body, bodyInsertionPoint != nil {
+                        Button(String(localized: "Insert at Cursor", bundle: .module)) {
+                            applyAIPreview(.insertAtCursor)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(!canApplyAIPreview(preview, action: .insertAtCursor))
+                    }
+
+                    Button(String(localized: "Copy", bundle: .module)) {
+                        if let text = preview.copyText {
+                            copyToPasteboard(text)
+                        }
                     }
                     .buttonStyle(.bordered)
-                    .disabled(!canApplyAIPreview(preview, action: .insertAtCursor))
                 }
 
-                Button(String(localized: "Copy", bundle: .module)) {
-                    if let text = preview.copyText {
-                        copyToPasteboard(text)
-                    }
+                Spacer()
+
+                Button(String(localized: "Try Again", bundle: .module)) {
+                    retryAIPreview(preview)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!preview.canRetry(
+                    currentBodyText: bodyText,
+                    currentSelection: bodySelection,
+                    currentSubject: subject
+                ) || isAIWorking)
+
+                Button(String(localized: "Cancel", bundle: .module)) {
+                    cancelAIPreview()
                 }
                 .buttonStyle(.bordered)
             }
-
-            Spacer()
-
-            Button(String(localized: "Try Again", bundle: .module)) {
-                retryAIPreview(preview)
-            }
-            .buttonStyle(.bordered)
-            .disabled(!preview.canRetry(
-                currentBodyText: bodyText,
-                currentSelection: bodySelection,
-                currentSubject: subject
-            ) || isAIWorking)
-
-            Button(String(localized: "Cancel", bundle: .module)) {
-                cancelAIPreview()
-            }
-            .buttonStyle(.bordered)
         }
     }
 
@@ -4221,7 +4295,7 @@ public struct ComposeView: View {
                 }
                 .disabled(disabledReason(for: aiAction) != nil)
             }
-            if bodySelection != nil {
+            if cursorBox.selection != nil {
                 Divider()
                 Menu(String(localized: "Rewrite Selection", bundle: .module)) {
                     selectedTextAIButtons(backend: aiBackend)
@@ -4253,10 +4327,12 @@ public struct ComposeView: View {
 
     @ViewBuilder
     private var selectedTextAIContextMenu: some View {
-        if let aiBackend, aiAvailability.providerUnavailableReason == nil, aiWriterSettings.isAvailable {
-            selectedTextAIButtons(backend: aiBackend)
-            Divider()
-            Text(aiBackend.transparencyLabel)
+        ObservationScope {
+            if let aiBackend, aiAvailability.providerUnavailableReason == nil, aiWriterSettings.isAvailable {
+                selectedTextAIButtons(backend: aiBackend)
+                Divider()
+                Text(aiBackend.transparencyLabel)
+            }
         }
     }
 
@@ -5484,7 +5560,7 @@ public struct ComposeView: View {
 
     /// An autosave waits for a pause in typing; tests read it.
     var isAutoSaveScheduled: Bool {
-        autoSaveDraftTask != nil
+        autoSaveDraftTask != nil || autoSaveCoalesceTask != nil
     }
 
     var hasFailedAttachment: Bool {
@@ -6008,6 +6084,94 @@ public struct ComposeView: View {
         OutboundMessageSecurityMode(signing: signMessage, encrypting: encryptMessage)
     }
 
+    private struct ComposeAutoSaveTriggerToken: Equatable {
+        let senderID: String
+        let identityID: String?
+        let to: [String]
+        let toInputText: String
+        let cc: [String]
+        let ccInputText: String
+        let bcc: [String]
+        let bccInputText: String
+        let subject: String
+        let bodyEditRevision: UInt64
+        let bodyFormat: ComposeBodyFormat
+        let attachmentCount: Int
+        let inlineImageCount: Int
+        let requestReadReceipt: Bool
+        let remindIfNoReply: Bool
+        let scheduledFor: Date?
+        let securityMode: OutboundMessageSecurityMode
+    }
+
+    private struct ComposeHandoffRevisionToken: Equatable {
+        let accountID: String
+        let to: [String]
+        let toInputText: String
+        let cc: [String]
+        let ccInputText: String
+        let bcc: [String]
+        let bccInputText: String
+        let subject: String
+        let bodyEditRevision: UInt64
+    }
+
+    private var autoSaveTriggerToken: ComposeAutoSaveTriggerToken {
+        ComposeAutoSaveTriggerToken(
+            senderID: selectedSenderID,
+            identityID: selectedAliasID,
+            to: to,
+            toInputText: toInputText,
+            cc: cc,
+            ccInputText: ccInputText,
+            bcc: bcc,
+            bccInputText: bccInputText,
+            subject: subject,
+            bodyEditRevision: bodyEditRevision,
+            bodyFormat: composeBodyFormat,
+            attachmentCount: pendingAttachments.count,
+            inlineImageCount: inlineImageRegistry.staged.count,
+            requestReadReceipt: requestReadReceipt,
+            remindIfNoReply: remindIfNoReply,
+            scheduledFor: scheduledSendDate,
+            securityMode: selectedSecurityMode
+        )
+    }
+
+    private var handoffRevisionToken: ComposeHandoffRevisionToken {
+        ComposeHandoffRevisionToken(
+            accountID: selectedComposeBackend.account.id,
+            to: to,
+            toInputText: toInputText,
+            cc: cc,
+            ccInputText: ccInputText,
+            bcc: bcc,
+            bccInputText: bccInputText,
+            subject: subject,
+            bodyEditRevision: bodyEditRevision
+        )
+    }
+
+    private func scheduleCoalescedAutoSaveObservation() {
+        autoSaveCoalesceTask?.cancel()
+        autoSaveCoalesceTask = Task { @MainActor in
+            do {
+                try await Task.sleep(for: .milliseconds(250))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            autoSaveCoalesceTask = nil
+            let fingerprint = autoSaveFingerprint
+            closeBaseline?.observe(fingerprint)
+            hasUnreconciledBodyEdit = false
+            if let dismissalBaseline {
+                cachedBodyDirtyFlag = computeExactIsDirtyForDismissal(baseline: dismissalBaseline)
+            }
+            scheduleAutoSaveAfterInactivity()
+        }
+    }
+
     private var autoSaveFingerprint: ComposeAutoSaveFingerprint {
         ComposeAutoSaveFingerprint(
             senderID: selectedSenderID,
@@ -6052,6 +6216,8 @@ public struct ComposeView: View {
     }
 
     private func cancelAutoSaveDraftTask() {
+        autoSaveCoalesceTask?.cancel()
+        autoSaveCoalesceTask = nil
         autoSaveDraftTask?.cancel()
         autoSaveDraftTask = nil
     }

@@ -49,7 +49,9 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     let currentSchemaVersion = 12
 
     private let lock = NSLock()
+    private let readLock = NSLock()
     private let db: OpaquePointer?
+    private var readDB: OpaquePointer?
     private let databaseURL: URL
     private let cipher: LocalStoreCipher
     private var conversationCandidateQueryCountStorage = 0
@@ -103,10 +105,35 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         sqlite3_busy_timeout(ptr, 3000)
         try applyPragmas()
         try migrateIfNeeded()
+
+        if databaseURL.path != ":memory:" {
+            var readPtr: OpaquePointer?
+            let readFlags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
+            if sqlite3_open_v2(databaseURL.path, &readPtr, readFlags, nil) == SQLITE_OK, let readPtr {
+                sqlite3_busy_timeout(readPtr, 3000)
+                readDB = readPtr
+            } else {
+                sqlite3_close(readPtr)
+            }
+        }
     }
 
     deinit {
+        if let readDB {
+            sqlite3_close(readDB)
+        }
         sqlite3_close(db)
+    }
+
+    private func withReadConnection<T>(_ operation: (OpaquePointer?) throws -> T) rethrows -> T {
+        if let readDB {
+            return try readLock.withLock {
+                try operation(readDB)
+            }
+        }
+        return try lock.withLock {
+            try operation(db)
+        }
     }
 
     // MARK: Default URL
@@ -582,14 +609,30 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         limit: Int,
         offset: Int
     ) -> [MessageHeader] {
-        lock.withLock {
-            headersUnlocked(
-                accountID: accountID,
-                folderID: folderID,
-                limit: limit,
-                offset: offset
-            )
+        let blobs: [Data] = withReadConnection { connection in
+            var stmt: OpaquePointer?
+            let sql = """
+                SELECT header_json FROM message_headers
+                WHERE account_id = ? AND folder_id = ?
+                ORDER BY date_ts DESC, uid DESC
+                LIMIT ? OFFSET ?;
+            """
+            guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+            defer { sqlite3_finalize(stmt) }
+
+            sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
+            sqlite3_bind_text(stmt, 2, folderID, -1, Self.transient)
+            sqlite3_bind_int64(stmt, 3, Int64(limit))
+            sqlite3_bind_int64(stmt, 4, Int64(offset))
+
+            var rawRows: [Data] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                guard let bytes = sqlite3_column_blob(stmt, 0) else { continue }
+                rawRows.append(Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0))))
+            }
+            return rawRows
         }
+        return blobs.compactMap { try? decodeStoredHeader($0) }
     }
 
     func upsertHeaders(_ headers: [MessageHeader], accountID: String) throws {
@@ -959,7 +1002,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     }
 
     func selectIMAPHeaders(_ selection: IMAPHeaderSelection, accountID: String, folderID: String) throws -> [MessageHeader] {
-        try lock.withLock {
+        let blobs: [Data] = try withReadConnection { connection in
             let predicate: String
             var extra: Binding?
             switch selection {
@@ -989,7 +1032,10 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                 sql = "SELECT h.header_json FROM message_headers h WHERE h.account_id = ? AND h.folder_id = ? AND \(predicate) ORDER BY h.date_ts DESC, h.uid DESC;"
             }
             var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { throw SyncStoreError.prepareFailed(errMsg()) }
+            guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else {
+                let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
+                throw SyncStoreError.prepareFailed(message)
+            }
             defer { sqlite3_finalize(stmt) }
             sqlite3_bind_text(stmt, 1, accountID, -1, Self.transient)
             sqlite3_bind_text(stmt, 2, folderID, -1, Self.transient)
@@ -998,25 +1044,33 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             case .int64(let value): sqlite3_bind_int64(stmt, 3, value)
             default: break
             }
-            var result: [MessageHeader] = []
+            var rawRows: [Data] = []
             var step = sqlite3_step(stmt)
             while step == SQLITE_ROW {
                 guard let bytes = sqlite3_column_blob(stmt, 0) else { throw SyncStoreError.executeFailed("Missing header bytes") }
-                let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))
-                let header = try decodeStoredHeader(data)
-                // date_ts truncates toward zero; filter boundary candidates with the original date.
-                switch selection {
-                case .olderThan(let cutoff):
-                    if header.date < cutoff { result.append(header) }
-                case .invalidDates:
-                    if header.date == .distantPast { result.append(header) }
-                default: result.append(header)
-                }
+                rawRows.append(Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0))))
                 step = sqlite3_step(stmt)
             }
-            guard step == SQLITE_DONE else { throw SyncStoreError.executeFailed(errMsg()) }
-            return result
+            guard step == SQLITE_DONE else {
+                let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
+                throw SyncStoreError.executeFailed(message)
+            }
+            return rawRows
         }
+        var result: [MessageHeader] = []
+        result.reserveCapacity(blobs.count)
+        for data in blobs {
+            let header = try decodeStoredHeader(data)
+            // date_ts truncates toward zero; filter boundary candidates with the original date.
+            switch selection {
+            case .olderThan(let cutoff):
+                if header.date < cutoff { result.append(header) }
+            case .invalidDates:
+                if header.date == .distantPast { result.append(header) }
+            default: result.append(header)
+            }
+        }
+        return result
     }
 
     // Reads one page window's rows from its membership table outward. Filtering every folder row
@@ -1365,7 +1419,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
 
     /// Reads and decrypts a cached message body, throwing `LocalStoreCipherError` when a `BRV1` blob fails authentication.
     func bodyStrict(accountID: String, messageID: MessageHeader.ID, requiresOriginal: Bool = false) throws -> Data? {
-        try lock.withLock {
+        let stored: Data? = try withReadConnection { connection in
             var stmt: OpaquePointer?
             let sql = """
                 SELECT raw_source FROM message_bodies
@@ -1374,8 +1428,9 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                     WHERE r.account_id = message_bodies.account_id AND r.message_id = message_bodies.message_id AND r.source_confirmed = 0)
                 LIMIT 1;
             """
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
-                throw SyncStoreError.prepareFailed(errMsg())
+            guard sqlite3_prepare_v2(connection, sql, -1, &stmt, nil) == SQLITE_OK else {
+                let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
+                throw SyncStoreError.prepareFailed(message)
             }
             defer { sqlite3_finalize(stmt) }
 
@@ -1384,11 +1439,15 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             sqlite3_bind_int(stmt, 3, requiresOriginal ? 1 : 0)
             let step = sqlite3_step(stmt)
             if step == SQLITE_DONE { return nil }
-            guard step == SQLITE_ROW else { throw SyncStoreError.executeFailed(errMsg()) }
+            guard step == SQLITE_ROW else {
+                let message = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown"
+                throw SyncStoreError.executeFailed(message)
+            }
             guard let bytes = sqlite3_column_blob(stmt, 0) else { return nil }
-            let stored = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))
-            return try openBlob(stored)
+            return Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))
         }
+        guard let stored else { return nil }
+        return try openBlob(stored)
     }
 
     func storeBody(_ data: Data, accountID: String, messageID: MessageHeader.ID) throws {
