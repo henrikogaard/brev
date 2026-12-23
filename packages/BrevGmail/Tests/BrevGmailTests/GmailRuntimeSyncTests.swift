@@ -307,7 +307,11 @@ struct GmailRuntimeSyncTests {
         let consumer = Task {
             for await _ in stream {}
         }
-        try await Task.sleep(for: .milliseconds(160))
+        // A busy CI machine can start the first poll late, so wait for it instead of a fixed time.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while await client.historyCalls() <= baselineHistoryCalls, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         let afterPollCalls = await client.historyCalls()
         #expect(afterPollCalls > baselineHistoryCalls)
 
