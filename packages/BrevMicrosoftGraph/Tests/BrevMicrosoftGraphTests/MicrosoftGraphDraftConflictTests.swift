@@ -917,8 +917,9 @@ extension MicrosoftGraphLocalDraftTests {
         #expect(try await Self.open("local", in: restored)?.htmlBody == "<p>Newer</p>")
         // The other app may have sent it.
         #expect(await restored.client.calls("sendMail").isEmpty)
+        let opened = try #require(try await Self.open("local", in: restored))
         #expect(await Self.backendError {
-            _ = try await restored.backend.send(draft: #require(Self.open("local", in: restored)), sourceID: fixture.source)
+            _ = try await restored.backend.send(draft: opened, sourceID: fixture.source)
         }?.localizedDescription.contains("Check Sent") == true)
     }
 
