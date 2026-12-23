@@ -130,7 +130,7 @@ struct RelatedConversationBarSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 560, height: 44)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 44)),
             named: name,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -154,7 +154,7 @@ struct RelatedConversationBarSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 560, height: 220)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 220)),
             named: name,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

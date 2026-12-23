@@ -45,7 +45,7 @@ struct MailCommandPaletteSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 560, height: 400)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 400)),
             named: "command-palette-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

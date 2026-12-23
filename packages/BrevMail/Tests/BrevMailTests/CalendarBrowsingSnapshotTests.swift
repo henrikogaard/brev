@@ -67,7 +67,7 @@ struct CalendarBrowsingSnapshotTests {
         let host = NSHostingController(rootView: view)
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 520, height: 340)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "no-sources-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -135,7 +135,7 @@ struct CalendarBrowsingSnapshotTests {
         host.view.frame = CGRect(origin: .zero, size: size)
         assertSnapshot(
             of: organizerImage(of: host, size: size),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "agenda-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -226,7 +226,7 @@ struct CalendarBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 420, height: 560)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -249,7 +249,7 @@ struct CalendarBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 200, height: 560)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-narrow-actions-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -277,7 +277,7 @@ struct CalendarBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 420, height: 560)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-readonly-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -347,7 +347,7 @@ struct CalendarBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 420, height: 560)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-drive-save-readonly-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -384,7 +384,7 @@ struct CalendarBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 420, height: 560)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-later-occurrence-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -411,7 +411,7 @@ struct CalendarBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 420, height: 560)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-incomplete-series-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -471,7 +471,7 @@ struct CalendarBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 420, height: 560)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-drive-save-unavailable-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

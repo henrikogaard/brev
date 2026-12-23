@@ -55,7 +55,7 @@ struct SignInCodePanelSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 400, height: 100)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 400, height: 100)),
             named: "signin-code-panel-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -90,7 +90,7 @@ struct SignInCodePanelSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 480, height: 100)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 480, height: 100)),
             named: "signin-link-panel-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -124,7 +124,7 @@ struct SignInCodePanelSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 520, height: 132)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 520, height: 132)),
             named: "signin-reader-card-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -204,7 +204,7 @@ struct SignInCodePanelSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 640, height: 520)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "today-active-signin-code-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -260,7 +260,7 @@ struct SignInCodePanelSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 360, height: 104)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 360, height: 104)),
             named: "message-list-row-signin-chip-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

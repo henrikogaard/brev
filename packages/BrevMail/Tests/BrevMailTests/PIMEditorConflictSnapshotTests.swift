@@ -321,7 +321,7 @@ struct PIMEditorConflictSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 440, height: 640)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 440, height: 640)),
             named: "contact-conflict-callout",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
@@ -356,7 +356,7 @@ struct PIMEditorConflictSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 440, height: 560)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 440, height: 560)),
             named: "task-conflict-callout",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil

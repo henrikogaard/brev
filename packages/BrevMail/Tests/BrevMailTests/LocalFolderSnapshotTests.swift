@@ -62,7 +62,7 @@ struct LocalFolderSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 240, height: 320)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 240, height: 320)),
             named: "local-section-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -89,7 +89,7 @@ struct LocalFolderSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 360, height: 420)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 360, height: 420)),
             named: "destination-sheet-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

@@ -76,11 +76,12 @@ struct MessagePropertiesPresentationTests {
     @Test("dateText honors an explicit time zone")
     func dateTextHonorsExplicitTimeZone() throws {
         let date = Date(timeIntervalSince1970: 1_779_960_600)
+        let locale = Locale(identifier: "en_US")
         let utc = try #require(TimeZone(secondsFromGMT: 0))
         let oslo = try #require(TimeZone(identifier: "Europe/Oslo"))
 
-        let utcText = MessagePropertiesPresentation.dateText(for: date, timeZone: utc)
-        let osloText = MessagePropertiesPresentation.dateText(for: date, timeZone: oslo)
+        let utcText = MessagePropertiesPresentation.dateText(for: date, locale: locale, timeZone: utc)
+        let osloText = MessagePropertiesPresentation.dateText(for: date, locale: locale, timeZone: oslo)
 
         #expect(utcText != osloText)
         #expect(utcText.contains("9:30"))

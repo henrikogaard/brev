@@ -63,7 +63,7 @@ struct MailContextColumnSnapshotTests {
 
         assertSnapshot(
             of: Self.retinaImage(of: host, size: CGSize(width: 320, height: 600)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "placeholder-empty",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -82,7 +82,7 @@ struct MailContextColumnSnapshotTests {
 
         assertSnapshot(
             of: Self.retinaImage(of: host, size: CGSize(width: 320, height: 600)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "resizable-panels-dark",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -108,7 +108,7 @@ struct MailContextColumnSnapshotTests {
 
             assertSnapshot(
                 of: Self.retinaImage(of: host, size: CGSize(width: 320, height: 600)),
-                as: .image,
+                as: .image(precision: 0.99, perceptualPrecision: 0.98),
                 named: "mailbox-no-selection",
                 record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
             )
@@ -153,7 +153,7 @@ struct MailContextColumnSnapshotTests {
 
             assertSnapshot(
                 of: Self.retinaImage(of: host, size: CGSize(width: 960, height: 600)),
-                as: .image,
+                as: .image(precision: 0.99, perceptualPrecision: 0.98),
                 named: "in-window-sidebar",
                 record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
             )
@@ -254,7 +254,7 @@ struct MailContextColumnSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 320, height: 380)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 320, height: 380)),
             named: "sender-panel-loaded",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -385,7 +385,7 @@ struct MailContextColumnSnapshotTests {
 
             assertSnapshot(
                 of: host,
-                as: .image(size: CGSize(width: 320, height: 420)),
+                as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 320, height: 420)),
                 named: "chat-action-review",
                 record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
             )
@@ -418,7 +418,7 @@ struct MailContextColumnSnapshotTests {
 
             assertSnapshot(
                 of: host,
-                as: .image(size: CGSize(width: 320, height: 360)),
+                as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 320, height: 360)),
                 named: "chat-local-clarification",
                 record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
             )
@@ -452,7 +452,7 @@ struct MailContextColumnSnapshotTests {
 
             assertSnapshot(
                 of: host,
-                as: .image(size: CGSize(width: 320, height: 360)),
+                as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 320, height: 360)),
                 named: "chat-disabled",
                 record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
             )

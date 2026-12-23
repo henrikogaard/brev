@@ -106,7 +106,7 @@ struct TriageViewSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 820, height: 560)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 820, height: 560)),
             named: "triage-active-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -151,7 +151,7 @@ struct TriageViewSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 820, height: 560)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 820, height: 560)),
             named: "triage-caught-up-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

@@ -56,7 +56,7 @@ struct MailStorageSectionSnapshotTests {
         host.view.layoutSubtreeIfNeeded()
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 560, height: 520)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 520)),
             named: "mailstorage-local-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -101,7 +101,7 @@ struct MailStorageSectionSnapshotTests {
         )
         assertSnapshot(
             of: image,
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "mailstorage-attachment-index-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

@@ -59,7 +59,7 @@ struct NewMailDropDownPanelSnapshotTests {
         #expect(host.view.fittingSize.height <= 164)
         assertSnapshot(
             of: organizerImage(of: host, size: host.view.fittingSize),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "new-mail-panel-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

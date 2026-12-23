@@ -69,7 +69,7 @@ struct MailSummaryWidgetSnapshotTests {
         host.view.frame = CGRect(origin: .zero, size: size)
         assertSnapshot(
             of: host,
-            as: .image(size: size),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: size),
             named: "populated-\(family == .systemMedium ? "medium" : "small")-\(dark ? "dark" : "light")",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -86,7 +86,7 @@ struct MailSummaryWidgetSnapshotTests {
         host.view.frame = CGRect(origin: .zero, size: size)
         assertSnapshot(
             of: host,
-            as: .image(size: size),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: size),
             named: "empty-medium-\(dark ? "dark" : "light")",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

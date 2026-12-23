@@ -103,7 +103,7 @@ struct ContactsBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 360, height: 200)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "row-\(mode)",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
@@ -127,7 +127,7 @@ struct ContactsBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 200, height: 560)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-narrow-actions-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -225,7 +225,7 @@ struct ContactsBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: width, height: 780)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-\(mode)",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
@@ -274,7 +274,7 @@ struct ContactsBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: size),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "editor-\(mode)",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil

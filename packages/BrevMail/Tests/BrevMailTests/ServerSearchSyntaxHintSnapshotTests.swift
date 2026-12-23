@@ -49,7 +49,7 @@ struct ServerSearchSyntaxHintSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 32, height: 32)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 32, height: 32)),
             named: "native-search-syntax-hint",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

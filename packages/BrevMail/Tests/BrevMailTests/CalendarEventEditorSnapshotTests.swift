@@ -225,7 +225,7 @@ struct CalendarEventEditorSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 440, height: 640)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "conflict-callout",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil

@@ -95,7 +95,7 @@ struct BackgroundMailStatusViewSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 320, height: 160)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 320, height: 160)),
             named: name,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

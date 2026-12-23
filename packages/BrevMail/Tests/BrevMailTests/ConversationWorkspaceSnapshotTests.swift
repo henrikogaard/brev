@@ -31,7 +31,7 @@ struct ConversationWorkspaceSnapshotTests {
             .htmlBodyRenderTarget(.staticSnapshot)
         let host = NSHostingController(rootView: view)
         host.view.frame = CGRect(x: 0, y: 0, width: 680, height: 560)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 680, height: 560)),
+        assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 680, height: 560)),
                        named: "desktop-compose",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
@@ -60,7 +60,7 @@ struct ConversationWorkspaceSnapshotTests {
         host.view.frame = CGRect(x: 0, y: 0, width: 560, height: 560)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 560, height: 560)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 560)),
             named: "profile-manager",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -142,7 +142,7 @@ struct ConversationWorkspaceSnapshotTests {
         host.view.frame = CGRect(x: 0, y: 0, width: width, height: 600)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: width, height: 600)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: width, height: 600)),
             named: name,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

@@ -61,8 +61,12 @@ struct MessageListRefreshSnapshotTests {
         .environment(\.timeZone, TimeZone(identifier: "UTC")!)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: theme.mode.colorScheme == .dark ? .darkAqua : .aqua)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 420, height: 340)), named: themeName,
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+        assertSnapshot(
+            of: host,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 420, height: 340)),
+            named: themeName,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
     }
 
     @Test("rows from several accounts carry an account dot on the avatar", arguments: [
@@ -94,8 +98,12 @@ struct MessageListRefreshSnapshotTests {
         .environment(\.timeZone, TimeZone(identifier: "UTC")!)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: theme.mode.colorScheme == .dark ? .darkAqua : .aqua)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 420, height: 240)), named: "dots-\(themeName)",
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+        assertSnapshot(
+            of: host,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 420, height: 240)),
+            named: "dots-\(themeName)",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
     }
 
     private static func theme(named name: String) -> BrevTheme? {

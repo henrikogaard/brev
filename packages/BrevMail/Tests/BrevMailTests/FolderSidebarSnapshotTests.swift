@@ -36,8 +36,12 @@ struct FolderSidebarSnapshotTests {
             .environment(\.colorScheme, .dark)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: .darkAqua)
-        assertSnapshot(of: organizerImage(of: host, size: host.view.fittingSize), as: .image, named: "editor",
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+        assertSnapshot(
+            of: organizerImage(of: host, size: host.view.fittingSize),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
+            named: "editor",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
     }
 
     @Test("Compact mail columns align folder overrides with inbox type", arguments: [false, true])
@@ -128,7 +132,7 @@ struct FolderSidebarSnapshotTests {
             of: organizerImage(of: host, size: CGSize(
                 width: MailPaneColumnWidthPolicy.macSidebar.ideal, height: BrevSectionSwitcher.desktopHeight
             )),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

@@ -42,9 +42,10 @@ enum MessagePropertiesPresentation {
     /// The default localized date string used for the Date row.
     static func dateText(
         for date: Date,
+        locale: Locale = .autoupdatingCurrent,
         timeZone: TimeZone = .autoupdatingCurrent
     ) -> String {
-        var style = Date.FormatStyle(date: .long, time: .shortened)
+        var style = Date.FormatStyle(date: .long, time: .shortened, locale: locale)
         style.timeZone = timeZone
         return date.formatted(style)
     }

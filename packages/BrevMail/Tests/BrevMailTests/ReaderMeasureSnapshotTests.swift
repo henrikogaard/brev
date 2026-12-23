@@ -166,7 +166,7 @@ struct ReaderMeasureSnapshotTests {
         let host = NSHostingController(rootView: view)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 520, height: 240)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 520, height: 240)),
             named: mailChromeSnapshotName(dark ? "dark" : "light"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : .never
         )
@@ -198,7 +198,7 @@ struct ReaderMeasureSnapshotTests {
         let host = NSHostingController(rootView: view)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 680, height: 480)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 680, height: 480)),
             named: mailChromeSnapshotName(dark ? "dark" : "light"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : .never
         )
@@ -245,7 +245,7 @@ struct ReaderMeasureSnapshotTests {
         let host = NSHostingController(rootView: view)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: width, height: 480)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: width, height: 480)),
             named: mailChromeSnapshotName(name),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : .never
         )

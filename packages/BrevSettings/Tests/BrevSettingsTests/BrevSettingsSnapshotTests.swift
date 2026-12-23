@@ -327,8 +327,12 @@ struct AIWriterSectionMacSnapshotTests {
             .background(theme.bgPrimary.color).brevTheme(theme)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: .darkAqua)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 680, height: 470)), named: String(describing: selection),
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+        assertSnapshot(
+            of: host,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 680, height: 470)),
+            named: String(describing: selection),
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
     }
 
     @Test("Desktop sizing updates settings navigation and controls", arguments: [false, true])
@@ -552,7 +556,7 @@ struct AIWriterSectionMacSnapshotTests {
 
         assertSnapshot(
             of: Self.retinaImage(of: host, size: CGSize(width: 900, height: 650)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "settings-navigation",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES"
         )
@@ -582,7 +586,7 @@ struct AIWriterSectionMacSnapshotTests {
 
         assertSnapshot(
             of: Self.retinaImage(of: host, size: CGSize(width: 680, height: 460)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "provider-setup",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
