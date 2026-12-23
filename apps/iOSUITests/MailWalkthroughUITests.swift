@@ -48,6 +48,7 @@ final class MailWalkthroughUITests: XCTestCase {
 
     private var app = XCUIApplication()
     private var unnamedElements: [String] = []
+    private var awaitingInitialRootScreen = false
 
     // MARK: - Tests
 
@@ -259,18 +260,32 @@ final class MailWalkthroughUITests: XCTestCase {
             "-mail.home.openAtLaunch", "NO"
         ] + arguments
         app.launch()
+        awaitingInitialRootScreen = true
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 30), "Brev did not open its main window")
     }
 
     /// Goes back until the mailbox list is on screen.
     private func showMailboxes() throws {
         let home = app.descendants(matching: .any)["mail.home"].firstMatch
-        for _ in 0 ..< 5 {
-            if home.waitForExistence(timeout: 8) { return }
-            let back = app.navigationBars.buttons.firstMatch
-            guard back.waitForExistence(timeout: 5) else { break }
-            back.tap()
+        if awaitingInitialRootScreen {
+            awaitingInitialRootScreen = false
+            if home.waitForExistence(timeout: 30) { return }
         }
-        XCTAssertTrue(home.exists, "The mailbox list is not reachable")
+        if home.exists { return }
+        for _ in 0 ..< 5 {
+            if home.waitForExistence(timeout: 2) { return }
+            let explicitBack = app.navigationBars.buttons.matching(
+                NSPredicate(
+                    format: "identifier == 'BackButton' OR label IN {'Back', 'Mailboxes', 'Postkasser', 'Inbox', 'Innboks', 'Done', 'Ferdig', 'Close', 'Lukk', 'Cancel', 'Avbryt'}"
+                )
+            ).firstMatch
+            let back = explicitBack.exists ? explicitBack : app.navigationBars.buttons.firstMatch
+            guard !home.exists, back.waitForExistence(timeout: 5) else { break }
+            if home.exists { return }
+            back.tap()
+            if home.waitForExistence(timeout: 3) { return }
+        }
+        XCTAssertTrue(home.waitForExistence(timeout: 15), "The mailbox list is not reachable")
     }
 
     /// Opens a mailbox by its exact name. The private account comes first and starts expanded.

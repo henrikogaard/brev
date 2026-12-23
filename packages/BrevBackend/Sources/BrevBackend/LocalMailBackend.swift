@@ -544,16 +544,19 @@ public final class LocalMailBackend: MailBackend, MailImporting, @unchecked Send
     }
 
     /// Searches the shared local index under the local account ID; falls back
-    /// to an in-memory header scan when no index is wired (tests, previews).
+    /// to a pre-normalized header scan when no index is wired (tests, previews).
     public func search(_ query: SearchQuery) async throws -> [MessageHeader] {
         if let localSearchIndex {
             return await localSearchIndex.search(query, account: account)
         }
+        let prepared = query.prepared()
+        let scopedFolders = query.folderScope
         var all: [MessageHeader] = []
         for record in try await store.folders() {
+            if let scopedFolders, !scopedFolders.contains(record.id) { continue }
             all += try await sortedHeaders(in: record.id)
         }
-        return all.filter { query.matches($0) }
+        return all.filter { prepared.matches($0) }
     }
 
     // MARK: - Helpers

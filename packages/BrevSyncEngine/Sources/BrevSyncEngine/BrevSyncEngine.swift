@@ -125,8 +125,10 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
     }
 
     /// Walks only indexed reply links, with explicit partial coverage when work is bounded.
-    public func cachedConversation(around anchor: ConversationMember,
-                                   excludingFolderIDs: Set<Folder.ID>) async throws -> ConversationSnapshot {
+    public nonisolated func cachedConversation(
+        around anchor: ConversationMember,
+        excludingFolderIDs: Set<Folder.ID>
+    ) async throws -> ConversationSnapshot {
         guard anchor.sourceID.accountID == anchor.sourceID.mailboxID else {
             throw ConversationLookupError.foreignSource
         }
@@ -199,7 +201,7 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
                                         ambiguousIdentifiers: resolved.ambiguousIdentifiers)
     }
 
-    private func validateConversationGeneration(_ member: ConversationMember) async throws {
+    private nonisolated func validateConversationGeneration(_ member: ConversationMember) async throws {
         guard let expected = member.folderGeneration else { return }
         let state = await store.syncState(accountID: member.sourceID.accountID, folderID: member.header.folderID)
         guard let current = state?.uidValidity, UInt64(exactly: current) == expected else {
@@ -209,7 +211,7 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
 
     // MARK: SyncEngineProtocol — reading cached data
 
-    public func cachedHeaders(
+    public nonisolated func cachedHeaders(
         for folder: Folder,
         account: BrevAccount,
         pageToken: String?
@@ -243,14 +245,14 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
         return (headers: fetched, nextPageToken: nil)
     }
 
-    public func cachedBody(
+    public nonisolated func cachedBody(
         for messageID: MessageHeader.ID,
         account: BrevAccount
     ) async -> Data? {
         await store.body(accountID: account.id, messageID: messageID)
     }
 
-    public func cachedRawMessage(
+    public nonisolated func cachedRawMessage(
         for messageID: MessageHeader.ID,
         account: BrevAccount
     ) async -> Data? {
@@ -258,7 +260,7 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
     }
 
     /// Returns source bytes only when the cache records their original MIME provenance.
-    public func cachedOriginalRawMessage(for messageID: MessageHeader.ID, account: BrevAccount) async -> Data? {
+    public nonisolated func cachedOriginalRawMessage(for messageID: MessageHeader.ID, account: BrevAccount) async -> Data? {
         await store.originalBody(accountID: account.id, messageID: messageID)
     }
 
@@ -270,7 +272,7 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
         } catch { return }
     }
 
-    public func search(
+    public nonisolated func search(
         _ query: SearchQuery,
         account: BrevAccount,
         limit: Int = 200
@@ -303,20 +305,30 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
     }
 
     /// Returns paging metadata without decoding the folder's headers.
-    public func imapHeaderMetadata(folderID: Folder.ID, account: BrevAccount) async throws -> IMAPHeaderMetadata? {
+    public nonisolated func imapHeaderMetadata(
+        folderID: Folder.ID,
+        account: BrevAccount
+    ) async throws -> IMAPHeaderMetadata? {
         guard let state = try await store.imapPageState(accountID: account.id, folderID: folderID) else { return nil }
         return IMAPHeaderMetadata(uidValidity: state.uidValidity, highestModSeq: state.highestModSeq,
                                   nextPageToken: state.nextPageToken)
     }
 
     /// Looks up explicitly requested IDs within their account and folder.
-    public func imapHeaders(ids: [MessageHeader.ID], folderID: Folder.ID, account: BrevAccount) async throws -> [MessageHeader] {
+    public nonisolated func imapHeaders(
+        ids: [MessageHeader.ID],
+        folderID: Folder.ID,
+        account: BrevAccount
+    ) async throws -> [MessageHeader] {
         try await store.headersByID(ids, accountID: account.id, folderID: folderID)
     }
 
     /// Shares indexed reply-link traversal across every member of a cached page.
-    public func imapThreadingHeaders(for headers: [MessageHeader], folderID: Folder.ID,
-                                     account: BrevAccount) async throws -> [MessageHeader] {
+    public nonisolated func imapThreadingHeaders(
+        for headers: [MessageHeader],
+        folderID: Folder.ID,
+        account: BrevAccount
+    ) async throws -> [MessageHeader] {
         let source = MailSourceID(accountID: account.id, mailboxID: account.id)
         let maximumCandidates = 10000
         var pending = Set(headers.flatMap { ConversationMembershipResolver.cachedLinkIdentifiers(for: $0) ?? [] })
@@ -401,18 +413,27 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
     }
 
     /// Reads a selective cache-maintenance projection without decoding unrelated headers.
-    public func selectIMAPHeaders(_ selection: IMAPHeaderSelection, folderID: Folder.ID,
-                                  account: BrevAccount) async throws -> [MessageHeader] {
+    public nonisolated func selectIMAPHeaders(
+        _ selection: IMAPHeaderSelection,
+        folderID: Folder.ID,
+        account: BrevAccount
+    ) async throws -> [MessageHeader] {
         try await store.selectIMAPHeaders(selection, accountID: account.id, folderID: folderID)
     }
 
     /// Checks whether retained legacy headers still need an ordinary server page fetch.
-    public func hasPendingIMAPRecovery(folderID: Folder.ID, account: BrevAccount) async throws -> Bool {
+    public nonisolated func hasPendingIMAPRecovery(
+        folderID: Folder.ID,
+        account: BrevAccount
+    ) async throws -> Bool {
         try await store.hasPendingIMAPRecovery(accountID: account.id, folderID: folderID)
     }
 
     /// Selects recovery-aware content reads without requiring a normal header row.
-    public func hasIMAPRecoveryRecord(messageID: MessageHeader.ID, account: BrevAccount) async throws -> Bool {
+    public nonisolated func hasIMAPRecoveryRecord(
+        messageID: MessageHeader.ID,
+        account: BrevAccount
+    ) async throws -> Bool {
         try await store.hasIMAPRecoveryRecord(accountID: account.id, messageID: messageID)
     }
 
@@ -512,7 +533,7 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
         try? await store.clearIMAPCache(accountID: account.id)
     }
 
-    public func metrics(for account: BrevAccount) async -> LocalSearchIndexMetrics? {
+    public nonisolated func metrics(for account: BrevAccount) async -> LocalSearchIndexMetrics? {
         await store.metrics(accountID: account.id)
     }
 
@@ -547,26 +568,26 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
         try await store.removeAllAttachmentText(accountID: accountID)
     }
 
-    public func attachmentIndexBytes(accountID: String) async -> Int {
+    public nonisolated func attachmentIndexBytes(accountID: String) async -> Int {
         await store.attachmentIndexBytes(accountID: accountID)
     }
 
-    public func indexedAttachmentMessageIDs(accountID: String) async -> Set<MessageHeader.ID> {
+    public nonisolated func indexedAttachmentMessageIDs(accountID: String) async -> Set<MessageHeader.ID> {
         await store.indexedAttachmentMessageIDs(accountID: accountID)
     }
 
-    public func indexedAttachmentIDs(accountID: String) async -> [MessageHeader.ID: Set<String>] {
+    public nonisolated func indexedAttachmentIDs(accountID: String) async -> [MessageHeader.ID: Set<String>] {
         await store.indexedAttachmentIDs(accountID: accountID)
     }
 
-    public func matchingAttachmentMessageIDs(
+    public nonisolated func matchingAttachmentMessageIDs(
         for query: SearchQuery,
         account: BrevAccount
     ) async -> Set<MessageHeader.ID> {
         await store.matchingAttachmentMessageIDs(query, accountID: account.id)
     }
 
-    public func matchedAttachmentNames(
+    public nonisolated func matchedAttachmentNames(
         matching query: SearchQuery,
         account: BrevAccount,
         messageIDs: [MessageHeader.ID]
@@ -574,14 +595,14 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
         await store.attachmentMatchNames(query, accountID: account.id, messageIDs: messageIDs)
     }
 
-    public func indexedAttachmentTexts(
+    public nonisolated func indexedAttachmentTexts(
         accountID: String,
         messageID: MessageHeader.ID
     ) async -> [LocalIndexedAttachmentText] {
         await store.indexedAttachmentTexts(accountID: accountID, messageID: messageID)
     }
 
-    public func searchIndexedAttachments(
+    public nonisolated func searchIndexedAttachments(
         accountID: String,
         query: String,
         excludedFolderIDs: Set<Folder.ID>,
@@ -597,7 +618,7 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
         )
     }
 
-    public func searchIndexedAttachments(
+    public nonisolated func searchIndexedAttachments(
         accountID: String,
         query: String,
         excludedFolderIDs: Set<Folder.ID>,
@@ -616,7 +637,7 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
         )
     }
 
-    public func searchIndexedAttachments(
+    public nonisolated func searchIndexedAttachments(
         accountID: String,
         query: String,
         excludedFolderIDs: Set<Folder.ID>,
@@ -660,7 +681,7 @@ public actor BrevSyncEngine: SyncEngineProtocol, MailLocalSearchIndex, MailConve
 
     // MARK: SyncEngineProtocol — state inspection
 
-    public func syncState(
+    public nonisolated func syncState(
         for folder: Folder,
         account: BrevAccount
     ) async -> FolderSyncState? {

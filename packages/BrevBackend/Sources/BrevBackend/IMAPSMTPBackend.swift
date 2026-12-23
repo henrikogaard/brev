@@ -264,6 +264,9 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     private let disconnectSessionOperation: SessionDisconnectOperation?
     private let folderCache: (any IMAPFolderSnapshotCache)?
     private let headerCache: (any IMAPMailboxHeaderCache)?
+    /// Zero-disk `:memory:` SQLite FTS5 trigram accelerator for non-`SQLiteSyncStore`
+    /// `headerCache` search paths (nil when `IndexedIMAPMailboxHeaderCache` is active).
+    private let fallbackHeaderSearchFTS: InMemoryHeaderFTSIndex?
     private let sourceCache: (any IMAPMessageSourceCache)?
     private let bodyCache: (any IMAPMessageBodyCache)?
     let localSearchIndex: (any MailLocalSearchIndex)?
@@ -436,8 +439,13 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         self.folderCache = folderCache
         if let index = localSearchIndex as? any IMAPHeaderPageIndex {
             self.headerCache = IndexedIMAPMailboxHeaderCache(index: index, account: account, legacy: headerCache)
+            fallbackHeaderSearchFTS = nil
         } else {
-            self.headerCache = headerCache is LegacyIMAPMailboxHeaderCache ? InMemoryIMAPMailboxHeaderCache() : headerCache
+            let resolvedHeaderCache = headerCache is LegacyIMAPMailboxHeaderCache
+                ? InMemoryIMAPMailboxHeaderCache()
+                : headerCache
+            self.headerCache = resolvedHeaderCache
+            fallbackHeaderSearchFTS = resolvedHeaderCache == nil ? nil : InMemoryHeaderFTSIndex()
         }
         self.sourceCache = sourceCache
         self.bodyCache = bodyCache
@@ -703,6 +711,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             }
             await bodyCache?.removeBodies(inFolder: folderID, accountID: account.id)
             await headerCache?.clear(accountID: account.id, folderID: folderID)
+            fallbackHeaderSearchFTS?.clearFolder(folderID)
             await localSearchIndex?.clearFolder(folderID: folderID, account: account)
         }
     }
@@ -5214,7 +5223,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 for header in headers {
                     headersByID[header.id] = header
                 }
-                await headerCache?.setSnapshot(
+                await setCachedHeaderSnapshot(
                     IMAPMailboxHeaderCacheSnapshot(
                         headers: Self.sortedHeaders(Array(headersByID.values)),
                         uidValidity: uidValidity ?? cachedSnapshot.uidValidity,
@@ -5223,7 +5232,6 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                         firstPageHeaderIDs: firstPageHeaderIDs,
                         pageHeaderIDsByToken: cachedSnapshot.pageHeaderIDsByToken
                     ),
-                    accountID: account.id,
                     folderID: folderID
                 )
                 return
@@ -5238,7 +5246,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                     existing: cachedSnapshot.headers,
                     incoming: headers
                 )
-                await headerCache?.setSnapshot(
+                await setCachedHeaderSnapshot(
                     IMAPMailboxHeaderCacheSnapshot(
                         headers: mergedHeaders,
                         uidValidity: cachedSnapshot.uidValidity,
@@ -5247,13 +5255,12 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                         firstPageHeaderIDs: cachedSnapshot.firstPageHeaderIDs,
                         pageHeaderIDsByToken: pageHeaderIDsByToken
                     ),
-                    accountID: account.id,
                     folderID: folderID
                 )
                 return
             }
         }
-        await headerCache?.setSnapshot(
+        await setCachedHeaderSnapshot(
             IMAPMailboxHeaderCacheSnapshot(
                 headers: Self.deduplicatedByID(headers),
                 uidValidity: uidValidity,
@@ -5264,7 +5271,6 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                     [$0: firstPageHeaderIDs]
                 } ?? [:]
             ),
-            accountID: account.id,
             folderID: folderID
         )
     }
@@ -5646,9 +5652,8 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         guard !Task.isCancelled, !appliedIDs.isEmpty else { return }
 
         current.headers = Self.sortedHeaders(current.headers)
-        await headerCache?.setSnapshot(
+        await setCachedHeaderSnapshot(
             current,
-            accountID: account.id,
             folderID: folderID
         )
         let appliedHeaders = current.headers.filter { appliedIDs.contains($0.id) }
@@ -5664,6 +5669,14 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
 
     private func cachedHeaderSnapshot(folderID: Folder.ID) async -> IMAPMailboxHeaderCacheSnapshot? {
         await headerCache?.snapshot(accountID: account.id, folderID: folderID)
+    }
+
+    private func setCachedHeaderSnapshot(
+        _ snapshot: IMAPMailboxHeaderCacheSnapshot,
+        folderID: Folder.ID
+    ) async {
+        await headerCache?.setSnapshot(snapshot, accountID: account.id, folderID: folderID)
+        fallbackHeaderSearchFTS?.syncFolder(folderID, headers: snapshot.headers)
     }
 
     private func cachedHeaderMetadata(folderID: Folder.ID) async -> IMAPHeaderMetadata? {
@@ -5718,7 +5731,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 return header
             }
         }
-        await headerCache?.setSnapshot(snapshot, accountID: account.id, folderID: folderID)
+        await setCachedHeaderSnapshot(snapshot, folderID: folderID)
         await localSearchIndex?.storeHeaders(
             snapshot.headers.filter { targetIDs.contains($0.id) },
             account: account
@@ -5752,7 +5765,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         snapshot.pageHeaderIDsByToken = snapshot.pageHeaderIDsByToken.mapValues { ids in
             ids.subtracting(targetIDs)
         }
-        await headerCache?.setSnapshot(snapshot, accountID: account.id, folderID: folderID)
+        await setCachedHeaderSnapshot(snapshot, folderID: folderID)
     }
 
     private func applyCONDSTOREFlagChanges(
@@ -5786,7 +5799,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 return updated
             }
             if let newHighestModSeq { snapshot.highestModSeq = newHighestModSeq }
-            await headerCache?.setSnapshot(snapshot, accountID: account.id, folderID: folderID)
+            await setCachedHeaderSnapshot(snapshot, folderID: folderID)
             await localSearchIndex?.storeHeaders(changedHeaders, account: account)
             changedIDs = changedHeaders.map(\.id)
         }
@@ -5800,7 +5813,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         }
         guard var snapshot = await cachedHeaderSnapshot(folderID: folderID) else { return }
         snapshot.highestModSeq = newModSeq
-        await headerCache?.setSnapshot(snapshot, accountID: account.id, folderID: folderID)
+        await setCachedHeaderSnapshot(snapshot, folderID: folderID)
     }
 
     private func cachedSearchResults(
@@ -5859,9 +5872,19 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             logResult(results)
             return results
         }
+        let prepared = query.prepared()
         for folderID in folderIDs {
             if let cached = await cachedHeaders(folderID: folderID) {
-                headers.append(contentsOf: cached.filter { query.matches($0) })
+                if let fts = fallbackHeaderSearchFTS, !fts.hasIndexedFolder(folderID) {
+                    fts.syncFolder(folderID, headers: cached)
+                }
+                if let candidateIDs = fallbackHeaderSearchFTS?.candidateIDs(for: prepared, inFolder: folderID) {
+                    if !candidateIDs.isEmpty {
+                        headers.append(contentsOf: cached.filter { candidateIDs.contains($0.id) && prepared.matches($0) })
+                    }
+                } else {
+                    headers.append(contentsOf: cached.filter { prepared.matches($0) })
+                }
             }
         }
         let results = Array(Self.sortedHeaders(Self.deduplicatedByID(headers)).prefix(limit))
@@ -6058,6 +6081,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         threadResolutionLock.withLock { threadResolvers.removeAll() }
         await folderCache?.clear(accountID: account.id)
         await headerCache?.clear(accountID: account.id)
+        fallbackHeaderSearchFTS?.clearAll()
         await sourceCache?.clear(accountID: account.id)
         await bodyCache?.clear(accountID: account.id)
         if let index = localSearchIndex as? any IMAPHeaderPageIndex {
@@ -6825,7 +6849,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             }
             return updated
         }
-        await headerCache?.setSnapshot(snapshot, accountID: account.id, folderID: folderID)
+        await setCachedHeaderSnapshot(snapshot, folderID: folderID)
         await localSearchIndex?.storeHeaders(
             snapshot.headers.filter { targetIDs.contains($0.id) },
             account: account
