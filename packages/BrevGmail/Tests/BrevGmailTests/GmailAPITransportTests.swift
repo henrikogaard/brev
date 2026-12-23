@@ -233,6 +233,105 @@ struct GmailAPITransportTests {
         }
     }
 
+    @Test("retries transient headerless 429 and clears its short intra-request pause on recovery")
+    func retriesTransientHeaderless429WithBoundedBackoff() async throws {
+        let clock = RetryClock()
+        let sleepRecorder = SleepRecorder()
+        let executor = SequenceHTTPExecutor(responses: [
+            .response(statusCode: 429, body: Data()),
+            .response(statusCode: 200, body: Data(#"{"emailAddress":"recovered@example.com"}"#.utf8))
+        ])
+        let transport = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: executor,
+            configuration: GmailAPITransportConfiguration(
+                maxRetryAttempts: 3,
+                retryBaseDelay: 0.5,
+                retryMaxDelay: 30
+            ),
+            now: { clock.now },
+            sleep: { nanoseconds in
+                await sleepRecorder.record(nanoseconds)
+            },
+            jitter: { upperBound in upperBound }
+        )
+
+        let profile = try await transport.profile()
+
+        #expect(profile.emailAddress == "recovered@example.com")
+        #expect(await executor.requestCount == 2)
+        let sleeps = await sleepRecorder.recorded()
+        #expect(sleeps.count == 1)
+        #expect(sleeps[0] == 500_000_000)
+        #expect(transport.retryAvailableAt == nil)
+    }
+
+    @Test("sets a 30-second account cooldown only after bounded headerless 429 retries exhaust")
+    func setsCooldownAfterHeaderless429RetriesExhaust() async throws {
+        let clock = RetryClock()
+        let sleepRecorder = SleepRecorder()
+        let executor = SequenceHTTPExecutor(responses: [
+            .response(statusCode: 429, body: Data()),
+            .response(statusCode: 429, body: Data()),
+            .response(statusCode: 429, body: Data())
+        ])
+        let transport = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: executor,
+            configuration: GmailAPITransportConfiguration(
+                maxRetryAttempts: 3,
+                retryBaseDelay: 0.5,
+                retryMaxDelay: 30
+            ),
+            now: { clock.now },
+            sleep: { nanoseconds in
+                await sleepRecorder.record(nanoseconds)
+                clock.advance(seconds: Double(nanoseconds) / 1_000_000_000)
+            },
+            jitter: { upperBound in upperBound }
+        )
+
+        await #expect(throws: GmailAPIError.retryable(statusCode: 429, retryAfter: nil)) {
+            _ = try await transport.profile()
+        }
+
+        #expect(await executor.requestCount == 3)
+        #expect(await sleepRecorder.recorded() == [500_000_000, 1_000_000_000])
+        #expect(transport.retryAvailableAt == clock.now.addingTimeInterval(30))
+    }
+
+    @Test("GmailAPITransport.getMessages delegates through Gmail's HTTP batch endpoint")
+    func transportGetMessagesUsesBatchEndpoint() async throws {
+        let batchBody = "--batch_R\r\nContent-Type: application/http\r\nContent-ID: <response-item-0>\r\n\r\n"
+            + "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"id\":\"m1\",\"threadId\":\"t1\"}\r\n"
+            + "--batch_R\r\nContent-Type: application/http\r\nContent-ID: <response-item-1>\r\n\r\n"
+            + "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"id\":\"m2\",\"threadId\":\"t2\"}\r\n"
+            + "--batch_R--\r\n"
+        let executor = RecordingHTTPExecutor(
+            response: .init(
+                statusCode: 200,
+                body: Data(batchBody.utf8),
+                contentType: "multipart/mixed; boundary=batch_R"
+            )
+        )
+        let transport: any GmailAPITransporting = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: executor
+        )
+
+        let result = try await transport.getMessages(
+            messageIDs: ["m1", "m2"],
+            format: .metadata,
+            metadataHeaders: ["From"],
+            maxConcurrentRequests: 4
+        )
+
+        #expect(try result["m1"]?.get().id == "m1")
+        #expect(try result["m2"]?.get().id == "m2")
+        let request = try #require(await executor.lastRequest())
+        #expect(request.url?.path == "/batch/gmail/v1")
+    }
+
     @Test("a long Retry-After pauses only this account, including requests to other endpoints")
     func accountPauseHonorsProviderDeadline() async throws {
         let clock = RetryClock()
@@ -640,10 +739,12 @@ private actor RecordingHTTPExecutor: GmailAPIHTTPExecutor {
     struct Response: Sendable {
         let statusCode: Int
         let body: Data
+        let contentType: String
 
-        init(statusCode: Int = 200, body: Data) {
+        init(statusCode: Int = 200, body: Data, contentType: String = "application/json") {
             self.statusCode = statusCode
             self.body = body
+            self.contentType = contentType
         }
 
         static func json(_ string: String) -> Response {
@@ -665,7 +766,7 @@ private actor RecordingHTTPExecutor: GmailAPIHTTPExecutor {
                   url: url,
                   statusCode: response.statusCode,
                   httpVersion: nil,
-                  headerFields: ["Content-Type": "application/json"]
+                  headerFields: ["Content-Type": response.contentType]
               )
         else {
             throw TestSupportError.invalidRequest
@@ -674,6 +775,16 @@ private actor RecordingHTTPExecutor: GmailAPIHTTPExecutor {
     }
 
     func lastRequest() -> URLRequest? { request }
+}
+
+private actor SleepRecorder {
+    private var delays: [UInt64] = []
+
+    func record(_ nanoseconds: UInt64) {
+        delays.append(nanoseconds)
+    }
+
+    func recorded() -> [UInt64] { delays }
 }
 
 private enum TestSupportError: Error {

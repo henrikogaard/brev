@@ -11,6 +11,7 @@
  */
 
 @testable import BrevMail
+import Foundation
 import Testing
 
 @Suite("MailRootRefreshResponsePolicy")
@@ -229,6 +230,29 @@ struct MailRootRefreshResponsePolicyTests {
         #expect(!MailRootForegroundRefreshPolicy.shouldRefresh(
             wasActive: false,
             isActive: false
+        ))
+    }
+
+    @Test("foreground refresh cooldown suppresses rapid inactive-to-active flickers")
+    func foregroundRefreshCooldownSuppressesRapidFlickers() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(MailRootForegroundRefreshPolicy.shouldRefresh(
+            wasActive: false,
+            isActive: true,
+            lastRefreshAt: nil,
+            now: start
+        ))
+        #expect(!MailRootForegroundRefreshPolicy.shouldRefresh(
+            wasActive: false,
+            isActive: true,
+            lastRefreshAt: start,
+            now: start.addingTimeInterval(5)
+        ))
+        #expect(MailRootForegroundRefreshPolicy.shouldRefresh(
+            wasActive: false,
+            isActive: true,
+            lastRefreshAt: start,
+            now: start.addingTimeInterval(MailRootForegroundRefreshPolicy.minimumAutomaticInterval)
         ))
     }
 

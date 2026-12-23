@@ -16,8 +16,16 @@ import Foundation
 struct GmailBatchResponsePart: Equatable {
     /// HTTP status code of the embedded response.
     let statusCode: Int
+    /// Optional `Retry-After` delay from the embedded response headers.
+    let retryAfter: TimeInterval?
     /// Embedded response body, with surrounding whitespace removed.
     let body: Data
+
+    init(statusCode: Int, retryAfter: TimeInterval? = nil, body: Data) {
+        self.statusCode = statusCode
+        self.retryAfter = retryAfter
+        self.body = body
+    }
 }
 
 /// Builds and parses `multipart/mixed` bodies for Gmail's HTTP batch endpoint.
@@ -26,10 +34,13 @@ struct GmailBatchResponsePart: Equatable {
 /// matches parts by `Content-ID` only, and treats anything it cannot parse as
 /// "no result" so callers fall back to single requests.
 enum GmailBatchMultipart {
-    /// Parts sent per batch request. Gmail accepts up to 50; 25 keeps requests and responses small.
+    /// Parts sent per batch request. Gmail accepts up to 50; 25 keeps requests
+    /// and responses small (125 quota units per metadata batch).
     static let maxPartsPerRequest = 25
-    /// Upper bound on concurrent batch requests for one fetch.
-    static let maxConcurrentBatches = 2
+    /// Upper bound on concurrent batch requests for one fetch. Keeping batches
+    /// sequential prevents two 25-part requests from saturating Gmail's
+    /// 250 quota-units/second per-user ceiling in a single burst.
+    static let maxConcurrentBatches = 1
 
     /// Creates a boundary that cannot collide with Gmail JSON bodies.
     static func makeBoundary() -> String { "brev-batch-" + UUID().uuidString }
@@ -69,7 +80,7 @@ enum GmailBatchMultipart {
 
     /// Parses a batch response into parts keyed by request Content-ID (for example `item-3`).
     /// Returns `nil` when the body is not parseable multipart.
-    static func parseResponse(_ data: Data, boundary: String) -> [String: GmailBatchResponsePart]? {
+    static func parseResponse(_ data: Data, boundary: String, now: Date = Date()) -> [String: GmailBatchResponsePart]? {
         guard !boundary.isEmpty, let raw = String(data: data, encoding: .utf8) else { return nil }
         let text = raw.replacingOccurrences(of: "\r\n", with: "\n")
         let segments = text.components(separatedBy: "--" + boundary)
@@ -86,10 +97,27 @@ enum GmailBatchMultipart {
             guard let status = statusCode(in: statusHead) else { continue }
             parts[id] = GmailBatchResponsePart(
                 statusCode: status,
+                retryAfter: retryAfter(in: statusHead, now: now),
                 body: Data(body.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
             )
         }
         return parts
+    }
+
+    /// Returns an allowlisted Gmail quota reason parsed from an embedded part error body.
+    static func quotaReason(in body: Data) -> GmailAPIQuotaReason? {
+        guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let error = object["error"] as? [String: Any],
+              let errors = error["errors"] as? [[String: Any]],
+              let reason = errors.compactMap({ $0["reason"] as? String }).first
+        else { return nil }
+        return GmailAPIQuotaReason(rawValue: reason)
+    }
+
+    /// Whether an embedded batch part indicates Gmail rate-limit or quota throttling.
+    static func isRateLimited(_ part: GmailBatchResponsePart) -> Bool {
+        if part.statusCode == 429 { return true }
+        return part.statusCode == 403 && quotaReason(in: part.body) != nil
     }
 
     private static func split(_ text: String) -> (head: String, rest: String) {
@@ -106,6 +134,16 @@ enum GmailBatchMultipart {
             if value.hasPrefix("<"), value.hasSuffix(">") { value = String(value.dropFirst().dropLast()) }
             if value.hasPrefix("response-") { value = String(value.dropFirst("response-".count)) }
             return value.isEmpty ? nil : value
+        }
+        return nil
+    }
+
+    private static func retryAfter(in head: String, now: Date) -> TimeInterval? {
+        for line in head.split(separator: "\n").dropFirst() {
+            guard let colon = line.firstIndex(of: ":"),
+                  line[..<colon].trimmingCharacters(in: .whitespaces).lowercased() == "retry-after" else { continue }
+            let value = String(line[line.index(after: colon)...])
+            return GmailAPITransport.parseRetryAfter(value, now: now)
         }
         return nil
     }

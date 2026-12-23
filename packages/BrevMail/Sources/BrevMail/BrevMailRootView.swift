@@ -254,6 +254,7 @@ public struct BrevMailRootView: View {
     @State private var readerThreadMemo = ReaderThreadHeadersMemo()
     @State private var quickReplyFailureMessage: String?
     @State private var quickReplyDraft = ReaderReplyDraft()
+    @State private var lastAutomaticForegroundRefreshAt: Date?
     /// The reading-pane layout held while a reply is docked (#302).
     @State private var dockedReadingPanePresentation: MailRootReadingPanePresentation?
     #if os(iOS)
@@ -1115,12 +1116,15 @@ public struct BrevMailRootView: View {
             .task(id: rootWorkBlockSnapshot) {
                 await recoverFromStaleRootWorkBlockIfNeeded(snapshot: rootWorkBlockSnapshot)
             }
-            // Live IMAP/JMAP change streams start only after first usable content,
-            // tear down cleanly on macOS sleep, and reconnect fresh after wake.
+            // Live change streams start only after first usable content,
+            // tear down cleanly on macOS sleep or iOS backgrounding, and
+            // reconnect fresh after wake or foregrounding.
             .task(id: liveChangeSubscriptionTaskID) {
                 guard startupPhase.allows(.interactive) else { return }
                 #if os(macOS)
                 guard !isSystemAsleep else { return }
+                #else
+                guard scenePhase != .background else { return }
                 #endif
                 await startLiveChangeSubscriptionIfNeeded()
             }
@@ -2196,12 +2200,16 @@ public struct BrevMailRootView: View {
             ComposeBackgroundTime.finishPendingSaves()
         }
         #endif
+        let now = Date()
         guard MailRootForegroundRefreshPolicy.shouldRefresh(
             wasActive: previousPhase == .active,
-            isActive: newPhase == .active
+            isActive: newPhase == .active,
+            lastRefreshAt: lastAutomaticForegroundRefreshAt,
+            now: now
         ) else {
             return
         }
+        lastAutomaticForegroundRefreshAt = now
         Task { await refreshVisibleMail() }
     }
 
@@ -7370,7 +7378,7 @@ public struct BrevMailRootView: View {
         #if os(macOS)
         "\(backendTaskID):\(isSystemAsleep):\(liveSubscriptionWakeGeneration)"
         #else
-        backendTaskID
+        "\(backendTaskID):\(scenePhase == .background)"
         #endif
     }
 
@@ -9842,7 +9850,10 @@ public struct BrevMailRootView: View {
                 finishRefresh(request)
                 return nil
             }
-            rootStatus = MailRefreshPresentation.refreshErrorStatus(for: error)
+            await observeImportSyncHealth()
+            if selectedBackend.extensionService(MailboxAvailabilityProviding.self)?.retryAvailableAt == nil {
+                rootStatus = MailRefreshPresentation.refreshErrorStatus(for: error)
+            }
             finishRefresh(request)
             return false
         }
@@ -9929,6 +9940,8 @@ public struct BrevMailRootView: View {
             guard !Task.isCancelled else { break }
             #if os(macOS)
             guard !isSystemAsleep else { continue }
+            #else
+            guard scenePhase == .active else { continue }
             #endif
             guard BackgroundMailOwnershipPolicy.rootViewOwnsTicks(
                 backgroundMailEnabled: NotificationSettings.load().backgroundMailEnabled

@@ -463,14 +463,17 @@ struct BrevApp: App {
             .onChange(of: scenePhase) { _, newPhase in
                 switch newPhase {
                 case .active:
-                    // Foreground: cancel any pending background-refresh request and
-                    // let the foreground MailFetchScheduler drive refreshes instead.
+                    // Foreground: cancel any pending background-refresh request,
+                    // resume PIM ticks, and let the foreground scheduler drive refreshes.
                     BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: BrevBackgroundRefreshCoordinator.taskIdentifier)
+                    session.pimSyncScheduler.resumeAfterWake()
                     session.signInCodeNotificationPresenter.pruneExpired()
                 case .background:
-                    // Background: flush deferred cache writes before suspension
-                    // (disconnect() never runs), keep the delegate's backend list
-                    // current, then schedule the next background refresh window.
+                    // Background: suspend periodic PIM ticks, flush deferred cache
+                    // writes before suspension (disconnect() never runs), keep the
+                    // delegate's backend list current, then schedule the next
+                    // background refresh window.
+                    session.pimSyncScheduler.suspendForSleep()
                     Task { await session.flushLocalCaches() }
                     BrevIOSAppDelegate.currentBackends = session.visibleBackends
                     BrevBackgroundRefreshCoordinator.scheduleNextRefresh()

@@ -63,6 +63,7 @@ All notable changes to Brev are documented here.
 - New-mail notifications are on by default after you add an account. Choose all Inbox mail, people and VIPs, or VIPs only. They appear only for unread Inbox mail and can play one of three new tones.
 - Home on iPhone and iPad and Today on Mac gather replies, events and tasks.
 - All Attachments, Subscriptions, Smart Views and saved searches show cached results at once and say when a list is incomplete.
+- Gmail sync, folder scrolling, and search pace batched requests below Gmail's per-second quota ceiling, retry brief rate limits cleanly instead of immediately locking out the account for 30 seconds, and pause background live-sync loops on iOS to prevent resume bursts.
 - Subscriptions, saved searches and the assistant stay open when Brev reloads your mailboxes. Before, Brev could jump back to Inbox.
 - Changing an IMAP password or signing in again keeps cached mail, drafts and queued changes. The offer to update a password goes away when you remove that account or sign in again.
 - If the connection drops while IMAP messages are being copied, Brev asks you to check the destination folder instead of copying them again.

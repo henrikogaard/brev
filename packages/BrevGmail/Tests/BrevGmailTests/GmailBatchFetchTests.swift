@@ -191,7 +191,101 @@ struct GmailBatchFetchTests {
         )
         #expect(result.count == 60)
         #expect(await executor.requests().count == 3)
-        #expect(await executor.maximumConcurrency() <= 2)
+        #expect(await executor.maximumConcurrency() == 1)
+    }
+
+    @Test("rate-limited inner parts fall back serially and stop if the account pauses")
+    func rateLimitedInnerPartsFallBackSerially() async throws {
+        let executor = BatchScriptedExecutor { request in
+            if request.url?.path == "/batch/gmail/v1" {
+                return .batch([
+                    Self.part(id: "response-item-0", status: 200, body: Self.messageJSON("ok")),
+                    Self.part(id: "response-item-1", status: 429, body: "{}"),
+                    Self.part(id: "response-item-2", status: 429, body: "{}"),
+                    Self.part(id: "response-item-3", status: 429, body: "{}")
+                ])
+            }
+            let id = request.url?.lastPathComponent ?? ""
+            return .json(Self.messageJSON(id))
+        }
+        let transport = GmailAPITransport(
+            accessTokenProvider: BatchTokenProvider(),
+            httpExecutor: executor,
+            configuration: GmailAPITransportConfiguration(retryBaseDelay: 0, retryMaxDelay: 0, minBatchInterval: 0),
+            sleep: { _ in try Task.checkCancellation() }
+        )
+        let client = GmailAPIClient(transport: transport)
+
+        let result = try await client.getMessages(
+            ids: ["ok", "r1", "r2", "r3"],
+            format: .metadata,
+            metadataHeaders: [],
+            maxConcurrentRequests: 10
+        )
+
+        #expect(try result["ok"]?.get().id == "ok")
+        #expect(try result["r1"]?.get().id == "r1")
+        #expect(try result["r2"]?.get().id == "r2")
+        #expect(try result["r3"]?.get().id == "r3")
+        #expect(await executor.maximumConcurrency() == 1)
+    }
+
+    @Test("an inner part with a long Retry-After pauses the account without individual refetches")
+    func innerLongRetryAfterPausesWithoutIndividualStorm() async throws {
+        let clockDate = Date(timeIntervalSince1970: 1_800_000_000)
+        let executor = BatchScriptedExecutor { _ in
+            .batch([
+                Self.part(id: "response-item-0", status: 200, body: Self.messageJSON("ok")),
+                Self.part(id: "response-item-1", status: 429, headers: ["Retry-After: 90"], body: "{}"),
+                Self.part(id: "response-item-2", status: 429, body: "{}")
+            ])
+        }
+        let transport = GmailAPITransport(
+            accessTokenProvider: BatchTokenProvider(),
+            httpExecutor: executor,
+            now: { clockDate },
+            sleep: { _ in Issue.record("Long inner Retry-After must not sleep in-request") }
+        )
+        let client = GmailAPIClient(transport: transport)
+
+        let result = try await client.getMessages(
+            ids: ["ok", "r1", "r2"],
+            format: .metadata,
+            metadataHeaders: [],
+            maxConcurrentRequests: 10
+        )
+
+        #expect(try result["ok"]?.get().id == "ok")
+        #expect(result["r1"] == .failure(.retryable(statusCode: 429, retryAfter: 90)))
+        #expect(result["r2"] == .failure(.retryable(statusCode: 429, retryAfter: 90)))
+        #expect(client.retryAvailableAt == clockDate.addingTimeInterval(90))
+        #expect(await executor.requests().count == 1)
+    }
+
+    @Test("an inner dailyLimitExceeded part pauses the account without individual refetches")
+    func innerDailyLimitPausesImmediately() async throws {
+        let dailyBody = #"{"error":{"code":403,"errors":[{"reason":"dailyLimitExceeded"}]}}"#
+        let executor = BatchScriptedExecutor { _ in
+            .batch([
+                Self.part(id: "response-item-0", status: 200, body: Self.messageJSON("ok")),
+                Self.part(id: "response-item-1", status: 403, body: dailyBody),
+                Self.part(id: "response-item-2", status: 403, body: dailyBody)
+            ])
+        }
+        let client = Self.client(executor)
+
+        let result = try await client.getMessages(
+            ids: ["ok", "d1", "d2"],
+            format: .metadata,
+            metadataHeaders: [],
+            maxConcurrentRequests: 10
+        )
+
+        #expect(try result["ok"]?.get().id == "ok")
+        #expect(result["d1"] == .failure(.quotaExceeded(reason: .dailyLimitExceeded, retryAfter: nil)))
+        #expect(result["d2"] == .failure(.quotaExceeded(reason: .dailyLimitExceeded, retryAfter: nil)))
+        #expect(client.retryAvailableAt != nil)
+        #expect(await executor.requests().count == 1)
     }
 
     @Test("a paused account sends no batch request")
@@ -227,8 +321,11 @@ struct GmailBatchFetchTests {
         }
     }
 
-    static func part(id: String, status: Int, body: String) -> String {
-        "Content-Type: application/http\nContent-ID: <\(id)>\n\nHTTP/1.1 \(status) X\nContent-Type: application/json; charset=UTF-8\n\n\(body)\n"
+    static func part(id: String, status: Int, headers: [String] = [], body: String) -> String {
+        let extraHeaders = headers.isEmpty ? "" : headers.joined(separator: "\n") + "\n"
+        return "Content-Type: application/http\nContent-ID: <\(id)>\n\nHTTP/1.1 \(status) X\n"
+            + extraHeaders
+            + "Content-Type: application/json; charset=UTF-8\n\n\(body)\n"
     }
 
     static func multipart(_ boundary: String, parts: [String], newline: String) -> Data {
