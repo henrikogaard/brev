@@ -63,7 +63,12 @@ public struct BrevSegmentedTabs<Option: Identifiable & Equatable>: View {
                         .frame(minWidth: compact ? nil : (options.count == 2 ? 132 : 82), minHeight: compact ? 27 : 30)
                         .background {
                             if isSelected {
-                                shape.fill(theme.semanticAccent.color.opacity(theme.mode == .dark ? 0.36 : 0.19))
+                                shape.fill(theme.semanticAccent.color.opacity(
+                                    BrevStateOpacity.selectedTabFill(
+                                        mode: theme.mode,
+                                        increasedContrast: contrast == .increased
+                                    )
+                                ))
                                 if contrast == .increased {
                                     shape.strokeBorder(theme.textPrimary.color, lineWidth: 2)
                                 }

@@ -48,23 +48,21 @@ struct ComposeLaterButtonView: View {
                 .buttonStyle(.plain)
             } else if usesGlass {
                 glassPillButton
+            } else if usesToolbarStyle {
+                Button(action: action) { toolbarLabel }
+                    .brevPlainButtonStyle()
             } else {
                 Button(action: action) {
-                    if usesToolbarStyle {
-                        toolbarLabel
-                    } else {
-                        Label(String(localized: "Later", bundle: .module), systemImage: "clock")
-                            .brevFont(.footnote)
-                            .brevChip(selected: isScheduled)
-                            .frame(minHeight: hitTargetSize)
-                            .contentShape(Rectangle())
-                    }
+                    Label(String(localized: "Later", bundle: .module), systemImage: "clock")
+                        .brevFont(.footnote)
+                        .brevChip(selected: isScheduled)
+                        .frame(minHeight: hitTargetSize)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
         .disabled(!isEnabled)
-        .opacity(usesToolbarStyle && !isEnabled ? 0.45 : 1)
         .accessibilityLabel(
             isScheduled
                 ? String(localized: "Edit scheduled send", bundle: .module)

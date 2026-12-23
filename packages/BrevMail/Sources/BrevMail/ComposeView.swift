@@ -2049,7 +2049,7 @@ public struct ComposeView: View {
         }
         .menuStyle(.borderlessButton)
         .disabled(aiWriterMenuDisabled)
-        .opacity(aiWriterMenuDisabled ? 0.45 : 1)
+        .brevDisabledFade(aiWriterMenuDisabled)
         .accessibilityLabel(ComposeToolbarAction.aiWriter.accessibilityLabel)
 
         if usesGlass {
@@ -2111,7 +2111,7 @@ public struct ComposeView: View {
         }
         .menuStyle(.borderlessButton)
         .disabled(isInteractionBlocked)
-        .opacity(isInteractionBlocked ? 0.45 : 1)
+        .brevDisabledFade(isInteractionBlocked)
         .accessibilityLabel(ComposeToolbarAction.attach.accessibilityLabel)
         .photosPicker(
             isPresented: $isAttachPhotoPickerPresented,
@@ -2440,9 +2440,8 @@ public struct ComposeView: View {
         Button(action: action) {
             toolbarControlIcon(systemImage)
         }
-        .buttonStyle(.plain)
+        .brevPlainButtonStyle()
         .disabled(isDisabled)
-        .opacity(isDisabled ? 0.45 : 1)
         .accessibilityLabel(label)
         .accessibilityRepresentation {
             Button(label, action: action)
@@ -3500,9 +3499,8 @@ public struct ComposeView: View {
                     .frame(height: toolbarMetrics.hitTargetSize)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .brevPlainButtonStyle()
             .disabled(isDisabled)
-            .opacity(isDisabled ? 0.45 : 1)
             .accessibilityLabel(ComposeToolbarAction.format.accessibilityLabel)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .help(ComposeToolbarAction.format.accessibilityLabel)
@@ -3856,10 +3854,9 @@ public struct ComposeView: View {
                 toolbarControlIcon("textformat")
             }
             .menuStyle(.button)
-            .buttonStyle(.plain)
+            .brevPlainButtonStyle()
             .frame(width: toolbarMetrics.hitTargetSize, height: toolbarMetrics.hitTargetSize)
             .disabled(isInteractionBlocked)
-            .opacity(isInteractionBlocked ? 0.45 : 1)
             .accessibilityLabel(String(localized: "Format", bundle: .module))
             .help(String(localized: "Format", bundle: .module))
             #else
@@ -3869,7 +3866,7 @@ public struct ComposeView: View {
                 toolbarControlIcon("textformat")
             }
             .disabled(isInteractionBlocked)
-            .opacity(isInteractionBlocked ? 0.45 : 1)
+            .brevDisabledFade(isInteractionBlocked)
             .accessibilityLabel(String(localized: "Format", bundle: .module))
             #endif
         }

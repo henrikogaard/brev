@@ -144,8 +144,7 @@ public struct BrevButton: View {
             .overlay(border)
             .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .opacity(isEnabled ? 1.0 : disabledOpacity)
+        .brevPlainButtonStyle(disabledOpacity: disabledOpacity)
         .onHover { isHovered = $0 && size == .compact }
     }
 
@@ -158,10 +157,14 @@ public struct BrevButton: View {
             theme.danger.color
         case (.secondary, .compact):
             // Translucent, so the button also stands out on a tinted row.
-            theme.textPrimary.color.opacity(isHovered && isEnabled ? 0.14 : 0.08)
+            theme.textPrimary.color.opacity(
+                BrevStateOpacity.neutralFill(isHovered: isHovered && isEnabled, increasedContrast: contrast == .increased)
+            )
         case (.destructive, .compact):
             // No resting fill: red text on grey is too faint in many themes.
-            theme.danger.color.opacity(isHovered && isEnabled ? 0.12 : 0)
+            theme.danger.color.opacity(
+                BrevStateOpacity.destructiveFill(isHovered: isHovered && isEnabled, increasedContrast: contrast == .increased)
+            )
         case (.tertiary, .compact):
             // The main window's row hover, so a quiet button answers the pointer.
             theme.textPrimary.color.opacity(isHovered && isEnabled ? 0.08 : 0)
@@ -178,6 +181,12 @@ public struct BrevButton: View {
         #else
         0.5
         #endif
+    }
+
+    /// With Increase Contrast the pointer thickens the outline, because a
+    /// stronger fill takes contrast from the label.
+    private var outlineWidth: CGFloat {
+        contrast == .increased && isHovered && isEnabled ? 2 : 1
     }
 
     private var minimumHeight: CGFloat {
@@ -213,12 +222,12 @@ public struct BrevButton: View {
             shape.strokeBorder(theme.controlBorder.color, lineWidth: 1)
         case (.secondary, .compact):
             if contrast == .increased {
-                shape.strokeBorder(theme.controlBorder.color, lineWidth: 1)
+                shape.strokeBorder(theme.controlBorder.color, lineWidth: outlineWidth)
             } else {
                 shape.strokeBorder(theme.border.color.opacity(0.6), lineWidth: 0.5)
             }
         case (.destructive, .compact):
-            shape.strokeBorder(theme.danger.color.opacity(contrast == .increased ? 1 : 0.5), lineWidth: 1)
+            shape.strokeBorder(theme.danger.color.opacity(contrast == .increased ? 1 : 0.5), lineWidth: outlineWidth)
         case (.primary, _), (.destructive, .regular), (.tertiary, _):
             EmptyView()
         }

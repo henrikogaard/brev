@@ -262,7 +262,9 @@ struct BrevSectionSwitcher: View {
                 .background {
                     if selected {
                         #if os(macOS)
-                        Capsule().fill(theme.semanticAccent.color.opacity(theme.mode == .dark ? 0.36 : 0.19))
+                        Capsule().fill(theme.semanticAccent.color.opacity(
+                            BrevStateOpacity.selectedTabFill(mode: theme.mode, increasedContrast: contrast == .increased)
+                        ))
                         if contrast == .increased {
                             Capsule().strokeBorder(theme.textPrimary.color, lineWidth: 2)
                         }
