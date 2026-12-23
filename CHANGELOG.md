@@ -42,7 +42,7 @@ All notable changes to Brev are documented here.
 - IMAP drafts keep their newest text and attachments after a full disk or an interrupted save.
 - Undo after deleting drafts can be tried again if the server refuses, and it brings back every draft you deleted while offline. A Gmail draft that you save again after deleting it offline is kept. A failed message can be sent again even if its draft is gone from the server.
 - After a crash, Brev reopens the latest version of a formatted draft with its text, formatting, inline images and attachments in place.
-- If the connection drops before a send is confirmed, Brev keeps the draft and asks you to check Sent before you try again. If it drops right after the server accepted the message, Brev counts it as sent and doesn't send it twice.
+- If the connection drops before a send is confirmed, Brev keeps the draft and asks you to check Sent before you try again. On Gmail accounts it also asks if Brev quit in the middle of sending. If the connection drops right after the server accepted the message, Brev counts it as sent and doesn't send it twice.
 - Closing a draft that you only opened leaves it as it is. When an IMAP server renumbers the Drafts folder, Brev no longer mixes up drafts.
 - Text typed right after a picture, or a signature added there, is no longer lost when the message is saved or sent.
 - A recipient name with a comma or other special characters, such as "Doe, John", is sent as one recipient.
@@ -76,7 +76,9 @@ All notable changes to Brev are documented here.
 - The warning about an unverified sender always shows its full advice.
 - Emails with inline images, wide receipts and dark backgrounds are easier to read. Remote images stay blocked until you allow them, also when a message hides them in unusual HTML.
 - On iPhone and iPad, Save on an attachment asks where to put the file. Before, Brev said the file was saved, but it wasn't.
+- If you move on to another message before an attachment is ready, Brev drops the Open, Save or Share. Before, Share on iPhone and iPad could bring up the previous message's file later.
 - If an address you chose under From has been removed from a Gmail or JMAP account, Brev says so and doesn't send. Before, the message went out from your main address. A Gmail draft written from another of your addresses in another app keeps that address.
+- If a JMAP account can't send from its own address, From shows the address that Brev sends from instead. Before, From showed your own address, but the message went out from another one.
 - Brev tells you when an attachment can't be saved to the place you chose.
 - Opt in to index cached mail in Spotlight. Continue reading or writing on another device with Handoff. Share attachments from iPhone.
 
@@ -84,7 +86,7 @@ All notable changes to Brev are documented here.
 
 - Changes made offline wait in a queue and show **Pending sync**. If the item changed on the server, Brev asks what to keep. Changes to the same event are sent in the order you made them, and later ones wait while you decide about an earlier one. You can still delete the event meanwhile.
 - Moving or editing an event, contact or task removes the original only after the server confirms the new copy.
-- Editing a repeating event keeps dates you changed or removed earlier, alarms, time zones and details that Brev doesn't show. **This and Future** keeps the total number of repeats.
+- Editing all dates of a repeating event keeps dates you changed or removed earlier, alarms, time zones and details that Brev doesn't show. The exception is a new time in Google Calendar, which resets those dates. **This and Future** keeps the total number of repeats, but later changes to single dates can be lost, and details that Brev doesn't show stay with the earlier dates. Brev asks first when a save can undo earlier changes to single dates.
 - Checking off or editing a CalDAV task keeps its repeat rule, alarms and other fields. Editing, moving or deleting one date of a repeating task changes only that date, and the delete dialog says what will be deleted.
 - Moving a repeating event to another calendar keeps its changed dates, deleted dates and other details. If it can't be moved to another account without losing something, Brev leaves it where it is and says why.
 - You can change or delete single dates of a repeating event offline, also before the event itself has been sent. Changing one date and then the whole series no longer gives duplicate, missing or leftover dates.
@@ -94,7 +96,7 @@ All notable changes to Brev are documented here.
 - Discarding a change that the server rejected brings back the server's version. Discarding a new item also removes its changed dates and any copy you moved to another list.
 - If the photo of a Google contact can't be uploaded or removed, Brev tries again with only the photo, so your later edits are kept. When you change a photo several times, the one you chose last is used, and a photo that is still being sent doesn't hold back your other contacts. Brev asks before a delayed photo replaces one from another device.
 - Removing the place, notes, last guest, last reminder or last attachment of a Google event now reaches Google. An edit sends only what you changed, so it keeps the calendar's default reminder and changes from other devices.
-- A Google event can change between timed and all-day. A repeating Google event shows all its dates after you give the whole series a new time. Google then drops earlier changes to single dates, and Brev shows that at once.
+- A Google event can change between timed and all-day. A repeating Google event shows all its dates after you give the whole series a new time.
 - Deleting a Google event that is already deleted on another device no longer shows an error.
 - Editing a Google contact keeps its groups and no longer translates its labels.
 - Attach from Google Drive only offers choices that work for the file you picked.

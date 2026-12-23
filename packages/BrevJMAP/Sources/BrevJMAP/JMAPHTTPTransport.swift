@@ -366,7 +366,7 @@ public final class URLSessionJMAPHTTPTransport: NSObject, JMAPHTTPTransport, @un
         let data: Data
         let rawResponse: URLResponse
         do {
-            (data, rawResponse) = try await targetSession.data(for: urlRequest)
+            (data, rawResponse) = try await targetSession.dataReportingLostAnswer(for: urlRequest)
         } catch {
             if let captured = takeLastRedirectError() {
                 throw captured

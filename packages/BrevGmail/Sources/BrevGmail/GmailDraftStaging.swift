@@ -38,6 +38,9 @@ public struct GmailStagedDraft: Codable, Sendable, Equatable {
     public var isUnsynced: Bool
     /// The ID of a Gmail draft that is gone and may have been sent, until the user has been told.
     public var lostRemoteID: String?
+    /// Whether Brev asked Gmail to send this message without a Gmail draft and does not know what came of it, until
+    /// the user has been told.
+    public var mayBeSent: Bool
     /// When the draft was stored, or `nil` for a draft stored by an earlier build.
     public var savedAt: Date?
 
@@ -49,6 +52,7 @@ public struct GmailStagedDraft: Codable, Sendable, Equatable {
         isServerCopy: Bool = false,
         isUnsynced: Bool = false,
         lostRemoteID: String? = nil,
+        mayBeSent: Bool = false,
         savedAt: Date? = nil
     ) {
         self.draft = draft
@@ -57,6 +61,7 @@ public struct GmailStagedDraft: Codable, Sendable, Equatable {
         self.isServerCopy = isServerCopy
         self.isUnsynced = isUnsynced || draft.remoteID == nil
         self.lostRemoteID = lostRemoteID
+        self.mayBeSent = mayBeSent
         self.savedAt = savedAt
     }
 
@@ -66,6 +71,7 @@ public struct GmailStagedDraft: Codable, Sendable, Equatable {
         case isServerCopy = "gmailIsServerCopy"
         case isUnsynced = "gmailIsUnsynced"
         case lostRemoteID = "gmailLostRemoteID"
+        case mayBeSent = "gmailMayBeSent"
         case savedAt = "gmailSavedAt"
     }
 
@@ -79,6 +85,7 @@ public struct GmailStagedDraft: Codable, Sendable, Equatable {
         // Builds without this value did not record a failed edit, so only a draft without a Gmail ID is certain.
         isUnsynced = try container.decodeIfPresent(Bool.self, forKey: .isUnsynced) ?? (draft.remoteID == nil)
         lostRemoteID = try container.decodeIfPresent(String.self, forKey: .lostRemoteID)
+        mayBeSent = try container.decodeIfPresent(Bool.self, forKey: .mayBeSent) ?? false
         savedAt = try container.decodeIfPresent(Date.self, forKey: .savedAt)
     }
 
@@ -91,6 +98,7 @@ public struct GmailStagedDraft: Codable, Sendable, Equatable {
         if isServerCopy { try container.encode(true, forKey: .isServerCopy) }
         try container.encode(isUnsynced, forKey: .isUnsynced)
         try container.encodeIfPresent(lostRemoteID, forKey: .lostRemoteID)
+        if mayBeSent { try container.encode(true, forKey: .mayBeSent) }
         try container.encodeIfPresent(savedAt, forKey: .savedAt)
     }
 

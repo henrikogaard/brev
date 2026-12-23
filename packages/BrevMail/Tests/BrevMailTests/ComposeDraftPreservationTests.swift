@@ -349,6 +349,58 @@ struct ComposeDraftPreservationTests {
         #expect(harness.acceptedSends.isEmpty)
     }
 
+    private static let teamSender = ServerAlias(id: "id-2", email: "team@example.invalid", displayName: "Team")
+
+    @Test("a message goes out from the address under From when the account can't use its own", arguments: [false, true])
+    func sendsFromUsableAddress(isReply: Bool) async throws {
+        let backend = NormalizingDraftSaveBackend(
+            backing: MockBackend(), behavior: .normal, senders: ComposeSenderList([Self.teamSender])
+        )
+        let harness = try Harness(
+            backend: backend, prefill: isReply ? nil : ComposePrefill(to: ["bob@example.invalid"], subject: "Dinner"),
+            replyingTo: isReply ? Self.received(snippet: "Can you come?") : nil
+        )
+        defer { harness.dispose() }
+        await settle(harness)
+        let mounted = try #require(harness.mounted)
+
+        #expect(mounted.currentFromEmail == "team@example.invalid")
+        #expect(mounted.currentDraft().identityID == "id-2")
+        // Brev chose the address, so nobody has edited the message.
+        await harness.render { !mounted.isAutoSaveScheduled }
+        #expect(!mounted.isAutoSaveScheduled)
+        #expect(!mounted.flushedDismissalState().isDirty)
+
+        await mounted.send(bypassingSendGuard: true)
+
+        #expect(mounted.errorMessage == nil)
+        #expect(harness.acceptedSends.map(\.0.identityID) == ["id-2"])
+    }
+
+    @Test("a message opened before the addresses were known is sent once From shows one that works")
+    func showsUsableAddressAfterRefusal() async throws {
+        let senders = ComposeSenderList([Self.teamSender], isKnown: false)
+        let backend = NormalizingDraftSaveBackend(backing: MockBackend(), behavior: .normal, senders: senders)
+        let harness = try Harness(
+            backend: backend, prefill: ComposePrefill(to: ["bob@example.invalid"], subject: "Dinner")
+        )
+        defer { harness.dispose() }
+        await settle(harness)
+        let mounted = try #require(harness.mounted)
+        #expect(mounted.currentFromEmail == "sender@example.invalid")
+
+        await mounted.send(bypassingSendGuard: true)
+
+        #expect(harness.acceptedSends.isEmpty)
+        #expect(harness.closeCount == 0)
+        #expect(try mounted.errorMessage?.contains(#require(DraftValidationError.senderUnavailable.errorDescription)) == true)
+        #expect(mounted.currentFromEmail == "team@example.invalid")
+
+        await mounted.send(bypassingSendGuard: true)
+
+        #expect(harness.acceptedSends.map(\.0.identityID) == ["id-2"])
+    }
+
     @Test("mounted sender switch recomputes the opted-in RFC Message-ID")
     @MainActor
     func senderSwitchRecomputesExpectedMessageID() async throws {
@@ -2933,6 +2985,8 @@ struct ComposeDraftPreservationTests {
         private let originalFiles: ComposeOriginalFiles?
         /// The signature and the full text wait here.
         private let arrival: ComposeWriteGate?
+        /// The only addresses the account sends from. `nil` for an account that uses its own.
+        private let senders: ComposeSenderList?
 
         var account: BrevAccount { backing.account }
         var capabilities: BackendCapabilities { backing.capabilities }
@@ -2941,7 +2995,7 @@ struct ComposeDraftPreservationTests {
         init(
             backing: MockBackend, behavior: Behavior, files: ComposeStagedFiles? = nil,
             quotedText: String? = nil, signature: String? = nil, originalFiles: ComposeOriginalFiles? = nil,
-            arrival: ComposeWriteGate? = nil
+            arrival: ComposeWriteGate? = nil, senders: ComposeSenderList? = nil
         ) {
             self.backing = backing
             self.behavior = behavior
@@ -2950,7 +3004,12 @@ struct ComposeDraftPreservationTests {
             self.signature = signature
             self.originalFiles = originalFiles
             self.arrival = arrival
+            self.senders = senders
         }
+
+        func listAliases() async throws -> [ServerAlias] { await senders?.known ?? [] }
+
+        func fallbackIdentityID() async -> String? { await senders?.known.first?.id }
 
         func listServerSignatures() async throws -> [ServerSignature] {
             await arrival?.pass()
@@ -3045,6 +3104,7 @@ struct ComposeDraftPreservationTests {
 
         func send(draft: Draft) async throws -> SendResult {
             if behavior == .failSend { throw MailBackendError.authenticationRequired }
+            if let senders { try await senders.require(draft.identityID) }
             if case .stopSend = behavior {
                 try await backing.discard(draftID: draft.id)
                 var copy = draft
@@ -3349,6 +3409,24 @@ private actor ComposeOriginalFiles {
         guard !broken.contains(attachment.name), let file = files.first(where: { $0.attachment.id == attachment.id })
         else { throw MailBackendError.network(underlying: "Offline") }
         return file.bytes
+    }
+}
+
+/// The addresses an account may send from. Like JMAP, it asks its server again before it refuses one.
+private actor ComposeSenderList {
+    private let senders: [ServerAlias]
+    private var isKnown: Bool
+
+    var known: [ServerAlias] { isKnown ? senders : [] }
+
+    init(_ senders: [ServerAlias], isKnown: Bool = true) {
+        self.senders = senders
+        self.isKnown = isKnown
+    }
+
+    func require(_ id: String?) throws {
+        isKnown = true
+        guard senders.contains(where: { $0.id == id }) else { throw DraftValidationError.senderUnavailable }
     }
 }
 

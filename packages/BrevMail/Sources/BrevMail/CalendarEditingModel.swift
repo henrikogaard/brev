@@ -85,6 +85,12 @@ public protocol CalendarEventWriting: Sendable {
         source: PIMSource
     ) async throws
 
+    /// Whether saving the edited series `event` puts changed dates back to match it, or brings back deleted ones.
+    /// `split` is the date from which a new series takes over, or `nil` when the series stays one.
+    func undoesSingleDates(
+        saving event: PIMEvent, from split: Date?, in collection: PIMCollection, source: PIMSource
+    ) async -> Bool
+
     /// Optional persistent offline write queue backing this writer.
     var offlineWriteQueue: PIMOfflineWriteQueue? { get }
 
@@ -101,6 +107,12 @@ public protocol CalendarEventWriting: Sendable {
 
 public extension CalendarEventWriting {
     var offlineWriteQueue: PIMOfflineWriteQueue? { nil }
+
+    func undoesSingleDates(
+        saving _: PIMEvent, from _: Date?, in _: PIMCollection, source _: PIMSource
+    ) async -> Bool {
+        false
+    }
 
     /// Writers with an offline queue must explicitly support confirmed creates.
     func createConfirmed(
@@ -503,6 +515,24 @@ public final class CalendarEditingModel {
         }
     }
 
+    /// Whether a save puts changed dates of a series back to match it, or brings back deleted ones, so the user can
+    /// decide first. A move to another account refuses to lose dates, so that needs no question.
+    public func undoesSingleDates(
+        saving draft: CalendarEventDraft, scope: CalendarRecurringEditScope?
+    ) async -> Bool {
+        guard let writeService, scope == .series || scope == .future, let original = draft.originalEvent,
+              let origin = originalTarget(for: original), let target = target(for: draft.targetCollectionID)
+        else { return false }
+        let split = scope == .future ? Self.split(by: draft, in: original) : nil
+        guard split != nil || origin.source.id == target.source.id else { return false }
+        isSaving = true
+        defer { isSaving = false }
+        return await writeService.undoesSingleDates(
+            saving: Self.wholeSeries(draft).makeEvent(sourceID: origin.source.id, collectionID: origin.collection.id),
+            from: split, in: origin.collection, source: origin.source
+        )
+    }
+
     /// Deletes a cached event under the requested scope.
     ///
     /// - `.thisOccurrence`: excludes this single occurrence (`EXDATE` on
@@ -593,19 +623,7 @@ public final class CalendarEditingModel {
         if scope == .future {
             return try await saveFutureScope(draft, from: origin, target: target)
         }
-        var effectiveDraft = draft
-        // When editing a later projected occurrence with `.series` ("All
-        // Events"), preserve the series' original DTSTART anchor and apply any
-        // wall-clock/duration shift made in the editor.
-        if scope == .series,
-           let masterStart = original.start,
-           let occStart = draft.occurrenceOriginalStart,
-           occStart != masterStart {
-            let delta = draft.start.timeIntervalSince(occStart)
-            let duration = draft.end.timeIntervalSince(draft.start)
-            effectiveDraft.start = masterStart.addingTimeInterval(delta)
-            effectiveDraft.end = effectiveDraft.start.addingTimeInterval(max(0, duration))
-        }
+        let effectiveDraft = scope == .series ? Self.wholeSeries(draft) : draft
         // The event goes to the writer with the identity and the stored
         // object it has in its own calendar, so the move can carry over
         // what the draft does not show.
@@ -701,15 +719,10 @@ public final class CalendarEditingModel {
         guard let writeService else {
             throw PIMEventWriteService.WriteError.unsupportedProvider
         }
-        guard let master = draft.originalEvent,
-              let originalStart = master.start,
-              let rule = master.recurrenceRule
-        else {
+        guard let master = draft.originalEvent, master.start != nil, let rule = master.recurrenceRule else {
             throw PIMEventWriteService.WriteError.invalidResponse
         }
-        let splitAnchor = draft.occurrenceOriginalStart ?? draft.start
-        // No original occurrence survives this boundary; retain the series identity.
-        guard Self.lastDay(before: splitAnchor, in: master) >= originalStart else {
+        guard let splitAnchor = Self.split(by: draft, in: master) else {
             return try await performSave(draft, target: target, scope: .series)
         }
         // New series: same fields, fresh identity — uid and
@@ -753,6 +766,25 @@ public final class CalendarEditingModel {
     }
 
     // MARK: - Series boundaries
+
+    /// The draft for All Events. An edit of a later occurrence keeps the first date of the series and changes its time
+    /// and length by as much.
+    private static func wholeSeries(_ draft: CalendarEventDraft) -> CalendarEventDraft {
+        guard let start = draft.originalEvent?.start, let edited = draft.occurrenceOriginalStart, edited != start
+        else { return draft }
+        var series = draft
+        series.start = start.addingTimeInterval(draft.start.timeIntervalSince(edited))
+        series.end = series.start.addingTimeInterval(max(0, draft.end.timeIntervalSince(draft.start)))
+        return series
+    }
+
+    /// The date where This and Future starts a new series. When no earlier date is left, it is `nil` and the
+    /// original series changes instead.
+    private static func split(by draft: CalendarEventDraft, in master: PIMEvent) -> Date? {
+        let anchor = draft.occurrenceOriginalStart ?? draft.start
+        guard let start = master.start, lastDay(before: anchor, in: master) >= start else { return nil }
+        return anchor
+    }
 
     /// The series ending before `anchor`, or nil when none of its earlier
     /// occurrences is left.

@@ -69,7 +69,7 @@ public enum MailBackendError: Error, Sendable {
 public enum DraftValidationError: Error, LocalizedError, Sendable, Equatable {
     /// The draft has no To, Cc, or Bcc recipients.
     case missingRecipients
-    /// The account can no longer send from the address in the draft's `identityID`.
+    /// The account can't send from the draft's `identityID`, or from its own address when that is `nil`.
     case senderUnavailable
 
     public var errorDescription: String? {
@@ -78,7 +78,7 @@ public enum DraftValidationError: Error, LocalizedError, Sendable, Equatable {
             String(localized: "Add at least one recipient.", bundle: .module)
         case .senderUnavailable:
             String(
-                localized: "The address chosen for this message can't be used any more. Choose another one under From and try again.",
+                localized: "This account can't send from the address the message had. Choose a sender under From and try again.",
                 bundle: .module
             )
         }
@@ -365,6 +365,12 @@ public protocol MailBackend: AnyObject, Sendable {
     /// Capability-gated by `BackendExtendedCapabilities.serverAliases`.
     /// Backends without the capability must throw `.notSupported`.
     func listAliases() async throws -> [ServerAlias]
+
+    /// The identity to send with when nobody chose a sender and the account may not send from its own address.
+    ///
+    /// Put it in `Draft.identityID`, and show its address wherever the user can see the sender. `nil` means that
+    /// the account's own address works, or that there is nothing to use instead.
+    func fallbackIdentityID() async -> String?
 
     /// Returns the server-side signatures or signature templates.
     ///
@@ -673,6 +679,8 @@ public extension MailBackend {
     func listAliases() async throws -> [ServerAlias] {
         throw MailBackendError.notSupported(capabilities)
     }
+
+    func fallbackIdentityID() async -> String? { nil }
 
     func listServerSignatures() async throws -> [ServerSignature] {
         throw MailBackendError.notSupported(capabilities)

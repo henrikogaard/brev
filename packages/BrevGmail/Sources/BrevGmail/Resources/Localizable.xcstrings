@@ -72,16 +72,6 @@
         }
       }
     },
-    "Gmail may have received the message, but Brev did not receive confirmation.": {
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gmail kan ha mottatt meldingen, men Brev fikk ingen bekreftelse."
-          }
-        }
-      }
-    },
     "Gmail quota is temporarily unavailable (%@, HTTP 403).": {
       "localizations": {
         "nb": {
@@ -730,6 +720,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Et utkast som bare finnes på denne enheten, kan ikke flyttes eller endres her. Åpne det og lagre det på serveren først."
+          }
+        }
+      }
+    },
+    "The message may have been delivered, but Gmail did not confirm it. Check Sent before trying again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The message may have been delivered, but Gmail did not confirm it. Check Sent before trying again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingen kan ha blitt levert, men Gmail bekreftet det ikke. Sjekk Sendt før du prøver igjen."
+          }
+        }
+      }
+    },
+    "This message may already have been sent, because Gmail never confirmed an earlier attempt. It was not sent now. Check Sent, then send it again if you still want to.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This message may already have been sent, because Gmail never confirmed an earlier attempt. It was not sent now. Check Sent, then send it again if you still want to."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne meldingen kan allerede være sendt, fordi Gmail aldri bekreftet et tidligere forsøk. Den ble ikke sendt nå. Sjekk Sendt, og send den på nytt hvis du fortsatt ønsker det."
           }
         }
       }

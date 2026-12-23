@@ -2036,11 +2036,12 @@ public struct MessageDetailView: View {
 
     private func sendReadReceipt(_ request: ReadReceiptRequest, for header: MessageHeader, id: SourceMessageID) async {
         do {
-            let draft = MessageReadReceiptDraftBuilder.draft(
+            var draft = MessageReadReceiptDraftBuilder.draft(
                 for: request,
                 header: header,
                 accountEmail: backend.account.emailAddress
             )
+            draft.identityID = await backend.fallbackIdentityID()
             if let sourceID {
                 _ = try await backend.send(draft: draft, sourceID: sourceID)
             } else {
@@ -3356,6 +3357,7 @@ public struct MessageDetailView: View {
             }
             var draft = payload.draft
             draft.attachmentIDs = [attachmentID]
+            draft.identityID = await backend.fallbackIdentityID()
             if let sourceID {
                 return try await backend.send(draft: draft, sourceID: sourceID)
             } else {

@@ -140,6 +140,9 @@ actor GmailDraftServer: GmailAPIClientProtocol, GmailAPITransporting {
     private var sendAs: [GmailSendAs]?
     private var holdsLookups = false
     private var heldLookups: [CheckedContinuation<Void, Never>] = []
+    private var holdsNextSend = false
+    private var heldSend: CheckedContinuation<Void, Never>?
+    private var stopsNextSend = false
 
     func setSendAs(_ value: [GmailSendAs]) { sendAs = value }
     func setOffline(_ value: Bool) { isOffline = value }
@@ -165,6 +168,23 @@ actor GmailDraftServer: GmailAPIClientProtocol, GmailAPITransporting {
         holdsLookups = false
         heldLookups.forEach { $0.resume() }
         heldLookups = []
+    }
+
+    /// Makes the answer to the next `messages.send` wait until `releaseSend()`. The message is delivered at once.
+    func holdNextSend() { holdsNextSend = true }
+
+    func waitForSend() async throws {
+        while heldSend == nil {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    /// Cancels the task of the next `messages.send` before the message leaves.
+    func stopNextSend() { stopsNextSend = true }
+
+    func releaseSend() {
+        heldSend?.resume()
+        heldSend = nil
     }
 
     // MARK: What happens outside Brev
@@ -280,10 +300,19 @@ actor GmailDraftServer: GmailAPIClientProtocol, GmailAPITransporting {
         return message
     }
 
-    func sendMessage(rawMIME: String, threadID: String?) throws -> GmailMessage {
+    func sendMessage(rawMIME: String, threadID: String?) async throws -> GmailMessage {
         try answer("sendMessage")
+        if stopsNextSend {
+            stopsNextSend = false
+            withUnsafeCurrentTask { $0?.cancel() }
+            throw CancellationError()
+        }
         try requireConversation(threadID)
         let message = deliverSent(rawMIME, threadID: threadID)
+        if holdsNextSend {
+            holdsNextSend = false
+            await withCheckedContinuation { heldSend = $0 }
+        }
         try loseAnswer(as: .ambiguousSendOutcome)
         return message
     }

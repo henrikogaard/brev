@@ -3126,9 +3126,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 throw Self.missingServerDraftError
             }
         } else {
-            sent = try await inConversation(draft.threadID) {
-                try await self.transport.sendMessage(rawMIME: raw, threadID: $0).confirmedDelivery()
-            }
+            sent = try await sendWithoutServerDraft(raw, of: record, lease: lease)
         }
         if let remoteID {
             // `drafts.send` would deliver the unprotected stored draft, so protected
@@ -3145,6 +3143,31 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             emit(.messagesRemoved(folderID: Self.draftsFolder.id, messageIDs: [draft.id]))
         }
         return SendResult(sentMessageID: sent.id)
+    }
+
+    /// Gmail keeps no trace of this kind of send that Brev could look for later. So the stored draft says that the
+    /// message may have been sent, until Gmail confirms or refuses it. That also holds when Brev quits meanwhile.
+    private func sendWithoutServerDraft(
+        _ raw: String, of record: GmailStagedDraft, lease: GmailDraftOperationCoordinator.Lease
+    ) async throws -> GmailMessage {
+        var record = record
+        record.mayBeSent = true
+        try await setStored(record, lease: lease)
+        do {
+            return try await inConversation(record.draft.threadID) {
+                try await self.transport.sendMessage(rawMIME: raw, threadID: $0).confirmedDelivery()
+            }
+        } catch {
+            // The transport reports a cancellation only before the request leaves.
+            let isUnsent = (error as? GmailAPIError).map { !$0.isAmbiguousSend } ?? (error is CancellationError)
+            if isUnsent {
+                record.mayBeSent = false
+                let cleared = record
+                // A cancelled task can't store anything, so another one does.
+                await Task { _ = try? await self.setStored(cleared, lease: lease) }.value
+            }
+            throw error
+        }
     }
 
     private func schedule(draft: Draft, lease: GmailDraftOperationCoordinator.Lease) async throws -> SendResult {
@@ -4349,6 +4372,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             serverTexts: texts,
             isUnsynced: !isSynced,
             lostRemoteID: current?.lostRemoteID ?? lostID,
+            mayBeSent: current?.mayBeSent == true,
             savedAt: Date()
         )
         record.draft.remoteID = remoteID
@@ -4593,25 +4617,33 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         if isDeleted { await removeRows(of: id, lease: lease) }
     }
 
-    /// Stops a send once when a Gmail draft of this message is gone and may have been sent. The user can look in
-    /// Sent and then send it again.
+    /// Stops a send once when this message may already have been sent: Gmail never confirmed an earlier attempt, or
+    /// a Gmail draft of it is gone. The user can look in Sent and then send it again.
     private func requireNoLostCopy(
         of record: GmailStagedDraft, lease: GmailDraftOperationCoordinator.Lease
     ) async throws {
-        guard record.lostRemoteID != nil else { return }
+        guard record.mayBeSent || record.lostRemoteID != nil else { return }
         try await forgetLostCopy(of: record, lease: lease)
-        throw Self.missingServerDraftError
+        throw record.mayBeSent ? Self.unconfirmedSendError : Self.missingServerDraftError
     }
 
     /// The user is about to be told.
     private func forgetLostCopy(
         of record: GmailStagedDraft, lease: GmailDraftOperationCoordinator.Lease
     ) async throws {
-        guard let lostID = record.lostRemoteID else { return }
+        guard record.mayBeSent || record.lostRemoteID != nil else { return }
         var told = record
+        told.mayBeSent = false
         told.lostRemoteID = nil
         try await setStored(told, lease: lease)
-        lock.withLock { goneServerDrafts[lostID] = false }
+        if let lostID = record.lostRemoteID { lock.withLock { goneServerDrafts[lostID] = false } }
+    }
+
+    private static var unconfirmedSendError: MailBackendError {
+        .backendSpecific(message: String(
+            localized: "This message may already have been sent, because Gmail never confirmed an earlier attempt. It was not sent now. Check Sent, then send it again if you still want to.",
+            bundle: .module
+        ))
     }
 
     private static var missingServerDraftError: MailBackendError {
@@ -4707,8 +4739,10 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     }
 
     private func removeStored(_ record: GmailStagedDraft, lease: GmailDraftOperationCoordinator.Lease) async throws {
-        // A window can still hold this text, and an earlier Gmail draft of it may have been sent.
-        if record.lostRemoteID != nil, let id = record.draft.remoteID { lock.withLock { goneServerDrafts[id] = true } }
+        // A window can still hold this text, and it may have been sent.
+        if record.mayBeSent || record.lostRemoteID != nil, let id = record.draft.remoteID {
+            lock.withLock { goneServerDrafts[id] = true }
+        }
         try await draftOperations.withStaging(lease) {
             try await self.draftStaging.removeDraft(accountID: self.account.id, draftID: record.draft.id)
         }

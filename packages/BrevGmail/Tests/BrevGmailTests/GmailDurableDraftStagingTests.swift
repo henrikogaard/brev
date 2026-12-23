@@ -240,7 +240,8 @@ struct GmailDurableDraftStagingTests {
         #expect(try await store.unsyncedDraftIDs(accountID: "a") == ["unsaved", "damaged"])
 
         let record = GmailStagedDraft(
-            draft: saved, messageID: "m1", isUnsynced: true, lostRemoteID: "r0", savedAt: Date(timeIntervalSince1970: 5)
+            draft: saved, messageID: "m1", isUnsynced: true, lostRemoteID: "r0", mayBeSent: true,
+            savedAt: Date(timeIntervalSince1970: 5)
         )
         try await store.setStagedDraft(record, accountID: "a")
         #expect(try await store.stagedDraft(accountID: "a", draftID: "r1") == record)

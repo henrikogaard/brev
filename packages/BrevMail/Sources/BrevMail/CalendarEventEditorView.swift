@@ -41,6 +41,8 @@ public struct CalendarEventEditorView: View {
     /// recurring-scope prompt and stays fixed for the sheet's life.
     private let editedEvent: PIMEvent?
     @State private var pendingScopeSave = false
+    /// The scope of a save that waits for the user, because it undoes single dates of the series.
+    @State private var scopeToConfirm: CalendarRecurringEditScope?
     @State private var newAttendee = ""
     /// Inline feedback when the attendee field rejects a non-address.
     @State private var attendeeError: String?
@@ -152,7 +154,7 @@ public struct CalendarEventEditorView: View {
                     id: \.self
                 ) { scope in
                     Button(scope.title) {
-                        Task { await commitSave(scope: scope) }
+                        Task { await save(scope: scope) }
                     }
                 }
                 Button(
@@ -166,10 +168,28 @@ public struct CalendarEventEditorView: View {
                     bundle: .module
                 ))
             }
+            .alert(
+                String(localized: "Changes to Single Dates Can Be Lost", bundle: .module),
+                isPresented: Binding(get: { scopeToConfirm != nil }, set: { if !$0 { scopeToConfirm = nil } }),
+                presenting: scopeToConfirm
+            ) { scope in
+                Button(String(localized: "Save Anyway", bundle: .module), role: .destructive) {
+                    Task { await commitSave(scope: scope) }
+                }
+                Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+            } message: { _ in
+                Text(String(
+                    localized:
+                    "Some dates of this repeating event were changed or deleted individually. Saving can reset the changed dates and bring back the deleted ones.",
+                    bundle: .module
+                ))
+            }
         }
         #if os(macOS)
         .frame(minWidth: 460, minHeight: 560)
         #endif
+        // Swiped away meanwhile, the editor could neither ask nor show an error, and the change would be gone.
+        .interactiveDismissDisabled(editing.isSaving)
         .onAppear {
             // Never move an edit to a different calendar by default.
             if !draft.isEditing, editing.target(for: draft.targetCollectionID) == nil {
@@ -771,6 +791,15 @@ public struct CalendarEventEditorView: View {
             Task { await commitSave(scope: onlyScope) }
         } else {
             Task { await commitSave(scope: nil) }
+        }
+    }
+
+    /// Asks before a save that would undo earlier changes to single dates.
+    private func save(scope: CalendarRecurringEditScope) async {
+        if await editing.undoesSingleDates(saving: draft, scope: scope) {
+            scopeToConfirm = scope
+        } else {
+            await commitSave(scope: scope)
         }
     }
 

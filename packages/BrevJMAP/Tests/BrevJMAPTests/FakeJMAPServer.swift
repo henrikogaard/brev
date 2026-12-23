@@ -131,6 +131,8 @@ actor FakeJMAPServer {
 
     func addIdentity(id: String, email: String) { identities.append((id, email)) }
 
+    func replaceIdentities(_ identities: [(id: String, email: String)]) { self.identities = identities }
+
     private func emailIDs(in mailbox: String) -> [String] {
         emails.keys.sorted().filter { mailboxes(of: $0)?.contains(mailbox) == true }
     }
@@ -267,7 +269,16 @@ actor FakeJMAPServer {
             body: JSONEncoder().encode(JMAPResponse(methodResponses: responses, sessionState: "s1")),
             finalURL: request.url
         )
-        return try replyFailure?(decoded, reply) ?? reply
+        do {
+            return try replyFailure?(decoded, reply) ?? reply
+        } catch {
+            throw ReplyFailure(underlying: error)
+        }
+    }
+
+    /// A connection that fails after the server has read the whole request.
+    struct ReplyFailure: Error {
+        let underlying: any Error
     }
 
     private func makeID(_ prefix: String) -> String {
@@ -514,6 +525,14 @@ final class FakeJMAPURLProtocol: URLProtocol, @unchecked Sendable {
                 }
                 client?.urlProtocol(self, didLoad: reply.body)
                 client?.urlProtocolDidFinishLoading(self)
+            } catch let failure as FakeJMAPServer.ReplyFailure {
+                if let task {
+                    let size = Int64(forwarded.body?.count ?? 0)
+                    task.delegate?.urlSession?(
+                        .shared, task: task, didSendBodyData: size, totalBytesSent: size, totalBytesExpectedToSend: size
+                    )
+                }
+                client?.urlProtocol(self, didFailWithError: failure.underlying)
             } catch {
                 client?.urlProtocol(self, didFailWithError: error)
             }

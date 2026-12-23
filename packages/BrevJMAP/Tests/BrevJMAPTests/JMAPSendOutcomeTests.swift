@@ -19,7 +19,7 @@ import Testing
 struct JMAPSendOutcomeTests {
     /// What happens to the reply after the server has accepted the submission.
     enum LostReply: CaseIterable, Sendable {
-        case timeout, connectionLost, badGateway, gatewayTimeout, proxyPage, missingSubmission
+        case timeout, connectionLost, offline, badGateway, gatewayTimeout, proxyPage, missingSubmission
 
         func apply(to reply: JMAPHTTPResponse) throws -> JMAPHTTPResponse {
             func response(_ status: Int, _ body: Data) -> JMAPHTTPResponse {
@@ -28,6 +28,7 @@ struct JMAPSendOutcomeTests {
             switch self {
             case .timeout: throw URLError(.timedOut)
             case .connectionLost: throw URLError(.networkConnectionLost)
+            case .offline: throw URLError(.notConnectedToInternet)
             case .badGateway: return response(502, Data())
             case .gatewayTimeout: return response(504, Data())
             case .proxyPage: return response(200, Data("<html>Please sign in</html>".utf8))
@@ -87,6 +88,66 @@ struct JMAPSendOutcomeTests {
         _ = try await backend.send(draft: draft)
         let submission = try #require(await server.submissions.first)
         #expect(submission.arguments["create"]?.objectValue?["send"]?.objectValue?["identityId"] == .string("id-2"))
+    }
+
+    private static func from(_ emails: [String: [String: JMAPJSONValue]]) -> [String?] {
+        emails.values.map { email in
+            guard case .array(let senders) = email["from"] else { return nil }
+            return senders.first?.objectValue?["email"]?.stringValue
+        }
+    }
+
+    /// The identity of the only submission, the sender on its envelope and the sender in the message itself.
+    private static func sender(on server: FakeJMAPServer) async -> [String?] {
+        let submission = await server.submissions.first?.arguments["create"]?.objectValue?["send"]?.objectValue
+        let envelope = submission?["envelope"]?.objectValue?["mailFrom"]?.objectValue?["email"]?.stringValue
+        return await [submission?["identityId"]?.stringValue, envelope] + from(server.emails)
+    }
+
+    @Test("mail without a chosen sender never goes out from another address than the account's own")
+    func refusesForeignIdentity() async throws {
+        let server = FakeJMAPServer()
+        await server.replaceIdentities([("id-2", "team@example.org"), ("id-3", "sales@example.org")])
+        let backend = try await Self.connectedBackend(to: server)
+        var draft = try await Self.savedDraft(on: backend)
+
+        #expect(await Self.from(server.emails) == ["kari@example.org"])
+        await #expect(throws: DraftValidationError.senderUnavailable) { _ = try await backend.send(draft: draft) }
+        #expect(await server.submissions.isEmpty)
+
+        draft.identityID = await backend.fallbackIdentityID()
+        #expect(try await backend.listAliases().filter(\.isDefault).map(\.id) == ["id-2"])
+        _ = try await backend.send(draft: draft)
+        #expect(await Self.sender(on: server) == ["id-2", "team@example.org", "team@example.org"])
+    }
+
+    @Test("an identity for the account's own address that was added since connecting is used")
+    func findsNewOwnIdentity() async throws {
+        let server = FakeJMAPServer()
+        await server.replaceIdentities([("id-2", "team@example.org")])
+        let backend = try await Self.connectedBackend(to: server)
+        let draft = try await Self.savedDraft(on: backend)
+        await server.addIdentity(id: "id-1", email: "Kari@Example.org")
+
+        _ = try await backend.send(draft: draft)
+
+        #expect(await Self.sender(on: server).first == "id-1")
+        #expect(await backend.fallbackIdentityID() == nil)
+        #expect(try await backend.listAliases().filter(\.isDefault).map(\.id) == ["id-1"])
+    }
+
+    @Test("an identity for the whole domain sends from the account's own address and is not offered itself")
+    func usesDomainIdentity() async throws {
+        let server = FakeJMAPServer()
+        await server.replaceIdentities([("id-2", "team@example.net"), ("id-3", "*@example.net"), ("id-4", "*@example.org")])
+        let backend = try await Self.connectedBackend(to: server)
+        let draft = try await Self.savedDraft(on: backend)
+
+        #expect(await backend.fallbackIdentityID() == nil)
+        #expect(try await backend.listAliases().map(\.id) == ["id-2"])
+        _ = try await backend.send(draft: draft)
+
+        #expect(await Self.sender(on: server) == ["id-4", "kari@example.org", "kari@example.org"])
     }
 
     @Test("a draft written from an identity added since connecting keeps that sender")

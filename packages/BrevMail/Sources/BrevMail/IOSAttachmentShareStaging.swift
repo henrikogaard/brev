@@ -14,17 +14,6 @@ import CoreGraphics
 import Foundation
 import UniformTypeIdentifiers
 
-/// Staged attachment file awaiting presentation in an iOS `UIActivityViewController`.
-struct PendingAttachmentShare: Identifiable, Equatable, Sendable {
-    let id: UUID
-    let fileURL: URL
-
-    init(id: UUID = UUID(), fileURL: URL) {
-        self.id = id
-        self.fileURL = fileURL
-    }
-}
-
 /// Pure file-staging, filename sanitization, and cleanup helpers for native iOS attachment sharing.
 enum AttachmentShareStaging {
     /// Seconds after which an abandoned share staging folder is pruned.

@@ -156,6 +156,8 @@ public actor PIMEventWriteService {
     /// injected by the session so this package stays provider-agnostic.
     private let googleAccessToken: (@Sendable (String) async throws -> String)?
     private let now: () -> Date
+    /// How long Google can hold up a save that waits for an answer.
+    private let answerLimit: Duration
 
     public init(
         coordinator: PIMSourceCoordinator,
@@ -166,7 +168,8 @@ public actor PIMEventWriteService {
         davWriter: PIMDAVEventWriter = PIMDAVEventWriter(),
         offlineQueue: PIMOfflineWriteQueue? = nil,
         googleAccessToken: (@Sendable (String) async throws -> String)? = nil,
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        answerLimit: Duration = .seconds(10)
     ) {
         self.coordinator = coordinator
         self.collectionStore = collectionStore
@@ -177,6 +180,7 @@ public actor PIMEventWriteService {
         self.offlineQueue = offlineQueue
         self.googleAccessToken = googleAccessToken
         self.now = now
+        self.answerLimit = answerLimit
     }
 
     // MARK: - Capability
@@ -845,6 +849,70 @@ public actor PIMEventWriteService {
         let dates = try await itemGroup(of: series).filter { $0.seriesMasterItemKey == series.providerItemKey }
         guard !dates.isEmpty else { return }
         try await removeFromCache(ids: dates.map(\.id), sourceID: series.sourceID, collectionID: series.collectionID)
+    }
+
+    // MARK: - Changes to single dates
+
+    /// Whether a save puts changed dates of a series back to match it, or brings back deleted ones.
+    ///
+    /// - The whole series: Google resets its single dates when it gets a new time. A CalDAV object keeps them.
+    /// - From a later date on: the new series starts without the changed dates. It keeps the dates that the rule
+    ///   leaves out, as long as they have the same time.
+    ///
+    /// The cache does not hold single dates far from today, so Google is asked when there are none. When it does not
+    /// answer in time, the cache decides.
+    ///
+    /// - Parameters:
+    ///   - event: The whole series as edited, with the identity it has in `collection`.
+    ///   - split: The date from which a new series takes over, or `nil` when the series stays one.
+    public func undoesSingleDates(
+        saving event: PIMEvent, from split: Date?, in collection: PIMCollection, source: PIMSource
+    ) async -> Bool {
+        guard event.recurrenceRule != nil,
+              let stored = try? await storedRecord(matching: event, in: collection, source: source),
+              stored.recurrenceRule != nil else { return false }
+        func zone(_ event: PIMEvent) -> String? { event.isAllDay ? nil : event.timeZoneIdentifier.nonEmpty }
+        let hasNewStart = event.start != stored.start || event.isAllDay != stored.isAllDay || zone(event) != zone(stored)
+        guard split != nil || (source.provider == .google && (hasNewStart || event.end != stored.end)) else { return false }
+
+        let dates = await (try? itemGroup(of: stored))?.compactMap(\.recurrenceID) ?? []
+        if dates.contains(where: { $0 >= split ?? .distantPast }) { return true }
+        if hasNewStart, Self.leavesOutDates(stored, from: split) { return true }
+        guard source.provider == .google else { return false }
+        let isFound = await Self.answer(within: answerLimit) {
+            try await self.googleWriter.hasSingleDates(
+                in: stored, from: split, collection: collection, accessToken: self.googleToken(for: source)
+            )
+        }
+        return isFound ?? false
+    }
+
+    /// What `work` returns, or `nil` when it fails or takes longer than `limit`. Work that ignores a cancellation,
+    /// such as a shared token refresh, goes on without the caller.
+    private static func answer<Answer: Sendable>(
+        within limit: Duration, of work: @escaping @Sendable () async throws -> Answer
+    ) async -> Answer? {
+        let (answers, continuation) = AsyncStream<Answer?>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let working = Task {
+            let answer = try? await work()
+            continuation.yield(answer)
+        }
+        let waiting = Task {
+            try? await Task.sleep(for: limit)
+            continuation.yield(nil)
+        }
+        defer {
+            working.cancel()
+            waiting.cancel()
+        }
+        return await answers.first { _ in true } ?? nil
+    }
+
+    /// Whether the rule of a series leaves out dates. When Brev cannot read them, any of them counts.
+    private static func leavesOutDates(_ series: PIMEvent, from start: Date?) -> Bool {
+        guard series.recurrenceDescriptor?.hasExDate == true else { return false }
+        guard let start, case .success(let rule) = PIMRecurrenceValidator.validate(series) else { return true }
+        return rule.excludedStarts.contains { $0 >= start }
     }
 
     // MARK: - Single-occurrence recurring edits & deletes

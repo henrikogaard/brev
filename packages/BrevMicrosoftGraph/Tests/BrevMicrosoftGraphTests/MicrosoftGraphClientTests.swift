@@ -266,7 +266,8 @@ struct MicrosoftGraphClientTests {
     func urlSessionTransportKeepsFailurePhase() async throws {
         for (stub, expected) in [
             (TimedOutURLProtocol.self as AnyClass, MicrosoftGraphError.deliveryOutcomeUnknown),
-            (OfflineURLProtocol.self as AnyClass, MicrosoftGraphError.networkFailure)
+            (OfflineURLProtocol.self as AnyClass, MicrosoftGraphError.networkFailure),
+            (OfflineAfterSendingURLProtocol.self as AnyClass, MicrosoftGraphError.deliveryOutcomeUnknown)
         ] {
             let configuration = URLSessionConfiguration.ephemeral
             configuration.protocolClasses = [stub]
@@ -563,6 +564,18 @@ private final class TimedOutURLProtocol: FailingURLProtocol {
     override class var failureCode: URLError.Code { .timedOut }
 }
 
-private final class OfflineURLProtocol: FailingURLProtocol {
+private class OfflineURLProtocol: FailingURLProtocol {
     override class var failureCode: URLError.Code { .notConnectedToInternet }
+}
+
+/// Reports the whole body as sent before the connection goes away.
+private final class OfflineAfterSendingURLProtocol: OfflineURLProtocol {
+    override func startLoading() {
+        if let task {
+            task.delegate?.urlSession?(
+                .shared, task: task, didSendBodyData: 9, totalBytesSent: 9, totalBytesExpectedToSend: 9
+            )
+        }
+        super.startLoading()
+    }
 }

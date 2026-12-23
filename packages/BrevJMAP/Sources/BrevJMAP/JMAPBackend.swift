@@ -1326,13 +1326,7 @@ public final class JMAPBackend: MailBackend,
             throw JMAPError.missingDraftsMailbox.asMailBackendError()
         }
         do {
-            let fromIdentity = try await resolveIdentity(
-                for: draft, isForSending: false, session: session, accountId: accountId
-            )
-            let sender = JMAPEmailAddress(
-                name: fromIdentity?.name.isEmpty == false ? fromIdentity?.name : account.displayName,
-                email: fromIdentity?.email ?? account.emailAddress
-            )
+            let sender = try await sender(for: draft, isForSending: false).address
             // Create the new draft version FIRST so a rejected edit never erases the prior saved draft.
             let setResult = try await withUploadedFiles(
                 of: draft, in: staging, session: session, accountId: accountId
@@ -1638,11 +1632,8 @@ public final class JMAPBackend: MailBackend,
                 _ = try await currentDraft(versionID, withText: false, session: session, accountId: accountId)
             }
             guard !staging.stops(attempt) else { throw JMAPError.draftMayBeSent.asMailBackendError() }
-            guard let identity = try await resolveIdentity(
-                for: draft, isForSending: true, session: session, accountId: accountId
-            ) else {
-                throw JMAPError.missingIdentity
-            }
+            let sender = try await sender(for: draft, isForSending: true)
+            guard let identityID = sender.identityID else { throw JMAPError.missingIdentity }
             var onSuccessPatch: [String: JMAPJSONValue] = [
                 "keywords/$draft": .null,
                 "keywords/$seen": .bool(true)
@@ -1663,15 +1654,12 @@ public final class JMAPBackend: MailBackend,
                     emailObject: buildEmailCreateObject(
                         draft: draft,
                         mailboxID: stagingMailboxID,
-                        fromAddress: JMAPEmailAddress(
-                            name: identity.name.isEmpty ? account.displayName : identity.name,
-                            email: identity.email
-                        ),
+                        fromAddress: sender.address,
                         isDraft: true,
                         attachments: attachments
                     ),
-                    identityId: identity.id,
-                    mailFrom: identity.email,
+                    identityId: identityID,
+                    mailFrom: sender.address.email,
                     rcptTo: allRecipients,
                     sendAt: scheduledSendDate,
                     onSuccessUpdateEmail: successPatch
@@ -1716,51 +1704,40 @@ public final class JMAPBackend: MailBackend,
 
     // MARK: - Aliases & Signatures
 
-    /// Lists server-side sending identities mapped to `ServerAlias`.
+    /// Lists server-side sending identities mapped to `ServerAlias`, without those for a whole domain.
     public func listAliases() async throws -> [ServerAlias] {
-        let (session, accountId) = try requireConnectedSession()
-        let cached = lock.withLock { identities }
-        let list: [JMAPIdentity]
-        if !cached.isEmpty {
-            list = cached
-        } else {
-            do {
-                let response = try await client.getIdentities(session: session, accountId: accountId)
-                lock.withLock { identities = response.list }
-                try? await persistAccountState()
-                list = response.list
-            } catch let error as JMAPError {
-                throw error.asMailBackendError()
-            }
+        let identities: [JMAPIdentity]
+        do {
+            identities = try await loadIdentities()
+        } catch let error as JMAPError {
+            throw error.asMailBackendError()
         }
-        return list.enumerated().map { index, identity in
+        let defaultID = (ownIdentity(in: identities) ?? identities.first { !$0.isForDomain })?.id
+        return identities.filter { !$0.isForDomain }.map { identity in
             ServerAlias(
                 id: identity.id,
                 email: identity.email,
                 displayName: identity.name.isEmpty ? nil : identity.name,
-                isDefault: identity.email.caseInsensitiveCompare(account.emailAddress) == .orderedSame || index == 0
+                isDefault: identity.id == defaultID
             )
         }
     }
 
+    /// The first identity with an address of its own, when none is for the account's own address.
+    public func fallbackIdentityID() async -> String? {
+        guard let identities = try? await loadIdentities(), ownIdentity(in: identities) == nil else { return nil }
+        return identities.first { !$0.isForDomain }?.id
+    }
+
     /// Lists server-side identity signatures mapped to `ServerSignature`.
     public func listServerSignatures() async throws -> [ServerSignature] {
-        let (session, accountId) = try requireConnectedSession()
-        let cached = lock.withLock { identities }
-        let list: [JMAPIdentity]
-        if !cached.isEmpty {
-            list = cached
-        } else {
-            do {
-                let response = try await client.getIdentities(session: session, accountId: accountId)
-                lock.withLock { identities = response.list }
-                try? await persistAccountState()
-                list = response.list
-            } catch let error as JMAPError {
-                throw error.asMailBackendError()
-            }
+        let identities: [JMAPIdentity]
+        do {
+            identities = try await loadIdentities()
+        } catch let error as JMAPError {
+            throw error.asMailBackendError()
         }
-        return list.compactMap { identity in
+        return identities.compactMap { identity in
             let body = identity.htmlSignature.isEmpty ? identity.textSignature : identity.htmlSignature
             guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             let name = identity.name.isEmpty ? identity.email : identity.name
@@ -2695,35 +2672,48 @@ public final class JMAPBackend: MailBackend,
         }
     }
 
-    /// The identity chosen for a draft, or the account's own. Saving also falls back to the account's own when the
-    /// chosen one is gone. Sending doesn't, because that would reveal an address the user didn't choose.
-    private func resolveIdentity(
-        for draft: Draft,
-        isForSending: Bool,
-        session: JMAPSession,
-        accountId: String
-    ) async throws -> JMAPIdentity? {
-        let cached = lock.withLock { identities }
-        let isMissing = draft.identityID.map { id in !cached.contains { $0.id == id } } ?? false
-        let candidates: [JMAPIdentity]
-        if !cached.isEmpty, !(isForSending && isMissing) {
-            candidates = cached
-        } else {
-            let response = try await client.getIdentities(session: session, accountId: accountId)
-            lock.withLock { identities = response.list }
-            try? await persistAccountState()
-            candidates = response.list
+    /// The account's identities, from memory when Brev knows them.
+    private func loadIdentities(again: Bool = false) async throws -> [JMAPIdentity] {
+        let (session, accountId) = try requireConnectedSession()
+        let known = lock.withLock { identities }
+        guard again || known.isEmpty else { return known }
+        let response = try await client.getIdentities(session: session, accountId: accountId)
+        lock.withLock { identities = response.list }
+        try? await persistAccountState()
+        return response.list
+    }
+
+    /// The identity that sends from the account's own address, if there is one.
+    private func ownIdentity(in identities: [JMAPIdentity]) -> JMAPIdentity? {
+        let own = identities.filter { $0.canSend(from: account.emailAddress) }
+        return own.first { !$0.isForDomain } ?? own.first
+    }
+
+    /// The identity chosen for a draft, or the one for the account's own address when none is chosen.
+    ///
+    /// Sending never uses another one instead, because that would reveal an address the user didn't choose. Saving
+    /// falls back to the account's own address, so that the text is not lost.
+    /// - Returns: The sender, and the ID of its identity unless the account has none for it.
+    private func sender(
+        for draft: Draft, isForSending: Bool
+    ) async throws -> (identityID: String?, address: JMAPEmailAddress) {
+        func match(in identities: [JMAPIdentity]) -> JMAPIdentity? {
+            guard let id = draft.identityID else { return ownIdentity(in: identities) }
+            return identities.first { $0.id == id && (!$0.isForDomain || $0.canSend(from: account.emailAddress)) }
         }
-        if let requestedID = draft.identityID {
-            if let matched = candidates.first(where: { $0.id == requestedID }) { return matched }
-            if isForSending { throw DraftValidationError.senderUnavailable }
+        let isKnown = match(in: lock.withLock { identities }) != nil
+        let available = try await loadIdentities(again: isForSending && !isKnown)
+        var identity = match(in: available)
+        if identity == nil {
+            let hasOthers = available.contains { !$0.isForDomain }
+            if isForSending, draft.identityID != nil || hasOthers { throw DraftValidationError.senderUnavailable }
+            identity = ownIdentity(in: available)
         }
-        if let matchedEmail = candidates.first(where: {
-            $0.email.caseInsensitiveCompare(account.emailAddress) == .orderedSame
-        }) {
-            return matchedEmail
-        }
-        return candidates.first
+        let name = identity?.name ?? ""
+        let email = identity.flatMap { $0.isForDomain ? nil : $0.email }
+        return (identity?.id, JMAPEmailAddress(
+            name: name.isEmpty ? account.displayName : name, email: email ?? account.emailAddress
+        ))
     }
 
     private func resolveIdentityID(

@@ -387,7 +387,7 @@ public enum GmailAPIError: Error, Sendable, Equatable, LocalizedError, IMAPFallb
         case .malformedResponse: return String(localized: "Gmail returned data Brev could not read.", bundle: .module)
         case .transportFailure: return String(localized: "Brev could not reach Gmail.", bundle: .module)
         case .ambiguousSendOutcome: return String(
-                localized: "Gmail may have received the message, but Brev did not receive confirmation.",
+                localized: "The message may have been delivered, but Gmail did not confirm it. Check Sent before trying again.",
                 bundle: .module
             )
         case .ambiguousDraftWriteOutcome: return String(
@@ -409,7 +409,7 @@ public final class URLSessionGmailAPIHTTPExecutor: GmailAPIHTTPExecutor, @unchec
 
     /// Executes a request through URLSession.
     public func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try await session.data(for: request)
+        try await session.dataReportingLostAnswer(for: request)
     }
 }
 
@@ -646,20 +646,11 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
             let result: (Data, URLResponse)
             do {
                 result = try await httpExecutor.data(for: urlRequest)
-            } catch let phase as GmailAPIRequestFailurePhase {
-                if phase == .postDispatch {
-                    if Self.isSendRequest(request) {
-                        throw GmailAPIError.ambiguousSendOutcome
-                    }
-                    if Self.isDraftWriteRequest(request) {
-                        throw GmailAPIError.ambiguousDraftWriteOutcome
-                    }
-                }
-                throw GmailAPIError.transportFailure
             } catch {
-                // URLSession's ordinary offline/DNS errors are pre-dispatch
-                // from this seam; never call a send ambiguous without explicit
-                // post-dispatch evidence.
+                if Self.mayHaveReachedGmail(error) {
+                    if Self.isSendRequest(request) { throw GmailAPIError.ambiguousSendOutcome }
+                    if Self.isDraftWriteRequest(request) { throw GmailAPIError.ambiguousDraftWriteOutcome }
+                }
                 throw GmailAPIError.transportFailure
             }
 
@@ -669,7 +660,9 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
             }
             let success = (200 ..< 300).contains(response.statusCode)
             let limit = isAttachment && success ? configuration.maxAttachmentResponseBytes : configuration.maxResponseBytes
-            if success, Self.isSendRequest(request), response.statusCode == 202 || result.0.count > limit {
+            // A gateway can fail after Gmail accepted the message.
+            let mayBeSent = Self.isSendRequest(request) && (success || response.statusCode >= 500)
+            if mayBeSent, response.statusCode == 202 || result.0.count > limit {
                 throw GmailAPIError.ambiguousSendOutcome
             }
             guard result.0.count <= limit else { throw GmailAPIError.responseTooLarge(limit: limit) }
@@ -692,6 +685,7 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
             guard canRetry, error.isRetryable, attempt < configuration.maxRetryAttempts,
                   providerDelay <= maxInRequestWait else {
                 deferRequests(for: providerDelay > 0 ? providerDelay : (limited ? 30 : 0), error: error)
+                if mayBeSent { throw GmailAPIError.ambiguousSendOutcome }
                 throw error
             }
             let exponential = configuration.retryBaseDelay * pow(2, Double(attempt - 1))
@@ -890,6 +884,24 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
 
     private static func pathComponent(_ value: String) -> String {
         GmailAPIPathComponentEncoder.encode(value)
+    }
+
+    /// Failures that happen before Gmail can act on a request. Any other one leaves the outcome open.
+    private static let undispatchedErrorCodes: Set<URLError.Code> = [
+        .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive,
+        .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost,
+        .badURL, .unsupportedURL, .appTransportSecurityRequiresSecureConnection,
+        .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+        .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
+        .clientCertificateRequired, .clientCertificateRejected
+    ]
+
+    private static func mayHaveReachedGmail(_ error: any Error) -> Bool {
+        switch error {
+        case let phase as GmailAPIRequestFailurePhase: phase == .postDispatch
+        case let error as URLError: !undispatchedErrorCodes.contains(error.code)
+        default: true
+        }
     }
 
     private static func isSendRequest(_ request: GmailAPIRequest) -> Bool {

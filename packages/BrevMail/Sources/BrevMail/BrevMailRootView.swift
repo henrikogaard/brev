@@ -9233,8 +9233,9 @@ public struct BrevMailRootView: View {
             return .failed(draftWasSaved: false)
         }
         let identity = await quickReplyDraft.draftIdentityForSend(of: reply.draftID, in: store)
+        let senderID = await replyBackend.fallbackIdentityID()
         guard var draft = quickReplyDraftValue(
-            id: identity.id, userText: userText, reply: reply, backend: replyBackend
+            id: identity.id, userText: userText, reply: reply, backend: replyBackend, senderID: senderID
         ) else {
             return .failed(draftWasSaved: false)
         }
@@ -9247,8 +9248,9 @@ public struct BrevMailRootView: View {
             // it instead of saving the text a second time.
             save: { draft in
                 try await quickReplyDraft.saveForSend(draft, text: userText, for: reply.draftID, in: store) { id in
-                    guard let draft = quickReplyDraftValue(id: id, userText: userText, reply: reply, backend: replyBackend)
-                    else { throw MailBackendError.notConnected }
+                    guard let draft = quickReplyDraftValue(
+                        id: id, userText: userText, reply: reply, backend: replyBackend, senderID: senderID
+                    ) else { throw MailBackendError.notConnected }
                     return draft
                 }
             },
@@ -9265,11 +9267,13 @@ public struct BrevMailRootView: View {
     }
 
     /// The plain-text reply draft the quick-reply bar sends or saves.
+    /// - Parameter senderID: From `fallbackIdentityID()`, for a reply that is sent. A composer finds it again.
     private func quickReplyDraftValue(
         id: String,
         userText: String,
         reply: MailRootReplyTarget,
-        backend replyBackend: any MailBackend
+        backend replyBackend: any MailBackend,
+        senderID: String? = nil
     ) -> Draft? {
         let securityDefaults = (composeSecurityDefaultsProvider?(replyBackend.account) ?? .disabled)
             .gated(by: replyBackend.extendedCapabilities)
@@ -9278,7 +9282,7 @@ public struct BrevMailRootView: View {
             encrypting: securityDefaults.shouldEncryptByDefault
         )
         let signatureBody = signatureContextProvider?(replyBackend.account).selectedSignature?.body
-        return NotificationInlineReplyComposer.draft(
+        var draft = NotificationInlineReplyComposer.draft(
             id: id,
             userText: userText,
             header: reply.header,
@@ -9286,6 +9290,8 @@ public struct BrevMailRootView: View {
             signatureBody: signatureBody,
             securityMode: securityMode
         )
+        draft?.identityID = senderID
+        return draft
     }
 
     #if os(macOS)
@@ -9395,7 +9401,7 @@ public struct BrevMailRootView: View {
             .selectedSignature?.body
 
         guard let header,
-              let draft = NotificationInlineReplyComposer.draft(
+              var draft = NotificationInlineReplyComposer.draft(
                   id: UUID().uuidString,
                   userText: userText,
                   header: header,
@@ -9410,6 +9416,7 @@ public struct BrevMailRootView: View {
             )
             return
         }
+        draft.identityID = await routeBackend.fallbackIdentityID()
 
         let outcome = await NotificationInlineReplyPipeline.deliver(
             draft: draft, accountID: routeBackend.account.id,
