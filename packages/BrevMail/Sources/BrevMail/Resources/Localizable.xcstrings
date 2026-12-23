@@ -5160,6 +5160,23 @@
         }
       }
     },
+    "Changes to Single Dates Can Be Lost": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes to Single Dates Can Be Lost"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Endringer på enkeltdatoer kan gå tapt"
+          }
+        }
+      }
+    },
     "Changes you make while offline will appear here and sync automatically when you reconnect.": {
       "extractionState": "manual",
       "localizations": {
@@ -15280,6 +15297,23 @@
         }
       }
     },
+    "Save Anyway": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Anyway"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagre likevel"
+          }
+        }
+      }
+    },
     "Save As…": {
       "extractionState": "manual",
       "localizations": {
@@ -17238,6 +17272,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Utsett …"
+          }
+        }
+      }
+    },
+    "Some dates of this repeating event were changed or deleted individually. Saving can reset the changed dates and bring back the deleted ones.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some dates of this repeating event were changed or deleted individually. Saving can reset the changed dates and bring back the deleted ones."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noen datoer i denne gjentakende hendelsen er endret eller slettet enkeltvis. Når du lagrer, kan de endrede datoene bli tilbakestilt og de slettede komme tilbake."
           }
         }
       }

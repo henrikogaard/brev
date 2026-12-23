@@ -445,6 +445,9 @@ existing connections unchanged.
 Allowing editing on a calendar source lets Brev write events to that
 source using `PUT`/`DELETE` to the collection URL for CalDAV or
 `events.insert`/`patch`/`move`/`delete` for Google Calendar.
+Before some of these changes, Brev looks up that event in Google
+Calendar by its UID with `events.list`, for example to avoid a duplicate
+or to see whether a save would undo changes to single dates.
 Google must grant the `calendar.events` scope before editing is enabled.
 Every mutation carries the stored ETag as an `If-Match`
 precondition, so Brev never silently overwrites a newer server-side

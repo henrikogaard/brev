@@ -10,6 +10,10 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+#if os(macOS)
+import AppKit
+import SwiftUI
+#endif
 import BrevCalendar
 @testable import BrevMail
 import Foundation
@@ -95,6 +99,9 @@ struct CalendarEditingModelTests {
         }
 
         private(set) var calls: [Call] = []
+        /// The questions about single dates, and the answer to them.
+        private(set) var checks: [(series: PIMEvent, split: Date?)] = []
+        var undoesDates = false
         var rejectCreate = false
         var moveError: PIMEventWriteService.WriteError?
         var offlineWriteQueue: PIMOfflineWriteQueue?
@@ -106,6 +113,13 @@ struct CalendarEditingModelTests {
         ) -> Bool {
             source.enabledCapabilities.contains(.write)
                 && !collection.isReadOnly
+        }
+
+        func undoesSingleDates(
+            saving event: PIMEvent, from split: Date?, in _: PIMCollection, source _: PIMSource
+        ) async -> Bool {
+            checks.append((event, split))
+            return undoesDates
         }
 
         func create(
@@ -741,6 +755,135 @@ struct CalendarEditingModelTests {
         #expect(Self.starts(of: split) == [0, 1].map { Self.day($0, from: firstDay) })
         #expect(Self.starts(of: truncated) == [0, 1].map { Self.day($0, from: firstDay) })
     }
+
+    // MARK: - Single dates that a save undoes
+
+    @Test("a save can tell first whether it undoes single dates, for the series as it will be", arguments: [
+        (2, CalendarRecurringEditScope.series, nil), (2, .future, 2), (0, .future, nil)
+    ] as [(Int, CalendarRecurringEditScope, Int?)], [false, true])
+    func asksAboutSingleDates(edit: (slot: Int, scope: CalendarRecurringEditScope, split: Int?), undoes: Bool) async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")], collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]]
+        )
+        await model.load()
+        writer.undoesDates = undoes
+        let series = Self.series(start: Self.fixedNow, rule: "FREQ=DAILY")
+        var draft = try CalendarEventDraft(occurrence: Self.occurrence(edit.slot, of: series))
+        draft.start += 1800
+        draft.end += 3600
+
+        #expect(await model.undoesSingleDates(saving: draft, scope: edit.scope) == undoes)
+        let check = try #require(writer.checks.first)
+        #expect(writer.checks.count == 1)
+        #expect(check.series.id == PIMEvent.makeID(
+            collectionID: "c1", providerItemKey: series.providerItemKey, recurrenceID: nil
+        ))
+        #expect(check.series.start == Self.fixedNow + 1800)
+        #expect(check.series.end == Self.fixedNow + 5400)
+        #expect(check.split == edit.split.map { Self.day($0) })
+        #expect(writer.calls.isEmpty)
+        #expect(!model.isSaving)
+    }
+
+    @Test("a save that changes one date, or refuses to lose any, asks nothing about single dates")
+    func asksNothingAboutSingleDates() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1"), Self.source(id: "s2")],
+            collections: [
+                "s1": [Self.collection(id: "c1", sourceID: "s1")], "s2": [Self.collection(id: "c2", sourceID: "s2")],
+            ]
+        )
+        await model.load()
+        writer.undoesDates = true
+        let series = Self.series(start: Self.fixedNow, rule: "FREQ=DAILY")
+        var draft = try CalendarEventDraft(occurrence: Self.occurrence(2, of: series))
+        draft.start += 1800
+        for scope in [nil, CalendarRecurringEditScope.thisOccurrence] {
+            #expect(await !model.undoesSingleDates(saving: draft, scope: scope))
+        }
+        // Another account gets the series with all its dates or not at all. A new series starts without them there too.
+        draft.targetCollectionID = "c2"
+        #expect(await !model.undoesSingleDates(saving: draft, scope: .series))
+        #expect(writer.checks.isEmpty)
+        #expect(await model.undoesSingleDates(saving: draft, scope: .future))
+    }
+
+    #if os(macOS)
+    /// Presses the real buttons, whose waits need the main actor. GitHub therefore runs this suite after the parallel
+    /// tests, see `main_actor_suites` in build.yml.
+    @Suite("Calendar event editor dialogs")
+    @MainActor
+    struct EditorDialogTests {
+        private typealias Fixture = CalendarEditingModelTests
+
+        /// Shows the editor in a sheet, as the calendar does.
+        private struct EditorHost: View {
+            let model: CalendarEditingModel
+            let occurrence: PIMEventOccurrence
+            @State private var isEditing = true
+
+            var body: some View {
+                Color.clear.frame(width: 600, height: 700).sheet(isPresented: $isEditing) {
+                    CalendarEventEditorView(editing: model, occurrence: occurrence)
+                }
+            }
+        }
+
+        @Test("the editor asks before a save that undoes single dates", .timeLimit(.minutes(1)))
+        func asksAboutSingleDates() async throws {
+            let (model, writer) = try await Fixture().makeModel(
+                sources: [Fixture.source(id: "s1")],
+                collections: ["s1": [Fixture.collection(id: "c1", sourceID: "s1")]]
+            )
+            await model.load()
+            writer.undoesDates = true
+            let occurrence = try Fixture.occurrence(2, of: Fixture.series(start: Fixture.fixedNow, rule: "FREQ=DAILY"))
+            let window = NSWindow(contentViewController: NSHostingController(
+                rootView: EditorHost(model: model, occurrence: occurrence)
+            ))
+            window.isReleasedWhenClosed = false
+            window.setFrameOrigin(CGPoint(x: -4000, y: 0))
+            window.orderBack(nil)
+            defer { window.close() }
+
+            let warning = String(localized: "Changes to Single Dates Can Be Lost", bundle: .module)
+            let editor = try await sheet(on: window, showing: "Standup")
+            for answer in ["Cancel", "Save Anyway"] as [String.LocalizationValue] {
+                #expect(writer.calls.isEmpty)
+                try await press(String(localized: "Save", bundle: .module), in: editor)
+                let scope = CalendarRecurringEditScope.series.title
+                try await press(scope, in: sheet(on: editor, showing: scope))
+                try await press(String(localized: answer, bundle: .module), in: sheet(on: editor, showing: warning))
+                try await waitForNoSheet(on: editor)
+            }
+            try await waitForNoSheet(on: window)
+            #expect(writer.checks.count == 2)
+            #expect(writer.calls.count == 1)
+        }
+
+        private func sheet(on window: NSWindow, showing text: String) async throws -> NSWindow {
+            for _ in 0 ..< 200 {
+                if let sheet = window.attachedSheet, MailHostedControl.find(in: sheet.contentView, containing: text) != nil {
+                    return sheet
+                }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            return try #require(nil, "No sheet shows “\(text)”")
+        }
+
+        private func press(_ label: String, in sheet: NSWindow) async throws {
+            // AppKit can return false as a sheet closes.
+            _ = try await MailHostedControl.element(in: sheet, containing: label, role: .button).press()
+        }
+
+        private func waitForNoSheet(on window: NSWindow) async throws {
+            for _ in 0 ..< 200 where window.attachedSheet != nil {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            #expect(window.attachedSheet == nil)
+        }
+    }
+    #endif
 
     // MARK: - Series fixtures
 

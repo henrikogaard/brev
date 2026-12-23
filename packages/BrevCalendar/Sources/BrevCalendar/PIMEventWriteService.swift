@@ -847,6 +847,47 @@ public actor PIMEventWriteService {
         try await removeFromCache(ids: dates.map(\.id), sourceID: series.sourceID, collectionID: series.collectionID)
     }
 
+    // MARK: - Changes to single dates
+
+    /// Whether a save puts changed dates of a series back to match it, or brings back deleted ones.
+    ///
+    /// - The whole series: Google resets its single dates when it gets a new time. A CalDAV object keeps them.
+    /// - From a later date on: the new series starts without the changed dates. It keeps the dates that the rule
+    ///   leaves out, as long as they have the same time.
+    ///
+    /// The cache does not hold single dates far from today, so Google is asked when there are none. When it cannot be
+    /// reached, the cache decides.
+    ///
+    /// - Parameters:
+    ///   - event: The whole series as edited, with the identity it has in `collection`.
+    ///   - split: The date from which a new series takes over, or `nil` when the series stays one.
+    public func undoesSingleDates(
+        saving event: PIMEvent, from split: Date?, in collection: PIMCollection, source: PIMSource
+    ) async -> Bool {
+        guard event.recurrenceRule != nil,
+              let stored = try? await storedRecord(matching: event, in: collection, source: source),
+              stored.recurrenceRule != nil else { return false }
+        func zone(_ event: PIMEvent) -> String? { event.isAllDay ? nil : event.timeZoneIdentifier.nonEmpty }
+        let hasNewStart = event.start != stored.start || event.isAllDay != stored.isAllDay || zone(event) != zone(stored)
+        guard split != nil || (source.provider == .google && (hasNewStart || event.end != stored.end)) else { return false }
+
+        let dates = await (try? itemGroup(of: stored))?.compactMap(\.recurrenceID) ?? []
+        if dates.contains(where: { $0 >= split ?? .distantPast }) { return true }
+        if hasNewStart, Self.leavesOutDates(stored, from: split) { return true }
+        guard source.provider == .google, let token = try? await googleToken(for: source) else { return false }
+        let isFound = try? await googleWriter.hasSingleDates(
+            in: stored, from: split, collection: collection, accessToken: token
+        )
+        return isFound ?? false
+    }
+
+    /// Whether the rule of a series leaves out dates. When Brev cannot read them, any of them counts.
+    private static func leavesOutDates(_ series: PIMEvent, from start: Date?) -> Bool {
+        guard series.recurrenceDescriptor?.hasExDate == true else { return false }
+        guard let start, case .success(let rule) = PIMRecurrenceValidator.validate(series) else { return true }
+        return rule.excludedStarts.contains { $0 >= start }
+    }
+
     // MARK: - Single-occurrence recurring edits & deletes
 
     /// Edits a single occurrence of a recurring series without modifying

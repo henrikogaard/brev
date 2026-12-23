@@ -85,7 +85,8 @@ All notable changes to Brev are documented here.
 
 - Changes made offline wait in a queue and show **Pending sync**. If the item changed on the server, Brev asks what to keep. Changes to the same event are sent in the order you made them, and later ones wait while you decide about an earlier one. You can still delete the event meanwhile.
 - Moving or editing an event, contact or task removes the original only after the server confirms the new copy.
-- Editing a repeating event keeps dates you changed or removed earlier, alarms, time zones and details that Brev doesn't show. **This and Future** keeps the total number of repeats.
+- Editing all dates of a repeating event keeps dates you changed or removed earlier, alarms, time zones and details that Brev doesn't show. **This and Future** keeps the total number of repeats, but details that Brev doesn't show stay with the earlier dates.
+- Brev asks first when a change to a repeating event can undo earlier changes to single dates. That happens with **This and Future**, and in Google Calendar with a new time for all dates.
 - Checking off or editing a CalDAV task keeps its repeat rule, alarms and other fields. Editing, moving or deleting one date of a repeating task changes only that date, and the delete dialog says what will be deleted.
 - Moving a repeating event to another calendar keeps its changed dates, deleted dates and other details. If it can't be moved to another account without losing something, Brev leaves it where it is and says why.
 - You can change or delete single dates of a repeating event offline, also before the event itself has been sent. Changing one date and then the whole series no longer gives duplicate, missing or leftover dates.
@@ -95,7 +96,7 @@ All notable changes to Brev are documented here.
 - Discarding a change that the server rejected brings back the server's version. Discarding a new item also removes its changed dates and any copy you moved to another list.
 - If the photo of a Google contact can't be uploaded or removed, Brev tries again with only the photo, so your later edits are kept. When you change a photo several times, the one you chose last is used, and a photo that is still being sent doesn't hold back your other contacts. Brev asks before a delayed photo replaces one from another device.
 - Removing the place, notes, last guest, last reminder or last attachment of a Google event now reaches Google. An edit sends only what you changed, so it keeps the calendar's default reminder and changes from other devices.
-- A Google event can change between timed and all-day. A repeating Google event shows all its dates after you give the whole series a new time. Google then drops earlier changes to single dates, and Brev shows that at once.
+- A Google event can change between timed and all-day. A repeating Google event shows all its dates after you give the whole series a new time.
 - Deleting a Google event that is already deleted on another device no longer shows an error.
 - Editing a Google contact keeps its groups and no longer translates its labels.
 - Attach from Google Drive only offers choices that work for the file you picked.

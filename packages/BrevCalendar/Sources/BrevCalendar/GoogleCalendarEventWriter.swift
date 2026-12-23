@@ -281,12 +281,32 @@ public struct GoogleCalendarEventWriter: Sendable {
         return Self.hasOnlyPlainFields(series) ? nil : .details
     }
 
+    /// Whether single dates of a series are changed or deleted, all through it or from `start` on.
+    func hasSingleDates(
+        in series: PIMEvent,
+        from start: Date?,
+        collection: PIMCollection,
+        accessToken: String
+    ) async throws -> Bool {
+        guard let uid = series.uid else { return false }
+        // The user waits for this answer, so a slow connection must not hold up the save.
+        let (items, isComplete) = try await listing(
+            uid: uid, in: collection, accessToken: accessToken, showsDeleted: true, timeout: 10
+        )
+        return !isComplete || items.contains { item in
+            guard item["recurringEventId"] as? String == series.providerItemKey else { return false }
+            let date = GoogleCalendarEventSync.parseGoogleStartEnd(item["originalStartTime"] as? [String: Any])
+            return date ?? .distantFuture >= start ?? .distantPast
+        }
+    }
+
     /// The events with an iCalendar UID, and whether all of them fit in one answer.
     private func listing(
         uid: String,
         in collection: PIMCollection,
         accessToken: String,
-        showsDeleted: Bool = false
+        showsDeleted: Bool = false,
+        timeout: TimeInterval? = nil
     ) async throws -> (items: [[String: Any]], isComplete: Bool) {
         let events = try eventsURL(collection: collection, notifyGuests: false)
         var components = URLComponents(url: events, resolvingAgainstBaseURL: false)
@@ -295,6 +315,7 @@ public struct GoogleCalendarEventWriter: Sendable {
         components?.encodePlusSigns()
         guard let url = components?.url else { throw WriteError.invalidResponse }
         var request = URLRequest(url: url)
+        if let timeout { request.timeoutInterval = timeout }
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await send(request)
         try requireSuccess(response, allowed: [200])
