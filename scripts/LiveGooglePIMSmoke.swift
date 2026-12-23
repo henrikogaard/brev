@@ -21,6 +21,8 @@ final class LiveNetwork: PIMDAVTransport, @unchecked Sendable {
         let method: String
         let url: URL
         let status: Int
+        /// Google's own code for a refusal, such as `INVALID_ARGUMENT`.
+        var code: String?
     }
 
     private let lock = NSLock()
@@ -77,7 +79,9 @@ final class LiveNetwork: PIMDAVTransport, @unchecked Sendable {
         scope.record(request, status: response.statusCode, answer: data)
         let method = request.httpMethod ?? "GET"
         if let url = request.url {
-            lock.withLock { entries.append(Entry(method: method, url: url, status: response.statusCode)) }
+            let answer = try? JSONSerialization.jsonObject(with: data) as? JSON
+            let code = (answer?["error"] as? JSON)?["status"] as? String
+            lock.withLock { entries.append(Entry(method: method, url: url, status: response.statusCode, code: code)) }
         }
         if mode == .losesNextAnswer, method != "GET" {
             self.mode = .online
@@ -225,10 +229,14 @@ final class GooglePIMSmoke {
             reporter.skip(name, ready ? "the run was stopped" : "a step it builds on did not pass")
             return false
         }
+        let mark = network.log.count
         let passed = await reporter.step(name, body)
         network.mode = .online
-        // Changes that a failed step left behind must not reach Google later, or fail the next steps.
         if !passed {
+            for call in network.log[mark...] where !(200 ..< 300).contains(call.status) {
+                note("\(name): \(call.method) \(call.url.host ?? "") gave HTTP \(call.status) \(call.code ?? "")")
+            }
+            // Changes that a failed step left behind must not reach Google later, or fail the next steps.
             for source in sources.values {
                 try? await services.replayer.clearPendingWrites(for: source.id)
             }
@@ -424,9 +432,7 @@ final class GooglePIMSmoke {
             id: "draft", sourceID: source(.calendar).id, collectionID: home?.id ?? "", providerItemKey: "draft",
             summary: "Brev Smoke \(tag) \(name)", eventDescription: "Made by the live test.", location: "Room 1",
             start: start, end: end ?? start.addingTimeInterval(3600), isAllDay: isAllDay,
-            timeZoneIdentifier: isAllDay ? nil : Self.zone.identifier,
-            // No default reminder of the calendar either.
-            reminders: [PIMEventReminder(minutesBefore: nil)]
+            timeZoneIdentifier: isAllDay ? nil : Self.zone.identifier
         )
     }
 
@@ -470,8 +476,9 @@ final class GooglePIMSmoke {
                 && copy["description"] as? String == draft.eventDescription, "the texts differ on the server")
             try require(date(copy["start"]) == draft.start && date(copy["end"]) == draft.end, "the times differ on the server")
             let reminders = copy["reminders"] as? JSON
-            try require(reminders?["useDefault"] as? Bool == false && (reminders?["overrides"] as? [Any] ?? []).isEmpty,
-                        "the event has reminders")
+            try require((reminders?["overrides"] as? [Any] ?? []).isEmpty, "the event has reminders of its own")
+            // An event without a chosen reminder follows its calendar, as in Google's own apps.
+            note("a new event without a reminder uses the calendar's default: \(reminders?["useDefault"] as? Bool == true)")
             try await settled(.calendar)
         }
         let synced = await step("calendar: a change made elsewhere arrives with an incremental sync", if: made) {
