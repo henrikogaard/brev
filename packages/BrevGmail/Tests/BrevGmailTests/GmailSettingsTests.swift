@@ -476,13 +476,14 @@ struct GmailSettingsTests {
         #expect(action["removeLabelIds"] as? [String] == ["INBOX"])
     }
 
-    @Test("blocking an already blocked sender creates nothing")
-    func blockSenderIdempotent() async throws {
+    @Test("blocking an already blocked sender creates nothing", arguments: [
+        // Gmail leaves out the Inbox when it lists a filter that moves mail to Trash.
+        #"{"addLabelIds":["TRASH"]}"#,
+        #"{"addLabelIds":["TRASH"],"removeLabelIds":["INBOX"]}"#
+    ])
+    func blockSenderIdempotent(storedAction: String) async throws {
         let executor = SettingsExecutor { _ in
-            (
-                200,
-                #"{"filter":[{"id":"b1","criteria":{"from":"spam@x.com"},"action":{"addLabelIds":["TRASH"],"removeLabelIds":["INBOX"]}}]}"#
-            )
+            (200, #"{"filter":[{"id":"b1","criteria":{"from":"spam@x.com"},"action":\#(storedAction)}]}"#)
         }
         try await Self.service(executor).blockSender(email: "spam@x.com")
         #expect(await executor.requests().map { $0.httpMethod ?? "" } == ["GET"])
