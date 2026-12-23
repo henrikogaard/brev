@@ -164,6 +164,25 @@ struct CalendarBrowsingModelTests {
         ) async throws {}
     }
 
+    /// Answers every write, and records the requests.
+    private actor WriteServer {
+        private(set) var requests: [URLRequest] = []
+
+        func send(_ request: URLRequest) -> (Data, HTTPURLResponse) {
+            requests.append(request)
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["ETag": "2"]
+            )!
+            return (Data(#"{"id":"e1","etag":"2"}"#.utf8), response)
+        }
+
+        func summary() -> [String] {
+            requests.map {
+                "\($0.httpMethod ?? "") \($0.url?.path ?? "") \($0.value(forHTTPHeaderField: "Authorization") ?? "")"
+            }
+        }
+    }
+
     // MARK: - Fixtures
 
     private nonisolated static let fixedNow = Date(
@@ -239,9 +258,11 @@ struct CalendarBrowsingModelTests {
         events: [String: [PIMEvent]] = [:],
         failingSourceIDs: Set<PIMSource.ID> = [],
         retainedSourceIDs: [PIMSource.ID] = [],
-        timeZone: TimeZone = .gmt
+        timeZone: TimeZone = .gmt,
+        sourceStore: SourceStore = SourceStore(),
+        collectionStore: CollectionStore = CollectionStore(),
+        eventStore: EventStore = EventStore()
     ) async throws -> CalendarBrowsingModel {
-        let sourceStore = SourceStore()
         for source in sources {
             try await sourceStore.save(source)
         }
@@ -251,11 +272,9 @@ struct CalendarBrowsingModelTests {
             localData: LocalDataStore(retainedIDs: retainedSourceIDs),
             now: { Self.fixedNow }
         )
-        let collectionStore = CollectionStore()
         for (sourceID, list) in collections {
             try await collectionStore.saveCollections(list, for: sourceID)
         }
-        let eventStore = EventStore()
         for sourceID in failingSourceIDs {
             await eventStore.failReads(for: sourceID)
         }
@@ -380,30 +399,88 @@ struct CalendarBrowsingModelTests {
 
     // MARK: - Loading
 
-    @Test("load merges cached events across sources, sorted by start")
+    @Test("load merges cached Google and CalDAV events, and an edit goes only to the source that owns the event")
     func loadMergesSources() async throws {
-        let early = Self.event(
-            id: "e1", sourceID: "s1", collectionID: "c1",
+        var google = Self.source(id: "s1", provider: .google)
+        google.linkedAccountID = "google-account"
+        google.enabledCapabilities = [.read, .write]
+        var dav = Self.source(id: "s2", provider: .calDAV)
+        dav.credentialAccount = "dav-account"
+        dav.enabledCapabilities = [.read, .write]
+        // A saved event replaces the cached one by the ID that a sync gives it.
+        let earlyKey = "e1"
+        let lateKey = "https://dav.example.org/c2/e2.ics"
+        var early = Self.event(
+            id: PIMEvent.makeID(collectionID: "c1", providerItemKey: earlyKey), sourceID: "s1", collectionID: "c1",
             summary: "Early",
             start: Date(timeIntervalSince1970: 1_800_000_000)
         )
-        let late = Self.event(
-            id: "e2", sourceID: "s2", collectionID: "c2",
+        var late = Self.event(
+            id: PIMEvent.makeID(collectionID: "c2", providerItemKey: lateKey), sourceID: "s2", collectionID: "c2",
             summary: "Late",
             start: Date(timeIntervalSince1970: 1_800_100_000)
         )
+        // The same invitation can be in both calendars.
+        early.uid = "shared"
+        late.uid = "shared"
+        early.providerItemKey = earlyKey
+        late.providerItemKey = lateKey
+        late.rawPayload = [
+            "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "BEGIN:VEVENT", "UID:shared", "DTSTAMP:20270101T000000Z",
+            "DTSTART:20270116T114640Z", "SUMMARY:Late", "END:VEVENT", "END:VCALENDAR", "",
+        ].joined(separator: "\r\n")
+        let sourceStore = SourceStore()
+        let collectionStore = CollectionStore()
+        let eventStore = EventStore()
         let model = try await makeModel(
-            sources: [
-                Self.source(id: "s1"), Self.source(id: "s2"),
+            sources: [google, dav],
+            collections: [
+                "s1": [Self.collection(id: "c1", sourceID: "s1")],
+                "s2": [Self.collection(id: "c2", sourceID: "s2")],
             ],
-            events: ["s1|c1": [early], "s2|c2": [late]]
+            events: ["s1|c1": [early], "s2|c2": [late]],
+            sourceStore: sourceStore, collectionStore: collectionStore, eventStore: eventStore
         )
 
         await model.load()
 
-        #expect(model.visibleOccurrences.map(\.id) == ["e1", "e2"])
+        #expect(model.visibleOccurrences.map(\.id) == [early.id, late.id])
         #expect(model.lastError == nil)
         #expect(model.hasSources)
+
+        let googleServer = WriteServer()
+        let davServer = WriteServer()
+        let credentials = InMemoryCalDAVCredentialStore()
+        try await credentials.setCredential(.bearer(token: "dav"), for: "dav-account")
+        let coordinator = PIMSourceCoordinator(store: sourceStore, credentials: credentials, localData: LocalDataStore())
+        let editing = CalendarEditingModel(
+            writeService: PIMEventWriteService(
+                coordinator: coordinator, collectionStore: collectionStore, eventStore: eventStore, credentials: credentials,
+                googleWriter: GoogleCalendarEventWriter(transport: { await googleServer.send($0) }),
+                davWriter: PIMDAVEventWriter(transport: { await davServer.send($0) }),
+                googleAccessToken: { $0 }
+            ),
+            coordinator: coordinator,
+            collectionService: PIMCollectionService(coordinator: coordinator, store: collectionStore, credentials: credentials)
+        )
+        await editing.load()
+        var draft = CalendarEventDraft(event: early)
+        draft.summary = "Early, moved"
+        try await editing.save(draft)
+        let googleWrites = await googleServer.summary()
+        #expect(googleWrites == ["PATCH /calendar/v3/calendars/c1/events/e1 Bearer google-account"])
+        #expect(await davServer.summary().isEmpty)
+        #expect(try await eventStore.events(for: "s2") == [late])
+
+        draft = CalendarEventDraft(event: late)
+        draft.summary = "Late, moved"
+        try await editing.save(draft)
+        #expect(await davServer.summary() == ["PUT /c2/e2.ics Bearer dav"])
+        #expect(await googleServer.summary() == googleWrites)
+
+        await model.load()
+        #expect(model.visibleOccurrences.map(\.event.summary) == ["Early, moved", "Late, moved"])
+        #expect(model.visibleOccurrences.map(\.event.sourceID) == ["s1", "s2"])
     }
 
     @Test("retained events load and reveal without an active source")
