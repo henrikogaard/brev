@@ -65,6 +65,10 @@ struct ComposeAttachmentRows: View {
     let retry: (PendingAttachment) -> Void
     let remove: (PendingAttachment) -> Void
     let onFailure: (String) -> Void
+    /// The original message's files that a forward does not have yet.
+    var forwarded: [ComposeForwardedFiles.File] = []
+    var retryForwarded: (ComposeForwardedFiles.File) -> Void = { _ in }
+    var removeForwarded: (ComposeForwardedFiles.File) -> Void = { _ in }
     @State private var selectedID: UUID?
     @State private var previewURL: URL?
 
@@ -79,7 +83,7 @@ struct ComposeAttachmentRows: View {
     var body: some View {
         // A max-height frame around the whole group consumes that height even for one file.
         Group {
-            if attachments.count <= 3 {
+            if attachments.count + forwarded.count <= 3 {
                 rows.fixedSize(horizontal: false, vertical: true)
             } else {
                 ScrollView { rows }
@@ -192,18 +196,7 @@ struct ComposeAttachmentRows: View {
                             }
                             .buttonStyle(.borderless)
                         }
-                        Button {
-                            remove(att)
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(theme.textTertiary.color)
-                            #if os(iOS)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                            #endif
-                        }
-                        .accessibilityLabel(presentation.removeAccessibilityLabel)
-                        .buttonStyle(.plain)
+                        removeButton(presentation.removeAccessibilityLabel) { remove(att) }
                     }
 
                     if let statusText = presentation.statusText {
@@ -219,7 +212,68 @@ struct ComposeAttachmentRows: View {
                 .padding(.horizontal, BrevSpacing.lg)
                 #endif
             }
+            ForEach(forwarded) { file in
+                forwardedRow(file)
+                #if os(macOS)
+                    .padding(.horizontal, BrevSpacing.xl)
+                #else
+                    .padding(.horizontal, BrevSpacing.lg)
+                #endif
+            }
         }
+    }
+
+    private func forwardedRow(_ file: ComposeForwardedFiles.File) -> some View {
+        VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
+            HStack(spacing: BrevSpacing.sm) {
+                if file.errorMessage == nil {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel(String(localized: "Loading attachments…", bundle: .module))
+                } else {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(theme.danger.color)
+                        .accessibilityHidden(true)
+                }
+                Text(file.filename)
+                    .brevFont(.body)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let formattedSize = file.formattedSize {
+                    Text(formattedSize)
+                        .brevFont(.subheadline)
+                        .foregroundStyle(theme.textSecondary.color)
+                        .fixedSize()
+                }
+                Spacer(minLength: 0)
+                if file.errorMessage != nil {
+                    Button(String(localized: "Retry", bundle: .module)) { retryForwarded(file) }
+                        .buttonStyle(.borderless)
+                }
+                removeButton(String(localized: "Remove \(file.filename)", bundle: .module)) { removeForwarded(file) }
+            }
+            .frame(minHeight: previewHeight)
+            if let errorMessage = file.errorMessage {
+                Text(errorMessage)
+                    .brevFont(.caption)
+                    .foregroundStyle(theme.danger.color)
+                    .padding(.leading, BrevSpacing.xl)
+            }
+        }
+    }
+
+    private func removeButton(_ accessibilityLabel: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "xmark.circle.fill")
+                .foregroundStyle(theme.textTertiary.color)
+            #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            #endif
+        }
+        .accessibilityLabel(accessibilityLabel)
+        .buttonStyle(.plain)
     }
 }
 

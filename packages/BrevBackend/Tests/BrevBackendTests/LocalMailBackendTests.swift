@@ -68,6 +68,13 @@ struct LocalMailBackendTests {
         let matches = await backend.cachedAttachmentMessages(in: [two])
         #expect(matches.map(\.header.id) == [LocalMailBackend.messageID(for: ref)])
         #expect(matches.first?.body.attachments.first?.name == "notes.pdf")
+        let file = try #require(await backend.body(for: LocalMailBackend.messageID(for: ref)).attachments.first)
+        #expect(try await backend.downloadAttachment(file) == Data("test".utf8))
+        await #expect(throws: MailBackendError.self) {
+            try await backend.downloadAttachment(
+                Attachment(id: "1", name: "notes.pdf", mimeType: "application/pdf", sizeBytes: 4, resource: "imap-source:1")
+            )
+        }
     }
 
     @Test("createFolder then folders() lists it and flips hasFolders")

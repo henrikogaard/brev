@@ -6666,6 +6666,17 @@
         }
       }
     },
+    "Couldn't load the original message, so its files are missing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke laste inn den opprinnelige meldingen, så filene fra den mangler."
+          }
+        }
+      }
+    },
     "Couldn't load the calendar invite.": {
       "extractionState": "manual",
       "localizations": {
@@ -8790,6 +8801,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Faks"
+          }
+        }
+      }
+    },
+    "Files from the original message": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filer fra den opprinnelige meldingen"
           }
         }
       }
@@ -18075,6 +18097,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hendelsen er ikke synkronisert til en Brev-kalender, så bare svaret ble sendt."
+          }
+        }
+      }
+    },
+    "The files from the original message are still loading. Wait for them or remove them, then try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filene fra den opprinnelige meldingen lastes fortsatt inn. Vent på dem eller fjern dem, og prøv igjen."
           }
         }
       }

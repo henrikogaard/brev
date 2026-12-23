@@ -354,6 +354,8 @@ public struct ComposeView: View {
     @State private var nextComposeOperationRequestID = 0
     @State private var activeComposeOperationRequest: ComposeOperationRequest?
     @State private var pendingAttachments: [PendingAttachment] = []
+    /// The original message's files that a forward does not have yet.
+    @State private var forwardedFiles: ComposeForwardedFiles
     @State private var didImportPrefillAttachments = false
     @State private var isPickingFile = false
     @State private var insertFileInline = false
@@ -454,6 +456,10 @@ public struct ComposeView: View {
         var staged: [String: ComposeStagedInlineAttachment] = [:]
         /// The new ID of each file that was staged again because the account no longer had it.
         var restagedIDs: [String: String] = [:]
+        /// The original message, loaded once for the quote and the files of a forward.
+        var quotedOriginalTask: Task<MessageBody?, Never>?
+        /// Files of the original message that arrived after the closing save took its copy of the message.
+        var lateForwardedFiles: [PendingAttachment] = []
         var activeAutoSaveTask: Task<Void, Never>?
         var latestSavedRemoteID: String?
         /// A save or send handed the draft to the account. A failed one counts too: the account can keep its text.
@@ -726,6 +732,10 @@ public struct ComposeView: View {
         _isDraftRestorationPending = State(initialValue: existingDraft != nil || recoveredDraft != nil)
         _pendingAttachments = State(initialValue: draftRestorationError == nil && existingDraft != nil
             ? ComposeDraftRestoration.pendingAttachments(from: existingDraftAttachments) : [])
+        // A saved or recovered forward has its own files, without those the user removed.
+        _forwardedFiles = State(initialValue: ComposeForwardedFiles(
+            of: existingDraft == nil && recoveredDraft == nil ? forwardingFrom : nil
+        ))
         _errorMessage = State(initialValue: draftRestorationError)
         self.aiBackend = aiBackend
         self.backendSupportsAIWriter = backendSupportsAIWriter ?? backend.capabilities.contains(.aiWriter)
@@ -914,6 +924,7 @@ public struct ComposeView: View {
                 await upgradeQuotedOriginalBodyIfNeeded()
             }
             .task {
+                loadForwardedFiles()
                 await importPrefillAttachmentsIfNeeded()
             }
             .task(id: activeComposeSourceID) {
@@ -1311,17 +1322,27 @@ public struct ComposeView: View {
         )
     }
 
+    private var shownErrorMessage: String? {
+        guard let message = currentErrorMessage, message != activeUnsupportedBackendSecurityWarning,
+              ComposePresentation.showsErrorBanner(errorMessage: message, restorationError: draftRestorationError)
+        else { return nil }
+        return message
+    }
+
+    private func dismissError() {
+        errorMessage = nil
+        forwardedFiles.dismissRefusal()
+    }
+
     @ViewBuilder
     private var errorBanner: some View {
-        if let errorMessage,
-           errorMessage != activeUnsupportedBackendSecurityWarning,
-           ComposePresentation.showsErrorBanner(errorMessage: errorMessage, restorationError: draftRestorationError) {
+        if let errorMessage = shownErrorMessage {
             let status = ComposePresentation.errorStatus(errorMessage)
             BrevDivider()
             BrevInlineStatus(
                 message: status.message,
                 tone: status.tone.inlineStatusTone,
-                onDismiss: status.isDismissible ? { self.errorMessage = nil } : nil,
+                onDismiss: status.isDismissible ? dismissError : nil,
                 lineLimit: status.lineLimit
             )
         }
@@ -1819,7 +1840,7 @@ public struct ComposeView: View {
             ),
             isEdited: isEdited,
             hasUnsentFiles: pendingAttachments.contains { $0.uploadedAttachmentID == nil }
-                || inlineImageRegistry.pendingImport != nil
+                || !forwardedFiles.missing.isEmpty || inlineImageRegistry.pendingImport != nil
         )
     }
 
@@ -2558,6 +2579,7 @@ public struct ComposeView: View {
     /// Runs the security and send-warning checks before the Undo Send
     /// countdown, so a warning never follows the countdown (`ComposeSendStart`).
     private func startSend(bypassingSendGuard: Bool) {
+        guard !refusesWithoutForwardedFiles() else { return }
         if let securityWarning = sendSecurityWarning() {
             errorMessage = securityWarning
             return
@@ -3261,12 +3283,15 @@ public struct ComposeView: View {
 
     @ViewBuilder
     private var attachmentsList: some View {
-        if !pendingAttachments.isEmpty {
+        if !pendingAttachments.isEmpty || !forwardedFiles.rows.isEmpty {
             ComposeAttachmentRows(
                 attachments: pendingAttachments,
                 retry: retryAttachmentUpload,
-                remove: { attachment in pendingAttachments.removeAll { $0.id == attachment.id } },
-                onFailure: { errorMessage = $0 }
+                remove: removeAttachment,
+                onFailure: { errorMessage = $0 },
+                forwarded: forwardedFiles.rows,
+                retryForwarded: retryForwardedFile,
+                removeForwarded: removeForwardedFile
             )
             BrevDivider()
         }
@@ -4865,6 +4890,8 @@ public struct ComposeView: View {
 
     /// The editor is gone and no save of it is running.
     private func endComposeSession() {
+        forwardedFiles.cancel()
+        inlineAttachmentSession.quotedOriginalTask?.cancel()
         invalidateComposeOperation()
         cleanupInlineImageSession()
         releaseDraft()
@@ -4985,6 +5012,7 @@ public struct ComposeView: View {
             isUpgradePending: isQuotedBodyUpgradePending
         ) else { return }
         guard canStartComposeOperation(kind: .send) else { return }
+        guard !refusesWithoutForwardedFiles() else { return }
         if let securityWarning = sendSecurityWarning() {
             errorMessage = securityWarning
             return
@@ -5104,7 +5132,8 @@ public struct ComposeView: View {
     /// this draft on this device and lists it in Drafts. A file that was never
     /// uploaded exists only in this editor, so the editor must stay open.
     private func draftKeptOnDevice() async -> Draft? {
-        guard pendingAttachments.allSatisfy({ $0.uploadedAttachmentID != nil }) else { return nil }
+        guard pendingAttachments.allSatisfy({ $0.uploadedAttachmentID != nil }), forwardedFiles.missing.isEmpty
+        else { return nil }
         htmlPublicationFlushBox.performFlush()
         let draft = currentDraft()
         return await selectedComposeBackend.keepsLocalCopy(of: draft) ? draft : nil
@@ -5386,9 +5415,42 @@ public struct ComposeView: View {
         inlineAttachmentSession.isEditorGone
     }
 
-    /// The error shown under the message; tests read it.
+    /// The error for the banner under the message.
     var currentErrorMessage: String? {
-        errorMessage
+        errorMessage ?? forwardedFiles.refusal
+    }
+
+    /// Tests address a reply or forward with it, because they have no window to type in.
+    func addRecipient(_ email: String) {
+        to.append(email)
+    }
+
+    /// The files this message has; tests read it.
+    var currentAttachments: [PendingAttachment] {
+        pendingAttachments
+    }
+
+    func removeAttachment(_ attachment: PendingAttachment) {
+        pendingAttachments.removeAll { $0.id == attachment.id }
+    }
+
+    /// The files of a forward that are not in the message yet; tests read it.
+    var currentForwardedFiles: ComposeForwardedFiles {
+        forwardedFiles
+    }
+
+    func retryForwardedFile(_ file: ComposeForwardedFiles.File) {
+        guard let transfer = forwardedFilesTransfer else { return }
+        errorMessage = nil
+        forwardedFiles.retry(file.id, transfer)
+        // The quote needs the original message too.
+        if file.attachment == nil { Task { await upgradeQuotedOriginalBodyIfNeeded() } }
+    }
+
+    func removeForwardedFile(_ file: ComposeForwardedFiles.File) {
+        guard let transfer = forwardedFilesTransfer else { return }
+        errorMessage = nil
+        forwardedFiles.remove(file.id, transfer)
     }
 
     /// The note above the message; tests read it.
@@ -5435,6 +5497,7 @@ public struct ComposeView: View {
                 pendingAttachments: pendingAttachments
             )
             let inFlightAutoSave = inlineAttachmentSession.activeAutoSaveTask
+            inlineAttachmentSession.lateForwardedFiles = []
             inlineAttachmentSession.dismissalOwnsRecovery = true
             inlineAttachmentSession.isDismissalSaveInFlight = true
             // Tracked so quitting Brev waits for this save (bounded).
@@ -5733,6 +5796,16 @@ public struct ComposeView: View {
         if hasUnresolvedAttachment {
             throw ComposeAttachmentRetryRequiredError()
         }
+        if request.kind == .saveDraft, refusesWithoutForwardedFiles() {
+            // The compose stays open and says why.
+            throw CancellationError()
+        }
+        if request.kind == .autoSaveDraft, shouldUploadAttachments {
+            // Nobody can wait for these files after this save, so it waits itself.
+            await forwardedFiles.finishLoading()
+            attachmentsToPersist = dismissalSnapshot.map { $0.pendingAttachments + inlineAttachmentSession.lateForwardedFiles }
+                ?? pendingAttachments
+        }
         if !effectiveDismissal {
             guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
         }
@@ -5958,6 +6031,40 @@ public struct ComposeView: View {
         guard let index = pendingAttachments.firstIndex(where: { $0.id == attachment.id }) else { return }
         pendingAttachments[index] = ComposeAttachmentUploadState.clearFailure(pendingAttachments[index])
         errorMessage = nil
+    }
+
+    /// Adds the original message's files to a forward. Does nothing in any other compose.
+    private func loadForwardedFiles() {
+        guard let transfer = forwardedFilesTransfer else { return }
+        forwardedFiles.load(transfer)
+    }
+
+    private var forwardedFilesTransfer: ComposeForwardedFiles.Transfer? {
+        guard let forwardingFrom else { return nil }
+        return ComposeForwardedFiles.Transfer(
+            original: { await quotedOriginalBody(for: forwardingFrom) },
+            download: { attachment in
+                if let quotedMessageSourceID {
+                    return try await quotedMessageBackend.downloadAttachment(attachment, sourceID: quotedMessageSourceID)
+                }
+                return try await quotedMessageBackend.downloadAttachment(attachment)
+            },
+            attached: { pendingAttachments },
+            attach: { file in
+                pendingAttachments.append(file)
+                if inlineAttachmentSession.isDismissalSaveInFlight { inlineAttachmentSession.lateForwardedFiles.append(file) }
+                // The files are part of what the forward opened with, so an untouched one closes without a draft.
+                dismissalBaseline?.attachmentCount += 1
+                closeBaseline?.includeOpeningAttachments([file.id])
+            }
+        )
+    }
+
+    /// Sending or saving would drop the files that are not in the message yet.
+    private func refusesWithoutForwardedFiles() -> Bool {
+        guard forwardedFiles.refuse() else { return false }
+        errorMessage = nil
+        return true
     }
 
     private func markAttachmentUploaded(id: UUID, remoteID: String) {
@@ -6309,7 +6416,7 @@ public struct ComposeView: View {
             return
         }
 
-        guard let messageBody = await loadQuotedOriginalBody(for: header) else {
+        guard let messageBody = await quotedOriginalBody(for: header) else {
             return
         }
 
@@ -6341,6 +6448,17 @@ public struct ComposeView: View {
         insertedSignatureBody = ComposeSignatureBodyPolicy.managedSignatureBody(
             from: selectedSignature?.body
         )
+    }
+
+    /// The quote and the files of a forward share one download. A failed one can be tried again.
+    private func quotedOriginalBody(for header: MessageHeader) async -> MessageBody? {
+        let session = inlineAttachmentSession
+        if let running = session.quotedOriginalTask { return await running.value }
+        let task = Task { await loadQuotedOriginalBody(for: header) }
+        session.quotedOriginalTask = task
+        let body = await task.value
+        if body == nil { session.quotedOriginalTask = nil }
+        return body
     }
 
     /// Loads the original message body for reply/forward quoting strictly from
