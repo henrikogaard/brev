@@ -70,6 +70,7 @@ All notable changes to Brev are documented here.
 - When a server renumbers a folder, Brev loads it again and shows queued changes as conflicts, so an action can't reach the wrong message.
 - Report Junk, Block Sender, Archive and label menus work on Gmail. Blocking the same sender again no longer adds a second filter. Gmail attachments open again, and a message with another message attached shows its own text.
 - Gmail accounts connected over IMAP and SMTP no longer get two copies of each sent message in Sent.
+- Deleting messages for good, emptying folders and saving a draft again work on IMAP servers that say only after sign-in that they support it, such as Gmail. Before, Brev refused to delete there, and old copies of a draft stayed in Drafts.
 - The warning about an unverified sender always shows its full advice.
 - Emails with inline images, wide receipts and dark backgrounds are easier to read. Remote images stay blocked until you allow them, also when a message hides them in unusual HTML.
 - Brev tells you when an attachment can't be saved to the place you chose.

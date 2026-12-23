@@ -513,9 +513,9 @@ public struct IMAPFolderListing: Sendable, Hashable {
     }
 }
 
-/// The IMAP extension atoms a server advertised (RFC 3501 §7.2.1). Captured
-/// passively from the greeting, the tagged authentication `OK`, and any
-/// untagged `CAPABILITY` line; Brev issues no extra round trip for it.
+/// The IMAP extension atoms a server advertised (RFC 3501 §7.2.1). Captured from
+/// the greeting and from what the server sends while signing in. Brev asks for the
+/// list itself only before it would refuse a targeted expunge.
 public struct IMAPServerCapabilities: Sendable, Hashable {
     /// Upper-cased capability atoms, e.g. `IMAP4REV1`, `CONDSTORE`, `X-GM-EXT-1`.
     public let atoms: Set<String>
@@ -2767,7 +2767,7 @@ public actor IMAPSessionClient {
             retriesAfterDisconnect: false
         ) { tagCounter in
             _ = try await select(folderPath: folderPath, tagCounter: &tagCounter, expectedUIDValidity: expectedUIDValidity)
-            try requireTargetedExpungeSupport()
+            try await requireTargetedExpungeSupport(tagCounter: &tagCounter)
             try await storeFlag(
                 uids: uids,
                 flag: .deleted,
@@ -2959,7 +2959,8 @@ public actor IMAPSessionClient {
                 try await transport.writeLine("")
                 continue
             }
-            // Untagged capabilities or status lines — ignore.
+            // Gmail lists what it offers after sign-in in an untagged line, not in the tagged OK.
+            noteServerCapabilities(fromResponseLine: line)
         }
     }
 
@@ -3002,7 +3003,7 @@ public actor IMAPSessionClient {
                 commandName: commandName
             )
             guard line.hasPrefix("\(tag) ") else {
-                if commandName == "CAPABILITY" {
+                if commandName == "CAPABILITY" || commandName == "LOGIN" {
                     noteServerCapabilities(fromResponseLine: line)
                 }
                 untaggedResponses.append(line)
@@ -3377,7 +3378,7 @@ public actor IMAPSessionClient {
         uids: [Int], destinationFolderPath: String, tagCounter: inout Int
     ) async throws -> IMAPMoveResult {
         try Task.checkCancellation()
-        try requireTargetedExpungeSupport()
+        try await requireTargetedExpungeSupport(tagCounter: &tagCounter)
         let responses = try await execute(
             tag: nextTag(&tagCounter), commandName: "UID COPY",
             command: "UID COPY \(Self.uidSet(uids)) \(Self.quotedMailboxName(destinationFolderPath))",
@@ -3406,7 +3407,7 @@ public actor IMAPSessionClient {
         uids: [Int],
         tagCounter: inout Int
     ) async throws {
-        try requireTargetedExpungeSupport()
+        try await requireTargetedExpungeSupport(tagCounter: &tagCounter)
         _ = try await execute(
             tag: nextTag(&tagCounter),
             commandName: "UID EXPUNGE",
@@ -3416,7 +3417,11 @@ public actor IMAPSessionClient {
 
     /// Plain EXPUNGE can delete unrelated messages that already carry
     /// `\\Deleted`. Refuse to use it unless the server advertises UIDPLUS.
-    private func requireTargetedExpungeSupport() throws {
+    /// Servers may offer it only after sign-in without saying so, so ask before refusing.
+    private func requireTargetedExpungeSupport(tagCounter: inout Int) async throws {
+        if !serverCapabilities.supportsUIDPlus {
+            _ = try await execute(tag: nextTag(&tagCounter), commandName: "CAPABILITY", command: "CAPABILITY")
+        }
         guard serverCapabilities.supportsUIDPlus else {
             throw IMAPClientError.commandNotSupported(
                 command: "UID EXPUNGE",
