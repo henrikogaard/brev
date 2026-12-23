@@ -250,7 +250,7 @@ public struct GooglePeopleContactSync: Sendable {
                     person["urls"] as? [[String: Any]]
                 ),
                 photoURL: Self.mapPhoto(person),
-                groupKeys: Self.mapGroupKeys(person),
+                groupKeys: Self.groupKeys(in: person),
                 rawPayload: Self.rawPayload(for: person),
                 providerUpdatedAt: Self.mapUpdateTime(metadata)
             )
@@ -367,7 +367,8 @@ public struct GooglePeopleContactSync: Sendable {
         return nil
     }
 
-    private static func mapGroupKeys(_ person: [String: Any]) -> [String] {
+    /// The resource names of the contact groups in a person resource.
+    static func groupKeys(in person: [String: Any]) -> [String] {
         (person["memberships"] as? [[String: Any]] ?? [])
             .compactMap {
                 ($0["contactGroupMembership"] as? [String: Any])?[
