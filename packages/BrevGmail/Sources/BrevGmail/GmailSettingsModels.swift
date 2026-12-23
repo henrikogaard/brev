@@ -176,7 +176,18 @@ public struct GmailFilter: Codable, Sendable, Equatable, Identifiable {
 
     /// Whether `other` has the same criteria and action, ignoring IDs.
     func hasSameContent(as other: GmailFilter) -> Bool {
-        criteria == other.criteria && action == other.action
+        criteria == other.criteria && action?.asStored == other.action?.asStored
+    }
+}
+
+private extension GmailFilterAction {
+    /// The action as Gmail lists it later: a filter that moves mail to Trash loses "remove from Inbox".
+    var asStored: GmailFilterAction {
+        guard addLabelIds?.contains("TRASH") == true else { return self }
+        var stored = self
+        stored.removeLabelIds?.removeAll { $0 == "INBOX" }
+        if stored.removeLabelIds?.isEmpty == true { stored.removeLabelIds = nil }
+        return stored
     }
 }
 

@@ -29,7 +29,9 @@ untested; a consumer Google account cannot stand in for it.
 
 `scripts/google-pim-live-smoke.sh` tests the services behind the G columns on a
 consumer account. [Live mail acceptance](live-mail-acceptance.md#calendar-contacts-tasks-and-drive)
-lists the rows. It has not been run, and it does not fill in a mac or iOS cell.
+lists the rows. All of them passed on 2026-12-23 on macOS, see
+[the results](results/live-mail-2026-12-23.md). The test does not open the app, so it
+does not fill in a mac or iOS cell.
 
 Stub pass 2026-10-03 (iOS sim, `main` @ ed631a71): rows 2.7, 2.8 and 4.3 (iOS) verified against the authed stub; evidence, request log and observations O7–O12 in `docs/qa/pim-parity-stub-dav-2026-10-03/`.
 
@@ -111,7 +113,7 @@ Stub pass 2026-10-03 (iOS sim, `main` @ ed631a71): rows 2.7, 2.8 and 4.3 (iOS) v
 |-------|--------|-------|
 | Implementation | ✓ | `BrevCalendar`, `BrevMail` Calendar/Contacts/Tasks; see [the design document](../design/calendar-contacts-tasks.md) |
 | Automated tests | ✓ | Required `Build` checks on every merge to `main` |
-| Live providers | partial / blocked | Generic IMAP/SMTP: full lifecycle pass on `fix/imap-smtp-provider-compat` — macOS (add → inbox → send/receive → reconnect → remove, keychain clean) AND iOS (signed sim build: add → inbox → self-send → relaunch-restore → remove). Google: blocked at recovery-phone device verification (2FA disabled) — needs Henrik; see account-lifecycle-2026-09-26.md |
+| Live providers | partial / blocked | Generic IMAP/SMTP: full lifecycle pass on `fix/imap-smtp-provider-compat` — macOS (add → inbox → send/receive → reconnect → remove, keychain clean) AND iOS (signed sim build: add → inbox → self-send → relaunch-restore → remove). Google, regular account (2026-12-23): Calendar, Contacts, Tasks and Drive services pass, see [the results](results/live-mail-2026-12-23.md). Google Workspace, guests and invitations: not run |
 | macOS runtime | stub DAV complete | this matrix, mac column |
 | iOS runtime | stub DAV complete | this matrix, iOS column |
 | Maintainer acceptance | | sign-off below |

@@ -29,6 +29,7 @@ Required:
 
 Optional:
   BREV_LIVE_GMAIL_CLIENT_SECRET   client secret, when the OAuth client needs one
+  BREV_LIVE_PIM_CALENDAR_ONLY     set to 1 to leave out Contacts, Tasks and Drive
 
 Steps: grant and first sync for each service; events, all-day events and a
 repeating event with a changed and a deleted date; contacts with photo and
@@ -36,8 +37,8 @@ group; tasks with a subtask; conflicts, offline changes and lost answers; a
 Drive file; token renewal, full sync, source removal and cleanup. The step that
 moves a series needs a second calendar named "Brev Smoke", made by hand.
 
-Everything carries a random run tag. Events are more than a year away, without
-guests or reminders. Only IDs that Google gave this run are changed or deleted.
+Everything carries a random run tag. Events are more than a year away and have
+no guests. Only IDs that Google gave this run are changed or deleted.
 Allow 15 to 30 minutes, since Google's contact feed is slow. Ctrl-C stops the
 steps and still cleans up. The last steps count what still has the run tag.
 

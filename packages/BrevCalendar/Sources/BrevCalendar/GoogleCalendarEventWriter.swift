@@ -192,7 +192,14 @@ public struct GoogleCalendarEventWriter: Sendable {
             request.setValue(etag, forHTTPHeaderField: "If-Match")
         }
         let (_, response) = try await send(request)
+        if response.statusCode == 412,
+           try await isGone(event.providerItemKey, in: collection, accessToken: accessToken) { return }
         try requireSuccess(response, allowed: Self.deleted)
+    }
+
+    /// Whether another device deleted the event. Google then refuses a delete with the older ETag as a change (412).
+    private func isGone(_ eventID: String, in collection: PIMCollection, accessToken: String) async throws -> Bool {
+        try await fetchEvent(eventID: eventID, in: collection, accessToken: accessToken)?.isCancelled ?? true
     }
 
     /// Moves an event to another calendar of the same account. A repeating event moves with all its
@@ -371,6 +378,7 @@ public struct GoogleCalendarEventWriter: Sendable {
             request.setValue(etag, forHTTPHeaderField: "If-Match")
         }
         let (_, response) = try await send(request)
+        if response.statusCode == 412, try await isGone(instanceID, in: collection, accessToken: accessToken) { return }
         try requireSuccess(response, allowed: Self.deleted)
     }
 

@@ -267,13 +267,13 @@ final class GmailAcceptance {
         try await file(subject, in: "INBOX")
         // Its connection would sit idle until the older pages are filed, long enough for Gmail to drop it.
         await otherApp.disconnect()
-        guard try await poll(60, { try await self.witness.messages(subject).count == 1 }),
-              let id = try await witness.messages(subject).first?.id
+        guard try await poll(60, { try await self.reading { try await self.witness.messages(subject).count == 1 } }),
+              let id = try await reading({ try await self.witness.messages(subject).first?.id })
         else { throw SmokeError("Gmail does not show the new message") }
         guard try await poll(90, every: 1, { await noticed.contains(id) }) else {
             throw SmokeError("Brev did not announce the message within 90 s")
         }
-        _ = try await header(id, in: .inbox)
+        _ = try await reading { try await self.header(id, in: .inbox) }
         return id
     }
 
@@ -881,6 +881,18 @@ final class GmailAcceptance {
         var value: Value?
         await step(name) { value = try await body() }
         return value
+    }
+
+    /// Repeats a read that Gmail refused because of too many requests, and says so. Never use it for a change or a send.
+    private func reading<Value>(_ body: () async throws -> Value) async throws -> Value {
+        for _ in 0 ..< 2 {
+            do { return try await body() } catch let error as GmailAPIError {
+                guard case .quotaExceeded = error, error.isRetryable else { throw error }
+                reporter.fact("Gmail refused a read because of too many requests; tried again after 35 s")
+                try await Task.sleep(nanoseconds: 35_000_000_000)
+            }
+        }
+        return try await body()
     }
 
     /// A rate limit or an outage stops every Gmail call for a while. Wait it out, or it fails all the steps after this one.

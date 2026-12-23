@@ -68,8 +68,9 @@ All notable changes to Brev are documented here.
 - Brev recognizes Norwegian, Swedish, Danish and German names for Trash and Junk when the mail server doesn't identify those folders. It uses one folder for each, and a folder that the server identifies always wins.
 - On JMAP accounts, Brev checks where a message is before it deletes it for good. It keeps a message that is also in another mailbox, that another device moved out of Trash, or that you already sent from another app. Emptying Trash or Junk removes everything that was there when you confirmed and keeps mail that arrives meanwhile.
 - When a server renumbers a folder, Brev loads it again and shows queued changes as conflicts, so an action can't reach the wrong message.
-- Report Junk, Block Sender, Archive and label menus work on Gmail. Gmail attachments open again, and a message with another message attached shows its own text.
+- Report Junk, Block Sender, Archive and label menus work on Gmail. Blocking the same sender again no longer adds a second filter. Gmail attachments open again, and a message with another message attached shows its own text.
 - Gmail accounts connected over IMAP and SMTP no longer get two copies of each sent message in Sent.
+- Deleting messages for good, emptying folders and saving a draft again work on IMAP servers that say only after sign-in that they support it, such as Gmail. Before, Brev refused to delete there, and old copies of a draft stayed in Drafts.
 - The warning about an unverified sender always shows its full advice.
 - Emails with inline images, wide receipts and dark backgrounds are easier to read. Remote images stay blocked until you allow them, also when a message hides them in unusual HTML.
 - Brev tells you when an attachment can't be saved to the place you chose.
@@ -89,7 +90,8 @@ All notable changes to Brev are documented here.
 - Discarding a change that the server rejected brings back the server's version. Discarding a new item also removes its changed dates and any copy you moved to another list.
 - If the photo of a Google contact can't be uploaded or removed, Brev tries again with only the photo, so your later edits are kept. When you change a photo several times, the one you chose last is used, and a photo that is still being sent doesn't hold back your other contacts. Brev asks before a delayed photo replaces one from another device.
 - Removing the place, notes, last guest, last reminder or last attachment of a Google event now reaches Google. An edit sends only what you changed, so it keeps the calendar's default reminder and changes from other devices.
-- A Google event can change between timed and all-day. A repeating Google event shows all its dates after you give the whole series a new time.
+- A Google event can change between timed and all-day. A repeating Google event shows all its dates after you give the whole series a new time. Google then drops earlier changes to single dates, and Brev shows that at once.
+- Deleting a Google event that is already deleted on another device no longer shows an error.
 - Editing a Google contact keeps its groups and no longer translates its labels.
 - Attach from Google Drive only offers choices that work for the file you picked.
 - All-day events stay on the same dates across time zones.

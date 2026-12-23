@@ -5,8 +5,10 @@ needed, which commands to run, what each result means and how to clean up. The
 command-line runs come first. Only the last sitting needs the app. Account A
 also serves the test of Google Calendar, Contacts, Tasks and Drive.
 
-**Status: not run.** The scripts are checked with compile runs and synthetic
-data only. No result below comes from a live account.
+**Status: run on one Gmail account on 2026-12-23.** The Gmail API, Gmail over
+IMAP and SMTP, and Google Calendar, Contacts, Tasks and Drive pass. See [the
+results](results/live-mail-2026-12-23.md). An ordinary IMAP server (B), JMAP and
+the sign-in cases have not been run.
 
 ## Before a run
 
@@ -231,37 +233,39 @@ issues in this repository. A step that did not run is "not run", never a pass.
 Use pass, fail, not supported or not run, with a link to the evidence file.
 Microsoft Graph has no live script and is not in this table. It is not run.
 "Gmail script" means `gmail-live-smoke.sh --daily-driver`. The scripts test the
-backend. How the app shows the result still needs the app sitting.
+backend. How the app shows the result still needs the app sitting. The maintainer
+accepted automated tests for the rows marked "By hand". The result file lists them.
+The IMAP/SMTP column is Gmail over IMAP.
 
 | Scenario | How | Gmail API | IMAP/SMTP | JMAP |
 | --- | --- | --- | --- | --- |
-| Add an account and connect | Scripts | not run | not run | not run |
-| Restore an account after a disconnect | Gmail and IMAP scripts. JMAP by hand | not run | not run | not run |
-| Wrong, expired or revoked credentials, sign in again | Gmail script. IMAP script for expired and revoked Google sign-ins. Others by hand | not run | not run | not run |
-| Remove one account and keep the others intact | Gmail script, next to a local mock account. Others by hand | not run | not run | not run |
-| Folders, or labels with nesting | Scripts | not run | not run | not run |
-| List the Inbox | Scripts | not run | not run | not run |
-| Load older pages | Gmail script. Others by hand | not run | not run | not run |
-| New mail appears without a manual refresh | Gmail script and IMAP `--exercise-idle-event`. JMAP by hand | not run | not run | not run |
-| Search | Gmail and IMAP scripts. JMAP by hand | not run | not run | not run |
-| Relaunch and read cached mail offline | Gmail script. Others by hand | not run | not run | not run |
-| Read and flag | Gmail and IMAP scripts. JMAP by hand | not run | not run | not run |
-| Move, Trash and delete | Scripts | not run | not run | not run |
-| Junk and not junk | Gmail and sign-in scripts | not run | not run | not run |
-| Offline changes sync once after reconnect | Gmail script. Others by hand | not run | not run | not run |
-| Save and discard a draft | Scripts | not run | not run | not run |
-| Reopen, edit and save a formatted draft | Gmail script. Others by hand | not run | not run | not run |
-| New message arrives once and intact, with one Sent copy | Scripts | not run | not run | not run |
-| Reply, reply all and forward | Gmail and IMAP scripts. JMAP by hand | not run | not run | not run |
-| Send Later delivers once | Scripts | not run | not run | not run |
-| A cancelled Send Later sends nothing | Gmail and IMAP scripts. JMAP by hand | not run | not run | not run |
-| A send cancelled midway leaves at most one copy | IMAP script. Others by hand | not run | not run | not run |
+| Add an account and connect | Scripts | [pass](results/live-mail-2026-12-23.md) | [pass](results/live-mail-2026-12-23.md) | not run |
+| Restore an account after a disconnect | Gmail and IMAP scripts. JMAP by hand | [pass](results/live-mail-2026-12-23.md) | [pass](results/live-mail-2026-12-23.md) | not run |
+| Wrong, expired or revoked credentials, sign in again | Gmail script. IMAP script for expired and revoked Google sign-ins. Others by hand | [pass](results/live-mail-2026-12-23.md) | [pass](results/live-mail-2026-12-23.md) | not run |
+| Remove one account and keep the others intact | Gmail script, next to a local mock account. Others by hand | [pass](results/live-mail-2026-12-23.md) | not run | not run |
+| Folders, or labels with nesting | Scripts | [pass](results/live-mail-2026-12-23.md) | [pass](results/live-mail-2026-12-23.md) | not run |
+| List the Inbox | Scripts | [pass](results/live-mail-2026-12-23.md) | [pass](results/live-mail-2026-12-23.md) | not run |
+| Load older pages | Gmail script. Others by hand | [pass](results/live-mail-2026-12-23.md) | not run | not run |
+| New mail appears without a manual refresh | Gmail script and IMAP `--exercise-idle-event`. JMAP by hand | [pass](results/live-mail-2026-12-23.md) | [pass](results/live-mail-2026-12-23.md) | not run |
+| Search | Gmail and IMAP scripts. JMAP by hand | [pass](results/live-mail-2026-12-23.md) | [pass](results/live-mail-2026-12-23.md) | not run |
+| Relaunch and read cached mail offline | Gmail script. Others by hand | [pass](results/live-mail-2026-12-23.md) | not run | not run |
+| Read and flag | Gmail and IMAP scripts. JMAP by hand | [pass](results/live-mail-2026-12-23.md) | [pass](results/live-mail-2026-12-23.md) | not run |
+| Move, Trash and delete | Scripts | [pass](results/live-mail-2026-12-23.md) | [pass](results/live-mail-2026-12-23.md) | not run |
+| Junk and not junk | Gmail and sign-in scripts | [pass](results/live-mail-2026-12-23.md) | not run | not run |
+| Offline changes sync once after reconnect | Gmail script. Others by hand | [pass](results/live-mail-2026-12-23.md) | not run | not run |
+| Save and discard a draft | Scripts | [pass](results/live-mail-2026-12-23.md) | [pass](results/live-mail-2026-12-23.md) | not run |
+| Reopen, edit and save a formatted draft | Gmail script. Others by hand | [pass](results/live-mail-2026-12-23.md) | not run | not run |
+| New message arrives once and intact, with one Sent copy | Scripts | [pass](results/live-mail-2026-12-23.md) | [pass](results/live-mail-2026-12-23.md) | not run |
+| Reply, reply all and forward | Gmail and IMAP scripts. JMAP by hand | [pass](results/live-mail-2026-12-23.md) | [pass](results/live-mail-2026-12-23.md) | not run |
+| Send Later delivers once | Scripts | [pass](results/live-mail-2026-12-23.md) | [pass](results/live-mail-2026-12-23.md) | not run |
+| A cancelled Send Later sends nothing | Gmail and IMAP scripts. JMAP by hand | [pass](results/live-mail-2026-12-23.md) | [pass](results/live-mail-2026-12-23.md) | not run |
+| A send cancelled midway leaves at most one copy | IMAP script. Others by hand | not run | [pass](results/live-mail-2026-12-23.md) | not run |
 | Undo Send | By hand | not run | not run | not run |
 | Send while offline, then reconnect | By hand | not run | not run | not run |
 | Send as another address | By hand | not run | not run | not run |
 | Download and open an attachment | Gmail and IMAP scripts download. The rest by hand | not run | not run | not run |
 | Remote images stay blocked until allowed | By hand | not run | not run | not run |
-| Server rules | Gmail script. Others by hand | not run | not run | not run |
+| Server rules | Gmail script. Others by hand | [pass](results/live-mail-2026-12-23.md) | not run | not run |
 | Quit or crash while sending, then relaunch | By hand | not run | not run | not run |
 | Sign-in cases E1 to E5, Spam and Trash | Sign-in script | not run | not run | not run |
 
@@ -277,26 +281,26 @@ A FAIL is an answer about Google as often as a bug in Brev. Write down the
 
 | Step | Matrix row | Result |
 | --- | --- | --- |
-| The account granted the scopes, connect and first sync, for each service | 1.2 | not run |
-| An expired access token is renewed. A rejected one keeps the cache | 1.4, without the restart | not run |
-| Create an event. An edit keeps the color and other fields Brev does not show | 2.4, 2.5 | not run |
-| A change made elsewhere arrives with an incremental sync, for each service | 2.5, 3.5 | not run |
-| A save over a newer version is refused, for each service | 2.9, 3.7 | not run |
-| An event deleted elsewhere is not brought back. The `NOTE` has Google's answers | 2.10 | not run |
-| Create, move and delete an all-day event | 2.4, 2.10 | not run |
-| A repeating event keeps its changed and deleted date through an edit, a move to another calendar and a new time | 2.6 | not run |
-| Offline create, edit and delete survive a restart and give one result | – | not run |
-| An offline edit does not overwrite a newer version, and Retry saves it | 2.9 | not run |
-| A create whose answer was lost gives one event. A contact or task is held for the user | – | not run |
-| Create and edit a contact, with a custom field that Brev does not show | 3.4, 3.5 | not run |
-| Set and remove a contact photo, each followed by an edit with the new ETag | 3.5 | not run |
-| Put a contact in a group and take it out | 3.6 | not run |
-| Delete a contact | 3.8 | not run |
-| A task keeps notes, due date, parent and position through an edit, check-off and reopening | – | not run |
-| Drive upload with progress, download, existing name, Replace, no network, deleted file | – | not run |
-| A Drive file linked to an event stays through an edit | – | not run |
-| A full sync after a lost cursor keeps every item | 4.6 | not run |
-| Removing a source sends no changes, and connecting again brings the data back | 1.9, 6.4 | not run |
+| The account granted the scopes, connect and first sync, for each service | 1.2 | [pass](results/live-mail-2026-12-23.md) |
+| An expired access token is renewed. A rejected one keeps the cache | 1.4, without the restart | [pass](results/live-mail-2026-12-23.md) |
+| Create an event. An edit keeps the color and other fields Brev does not show | 2.4, 2.5 | [pass](results/live-mail-2026-12-23.md) |
+| A change made elsewhere arrives with an incremental sync, for each service | 2.5, 3.5 | [pass](results/live-mail-2026-12-23.md) |
+| A save over a newer version is refused, for each service | 2.9, 3.7 | [pass](results/live-mail-2026-12-23.md) |
+| An event deleted elsewhere is not brought back. The `NOTE` has Google's answers | 2.10 | [pass](results/live-mail-2026-12-23.md) |
+| Create, move and delete an all-day event | 2.4, 2.10 | [pass](results/live-mail-2026-12-23.md) |
+| A repeating event keeps its changed and deleted date through an edit and a move to another calendar. After a new time, Brev shows the dates that Google has | 2.6 | [pass](results/live-mail-2026-12-23.md) |
+| Offline create, edit and delete survive a restart and give one result | – | [pass](results/live-mail-2026-12-23.md) |
+| An offline edit does not overwrite a newer version, and Retry saves it | 2.9 | [pass](results/live-mail-2026-12-23.md) |
+| A create whose answer was lost gives one event. A contact or task is held for the user | – | [pass](results/live-mail-2026-12-23.md) |
+| Create and edit a contact, with a custom field that Brev does not show | 3.4, 3.5 | [pass](results/live-mail-2026-12-23.md) |
+| Set and remove a contact photo, each followed by an edit with the new ETag | 3.5 | [pass](results/live-mail-2026-12-23.md) |
+| Put a contact in a group and take it out | 3.6 | [pass](results/live-mail-2026-12-23.md) |
+| Delete a contact | 3.8 | [pass](results/live-mail-2026-12-23.md) |
+| A task keeps notes, due date, parent and position through an edit, check-off and reopening | – | [pass](results/live-mail-2026-12-23.md) |
+| Drive upload with progress, download, existing name, Replace, no network, deleted file | – | [pass](results/live-mail-2026-12-23.md) |
+| A Drive file linked to an event stays through an edit | – | [pass](results/live-mail-2026-12-23.md) |
+| A full sync after a lost cursor keeps every item | 4.6 | [pass](results/live-mail-2026-12-23.md) |
+| Removing a source sends no changes, and connecting again brings the data back | 1.9, 6.4 | [pass](results/live-mail-2026-12-23.md) |
 
 Not covered: guests and RSVP, which need a second account. Reconnect after a
 revoked sign-in and a declined scope, which need the consent page. The Drive

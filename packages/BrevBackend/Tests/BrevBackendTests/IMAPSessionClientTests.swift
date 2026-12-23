@@ -2252,6 +2252,8 @@ struct IMAPSessionClientTests {
             "* OK [CAPABILITY IMAP4rev1 CONDSTORE] IMAP4rev1 ready",
             "A0001 OK LOGIN completed",
             "A0002 OK [READ-WRITE] SELECT completed",
+            "* CAPABILITY IMAP4rev1 CONDSTORE",
+            "A0003 OK CAPABILITY completed",
         ])
         let client = IMAPSessionClient(transport: transport)
 
@@ -2270,8 +2272,66 @@ struct IMAPSessionClientTests {
         #expect(await transport.sentLines == [
             "A0001 LOGIN \"person@example.org\" \"secret\"",
             "A0002 SELECT \"Trash\" (CONDSTORE)",
+            "A0003 CAPABILITY",
         ])
         #expect(await transport.sentLines.contains { $0 == "EXPUNGE" } == false)
+    }
+
+    @Test("permanent delete uses what the server offers only after sign-in", arguments: [
+        MailServerAuthentication.xoauth2, .appPassword
+    ])
+    func permanentDeleteUsesCapabilitiesSentDuringSignIn(authentication: MailServerAuthentication) async throws {
+        // Gmail's own order: the greeting leaves out UIDPLUS, and the full list precedes the tagged OK.
+        let transport = ScriptedIMAPTransport(lines: [
+            "* OK Gimap ready for requests",
+            "* CAPABILITY IMAP4rev1 UNSELECT IDLE X-GM-EXT-1 UIDPLUS ENABLE MOVE CONDSTORE",
+            "A0001 OK person@example.org authenticated (Success)",
+            "A0002 OK [READ-WRITE] SELECT completed",
+            "A0003 OK STORE completed",
+            "A0004 OK UID EXPUNGE completed",
+        ])
+        let client = IMAPSessionClient(transport: transport)
+
+        try await client.loginAndPermanentlyDeleteMessages(
+            configuration: Self.configuration(),
+            credential: Self.credential(authentication: authentication),
+            folderPath: "Trash",
+            uids: [5]
+        )
+
+        #expect(await transport.sentLines.dropFirst() == [
+            "A0002 SELECT \"Trash\" (CONDSTORE)",
+            "A0003 UID STORE 5 +FLAGS.SILENT (\\Deleted)",
+            "A0004 UID EXPUNGE 5",
+        ])
+    }
+
+    @Test("permanent delete asks a server that never listed what it offers")
+    func permanentDeleteAsksForMissingCapabilities() async throws {
+        let transport = ScriptedIMAPTransport(lines: [
+            "* OK The Microsoft Exchange IMAP4 service is ready.",
+            "A0001 OK LOGIN completed.",
+            "A0002 OK [READ-WRITE] SELECT completed",
+            "* CAPABILITY IMAP4 IMAP4rev1 UIDPLUS MOVE IDLE",
+            "A0003 OK CAPABILITY completed.",
+            "A0004 OK STORE completed",
+            "A0005 OK UID EXPUNGE completed",
+        ])
+        let client = IMAPSessionClient(transport: transport)
+
+        try await client.loginAndPermanentlyDeleteMessages(
+            configuration: Self.configuration(),
+            credential: Self.credential(),
+            folderPath: "Trash",
+            uids: [5]
+        )
+
+        #expect(await transport.sentLines.dropFirst() == [
+            "A0002 SELECT \"Trash\"",
+            "A0003 CAPABILITY",
+            "A0004 UID STORE 5 +FLAGS.SILENT (\\Deleted)",
+            "A0005 UID EXPUNGE 5",
+        ])
     }
 
     @Test("UID EXPUNGE failures never fall back to unscoped EXPUNGE")
@@ -2827,12 +2887,12 @@ struct IMAPSessionClientTests {
         )
     }
 
-    private static func credential() -> MailAccountCredential {
+    private static func credential(authentication: MailServerAuthentication = .password) -> MailAccountCredential {
         MailAccountCredential(
             incomingUsername: "person@example.org",
             outgoingUsername: "person@example.org",
             secret: "secret",
-            authentication: .password
+            authentication: authentication
         )
     }
 }

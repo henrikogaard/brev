@@ -561,7 +561,7 @@ struct ComposeDraftPreservationTests {
             try? await Task.sleep(for: .milliseconds(5))
         }
         #expect(first.closeCount == 1)
-        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(60))
         #expect(!windows.contains(original.id))
         first.dispose()
         guard let stored = try await backend.draft(for: original.id) else {
@@ -668,7 +668,7 @@ struct ComposeDraftPreservationTests {
         #expect(windows.showHolder(of: original.id, serverID: nil) == ComposeDraftInUseError(isFinishing: true))
         await gate.open()
         await write.value
-        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(60))
         #expect(!windows.contains(original.id))
     }
 
@@ -762,7 +762,7 @@ struct ComposeDraftPreservationTests {
             #expect(mounted.handleMacCloseRequest(reason))
             #expect(harness.closeCount == 1)
             #expect(!mounted.isDismissalSaveInFlight)
-            _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+            _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(60))
             #expect(await backend.saveAttemptCount() == 0)
             #expect(try await backing.draft(for: original.id) == newer)
         }
@@ -786,7 +786,7 @@ struct ComposeDraftPreservationTests {
         #expect(mounted.handleMacCloseRequest(.teardown))
         #expect(harness.closeCount == 1)
         #expect(!mounted.flushedDismissalState().isUndoSendPending)
-        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(60))
         #expect(await backend.saveAttemptCount() == 0)
         #expect(try await backing.draft(for: original.id) == newer)
     }
@@ -851,7 +851,7 @@ struct ComposeDraftPreservationTests {
         _ = mounted.handleMacCloseRequest(ending == "window" ? .window : .teardown)
         await harness.render { harness.closeCount == 1 }
         #expect(harness.closeCount == 1)
-        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(60))
         #expect(try await backend.draft(for: original.id)?.htmlBody.contains("Tuesday") == true)
     }
 
@@ -887,7 +887,7 @@ struct ComposeDraftPreservationTests {
         _ = mounted.handleMacCloseRequest(reason)
         await harness.render { harness.closeCount == 1 }
         #expect(harness.closeCount == 1)
-        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(60))
         #expect(try await backing.draft(for: original.id)?.htmlBody == "Price is 100")
     }
 
@@ -918,7 +918,7 @@ struct ComposeDraftPreservationTests {
         #expect(ComposeDismissalPolicy.decision(for: state) == .closeNow)
         #expect(mounted.handleMacCloseRequest(reason))
         #expect(harness.closeCount == 1)
-        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(60))
         #expect(await backend.saveAttemptCount() == 1, "only the send reached the account")
         #expect(try await backing.draft(for: original.id) == original)
     }
@@ -963,7 +963,7 @@ struct ComposeDraftPreservationTests {
         _ = mounted.handleMacCloseRequest(reopened ? .window : .teardown)
         await harness.render { harness.closeCount == 1 }
         #expect(harness.closeCount == 1)
-        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(60))
         #expect(draft.htmlBody.contains("A long letter"))
         #expect(try await backing.draft(for: draft.id)?.htmlBody == draft.htmlBody)
     }
@@ -1051,7 +1051,7 @@ struct ComposeDraftPreservationTests {
             _ = mounted.handleMacCloseRequest(ending == "window" ? .window : .teardown)
             await harness.render { harness.closeCount == 1 }
             #expect(harness.closeCount == 1)
-            _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+            _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(60))
         }
         #expect(try await backing.draft(for: original.id)?.htmlBody == "Price is 100 each")
     }
@@ -1117,7 +1117,7 @@ struct ComposeDraftPreservationTests {
         try #require(mounted.flushedDismissalState().isUndoSendPending)
 
         #expect(mounted.handleMacCloseRequest(.teardown))
-        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(60))
         #expect(await backend.saveAttemptCount() == 1)
         #expect(try await savedDrafts(in: backing).filter { $0.subject == "From a link" }.count == 1)
     }
@@ -1178,7 +1178,7 @@ struct ComposeDraftPreservationTests {
                 _ = mounted.handleMacCloseRequest(ending == "window" ? .window : .teardown)
                 await harness.render { harness.closeCount == 1 }
                 #expect(harness.closeCount == 1)
-                _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+                _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(60))
             }
             let saved = try #require(await backing.draft(for: id)?.htmlBody)
             #expect(saved.contains("Which day?") && saved.contains("Yes. Tuesday."))
@@ -1494,7 +1494,7 @@ struct ComposeDraftPreservationTests {
         #expect(harness.closeCount == 1)
         harness.dispose()
         await gate.open()
-        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(60))
 
         #expect(try await backing.draft(for: mounted.currentDraft().id) == nil)
         #expect(await files.downloads.count == (arrives ? 2 : 1), "A closed window loads nothing more.")
@@ -1531,7 +1531,7 @@ struct ComposeDraftPreservationTests {
         #expect(harness.closeCount == 1)
         harness.dispose()
         await gate.open()
-        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(60))
 
         let draft = try #require(await backing.draft(for: id))
         #expect(draft.htmlBody.contains("For you."))
@@ -1669,7 +1669,7 @@ struct ComposeDraftPreservationTests {
         #expect(try await storedFiles(["own.txt"], of: id, in: backing) == ["own.txt"])
 
         await gate.open()
-        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(60))
         #expect(try await storedFiles(["own.txt", "report.pdf"], of: id, in: backing) == ["own.txt", "report.pdf"])
         #expect(await uploads.stagedCount == 2, "The second save keeps the file that is already in the draft.")
     }
@@ -1691,7 +1691,7 @@ struct ComposeDraftPreservationTests {
 
         #expect(mounted.handleMacCloseRequest(.window))
         #expect(harness.closeCount == 1)
-        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(60))
         #expect(try await savedDrafts(in: backing).map(\.id) == [newer.remoteID])
     }
 

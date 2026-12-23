@@ -1095,7 +1095,10 @@ struct PIMEventWriteTests {
     func googleDeleteAndConflict() async throws {
         let transport = ScriptedTransport(steps: [
             .response(404),
-            .response(412),
+            .response(412), .response(200, body: #"{"id":"g-1","status":"confirmed"}"#),
+            // Another device deleted the event, and its ETag changed with that.
+            .response(412), .response(200, body: #"{"id":"g-1","status":"cancelled"}"#),
+            .response(412), .response(404),
         ])
         let writer = GoogleCalendarEventWriter(
             transport: { try await transport.send($0) }
@@ -1129,6 +1132,8 @@ struct PIMEventWriteTests {
                 accessToken: "token"
             )
         }
+        try await writer.delete(event, in: collection, accessToken: "token")
+        try await writer.deleteInstance(instanceID: "g-1", etag: "\"v1\"", in: collection, accessToken: "token")
     }
 
     // MARK: - DAV writer

@@ -831,9 +831,20 @@ public actor PIMEventWriteService {
         if await isFollowed(operation) {
             try await readdress(record.providerItemKey, as: record, in: collection)
         } else {
+            if source.provider == .google, let stored, stored.start != record.start {
+                try await removeChangedDates(of: record)
+            }
             try await store(record, in: collection, superseding: supersedingID)
         }
         return record
+    }
+
+    /// Google drops every changed and deleted date of a series that gets a new time. The next sync says so too, but
+    /// until then the calendar would show them next to the new dates.
+    private func removeChangedDates(of series: PIMEvent) async throws {
+        let dates = try await itemGroup(of: series).filter { $0.seriesMasterItemKey == series.providerItemKey }
+        guard !dates.isEmpty else { return }
+        try await removeFromCache(ids: dates.map(\.id), sourceID: series.sourceID, collectionID: series.collectionID)
     }
 
     // MARK: - Single-occurrence recurring edits & deletes
