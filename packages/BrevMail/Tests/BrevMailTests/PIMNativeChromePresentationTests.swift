@@ -52,6 +52,14 @@ struct PIMNativeChromePresentationTests {
         #expect(BrevSection(link: .task(id: "task")) == .tasks)
     }
 
+    @Test("Every section button offers an enlarged label at large text sizes")
+    @MainActor
+    func sectionButtonsShowLargeContent() {
+        // The viewer opens on iPhone and iPad only, so check that the buttons carry the modifier.
+        let body = BrevSectionSwitcher(selection: .constant(.mail)).body
+        #expect(String(reflecting: type(of: body)).contains("LargeContentView"))
+    }
+
     @Test("Reopening a selected organizer row after Back shows its detail again")
     @MainActor
     func reopenSelection() {

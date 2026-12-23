@@ -286,6 +286,8 @@ struct BrevSectionSwitcher: View {
             .buttonStyle(.plain)
             .accessibilityLabel(Text(verbatim: section.title))
             .accessibilityAddTraits(selected ? .isSelected : [])
+            // At large text sizes only the icons fit. Holding one then shows it enlarged, as in a system tab bar.
+            .accessibilityShowsLargeContentViewer { Label(section.title, systemImage: section.symbol) }
             .help(section.title)
             #if os(macOS)
                 .onHover { inside in hovered = inside ? section : nil }
