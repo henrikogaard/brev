@@ -656,6 +656,21 @@ struct GmailDraftConflictTests {
         await backend.disconnect()
     }
 
+    @Test("a message that was stopped before it left can be sent again at once")
+    func stoppedSendRepeats() async throws {
+        let mailbox = try TestMailbox()
+        defer { mailbox.remove() }
+        let backend = try await mailbox.connect()
+        let draft = Draft(id: "local", to: [.init(email: "to@example.org")], subject: "Draft")
+        await mailbox.server.stopNextSend()
+        let stopped = Task { try await backend.send(draft: draft) }
+        await #expect(throws: CancellationError.self) { _ = try await stopped.value }
+        #expect(stopped.isCancelled)
+        _ = try await backend.send(draft: draft)
+        #expect(await mailbox.server.sent.count == 1)
+        await backend.disconnect()
+    }
+
     @Test("saving a message that may already have been sent keeps the warning")
     func unconfirmedSendSurvivesSave() async throws {
         let mailbox = try TestMailbox()

@@ -3155,7 +3155,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             let isUnsent = (error as? GmailAPIError).map { !$0.isAmbiguousSend } ?? (error is CancellationError)
             if isUnsent {
                 record.mayBeSent = false
-                try? await setStored(record, lease: lease)
+                let cleared = record
+                // A cancelled task can't store anything, so another one does.
+                await Task { _ = try? await self.setStored(cleared, lease: lease) }.value
             }
             throw error
         }
