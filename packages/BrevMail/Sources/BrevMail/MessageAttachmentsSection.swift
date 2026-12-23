@@ -133,8 +133,8 @@ final class MessageAttachmentController: ObservableObject {
     @Published var pendingDriveSave: PendingDriveSave?
     @Published var pendingShare: PendingAttachmentShare?
     #if os(iOS)
-    /// The downloaded file that waits while the user picks a place for it.
-    @Published private(set) var pendingSave: PendingAttachmentShare?
+    /// The window that shows the attachments, where a save asks for a place.
+    weak var window: UIWindow?
     #endif
 
     private var activeRequest: MessageAttachmentDownloadRequest?
@@ -158,9 +158,6 @@ final class MessageAttachmentController: ObservableObject {
             pendingDriveSave.payload.clear()
             self.pendingDriveSave = nil
         }
-        #if os(iOS)
-        finishSave(at: nil)
-        #endif
     }
 
     /// Runs one card action.
@@ -225,20 +222,14 @@ final class MessageAttachmentController: ObservableObject {
         }
         #else
         guard let url = await stageForSystemSheet(attachment, context: context) else { return }
-        finishSave(at: nil)
-        pendingSave = PendingAttachmentShare(fileURL: url)
+        let place = await IOSAttachmentSavePicker.place(for: url, in: { self.window }, isWanted: {
+            let selected = context.currentSelection()
+            return selected.sourceID == context.sourceID && selected.messageID == context.messageID
+        })
+        AttachmentShareStaging.cleanupStagedFile(at: url)
+        if let place { reportSaved(place.lastPathComponent) }
         #endif
     }
-
-    #if os(iOS)
-    /// Ends a save. `place` is where the file is now, or `nil` when it was not saved.
-    func finishSave(at place: URL?) {
-        guard let saved = pendingSave else { return }
-        pendingSave = nil
-        AttachmentShareStaging.cleanupStagedFile(at: saved.fileURL)
-        if let place { reportSaved(place.lastPathComponent) }
-    }
-    #endif
 
     private func reportSaved(_ filename: String) {
         let name = MessageDetailPresentation.attachmentDisplayName(filename)
@@ -713,7 +704,7 @@ struct MessageAttachmentsSection: View {
             .frame(width: 0, height: 0)
         )
         .background(
-            IOSAttachmentSavePresenter(controller: controller)
+            IOSAttachmentWindowReader(controller: controller)
                 .frame(width: 0, height: 0)
         )
         #endif

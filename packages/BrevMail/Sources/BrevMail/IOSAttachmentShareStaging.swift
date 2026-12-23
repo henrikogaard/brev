@@ -14,7 +14,7 @@ import CoreGraphics
 import Foundation
 import UniformTypeIdentifiers
 
-/// Staged attachment file handed to an iOS system sheet, to share it or to choose where to save it.
+/// Staged attachment file awaiting presentation in an iOS `UIActivityViewController`.
 struct PendingAttachmentShare: Identifiable, Equatable, Sendable {
     let id: UUID
     let fileURL: URL
