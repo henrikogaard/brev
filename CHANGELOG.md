@@ -25,6 +25,7 @@ All notable changes to Brev are documented here.
 ### Drafts and sending
 
 - Closing a compose or message window, closing the main window or quitting now saves unsaved changes as a draft, including replies written under a message. On Mac, a compose window stays open if the draft can't be saved, so you can try again.
+- Forwarding a message includes its attachments and pictures. The files load while you write, and you can remove any of them. Brev waits to send until they are ready and tells you if a file could not be loaded.
 - On iPhone and iPad, Brev saves what you are writing when you leave the app. Leaving during the Undo Send countdown stops the send and keeps the message as a draft.
 - IMAP, Gmail and Microsoft 365 drafts are stored on this device before they are uploaded. If the upload fails, the draft stays in Drafts, also after a restart, and you can close the compose window. On JMAP accounts it stays only until you quit Brev. These drafts stay visible when the server can't list Drafts.
 - A draft can be open in only one window at a time. If you open it again, Brev says so and, on Mac, brings that window forward.
@@ -43,11 +44,14 @@ All notable changes to Brev are documented here.
 - After a crash, Brev reopens the latest version of a formatted draft with its text, formatting, inline images and attachments in place.
 - If the connection drops before a send is confirmed, Brev keeps the draft and asks you to check Sent before you try again. If it drops right after the server accepted the message, Brev counts it as sent and doesn't send it twice.
 - Closing a draft that you only opened leaves it as it is. When an IMAP server renumbers the Drafts folder, Brev no longer mixes up drafts.
+- Text typed right after a picture, or a signature added there, is no longer lost when the message is saved or sent.
+- A recipient name with a comma or other special characters, such as "Doe, John", is sent as one recipient.
 - An edit to an IMAP draft that couldn't be uploaded stays in Drafts, even if another device sent or deleted the server's copy.
 - Send Later holds a message for review if its draft changed or can't be verified. Canceling a schedule keeps newer edits, and the message is always back in Drafts. A Gmail message that is due while you are offline is tried again later. On IMAP accounts, Brev tells you at once if an attachment is missing.
 - The attachment reminder, the external recipient warning and S/MIME errors appear when you press Send, before the Undo Send countdown. The reminder also works in Norwegian.
 - Preview attachments before sending, insert images into the text, and pick recipients from contacts and recent mail.
 - Bulleted and numbered lists show their markers, and Return on an empty item ends the list.
+- On Mac, Escape dismisses an error in the compose window.
 - Print opens the macOS print dialog, without an extra blank page for short messages.
 
 ### Mail
@@ -65,8 +69,10 @@ All notable changes to Brev are documented here.
 - On JMAP accounts, Brev checks where a message is before it deletes it for good. It keeps a message that is also in another mailbox, that another device moved out of Trash, or that you already sent from another app. Emptying Trash or Junk removes everything that was there when you confirmed and keeps mail that arrives meanwhile.
 - When a server renumbers a folder, Brev loads it again and shows queued changes as conflicts, so an action can't reach the wrong message.
 - Report Junk, Block Sender, Archive and label menus work on Gmail. Gmail attachments open again, and a message with another message attached shows its own text.
+- Gmail accounts connected over IMAP and SMTP no longer get two copies of each sent message in Sent.
 - The warning about an unverified sender always shows its full advice.
-- Emails with inline images, wide receipts and dark backgrounds are easier to read. Remote images stay blocked until you allow them.
+- Emails with inline images, wide receipts and dark backgrounds are easier to read. Remote images stay blocked until you allow them, also when a message hides them in unusual HTML.
+- Brev tells you when an attachment can't be saved to the place you chose.
 - Opt in to index cached mail in Spotlight. Continue reading or writing on another device with Handoff. Share attachments from iPhone.
 
 ### Calendar, Contacts and Tasks
@@ -82,6 +88,9 @@ All notable changes to Brev are documented here.
 - When a calendar, contact or task server is busy or down for a while, your changes wait and are sent later. A read-only calendar no longer asks you to sign in again.
 - Discarding a change that the server rejected brings back the server's version. Discarding a new item also removes its changed dates and any copy you moved to another list.
 - If the photo of a Google contact can't be uploaded or removed, Brev tries again with only the photo, so your later edits are kept. When you change a photo several times, the one you chose last is used, and a photo that is still being sent doesn't hold back your other contacts. Brev asks before a delayed photo replaces one from another device.
+- Removing the place, notes, last guest, last reminder or last attachment of a Google event now reaches Google. An edit sends only what you changed, so it keeps the calendar's default reminder and changes from other devices.
+- A Google event can change between timed and all-day. A repeating Google event shows all its dates after you give the whole series a new time.
+- Editing a Google contact keeps its groups and no longer translates its labels.
 - Attach from Google Drive only offers choices that work for the file you picked.
 - All-day events stay on the same dates across time zones.
 - Pick a 12-hour or 24-hour clock. Week, Month and Agenda have new layouts on every device.
@@ -92,12 +101,13 @@ All notable changes to Brev are documented here.
 
 - Removing an account or a connected source, or signing out, tells you how many drafts, scheduled messages and unsynced changes will be lost. On Mac, signing out now asks first.
 - Removing one account no longer signs you out of another or deletes its drafts. When a sign-in expires, the account stays in Settings, and signing in again keeps its mail and drafts on this device.
+- Google calendars, contacts and tasks sync again after you sign in again, with your waiting changes kept. A Gmail account over IMAP says that you need to sign in when Google has revoked its access.
 - Settings is simpler, with search across every page and shorter text.
 - Norwegian now covers AI and agent settings, the mailbox assistant, automation, import and sign-in. Counts read correctly, and when a mail server refuses an action, Brev explains it in your language first.
 - Setup recognizes work addresses hosted by Microsoft 365 and explains why sign-in is unavailable when it is.
 - Automatic is the new default mail fetch schedule.
 - About shows third-party licenses on Mac and links to a form for reporting a problem.
-- VoiceOver, Dynamic Type, keyboard and high-contrast support improved across mail, compose and Settings.
+- VoiceOver, Dynamic Type, keyboard and high-contrast support improved across mail, compose and Settings. The shortcut list on Mac now matches the menus.
 
 ### Security and privacy
 
