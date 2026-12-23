@@ -60,16 +60,14 @@ struct ReaderToolbarSnapshotTests {
         .environment(\.locale, .init(identifier: "nb_NO"))
         let host = NSHostingController(rootView: Self.mailWindow(root))
         host.sceneBridgingOptions = [.toolbars]
-        let window = NSWindow(contentViewController: host)
+        let window = UnconstrainedToolbarTestWindow(contentViewController: host)
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         window.isReleasedWhenClosed = false
         window.setContentSize(NSSize(width: 1280, height: 720))
         window.setFrameOrigin(NSPoint(x: -4000, y: -4000))
         window.orderBack(nil)
         defer { window.close() }
-        for _ in 0 ..< 200 where navigation.currentFolderHeaders.isEmpty {
-            try await Task.sleep(for: .milliseconds(30))
-        }
+        await Self.waitForHeaders(in: navigation, window: window)
         let headers = navigation.currentFolderHeaders
         let header = try #require(headers.first { $0.id == "m18" })
         navigation.selectMessage(header, from: headers)
@@ -81,6 +79,7 @@ struct ReaderToolbarSnapshotTests {
                 ? MailContextColumnVisibility.toolbarLabel
                 : String(localized: "Hide AI Sidebar", bundle: .module)
             for _ in 0 ..< 100 where window.toolbar?.items.contains(where: { $0.label == title }) != true {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
                 try await Task.sleep(for: .milliseconds(25))
             }
             await Self.settle(seconds: 0.4)
@@ -162,7 +161,7 @@ struct ReaderToolbarSnapshotTests {
         .environment(\.colorScheme, theme.mode.colorScheme)
         let host = NSHostingController(rootView: Self.mailWindow(root))
         host.sceneBridgingOptions = [.toolbars]
-        let window = NSWindow(contentViewController: host)
+        let window = UnconstrainedToolbarTestWindow(contentViewController: host)
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.setContentSize(NSSize(width: windowWidth, height: 720))
@@ -172,9 +171,7 @@ struct ReaderToolbarSnapshotTests {
 
         // Select from the mounted list. Replacing the root while the mailbox
         // was loading could capture the empty reader instead of its actions.
-        for _ in 0 ..< 200 where navigation.currentFolderHeaders.isEmpty {
-            try await Task.sleep(for: .milliseconds(30))
-        }
+        await waitForHeaders(in: navigation, window: window)
         let headers = navigation.currentFolderHeaders
         let header = try #require(headers.first)
         navigation.selectMessage(header, from: headers)
@@ -193,6 +190,21 @@ struct ReaderToolbarSnapshotTests {
         return image
     }
 
+    /// Pumps the main run loop alongside SwiftUI layout so `.task` mailbox loads
+    /// run even on headless CI VMs where offscreen windows stay unserviced otherwise.
+    private static func waitForHeaders(
+        in navigation: MailNavigationState,
+        window: NSWindow,
+        timeoutSeconds: Double = 15
+    ) async {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while navigation.currentFolderHeaders.isEmpty, Date() < deadline {
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+    }
+
     /// Lets both the main run loop (SwiftUI transactions, toolbar bridging)
     /// and main-actor tasks (mailbox loading) make progress.
     private static func settle(seconds: Double) async {
@@ -201,6 +213,14 @@ struct ReaderToolbarSnapshotTests {
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
             try? await Task.sleep(for: .milliseconds(20))
         }
+    }
+}
+
+/// Preserves requested test window widths (such as 1600 pt) on headless CI VMs
+/// whose virtual display is 1024 pt wide.
+private final class UnconstrainedToolbarTestWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
     }
 }
 #endif

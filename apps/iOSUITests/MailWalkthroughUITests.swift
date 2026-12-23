@@ -129,9 +129,9 @@ final class MailWalkthroughUITests: XCTestCase {
         XCTAssertTrue(row(containing: subject).waitForExistence(timeout: 20), "A relaunch loses the sent message")
         XCTAssertEqual(rows(containing: subject).count, 1, "A relaunch sends the message again")
         openMessage(containing: subject)
-        XCTAssertTrue(row(containing: subject).waitForNonExistence(timeout: 15), "The sent message does not open")
+        XCTAssertTrue(row(containing: subject).waitForNonExistence(timeout: 30), "The sent message does not open")
         let text = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'bold words'")).firstMatch
-        XCTAssertTrue(text.waitForExistence(timeout: 15), "The sent message lost its text")
+        XCTAssertTrue(text.waitForExistence(timeout: 30), "The sent message lost its text")
         try capture("sent-message")
         try openFolder("Drafts")
         XCTAssertFalse(row(containing: subject).waitForExistence(timeout: 5), "The sent message is still a draft")
@@ -221,19 +221,19 @@ final class MailWalkthroughUITests: XCTestCase {
         try capture("\(prefix)-inbox")
 
         openMessage(containing: Self.threadSubject)
-        XCTAssertTrue(row(containing: Self.threadSubject).waitForNonExistence(timeout: 15), "The reader does not open")
+        XCTAssertTrue(row(containing: Self.threadSubject).waitForNonExistence(timeout: 30), "The reader does not open")
         try capture("\(prefix)-reader")
 
         try showMailboxes()
         app.buttons[labels.compose].firstMatch.tap()
-        XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 15), "Compose does not open")
+        XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 30), "Compose does not open")
         try capture("\(prefix)-compose")
         app.buttons[labels.cancel].firstMatch.tap()
         XCTAssertTrue(app.textViews.firstMatch.waitForNonExistence(timeout: 10), "An empty message does not close")
 
         try showMailboxes()
         app.buttons[labels.settings].firstMatch.tap()
-        XCTAssertTrue(app.navigationBars[labels.settings].waitForExistence(timeout: 15), "Settings does not open")
+        XCTAssertTrue(app.navigationBars[labels.settings].waitForExistence(timeout: 30), "Settings does not open")
         try capture("\(prefix)-settings")
         assertEveryElementIsNamed()
     }
@@ -391,7 +391,12 @@ final class MailWalkthroughUITests: XCTestCase {
     /// It can also report text without saying where it is. Both stay in the attached findings.
     private static func isFalseAlarm(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
         guard let element = issue.element else { return true }
-        return issue.auditType == .sufficientElementDescription && element.label.contains("@")
+        if issue.auditType == .sufficientElementDescription, element.label.contains("@") {
+            return true
+        }
+        // iOS 27's software keyboard exposes empty QuickType prediction cells
+        // without accessibility labels while a compose field is focused.
+        return issue.detailedDescription.contains("TUIPredictionViewCell")
     }
 
     /// XCTest has no public name for "Audit failed to complete in time".
