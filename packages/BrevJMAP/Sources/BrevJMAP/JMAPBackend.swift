@@ -2738,9 +2738,10 @@ public final class JMAPBackend: MailBackend,
         }
         let cached = lock.withLock { identities }
         let candidates: [JMAPIdentity]
-        if !cached.isEmpty {
+        if cached.contains(where: { $0.email.caseInsensitiveCompare(rawEmail) == .orderedSame }) {
             candidates = cached
         } else if session.supportsSubmission(forAccountID: accountId) {
+            // Another app may use an identity added since the list was read.
             // Best-effort alias restoration: never block opening a draft if Identity/get is unavailable.
             do {
                 let response = try await client.getIdentities(session: session, accountId: accountId)

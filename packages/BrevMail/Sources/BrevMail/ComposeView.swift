@@ -4942,14 +4942,10 @@ public struct ComposeView: View {
     // MARK: - Logic
 
     /// The email address the composer is currently sending as.
-    /// Resolves the selected alias when one is set, otherwise falls
-    /// back to the account's default identity.
     private var currentFromEmail: String {
-        if let selectedAliasID,
-           let alias = aliases.first(where: { $0.id == selectedAliasID }) {
-            return alias.email
-        }
-        return selectedSenderOption.email
+        ComposeSenderIdentity.address(
+            selectedAliasID: selectedAliasID, aliases: aliases, accountAddress: selectedSenderOption.email
+        )
     }
 
     private var canSend: Bool {

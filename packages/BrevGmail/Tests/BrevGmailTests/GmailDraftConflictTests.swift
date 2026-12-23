@@ -87,16 +87,20 @@ struct GmailDraftConflictTests {
     func opensNewerSender(from sender: String, expected: String?) async throws {
         let mailbox = try TestMailbox()
         defer { mailbox.remove() }
-        await mailbox.server.setSendAs([
+        let addresses = [
             GmailSendAs(sendAsEmail: "sales@example.com", verificationStatus: "accepted"),
-            GmailSendAs(sendAsEmail: "team@example.com", verificationStatus: "accepted"),
             GmailSendAs(sendAsEmail: "primary@example.com", isPrimary: true)
-        ])
+        ]
+        await mailbox.server.setSendAs(addresses)
         let backend = try await mailbox.connect(grantedScopes: ["https://www.googleapis.com/auth/gmail.settings.basic"])
         let draft = try await backend.save(draft: Draft(
             id: "local", identityID: "sales@example.com", to: [.init(email: "to@example.org")], subject: "Draft"
         ))
         let remoteID = try #require(draft.remoteID)
+        // The other address is newer than the list Brev has.
+        await mailbox.server.setSendAs(addresses + [
+            GmailSendAs(sendAsEmail: "team@example.com", verificationStatus: "accepted")
+        ])
         await mailbox.server.editElsewhere(draftID: remoteID, from: sender, html: Self.newer)
         try await backend.refresh(folder: TestMailbox.drafts)
 

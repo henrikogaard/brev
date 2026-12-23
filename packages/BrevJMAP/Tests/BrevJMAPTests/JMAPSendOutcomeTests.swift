@@ -89,6 +89,24 @@ struct JMAPSendOutcomeTests {
         #expect(submission.arguments["create"]?.objectValue?["send"]?.objectValue?["identityId"] == .string("id-2"))
     }
 
+    @Test("a draft written from an identity added since connecting keeps that sender")
+    func opensNewIdentity() async throws {
+        let server = FakeJMAPServer()
+        let other = try await Self.connectedBackend(to: server)
+        let backend = try await Self.connectedBackend(to: server)
+        await server.addIdentity(id: "id-2", email: "team@example.org")
+        func draft(_ id: String) -> Draft {
+            Draft(id: id, identityID: "id-2", to: [Correspondent(email: "ola@example.net")], subject: "From the team")
+        }
+        // The other app reads the identities again when it sends, and then writes a draft with the new one.
+        _ = try await other.send(draft: draft("sent"))
+        let remoteID = try #require(try await other.save(draft: draft("written")).remoteID)
+
+        let opened = try #require(try await backend.draft(for: remoteID, sourceID: FakeJMAPServer.sourceID))
+
+        #expect(opened.identityID == "id-2")
+    }
+
     @Test("a reply lost after the submission reports unknown delivery and keeps the draft", arguments: LostReply.allCases)
     func lostReplyReportsUnknownDelivery(_ lost: LostReply) async throws {
         let server = FakeJMAPServer()

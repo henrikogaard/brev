@@ -1008,6 +1008,41 @@ struct GmailAPIDraftBackendTests {
         await backend.disconnect()
     }
 
+    @Test("while Gmail can't say which addresses exist, mail from an alias waits", arguments: [false, true])
+    func waitsForAliasList(isScheduled: Bool) async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-sender-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = DraftBackendTransport.withAlias()
+        let backend = try GmailAPIBackend(
+            account: Self.account,
+            transport: transport,
+            store: SQLiteGmailAccountStore(databaseURL: url),
+            grantedScopes: DraftBackendTransport.sendAsScope
+        )
+        try await backend.connect()
+        let draft = Draft(
+            id: "unknown-alias",
+            identityID: "team@example.com",
+            to: [.init(email: "to@example.org")],
+            subject: "Waiting",
+            scheduledFor: isScheduled ? .distantPast : nil
+        )
+        if isScheduled { _ = try await backend.send(draft: draft) }
+        await transport.failSendAs(.transportFailure)
+
+        if isScheduled {
+            await backend.deliverDueScheduledSends()
+            let waiting = try #require(backend.pendingScheduledSends().first)
+            #expect(waiting.state == .waiting)
+            #expect(waiting.nextAttemptAt != nil)
+        } else {
+            await #expect(throws: GmailAPIError.transportFailure) { _ = try await backend.send(draft: draft) }
+        }
+
+        #expect(await transport.rawSendCount() == 0)
+        await backend.disconnect()
+    }
+
     @Test("does not advertise send-as capabilities without a granted settings scope")
     func hidesSendAsWithoutScope() async throws {
         let backend = Self.backend(transport: DraftBackendTransport(sendAs: []))
@@ -1279,7 +1314,7 @@ private actor FailingDraftStaging: GmailDraftStagingStore {
 
 actor DraftBackendTransport: GmailAPITransporting {
     private var sendAs: [GmailSendAs]
-    private let sendAsError: GmailAPIError?
+    private var sendAsError: GmailAPIError?
     private var createdMIME: String?
     private var sentMIME: String?
     private var rawSendAttempts = 0
@@ -1287,6 +1322,7 @@ actor DraftBackendTransport: GmailAPITransporting {
 
     func omitDeliveryID() { sentID = " " }
     func removeAliases() { sendAs.removeAll { $0.isPrimary != true } }
+    func failSendAs(_ error: GmailAPIError?) { sendAsError = error }
 
     private var updatedID: String?
     private var deletedIDs: [String] = []

@@ -5116,8 +5116,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     /// The address a message goes out from. Someone who chose an alias must not reveal the main address instead.
     private func requiredSender(for draft: Draft) async throws -> Correspondent {
-        // The address may have been removed since the list was read.
-        if draft.identityID != nil { _ = try? await loadSendAs(again: true) }
+        // The address may have been removed since the list was read, so an old list is no answer.
+        if let chosen = draft.identityID, chosen != account.emailAddress { _ = try await loadSendAs(again: true) }
         let sender = try await sender(for: draft)
         guard draft.identityID == nil || draft.identityID == sender.email else {
             throw DraftValidationError.senderUnavailable
@@ -5127,10 +5127,14 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     /// The alias another app chose for a draft, or the one chosen here when Gmail's list doesn't tell.
     private func identityID(of from: Correspondent, replacing old: Draft?) async -> String? {
-        let alias = await (try? loadSendAs())?.first {
-            Self.isUsableSendAs($0) && $0.sendAsEmail.caseInsensitiveCompare(from.email) == .orderedSame
+        func isFrom(_ email: String) -> Bool { email.caseInsensitiveCompare(from.email) == .orderedSame }
+        var aliases = await (try? loadSendAs()) ?? []
+        // It may have been added in Gmail since the list was read.
+        if !isFrom(account.emailAddress), !aliases.contains(where: { isFrom($0.sendAsEmail) }) {
+            aliases = await (try? loadSendAs(again: true)) ?? aliases
         }
-        guard let alias else { return old?.identityID }
+        guard let alias = aliases.first(where: { Self.isUsableSendAs($0) && isFrom($0.sendAsEmail) })
+        else { return old?.identityID }
         return alias.isPrimary == true ? nil : alias.sendAsEmail
     }
 
