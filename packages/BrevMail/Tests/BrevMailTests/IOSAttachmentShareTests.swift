@@ -267,8 +267,8 @@ struct IOSAttachmentShareTests {
     }
 
     @Test("Save and Share wait for a moving sheet, try again when iOS ignores them, and take turns", arguments: [
-        [MessageAttachmentActionKind.save, .share], [.share, .save]
-    ])
+        [.save, .share], [.share, .save]
+    ] as [[MessageAttachmentActionKind]])
     @MainActor
     func takeTurns(actions: [MessageAttachmentActionKind]) async throws {
         let (first, second) = (Card(filename: "First \(actions[0]).pdf"), Card(filename: "Second \(actions[1]).pdf"))

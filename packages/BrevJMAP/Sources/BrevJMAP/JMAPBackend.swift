@@ -2702,12 +2702,12 @@ public final class JMAPBackend: MailBackend,
             return identities.first { $0.id == id && (!$0.isForDomain || $0.canSend(from: account.emailAddress)) }
         }
         let isKnown = match(in: lock.withLock { identities }) != nil
-        let identities = try await loadIdentities(again: isForSending && !isKnown)
-        var identity = match(in: identities)
+        let available = try await loadIdentities(again: isForSending && !isKnown)
+        var identity = match(in: available)
         if identity == nil {
-            let hasOthers = identities.contains { !$0.isForDomain }
+            let hasOthers = available.contains { !$0.isForDomain }
             if isForSending, draft.identityID != nil || hasOthers { throw DraftValidationError.senderUnavailable }
-            identity = ownIdentity(in: identities)
+            identity = ownIdentity(in: available)
         }
         let name = identity?.name ?? ""
         let email = identity.flatMap { $0.isForDomain ? nil : $0.email }

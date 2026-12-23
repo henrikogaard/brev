@@ -759,8 +759,8 @@ struct CalendarEditingModelTests {
     // MARK: - Single dates that a save undoes
 
     @Test("a save can tell first whether it undoes single dates, for the series as it will be", arguments: [
-        (2, CalendarRecurringEditScope.series, nil), (2, .future, 2), (0, .future, nil)
-    ] as [(Int, CalendarRecurringEditScope, Int?)], [false, true])
+        (2, .series, nil), (2, .future, 2), (0, .future, nil)
+    ] as [(slot: Int, scope: CalendarRecurringEditScope, split: Int?)], [false, true])
     func asksAboutSingleDates(edit: (slot: Int, scope: CalendarRecurringEditScope, split: Int?), undoes: Bool) async throws {
         let (model, writer) = try await makeModel(
             sources: [Self.source(id: "s1")], collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]]
@@ -868,7 +868,7 @@ struct CalendarEditingModelTests {
                 }
                 try await Task.sleep(for: .milliseconds(25))
             }
-            return try #require(nil, "No sheet shows “\(text)”")
+            return try #require(nil as NSWindow?, "No sheet shows “\(text)”")
         }
 
         private func press(_ label: String, in sheet: NSWindow) async throws {

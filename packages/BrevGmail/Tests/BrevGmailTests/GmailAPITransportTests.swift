@@ -621,7 +621,7 @@ struct GmailAPITransportTests {
     }
 
     @Test("only a send that never left can be repeated", arguments: [
-        (GmailAPIRequestFailurePhase.preDispatch as any Error, true),
+        (GmailAPIRequestFailurePhase.preDispatch, true),
         (GmailAPIRequestFailurePhase.postDispatch, false),
         (URLError(.notConnectedToInternet), true),
         (URLError(.cannotFindHost), true),
@@ -632,7 +632,7 @@ struct GmailAPITransportTests {
         (URLError(.cancelled), false),
         (URLError(.badServerResponse), false),
         (CancellationError(), false)
-    ])
+    ] as [(any Error, Bool)])
     func classifiesSendPhaseEvidence(failure: any Error, neverLeft: Bool) async {
         let transport = GmailAPITransport(
             accessTokenProvider: StaticAccessTokenProvider(token: "token"),
@@ -661,10 +661,10 @@ struct GmailAPITransportTests {
     }
 
     @Test("preserves draft-write ambiguity after dispatch", arguments: [
-        (GmailAPIRequestFailurePhase.postDispatch as any Error, GmailAPIError.ambiguousDraftWriteOutcome),
+        (GmailAPIRequestFailurePhase.postDispatch, .ambiguousDraftWriteOutcome),
         (URLError(.timedOut), .ambiguousDraftWriteOutcome),
         (URLError(.notConnectedToInternet), .transportFailure)
-    ])
+    ] as [(any Error, GmailAPIError)])
     func classifiesDraftWritePhaseEvidence(failure: any Error, expected: GmailAPIError) async {
         let transport = GmailAPITransport(
             accessTokenProvider: StaticAccessTokenProvider(token: "token"),
