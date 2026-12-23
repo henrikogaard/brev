@@ -7,8 +7,9 @@ also serves the test of Google Calendar, Contacts, Tasks and Drive.
 
 **Status: run on one Gmail account on 2026-12-23.** The Gmail API, Gmail over
 IMAP and SMTP, and Google Calendar, Contacts, Tasks and Drive pass. See [the
-results](results/live-mail-2026-12-23.md). An ordinary IMAP server (B), JMAP and
-the sign-in cases have not been run.
+results](results/live-mail-2026-12-23.md). JMAP and the sign-in cases have not been
+run. An ordinary IMAP server (B) was last tested on 2026-09-26, with older code, see
+[account lifecycle](account-lifecycle-2026-09-26.md).
 
 ## Before a run
 
@@ -260,10 +261,11 @@ The IMAP/SMTP column is Gmail over IMAP.
 | Send Later delivers once | Scripts | [pass](results/live-mail-2026-12-23.md) | [pass](results/live-mail-2026-12-23.md) | not run |
 | A cancelled Send Later sends nothing | Gmail and IMAP scripts. JMAP by hand | [pass](results/live-mail-2026-12-23.md) | [pass](results/live-mail-2026-12-23.md) | not run |
 | A send cancelled midway leaves at most one copy | IMAP script. Others by hand | not run | [pass](results/live-mail-2026-12-23.md) | not run |
-| Undo Send | By hand | not run | not run | not run |
+| Undo Send | By hand | [pass on 2026-12-17](https://github.com/henrikogaard/brev/issues/284#issuecomment-7811473091) | not run | not run |
 | Send while offline, then reconnect | By hand | not run | not run | not run |
 | Send as another address | By hand | not run | not run | not run |
-| Download and open an attachment | Gmail and IMAP scripts download. The rest by hand | not run | not run | not run |
+| Download an attachment | Gmail and IMAP scripts. JMAP by hand | [pass](results/live-mail-2026-12-23.md) | [pass](results/live-mail-2026-12-23.md) | not run |
+| Open and save an attachment | By hand | not run | not run | not run |
 | Remote images stay blocked until allowed | By hand | not run | not run | not run |
 | Server rules | Gmail script. Others by hand | [pass](results/live-mail-2026-12-23.md) | not run | not run |
 | Quit or crash while sending, then relaunch | By hand | not run | not run | not run |
