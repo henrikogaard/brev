@@ -432,11 +432,22 @@ public struct GooglePeopleContactWriter: Sendable {
     /// A contact after its groups were sent or queued. The next edit then only sends groups that change after this.
     static func savingGroups(of contact: PIMContact) -> PIMContact {
         guard let groups = changedGroups(of: contact) else { return contact }
+        var saved = replacingSavedGroups(of: contact, with: memberships(groups))
+        saved.groupKeys = groups
+        return saved
+    }
+
+    /// The contact with the groups that Google had when `waiting` was made, or nil when they are the same as its own.
+    static func unsavingGroups(of contact: PIMContact, waitingIn waiting: PIMContact) -> PIMContact? {
+        let unsaved = replacingSavedGroups(of: contact, with: savedPerson(of: waiting)["memberships"])
+        return changedGroups(of: unsaved) == nil ? nil : unsaved
+    }
+
+    private static func replacingSavedGroups(of contact: PIMContact, with memberships: Any?) -> PIMContact {
         var person = savedPerson(of: contact)
-        person["memberships"] = memberships(groups)
+        person["memberships"] = memberships
         guard let data = try? JSONSerialization.data(withJSONObject: person, options: [.sortedKeys]) else { return contact }
         var saved = contact
-        saved.groupKeys = groups
         saved.rawPayload = String(data: data, encoding: .utf8)
         return saved
     }

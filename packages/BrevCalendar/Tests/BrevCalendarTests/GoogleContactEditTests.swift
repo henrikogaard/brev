@@ -133,6 +133,45 @@ struct GoogleContactEditTests {
         try await fixture.expectNothingWaiting()
     }
 
+    @Test("an edit sends the groups that still wait from an earlier one", arguments: [false, true])
+    func waitingGroups(isRefused: Bool) async throws {
+        let fixture = try await Fixture()
+        defer { fixture.removeFiles() }
+        await fixture.server.failNextEdit(.refused(503))
+        try await fixture.edit { $0.groupKeys.append(Self.friends) }
+        if isRefused {
+            await fixture.server.failNextEdit(.refused(400))
+            #expect(await fixture.replay().conflictCount == 1)
+        }
+
+        try await fixture.edit { $0.note = "Met in Oslo" }
+        #expect(await fixture.server.groups() == [Self.myContacts, Self.friends])
+
+        _ = await fixture.replay()
+        #expect(try await fixture.queue.allConflicts().count == 1)
+        try await fixture.discardConflicts()
+        #expect(await fixture.server.note == "Met in Oslo")
+        #expect(await fixture.server.groups() == [Self.myContacts, Self.friends])
+        #expect(try await fixture.cached().groupKeys == [Self.myContacts, Self.friends])
+    }
+
+    @Test("a group can be removed again while the edit that added it still waits")
+    func removedWaitingGroup() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.removeFiles() }
+        await fixture.server.failNextEdit(.refused(503))
+        try await fixture.edit { $0.groupKeys.append(Self.friends) }
+
+        try await fixture.edit { $0.note = "Met in Oslo" }
+        #expect(await fixture.server.updatedFields.contains("memberships"))
+        // Google has the group now, whatever the waiting edit says.
+        try await fixture.edit { $0.note = "Met in Bergen" }
+        #expect(await !fixture.server.updatedFields.contains("memberships"))
+
+        try await fixture.edit { $0.groupKeys = [Self.myContacts] }
+        #expect(await fixture.server.groups() == [Self.myContacts])
+    }
+
     @Test("a group on a contact that Brev has just created keeps it in My Contacts", arguments: [true, false])
     func groupOnNewContact(isOnline: Bool) async throws {
         let fixture = try await Fixture()
