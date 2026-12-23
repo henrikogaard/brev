@@ -53,11 +53,25 @@ enum LoadedSettingsImage {
         }
         try #require(isLoaded, "The view never showed: \(text)")
 
-        let representation = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: representation)
+        // A switch slides to its loaded value, so take the picture once it has stood still for half a second.
+        var representation = try bitmap(of: view)
+        var unchanged = 0
+        while unchanged < 5, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+            view.layoutSubtreeIfNeeded()
+            let next = try bitmap(of: view)
+            unchanged = next.tiffRepresentation == representation.tiffRepresentation ? unchanged + 1 : 0
+            representation = next
+        }
         let image = NSImage(size: size)
         image.addRepresentation(representation)
         return image
+    }
+
+    private static func bitmap(of view: NSView) throws -> NSBitmapImageRep {
+        let representation = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: representation)
+        return representation
     }
 
     private static func shows(_ text: String, in view: NSView) -> Bool {

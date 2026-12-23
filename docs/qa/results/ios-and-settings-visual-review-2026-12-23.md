@@ -56,8 +56,13 @@ PR #518 changed on purpose. Part 3 covers them.
    most 10 seconds, and fail if it never appears (`LoadedSettingsImage.swift` in
    `packages/BrevSettings/Tests/BrevSettingsTests`). On a Mac with macOS 27.3 they
    show the same loaded content as the `agent-memory-settings` and
-   `local-cli-agents-settings` references, so those four references stay. The fix
-   has not run on the macOS 26 runner yet.
+   `local-cli-agents-settings` references, so those four references stay. On the
+   macOS 26 runner ([run 51225936175](https://github.com/henrikogaard/brev/actions/runs/51225936175))
+   the loaded content is there too, and the images now differ only in how text and
+   edges are drawn. One exception: the bridge switch in `local-cli-agents-settings`
+   is still off. It is on in the data, so the picture was probably taken while the
+   switch was moving. The tests now also wait until the picture stands still. That
+   last step has not run on the runner yet.
 2. **Open: record the two `mailstorage-attachment-index` references again.** They
    show "Calculating..." where the loaded view has sizes, so they no longer match.
    They also end above the attachment index row. The breakdown is longer when it
