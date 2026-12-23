@@ -1834,19 +1834,21 @@ public actor PIMEventWriteService {
                 matchingException: resolved.matchingException,
                 originalStart: originalStart
             )
-            let (etag, exists) = try await resolveGoogleInstanceETag(
+            let found = try await resolveGoogleInstance(
                 instanceID: instanceID,
                 matchingException: resolved.matchingException,
                 resolveLatestPrecondition: resolveLatestPrecondition,
                 in: collection,
                 accessToken: token
             )
-            guard exists else {
+            if found?.isCancelled ?? true {
                 let hasSeries = try await googleHasEvent(master.seriesItemKey, in: collection, accessToken: token)
                 guard hasSeries else { throw WriteError.eventGone }
-                throw operation == nil ? WriteError.conflict : .occurrenceGone
             }
+            guard let instance = found else { throw operation == nil ? WriteError.conflict : .occurrenceGone }
             var normalized = Self.restoring(exception, in: resolved, source: source)
+            // Another device deleted the date, and no sync has told Brev yet.
+            if instance.isCancelled { normalized.rawPayload = nil }
             normalized.uid = master.uid ?? exception.uid
             normalized.recurrenceRule = nil
             normalized.recurrenceDescriptor = nil
@@ -1859,7 +1861,7 @@ public actor PIMEventWriteService {
                     originalStart: originalStart,
                     masterIsAllDay: master.isAllDay,
                     masterTimeZoneIdentifier: master.timeZoneIdentifier,
-                    etag: etag,
+                    etag: instance.etag,
                     in: collection,
                     accessToken: token
                 )
@@ -1983,18 +1985,18 @@ public actor PIMEventWriteService {
                 matchingException: resolved.matchingException,
                 originalStart: originalStart
             )
-            let (etag, exists) = try await resolveGoogleInstanceETag(
+            let instance = try await resolveGoogleInstance(
                 instanceID: instanceID,
                 matchingException: resolved.matchingException,
                 resolveLatestPrecondition: resolveLatestPrecondition,
                 in: collection,
                 accessToken: token
             )
-            if exists {
+            if let instance {
                 try await mapGoogleError {
                     try await googleWriter.deleteInstance(
                         instanceID: instanceID,
-                        etag: etag,
+                        etag: instance.etag,
                         in: collection,
                         accessToken: token
                     )
@@ -2192,27 +2194,25 @@ public actor PIMEventWriteService {
     /// Resolves the concrete Google Calendar instance's ETag before a
     /// conditional PATCH or DELETE. Never falls back to the series master's
     /// ETag because Google checks `If-Match` against the instance resource.
-    private func resolveGoogleInstanceETag(
+    /// - Returns: `nil` when Google does not know the instance. One that Google
+    ///   had to be asked for also tells whether it is deleted.
+    private func resolveGoogleInstance(
         instanceID: String,
         matchingException: PIMEvent?,
         resolveLatestPrecondition: Bool,
         in collection: PIMCollection,
         accessToken: String
-    ) async throws -> (etag: String?, exists: Bool) {
+    ) async throws -> GoogleCalendarEventWriter.WriteResult? {
         if !resolveLatestPrecondition, let cachedETag = matchingException?.providerVersion {
-            return (cachedETag, true)
+            return GoogleCalendarEventWriter.WriteResult(eventID: instanceID, etag: cachedETag)
         }
-        let fetched = try await mapGoogleError {
+        return try await mapGoogleError {
             try await googleWriter.fetchEvent(
                 eventID: instanceID,
                 in: collection,
                 accessToken: accessToken
             )
         }
-        guard let fetched else {
-            return (nil, false)
-        }
-        return (fetched.etag, true)
     }
 
     /// Whether Google has the event, and does not only remember that it was deleted.
