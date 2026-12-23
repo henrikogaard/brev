@@ -75,6 +75,7 @@ All notable changes to Brev are documented here.
 - The warning about an unverified sender always shows its full advice.
 - Emails with inline images, wide receipts and dark backgrounds are easier to read. Remote images stay blocked until you allow them, also when a message hides them in unusual HTML.
 - On iPhone and iPad, Save on an attachment asks where to put the file. Before, Brev said the file was saved, but it wasn't.
+- If you move on to another message before an attachment is ready, Brev drops the Open, Save or Share. Before, Share on iPhone and iPad could bring up the previous message's file later.
 - If an address you chose under From has been removed from a Gmail or JMAP account, Brev says so and doesn't send. Before, the message went out from your main address. A Gmail draft written from another of your addresses in another app keeps that address.
 - If a JMAP account can't send from its own address, From shows the address that Brev sends from instead. Before, From showed your own address, but the message went out from another one.
 - Brev tells you when an attachment can't be saved to the place you chose.

@@ -163,6 +163,30 @@ struct MessageAttachmentControllerTests {
         #expect(!controller.isBusy)
     }
 
+    @Test("A card in a conversation drops a late attachment only when the reader shows another conversation")
+    func lateAttachmentInConversation() throws {
+        let headers = try #require(MockBackend.previewMessages["inbox"]).prefix(3)
+        let source = MailSourceID(accountID: BrevAccount.preview.id, mailboxID: "second")
+        let navigation = MailNavigationState(selectedSourceID: source, selectedMessageID: headers[1].id)
+        let backend = MockBackend(account: .preview)
+        let conversation = ThreadConversationView(
+            threadHeaders: Array(headers.prefix(2)), backend: backend, sourceID: source, navigation: navigation
+        )
+        let card = ThreadMessageCard(
+            header: headers[0], isExpanded: true, backend: backend, sourceID: source,
+            isInReader: conversation.isInReader, onToggle: {}
+        )
+        let shown = card.attachmentContext.currentSelection
+        #expect(shown().messageID == headers[0].id, "Another message of the conversation is selected")
+        navigation.selectedMessageID = nil
+        #expect(shown().messageID == headers[0].id, "The list is on screen, and no other message")
+        navigation.selectedMessageID = headers[2].id
+        #expect(shown().messageID == nil)
+        navigation.selectedMessageID = headers[0].id
+        navigation.selectedSourceID = MailSourceID(accountID: "other", mailboxID: "second")
+        #expect(shown().messageID == nil)
+    }
+
     @Test("An unavailable or too large attachment says why, gives no file and can be tried again", arguments: [
         MailBackendError.notFound(id: "a"),
         // What the Gmail transport says when a file is over its size limit.
@@ -174,7 +198,11 @@ struct MessageAttachmentControllerTests {
         let controller = MessageAttachmentController()
         let file = Self.attachment("a", name: "Film.mov", type: "video/quicktime")
 
-        for action in [MessageAttachmentActionKind.preview, .save, .open, .share, .saveToDrive] {
+        var actions: [MessageAttachmentActionKind] = [.preview, .save, .open, .saveToDrive]
+        #if os(iOS)
+        actions.append(.share)
+        #endif
+        for action in actions {
             #if os(macOS)
             controller.chooseSaveDestination = { _ in
                 Issue.record("Asked where to save a file that was never downloaded")
@@ -194,7 +222,6 @@ struct MessageAttachmentControllerTests {
             #expect(!controller.isBusy)
         }
         #expect(controller.quickLookURL == nil)
-        #expect(controller.pendingShare == nil)
         #expect(controller.pendingDriveSave == nil)
         #expect(controller.saveToast == nil)
 

@@ -106,6 +106,8 @@ struct ThreadMessageCard: View {
     let showsPerCardDisplayMenu: Bool
     let isWorkBlocked: Bool
     let dateTextOverride: String?
+    /// Whether the reader still shows the conversation of this card.
+    let isInReader: @MainActor () -> Bool
     let onBodyLoaded: ((MessageHeader.ID, RenderedBody) -> Void)?
     let onToggle: () -> Void
 
@@ -181,6 +183,7 @@ struct ThreadMessageCard: View {
         renderPool: ThreadConversationRenderPool? = nil,
         webViewStoreRecycler: ThreadWebViewStoreRecycler? = nil,
         inviteReconciler: CalendarInviteReconciler? = nil,
+        isInReader: @escaping @MainActor () -> Bool = { true },
         onBodyLoaded: ((MessageHeader.ID, RenderedBody) -> Void)? = nil,
         onToggle: @escaping () -> Void
     ) {
@@ -193,6 +196,7 @@ struct ThreadMessageCard: View {
         self.showsPerCardDisplayMenu = showsPerCardDisplayMenu
         self.isWorkBlocked = isWorkBlocked
         self.dateTextOverride = dateTextOverride
+        self.isInReader = isInReader
         self.onBodyLoaded = onBodyLoaded
         self.onToggle = onToggle
         self.inviteReconciler = inviteReconciler
@@ -594,12 +598,13 @@ struct ThreadMessageCard: View {
         }
     }
 
-    /// What the shared attachment actions need from this card. A card shows
-    /// one message, so a reply always applies to it.
-    private var attachmentContext: MessageAttachmentController.Context {
+    /// What the shared attachment actions need from this card. A card shows one message, so a reply applies to it
+    /// until the reader shows another conversation.
+    var attachmentContext: MessageAttachmentController.Context {
         let backend = backend
         let sourceID = sourceID
         let messageID = header.id
+        let isInReader = isInReader
         return MessageAttachmentController.Context(
             messageID: messageID,
             sourceID: sourceID,
@@ -610,7 +615,7 @@ struct ThreadMessageCard: View {
                 }
                 return try await backend.downloadAttachment(attachment)
             },
-            currentSelection: { (sourceID, messageID) }
+            currentSelection: { (sourceID, isInReader() ? messageID : nil) }
         )
     }
 

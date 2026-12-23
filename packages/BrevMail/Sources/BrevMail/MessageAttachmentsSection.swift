@@ -131,10 +131,11 @@ final class MessageAttachmentController: ObservableObject {
     @Published var saveToast: String?
     @Published var quickLookURL: URL?
     @Published var pendingDriveSave: PendingDriveSave?
-    @Published var pendingShare: PendingAttachmentShare?
     #if os(iOS)
-    /// The window that shows the attachments, where a save asks for a place.
+    /// The window that shows the attachments, where the system's sheets open.
     weak var window: UIWindow?
+    /// The middle of the attachments, where an iPad points the share sheet.
+    weak var anchor: UIView?
     #endif
 
     private var activeRequest: MessageAttachmentDownloadRequest?
@@ -166,7 +167,11 @@ final class MessageAttachmentController: ObservableObject {
         case .preview:
             await preview(attachment, context: context)
         case .share:
-            await share(attachment, context: context)
+            #if os(iOS)
+            _ = await openSystemSheet(.share, for: attachment, context: context)
+            #else
+            break // Only iPhone and iPad offer it.
+            #endif
         case .save:
             await save(attachment, context: context)
         case .open:
@@ -221,13 +226,9 @@ final class MessageAttachmentController: ObservableObject {
             // Error is already surfaced by the helper.
         }
         #else
-        guard let url = await stageForSystemSheet(attachment, context: context) else { return }
-        let place = await IOSAttachmentSavePicker.place(for: url, in: { self.window }, isWanted: {
-            let selected = context.currentSelection()
-            return selected.sourceID == context.sourceID && selected.messageID == context.messageID
-        })
-        AttachmentShareStaging.cleanupStagedFile(at: url)
-        if let place { reportSaved(place.lastPathComponent) }
+        if let place = await openSystemSheet(.save, for: attachment, context: context) {
+            reportSaved(place.lastPathComponent)
+        }
         #endif
     }
 
@@ -245,26 +246,18 @@ final class MessageAttachmentController: ObservableObject {
         }
     }
 
-    /// Downloads the attachment and triggers the Share Sheet.
-    private func share(_ attachment: Attachment, context: Context) async {
-        guard let url = await stageForSystemSheet(attachment, context: context) else { return }
-        if let previous = pendingShare {
-            AttachmentShareStaging.cleanupStagedFile(at: previous.fileURL)
-        }
-        pendingShare = PendingAttachmentShare(fileURL: url)
-    }
-
-    /// Downloads the attachment to a temporary file with its own name, for a system sheet to hand on.
-    /// Returns `nil` when that failed or the reader has moved on. A failure is already shown.
-    private func stageForSystemSheet(_ attachment: Attachment, context: Context) async -> URL? {
+    #if os(iOS)
+    /// Downloads the attachment and shows the system's sheet for it. Returns where it was saved, once the user is done.
+    ///
+    /// The attachment counts as loading until the sheet is on screen, so another tap doesn't ask for a second one. The
+    /// temporary file stays until the sheet is gone.
+    private func openSystemSheet(
+        _ purpose: IOSAttachmentSheet.Purpose, for attachment: Attachment, context: Context
+    ) async -> URL? {
         guard MessageAttachmentDownloadStartPolicy.canStartDownload(
             activeRequest: activeRequest,
             isBlocked: context.isWorkBlocked
-        ),
-            attachment.resource != nil
-        else {
-            return nil
-        }
+        ), attachment.resource != nil else { return nil }
         let request = MessageAttachmentDownloadRequest(
             messageID: context.messageID,
             sourceID: context.sourceID,
@@ -273,50 +266,33 @@ final class MessageAttachmentController: ObservableObject {
         activeRequest = request
         downloadingAttachmentID = attachment.id
         error = nil
+        defer { finish(request) }
+        let file: URL
         do {
             let data = try await context.download(attachment)
-            guard canApply(request, context: context) else {
-                throw CancellationError()
-            }
-            let filename = attachment.name
-            let mimeType = attachment.mimeType
-            let stagedURL = try await Task.detached(priority: .userInitiated) {
+            guard canApply(request, context: context) else { return nil }
+            let (filename, mimeType) = (attachment.name, attachment.mimeType)
+            file = try await Task.detached(priority: .userInitiated) {
                 AttachmentShareStaging.pruneStaleStaging()
-                return try AttachmentShareStaging.stageForShare(
-                    data: data,
-                    filename: filename,
-                    mimeType: mimeType
-                )
+                return try AttachmentShareStaging.stageForShare(data: data, filename: filename, mimeType: mimeType)
             }.value
-            guard canApply(request, context: context) else {
-                AttachmentShareStaging.cleanupStagedFile(at: stagedURL)
-                throw CancellationError()
-            }
-            finish(request)
-            return stagedURL
-        } catch is CancellationError {
-            if canApply(request, context: context) {
-                finish(request)
-            }
         } catch {
-            if canApply(request, context: context) {
+            if !(error is CancellationError), canApply(request, context: context) {
                 self.error = MessageDetailPresentation.attachmentDownloadErrorStatus(
                     filename: attachment.name,
                     error: error
                 )
-                finish(request)
             }
+            return nil
         }
-        return nil
+        defer { AttachmentShareStaging.cleanupStagedFile(at: file) }
+        return await IOSAttachmentSheet.open(
+            purpose, file: file, over: self,
+            isWanted: { self.canApply(request, context: context) },
+            onOpen: { self.finish(request) }
+        )
     }
-
-    /// Cleans up the staged temporary file after the Share Sheet finishes or dismisses.
-    func finishShare(_ item: PendingAttachmentShare) {
-        AttachmentShareStaging.cleanupStagedFile(at: item.fileURL)
-        if pendingShare?.id == item.id {
-            pendingShare = nil
-        }
-    }
+    #endif
 
     /// Open the attachment with the system-default application.
     ///
@@ -697,12 +673,6 @@ struct MessageAttachmentsSection: View {
             }
         }
         #if os(iOS)
-        .background(
-            IOSAttachmentSharePresenter(item: $controller.pendingShare) { item in
-                controller.finishShare(item)
-            }
-            .frame(width: 0, height: 0)
-        )
         .background(
             IOSAttachmentWindowReader(controller: controller)
                 .frame(width: 0, height: 0)

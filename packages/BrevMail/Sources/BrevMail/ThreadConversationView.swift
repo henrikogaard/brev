@@ -314,6 +314,13 @@ public struct ThreadConversationView: View {
 
     // MARK: - Derived state
 
+    /// Whether the reader still shows this conversation. Any of its messages can be the selected one.
+    func isInReader() -> Bool {
+        guard (navigation.selectedSourceID ?? sourceID) == sourceID else { return false }
+        guard let selected = navigation.selectedMessageID else { return true }
+        return threadHeaders.contains { $0.id == selected }
+    }
+
     private var threadMessageOrder: MailboxThreadOrder {
         MailboxThreadOrder(rawValue: threadMessageOrderRaw) ?? .oldestFirst
     }
@@ -445,6 +452,7 @@ public struct ThreadConversationView: View {
                                     renderPool: renderPool,
                                     webViewStoreRecycler: activeWebViewStoreRecycler,
                                     inviteReconciler: inviteReconciler,
+                                    isInReader: isInReader,
                                     onBodyLoaded: { messageID, rendered in
                                         if let plain = rendered.plainText?.trimmingCharacters(in: .whitespacesAndNewlines),
                                            !plain.isEmpty {
