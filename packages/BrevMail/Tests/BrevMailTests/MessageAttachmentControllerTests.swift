@@ -180,6 +180,14 @@ struct MessageAttachmentControllerTests {
         #expect(shown().messageID == headers[0].id, "Another message of the conversation is selected")
         navigation.selectedMessageID = nil
         #expect(shown().messageID == headers[0].id, "The list is on screen, and no other message")
+        // A reply arrives during the download and is selected. The card was drawn before that.
+        let reply = MessageHeader(
+            id: "reply", threadID: headers[0].threadID, folderID: headers[0].folderID, from: headers[0].from,
+            subject: headers[0].subject, snippet: "", date: .now
+        )
+        navigation.currentFolderHeaders = headers + [reply]
+        navigation.selectedMessageID = reply.id
+        #expect(shown().messageID == headers[0].id, "The conversation has a message that the card doesn't know")
         navigation.selectedMessageID = headers[2].id
         #expect(shown().messageID == nil)
         navigation.selectedMessageID = headers[0].id

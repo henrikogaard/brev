@@ -314,11 +314,13 @@ public struct ThreadConversationView: View {
 
     // MARK: - Derived state
 
-    /// Whether the reader still shows this conversation. Any of its messages can be the selected one.
+    /// Whether the reader still shows this conversation. Any of its messages can be the selected one, also one that
+    /// arrived after this view was drawn.
     func isInReader() -> Bool {
         guard (navigation.selectedSourceID ?? sourceID) == sourceID else { return false }
         guard let selected = navigation.selectedMessageID else { return true }
-        return threadHeaders.contains { $0.id == selected }
+        let shown = Set(navigation.selectedThreadHeaders.map(\.id)).union([selected])
+        return threadHeaders.contains { shown.contains($0.id) }
     }
 
     private var threadMessageOrder: MailboxThreadOrder {
