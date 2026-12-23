@@ -114,8 +114,8 @@ Stub pass 2026-10-03 (iOS sim, `main` @ ed631a71): rows 2.7, 2.8 and 4.3 (iOS) v
 | Implementation | ✓ | `BrevCalendar`, `BrevMail` Calendar/Contacts/Tasks; see [the design document](../design/calendar-contacts-tasks.md) |
 | Automated tests | ✓ | Required `Build` checks on every merge to `main` |
 | Live providers | partial | Generic IMAP/SMTP: full lifecycle pass on `fix/imap-smtp-provider-compat` — macOS (add → inbox → send/receive → reconnect → remove, keychain clean) AND iOS (signed sim build: add → inbox → self-send → relaunch-restore → remove). Google, regular account (2026-12-23): Calendar, Contacts, Tasks and Drive services pass, see [the results](results/live-mail-2026-12-23.md). CalDAV and CardDAV (2026-12-23): the services pass against [Radicale 3.9.4](results/live-mail-2026-12-23.md#a-real-caldav-and-carddav-server). Google Workspace, and guests and replies to invitations on a live account: not run |
-| macOS runtime | stub DAV, partial | this matrix, mac column. Not run in the app: 2.7 attendees and 2.8 replies. 4.3 background refresh has not been repeated since it was added |
-| iOS runtime | stub DAV, partial | this matrix, iOS column. Not run in the app: 2.2, 2.6, 3.2, 3.3, 4.5 and 4.6. [The pass of 2026-10-17](pim-parity-v8-2026-10-17.md) adds Radicale 3.8.1 and an event created in Google |
+| macOS runtime | stub DAV, partial | this matrix, mac column. Not run in the app: 2.7 attendees and 2.8 replies. 1.8 and 2.5 have not been run again since their fixes, and 4.3 not since background refresh was added |
+| iOS runtime | stub DAV, partial | this matrix, iOS column. Only partly run in the app, on 2026-10-15: 2.2, 2.6, 3.2, 3.3 and 4.5, see [v3](pim-parity-v3-2026-10-15.md) and [v4](pim-parity-v4-2026-10-15.md). Not run: 4.6. [The pass of 2026-10-17](pim-parity-v8-2026-10-17.md) adds Radicale 3.8.1 and an event created in Google |
 | Maintainer acceptance | accepted | sign-off below |
 
 ## Defects (stub-DAV run 2026-09-26)
