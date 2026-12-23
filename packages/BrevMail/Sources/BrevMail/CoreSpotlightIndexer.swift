@@ -135,6 +135,27 @@ public actor CoreSpotlightIndexer {
     private let batchSize: Int
     private var accountGenerations: [BrevAccount.ID: UInt64] = [:]
     private var globalPurgeGeneration: UInt64 = 0
+    private static let maxFingerprintsPerAccount = 50000
+    private var indexedFingerprintsByAccount: [BrevAccount.ID: [String: Int]] = [:]
+
+    private static func itemCacheKey(folderID: Folder.ID, messageID: MessageHeader.ID) -> String {
+        "\(folderID)\u{1F}\(messageID)"
+    }
+
+    private static func searchableContentFingerprint(header: MessageHeader, folder: Folder) -> Int {
+        var hasher = Hasher()
+        hasher.combine(folder.id)
+        hasher.combine(folder.name)
+        hasher.combine(folder.role)
+        hasher.combine(header.id)
+        hasher.combine(header.subject)
+        hasher.combine(header.snippet)
+        hasher.combine(header.from)
+        hasher.combine(header.to)
+        hasher.combine(header.cc)
+        hasher.combine(header.date)
+        return hasher.finalize()
+    }
 
     /// Creates an on-device CoreSpotlight indexer.
     /// - Parameters:
@@ -294,17 +315,28 @@ public actor CoreSpotlightIndexer {
         }
 
         let foldersByID = Dictionary(folders.map { ($0.id, $0) }) { _, latest in latest }
-        let items: [CSSearchableItem] = headers.compactMap { header in
-            guard let folder = foldersByID[header.folderID] else { return nil }
-            return Self.makeSearchableItem(for: header, accountID: accountID, folder: folder)
+        let knownFingerprints = indexedFingerprintsByAccount[accountID] ?? [:]
+        var stagedEntries: [(cacheKey: String, fingerprint: Int, item: CSSearchableItem)] = []
+        stagedEntries.reserveCapacity(headers.count)
+        for header in headers {
+            guard let folder = foldersByID[header.folderID] else { continue }
+            let cacheKey = Self.itemCacheKey(folderID: folder.id, messageID: header.id)
+            let fingerprint = Self.searchableContentFingerprint(header: header, folder: folder)
+            if knownFingerprints[cacheKey] == fingerprint {
+                continue
+            }
+            guard let item = Self.makeSearchableItem(for: header, accountID: accountID, folder: folder) else {
+                continue
+            }
+            stagedEntries.append((cacheKey, fingerprint, item))
         }
-        guard !items.isEmpty else { return }
+        guard !stagedEntries.isEmpty else { return }
 
         let capturedGlobalGeneration = globalPurgeGeneration
         let capturedAccountGeneration = accountGenerations[accountID, default: 0]
 
         var index = 0
-        while index < items.count {
+        while index < stagedEntries.count {
             guard !Task.isCancelled,
                   !isMockMode(),
                   isEnabled(),
@@ -313,14 +345,32 @@ public actor CoreSpotlightIndexer {
             else {
                 return
             }
-            let end = min(index + batchSize, items.count)
-            let batch = Array(items[index ..< end])
-            try? await client.indexSearchableItems(batch)
+            let end = min(index + batchSize, stagedEntries.count)
+            let slice = stagedEntries[index ..< end]
+            let batch = slice.map(\.item)
+            do {
+                try await client.indexSearchableItems(batch)
+                if globalPurgeGeneration == capturedGlobalGeneration,
+                   accountGenerations[accountID, default: 0] == capturedAccountGeneration {
+                    var accountMap = indexedFingerprintsByAccount[accountID] ?? [:]
+                    if accountMap.count + slice.count > Self.maxFingerprintsPerAccount {
+                        accountMap.removeAll(keepingCapacity: true)
+                    }
+                    for entry in slice {
+                        accountMap[entry.cacheKey] = entry.fingerprint
+                    }
+                    indexedFingerprintsByAccount[accountID] = accountMap
+                }
+            } catch {
+                // Leave fingerprints unrecorded so a subsequent pass retries cleanly.
+            }
             if globalPurgeGeneration != capturedGlobalGeneration {
+                indexedFingerprintsByAccount.removeAll()
                 try? await client.deleteAllSearchableItems()
                 return
             }
             if accountGenerations[accountID, default: 0] != capturedAccountGeneration {
+                indexedFingerprintsByAccount.removeValue(forKey: accountID)
                 try? await client.deleteSearchableItems(
                     withDomainIdentifiers: [Self.domainIdentifier(for: accountID)]
                 )
@@ -345,6 +395,11 @@ public actor CoreSpotlightIndexer {
             return
         }
 
+        for messageID in messageIDs where !messageID.isEmpty {
+            indexedFingerprintsByAccount[accountID]?.removeValue(
+                forKey: Self.itemCacheKey(folderID: folderID, messageID: messageID)
+            )
+        }
         let identifiers = messageIDs.compactMap { messageID -> String? in
             guard !messageID.isEmpty else { return nil }
             let encoded = CoreSpotlightItemIdentifier(
@@ -368,6 +423,7 @@ public actor CoreSpotlightIndexer {
     public func purgeAccount(accountID: BrevAccount.ID) async {
         guard !isMockMode(), !accountID.isEmpty else { return }
         accountGenerations[accountID, default: 0] &+= 1
+        indexedFingerprintsByAccount.removeValue(forKey: accountID)
         try? await client.deleteSearchableItems(
             withDomainIdentifiers: [Self.domainIdentifier(for: accountID)]
         )
@@ -377,6 +433,7 @@ public actor CoreSpotlightIndexer {
     public func purgeAll() async {
         guard !isMockMode() else { return }
         globalPurgeGeneration &+= 1
+        indexedFingerprintsByAccount.removeAll()
         try? await client.deleteAllSearchableItems()
     }
 

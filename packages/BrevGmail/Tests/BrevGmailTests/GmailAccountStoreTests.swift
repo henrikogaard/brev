@@ -680,6 +680,216 @@ struct GmailAccountStoreTests {
         }
     }
 
+    @Test("per-label pagination uses covering gmail_message_labels index and migrates v8 rows")
+    func labelMessagesQueryUsesCoveringIndexAndMigratesVersionEight() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gmail-label-idx-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("mail.sqlite")
+
+        let store = try SQLiteGmailAccountStore(databaseURL: url)
+        let plan = try store.explainLabelMessagesQueryPlan()
+        #expect(
+            plan.contains { $0.contains("gmail_message_labels_received_idx") },
+            "Expected covering index on gmail_message_labels, got: \(plan)"
+        )
+
+        try await store.replaceSnapshot(Self.snapshot(
+            labels: [
+                GmailLabel(id: "INBOX", name: "Inbox"),
+                GmailLabel(id: "STARRED", name: "Starred")
+            ],
+            messages: [
+                GmailMessage(id: "older", threadID: "t1", labelIDs: ["STARRED"], internalDate: "1000"),
+                GmailMessage(id: "newer", threadID: "t2", labelIDs: ["INBOX", "STARRED"], internalDate: "2000"),
+                GmailMessage(id: "inbox-only", threadID: "t3", labelIDs: ["INBOX"], internalDate: "3000")
+            ]
+        ))
+
+        // Simulate a v8 store whose gmail_message_labels rows predate denormalized timestamps.
+        var rawDB: OpaquePointer?
+        #expect(sqlite3_open(url.path, &rawDB) == SQLITE_OK)
+        if let rawDB {
+            #expect(sqlite3_exec(
+                rawDB,
+                "UPDATE gmail_message_labels SET internal_date = NULL, header_date = NULL; PRAGMA user_version = 8;",
+                nil,
+                nil,
+                nil
+            ) == SQLITE_OK)
+            sqlite3_close(rawDB)
+        }
+
+        let reopened = try SQLiteGmailAccountStore(databaseURL: url)
+        let starred = try await reopened.messages(accountID: "acct-1", labelID: "STARRED", offset: 0, limit: 10)
+        #expect(starred.map(\.id) == ["newer", "older"])
+    }
+
+    @Test("in-memory FTS5 index accelerates cached Gmail header and body searches while keeping zero plaintext on disk")
+    func inMemoryFTS5SearchMatchesHeadersBodiesDeltasAndPreservesDiskEncryption() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("gmail-fts5.sqlite")
+        let cipher = LocalStoreCipher.ephemeral()
+        let store = try SQLiteGmailAccountStore(databaseURL: url, cipher: cipher)
+
+        var seeded: [GmailMessage] = []
+        seeded.reserveCapacity(1200)
+        for index in 0 ..< 1200 {
+            seeded.append(GmailMessage(
+                id: String(format: "msg-%04d", index),
+                threadID: "t-\(index)",
+                labelIDs: ["INBOX"],
+                snippet: "Routine status update \(index)",
+                internalDate: String(1_800_000_000_000 + index * 1000),
+                payload: GmailMessagePart(
+                    mimeType: "text/plain",
+                    headers: [
+                        GmailMessageHeader(name: "Subject", value: "Daily digest \(index)"),
+                        GmailMessageHeader(name: "From", value: "Sender \(index) <sender\(index)@example.org>"),
+                        GmailMessageHeader(name: "To", value: "Team <team@example.org>")
+                    ]
+                )
+            ))
+        }
+        seeded.append(GmailMessage(
+            id: "msg-target-header",
+            threadID: "t-target-header",
+            labelIDs: ["INBOX"],
+            snippet: "Årsrapport og fakturagrunnlag #99412",
+            internalDate: "1800005000000",
+            payload: GmailMessagePart(
+                mimeType: "text/plain",
+                headers: [
+                    GmailMessageHeader(name: "Subject", value: "ConfidentialQuarterDeckReview"),
+                    GmailMessageHeader(name: "From", value: "Astrid Østgård <astrid@nordic-ops.example>"),
+                    GmailMessageHeader(name: "To", value: "Finance <billing-ops@example.org>")
+                ]
+            )
+        ))
+        seeded.append(GmailMessage(
+            id: "msg-target-body",
+            threadID: "t-target-body",
+            labelIDs: ["INBOX"],
+            snippet: "Plain benign preview",
+            internalDate: "1800006000000",
+            payload: GmailMessagePart(
+                mimeType: "text/plain",
+                headers: [
+                    GmailMessageHeader(name: "Subject", value: "Follow-up notes"),
+                    GmailMessageHeader(name: "From", value: "Astrid Østgård <astrid@nordic-ops.example>")
+                ]
+            )
+        ))
+
+        try await store.replaceSnapshot(Self.snapshot(
+            accountID: "gmail-api:fts-1",
+            labels: [GmailLabel(id: "INBOX", name: "Inbox")],
+            messages: seeded
+        ))
+        try await store.storeBody(
+            MessageBody(
+                messageID: "msg-target-body",
+                html: "<p>ProjectHyperionVaultPhrase inside body only</p>",
+                plainText: "ProjectHyperionVaultPhrase inside body only"
+            ),
+            accountID: "gmail-api:fts-1"
+        )
+
+        actor OfflineTransport: GmailAPITransporting {
+            func profile() async throws -> GmailProfile {
+                GmailProfile(emailAddress: "user@example.com", messagesTotal: 1202, threadsTotal: 1202, historyID: "10")
+            }
+
+            func listLabels() async throws -> [GmailLabel] {
+                [GmailLabel(id: "INBOX", name: "Inbox")]
+            }
+
+            func listMessages(
+                labelID _: String?,
+                query _: String?,
+                pageToken _: String?,
+                maxResults _: Int
+            ) async throws -> GmailMessagePage {
+                throw URLError(.notConnectedToInternet)
+            }
+
+            func getMessage(messageID _: String, format _: GmailMessageFormat) async throws -> GmailMessage {
+                throw URLError(.notConnectedToInternet)
+            }
+
+            func getThread(threadID _: String, metadataHeaders _: [String]) async throws -> GmailThread {
+                throw URLError(.notConnectedToInternet)
+            }
+
+            func getAttachment(messageID _: String, attachmentID _: String) async throws -> GmailAttachment {
+                throw URLError(.notConnectedToInternet)
+            }
+
+            func createDraft(rawMIME _: String, threadID _: String?) async throws -> GmailDraft {
+                throw URLError(.notConnectedToInternet)
+            }
+
+            func updateDraft(id _: String, rawMIME _: String, threadID _: String?) async throws -> GmailDraft {
+                throw URLError(.notConnectedToInternet)
+            }
+
+            func deleteDraft(id _: String) async throws { throw URLError(.notConnectedToInternet) }
+            func sendDraft(id _: String) async throws -> GmailMessage { throw URLError(.notConnectedToInternet) }
+            func sendMessage(rawMIME _: String, threadID _: String?) async throws -> GmailMessage {
+                throw URLError(.notConnectedToInternet)
+            }
+
+            func listSendAs() async throws -> [GmailSendAs] { [] }
+        }
+
+        let account = BrevAccount(
+            id: "gmail-api:fts-1",
+            displayName: "FTS Test",
+            emailAddress: "user@example.com"
+        )
+        let backend = GmailAPIBackend(account: account, transport: OfflineTransport(), store: store)
+        try await backend.connect()
+
+        // Mid-word trigram match on header subject + Norwegian transliterated snippet + recipient column.
+        let midWordHits: [MessageHeader] = try await backend.search(SearchQuery(text: "QuarterDeck", execution: .cacheOnly))
+        #expect(midWordHits.map(\.id) == ["msg-target-header"])
+
+        let norwegianHits: [MessageHeader] = try await backend.search(SearchQuery(text: "arsrapport", execution: .cacheOnly))
+        #expect(norwegianHits.map(\.id) == ["msg-target-header"])
+
+        let columnHits: [MessageHeader] = try await backend.search(SearchQuery(
+            from: "ostgard",
+            to: "billing-ops",
+            execution: .cacheOnly
+        ))
+        #expect(columnHits.map(\.id) == ["msg-target-header"])
+
+        // Body-only match via in-memory body FTS5 (run twice to cover both unindexed load and warm FTS5 hit).
+        let bodyFirst: [MessageHeader] = try await backend.search(
+            SearchQuery(text: "HyperionVaultPhrase", execution: .cacheOnly)
+        )
+        #expect(bodyFirst.map(\.id) == ["msg-target-body"])
+        let bodySecond: [MessageHeader] = try await backend.search(
+            SearchQuery(text: "HyperionVaultPhrase", execution: .cacheOnly)
+        )
+        #expect(bodySecond.map(\.id) == ["msg-target-body"])
+
+        // Short < 3 scalar query falls back cleanly without losing recall.
+        let shortHits: [MessageHeader] = try await backend.search(SearchQuery(text: "99", execution: .cacheOnly))
+        #expect(shortHits.contains { $0.id == "msg-target-header" })
+
+        // Verify zero plaintext leaked to the on-disk SQLite database or WAL files.
+        for fileURL in [url, URL(fileURLWithPath: url.path + "-wal")]
+            where FileManager.default.fileExists(atPath: fileURL.path) {
+            let bytes = try Data(contentsOf: fileURL)
+            #expect(bytes.range(of: Data("ConfidentialQuarterDeckReview".utf8)) == nil)
+            #expect(bytes.range(of: Data("ProjectHyperionVaultPhrase".utf8)) == nil)
+        }
+    }
+
     private static func snapshot(
         accountID: String = "acct-1",
         state: GmailAccountState? = nil,

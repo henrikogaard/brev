@@ -237,7 +237,9 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     }
 
     private let lock = NSLock()
+    private let readLock = NSLock()
     private let database: OpaquePointer?
+    private var readDatabase: OpaquePointer?
     private let databaseURL: URL?
     private let cipher: LocalStoreCipher
 
@@ -267,9 +269,19 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         database = pointer
         sqlite3_busy_timeout(pointer, 3000)
 
-        // deinit closes the connection. It also runs when this initializer throws from here on.
+        // deinit closes the connections. It also runs when this initializer throws from here on.
         try configureAndMigrate(isDiskBacked: true)
         Self.applyDatabaseFileProtection(databaseURL: databaseURL)
+        if databaseURL.path != ":memory:" {
+            var openedRead: OpaquePointer?
+            let readFlags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
+            if sqlite3_open_v2(databaseURL.path, &openedRead, readFlags, nil) == SQLITE_OK, let openedRead {
+                sqlite3_busy_timeout(openedRead, 3000)
+                readDatabase = openedRead
+            } else {
+                sqlite3_close(openedRead)
+            }
+        }
     }
 
     /// Creates an isolated in-memory (`:memory:`) SQLite JMAP cache for unit tests.
@@ -294,7 +306,22 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     }
 
     deinit {
+        if let readDatabase {
+            sqlite3_close(readDatabase)
+        }
         sqlite3_close(database)
+    }
+
+    private func withReadConnection<T>(_ operation: (OpaquePointer) throws -> T) throws -> T {
+        if let readDatabase {
+            return try readLock.withLock {
+                try operation(readDatabase)
+            }
+        }
+        return try lock.withLock {
+            guard let database else { throw JMAPAccountStoreError.openFailed("database closed") }
+            return try operation(database)
+        }
     }
 
     /// Reports the active SQLite journal mode (for example `"wal"` on disk or `"memory"` in memory).
@@ -456,7 +483,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         if let limit, limit <= 0 {
             return []
         }
-        return try lock.withLock {
+        let blobs: [Data] = try withReadConnection { connection in
             var sql = "SELECT header_json FROM jmap_headers WHERE account_id = ? AND folder_id = ?"
             var bindings: [Binding] = [.text(accountID), .text(folderID)]
             if let since {
@@ -470,25 +497,26 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
             }
             sql += ";"
 
-            let statement = try prepare(sql)
+            let statement = try prepare(sql, on: connection)
             defer { sqlite3_finalize(statement) }
             bindAll(bindings, to: statement)
 
-            var results: [MessageHeader] = []
+            var rawBlobs: [Data] = []
             var step = sqlite3_step(statement)
             while step == SQLITE_ROW {
                 guard let data = blob(statement, column: 0) else {
                     throw JMAPAccountStoreError.malformedStoredRecord
                 }
-                let header = try decodeStoredHeader(data)
-                results.append(header)
+                rawBlobs.append(data)
                 step = sqlite3_step(statement)
             }
             guard step == SQLITE_DONE else {
-                throw JMAPAccountStoreError.executeFailed(lastErrorMessage())
+                let message = String(cString: sqlite3_errmsg(connection))
+                throw JMAPAccountStoreError.executeFailed(message)
             }
-            return results
+            return rawBlobs
         }
+        return try blobs.map { try decodeStoredHeader($0) }
     }
 
     /// Returns one cached header in `folderID`, or `nil` when absent.
@@ -556,30 +584,31 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     ) async throws -> [MessageHeader] {
         try validateIdentifier(accountID)
         try validateIdentifier(threadID)
-        return try lock.withLock {
+        let blobs: [Data] = try withReadConnection { connection in
             let statement = try prepare("""
             SELECT header_json FROM jmap_headers
             WHERE account_id = ? AND thread_id = ?
             ORDER BY received_at ASC, message_id ASC;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             bindAll([.text(accountID), .text(threadID)], to: statement)
 
-            var results: [MessageHeader] = []
+            var rawBlobs: [Data] = []
             var step = sqlite3_step(statement)
             while step == SQLITE_ROW {
                 guard let data = blob(statement, column: 0) else {
                     throw JMAPAccountStoreError.malformedStoredRecord
                 }
-                let header = try decodeStoredHeader(data)
-                results.append(header)
+                rawBlobs.append(data)
                 step = sqlite3_step(statement)
             }
             guard step == SQLITE_DONE else {
-                throw JMAPAccountStoreError.executeFailed(lastErrorMessage())
+                let message = String(cString: sqlite3_errmsg(connection))
+                throw JMAPAccountStoreError.executeFailed(message)
             }
-            return results
+            return rawBlobs
         }
+        return try blobs.map { try decodeStoredHeader($0) }
     }
 
     /// Searches cached headers for `accountID` matching `query`, deduplicated by message ID and sorted newest-first.
@@ -588,67 +617,74 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         query: SearchQuery
     ) async throws -> [MessageHeader] {
         try validateIdentifier(accountID)
-        return try lock.withLock {
-            var clauses = ["account_id = ?"]
-            var bindings: [Binding] = [.text(accountID)]
+        var clauses = ["account_id = ?"]
+        var bindings: [Binding] = [.text(accountID)]
 
-            if let folderScope = query.folderScope, !folderScope.isEmpty {
-                let sortedFolders = folderScope.sorted()
-                if sortedFolders.count == 1, let single = sortedFolders.first {
-                    clauses.append("folder_id = ?")
-                    bindings.append(.text(single))
-                } else {
-                    let placeholders = Array(repeating: "?", count: sortedFolders.count).joined(separator: ", ")
-                    clauses.append("folder_id IN (\(placeholders))")
-                    bindings.append(contentsOf: sortedFolders.map { .text($0) })
-                }
+        if let folderScope = query.folderScope, !folderScope.isEmpty {
+            let sortedFolders = folderScope.sorted()
+            if sortedFolders.count == 1, let single = sortedFolders.first {
+                clauses.append("folder_id = ?")
+                bindings.append(.text(single))
+            } else {
+                let placeholders = Array(repeating: "?", count: sortedFolders.count).joined(separator: ", ")
+                clauses.append("folder_id IN (\(placeholders))")
+                bindings.append(contentsOf: sortedFolders.map { .text($0) })
             }
-            if let isUnread = query.isUnread {
-                clauses.append("is_read = ?")
-                bindings.append(.int64(isUnread ? 0 : 1))
-            }
-            if let isFlagged = query.isFlagged {
-                clauses.append("is_flagged = ?")
-                bindings.append(.int64(isFlagged ? 1 : 0))
-            }
-            if let hasAttachments = query.hasAttachments {
-                clauses.append("has_attachments = ?")
-                bindings.append(.int64(hasAttachments ? 1 : 0))
-            }
-            if let dateRange = query.dateRange {
-                clauses.append("received_at >= ?")
-                bindings.append(.double(dateRange.lowerBound.timeIntervalSince1970))
-                clauses.append("received_at <= ?")
-                bindings.append(.double(dateRange.upperBound.timeIntervalSince1970))
-            }
+        }
+        if let isUnread = query.isUnread {
+            clauses.append("is_read = ?")
+            bindings.append(.int64(isUnread ? 0 : 1))
+        }
+        if let isFlagged = query.isFlagged {
+            clauses.append("is_flagged = ?")
+            bindings.append(.int64(isFlagged ? 1 : 0))
+        }
+        if let hasAttachments = query.hasAttachments {
+            clauses.append("has_attachments = ?")
+            bindings.append(.int64(hasAttachments ? 1 : 0))
+        }
+        if let dateRange = query.dateRange {
+            clauses.append("received_at >= ?")
+            bindings.append(.double(dateRange.lowerBound.timeIntervalSince1970))
+            clauses.append("received_at <= ?")
+            bindings.append(.double(dateRange.upperBound.timeIntervalSince1970))
+        }
 
-            let sql = """
-            SELECT header_json FROM jmap_headers
-            WHERE \(clauses.joined(separator: " AND "))
-            ORDER BY received_at DESC, message_id ASC;
-            """
-            let statement = try prepare(sql)
+        let sql = """
+        SELECT header_json FROM jmap_headers
+        WHERE \(clauses.joined(separator: " AND "))
+        ORDER BY received_at DESC, message_id ASC;
+        """
+        let rawBlobs: [Data] = try withReadConnection { connection in
+            let statement = try prepare(sql, on: connection)
             defer { sqlite3_finalize(statement) }
             bindAll(bindings, to: statement)
 
-            var results: [MessageHeader] = []
-            var seenIDs: Set<String> = []
+            var blobs: [Data] = []
             var step = sqlite3_step(statement)
             while step == SQLITE_ROW {
                 guard let data = blob(statement, column: 0) else {
                     throw JMAPAccountStoreError.malformedStoredRecord
                 }
-                let header = try decodeStoredHeader(data)
-                if query.matches(header), seenIDs.insert(header.id).inserted {
-                    results.append(header)
-                }
+                blobs.append(data)
                 step = sqlite3_step(statement)
             }
             guard step == SQLITE_DONE else {
-                throw JMAPAccountStoreError.executeFailed(lastErrorMessage())
+                throw JMAPAccountStoreError.executeFailed(String(cString: sqlite3_errmsg(connection)))
             }
-            return results
+            return blobs
         }
+
+        let prepared = query.prepared()
+        var results: [MessageHeader] = []
+        var seenIDs: Set<String> = []
+        for data in rawBlobs {
+            let header = try decodeStoredHeader(data)
+            if prepared.matches(header), seenIDs.insert(header.id).inserted {
+                results.append(header)
+            }
+        }
+        return results
     }
 
     // MARK: - Header Mutations & Delta Sync
@@ -1398,15 +1434,15 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         }
     }
 
-    private func prepare(_ sql: String) throws -> OpaquePointer {
-        guard let database else {
+    private func prepare(_ sql: String, on connection: OpaquePointer? = nil) throws -> OpaquePointer {
+        guard let target = connection ?? database else {
             throw JMAPAccountStoreError.openFailed("database closed")
         }
         var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+        guard sqlite3_prepare_v2(target, sql, -1, &statement, nil) == SQLITE_OK,
               let statement
         else {
-            throw JMAPAccountStoreError.prepareFailed(lastErrorMessage())
+            throw JMAPAccountStoreError.prepareFailed(String(cString: sqlite3_errmsg(target)))
         }
         return statement
     }

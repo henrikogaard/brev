@@ -105,29 +105,36 @@ public actor FileIMAPMessageBodyCache: IMAPMessageBodyCache {
     private let rootDirectory: URL
     private let maximumAccountSizeBytes: Int?
     private var knownSizeBytesByAccountID: [BrevAccount.ID: Int] = [:]
+    private var cachedIDsByAccountID: [BrevAccount.ID: Set<MessageHeader.ID>] = [:]
 
-    /// Reads scoped cache filenames only; payload decoding remains on demand.
+    /// Reads scoped cache filenames from the in-memory directory index; payload decoding remains on demand.
     public func cachedMessageIDs(accountID: BrevAccount.ID, folderID: Folder.ID) -> Set<MessageHeader.ID> {
-        listedMessageIDs(accountID: accountID) { Self.messageID($0, belongsToFolder: folderID) }
+        ensureAccountIDIndex(accountID: accountID).filter { Self.messageID($0, belongsToFolder: folderID) }
     }
 
-    /// Scans the flat account directory once for the whole subscription lookup.
+    /// Intersects `candidates` against the in-memory account directory index in O(candidates.count).
     public func cachedMessageIDs(accountID: BrevAccount.ID, matching candidates: Set<MessageHeader.ID>) -> Set<MessageHeader.ID> {
         guard !candidates.isEmpty else { return [] }
-        return listedMessageIDs(accountID: accountID, including: candidates.contains)
+        let known = ensureAccountIDIndex(accountID: accountID)
+        guard !known.isEmpty else { return [] }
+        return candidates.intersection(known)
     }
 
-    private func listedMessageIDs(accountID: BrevAccount.ID, including: (MessageHeader.ID) -> Bool) -> Set<MessageHeader.ID> {
+    private func ensureAccountIDIndex(accountID: BrevAccount.ID) -> Set<MessageHeader.ID> {
+        if let cached = cachedIDsByAccountID[accountID] {
+            return cached
+        }
         let urls = (try? FileManager.default.contentsOfDirectory(
             at: accountDirectory(accountID: accountID), includingPropertiesForKeys: [.isRegularFileKey]
         )) ?? []
-        return Set(urls.compactMap { url in
+        let scanned = Set(urls.compactMap { url -> MessageHeader.ID? in
             guard url.pathExtension == "json",
                   (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
-                  let id = Self.value(fromFileKey: url.deletingPathExtension().lastPathComponent),
-                  including(id) else { return nil }
+                  let id = Self.value(fromFileKey: url.deletingPathExtension().lastPathComponent) else { return nil }
             return id
         })
+        cachedIDsByAccountID[accountID] = scanned
+        return scanned
     }
 
     public init(rootDirectory: URL, maximumAccountSizeBytes: Int? = nil) {
@@ -157,6 +164,9 @@ public actor FileIMAPMessageBodyCache: IMAPMessageBodyCache {
                 to: url,
                 options: .atomic
             )
+            if cachedIDsByAccountID[accountID] != nil {
+                cachedIDsByAccountID[accountID]?.insert(messageID)
+            }
             prune(
                 directory,
                 accountID: accountID,
@@ -172,6 +182,7 @@ public actor FileIMAPMessageBodyCache: IMAPMessageBodyCache {
         let url = bodyURL(accountID: accountID, messageID: messageID)
         let removedFileSize = Self.fileSize(at: url)
         guard (try? FileManager.default.removeItem(at: url)) != nil else { return }
+        cachedIDsByAccountID[accountID]?.remove(messageID)
         if let knownSize = knownSizeBytesByAccountID[accountID] {
             knownSizeBytesByAccountID[accountID] = max(0, knownSize - removedFileSize)
         }
@@ -187,6 +198,7 @@ public actor FileIMAPMessageBodyCache: IMAPMessageBodyCache {
         exceptMessageIDs: Set<MessageHeader.ID>
     ) async {
         knownSizeBytesByAccountID[accountID] = nil
+        cachedIDsByAccountID[accountID] = nil
         let directory = accountDirectory(accountID: accountID)
         guard let urls = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         else { return }
@@ -202,6 +214,7 @@ public actor FileIMAPMessageBodyCache: IMAPMessageBodyCache {
 
     public func clear(accountID: BrevAccount.ID) {
         knownSizeBytesByAccountID[accountID] = nil
+        cachedIDsByAccountID[accountID] = nil
         try? FileManager.default.removeItem(at: accountDirectory(accountID: accountID))
     }
 
@@ -259,6 +272,9 @@ public actor FileIMAPMessageBodyCache: IMAPMessageBodyCache {
         while total > maximumAccountSizeBytes, entries.count > 1 {
             let entry = entries.removeFirst()
             try? FileManager.default.removeItem(at: entry.0)
+            if let evictedID = Self.value(fromFileKey: entry.0.deletingPathExtension().lastPathComponent) {
+                cachedIDsByAccountID[accountID]?.remove(evictedID)
+            }
             total -= entry.2
         }
         knownSizeBytesByAccountID[accountID] = total

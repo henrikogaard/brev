@@ -266,6 +266,13 @@ final class ProactiveTriageViewportTracker {
 /// insights even when no mailbox view is mounted.
 @MainActor
 @Observable
+private final class ThreadTriageInsightSlot {
+    var insight: ThreadTriageInsight?
+    var headerFingerprint: String?
+}
+
+@MainActor
+@Observable
 public final class OnDeviceThreadTriageStore {
     /// Cached insights keyed by `cacheKey(accountID:header:)`, bounded by `maxCacheEntries`.
     public private(set) var insightsByKey: [String: ThreadTriageInsight] = [:]
@@ -274,6 +281,9 @@ public final class OnDeviceThreadTriageStore {
     /// `insightsByKey` so empty stores avoid per-row dictionary/fingerprint work while
     /// still invalidating when the first insight arrives.
     public private(set) var hasCachedInsights = false
+
+    @ObservationIgnored
+    private var insightSlotsByKey: [String: ThreadTriageInsightSlot] = [:]
 
     @ObservationIgnored
     private let engine: ProactiveOnDeviceTriageEngine
@@ -345,6 +355,7 @@ public final class OnDeviceThreadTriageStore {
 
     private func handleObservedDefaultsChange() {
         guard let observedDefaults else { return }
+        guard hasCachedInsights || !activeTasksByOwner.isEmpty else { return }
         let liveSettings = AIWriterSettings.load(from: observedDefaults)
         if !liveSettings.isProactiveOnDeviceTriageAvailable {
             clearAll()
@@ -475,13 +486,15 @@ public final class OnDeviceThreadTriageStore {
     }
 
     /// Pure read-only lookup for SwiftUI `body` rendering: never mutates LRU state
-    /// and short-circuits on `hasCachedInsights` before touching `insightsByKey`.
+    /// and observes only a per-thread `InsightSlot` so completing one thread's triage
+    /// never invalidates sibling rows in the message list.
     public func insightForDisplay(
         for key: String,
         matchingHeaderFingerprint headerFingerprint: String
     ) -> ThreadTriageInsight? {
-        guard hasCachedInsights, let existing = insightsByKey[key] else { return nil }
-        if let storedHeaderFP = headerFingerprintByKey[key] {
+        let slot = displaySlot(for: key)
+        guard let existing = slot.insight else { return nil }
+        if let storedHeaderFP = slot.headerFingerprint {
             guard storedHeaderFP == headerFingerprint else { return nil }
         } else {
             guard existing.sourceFingerprint == headerFingerprint
@@ -489,6 +502,18 @@ public final class OnDeviceThreadTriageStore {
             else { return nil }
         }
         return existing
+    }
+
+    private func displaySlot(for key: String) -> ThreadTriageInsightSlot {
+        if let existing = insightSlotsByKey[key] {
+            return existing
+        }
+        if insightSlotsByKey.count >= max(maxCacheEntries * 4, 256) {
+            insightSlotsByKey = insightSlotsByKey.filter { $0.value.insight != nil }
+        }
+        let slot = ThreadTriageInsightSlot()
+        insightSlotsByKey[key] = slot
+        return slot
     }
 
     /// Cancels all queued list-triage tasks owned by a specific viewport owner without disturbing other owners.
@@ -512,6 +537,10 @@ public final class OnDeviceThreadTriageStore {
         }
         if hasCachedInsights {
             hasCachedInsights = false
+        }
+        for slot in insightSlotsByKey.values where slot.insight != nil {
+            slot.insight = nil
+            slot.headerFingerprint = nil
         }
         headerFingerprintByKey.removeAll()
         hasFullBodyCoverageByKey.removeAll()
@@ -878,6 +907,9 @@ public final class OnDeviceThreadTriageStore {
         }
         headerFingerprintByKey[key] = headerFingerprint
         hasFullBodyCoverageByKey[key] = hasFullBodyCoverage
+        let slot = displaySlot(for: key)
+        slot.headerFingerprint = headerFingerprint
+        slot.insight = insight
         touchLRU(key)
         while insightsByKey.count > maxCacheEntries {
             guard let evicted = accessTickByKey.min(by: { $0.value < $1.value })?.key else { break }
@@ -885,6 +917,10 @@ public final class OnDeviceThreadTriageStore {
             insightsByKey.removeValue(forKey: evicted)
             headerFingerprintByKey.removeValue(forKey: evicted)
             hasFullBodyCoverageByKey.removeValue(forKey: evicted)
+            if let evictedSlot = insightSlotsByKey.removeValue(forKey: evicted) {
+                evictedSlot.insight = nil
+                evictedSlot.headerFingerprint = nil
+            }
         }
         if insightsByKey.isEmpty, hasCachedInsights {
             hasCachedInsights = false

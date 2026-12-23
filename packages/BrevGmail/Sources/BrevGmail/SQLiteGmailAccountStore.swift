@@ -17,7 +17,7 @@ import SQLite3
 /// SQLite-backed canonical Gmail account store.
 public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagingStore, GmailScheduledSendStore,
     GmailMessageSummaryScanning, GmailStoreAcceleratedRead, @unchecked Sendable {
-    private static let currentSchemaVersion = 8
+    private static let currentSchemaVersion = 9
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private static let sqlBatchSize = 200
     private static let parallelDecodeThreshold = 64
@@ -362,12 +362,12 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                 return try collectBlobRows(from: statement)
             }
             statement = try prepare("""
-            SELECT m.message_json FROM gmail_messages AS m
-            WHERE m.account_id = ? AND EXISTS (
-                SELECT 1 FROM gmail_message_labels AS l
-                WHERE l.account_id = m.account_id AND l.message_id = m.message_id AND l.label_id = ?
-            )
-            ORDER BY m.internal_date DESC, m.message_id
+            SELECT m.message_json
+            FROM gmail_message_labels AS l
+            JOIN gmail_messages AS m
+              ON m.account_id = l.account_id AND m.message_id = l.message_id
+            WHERE l.account_id = ? AND l.label_id = ?
+            ORDER BY l.internal_date DESC, l.message_id
             LIMIT ? OFFSET ?;
             """, on: connection)
             defer { sqlite3_finalize(statement) }
@@ -380,6 +380,30 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         return try decodeMessageBlobs(blobs)
     }
 
+    /// Returns SQLite `EXPLAIN QUERY PLAN` details for the per-label pagination query (verification hook).
+    public func explainLabelMessagesQueryPlan() throws -> [String] {
+        try withReadConnection { connection in
+            let statement = try prepare("""
+            EXPLAIN QUERY PLAN
+            SELECT m.message_json
+            FROM gmail_message_labels AS l
+            JOIN gmail_messages AS m
+              ON m.account_id = l.account_id AND m.message_id = l.message_id
+            WHERE l.account_id = ? AND l.label_id = ?
+            ORDER BY l.internal_date DESC, l.message_id
+            LIMIT ? OFFSET ?;
+            """, on: connection)
+            defer { sqlite3_finalize(statement) }
+            var details: [String] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                if let detail = string(statement, column: 3) {
+                    details.append(detail)
+                }
+            }
+            return details
+        }
+    }
+
     /// Reads bounded label messages ordered and filtered by projected header date (`header_date`), matching `MessageHeader.date`.
     public func boundedMessages(
         accountID: String,
@@ -390,26 +414,26 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         try validate(accountID: accountID)
         guard limit > 0 else { return [] }
         let blobs: [Data] = try withReadConnection { connection in
-            let sincePredicate = since == nil ? "" : " AND m.header_date >= ?"
+            let sincePredicate = since == nil ? "" : " AND l.header_date >= ?"
             let statement = try prepare("""
-            SELECT m.message_json FROM gmail_messages AS m
-            WHERE m.account_id = ?\(sincePredicate) AND EXISTS (
-                SELECT 1 FROM gmail_message_labels AS l
-                WHERE l.account_id = m.account_id AND l.message_id = m.message_id AND l.label_id = ?
-            )
-            ORDER BY m.header_date DESC, m.message_id
+            SELECT m.message_json
+            FROM gmail_message_labels AS l
+            JOIN gmail_messages AS m
+              ON m.account_id = l.account_id AND m.message_id = l.message_id
+            WHERE l.account_id = ? AND l.label_id = ?\(sincePredicate)
+            ORDER BY l.header_date DESC, l.message_id
             LIMIT ?;
             """, on: connection)
             defer { sqlite3_finalize(statement) }
             var parameterIndex: Int32 = 1
             bind(accountID, to: statement, at: parameterIndex)
             parameterIndex += 1
+            bind(labelID, to: statement, at: parameterIndex)
+            parameterIndex += 1
             if let since {
                 sqlite3_bind_double(statement, parameterIndex, since.timeIntervalSince1970)
                 parameterIndex += 1
             }
-            bind(labelID, to: statement, at: parameterIndex)
-            parameterIndex += 1
             sqlite3_bind_int64(statement, parameterIndex, Int64(limit))
             return try collectBlobRows(from: statement)
         }
@@ -965,6 +989,33 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         if !attachmentColumns.contains("message_id") {
             try execute("ALTER TABLE gmail_attachments ADD COLUMN message_id TEXT;")
         }
+
+        var labelColumns = Set<String>()
+        let labelInfo = try prepare("PRAGMA table_info(gmail_message_labels);")
+        while sqlite3_step(labelInfo) == SQLITE_ROW {
+            if let name = string(labelInfo, column: 1) { labelColumns.insert(name) }
+        }
+        sqlite3_finalize(labelInfo)
+        if !labelColumns.contains("internal_date") {
+            try execute("ALTER TABLE gmail_message_labels ADD COLUMN internal_date INTEGER;")
+        }
+        if !labelColumns.contains("header_date") {
+            try execute("ALTER TABLE gmail_message_labels ADD COLUMN header_date REAL;")
+        }
+        try execute("""
+        UPDATE gmail_message_labels
+        SET internal_date = (
+                SELECT m.internal_date FROM gmail_messages AS m
+                WHERE m.account_id = gmail_message_labels.account_id
+                  AND m.message_id = gmail_message_labels.message_id
+            ),
+            header_date = (
+                SELECT m.header_date FROM gmail_messages AS m
+                WHERE m.account_id = gmail_message_labels.account_id
+                  AND m.message_id = gmail_message_labels.message_id
+            )
+        WHERE internal_date IS NULL OR header_date IS NULL;
+        """)
         let attachmentRows = try prepare("""
         SELECT account_id, attachment_id FROM gmail_attachments
         WHERE message_id IS NULL AND attachment_id LIKE 'gmail-attachment:%:%';
@@ -1250,6 +1301,8 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             ? try message.preservingCachedContent(from: storedMessage(accountID: accountID, messageID: message.id))
             : message
         let messageData = try sealPayload(JSONEncoder().encode(merged))
+        let internalDateValue = Self.internalDateMilliseconds(of: merged)
+        let headerDateValue = GmailMessageDateOrdering.projectedDate(of: merged)
         try execute("""
         INSERT INTO gmail_messages
             (account_id, message_id, thread_id, internal_date, header_date, content_hash, message_json)
@@ -1260,8 +1313,8 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             message_json = excluded.message_json;
         """, bindings: [
             .text(accountID), .text(message.id), .optionalText(merged.threadID),
-            .optionalInt(Self.internalDateMilliseconds(of: merged)),
-            .optionalDate(GmailMessageDateOrdering.projectedDate(of: merged)),
+            .optionalInt(internalDateValue),
+            .optionalDate(headerDateValue),
             .optionalInt(Int(GmailMessageSummary.contentHash(for: merged))),
             .blob(messageData)
         ])
@@ -1271,9 +1324,15 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         )
         for labelID in merged.labelIDs {
             try execute("""
-            INSERT INTO gmail_message_labels (account_id, message_id, label_id)
-            VALUES (?, ?, ?);
-            """, bindings: [.text(accountID), .text(message.id), .text(labelID)])
+            INSERT INTO gmail_message_labels (account_id, message_id, label_id, internal_date, header_date)
+            VALUES (?, ?, ?, ?, ?);
+            """, bindings: [
+                .text(accountID),
+                .text(message.id),
+                .text(labelID),
+                .optionalInt(internalDateValue),
+                .optionalDate(headerDateValue)
+            ])
         }
     }
 
@@ -1687,6 +1746,8 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         account_id TEXT NOT NULL,
         message_id TEXT NOT NULL,
         label_id TEXT NOT NULL,
+        internal_date INTEGER,
+        header_date REAL,
         PRIMARY KEY (account_id, message_id, label_id),
         FOREIGN KEY (account_id, message_id)
             REFERENCES gmail_messages(account_id, message_id) ON DELETE CASCADE,
@@ -1755,7 +1816,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     CREATE INDEX IF NOT EXISTS gmail_conversation_idx ON gmail_messages (
         account_id, COALESCE(NULLIF(thread_id, ''), message_id), message_id
     );
-    PRAGMA user_version = 8;
+    PRAGMA user_version = 9;
     """
 
     /// Indexes over the materialized columns run after migrateMaterializedColumns:
@@ -1768,6 +1829,10 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         ON gmail_messages(account_id, header_date DESC, message_id);
     CREATE INDEX IF NOT EXISTS gmail_message_labels_label_idx
         ON gmail_message_labels(account_id, label_id, message_id);
+    CREATE INDEX IF NOT EXISTS gmail_message_labels_received_idx
+        ON gmail_message_labels(account_id, label_id, internal_date DESC, message_id);
+    CREATE INDEX IF NOT EXISTS gmail_message_labels_header_date_idx
+        ON gmail_message_labels(account_id, label_id, header_date DESC, message_id);
     CREATE INDEX IF NOT EXISTS gmail_attachments_message_idx
         ON gmail_attachments(account_id, message_id);
     """

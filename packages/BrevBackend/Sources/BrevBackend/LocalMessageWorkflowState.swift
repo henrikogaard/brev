@@ -321,6 +321,13 @@ public enum LocalMessageWorkflowStatePolicy {
     }
 }
 
+public extension Notification.Name {
+    /// Posted when `LocalMessageWorkflowStateStorage` persists updated workflow state.
+    static let brevLocalMessageWorkflowStateDidChange = Notification.Name(
+        "eu.brevmail.mail.localMessageWorkflowState.changed"
+    )
+}
+
 public enum LocalMessageWorkflowStateStorage {
     public static let storageKey = "message.workflowState.v1"
 
@@ -339,9 +346,17 @@ public enum LocalMessageWorkflowStateStorage {
     ) {
         guard let data = encode(state) else {
             defaults.removeObject(forKey: storageKey)
+            NotificationCenter.default.post(
+                name: .brevLocalMessageWorkflowStateDidChange,
+                object: defaults
+            )
             return
         }
         defaults.set(data, forKey: storageKey)
+        NotificationCenter.default.post(
+            name: .brevLocalMessageWorkflowStateDidChange,
+            object: defaults
+        )
     }
 
     public static func removeAccount(

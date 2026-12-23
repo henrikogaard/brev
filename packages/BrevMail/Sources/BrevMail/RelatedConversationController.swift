@@ -68,8 +68,58 @@ final class RelatedConversationController {
     @ObservationIgnored private var lastSnapshotApply: ContinuousClock.Instant?
     private static let remoteUpdateCoalesceDelay = Duration.milliseconds(150)
 
+    private struct SnapshotCacheKey: Hashable {
+        let sourceID: MailSourceID
+        let threadKey: String
+        let includesSpamAndTrash: Bool
+    }
+
+    @ObservationIgnored private var recentSnapshotsByKey: [SnapshotCacheKey: ConversationSnapshot] = [:]
+    @ObservationIgnored private var recentSnapshotOrder: [SnapshotCacheKey] = []
+    private static let maxRecentSnapshots = 64
+
     init(consentStore: RelatedConversationConsentStore = .shared) {
         self.consentStore = consentStore
+    }
+
+    private static func snapshotCacheKey(
+        for member: ConversationMember,
+        includesSpamAndTrash: Bool
+    ) -> SnapshotCacheKey {
+        let threadKey = member.header.threadID.isEmpty ? member.header.id : member.header.threadID
+        return SnapshotCacheKey(
+            sourceID: member.sourceID,
+            threadKey: threadKey,
+            includesSpamAndTrash: includesSpamAndTrash
+        )
+    }
+
+    private static func snapshotsEqual(_ lhs: ConversationSnapshot?, _ rhs: ConversationSnapshot?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil):
+            return true
+        case (let left?, let right?):
+            return left.anchor == right.anchor
+                && left.members == right.members
+                && left.coverage == right.coverage
+                && left.excludedFolderIDs == right.excludedFolderIDs
+                && left.unavailableFolderIDs == right.unavailableFolderIDs
+                && left.ambiguousIdentifiers == right.ambiguousIdentifiers
+                && left.continuation == right.continuation
+        default:
+            return false
+        }
+    }
+
+    private func recordRecentSnapshot(_ resolved: ConversationSnapshot, for member: ConversationMember) {
+        let key = Self.snapshotCacheKey(for: member, includesSpamAndTrash: includesSpamAndTrash)
+        recentSnapshotsByKey[key] = resolved
+        recentSnapshotOrder.removeAll { $0 == key }
+        recentSnapshotOrder.append(key)
+        while recentSnapshotsByKey.count > Self.maxRecentSnapshots, let oldest = recentSnapshotOrder.first {
+            recentSnapshotOrder.removeFirst()
+            recentSnapshotsByKey.removeValue(forKey: oldest)
+        }
     }
 
     /// Re-evaluates the conversation around a newly selected header.
@@ -90,10 +140,6 @@ final class RelatedConversationController {
         mergeMemo = nil
         generation += 1
         let current = generation
-        if snapshot != nil {
-            snapshot = nil
-            snapshotRevision += 1
-        }
         if isLoadingRemote { isLoadingRemote = false }
         if remoteLoadDidFail { remoteLoadDidFail = false }
         if remoteLoadAttempted { remoteLoadAttempted = false }
@@ -105,10 +151,28 @@ final class RelatedConversationController {
             canLoadRelated = nextCanLoadRelated
         }
         guard let header, let sourceID else {
+            if snapshot != nil {
+                snapshot = nil
+                snapshotRevision += 1
+            }
             anchor = nil
             return
         }
         let member = ConversationMember(sourceID: sourceID, header: header)
+        // Preserve the existing snapshot on frame 0 when stepping within the
+        // same conversation, or seed synchronously from the recent LRU cache so
+        // `usesThreadReader` never mounts `MessageDetailView` for 1 frame and
+        // tears it down mid-load once cached cross-folder members resolve.
+        let staysInCurrentSnapshot = anchor?.sourceID == sourceID
+            && snapshot?.members.contains(where: { $0.header.id == header.id }) == true
+        if !staysInCurrentSnapshot {
+            let cacheKey = Self.snapshotCacheKey(for: member, includesSpamAndTrash: false)
+            let seeded = recentSnapshotsByKey[cacheKey]
+            if !Self.snapshotsEqual(snapshot, seeded) {
+                snapshot = seeded
+                snapshotRevision += 1
+            }
+        }
         anchor = member
         let hasCachedProvider = backend.extendedCapabilities.contains(.cachedConversations)
             && backend.extensionService(CachedConversationProviding.self) != nil
@@ -228,8 +292,11 @@ final class RelatedConversationController {
                 includeSpamAndTrash: includesSpamAndTrash
             )
             guard generation == current, !Task.isCancelled else { return }
-            snapshot = resolved
-            snapshotRevision += 1
+            recordRecentSnapshot(resolved, for: anchor)
+            if !Self.snapshotsEqual(snapshot, resolved) {
+                snapshot = resolved
+                snapshotRevision += 1
+            }
         } catch {
             // Cached lookup is best-effort; the reader falls back to the
             // loaded-folder thread when the index cannot answer.
@@ -257,8 +324,11 @@ final class RelatedConversationController {
             }
             guard generation == current, !Task.isCancelled else { return }
             pendingSnapshot = nil
-            snapshot = resolved
-            snapshotRevision += 1
+            recordRecentSnapshot(resolved, for: anchor)
+            if !Self.snapshotsEqual(snapshot, resolved) {
+                snapshot = resolved
+                snapshotRevision += 1
+            }
         } catch is CancellationError {
             // Replaced by a newer anchor; state already moved on.
         } catch {

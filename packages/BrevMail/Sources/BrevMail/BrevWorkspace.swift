@@ -105,6 +105,32 @@ public extension View {
     }
 }
 
+@MainActor
+private final class BrevWorkspaceOrganizerEditors {
+    let calendar: CalendarEditingModel
+    let contacts: ContactsEditingModel
+    let tasks: TasksEditingModel
+
+    init(session: AppSession) {
+        calendar = CalendarEditingModel(
+            writeService: session.pimEventWriteService,
+            coordinator: session.pimSourceCoordinator,
+            collectionService: session.pimCollectionService,
+            driveFeature: session.googleDriveFeature
+        )
+        contacts = ContactsEditingModel(
+            writeService: session.pimContactWriteService,
+            coordinator: session.pimSourceCoordinator,
+            collectionService: session.pimCollectionService
+        )
+        tasks = TasksEditingModel(
+            writeService: session.pimTaskWriteService,
+            coordinator: session.pimSourceCoordinator,
+            collectionService: session.pimCollectionService
+        )
+    }
+}
+
 private struct BrevWorkspaceHost: ViewModifier {
     let session: AppSession
     let calendar: CalendarBrowsingModel
@@ -113,6 +139,25 @@ private struct BrevWorkspaceHost: ViewModifier {
     @Binding var pendingLink: PIMDeepLink?
     let onOpenSettings: (SettingsSection) -> Void
     @State private var route = BrevWorkspaceRoute()
+    @State private var editors: BrevWorkspaceOrganizerEditors
+
+    @MainActor
+    init(
+        session: AppSession,
+        calendar: CalendarBrowsingModel,
+        contacts: ContactsBrowsingModel,
+        tasks: TasksBrowsingModel,
+        pendingLink: Binding<PIMDeepLink?>,
+        onOpenSettings: @escaping (SettingsSection) -> Void
+    ) {
+        self.session = session
+        self.calendar = calendar
+        self.contacts = contacts
+        self.tasks = tasks
+        _pendingLink = pendingLink
+        self.onOpenSettings = onOpenSettings
+        _editors = State(initialValue: BrevWorkspaceOrganizerEditors(session: session))
+    }
 
     func body(content: Content) -> some View {
         content
@@ -142,28 +187,19 @@ private struct BrevWorkspaceHost: ViewModifier {
         case .calendar:
             CalendarRootView(
                 model: calendar,
-                editing: CalendarEditingModel(
-                    writeService: session.pimEventWriteService, coordinator: session.pimSourceCoordinator,
-                    collectionService: session.pimCollectionService, driveFeature: session.googleDriveFeature
-                ),
+                editing: editors.calendar,
                 onOpenSettings: onOpenSettings
             )
         case .contacts:
             ContactsRootView(
                 model: contacts,
-                editing: ContactsEditingModel(
-                    writeService: session.pimContactWriteService, coordinator: session.pimSourceCoordinator,
-                    collectionService: session.pimCollectionService
-                ),
+                editing: editors.contacts,
                 onOpenSettings: onOpenSettings
             )
         case .tasks:
             TasksRootView(
                 model: tasks,
-                editing: TasksEditingModel(
-                    writeService: session.pimTaskWriteService, coordinator: session.pimSourceCoordinator,
-                    collectionService: session.pimCollectionService
-                ),
+                editing: editors.tasks,
                 onOpenSettings: onOpenSettings
             )
         case .mail:

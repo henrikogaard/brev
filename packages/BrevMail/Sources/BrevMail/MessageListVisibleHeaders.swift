@@ -163,6 +163,47 @@ final class MessageListPresentationSnapshotCache {
             unreadDelta: unreadDelta
         )
     }
+
+    /// Incrementally extends the cached snapshot in O(appended.count) when an older
+    /// pagination batch (`loadMore`) appends strictly older rows under standard
+    /// newest-first unfiltered browsing. Leaves the cache untouched on any
+    /// non-trivial condition so the next `snapshot(...)` call runs a full build.
+    func appendTailInPlace(
+        previousHeaders: [MessageHeader],
+        appended: [MessageHeader],
+        newHeaders: [MessageHeader],
+        calendar: Calendar,
+        now: Date
+    ) {
+        guard !appended.isEmpty,
+              let key,
+              let currentHeaders = headers,
+              let currentValue = value,
+              currentHeaders.sharesRetainedBuffer(with: previousHeaders),
+              currentHeaders.count + appended.count == newHeaders.count,
+              key.mailboxSortOrder == .newestFirst,
+              key.mailboxFilter.activeFilters.isEmpty,
+              key.mailboxFilter.senderEmail == nil,
+              key.mailboxFilter.sourceIDs == nil,
+              key.activeInboxCategory == .all,
+              !key.showsPeopleUpdatesBar || key.activePeopleUpdatesTab == .all,
+              key.workflowState == .defaults,
+              calendar.startOfDay(for: now) == key.calendarDay,
+              let extended = currentValue.appendingOlderTailPage(
+                  appended,
+                  groupByThread: key.groupByThread && key.supportsThreadGrouping,
+                  pinnedMessageIDs: key.pinnedMessageIDs,
+                  groupByDate: key.groupByDate,
+                  collapsedDateSectionIDs: key.collapsedDateSectionIDs,
+                  referenceDate: now,
+                  calendar: calendar
+              )
+        else {
+            return
+        }
+        headers = newHeaders
+        value = extended
+    }
 }
 
 /// Fully derived data needed to render one folder's list.
@@ -324,6 +365,150 @@ struct MessageListPresentationSnapshot {
             headersByThreadID: patchedThreads,
             visibleIndexesByHeaderID: visibleIndexesByHeaderID,
             selectionProjection: selectionProjection,
+            sourceID: sourceID
+        )
+    }
+
+    /// Incrementally appends an older pagination slice in O(appended.count),
+    /// returning `nil` if any row could reorder existing rows or requires a full rebuild.
+    fileprivate func appendingOlderTailPage(
+        _ appended: [MessageHeader],
+        groupByThread: Bool,
+        pinnedMessageIDs: Set<MessageHeader.ID>,
+        groupByDate: Bool,
+        collapsedDateSectionIDs: Set<MessageListDateSection.ID>,
+        referenceDate: Date,
+        calendar: Calendar
+    ) -> MessageListPresentationSnapshot? {
+        guard ungroupedDateOverrides.isEmpty else { return nil }
+        var previousTailDate = headers.last?.date
+        var seenBatchIDs = Set<MessageHeader.ID>()
+        seenBatchIDs.reserveCapacity(appended.count)
+
+        var newVisibleParentRows: [MessageHeader] = []
+        newVisibleParentRows.reserveCapacity(appended.count)
+        var updatedThreads = headersByThreadID
+        var addedUnreadCount = 0
+
+        for row in appended {
+            guard !pinnedMessageIDs.contains(row.id),
+                  seenBatchIDs.insert(row.id).inserted,
+                  visibleIndexesByHeaderID[row.id] == nil
+            else {
+                return nil
+            }
+            if let existingBucket = updatedThreads[row.threadID] {
+                guard !existingBucket.contains(where: { $0.id == row.id }) else { return nil }
+                if groupByThread {
+                    // Older message joining an already-visible thread: valid in-place
+                    // only when its date does not exceed the thread's newest message
+                    // (which would otherwise promote the thread's sort position).
+                    guard let newestInThread = existingBucket.last,
+                          row.date <= newestInThread.date
+                    else {
+                        return nil
+                    }
+                    var bucket = existingBucket
+                    let insertIndex = bucket.firstIndex(where: { $0.date > row.date }) ?? bucket.endIndex
+                    bucket.insert(row, at: insertIndex)
+                    updatedThreads[row.threadID] = bucket
+                    if !row.isRead { addedUnreadCount += 1 }
+                    continue
+                }
+            }
+            // Strictly older than current visible tail avoids any tie-break ambiguity.
+            if let tailDate = previousTailDate, row.date >= tailDate {
+                return nil
+            }
+            previousTailDate = row.date
+            newVisibleParentRows.append(row)
+            if var bucket = updatedThreads[row.threadID] {
+                let insertIndex = bucket.firstIndex(where: { $0.date > row.date }) ?? bucket.endIndex
+                bucket.insert(row, at: insertIndex)
+                updatedThreads[row.threadID] = bucket
+            } else {
+                updatedThreads[row.threadID] = [row]
+            }
+            if !row.isRead { addedUnreadCount += 1 }
+        }
+
+        var extendedHeaders = headers
+        var extendedIndexes = visibleIndexesByHeaderID
+        for row in newVisibleParentRows {
+            extendedIndexes[row.id] = extendedHeaders.count
+            extendedHeaders.append(row)
+        }
+
+        var extendedFiltered = filteredUngroupedHeaders
+        extendedFiltered.append(contentsOf: appended)
+        let extendedNavigation: [MessageHeader]
+        if navigationHeaders.sharesRetainedBuffer(with: filteredUngroupedHeaders) {
+            extendedNavigation = extendedFiltered
+        } else {
+            var nav = navigationHeaders
+            nav.append(contentsOf: appended)
+            extendedNavigation = nav
+        }
+
+        var extendedDateSections = dateSections
+        var newlyVisibleSectionRows: [MessageHeader] = []
+        if groupByDate {
+            if !newVisibleParentRows.isEmpty {
+                let tailSections = MessageListSectionVisibility.sections(
+                    from: MessageListDateGrouping.sections(
+                        for: newVisibleParentRows,
+                        pinnedIDs: pinnedMessageIDs,
+                        referenceDate: referenceDate,
+                        calendar: calendar,
+                        dateOverrides: [:]
+                    ),
+                    collapsedIDs: collapsedDateSectionIDs
+                )
+                for section in tailSections {
+                    if let lastIdx = extendedDateSections.indices.last,
+                       extendedDateSections[lastIdx].id == section.id {
+                        var combined = extendedDateSections[lastIdx].headers
+                        combined.append(contentsOf: section.headers)
+                        let collapsed = extendedDateSections[lastIdx].isCollapsed
+                        extendedDateSections[lastIdx] = MessageListVisibleDateSection(
+                            title: section.title,
+                            isCollapsed: collapsed,
+                            headers: combined
+                        )
+                        if !collapsed {
+                            newlyVisibleSectionRows.append(contentsOf: section.headers)
+                        }
+                    } else {
+                        extendedDateSections.append(section)
+                        if !section.isCollapsed {
+                            newlyVisibleSectionRows.append(contentsOf: section.headers)
+                        }
+                    }
+                }
+            }
+        } else {
+            newlyVisibleSectionRows = newVisibleParentRows
+        }
+
+        var extendedSelection = selectionProjection
+        extendedSelection.appendTail(
+            sourceRows: appended,
+            visibleRows: newlyVisibleSectionRows,
+            id: { $0.id },
+            threadKey: { groupByThread ? $0.threadID : nil }
+        )
+
+        return MessageListPresentationSnapshot(
+            headers: extendedHeaders,
+            filteredUngroupedHeaders: extendedFiltered,
+            ungroupedDateOverrides: ungroupedDateOverrides,
+            navigationHeaders: extendedNavigation,
+            dateSections: extendedDateSections,
+            unreadHeaderCount: unreadHeaderCount + addedUnreadCount,
+            pinnedHeaderCount: pinnedHeaderCount,
+            headersByThreadID: updatedThreads,
+            visibleIndexesByHeaderID: extendedIndexes,
+            selectionProjection: extendedSelection,
             sourceID: sourceID
         )
     }
