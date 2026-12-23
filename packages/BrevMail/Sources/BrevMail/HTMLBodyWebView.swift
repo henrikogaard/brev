@@ -349,6 +349,9 @@ struct HTMLBodyWebView: View {
 
     @Environment(\.brevTheme) private var theme
     @Environment(\.htmlBodyRenderTarget) private var renderTarget
+    #if DEBUG
+    @Environment(\.htmlBodyAllowsLoopbackHTTPForTesting) private var allowsLoopbackHTTPForTesting
+    #endif
     @ScaledMetric(relativeTo: .body) private var scaledBodyMetric: CGFloat = 100
     @State private var measuredHeight: CGFloat = 200
     @Environment(\.readerFindQuery) private var findQuery
@@ -438,6 +441,17 @@ struct HTMLBodyWebView: View {
         }
     }
 
+    private var targetBlockerMode: HTMLRemoteContentBlockerMode {
+        #if DEBUG
+        HTMLRemoteContentBlockerMode.resolved(
+            allowRemoteContent: allowRemoteContent,
+            allowLoopbackHTTP: allowsLoopbackHTTPForTesting
+        )
+        #else
+        HTMLRemoteContentBlockerMode.resolved(allowRemoteContent: allowRemoteContent)
+        #endif
+    }
+
     @ViewBuilder
     private func rendered(_ document: Document) -> some View {
         let ready = presented == document
@@ -448,6 +462,7 @@ struct HTMLBodyWebView: View {
             html: html,
             contentIdentity: contentIdentity,
             allowRemoteContent: allowRemoteContent,
+            blockerMode: targetBlockerMode,
             stripTrackingPixels: stripTrackingPixels,
             style: document.style,
             measuredHeight: $measuredHeight,
@@ -526,6 +541,27 @@ extension View {
     }
 }
 
+#if DEBUG
+private enum HTMLBodyAllowsLoopbackHTTPForTestingKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var htmlBodyAllowsLoopbackHTTPForTesting: Bool {
+        get { self[HTMLBodyAllowsLoopbackHTTPForTestingKey.self] }
+        set { self[HTMLBodyAllowsLoopbackHTTPForTestingKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Opts a hosted reader test view into `http://127.0.0.1:<port>/` after
+    /// remote content is allowed. Compiled out of Release builds.
+    func htmlBodyAllowsLoopbackHTTPForTesting(_ allowed: Bool = true) -> some View {
+        environment(\.htmlBodyAllowsLoopbackHTTPForTesting, allowed)
+    }
+}
+#endif
+
 enum HTMLBodyStaticSnapshot {
     static func plainText(from html: String) -> String {
         let withoutTags = html.replacingOccurrences(
@@ -548,6 +584,7 @@ private struct WebViewRepresentable {
     let html: String
     let contentIdentity: HTMLBodyContentIdentity?
     let allowRemoteContent: Bool
+    let blockerMode: HTMLRemoteContentBlockerMode
     let stripTrackingPixels: Bool
     let style: MessageBodyStyle
     @Binding var measuredHeight: CGFloat
@@ -581,6 +618,7 @@ private struct WebViewRepresentable {
             html: html,
             contentIdentity: contentIdentity,
             allowRemoteContent: allowRemoteContent,
+            blockerMode: blockerMode,
             stripTrackingPixels: stripTrackingPixels,
             style: style
         )
@@ -589,7 +627,7 @@ private struct WebViewRepresentable {
     @MainActor
     fileprivate func update(_ webView: WKWebView, coordinator: Coordinator) {
         coordinator.parent = self
-        if HTMLBodyReloadPolicy.shouldReload(
+        let needsReload = HTMLBodyReloadPolicy.shouldReload(
             hasLoadedContent: coordinator.hasLoadedContent,
             lastContentIdentity: coordinator.lastContentIdentity,
             contentIdentity: contentIdentity,
@@ -602,12 +640,14 @@ private struct WebViewRepresentable {
             stripTrackingPixels: stripTrackingPixels,
             lastStyle: coordinator.lastStyle,
             style: style
-        ) {
+        )
+        if coordinator.lastBlockerMode != blockerMode || needsReload {
             coordinator.load(
                 into: webView,
                 html: html,
                 contentIdentity: contentIdentity,
                 allowRemoteContent: allowRemoteContent,
+                blockerMode: blockerMode,
                 stripTrackingPixels: stripTrackingPixels,
                 style: style
             )
@@ -663,6 +703,7 @@ extension WebViewRepresentable {
         var lastHTMLUTF8Count: Int?
         var lastHTML: String?
         var lastAllowRemote: Bool?
+        var lastBlockerMode: HTMLRemoteContentBlockerMode?
         var lastStripTrackingPixels: Bool?
         var lastStyle: MessageBodyStyle?
         private var loadTask: Task<Void, Never>?
@@ -695,6 +736,7 @@ extension WebViewRepresentable {
             html: String,
             contentIdentity: HTMLBodyContentIdentity?,
             allowRemoteContent: Bool,
+            blockerMode: HTMLRemoteContentBlockerMode,
             stripTrackingPixels: Bool,
             style: MessageBodyStyle,
             resetRecovery: Bool = true
@@ -714,15 +756,13 @@ extension WebViewRepresentable {
             // lightweight content identity token was supplied.
             lastHTML = contentIdentity == nil ? html : nil
             lastAllowRemote = allowRemoteContent
+            lastBlockerMode = blockerMode
             lastStripTrackingPixels = stripTrackingPixels
             lastStyle = style
-            let targetBlockerMode = HTMLRemoteContentBlockerMode.resolved(
-                allowRemoteContent: allowRemoteContent
-            )
             loadTask = Task { [weak self, weak webView] in
                 // Keep unencrypted http:// subresources blocked even when the
                 // user allows remote content, so remote assets load over HTTPS only.
-                let blocker = await HTMLBlocker.shared.list(for: targetBlockerMode)
+                let blocker = await HTMLBlocker.shared.list(for: blockerMode)
                 let plan = HTMLBodyLoadPlan.resolve(
                     allowRemoteContent: allowRemoteContent,
                     blockerAvailable: blocker != nil
@@ -755,7 +795,7 @@ extension WebViewRepresentable {
                 if allowRemoteContent {
                     parent.store.hasAllowedRemoteContentSession = true
                 }
-                let resolvedBlockerMode = blocker.map { _ in targetBlockerMode }
+                let resolvedBlockerMode = blocker.map { _ in blockerMode }
                 if parent.store.installedBlockerMode != resolvedBlockerMode {
                     let controller = webView.configuration.userContentController
                     controller.removeAllContentRuleLists()
@@ -858,8 +898,8 @@ extension WebViewRepresentable {
                 // Render the same local message using its existing privacy policy.
                 // A manual retry remounts the representable with a fresh budget.
                 load(into: webView, html: parent.html, contentIdentity: parent.contentIdentity,
-                     allowRemoteContent: parent.allowRemoteContent, stripTrackingPixels: parent.stripTrackingPixels,
-                     style: parent.style, resetRecovery: false)
+                     allowRemoteContent: parent.allowRemoteContent, blockerMode: parent.blockerMode,
+                     stripTrackingPixels: parent.stripTrackingPixels, style: parent.style, resetRecovery: false)
             }
         }
 
@@ -1494,16 +1534,19 @@ enum HTMLRemoteContentBlockerMode: Hashable, Sendable {
     case blockInsecureHTTPExceptLoopbackForTesting
     #endif
 
-    @MainActor
-    static func resolved(allowRemoteContent: Bool) -> HTMLRemoteContentBlockerMode {
+    #if DEBUG
+    static func resolved(
+        allowRemoteContent: Bool,
+        allowLoopbackHTTP: Bool = false
+    ) -> HTMLRemoteContentBlockerMode {
         guard allowRemoteContent else { return .blockAllRemote }
-        #if DEBUG
-        if HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP {
-            return .blockInsecureHTTPExceptLoopbackForTesting
-        }
-        #endif
-        return .blockInsecureHTTPOnly
+        return allowLoopbackHTTP ? .blockInsecureHTTPExceptLoopbackForTesting : .blockInsecureHTTPOnly
     }
+    #else
+    static func resolved(allowRemoteContent: Bool) -> HTMLRemoteContentBlockerMode {
+        allowRemoteContent ? .blockInsecureHTTPOnly : .blockAllRemote
+    }
+    #endif
 
     var identifier: String {
         switch self {
@@ -1531,16 +1574,6 @@ enum HTMLRemoteContentBlockerMode: Hashable, Sendable {
         }
     }
 }
-
-#if DEBUG
-/// Main-actor test override that lets local loopback fixtures opt into
-/// `http://127.0.0.1:<port>/` after remote content is allowed. Compiled out
-/// of Release builds so shipping binaries never exempt loopback HTTP.
-@MainActor
-enum HTMLRemoteContentBlockerTestPolicy {
-    static var allowsLoopbackHTTP = false
-}
-#endif
 
 /// Lazy-compiled `WKContentRuleList` cache for reader subresource enforcement.
 /// Re-used across web views to avoid recompilation on every message open.

@@ -27,10 +27,6 @@ extension HTMLBodyDocumentTests {
     @MainActor
     @Test("Hostile HTML runs no script and asks for nothing while blocked, and only shows its images after Load")
     func hostileHTML() async throws {
-        #if DEBUG
-        HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP = true
-        defer { HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP = false }
-        #endif
         let picture = try Self.picture()
         let server = try await LoopbackServer.start(picture: picture)
         defer { server.stop() }
@@ -52,6 +48,7 @@ extension HTMLBodyDocumentTests {
                 fontFamily: .system, textSize: .medium, renderingMode: .dark,
                 onOpenURL: { opened.append($0) }, onDidFinishRendering: { paints += 1 }
             )
+            .allowLoopbackHTTPInTestReader()
             .frame(width: 480, height: 320)
         }
         let host = NSHostingView(rootView: reader(allowed: false))
@@ -88,9 +85,6 @@ extension HTMLBodyDocumentTests {
     @MainActor
     @Test("Unencrypted HTTP subresources stay blocked even after remote content is allowed")
     func insecureHTTPStaysBlockedAfterAllowingRemoteContent() async throws {
-        #if DEBUG
-        #expect(!HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP)
-        #endif
         let server = try await LoopbackServer.start(picture: Self.picture())
         defer { server.stop() }
         let html = """
@@ -132,10 +126,6 @@ extension HTMLBodyDocumentTests {
     @Test("The message reader fetches no remote image, however it is written, before Download images is pressed",
           arguments: remoteImages)
     func readerBlocksByDefault(html: String, showsBanner: Bool) async throws {
-        #if DEBUG
-        HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP = true
-        defer { HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP = false }
-        #endif
         let server = try await LoopbackServer.start(picture: Self.picture())
         defer { server.stop() }
         let suite = "HTMLBodyHostileContent-\(UUID().uuidString)"
@@ -154,6 +144,7 @@ extension HTMLBodyDocumentTests {
         )
         let host = NSHostingView(rootView: MessageDetailView(backend: MockBackend(), header: header, preloadedBody: body)
             .defaultAppStorage(defaults)
+            .allowLoopbackHTTPInTestReader()
             .frame(width: 700, height: 600))
         host.frame = CGRect(x: 0, y: 0, width: 700, height: 600)
         var webView: WKWebView?
@@ -325,6 +316,16 @@ private final class LoopbackServer: @unchecked Sendable {
             let head = "HTTP/1.1 200 OK\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
             connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
         }
+    }
+}
+
+private extension View {
+    func allowLoopbackHTTPInTestReader() -> some View {
+        #if DEBUG
+        htmlBodyAllowsLoopbackHTTPForTesting()
+        #else
+        self
+        #endif
     }
 }
 #endif

@@ -684,18 +684,19 @@ struct HTMLBodyDocumentTests {
     }
 
     #if DEBUG
-    @MainActor
     @Test("loopback test override only applies when remote content is allowed and scopes strictly to 127.0.0.1")
     func loopbackTestOverrideIsScopedToAllowedRemoteLoopback() throws {
-        HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP = false
         #expect(HTMLRemoteContentBlockerMode.resolved(allowRemoteContent: false) == .blockAllRemote)
         #expect(HTMLRemoteContentBlockerMode.resolved(allowRemoteContent: true) == .blockInsecureHTTPOnly)
-
-        HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP = true
-        defer { HTMLRemoteContentBlockerTestPolicy.allowsLoopbackHTTP = false }
-
-        #expect(HTMLRemoteContentBlockerMode.resolved(allowRemoteContent: false) == .blockAllRemote)
-        let allowedMode = HTMLRemoteContentBlockerMode.resolved(allowRemoteContent: true)
+        let blockedMode = HTMLRemoteContentBlockerMode.resolved(
+            allowRemoteContent: false,
+            allowLoopbackHTTP: true
+        )
+        #expect(blockedMode == .blockAllRemote)
+        let allowedMode = HTMLRemoteContentBlockerMode.resolved(
+            allowRemoteContent: true,
+            allowLoopbackHTTP: true
+        )
         #expect(allowedMode == .blockInsecureHTTPExceptLoopbackForTesting)
 
         let ruleData = Data(HTMLRemoteContentBlockerRule.encodedInsecureHTTPExceptLoopbackTestRuleList.utf8)
