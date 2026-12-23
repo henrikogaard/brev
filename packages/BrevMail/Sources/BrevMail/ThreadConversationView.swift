@@ -276,7 +276,9 @@ public struct ThreadConversationView: View {
         autoScrollsToExpandedMessage: Bool = true,
         dateTextProvider: ((MessageHeader) -> String)? = nil,
         inviteReconciler: CalendarInviteReconciler? = nil,
-        quickReplyFooter: ReaderQuickReplyFooter?
+        quickReplyFooter: ReaderQuickReplyFooter?,
+        initialRevealedMegaThreadExtraCount: Int = 0,
+        initialUnfoldAllMegaThreadCards: Bool = false
     ) {
         self.threadHeaders = threadHeaders
         self.backend = backend
@@ -297,6 +299,8 @@ public struct ThreadConversationView: View {
         self.inviteReconciler = inviteReconciler
         readerFooter = nil
         self.quickReplyFooter = quickReplyFooter
+        _revealedMegaThreadExtraCount = State(initialValue: max(0, initialRevealedMegaThreadExtraCount))
+        _unfoldAllMegaThreadCards = State(initialValue: initialUnfoldAllMegaThreadCards)
         _aiSummarySession = State(
             initialValue: ThreadAISummarySessionState(
                 conversationIdentity: ThreadAISummarySessionState.conversationIdentity(

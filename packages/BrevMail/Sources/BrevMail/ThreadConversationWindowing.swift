@@ -124,38 +124,36 @@ enum ThreadConversationWindowPolicy {
 /// Lightweight interactive row replacing a folded intermediate slice in a mega-thread.
 struct ThreadFoldedMessagesBanner: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let count: Int
     let onRevealMore: () -> Void
     let onRevealAll: () -> Void
 
-    var body: some View {
-        HStack(spacing: BrevSpacing.sm) {
-            Button(action: onRevealMore) {
-                HStack(spacing: BrevSpacing.xs) {
-                    Image(systemName: "rectangle.expand.vertical")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.accent.color)
-                    Text("Show \(count) earlier messages", bundle: .module)
-                        .brevFont(.footnote)
-                        .fontWeight(.medium)
-                        .foregroundStyle(theme.textSecondary.color)
-                    Spacer(minLength: BrevSpacing.xs)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+    private var showsRevealAllAction: Bool {
+        count > ThreadConversationWindowPolicy.revealStepCount
+    }
 
-            if count > ThreadConversationWindowPolicy.revealStepCount {
-                Button(action: onRevealAll) {
-                    Text("Show All", bundle: .module)
-                        .brevFont(.footnote)
-                        .fontWeight(.medium)
-                        .foregroundStyle(theme.accent.color)
+    var body: some View {
+        Group {
+            if dynamicTypeSize.isAccessibilitySize, showsRevealAllAction {
+                VStack(alignment: .leading, spacing: BrevSpacing.xs) {
+                    revealMoreButton
+                    revealAllButton
                 }
-                .buttonStyle(.plain)
+            } else {
+                HStack(spacing: BrevSpacing.sm) {
+                    revealMoreButton
+                    if showsRevealAllAction {
+                        revealAllButton
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
             }
         }
+        #if os(iOS)
+        .frame(minHeight: 44)
+        #endif
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, BrevSpacing.sm)
         .background(
@@ -168,5 +166,35 @@ struct ThreadFoldedMessagesBanner: View {
         )
         .padding(.horizontal, BrevSpacing.md)
         .padding(.vertical, BrevSpacing.xs)
+    }
+
+    private var revealMoreButton: some View {
+        Button(action: onRevealMore) {
+            HStack(spacing: BrevSpacing.xs) {
+                Image(systemName: "rectangle.expand.vertical")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.accent.color)
+                Text("Show \(count) earlier messages", bundle: .module)
+                    .brevFont(.footnote)
+                    .fontWeight(.medium)
+                    .foregroundStyle(theme.textSecondary.color)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: BrevSpacing.xs)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var revealAllButton: some View {
+        Button(action: onRevealAll) {
+            Text("Show All", bundle: .module)
+                .brevFont(.footnote)
+                .fontWeight(.medium)
+                .foregroundStyle(theme.accent.color)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

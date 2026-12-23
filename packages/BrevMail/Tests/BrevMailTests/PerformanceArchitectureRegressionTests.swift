@@ -92,7 +92,7 @@ struct PerformanceArchitectureRegressionTests {
 
         final class Flag: @unchecked Sendable { var fired = false }
         let cursorInvalidated = Flag()
-        _ = withObservationTracking {
+        withObservationTracking {
             _ = cursorBox.selection
             _ = cursorBox.insertionPoint
         } onChange: {
@@ -334,6 +334,40 @@ struct PerformanceArchitectureRegressionTests {
         // Bounded LRU body cache retains the 4 most recent rendered bodies.
         #expect(pool.cachedRenderedBody(for: "card-0") == nil)
         #expect(pool.cachedRenderedBody(for: "card-4")?.plainText == "card-4")
+    }
+
+    @Test("MailNavigationState rebuilds headerIndexByIDCache when interior rows change while growing")
+    @MainActor
+    func navigationHeaderIndexInvalidatesOnInteriorMutationDuringGrowth() {
+        let a = Self.makeHeader(id: "A", threadID: "tA", secondsAgo: 10)
+        let b = Self.makeHeader(id: "B", threadID: "tB", secondsAgo: 20)
+        let c = Self.makeHeader(id: "C", threadID: "tC", secondsAgo: 30)
+        let x = Self.makeHeader(id: "X", threadID: "tX", secondsAgo: 25)
+        let d = Self.makeHeader(id: "D", threadID: "tD", secondsAgo: 40)
+        let e = Self.makeHeader(id: "E", threadID: "tE", secondsAgo: 50)
+
+        let navigation = MailNavigationState(
+            selectedFolderID: "INBOX",
+            selectedMessageID: "B",
+            currentFolderHeaders: [a, b, c]
+        )
+        #expect(navigation.selectedHeader?.id == "B")
+
+        // Growing from [A, B, C] to [A, X, C, D] keeps endpoints A and C at 0 and 2,
+        // but mutates interior index 1; B must be invalidated and X + D indexed accurately.
+        navigation.currentFolderHeaders = [a, x, c, d]
+        #expect(navigation.selectedHeader == nil)
+
+        navigation.selectedMessageID = "X"
+        #expect(navigation.selectedHeader?.id == "X")
+
+        navigation.selectedMessageID = "D"
+        #expect(navigation.selectedHeader?.id == "D")
+
+        // True prefix-preserving growth and explicit appendCurrentFolderHeaders extend accurately.
+        navigation.appendCurrentFolderHeaders([e])
+        navigation.selectedMessageID = "E"
+        #expect(navigation.selectedHeader?.id == "E")
     }
 
     private static func makeHeader(

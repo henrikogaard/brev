@@ -324,10 +324,7 @@ public final class MailNavigationState {
             if !isUpdatingHeaderMetadata,
                !currentFolderHeaders.sharesRetainedBuffer(with: oldValue) {
                 if var existingIndex = headerIndexByIDCache,
-                   currentFolderHeaders.count > oldValue.count,
-                   !oldValue.isEmpty,
-                   oldValue[0].id == currentFolderHeaders[0].id,
-                   oldValue[oldValue.count - 1].id == currentFolderHeaders[oldValue.count - 1].id {
+                   isAppendingCurrentFolderHeadersTail || Self.hasIdenticalIDPrefix(oldValue, in: currentFolderHeaders) {
                     for position in oldValue.count ..< currentFolderHeaders.count {
                         let id = currentFolderHeaders[position].id
                         if existingIndex[id] == nil {
@@ -347,6 +344,25 @@ public final class MailNavigationState {
         }
     }
 
+    private static func hasIdenticalIDPrefix(
+        _ prefix: [MessageHeader],
+        in candidate: [MessageHeader]
+    ) -> Bool {
+        guard !prefix.isEmpty, candidate.count > prefix.count else { return false }
+        for index in prefix.indices where prefix[index].id != candidate[index].id {
+            return false
+        }
+        return true
+    }
+
+    /// Appends a tail page to `currentFolderHeaders` while extending `headerIndexByIDCache` in `O(tail.count)`.
+    public func appendCurrentFolderHeaders(_ tail: [MessageHeader]) {
+        guard !tail.isEmpty else { return }
+        isAppendingCurrentFolderHeadersTail = true
+        defer { isAppendingCurrentFolderHeadersTail = false }
+        currentFolderHeaders.append(contentsOf: tail)
+    }
+
     /// Lightweight presence flag updated only when `currentFolderHeaders` transitions
     /// between empty and non-empty, so root views can check usability without
     /// invalidating on every scroll pagination page.
@@ -359,6 +375,7 @@ public final class MailNavigationState {
 
     @ObservationIgnored private var isUpdatingHeaderMetadata = false
     @ObservationIgnored private var isUpdatingUnrelatedThreadMetadata = false
+    @ObservationIgnored private var isAppendingCurrentFolderHeadersTail = false
 
     private func currentFolderIndex(of id: MessageHeader.ID) -> Int? {
         if headerIndexByIDCache == nil {
