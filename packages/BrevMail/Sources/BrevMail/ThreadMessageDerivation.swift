@@ -97,7 +97,8 @@ struct MessageListSelectionProjection<ID: Hashable> {
         let expandableThreadKey: String?
     }
 
-    private let entries: [ID: Entry]
+    private var entries: [ID: Entry]
+    private var representativesByThreadKey: [String: ID]
 
     init<Row>(
         sourceRows: [Row], visibleRows: [Row],
@@ -112,6 +113,7 @@ struct MessageListSelectionProjection<ID: Hashable> {
             }
         }
         var entries: [ID: Entry] = [:]
+        entries.reserveCapacity(sourceRows.count)
         for row in sourceRows {
             let rowID = id(row)
             if visibleIDs.contains(rowID) {
@@ -122,6 +124,34 @@ struct MessageListSelectionProjection<ID: Hashable> {
             }
         }
         self.entries = entries
+        representativesByThreadKey = representatives
+    }
+
+    /// Incrementally registers newly appended tail rows in O(sourceRows.count).
+    mutating func appendTail<Row>(
+        sourceRows: [Row],
+        visibleRows: [Row],
+        id: (Row) -> ID,
+        threadKey: (Row) -> String?,
+        canExpand: (String) -> Bool = { _ in true }
+    ) {
+        let visibleIDs = Set(visibleRows.map(id))
+        for row in visibleRows {
+            if let key = threadKey(row), representativesByThreadKey[key] == nil {
+                representativesByThreadKey[key] = id(row)
+            }
+        }
+        for row in sourceRows {
+            let rowID = id(row)
+            if visibleIDs.contains(rowID) {
+                entries[rowID] = Entry(representativeID: rowID, expandableThreadKey: nil)
+            } else if let key = threadKey(row), let representative = representativesByThreadKey[key] {
+                entries[rowID] = Entry(
+                    representativeID: representative,
+                    expandableThreadKey: canExpand(key) ? key : nil
+                )
+            }
+        }
     }
 
     func visibleID(for selectedID: ID?, expandedThreadIDs: Set<String>) -> ID? {

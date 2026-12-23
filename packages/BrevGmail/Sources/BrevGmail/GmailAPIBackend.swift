@@ -125,7 +125,18 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
     /// The background network pass when `connect()` returned early on a
     /// warm cache. Cancelled by `disconnect()`.
     private var initialSyncTask: Task<Void, Never>?
+    private static let headerFTSDocIDLock = NSLock()
+    private nonisolated(unsafe) static var nextHeaderFTSDocIDValue: Int64 = 1
+    private static func allocateHeaderFTSDocID() -> Int64 {
+        headerFTSDocIDLock.withLock {
+            let id = nextHeaderFTSDocIDValue
+            nextHeaderFTSDocIDValue &+= 1
+            return id
+        }
+    }
+
     private struct CachedHeaderIndexEntry: Sendable {
+        var ftsDocID: Int64
         let messageID: String
         let labelIDs: Set<String>
         let header: MessageHeader
@@ -135,7 +146,27 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         let normalizedFromEmail: String
         let normalizedFromName: String
         let normalizedRecipients: String
-        let normalizedAllText: String
+
+        var ftsDocument: GmailInMemoryFTSIndex.HeaderDocument {
+            let sender = normalizedFromName.isEmpty
+                ? normalizedFromEmail
+                : "\(normalizedFromEmail)\u{1F}\(normalizedFromName)"
+            return GmailInMemoryFTSIndex.HeaderDocument(
+                docID: ftsDocID,
+                subject: normalizedSubject,
+                snippet: normalizedSnippet,
+                sender: sender,
+                recipients: normalizedRecipients
+            )
+        }
+
+        func hasSameSearchableHeaderText(as other: CachedHeaderIndexEntry) -> Bool {
+            normalizedSubject == other.normalizedSubject
+                && normalizedSnippet == other.normalizedSnippet
+                && normalizedFromEmail == other.normalizedFromEmail
+                && normalizedFromName == other.normalizedFromName
+                && normalizedRecipients == other.normalizedRecipients
+        }
 
         static func make(
             from message: GmailMessage,
@@ -172,14 +203,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 }
             }
             let normalizedRecipients = recipientParts.joined(separator: "\u{1F}")
-            let allText = [
-                normalizedSubject,
-                normalizedSnippet,
-                normalizedEmail,
-                normalizedName,
-                normalizedRecipients
-            ].joined(separator: "\u{1F}")
             return CachedHeaderIndexEntry(
+                ftsDocID: GmailAPIBackend.allocateHeaderFTSDocID(),
                 messageID: message.id,
                 labelIDs: Set(message.labelIDs),
                 header: header,
@@ -188,8 +213,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 normalizedSnippet: normalizedSnippet,
                 normalizedFromEmail: normalizedEmail,
                 normalizedFromName: normalizedName,
-                normalizedRecipients: normalizedRecipients,
-                normalizedAllText: allText
+                normalizedRecipients: normalizedRecipients
             )
         }
 
@@ -223,7 +247,18 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         func matches(_ prepared: PreparedSearchQuery, effectiveFolderID: String) -> Bool {
             guard matchesMetadata(prepared, effectiveFolderID: effectiveFolderID) else { return false }
             guard !prepared.normalizedText.isEmpty else { return true }
-            return SearchTextNormalizer.containsNormalized(normalizedAllText, needle: prepared.normalizedText)
+            let needle = prepared.normalizedText
+            if prepared.normalizedFrom == needle {
+                // Sender already verified in matchesMetadata.
+                return true
+            }
+            return SearchTextNormalizer.containsNormalized(normalizedSubject, needle: needle)
+                || SearchTextNormalizer.containsNormalized(normalizedSnippet, needle: needle)
+                || SearchTextNormalizer.containsNormalized(normalizedFromEmail, needle: needle)
+                || (!normalizedFromName.isEmpty
+                    && SearchTextNormalizer.containsNormalized(normalizedFromName, needle: needle))
+                || (!normalizedRecipients.isEmpty
+                    && SearchTextNormalizer.containsNormalized(normalizedRecipients, needle: needle))
         }
     }
 
@@ -247,31 +282,51 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         var indexByMessageID: [String: Int]
         var senderBuckets: [CachedSenderBucket]
         var bucketIndexBySender: [CachedSenderKey: Int]
+        var bucketIndicesByEmail: [String: [Int]] = [:]
+        let ftsIndex: GmailInMemoryFTSIndex?
+        var entryIndexByDocID: [Int64: Int] = [:]
+        var inlineBodyIndices: [Int] = []
 
-        mutating func applyDelta(
-            upsertedMessages: [GmailMessage],
+        private static func precedes(_ lhs: CachedHeaderIndexEntry, _ rhs: CachedHeaderIndexEntry) -> Bool {
+            lhs.header.date == rhs.header.date
+                ? lhs.messageID > rhs.messageID
+                : lhs.header.date > rhs.header.date
+        }
+
+        mutating func applyPreparedDelta(
+            upsertedEntries: [CachedHeaderIndexEntry],
             removedMessageIDs: [String],
-            labels: [GmailLabel],
-            labelNameByID: [String: String],
             newVersion: UInt64
         ) {
             var needsBucketRebuild = false
-            var insertedNewEntries = false
+            var insertedNewEntries: [CachedHeaderIndexEntry] = []
+            var reorderedExisting = false
             var removedSet = Set<String>()
-            for id in removedMessageIDs where indexByMessageID[id] != nil {
-                removedSet.insert(id)
+            var removedDocIDs: [Int64] = []
+            var ftsUpsertsByDocID: [Int64: GmailInMemoryFTSIndex.HeaderDocument] = [:]
+            for id in removedMessageIDs {
+                if let existingIdx = indexByMessageID[id], removedSet.insert(id).inserted {
+                    removedDocIDs.append(entries[existingIdx].ftsDocID)
+                }
             }
-            for message in upsertedMessages {
-                let entry = CachedHeaderIndexEntry.make(
-                    from: message,
-                    labels: labels,
-                    labelNameByID: labelNameByID
-                )
-                if let existingIdx = indexByMessageID[message.id] {
+            for var entry in upsertedEntries {
+                if removedSet.contains(entry.messageID) {
+                    removedSet.remove(entry.messageID)
+                }
+                if let existingIdx = indexByMessageID[entry.messageID] {
                     let oldEntry = entries[existingIdx]
+                    entry.ftsDocID = oldEntry.ftsDocID
                     entries[existingIdx] = entry
+                    removedDocIDs.removeAll { $0 == oldEntry.ftsDocID }
+                    if !oldEntry.hasSameSearchableHeaderText(as: entry) {
+                        ftsUpsertsByDocID[entry.ftsDocID] = entry.ftsDocument
+                    }
+                    if oldEntry.header.date != entry.header.date {
+                        reorderedExisting = true
+                    }
                     if oldEntry.normalizedFromEmail != entry.normalizedFromEmail
-                        || oldEntry.normalizedFromName != entry.normalizedFromName {
+                        || oldEntry.normalizedFromName != entry.normalizedFromName
+                        || oldEntry.hasInlineBodyContent != entry.hasInlineBodyContent {
                         needsBucketRebuild = true
                     }
                 } else {
@@ -281,25 +336,50 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                             continue
                         }
                     }
-                    entries.append(entry)
-                    insertedNewEntries = true
+                    insertedNewEntries.append(entry)
+                    ftsUpsertsByDocID[entry.ftsDocID] = entry.ftsDocument
                 }
             }
             if !removedSet.isEmpty {
                 entries.removeAll { removedSet.contains($0.messageID) }
                 needsBucketRebuild = true
             }
-            if insertedNewEntries {
-                entries.sort { lhs, rhs in
-                    lhs.header.date == rhs.header.date
-                        ? lhs.messageID > rhs.messageID
-                        : lhs.header.date > rhs.header.date
+            if !insertedNewEntries.isEmpty || reorderedExisting {
+                if !reorderedExisting, insertedNewEntries.count <= 16 {
+                    // Binary-search insert small live-sync batches without re-sorting 100,000 entries.
+                    for entry in insertedNewEntries {
+                        var low = 0
+                        var high = entries.count
+                        while low < high {
+                            let mid = (low + high) / 2
+                            if Self.precedes(entry, entries[mid]) {
+                                high = mid
+                            } else {
+                                low = mid + 1
+                            }
+                        }
+                        entries.insert(entry, at: low)
+                    }
+                } else {
+                    entries.append(contentsOf: insertedNewEntries)
+                    entries.sort(by: Self.precedes)
                 }
                 if entries.count > GmailAPIBackend.maxIndexedHeaders {
+                    for trimmed in entries[GmailAPIBackend.maxIndexedHeaders...] {
+                        if ftsUpsertsByDocID.removeValue(forKey: trimmed.ftsDocID) == nil {
+                            removedDocIDs.append(trimmed.ftsDocID)
+                        }
+                    }
                     entries.removeLast(entries.count - GmailAPIBackend.maxIndexedHeaders)
                     isComplete = false
                 }
                 needsBucketRebuild = true
+            }
+            if !removedDocIDs.isEmpty || !ftsUpsertsByDocID.isEmpty {
+                ftsIndex?.applyHeaderDelta(
+                    removedDocIDs: removedDocIDs,
+                    upsertedDocuments: Array(ftsUpsertsByDocID.values)
+                )
             }
             if needsBucketRebuild {
                 oldestHeaderDate = entries.last?.header.date
@@ -309,12 +389,36 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             version = newVersion
         }
 
-        private mutating func rebuildLookups() {
+        mutating func applyDelta(
+            upsertedMessages: [GmailMessage],
+            removedMessageIDs: [String],
+            labels: [GmailLabel],
+            labelNameByID: [String: String],
+            newVersion: UInt64
+        ) {
+            let preparedEntries = upsertedMessages.map {
+                CachedHeaderIndexEntry.make(from: $0, labels: labels, labelNameByID: labelNameByID)
+            }
+            applyPreparedDelta(
+                upsertedEntries: preparedEntries,
+                removedMessageIDs: removedMessageIDs,
+                newVersion: newVersion
+            )
+        }
+
+        mutating func rebuildLookups() {
             indexByMessageID.removeAll(keepingCapacity: true)
+            entryIndexByDocID.removeAll(keepingCapacity: true)
+            inlineBodyIndices.removeAll(keepingCapacity: true)
             senderBuckets.removeAll(keepingCapacity: true)
             bucketIndexBySender.removeAll(keepingCapacity: true)
+            bucketIndicesByEmail.removeAll(keepingCapacity: true)
             for (idx, entry) in entries.enumerated() {
                 indexByMessageID[entry.messageID] = idx
+                entryIndexByDocID[entry.ftsDocID] = idx
+                if entry.hasInlineBodyContent {
+                    inlineBodyIndices.append(idx)
+                }
                 let senderKey = CachedSenderKey(
                     normalizedEmail: entry.normalizedFromEmail,
                     normalizedName: entry.normalizedFromName
@@ -322,7 +426,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 if let bucketIdx = bucketIndexBySender[senderKey] {
                     senderBuckets[bucketIdx].indices.append(idx)
                 } else {
-                    bucketIndexBySender[senderKey] = senderBuckets.count
+                    let newBucketIdx = senderBuckets.count
+                    bucketIndexBySender[senderKey] = newBucketIdx
+                    bucketIndicesByEmail[entry.normalizedFromEmail, default: []].append(newBucketIdx)
                     senderBuckets.append(CachedSenderBucket(
                         normalizedEmail: entry.normalizedFromEmail,
                         normalizedName: entry.normalizedFromName,
@@ -333,15 +439,18 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         }
     }
 
-    private static let maxIndexedHeaders = 25000
+    private static let maxIndexedHeaders = 100_000
     private static let maxSearchMetadataCacheEntries = 1000
-    private static let maxCachedBodySearchEntries = 1000
+    private static let maxCachedBodySearchEntries = 10000
+    private static let maxCachedBodySearchUTF8Bytes = 64 * 1024 * 1024
     private static let bodySearchBatchSize = 200
 
     private var cachedHeaderIndex: CachedHeaderIndex?
     private var headerIndexWarmTask: (version: UInt64, task: Task<CachedHeaderIndex, Error>)?
-    private var cachedBodySearchText: [String: String] = [:]
-    private var cachedBodySearchTextOrder: [String] = []
+    private let bodySearchFTSIndex = GmailInMemoryBodyFTSIndex(
+        maxEntries: GmailAPIBackend.maxCachedBodySearchEntries,
+        maxTotalUTF8Bytes: GmailAPIBackend.maxCachedBodySearchUTF8Bytes
+    )
     private var searchMetadataCache: [String: GmailMessage] = [:]
     private var searchMetadataCacheOrder: [String] = []
     /// Live fresh-delivery IDs observed by history deltas (ADR-0088).
@@ -772,8 +881,7 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             cachedHeaderIndex = nil
             headerIndexWarmTask?.task.cancel()
             headerIndexWarmTask = nil
-            cachedBodySearchText.removeAll(keepingCapacity: false)
-            cachedBodySearchTextOrder.removeAll(keepingCapacity: false)
+            bodySearchFTSIndex.clear()
             searchMetadataCache.removeAll(keepingCapacity: false)
             searchMetadataCacheOrder.removeAll(keepingCapacity: false)
             let values = Array(subscribers.values)
@@ -1932,26 +2040,31 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             adjustLabelCatalogCounts(for: delta, previousLabelsByMessageID: previousLabelsByMessageID)
         }
         if delta.upsertedLabels.isEmpty, delta.removedLabelIDs.isEmpty {
-            lock.withLock {
-                guard let version = cachedHeaderIndex?.version else { return }
-                // Only advance the cached index in-place when this delta committed
-                // directly on top of the version the index reflects. If a concurrent
-                // reconcile or sibling write landed first, discard the stale index
-                // so the next read rebuilds with all interleaved changes.
-                guard version == transition.before else {
+            let labelsForDelta: ([GmailLabel], [String: String])? = lock.withLock {
+                guard cachedHeaderIndex?.version == transition.before else {
                     cachedHeaderIndex = nil
-                    return
+                    return nil
                 }
                 let labels = labelCatalog
-                let labelNameByID = Self.labelNameMap(from: labels)
-                // Leave the storage unique unless a reader still holds a snapshot.
-                cachedHeaderIndex?.applyDelta(
-                    upsertedMessages: delta.upsertedMessages,
-                    removedMessageIDs: delta.removedMessageIDs,
-                    labels: labels,
-                    labelNameByID: labelNameByID,
-                    newVersion: transition.after
-                )
+                return (labels, Self.labelNameMap(from: labels))
+            }
+            if let (labels, labelNameByID) = labelsForDelta {
+                // Normalize upserted entries outside `lock` so active UI reads
+                // are not stalled by string normalization during delta commits.
+                let preparedEntries = delta.upsertedMessages.map {
+                    CachedHeaderIndexEntry.make(from: $0, labels: labels, labelNameByID: labelNameByID)
+                }
+                lock.withLock {
+                    guard cachedHeaderIndex?.version == transition.before else {
+                        cachedHeaderIndex = nil
+                        return
+                    }
+                    cachedHeaderIndex?.applyPreparedDelta(
+                        upsertedEntries: preparedEntries,
+                        removedMessageIDs: delta.removedMessageIDs,
+                        newVersion: transition.after
+                    )
+                }
             }
         }
         if !delta.removedMessageIDs.isEmpty {
@@ -2017,10 +2130,6 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
         var entries: [CachedHeaderIndexEntry] = []
         entries.reserveCapacity(capped.count)
-        var indexByMessageID: [String: Int] = [:]
-        indexByMessageID.reserveCapacity(capped.count)
-        var bucketIndexBySender: [CachedSenderKey: Int] = [:]
-        var senderBuckets: [CachedSenderBucket] = []
         for message in capped {
             try Task.checkCancellation()
             let entry = CachedHeaderIndexEntry.make(
@@ -2028,35 +2137,25 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 labels: labels,
                 labelNameByID: labelNameByID
             )
-            let idx = entries.count
             entries.append(entry)
-            indexByMessageID[entry.messageID] = idx
-            let senderKey = CachedSenderKey(
-                normalizedEmail: entry.normalizedFromEmail,
-                normalizedName: entry.normalizedFromName
-            )
-            if let bucketIdx = bucketIndexBySender[senderKey] {
-                senderBuckets[bucketIdx].indices.append(idx)
-            } else {
-                bucketIndexBySender[senderKey] = senderBuckets.count
-                senderBuckets.append(CachedSenderBucket(
-                    normalizedEmail: entry.normalizedFromEmail,
-                    normalizedName: entry.normalizedFromName,
-                    indices: [idx]
-                ))
-            }
         }
+        try Task.checkCancellation()
+        let ftsIndex = GmailInMemoryFTSIndex()
+        ftsIndex?.replaceAllHeaders(entries.map(\.ftsDocument))
         let oldest = capped.last
-        return CachedHeaderIndex(
+        var built = CachedHeaderIndex(
             version: version,
             isComplete: isComplete,
             oldestHeaderDate: oldest.map(GmailMessageDateOrdering.projectedDate(of:)),
             oldestMessageID: oldest?.id,
             entries: entries,
-            indexByMessageID: indexByMessageID,
-            senderBuckets: senderBuckets,
-            bucketIndexBySender: bucketIndexBySender
+            indexByMessageID: [:],
+            senderBuckets: [],
+            bucketIndexBySender: [:],
+            ftsIndex: ftsIndex
         )
+        built.rebuildLookups()
+        return built
     }
 
     private func warmCachedHeaderIndex(
@@ -2175,53 +2274,189 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 generation: generation
             )
             try checkSearch(generation)
-            let candidateIndices: [Int]
+
+            var exactFromIndices: [Int]?
+            var usedExactFrom = false
             if let normalizedFrom = prepared.normalizedFrom, !normalizedFrom.isEmpty {
-                // Narrow across unique sender buckets while preserving substring
-                // matching against both sender email and display name.
-                var matched: [Int] = []
-                for bucket in index.senderBuckets
-                    where SearchTextNormalizer.containsNormalized(bucket.normalizedEmail, needle: normalizedFrom)
-                    || (!bucket.normalizedName.isEmpty
-                        && SearchTextNormalizer.containsNormalized(bucket.normalizedName, needle: normalizedFrom)) {
-                    matched.append(contentsOf: bucket.indices)
+                // O(1) exact email bucket lookup when `from` is a full address (e.g. SenderContextLoader),
+                // or short-needle bucket scan when `from` is < 3 Unicode scalars; 3+ scalar substring
+                // `from` queries delegate directly to the FTS5 `sender` column.
+                if normalizedFrom.contains("@"),
+                   let exactBucketIndices = index.bucketIndicesByEmail[normalizedFrom],
+                   !exactBucketIndices.isEmpty {
+                    var matched: [Int] = []
+                    for bucketIdx in exactBucketIndices {
+                        matched.append(contentsOf: index.senderBuckets[bucketIdx].indices)
+                    }
+                    if index.bucketIndicesByEmail.count > exactBucketIndices.count {
+                        let exactSet = Set(exactBucketIndices)
+                        for (bIdx, bucket) in index.senderBuckets.enumerated() where !exactSet.contains(bIdx) {
+                            if (bucket.normalizedEmail.count > normalizedFrom.count
+                                && SearchTextNormalizer.containsNormalized(bucket.normalizedEmail, needle: normalizedFrom))
+                                || (bucket.normalizedName.count >= normalizedFrom.count
+                                    && SearchTextNormalizer.containsNormalized(bucket.normalizedName, needle: normalizedFrom)) {
+                                matched.append(contentsOf: bucket.indices)
+                            }
+                        }
+                    }
+                    exactFromIndices = matched
+                    usedExactFrom = true
+                } else if !GmailInMemoryFTSIndex.supportsTrigramMatch(forNormalized: normalizedFrom)
+                    || index.ftsIndex == nil {
+                    var matched: [Int] = []
+                    for bucket in index.senderBuckets
+                        where SearchTextNormalizer.containsNormalized(bucket.normalizedEmail, needle: normalizedFrom)
+                        || (!bucket.normalizedName.isEmpty
+                            && SearchTextNormalizer.containsNormalized(bucket.normalizedName, needle: normalizedFrom)) {
+                        matched.append(contentsOf: bucket.indices)
+                    }
+                    exactFromIndices = matched
+                    usedExactFrom = true
                 }
-                candidateIndices = matched
-            } else if previewOnly {
-                candidateIndices = Array(0 ..< min(index.entries.count, 500))
-            } else {
-                candidateIndices = Array(index.entries.indices)
             }
 
+            let checksBodyAndAttachments = !previewOnly
+                && !trimmedText.isEmpty
+                && prepared.normalizedFrom != prepared.normalizedText
             var results: [MessageHeader] = []
             var bodyCandidates: [(messageID: String, header: MessageHeader, hasInlineBody: Bool)] = []
-            for idx in candidateIndices {
-                try Task.checkCancellation()
-                let entry = index.entries[idx]
-                guard scope.includes(entry.labelIDs, folderID: query.folderID) else { continue }
-                let effectiveFolderID = query.folderID ?? entry.header.folderID
-                if entry.matches(prepared, effectiveFolderID: effectiveFolderID) {
-                    let header = effectiveFolderID == entry.header.folderID
-                        ? entry.header
-                        : Self.copyHeader(entry.header, folderID: effectiveFolderID)
-                    results.append(header)
-                } else if !previewOnly, !trimmedText.isEmpty,
-                          entry.matchesMetadata(prepared, effectiveFolderID: effectiveFolderID) {
-                    let header = effectiveFolderID == entry.header.folderID
-                        ? entry.header
-                        : Self.copyHeader(entry.header, folderID: effectiveFolderID)
-                    if attachmentHitIDs.contains(entry.messageID) {
+            var cachedBodyIDs: Set<String>?
+
+            if checksBodyAndAttachments,
+               GmailInMemoryFTSIndex.supportsTrigramMatch(forNormalized: prepared.normalizedText),
+               let ftsIndex = index.ftsIndex,
+               let headerDocIDs = ftsIndex.queryHeaderDocIDs(
+                   for: prepared,
+                   includeSenderClause: !usedExactFrom,
+                   includeFreeTextClause: true
+               ) {
+                let exactFromSet = exactFromIndices.map(Set.init)
+                var headerHitIndices: [Int] = []
+                headerHitIndices.reserveCapacity(headerDocIDs.count)
+                for docID in headerDocIDs {
+                    if let idx = index.entryIndexByDocID[docID],
+                       exactFromSet?.contains(idx) ?? true {
+                        headerHitIndices.append(idx)
+                    }
+                }
+                headerHitIndices.sort()
+
+                var matchedMessageIDs = Set<String>()
+                matchedMessageIDs.reserveCapacity(headerHitIndices.count)
+                for idx in headerHitIndices {
+                    try Task.checkCancellation()
+                    let entry = index.entries[idx]
+                    guard scope.includes(entry.labelIDs, folderID: query.folderID) else { continue }
+                    let effectiveFolderID = query.folderID ?? entry.header.folderID
+                    if entry.matches(prepared, effectiveFolderID: effectiveFolderID) {
+                        let header = effectiveFolderID == entry.header.folderID
+                            ? entry.header
+                            : Self.copyHeader(entry.header, folderID: effectiveFolderID)
                         results.append(header)
-                    } else {
-                        bodyCandidates.append((entry.messageID, header, entry.hasInlineBodyContent))
+                        matchedMessageIDs.insert(entry.messageID)
+                    }
+                }
+
+                // O(|attachmentHitIDs|) lookup instead of scanning 100k non-matching headers.
+                for attID in attachmentHitIDs where !matchedMessageIDs.contains(attID) {
+                    guard let idx = index.indexByMessageID[attID],
+                          exactFromSet?.contains(idx) ?? true else { continue }
+                    let entry = index.entries[idx]
+                    guard scope.includes(entry.labelIDs, folderID: query.folderID) else { continue }
+                    let effectiveFolderID = query.folderID ?? entry.header.folderID
+                    if entry.matchesMetadata(prepared, effectiveFolderID: effectiveFolderID) {
+                        let header = effectiveFolderID == entry.header.folderID
+                            ? entry.header
+                            : Self.copyHeader(entry.header, folderID: effectiveFolderID)
+                        results.append(header)
+                        matchedMessageIDs.insert(entry.messageID)
+                    }
+                }
+
+                // Only messages that actually have cached or inline bodies can match via body text.
+                let ids = try await acceleratedStore.cachedBodyMessageIDs(accountID: account.id)
+                cachedBodyIDs = ids
+                if !ids.isEmpty || !index.inlineBodyIndices.isEmpty {
+                    var bodyIndexSet = Set<Int>(index.inlineBodyIndices)
+                    for bodyID in ids where !matchedMessageIDs.contains(bodyID) {
+                        if let idx = index.indexByMessageID[bodyID] {
+                            bodyIndexSet.insert(idx)
+                        }
+                    }
+                    for idx in bodyIndexSet.sorted() where exactFromSet?.contains(idx) ?? true {
+                        try Task.checkCancellation()
+                        let entry = index.entries[idx]
+                        guard !matchedMessageIDs.contains(entry.messageID),
+                              scope.includes(entry.labelIDs, folderID: query.folderID) else { continue }
+                        let effectiveFolderID = query.folderID ?? entry.header.folderID
+                        if entry.matchesMetadata(prepared, effectiveFolderID: effectiveFolderID) {
+                            let header = effectiveFolderID == entry.header.folderID
+                                ? entry.header
+                                : Self.copyHeader(entry.header, folderID: effectiveFolderID)
+                            bodyCandidates.append((entry.messageID, header, entry.hasInlineBodyContent))
+                        }
+                    }
+                }
+            } else {
+                let ftsDocIDs = index.ftsIndex?.queryHeaderDocIDs(
+                    for: prepared,
+                    includeSenderClause: !usedExactFrom,
+                    includeFreeTextClause: !checksBodyAndAttachments
+                )
+                let candidateIndices: [Int]
+                if let ftsDocIDs {
+                    let exactFromSet = exactFromIndices.map(Set.init)
+                    var mapped: [Int] = []
+                    mapped.reserveCapacity(ftsDocIDs.count)
+                    for docID in ftsDocIDs {
+                        if let idx = index.entryIndexByDocID[docID],
+                           exactFromSet?.contains(idx) ?? true {
+                            mapped.append(idx)
+                        }
+                    }
+                    mapped.sort()
+                    candidateIndices = mapped
+                } else if let exactFromIndices {
+                    candidateIndices = exactFromIndices
+                } else if previewOnly {
+                    candidateIndices = Array(0 ..< min(index.entries.count, 500))
+                } else {
+                    candidateIndices = Array(index.entries.indices)
+                }
+
+                for idx in candidateIndices {
+                    try Task.checkCancellation()
+                    let entry = index.entries[idx]
+                    guard scope.includes(entry.labelIDs, folderID: query.folderID) else { continue }
+                    let effectiveFolderID = query.folderID ?? entry.header.folderID
+                    if entry.matches(prepared, effectiveFolderID: effectiveFolderID) {
+                        let header = effectiveFolderID == entry.header.folderID
+                            ? entry.header
+                            : Self.copyHeader(entry.header, folderID: effectiveFolderID)
+                        results.append(header)
+                    } else if checksBodyAndAttachments,
+                              entry.matchesMetadata(prepared, effectiveFolderID: effectiveFolderID) {
+                        let header = effectiveFolderID == entry.header.folderID
+                            ? entry.header
+                            : Self.copyHeader(entry.header, folderID: effectiveFolderID)
+                        if attachmentHitIDs.contains(entry.messageID) {
+                            results.append(header)
+                        } else {
+                            bodyCandidates.append((entry.messageID, header, entry.hasInlineBodyContent))
+                        }
                     }
                 }
             }
 
-            var cachedBodyIDs: Set<String>?
             if !bodyCandidates.isEmpty {
-                let ids = try await acceleratedStore.cachedBodyMessageIDs(accountID: account.id)
-                cachedBodyIDs = ids
+                let ids: Set<String>
+                if let cachedBodyIDs {
+                    ids = cachedBodyIDs
+                } else {
+                    let loadedIDs = try await acceleratedStore.cachedBodyMessageIDs(accountID: account.id)
+                    cachedBodyIDs = loadedIDs
+                    ids = loadedIDs
+                }
                 let matchedBodies = try await filterBodyCandidates(
                     bodyCandidates,
                     cachedBodyIDs: ids,
@@ -2371,18 +2606,18 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         let eligible = candidates.filter { $0.hasInlineBody || cachedBodyIDs.contains($0.messageID) }
         guard !eligible.isEmpty else { return [] }
 
+        let needle = prepared.normalizedText
+        let indexedOutcome = bodySearchFTSIndex.searchIndexed(
+            needle: needle,
+            candidateMessageIDs: eligible.map(\.messageID)
+        )
         var matched: [MessageHeader] = []
         var uncached: [(messageID: String, header: MessageHeader, hasInlineBody: Bool)] = []
-        let needle = prepared.normalizedText
-        lock.withLock {
-            for item in eligible {
-                if let normalizedText = cachedBodySearchText[item.messageID] {
-                    if SearchTextNormalizer.containsNormalized(normalizedText, needle: needle) {
-                        matched.append(item.header)
-                    }
-                } else {
-                    uncached.append(item)
-                }
+        for item in eligible {
+            if indexedOutcome.matchedIDs.contains(item.messageID) {
+                matched.append(item.header)
+            } else if indexedOutcome.unindexedIDs.contains(item.messageID) {
+                uncached.append(item)
             }
         }
         guard !uncached.isEmpty else { return matched }
@@ -2448,54 +2683,36 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
 
     private func cacheNormalizedBodySearchText(for body: MessageBody) {
         let normalized = Self.normalizedBodySearchText(from: body)
-        lock.withLock {
-            insertBodySearchTextLocked(messageID: body.messageID, normalizedText: normalized)
-        }
+        bodySearchFTSIndex.upsert(messageID: body.messageID, normalizedText: normalized)
     }
 
     private func storeNormalizedBodySearchTextBatch(_ batch: [(String, String)], generation: UUID) {
-        lock.withLock {
-            guard connectionGeneration == generation else { return }
-            for (messageID, normalized) in batch {
-                insertBodySearchTextLocked(messageID: messageID, normalizedText: normalized)
-            }
-        }
+        let isActive = lock.withLock { connectionGeneration == generation }
+        guard isActive else { return }
+        bodySearchFTSIndex.upsertBatch(
+            batch.map { (messageID: $0.0, normalizedText: $0.1) }
+        )
     }
 
     private func evictCachedBodySearchText(messageIDs: Set<String>) {
         guard !messageIDs.isEmpty else { return }
-        lock.withLock {
-            for id in messageIDs {
-                cachedBodySearchText.removeValue(forKey: id)
-            }
-            cachedBodySearchTextOrder.removeAll { messageIDs.contains($0) }
-        }
-    }
-
-    private func insertBodySearchTextLocked(messageID: String, normalizedText: String) {
-        if cachedBodySearchText[messageID] == nil {
-            cachedBodySearchTextOrder.append(messageID)
-            if cachedBodySearchTextOrder.count > Self.maxCachedBodySearchEntries {
-                let evicted = cachedBodySearchTextOrder.removeFirst()
-                cachedBodySearchText.removeValue(forKey: evicted)
-            }
-        }
-        cachedBodySearchText[messageID] = normalizedText
+        bodySearchFTSIndex.remove(messageIDs: messageIDs)
     }
 
     private func cachedBodyMatchesQuery(
         messageID: MessageHeader.ID,
         prepared: PreparedSearchQuery
     ) async -> Bool {
-        if let cached = lock.withLock({ cachedBodySearchText[messageID] }) {
-            return cached.contains(prepared.normalizedText)
+        if let matched = bodySearchFTSIndex.matchesIfIndexed(
+            messageID: messageID,
+            needle: prepared.normalizedText
+        ) {
+            return matched
         }
         guard let body = await cachedBody(for: messageID, sourceID: nil) else { return false }
         let normalized = Self.normalizedBodySearchText(from: body)
-        lock.withLock {
-            insertBodySearchTextLocked(messageID: messageID, normalizedText: normalized)
-        }
-        return normalized.contains(prepared.normalizedText)
+        bodySearchFTSIndex.upsert(messageID: messageID, normalizedText: normalized)
+        return SearchTextNormalizer.containsNormalized(normalized, needle: prepared.normalizedText)
     }
 
     private func cachedSearchMetadata(for messageID: String, generation: UUID) -> GmailMessage? {

@@ -12,6 +12,13 @@
 
 import Foundation
 
+public extension Notification.Name {
+    /// Posted when `SignInCodeSettings` updates per-account sign-in code consent.
+    static let brevSignInCodeSettingsDidChange = Notification.Name(
+        "eu.brevmail.settings.signInCode.changed"
+    )
+}
+
 /// Device-local consent only, never provider eligibility or permission to read mail.
 /// Deliberately excluded from settings backups and preference sync (ADR-0088).
 public struct SignInCodeSettings: Equatable, Sendable {
@@ -134,6 +141,7 @@ public struct SignInCodeSettings: Equatable, Sendable {
         }
         if defaults === UserDefaults.standard {
             NotificationCenter.default.post(name: .brevNotificationSettingsDidChange, object: nil)
+            NotificationCenter.default.post(name: .brevSignInCodeSettingsDidChange, object: nil)
         }
     }
 

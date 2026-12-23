@@ -29,6 +29,7 @@ BrevMail MailContextColumnSnapshotTests
 BrevMail MailRootStatusRailSnapshotTests
 BrevMail MailSearchStatusSnapshotTests
 BrevMail MailUndoToastSnapshotTests
+BrevMail MegaThreadConversationSnapshotTests
 BrevMail MessageAttachmentCardSnapshotTests
 BrevMail MessageListRefreshSnapshotTests
 BrevMail MessageListRowSnapshotTests

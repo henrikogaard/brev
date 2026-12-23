@@ -322,13 +322,45 @@ public final class MailNavigationState {
     public var currentFolderHeaders: [MessageHeader] {
         didSet {
             if !isUpdatingHeaderMetadata,
-               !currentFolderHeaders.sharesRetainedBuffer(with: oldValue) { headerIndexByIDCache = nil }
+               !currentFolderHeaders.sharesRetainedBuffer(with: oldValue) {
+                if var existingIndex = headerIndexByIDCache,
+                   isAppendingCurrentFolderHeadersTail || Self.hasIdenticalIDPrefix(oldValue, in: currentFolderHeaders) {
+                    for position in oldValue.count ..< currentFolderHeaders.count {
+                        let id = currentFolderHeaders[position].id
+                        if existingIndex[id] == nil {
+                            existingIndex[id] = position
+                        }
+                    }
+                    headerIndexByIDCache = existingIndex
+                } else {
+                    headerIndexByIDCache = nil
+                }
+            }
             let nonEmpty = !currentFolderHeaders.isEmpty
             if nonEmpty != hasCurrentFolderHeaders {
                 hasCurrentFolderHeaders = nonEmpty
             }
             syncSelectedHeader()
         }
+    }
+
+    private static func hasIdenticalIDPrefix(
+        _ prefix: [MessageHeader],
+        in candidate: [MessageHeader]
+    ) -> Bool {
+        guard !prefix.isEmpty, candidate.count > prefix.count else { return false }
+        for index in prefix.indices where prefix[index].id != candidate[index].id {
+            return false
+        }
+        return true
+    }
+
+    /// Appends a tail page to `currentFolderHeaders` while extending `headerIndexByIDCache` in `O(tail.count)`.
+    public func appendCurrentFolderHeaders(_ tail: [MessageHeader]) {
+        guard !tail.isEmpty else { return }
+        isAppendingCurrentFolderHeadersTail = true
+        defer { isAppendingCurrentFolderHeadersTail = false }
+        currentFolderHeaders.append(contentsOf: tail)
     }
 
     /// Lightweight presence flag updated only when `currentFolderHeaders` transitions
@@ -343,6 +375,7 @@ public final class MailNavigationState {
 
     @ObservationIgnored private var isUpdatingHeaderMetadata = false
     @ObservationIgnored private var isUpdatingUnrelatedThreadMetadata = false
+    @ObservationIgnored private var isAppendingCurrentFolderHeadersTail = false
 
     private func currentFolderIndex(of id: MessageHeader.ID) -> Int? {
         if headerIndexByIDCache == nil {

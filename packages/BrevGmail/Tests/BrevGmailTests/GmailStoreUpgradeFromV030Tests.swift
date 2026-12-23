@@ -40,7 +40,7 @@ struct GmailStoreUpgradeFromV030Tests {
                 let cipher = try LocalStoreCipher(rawKeyData: Data(repeating: byte, count: 32))
                 var losses: [LocalStoreRecoveryLoss] = []
                 let store = try SQLiteGmailAccountStore(databaseURL: url, cipher: cipher) { losses += $0 }
-                #expect(try Self.scalar(url, "PRAGMA user_version;") == 8)
+                #expect(try Self.scalar(url, "PRAGMA user_version;") == 9)
                 #expect(try tables.map { try Self.scalar(url, "SELECT COUNT(*) FROM \($0);") } == before)
                 #expect(losses.isEmpty)
                 try await expectMail(in: store)

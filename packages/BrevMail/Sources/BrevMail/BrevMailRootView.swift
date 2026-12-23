@@ -491,6 +491,7 @@ public struct BrevMailRootView: View {
     @State private var hasPromptedNotificationAuthorization = false
     @State private var badgeUpdater = UnreadBadgeUpdater()
     @State private var widgetSnapshotPublishTask: Task<Void, Never>?
+    @State private var readerWebViewRecycler = ThreadWebViewStoreRecycler()
     private static let widgetSnapshotPublishDelay: Duration = .milliseconds(1500)
     private static let todayDigestHeaderLimit = 500
     private static let todaySignInCodeHeaderLimit = 25
@@ -1083,7 +1084,7 @@ public struct BrevMailRootView: View {
                 cachedLocalMessageWorkflowState = LocalMessageWorkflowStateStorage.decode(data) ?? .defaults
                 scheduleWorkflowSnoozeReconciliation()
             }
-            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: .brevLocalMessageWorkflowStateDidChange)) { _ in
                 let data = settingsStore.data(forKey: LocalMessageWorkflowStateStorage.storageKey) ?? Data()
                 if data != localMessageWorkflowStateData { localMessageWorkflowStateData = data }
             }
@@ -2942,6 +2943,7 @@ public struct BrevMailRootView: View {
         // so install the owner here as well as on the root command context.
         .environment(\.localMessageWorkflowReaderState, localMessageWorkflowStateBinding.wrappedValue)
         .environment(\.relatedConversationController, relatedConversation)
+        .environment(\.readerWebViewStoreRecycler, readerWebViewRecycler)
         .readerCommandHandler(handleDetachedMessageCommand)
         #if os(iOS)
             // The phone reader has no coverage bar: its overflow menu carries the
@@ -3691,13 +3693,16 @@ public struct BrevMailRootView: View {
     private var splitDetailPane: some View {
         #if os(iOS)
         if horizontalSizeClass == .compact {
-            // The system clears `compactReaderHeader` when the pop finishes; the
-            // retained selection keeps the screen populated during an
-            // interactive swipe back.
-            if let header = compactReaderHeader ?? navigation.selectedHeader {
-                compactReadingPaneDetailPane(fallbackHeader: header)
-            } else {
-                Color.clear.brevMailPaneSurface(.content)
+            // Isolate `navigation.selectedHeader` inside `ObservationScope` on
+            // iPhone just like `readingPaneDetailPane` does on iPad/macOS so
+            // pushing or popping a message never invalidates `FolderSidebar`
+            // or `MessageListView` mid-transition.
+            ObservationScope {
+                if let header = compactReaderHeader ?? navigation.selectedHeader {
+                    compactReadingPaneDetailPane(fallbackHeader: header)
+                } else {
+                    Color.clear.brevMailPaneSurface(.content)
+                }
             }
         } else {
             readingPaneDetailPane

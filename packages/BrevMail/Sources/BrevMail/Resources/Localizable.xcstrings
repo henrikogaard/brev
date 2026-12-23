@@ -16484,6 +16484,47 @@
         }
       }
     },
+    "Show %lld earlier messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Show %lld earlier message"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Show %lld earlier messages"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Vis %lld tidligere melding"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Vis %lld tidligere meldinger"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "Show All": {
       "extractionState": "manual",
       "localizations": {

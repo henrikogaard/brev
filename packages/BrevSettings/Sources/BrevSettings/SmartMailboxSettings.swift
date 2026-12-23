@@ -150,8 +150,8 @@ public struct SmartMailboxSettings: Codable, Equatable, Sendable {
     private nonisolated(unsafe) static var decodedCache: [Data: SmartMailboxSettings] = [:]
     private static let maxCacheEntries = 16
 
-    public static func load(from defaults: UserDefaults = .standard) -> SmartMailboxSettings {
-        guard let data = defaults.data(forKey: Key.mailboxes) else {
+    public static func decode(from data: Data) -> SmartMailboxSettings {
+        guard !data.isEmpty else {
             return .defaults
         }
         if let cached = cacheLock.withLock({ decodedCache[data] }) {
@@ -165,6 +165,13 @@ public struct SmartMailboxSettings: Codable, Equatable, Sendable {
             decodedCache[data] = decoded
         }
         return decoded
+    }
+
+    public static func load(from defaults: UserDefaults = .standard) -> SmartMailboxSettings {
+        guard let data = defaults.data(forKey: Key.mailboxes) else {
+            return .defaults
+        }
+        return decode(from: data)
     }
 
     public func save(to defaults: UserDefaults = .standard) {

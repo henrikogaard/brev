@@ -31,15 +31,28 @@ final class ThreadConversationRenderPool {
     /// Matches `MailConcurrentWork`'s parallelism: enough to pipeline fetches
     /// without flooding the backend on mass expansion.
     nonisolated static let defaultBodyLoadPermits = 4
+    /// Maximum live mounted `WKWebView` cards allowed simultaneously inside one
+    /// conversation during mega-thread "Expand All"; cards beyond this window
+    /// retain their exact measured height and rendered body while relinquishing
+    /// their WebKit view until scrolled back into focus.
+    nonisolated static let defaultActiveWebViewLimit = 16
+    nonisolated static let defaultCachedBodyCapacity = 250
 
     private let webViewStoreCapacity: Int
     private let bodyLoadPermitCount: Int
+    private let activeWebViewLimit: Int
+    private let cachedBodyCapacity: Int
     private var stores: [MessageHeader.ID: HTMLBodyWebViewStore] = [:]
     /// Checkout order, oldest first; the head is the eviction candidate.
     private var checkoutOrder: [MessageHeader.ID] = []
     private var activeBodyLoads = 0
     private var bodyLoadWaiters: [BodyLoadWaiter] = []
     private var bodyLoadWaiterSequence = 0
+    private var measuredHeightsByMessageID: [MessageHeader.ID: CGFloat] = [:]
+    private var cachedBodiesByMessageID: [MessageHeader.ID: RenderedBody] = [:]
+    private var cachedBodyOrder: [MessageHeader.ID] = []
+    private var activeWebViewOrder: [MessageHeader.ID] = []
+    private var activeWebViewDemotionHandlers: [MessageHeader.ID: () -> Void] = [:]
 
     private struct BodyLoadWaiter {
         let id: Int
@@ -48,17 +61,79 @@ final class ThreadConversationRenderPool {
 
     init(
         webViewStoreCapacity: Int = ThreadConversationRenderPool.defaultWebViewStoreCapacity,
-        bodyLoadPermits: Int = ThreadConversationRenderPool.defaultBodyLoadPermits
+        bodyLoadPermits: Int = ThreadConversationRenderPool.defaultBodyLoadPermits,
+        activeWebViewLimit: Int = ThreadConversationRenderPool.defaultActiveWebViewLimit,
+        cachedBodyCapacity: Int = ThreadConversationRenderPool.defaultCachedBodyCapacity
     ) {
         self.webViewStoreCapacity = max(1, webViewStoreCapacity)
         bodyLoadPermitCount = max(1, bodyLoadPermits)
+        self.activeWebViewLimit = max(1, activeWebViewLimit)
+        self.cachedBodyCapacity = max(1, cachedBodyCapacity)
     }
 
     /// Number of stores currently tracked by the pool (testing hook).
     var pooledStoreCount: Int { stores.count }
 
+    /// Number of live mounted WebKit owners registered in the residency window.
+    var activeWebViewCount: Int { activeWebViewOrder.count }
+
     /// Number of callers currently suspended waiting for a body-load permit.
     var waitingBodyLoadCount: Int { bodyLoadWaiters.count }
+
+    /// Remembers the last measured WebKit document height for `messageID` so
+    /// remounting or demoting an expanded card in a mega-thread preserves scroll geometry.
+    func recordMeasuredHeight(_ height: CGFloat, for messageID: MessageHeader.ID) {
+        guard height > 0 else { return }
+        measuredHeightsByMessageID[messageID] = height
+    }
+
+    func measuredHeight(for messageID: MessageHeader.ID) -> CGFloat? {
+        measuredHeightsByMessageID[messageID]
+    }
+
+    /// Caches a processed `RenderedBody` across `LazyVStack` card recycling so scrolling
+    /// a 100-message thread never re-fetches or re-parses an already-rendered message.
+    func cacheRenderedBody(_ body: RenderedBody, for messageID: MessageHeader.ID) {
+        if cachedBodiesByMessageID[messageID] != nil {
+            cachedBodyOrder.removeAll { $0 == messageID }
+        } else if cachedBodyOrder.count >= cachedBodyCapacity, let evicted = cachedBodyOrder.first {
+            cachedBodyOrder.removeFirst()
+            cachedBodiesByMessageID.removeValue(forKey: evicted)
+        }
+        cachedBodiesByMessageID[messageID] = body
+        cachedBodyOrder.append(messageID)
+    }
+
+    func cachedRenderedBody(for messageID: MessageHeader.ID) -> RenderedBody? {
+        cachedBodiesByMessageID[messageID]
+    }
+
+    /// Registers `messageID` as holding a live mounted `WKWebView`, demoting the
+    /// least-recently-used active card if concurrent live WebViews exceed `activeWebViewLimit`.
+    func registerActiveWebView(for messageID: MessageHeader.ID, onDemote: @escaping () -> Void) {
+        activeWebViewOrder.removeAll { $0 == messageID }
+        activeWebViewOrder.append(messageID)
+        activeWebViewDemotionHandlers[messageID] = onDemote
+        while activeWebViewOrder.count > activeWebViewLimit {
+            let evictedID = activeWebViewOrder.removeFirst()
+            guard evictedID != messageID else { break }
+            let handler = activeWebViewDemotionHandlers.removeValue(forKey: evictedID)
+            handler?()
+        }
+    }
+
+    func unregisterActiveWebView(for messageID: MessageHeader.ID) {
+        activeWebViewOrder.removeAll { $0 == messageID }
+        activeWebViewDemotionHandlers.removeValue(forKey: messageID)
+    }
+
+    func clearConversationCaches() {
+        measuredHeightsByMessageID.removeAll(keepingCapacity: false)
+        cachedBodiesByMessageID.removeAll(keepingCapacity: false)
+        cachedBodyOrder.removeAll(keepingCapacity: false)
+        activeWebViewOrder.removeAll(keepingCapacity: false)
+        activeWebViewDemotionHandlers.removeAll(keepingCapacity: false)
+    }
 
     /// Returns the pooled store for `messageID`, evicting and releasing the
     /// least-recently-used slot once the pool is full. The returned store

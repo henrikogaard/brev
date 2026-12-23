@@ -342,7 +342,7 @@ public final class BackgroundRecentIndexingCoordinator {
         guard activeTask == nil else { return }
         activeGeneration &+= 1
         let generation = activeGeneration
-        activeTask = Task<Void, Never> { @MainActor [weak self] in
+        activeTask = Task<Void, Never>(priority: .utility) { @MainActor [weak self] in
             await self?.executeBacklog(generation: generation)
         }
     }

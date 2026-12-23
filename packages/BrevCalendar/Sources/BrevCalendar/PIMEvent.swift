@@ -624,7 +624,6 @@ public actor JSONPIMSyncCursorStore: PIMSyncCursorStore {
 private extension JSONEncoder {
     static let pimEventStore: JSONEncoder = {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         return encoder
     }()
