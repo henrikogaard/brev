@@ -323,9 +323,10 @@ public final class MailNavigationState {
         didSet {
             if !isUpdatingHeaderMetadata,
                !currentFolderHeaders.sharesRetainedBuffer(with: oldValue) {
-                let isValidPrefixExtension = isAppendingCurrentFolderHeadersTail
-                    || Self.hasIdenticalIDPrefix(oldValue, in: currentFolderHeaders)
-                if var existingIndex = headerIndexByIDCache, isValidPrefixExtension {
+                let prefixMatch = isAppendingCurrentFolderHeadersTail
+                    ? (matchesIDs: true, matchesThreads: true)
+                    : Self.prefixExtensionMatch(oldValue, in: currentFolderHeaders)
+                if var existingIndex = headerIndexByIDCache, prefixMatch.matchesIDs {
                     for position in oldValue.count ..< currentFolderHeaders.count {
                         let id = currentFolderHeaders[position].id
                         if existingIndex[id] == nil {
@@ -336,7 +337,9 @@ public final class MailNavigationState {
                 } else {
                     headerIndexByIDCache = nil
                 }
-                if var existingThreadIndex = threadIndicesByThreadIDCache, isValidPrefixExtension {
+                if var existingThreadIndex = threadIndicesByThreadIDCache,
+                   prefixMatch.matchesIDs,
+                   prefixMatch.matchesThreads {
                     for position in oldValue.count ..< currentFolderHeaders.count {
                         let threadID = currentFolderHeaders[position].threadID
                         existingThreadIndex[threadID, default: []].append(position)
@@ -356,15 +359,23 @@ public final class MailNavigationState {
         }
     }
 
-    private static func hasIdenticalIDPrefix(
+    private static func prefixExtensionMatch(
         _ prefix: [MessageHeader],
         in candidate: [MessageHeader]
-    ) -> Bool {
-        guard !prefix.isEmpty, candidate.count > prefix.count else { return false }
-        for index in prefix.indices where prefix[index].id != candidate[index].id {
-            return false
+    ) -> (matchesIDs: Bool, matchesThreads: Bool) {
+        guard !prefix.isEmpty, candidate.count > prefix.count else {
+            return (false, false)
         }
-        return true
+        var matchesThreads = true
+        for index in prefix.indices {
+            if prefix[index].id != candidate[index].id {
+                return (false, false)
+            }
+            if matchesThreads, prefix[index].threadID != candidate[index].threadID {
+                matchesThreads = false
+            }
+        }
+        return (true, matchesThreads)
     }
 
     /// Appends a tail page to `currentFolderHeaders` while extending `headerIndexByIDCache` in `O(tail.count)`.

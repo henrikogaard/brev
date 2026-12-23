@@ -188,6 +188,72 @@ struct IMAPSyncAndSearchBudgetTests {
         #expect(lookupElapsed < .milliseconds(300))
     }
 
+    @Test("active search cursor on SearchReadSession never pins readDB to a stale pre-write WAL snapshot")
+    func activeSearchCursorDoesNotPinSharedReadConnection() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-imap-wal-pin-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("sync.sqlite")
+
+        let store = try SQLiteSyncStore(databaseURL: url, cipher: .ephemeral())
+        let accountID = "imap:wal@example.org"
+        try store.ensureAccount(id: accountID)
+
+        let initial = MessageHeader(
+            id: "INBOX:1",
+            threadID: "t-1",
+            folderID: "INBOX",
+            from: Correspondent(email: "sender@example.org"),
+            subject: "Snapshot Isolation Probe",
+            snippet: "Initial unread row",
+            date: Date(timeIntervalSince1970: 1_780_000_060),
+            isRead: false
+        )
+        try store.upsertHeaders([initial], accountID: accountID)
+
+        // Hold an active SQLITE_ROW cursor open on a SearchReadSession (simulating a multi-chunk search paused mid-stream).
+        let searchSession = SQLiteSyncStore.SearchReadSession(store: store)
+        defer { searchSession.close() }
+        var activeSearchStmt: OpaquePointer?
+        searchSession.withConnection { conn in
+            _ = sqlite3_prepare_v2(
+                conn,
+                "SELECT rowid FROM message_headers WHERE account_id = 'imap:wal@example.org';",
+                -1,
+                &activeSearchStmt,
+                nil
+            )
+            #expect(sqlite3_step(activeSearchStmt) == SQLITE_ROW)
+        }
+        defer {
+            searchSession.withConnection { _ in
+                _ = sqlite3_finalize(activeSearchStmt)
+            }
+        }
+
+        // Commit a flag mutation on `db` while the search session's statement is still active (`SQLITE_ROW`).
+        let updated = MessageHeader(
+            id: initial.id,
+            threadID: initial.threadID,
+            folderID: initial.folderID,
+            from: initial.from,
+            subject: initial.subject,
+            snippet: initial.snippet,
+            date: initial.date,
+            isRead: true,
+            isFlagged: true
+        )
+        try store.upsertHeaders([updated], accountID: accountID)
+
+        // Shared `readDB` must immediately observe the committed write rather than a pinned pre-write snapshot.
+        let reloaded = try store.headersByID(["INBOX:1"], accountID: accountID, folderID: "INBOX")
+        #expect(reloaded.first?.isRead == true)
+        #expect(reloaded.first?.isFlagged == true)
+        let listed = store.headers(accountID: accountID, folderID: "INBOX", limit: 10, offset: 0)
+        #expect(listed.first?.isRead == true)
+    }
+
     private static func readRawBlobsByUID(
         at url: URL,
         accountID: String,

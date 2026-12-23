@@ -137,6 +137,46 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         }
     }
 
+    /// Isolates a multi-chunk search on its own short-lived read-only SQLite
+    /// connection when backed by a file so an active `SQLITE_ROW` cursor never
+    /// pins the shared `readDB` handle to a pre-write WAL snapshot across chunks.
+    final class SearchReadSession {
+        private var ownedConnection: OpaquePointer?
+        private let store: SQLiteSyncStore
+
+        init(store: SQLiteSyncStore) {
+            self.store = store
+            if store.databaseURL.path != ":memory:" {
+                var ptr: OpaquePointer?
+                let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
+                if sqlite3_open_v2(store.databaseURL.path, &ptr, flags, nil) == SQLITE_OK, let ptr {
+                    sqlite3_busy_timeout(ptr, 3000)
+                    ownedConnection = ptr
+                } else {
+                    sqlite3_close(ptr)
+                }
+            }
+        }
+
+        deinit {
+            close()
+        }
+
+        func close() {
+            if let conn = ownedConnection {
+                ownedConnection = nil
+                sqlite3_close(conn)
+            }
+        }
+
+        func withConnection<T>(_ operation: (OpaquePointer?) throws -> T) rethrows -> T {
+            if let ownedConnection {
+                return try operation(ownedConnection)
+            }
+            return try store.withReadConnection(operation)
+        }
+    }
+
     // MARK: Default URL
 
     static func defaultURL(accountID: String) -> URL {
@@ -1886,9 +1926,12 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         let ftsQueries = Self.ftsQueries(for: text)
         let folderScope = Self.folderScope(for: query)
         let chunkSize = Self.searchCandidateChunkSize(limit: limit)
+        let session = SearchReadSession(store: self)
+        defer { session.close() }
 
         if !ftsQueries.isEmpty {
             return searchFTSHeaders(
+                session: session,
                 ftsQueries: ftsQueries,
                 query: query,
                 prepared: prepared,
@@ -1899,11 +1942,10 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             )
         }
 
-        // No usable FTS tokens: scan the header table directly on the WAL read
-        // connection. The stream order (date_ts DESC, uid DESC) is the result
-        // order, so the scan stops as soon as `limit` rows pass the filter.
+        // No usable FTS tokens: scan the header table directly on the isolated
+        // search read session so multi-chunk cursors never pin `readDB`.
         let includeBody = !text.isEmpty
-        var stream = withReadConnection { connection in
+        var stream = session.withConnection { connection in
             headerCandidateStream(
                 on: connection,
                 accountID: accountID,
@@ -1914,14 +1956,14 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
             )
         }
         defer {
-            withReadConnection { _ in
+            session.withConnection { _ in
                 _ = sqlite3_finalize(stream.stmt)
             }
         }
         var seen = Set<MessageHeader.ID>()
         var results: [MessageHeader] = []
         while !stream.exhausted {
-            let rawChunk = withReadConnection { connection in
+            let rawChunk = session.withConnection { connection in
                 fetchNextRawCandidateChunk(&stream, on: connection, count: chunkSize)
             }
             if rawChunk.isEmpty { continue }
@@ -1945,7 +1987,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
 
             let bodiesByRowID: [Int64: String] = bodyCheckQueue.isEmpty
                 ? [:]
-                : withReadConnection { connection in
+                : session.withConnection { connection in
                     fetchSearchBodies(rowIDs: bodyCheckQueue.map(\.ftsRowID), on: connection)
                 }
             var bodyIndex = 0
@@ -1967,10 +2009,11 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     }
 
     /// Message-search FTS path: streams sort only lightweight 8-byte rowids +
-    /// timestamps on the WAL read connection, decrypt `header_json` outside the
-    /// lock, and fetch `message_search.body` lazily only when metadata passes
-    /// and header fields did not already match `prepared`.
+    /// timestamps on a search-owned WAL read connection, decrypt `header_json`
+    /// outside any lock, and fetch `message_search.body` lazily only when
+    /// metadata passes and header fields did not already match `prepared`.
     private func searchFTSHeaders(
+        session: SearchReadSession,
         ftsQueries: [String],
         query _: SearchQuery,
         prepared: PreparedSearchQuery,
@@ -1979,15 +2022,15 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         limit: Int,
         chunkSize: Int
     ) -> [MessageHeader] {
-        var streams = withReadConnection { connection in
+        var streams = session.withConnection { connection in
             ftsQueries.map {
                 ftsCandidateStream(on: connection, ftsQuery: $0, accountID: accountID, folderScope: folderScope)
             }
         }
         defer {
-            withReadConnection { _ in
+            session.withConnection { _ in
                 for stream in streams {
-                    sqlite3_finalize(stream.stmt)
+                    _ = sqlite3_finalize(stream.stmt)
                 }
             }
         }
@@ -2016,7 +2059,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         while true {
             var progressed = false
             for index in streams.indices where !streams[index].exhausted {
-                let rawChunk = withReadConnection { connection in
+                let rawChunk = session.withConnection { connection in
                     fetchNextRawCandidateChunk(&streams[index], on: connection, count: chunkSize)
                 }
                 if !rawChunk.isEmpty {
@@ -2039,7 +2082,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
                     }
                 }
                 if !pendingBodyChecks.isEmpty {
-                    let bodiesByRowID = withReadConnection { connection in
+                    let bodiesByRowID = session.withConnection { connection in
                         fetchSearchBodies(rowIDs: pendingBodyChecks.map(\.ftsRowID), on: connection)
                     }
                     for candidate in pendingBodyChecks {
@@ -2062,7 +2105,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
         var headerByID: [MessageHeader.ID: MessageHeader] = [:]
         let candidateCap = Self.searchCandidateChunkSize(limit: limit)
         for ftsQuery in ftsQueries {
-            let rawAttachmentCandidates = withReadConnection { connection in
+            let rawAttachmentCandidates = session.withConnection { connection in
                 attachmentFTSRawCandidates(
                     on: connection,
                     ftsQuery: ftsQuery,
