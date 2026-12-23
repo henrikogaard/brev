@@ -59,10 +59,11 @@ PR #518 changed on purpose. Part 3 covers them.
    `local-cli-agents-settings` references, so those four references stay. On the
    macOS 26 runner ([run 51225936175](https://github.com/henrikogaard/brev/actions/runs/51225936175))
    the loaded content is there too, and the images now differ only in how text and
-   edges are drawn. One exception: the bridge switch in `local-cli-agents-settings`
-   is still off. It is on in the data, so the picture was probably taken while the
-   switch was moving. The tests now also wait until the picture stands still. That
-   last step has not run on the runner yet.
+   edges are drawn. One exception was the bridge switch in
+   `local-cli-agents-settings`, which was still off because the picture was taken
+   while the switch was moving. The tests now also wait until the picture stands
+   still, and the switch is on in the next run
+   ([run 51237253622](https://github.com/henrikogaard/brev/actions/runs/51237253622)).
 2. **Open: record the two `mailstorage-attachment-index` references again.** They
    show "Calculating..." where the loaded view has sizes, so they no longer match.
    They also end above the attachment index row. The breakdown is longer when it
