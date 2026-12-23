@@ -404,7 +404,7 @@ public final class URLSessionGmailAPIHTTPExecutor: GmailAPIHTTPExecutor, @unchec
 
     /// Executes a request through URLSession.
     public func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try await session.data(for: request)
+        try await session.dataReportingLostAnswer(for: request)
     }
 }
 
@@ -618,7 +618,9 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
             }
             let success = (200 ..< 300).contains(response.statusCode)
             let limit = isAttachment && success ? configuration.maxAttachmentResponseBytes : configuration.maxResponseBytes
-            if success, Self.isSendRequest(request), response.statusCode == 202 || result.0.count > limit {
+            // A gateway can fail after Gmail accepted the message.
+            let mayBeSent = Self.isSendRequest(request) && (success || response.statusCode >= 500)
+            if mayBeSent, response.statusCode == 202 || result.0.count > limit {
                 throw GmailAPIError.ambiguousSendOutcome
             }
             guard result.0.count <= limit else { throw GmailAPIError.responseTooLarge(limit: limit) }
@@ -641,8 +643,7 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
             guard canRetry, error.isRetryable, attempt < configuration.maxRetryAttempts,
                   providerDelay <= min(2, configuration.retryMaxDelay) else {
                 deferRequests(for: providerDelay > 0 ? providerDelay : (limited ? 30 : 0), error: error)
-                // A gateway can fail after Gmail accepted the message.
-                if response.statusCode >= 500, Self.isSendRequest(request) { throw GmailAPIError.ambiguousSendOutcome }
+                if mayBeSent { throw GmailAPIError.ambiguousSendOutcome }
                 throw error
             }
             let exponential = configuration.retryBaseDelay * pow(2, Double(attempt - 1))

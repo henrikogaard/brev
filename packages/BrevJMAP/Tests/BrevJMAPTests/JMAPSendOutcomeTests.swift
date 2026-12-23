@@ -19,7 +19,7 @@ import Testing
 struct JMAPSendOutcomeTests {
     /// What happens to the reply after the server has accepted the submission.
     enum LostReply: CaseIterable, Sendable {
-        case timeout, connectionLost, badGateway, gatewayTimeout, proxyPage, missingSubmission
+        case timeout, connectionLost, offline, badGateway, gatewayTimeout, proxyPage, missingSubmission
 
         func apply(to reply: JMAPHTTPResponse) throws -> JMAPHTTPResponse {
             func response(_ status: Int, _ body: Data) -> JMAPHTTPResponse {
@@ -28,6 +28,7 @@ struct JMAPSendOutcomeTests {
             switch self {
             case .timeout: throw URLError(.timedOut)
             case .connectionLost: throw URLError(.networkConnectionLost)
+            case .offline: throw URLError(.notConnectedToInternet)
             case .badGateway: return response(502, Data())
             case .gatewayTimeout: return response(504, Data())
             case .proxyPage: return response(200, Data("<html>Please sign in</html>".utf8))

@@ -586,6 +586,22 @@ struct GmailAPITransportTests {
         #expect(await executor.requestCount == 1)
     }
 
+    @Test("an answer that is too long to read leaves a send unconfirmed, unless Gmail refused it", arguments: [
+        (200, GmailAPIError.ambiguousSendOutcome),
+        (502, .ambiguousSendOutcome),
+        (400, .responseTooLarge(limit: 4))
+    ])
+    func longAnswerToSend(statusCode: Int, expected: GmailAPIError) async {
+        let transport = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: SequenceHTTPExecutor(responses: [.response(statusCode: statusCode, body: Data("{long}".utf8))]),
+            configuration: GmailAPITransportConfiguration(maxResponseBytes: 4)
+        )
+        await #expect(throws: expected) {
+            _ = try await transport.sendMessage(rawMIME: "Subject: Hello\r\n\r\nHello", threadID: nil)
+        }
+    }
+
     @Test("a refused send is certain", arguments: [
         (400, GmailAPIError.httpFailure(statusCode: 400)),
         (401, .reauthenticationRequired),
@@ -631,6 +647,19 @@ struct GmailAPITransportTests {
         }
     }
 
+    @Test("a send is unconfirmed when the connection goes away after the whole message left", arguments: [false, true])
+    func offlineAfterSending(isWholeMessageSent: Bool) async {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [isWholeMessageSent ? OfflineAfterSendingURLProtocol.self : OfflineURLProtocol.self]
+        let transport = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: URLSessionGmailAPIHTTPExecutor(session: URLSession(configuration: configuration))
+        )
+        await #expect(throws: isWholeMessageSent ? GmailAPIError.ambiguousSendOutcome : .transportFailure) {
+            _ = try await transport.sendMessage(rawMIME: "Subject: Hello\r\n\r\nHello", threadID: nil)
+        }
+    }
+
     @Test("preserves draft-write ambiguity after dispatch", arguments: [
         (GmailAPIRequestFailurePhase.postDispatch as any Error, GmailAPIError.ambiguousDraftWriteOutcome),
         (URLError(.timedOut), .ambiguousDraftWriteOutcome),
@@ -659,6 +688,26 @@ struct GmailAPITransportTests {
             httpExecutor: ThrowingHTTPExecutor(error: URLError(.timedOut))
         )
         await #expect(throws: GmailAPIError.transportFailure) { _ = try await transport.profile() }
+    }
+}
+
+/// Fails every request as if this device were offline.
+private class OfflineURLProtocol: URLProtocol {
+    override class func canInit(with _: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)) }
+    override func stopLoading() {}
+}
+
+/// Reports the whole body as sent before the connection goes away.
+private final class OfflineAfterSendingURLProtocol: OfflineURLProtocol {
+    override func startLoading() {
+        if let task {
+            task.delegate?.urlSession?(
+                .shared, task: task, didSendBodyData: 9, totalBytesSent: 9, totalBytesExpectedToSend: 9
+            )
+        }
+        super.startLoading()
     }
 }
 

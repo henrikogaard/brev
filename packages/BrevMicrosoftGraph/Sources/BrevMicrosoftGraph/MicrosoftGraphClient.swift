@@ -99,8 +99,8 @@ public struct MicrosoftGraphHTTPResponse: Sendable, Equatable {
 public protocol MicrosoftGraphHTTPTransport: Sendable {
     /// Executes a single HTTPS request and returns its status, headers, and body.
     ///
-    /// Connection failures are thrown as the original `URLError`, so the client can tell whether a
-    /// send failed before or after dispatch.
+    /// Connection failures are thrown as a `URLError`. When the whole request had left, it says that the
+    /// connection was lost, so the client can tell whether a send failed before or after dispatch.
     func send(_ request: MicrosoftGraphHTTPRequest) async throws -> MicrosoftGraphHTTPResponse
 }
 
@@ -268,7 +268,7 @@ public final class URLSessionMicrosoftGraphHTTPTransport: NSObject, MicrosoftGra
         let data: Data
         let rawResponse: URLResponse
         do {
-            (data, rawResponse) = try await targetSession.data(for: urlRequest)
+            (data, rawResponse) = try await targetSession.dataReportingLostAnswer(for: urlRequest)
         } catch {
             if let captured = takeLastRedirectError() {
                 throw captured
