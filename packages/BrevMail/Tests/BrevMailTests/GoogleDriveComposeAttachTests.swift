@@ -13,6 +13,7 @@
 import BrevBackend
 @testable import BrevMail
 import Foundation
+import SwiftUI
 import Testing
 
 /// Attach from Drive in Compose (#3): what each pick offers, and what the
@@ -221,6 +222,87 @@ struct GoogleDriveComposeAttachTests {
                 for: pick("Budget.pdf", "application/pdf"), export: nil, files: files(drive), accountID: "acct1"
             )
         }
+    }
+
+    /// The parts of a message that a Drive choice can change.
+    @MainActor
+    private final class Message {
+        var body = "Hi"
+        var attachments: [PendingAttachment]
+        var errorMessage: String?
+
+        init(_ attachments: [PendingAttachment] = []) { self.attachments = attachments }
+
+        func add(_ result: GoogleDriveAttachResult, countsOtherFiles: Bool = false, files: (any DriveFileServing)?) async {
+            await GoogleDriveAttachModel.add(
+                result,
+                toBody: Binding { self.body } set: { self.body = $0 },
+                attachments: Binding { self.attachments } set: { self.attachments = $0 },
+                errorMessage: Binding { self.errorMessage } set: { self.errorMessage = $0 },
+                countsOtherFiles: countsOtherFiles, files: files, accountID: "acct1"
+            )
+        }
+    }
+
+    private func file(_ name: String, byteCount: Int) -> PendingAttachment {
+        PendingAttachment(filename: name, mimeType: "application/pdf", data: Data(count: byteCount))
+    }
+
+    @Test("choosing the link changes only the message text")
+    func addLink() async {
+        let drive = Drive()
+        let message = Message([file("own.pdf", byteCount: 1)])
+
+        await message.add(.attachLink(pick("Budget.pdf", "application/pdf")), files: files(drive))
+
+        #expect(message.body == "Hi\nBudget.pdf — https://drive.google.com/open?id=f1\n")
+        #expect(message.attachments.map(\.filename) == ["own.pdf"])
+        #expect(message.errorMessage == nil)
+        #expect(await drive.requests.isEmpty)
+    }
+
+    @Test("choosing the file adds it after the message's own files and leaves the text alone")
+    func addFile() async {
+        let message = Message([file("own.pdf", byteCount: 1)])
+
+        await message.add(.attachFile(pick("Budget.pdf", "application/pdf"), export: nil), files: files(Drive()))
+
+        #expect(message.body == "Hi")
+        #expect(message.attachments.map(\.filename) == ["own.pdf", "Budget.pdf"])
+        #expect(message.attachments.last?.data == Data("original".utf8))
+        #expect(message.errorMessage == nil)
+    }
+
+    /// Drive answers with 8 bytes.
+    @Test("a file that makes the message too large is refused by name", arguments: [
+        (true, 8, true), (true, 7, false), (false, 0, true),
+    ])
+    func addFileOverLimit(countsOtherFiles: Bool, free: Int, isAdded: Bool) async {
+        let own = file("own.pdf", byteCount: ComposeAttachmentImport.maxAttachmentByteCount - free)
+        let message = Message([own])
+
+        await message.add(
+            .attachFile(pick("Budget.pdf", "application/pdf"), export: nil),
+            countsOtherFiles: countsOtherFiles, files: files(Drive())
+        )
+
+        #expect(message.attachments.count == (isAdded ? 2 : 1))
+        #expect(message.errorMessage
+            == (isAdded ? nil : ComposeAttachmentImport.attachmentBudgetExceededMessage(filename: "Budget.pdf")))
+    }
+
+    @Test("a file that could not be added says why, and nothing happens while Drive is off")
+    func addFileFails() async {
+        let message = Message()
+        let choice = GoogleDriveAttachResult.attachFile(pick("Budget.pdf", "application/pdf"), export: nil)
+
+        await message.add(choice, files: nil)
+        #expect(message.errorMessage == nil)
+        await message.add(choice, files: files(Drive(.offline)))
+
+        #expect(message.errorMessage == GoogleDriveClient.DriveError.transportFailed.errorDescription)
+        #expect(message.attachments.isEmpty)
+        #expect(message.body == "Hi")
     }
 
     // MARK: - Opt-in and picker

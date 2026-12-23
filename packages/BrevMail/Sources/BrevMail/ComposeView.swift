@@ -6277,29 +6277,12 @@ public struct ComposeView: View {
     /// Performs the user's Drive choice: a real attachment via download
     /// or workspace export, or a Drive link appended to the body.
     private func attachDriveResult(_ result: GoogleDriveAttachResult) async {
-        let accountID = selectedComposeBackend.account.id
-        switch result {
-        case .attachLink(let pick):
-            bodyText = GoogleDriveAttachModel.body(bodyText, addingLinkTo: pick)
-        case .attachFile(let pick, let export):
-            guard let files = driveFeature?.files else { return }
-            do {
-                let attachment = try await GoogleDriveAttachModel.attachment(
-                    for: pick, export: export, files: files, accountID: accountID
-                )
-                guard attachment.data.count <= ComposeAttachmentImport.maxAttachmentByteCount
-                    - (restoredDraft == nil ? 0 : pendingAttachments.reduce(0) { $0 + $1.data.count }) else {
-                    errorMessage = ComposeAttachmentImport.attachmentBudgetExceededMessage(
-                        filename: attachment.filename
-                    )
-                    return
-                }
-                pendingAttachments.append(attachment)
-            } catch {
-                errorMessage = (error as? LocalizedError)?.errorDescription
-                    ?? error.localizedDescription
-            }
-        }
+        await GoogleDriveAttachModel.add(
+            result, toBody: Binding(get: { bodyText }, set: { bodyText = $0 }),
+            attachments: $pendingAttachments, errorMessage: $errorMessage,
+            countsOtherFiles: restoredDraft != nil, files: driveFeature?.files,
+            accountID: selectedComposeBackend.account.id
+        )
     }
 
     // MARK: - Aliases and signature reload

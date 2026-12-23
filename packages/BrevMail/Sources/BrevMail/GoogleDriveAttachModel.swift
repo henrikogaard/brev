@@ -13,6 +13,7 @@
 import BrevBackend
 import Foundation
 import Observation
+import SwiftUI
 
 /// Steps, choices and errors of the Drive attach sheets (#3), kept apart
 /// from the views so they can be tested without the hosted picker.
@@ -105,6 +106,41 @@ final class GoogleDriveAttachModel {
             choices.append(.attachLink(pick))
         }
         return choices
+    }
+
+    /// Carries out the user's choice in the message: the file's link in the body, or the file as an attachment.
+    /// - Parameters:
+    ///   - countsOtherFiles: Whether the message's other files count towards the size limit here.
+    ///   - files: The Drive access, or `nil` when Drive is off.
+    static func add(
+        _ result: GoogleDriveAttachResult,
+        toBody body: Binding<String>,
+        attachments: Binding<[PendingAttachment]>,
+        errorMessage: Binding<String?>,
+        countsOtherFiles: Bool,
+        files: (any DriveFileServing)?,
+        accountID: BrevAccount.ID
+    ) async {
+        switch result {
+        case .attachLink(let pick):
+            body.wrappedValue = Self.body(body.wrappedValue, addingLinkTo: pick)
+        case .attachFile(let pick, let export):
+            guard let files else { return }
+            do {
+                let file = try await attachment(for: pick, export: export, files: files, accountID: accountID)
+                guard file.data.count <= ComposeAttachmentImport.maxAttachmentByteCount
+                    - (countsOtherFiles ? attachments.wrappedValue.reduce(0) { $0 + $1.data.count } : 0) else {
+                    errorMessage.wrappedValue = ComposeAttachmentImport.attachmentBudgetExceededMessage(
+                        filename: file.filename
+                    )
+                    return
+                }
+                attachments.wrappedValue.append(file)
+            } catch {
+                errorMessage.wrappedValue = (error as? LocalizedError)?.errorDescription
+                    ?? error.localizedDescription
+            }
+        }
     }
 
     /// Downloads or exports a picked file for the composer.
