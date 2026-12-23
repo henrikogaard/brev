@@ -1263,6 +1263,15 @@ public struct JMAPIdentity: Codable, Equatable, Sendable {
         htmlSignature = try container.decodeIfPresent(String.self, forKey: .htmlSignature) ?? ""
         mayDelete = try container.decodeIfPresent(Bool.self, forKey: .mayDelete) ?? true
     }
+
+    /// Whether this identity is for every address in a domain (`*@example.org`) instead of one address.
+    var isForDomain: Bool { email.hasPrefix("*@") }
+
+    /// Whether the server accepts `address` as the sender of mail with this identity.
+    func canSend(from address: String) -> Bool {
+        guard isForDomain else { return email.caseInsensitiveCompare(address) == .orderedSame }
+        return address.lowercased().hasSuffix(email.dropFirst().lowercased())
+    }
 }
 
 // MARK: - Method Response Payloads

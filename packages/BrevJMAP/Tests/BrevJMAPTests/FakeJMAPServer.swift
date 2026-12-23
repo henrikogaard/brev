@@ -131,6 +131,8 @@ actor FakeJMAPServer {
 
     func addIdentity(id: String, email: String) { identities.append((id, email)) }
 
+    func replaceIdentities(_ identities: [(id: String, email: String)]) { self.identities = identities }
+
     private func emailIDs(in mailbox: String) -> [String] {
         emails.keys.sorted().filter { mailboxes(of: $0)?.contains(mailbox) == true }
     }

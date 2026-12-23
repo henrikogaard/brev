@@ -409,6 +409,8 @@ public struct ComposeView: View {
     @State private var remindIfNoReply: Bool
     @State private var aliases: [ServerAlias] = []
     @State private var selectedAliasID: String?
+    /// What `MailBackend.fallbackIdentityID()` answered. Brev chose it, so it is not one of the user's edits.
+    @State private var fallbackAliasID: String?
     @State private var currentSignatureContext: ComposeSignatureContext?
     @State private var scheduledSendDate: Date?
     @State private var isScheduleSheetPresented = false
@@ -3264,17 +3266,19 @@ public struct ComposeView: View {
                 Divider()
             }
 
-            Button {
-                selectAlias(nil)
-            } label: {
-                senderMenuLabel(
-                    title: selectedSenderOption.email,
-                    subtitle: selectedSenderOption.title,
-                    isSelected: selectedAliasID == nil
-                )
-            }
+            if fallbackAliasID == nil {
+                Button {
+                    selectAlias(nil)
+                } label: {
+                    senderMenuLabel(
+                        title: selectedSenderOption.email,
+                        subtitle: selectedSenderOption.title,
+                        isSelected: selectedAliasID == nil
+                    )
+                }
 
-            Divider()
+                Divider()
+            }
 
             ForEach(aliases) { alias in
                 Button {
@@ -3283,7 +3287,7 @@ public struct ComposeView: View {
                     senderMenuLabel(
                         title: alias.displayName?.isEmpty == false ? alias.displayName ?? alias.email : alias.email,
                         subtitle: alias.displayName?.isEmpty == false ? alias.email : nil,
-                        isSelected: selectedAliasID == alias.id
+                        isSelected: senderAliasID == alias.id
                     )
                 }
             }
@@ -4941,10 +4945,13 @@ public struct ComposeView: View {
 
     // MARK: - Logic
 
+    /// The alias the message goes out from, or `nil` for the account's own address.
+    private var senderAliasID: String? { selectedAliasID ?? fallbackAliasID }
+
     /// The email address the composer is currently sending as.
-    private var currentFromEmail: String {
+    var currentFromEmail: String {
         ComposeSenderIdentity.address(
-            selectedAliasID: selectedAliasID, aliases: aliases, accountAddress: selectedSenderOption.email
+            selectedAliasID: senderAliasID, aliases: aliases, accountAddress: selectedSenderOption.email
         )
     }
 
@@ -5156,6 +5163,8 @@ public struct ComposeView: View {
         } catch {
             guard canApplyComposeOperationResponse(request) else { return }
             errorMessage = ComposePresentation.sendErrorMessage(for: error)
+            // A composer opened before the account connected doesn't know which addresses work. From shows one now.
+            if selectedAliasID == nil, error as? DraftValidationError == .senderUnavailable { await loadAliases() }
         }
     }
 
@@ -6019,7 +6028,7 @@ public struct ComposeView: View {
         var draft = ComposeDraftBuilder.draft(
             id: draftID,
             remoteID: inlineAttachmentSession.latestSavedRemoteID ?? savedDraftRemoteID,
-            identityID: selectedAliasID,
+            identityID: senderAliasID,
             replyingTo: replyingTo,
             forwardingFrom: forwardingFrom,
             to: resolvedToRecipients,
@@ -6676,20 +6685,13 @@ public struct ComposeView: View {
     /// fall back to the default account identity.
     private func loadAliases() async {
         let backend = selectedComposeBackend
-        guard backend.capabilities.contains(.aliases) else {
-            aliases = []
-            return
+        var loaded: (aliases: [ServerAlias], fallbackID: String?) = ([], nil)
+        if backend.capabilities.contains(.aliases), let fetched = try? await backend.listAliases() {
+            loaded = await (fetched, backend.fallbackIdentityID())
         }
-        do {
-            let fetched = try await listAliases(using: backend)
-            aliases = fetched
-        } catch {
-            aliases = []
-        }
-    }
-
-    private func listAliases(using backend: any MailBackend) async throws -> [ServerAlias] {
-        try await backend.listAliases()
+        // The user may have picked another account meanwhile.
+        guard backend.account.id == selectedComposeBackend.account.id else { return }
+        (aliases, fallbackAliasID) = loaded
     }
 
     /// Draft and attachment IDs belong to the mailbox that staged them.
@@ -6710,6 +6712,7 @@ public struct ComposeView: View {
         guard option.id != selectedSenderID else { return }
         selectedSenderID = option.id
         selectedAliasID = nil
+        fallbackAliasID = nil
         // Never silently downgrade active S/MIME signing/encryption to plaintext
         // when switching to a backend without `.outboundSMIME`. Only apply
         // defaults when switching from `.none` onto a supported backend.
@@ -6743,7 +6746,7 @@ public struct ComposeView: View {
     /// identity's signature doesn't bleed into the new identity.
     private func selectAlias(_ aliasID: String?) {
         guard !isInteractionBlocked else { return }
-        guard aliasID != selectedAliasID else { return }
+        guard aliasID != senderAliasID else { return }
         selectedAliasID = aliasID
         currentSignatureContext = nil
         applySignatureSelection(nil)
@@ -6765,7 +6768,7 @@ public struct ComposeView: View {
         }
         let context = ComposeServerSignaturePolicy.contextForReload(
             serverSignatures: signatures,
-            selectedAliasID: selectedAliasID,
+            selectedAliasID: senderAliasID,
             senderEmail: currentFromEmail,
             localContext: signatureContext
         )

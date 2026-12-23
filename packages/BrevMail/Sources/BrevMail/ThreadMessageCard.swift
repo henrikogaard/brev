@@ -1252,6 +1252,7 @@ struct ThreadMessageCard: View {
             }
             var draft = payload.draft
             draft.attachmentIDs = [attachmentID]
+            draft.identityID = await backend.fallbackIdentityID()
             if let sourceID {
                 return try await backend.send(draft: draft, sourceID: sourceID)
             } else {
