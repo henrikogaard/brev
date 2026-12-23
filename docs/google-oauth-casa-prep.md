@@ -1,15 +1,25 @@
 # Google OAuth Verification & ADA-CASA AL1 Preparation Pack
 
 This document prepares Brev for **Google OAuth App Verification** (Brand,
-Sensitive, and Restricted Scopes) and the accompanying annual **App Defense
-Alliance CASA Assurance Level 1 (AL1)** assessment so public macOS and iOS
-users can sign in with Google without the *"Google hasn't verified this app"*
-warning or the 100-user lifetime cap.
+Sensitive, and Restricted Scopes) so public macOS and iOS users can sign in
+with Google without the *"Google hasn't verified this app"* warning or the
+100-user cap, which lasts for the lifetime of the project and can't be reset.
+It also collects evidence for an **App Defense Alliance CASA** assessment, in
+case Google asks for one.
+
+> **CASA may not apply to Brev.** Google requires the assessment for an app
+> that "has the ability to access data from or through a third-party server"
+> ([restricted scope verification](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification),
+> read 23 December 2026). Brev has no server and keeps mail on the device.
+> Google's pages don't mention apps like that, or the optional AI provider a
+> user can connect, so Google decides during verification. Describe both
+> plainly in the submission. Don't hire or pay a lab until Google asks for an
+> assessment and names the level.
 
 > **Status:** Pre-submission preparation. Do **not** claim Google verification
 > or CASA certification on `brevmail.eu/security` or in release notes until
-> Google approves the OAuth submission and the authorized lab issues a signed
-> Letter of Validation (LoV).
+> Google approves the OAuth submission and, if an assessment was required, the
+> lab issues its Letter of Assessment (LOA).
 
 ---
 
@@ -33,8 +43,8 @@ warning or the 100-user lifetime cap.
 | Scope | Google tier | Requested when | Code reference | User-facing justification |
 | --- | --- | --- | --- | --- |
 | `openid`, `email` | Non-sensitive | Baseline Google sign-in | `GoogleOAuthFlow.swift` | Verify signed-in email address and stable OIDC subject (`sub`) via `openidconnect.googleapis.com/v1/userinfo`. |
-| `https://mail.google.com/` | **Restricted** (triggers CASA) | Baseline Google sign-in | `GoogleOAuthFlow.swift`, `GmailAPIBackend.swift`, `GmailIMAPIdleDoorbell.swift` | Full mail client access: read, compose, send, organize labels, **permanently empty Trash and Spam** via `messages.batchDelete` (requires full mail scope), optional standards IMAP/SMTP XOAUTH2 fallback, and opt-in read-only IMAP `IDLE` wake doorbell. |
-| `https://www.googleapis.com/auth/gmail.settings.basic` | **Restricted** (triggers CASA) | Incremental opt-in on first save | `GmailSettingsModels.swift`, `GmailSettingsService.swift` | Save Gmail Vacation Responder (Auto-Reply), Gmail server filters, and Block Sender rules when the user edits Settings → Auto-Reply / Rules or chooses Block Sender. |
+| `https://mail.google.com/` | **Restricted** | Baseline Google sign-in | `GoogleOAuthFlow.swift`, `GmailAPIBackend.swift`, `GmailIMAPIdleDoorbell.swift` | Full mail client access: read, compose, send, organize labels, **permanently empty Trash and Spam** via `messages.batchDelete` (requires full mail scope), optional standards IMAP/SMTP XOAUTH2 fallback, and opt-in read-only IMAP `IDLE` wake doorbell. |
+| `https://www.googleapis.com/auth/gmail.settings.basic` | **Restricted** | Incremental opt-in on first save | `GmailSettingsModels.swift`, `GmailSettingsService.swift` | Save Gmail Vacation Responder (Auto-Reply), Gmail server filters, and Block Sender rules when the user edits Settings → Auto-Reply / Rules or chooses Block Sender. |
 | `https://www.googleapis.com/auth/calendar.readonly` | Sensitive | Incremental opt-in (read-only Calendar) | `PIMSource.swift`, `GoogleCalendarEventSync.swift` | Display the user's Google Calendars and events inside Brev's Calendar workspace and Meeting Prep briefs. |
 | `https://www.googleapis.com/auth/calendar.events` | Sensitive | Incremental opt-in (Calendar editing) | `PIMSource.swift`, `GoogleCalendarEventWriter.swift` | Create, edit, reschedule, and delete Google Calendar events with ETag (`If-Match`) conflict protection when the user enables editing. |
 | `https://www.googleapis.com/auth/contacts.readonly` | Sensitive | Incremental opt-in (read-only Contacts) | `PIMSource.swift`, `GooglePeopleContactSync.swift` | Display Google Contacts and autocomplete recipients inside Brev. |
@@ -63,6 +73,11 @@ the verification YouTube video:
 
 Check every item before clicking **Submit for Verification** in GCP Console:
 
+- [ ] **Operator name settled:** The consent screen, homepage, terms and privacy
+      policy name the same operator. Settle a planned change of operator first.
+      Google requires brand verification again when the app name, logo, homepage
+      link or privacy policy link changes, and may review other changes to the
+      project.
 - [ ] **Homepage (`https://brevmail.eu`):** Publicly accessible without login,
       accurately describes Brev (macOS/iOS mail, calendar, contacts, tasks),
       and links prominently to `https://brevmail.eu/privacy`.
@@ -85,9 +100,11 @@ Check every item before clicking **Submit for Verification** in GCP Console:
 
 ## 3. YouTube Demo Video Shot-List (Unlisted English Video)
 
-Google reviewers reject demo videos that hide the browser address bar or skip
-any requested scope. Record one continuous screen capture (macOS; briefly show
-or narrate iOS reversed-client-ID flow if requested):
+Google requires the consent flow in English, the client ID visible in the
+browser address bar and every requested scope in use. Brev has separate OAuth
+clients for macOS and iOS, and Google asks to see how data is accessed on
+**each** client. Record the steps below on macOS, then repeat steps 1 to 3 on
+iPhone and show the iOS client ID:
 
 1. **App identity & login launch (0:00–0:20):** Open Brev (macOS), open Add
    Account → Sign in with Google.
@@ -120,7 +137,7 @@ or narrate iOS reversed-client-ID flow if requested):
 
 ---
 
-## 4. Cryptography & Transport Inventory (for CASA AL1 Lab Review)
+## 4. Cryptography & Transport Inventory (for a CASA Lab Review)
 
 Authorized CASA labs (such as TAC Security) commonly ask for a complete list of
 cryptography and transport controls across the app and supporting web hosts.
@@ -174,11 +191,11 @@ other local-only native mail clients).
    - Confirm only production macOS Desktop and iOS OAuth clients exist in the production GCP project.
 3. **Record & upload unlisted YouTube demo video** following Section 3 above.
 4. **Submit OAuth App Verification** in Google Cloud Console (Brand + Sensitive + Restricted Scopes).
-5. **Complete ADA-CASA AL1 assessment** once Google Trust & Safety emails assessment instructions:
+5. **Only if Google asks for it:** complete the ADA-CASA assessment at the level Google names:
    - Engage an ADA-authorized lab (e.g., TAC Security or another lab from `https://appdefensealliance.dev/authorized-labs`).
    - Supply the CASA AL1 SAQ + Section 4 Cryptography Inventory + Section 5 Evidence Map + Burp/OWASP scan results for `brevmail.eu` and app builds.
-   - Remediate any findings and confirm the lab transmits the **Letter of Validation (LoV)** to Google.
+   - Remediate any findings and confirm the lab sends the **Letter of Assessment (LOA)** to Google.
 6. **Post-approval follow-up:**
    - Confirm Google sign-in no longer displays *"Google hasn't verified this app"* on both macOS and iOS release builds.
-   - Update `https://brevmail.eu/security` with the verified Google OAuth approval date, CASA AL1 lab name, date, and passed/N/A count.
-   - Calendar a **10-month reminder** before annual CASA recertification expires.
+   - Update `https://brevmail.eu/security` with the Google OAuth approval date and, if Brev was assessed, the CASA level, lab name, date, and passed/N/A count.
+   - If Brev was assessed, set a reminder 10 months after the LOA date. Google requires a new assessment at least every 12 months.
