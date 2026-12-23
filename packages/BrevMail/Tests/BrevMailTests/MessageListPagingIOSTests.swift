@@ -35,8 +35,8 @@ struct MessageListPagingIOSTests {
         for loaded in [160, 200] {
             await list.render {
                 guard !list.shows(ids.prefix(loaded)) else { return true }
-                // Once the new rows are there, another scroll would ask for the page after them.
-                if list.rowCount < loaded { list.scrollToEnd() }
+                // Once the new mail is there, another scroll would ask for the page after it.
+                if list.loadedIDs.count < loaded { list.scrollToEnd() }
                 return false
             }
             #expect(list.shows(ids.prefix(loaded)))

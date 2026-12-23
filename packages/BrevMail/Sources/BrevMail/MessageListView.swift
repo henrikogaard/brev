@@ -1669,7 +1669,12 @@ public struct MessageListView: View {
                 afterAppearingAt: visibleIndex,
                 totalCount: visibleCount
             ) else { return }
-            Task { await loadMore() }
+            // Several rows near the end appear at once. Only the page they asked for may load.
+            let token = nextPageToken
+            Task {
+                guard token == nextPageToken else { return }
+                await loadMore()
+            }
         }
         .onDisappear {
             triageViewportTracker.rowDisappeared(
