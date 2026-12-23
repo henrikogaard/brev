@@ -80,7 +80,10 @@ for key, value in credentials:
 
 PLACEHOLDER = re.compile(r"redacted|hidden|placeholder|example|^<|^\$|^\*+$|^x+$", re.I)
 # Reserved for documentation and tests (RFC 2606, RFC 6761), plus Brev's own fixture domain.
-RESERVED = re.compile(r"(^|\.)(example\.(com|org|net)|example|invalid|test|localhost|brev\.local)$", re.I)
+# No real top-level domain starts with "example", so text glued to a demo address stays a demo address.
+RESERVED = re.compile(r"(^|\.)(example\.(com|org|net)|example[a-z]*|invalid|test|localhost|brev\.local)$", re.I)
+# The service address in Brev's demo mailbox, which accessibility dumps repeat. The whole address must match.
+DEMO_SENDERS = {"notifications@github.com"}
 IMAGE_SUFFIX = re.compile(r"^\d+x\.(png|jpe?g|heic|webp|pdf)$", re.I)
 
 EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,})")
@@ -88,8 +91,9 @@ BASE64 = re.compile(r"[A-Za-z0-9+/]{12,}={0,2}")
 SIGN_IN = re.compile(
     r"\b(verification|sign[ -]?in|log[ -]?in|one[ -]time|security|2fa|two[ -]factor|otp|passcode)\b"
     r"|engangskode|bekreftelseskode|verifiseringskode|innlogging(?:skode)?|\bkode\b|\bcode\b", re.I)
-# 4 to 8 characters with a digit, or two short groups. Dates, versions, SHAs and years are not codes.
-CODE = re.compile(r"(?<![\w./:#+\-])(?:\d{4,8}|(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6,8}|\d{3}[ \-]\d{3}|[A-Z0-9]{4}-[A-Z0-9]{4})(?![\w/:%\-]|\.\w)")
+# 4 to 8 characters with a digit, or two short groups. Dates, versions, SHAs and years are not codes,
+# and neither is the end of a range such as 0→1205.
+CODE = re.compile(r"(?<![\w./:#+\-])(?<!\d→)(?:\d{4,8}|(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6,8}|\d{3}[ \-]\d{3}|[A-Z0-9]{4}-[A-Z0-9]{4})(?![\w/:%\-]|\.\w)")
 # The label right before a code, also as a JSON key. CODE leaves these out, because `:1234` is often a line or a port.
 LABELLED_CODE = re.compile(r"(?:code|kode|otp|passcode)[\"']?\s*[:=]\s*[\"']?#?(\d{4,8})\b", re.I)
 YEAR = re.compile(r"^(19|20)\d\d$")
@@ -138,7 +142,8 @@ def kinds(line, previous):
         if any(not PLACEHOLDER.search(match.group(1)) for match in rule.finditer(line)):
             found.add(kind)
     for match in EMAIL.finditer(line):
-        if not RESERVED.search(match.group(1)) and not IMAGE_SUFFIX.match(match.group(1)):
+        if (not RESERVED.search(match.group(1)) and not IMAGE_SUFFIX.match(match.group(1))
+                and match.group(0).lower() not in DEMO_SENDERS):
             found.add("email address")
     if any(is_auth_payload(match.group(0).rstrip("=")) for match in BASE64.finditer(line)):
         found.add("AUTH payload")

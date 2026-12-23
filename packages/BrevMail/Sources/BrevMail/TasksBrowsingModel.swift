@@ -47,9 +47,15 @@ public final class TasksBrowsingModel {
     /// Discovered collections (task lists) per source; empty when
     /// discovery never ran.
     public private(set) var collectionsBySource:
-        [PIMSource.ID: [PIMCollection]] = [:]
+        [PIMSource.ID: [PIMCollection]] = [:] {
+        didSet { invalidateFilterMemo() }
+    }
+
     /// All cached tasks across tasks sources.
-    public private(set) var tasks: [PIMTask] = []
+    public private(set) var tasks: [PIMTask] = [] {
+        didSet { invalidateTasksMemo() }
+    }
+
     public private(set) var isLoading = false
     /// Inline error text for the last failed load or sync pass.
     public private(set) var lastError: String?
@@ -57,27 +63,63 @@ public final class TasksBrowsingModel {
     public private(set) var syncingSourceIDs: Set<PIMSource.ID> = []
 
     /// Local-only query over the cached task fields.
-    public var searchText = ""
+    public var searchText = "" {
+        didSet { invalidateFilterMemo() }
+    }
+
     /// Task-list filter — nil shows every visible collection.
-    public var selectedCollectionID: PIMCollection.ID?
-    /// Selection shared between the list and the detail pane.
+    public var selectedCollectionID: PIMCollection.ID? {
+        didSet { invalidateFilterMemo() }
+    }
+
+    /// Selection shared between the list and the detail pane. A changed occurrence of a
+    /// repeating task has an identity of its own here, see `task(id:)`.
     public var selectedTaskID: PIMTask.ID?
     /// Whether completed/cancelled tasks render in the list.
-    public var showsCompleted = true
+    public var showsCompleted = true {
+        didSet { invalidateFilterMemo() }
+    }
+
     /// Date grouping is the default. List grouping keeps the provider's order.
-    var groupsByList = false
+    var groupsByList = false {
+        didSet { memoizedSections = nil }
+    }
+
     /// One-line notice when a brev://task deep link names a record
     /// that is no longer in the cache.
     public private(set) var deepLinkNotice: String?
 
     private let coordinator: PIMSourceCoordinator?
     private let collectionService: PIMCollectionService?
-    private let taskSyncService: PIMTaskSyncService?
+    let taskSyncService: PIMTaskSyncService?
     private let now: () -> Date
     /// Whether load() finished at least once — deep links ensure the
     /// cache is loaded before they reveal so a cold window cannot
     /// report a miss on data it never read.
     private var didLoad = false
+
+    @ObservationIgnored private var memoizedVisibleTasks: [PIMTask]?
+    @ObservationIgnored private var memoizedSections: (
+        dayStart: Date,
+        calendarID: Calendar.Identifier,
+        timeZoneID: String,
+        sections: [ListSection]
+    )?
+    @ObservationIgnored private var memoizedTasksByRowID: [PIMTask.ID: PIMTask]?
+    @ObservationIgnored private var memoizedTasksByID: [PIMTask.ID: PIMTask]?
+    @ObservationIgnored private var memoizedLastSyncAt: Date??
+
+    private func invalidateFilterMemo() {
+        memoizedVisibleTasks = nil
+        memoizedSections = nil
+    }
+
+    private func invalidateTasksMemo() {
+        invalidateFilterMemo()
+        memoizedTasksByRowID = nil
+        memoizedTasksByID = nil
+        memoizedLastSyncAt = nil
+    }
 
     /// - Parameters:
     ///   - coordinator: Source registry; nil in sessions without PIM.
@@ -103,12 +145,20 @@ public final class TasksBrowsingModel {
     /// toggle is off. Provider ordering (position) is preserved by the
     /// sync service's sort; unordered tasks fall back to title.
     public var visibleTasks: [PIMTask] {
+        _ = tasks
+        _ = collectionsBySource
+        _ = selectedCollectionID
+        _ = showsCompleted
+        _ = searchText
+        if let cached = memoizedVisibleTasks {
+            return cached
+        }
         let hiddenCollectionIDs = Set(
             collectionsBySource.values.flatMap { $0 }
                 .filter { !$0.isVisible }
                 .map(\.id)
         )
-        return tasks.filter { task in
+        let computed = tasks.filter { task in
             if hiddenCollectionIDs.contains(task.collectionID) {
                 return false
             }
@@ -121,6 +171,8 @@ public final class TasksBrowsingModel {
             }
             return Self.matches(task, query: searchText)
         }
+        memoizedVisibleTasks = computed
+        return computed
     }
 
     /// Sections after applying the current list, completion and search filters.
@@ -129,20 +181,34 @@ public final class TasksBrowsingModel {
     }
 
     func sections(at date: Date, calendar: Calendar) -> [ListSection] {
+        _ = groupsByList
         let visible = visibleTasks
-        if groupsByList { return listSections(visible) }
-        let groups = Dictionary(grouping: visible) {
-            TaskRowPresentation.dueGroup(for: $0, now: date, calendar: calendar)
+        let dayStart = calendar.startOfDay(for: date)
+        if let cached = memoizedSections,
+           cached.dayStart == dayStart,
+           cached.calendarID == calendar.identifier,
+           cached.timeZoneID == calendar.timeZone.identifier {
+            return cached.sections
         }
-        return TaskRowPresentation.DueGroup.allCases.compactMap { group in
-            guard var tasks = groups[group] else { return nil }
-            if group == .today || group == .upcoming {
-                // Resolve floating days once per task, outside the sort comparator.
-                tasks = tasks.map { ($0, TaskDraft.initialPickerDueDate(for: $0, calendar: calendar)) }
-                    .sorted { $0.1 < $1.1 }.map(\.0)
+        let built: [ListSection]
+        if groupsByList {
+            built = listSections(visible)
+        } else {
+            let groups = Dictionary(grouping: visible) {
+                TaskRowPresentation.dueGroup(for: $0, now: date, calendar: calendar)
             }
-            return ListSection(id: group.rawValue, title: group.title, tasks: tasks)
+            built = TaskRowPresentation.DueGroup.allCases.compactMap { group in
+                guard var tasks = groups[group] else { return nil }
+                if group == .today || group == .upcoming {
+                    // Resolve floating days once per task, outside the sort comparator.
+                    tasks = tasks.map { ($0, TaskDraft.initialPickerDueDate(for: $0, calendar: calendar)) }
+                        .sorted { $0.1 < $1.1 }.map(\.0)
+                }
+                return ListSection(id: group.rawValue, title: group.title, tasks: tasks)
+            }
         }
+        memoizedSections = (dayStart, calendar.identifier, calendar.timeZone.identifier, built)
+        return built
     }
 
     private func listSections(_ visible: [PIMTask]) -> [ListSection] {
@@ -160,7 +226,13 @@ public final class TasksBrowsingModel {
     /// The most recent cache write across loaded tasks — the
     /// "Updated" label's timestamp. Nil when the cache is empty.
     public var lastSyncAt: Date? {
-        tasks.map(\.syncedAt).max()
+        _ = tasks
+        if let cached = memoizedLastSyncAt {
+            return cached
+        }
+        let computed = tasks.map(\.syncedAt).max()
+        memoizedLastSyncAt = .some(computed)
+        return computed
     }
 
     /// Sources whose cached data may be stale — failed, needs
@@ -197,10 +269,19 @@ public final class TasksBrowsingModel {
             ].contains(source.status)
     }
 
-    /// The cached record behind a selection, if it still exists.
+    /// The cached record behind a selection or a link, if it still exists. A link names
+    /// the whole repeating task, while the list can also select one changed occurrence.
     public func task(id: PIMTask.ID?) -> PIMTask? {
         guard let id else { return nil }
-        return tasks.first { $0.id == id }
+        _ = tasks
+        if let byRowID = memoizedTasksByRowID, let byID = memoizedTasksByID {
+            return byRowID[id] ?? byID[id]
+        }
+        let builtByRowID = Dictionary(tasks.map { ($0.rowID, $0) }, uniquingKeysWith: { first, _ in first })
+        let builtByID = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        memoizedTasksByRowID = builtByRowID
+        memoizedTasksByID = builtByID
+        return builtByRowID[id] ?? builtByID[id]
     }
 
     /// The collection a task belongs to, for provenance on detail.
@@ -276,7 +357,7 @@ public final class TasksBrowsingModel {
     /// and an inline notice explains the miss.
     public func revealTask(id: PIMTask.ID) async {
         if !didLoad { await load() }
-        guard let task = tasks.first(where: { $0.id == id }) else {
+        guard let task = task(id: id) else {
             selectedTaskID = nil
             deepLinkNotice = String(
                 localized:
@@ -289,7 +370,7 @@ public final class TasksBrowsingModel {
         searchText = ""
         selectedCollectionID = nil
         showsCompleted = true
-        selectedTaskID = task.id
+        selectedTaskID = task.rowID
     }
 
     private func loadCollections() async {
@@ -410,9 +491,8 @@ public final class TasksBrowsingModel {
     /// Drops a stale selection after reloads; never auto-selects — the
     /// detail pane shows a placeholder until the user picks a task.
     private func reconcileSelection() {
-        guard let selectedTaskID else { return }
-        if !tasks.contains(where: { $0.id == selectedTaskID }) {
-            self.selectedTaskID = nil
+        if task(id: selectedTaskID) == nil {
+            selectedTaskID = nil
         }
     }
 }

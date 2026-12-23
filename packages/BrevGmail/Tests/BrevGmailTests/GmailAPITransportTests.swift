@@ -76,6 +76,7 @@ struct GmailAPITransportTests {
                 { _ = try await transport.updateDraft(id: "r1", rawMIME: raw, threadID: nil) }
             ),
             ("GET", "/gmail/v1/users/me/drafts", { _ = try await transport.listDrafts(maxResults: 10, pageToken: nil) }),
+            ("GET", "/gmail/v1/users/me/drafts/r1", { _ = try await transport.getDraft(id: "r1") }),
             ("POST", "/gmail/v1/users/me/drafts/send", { _ = try await transport.sendDraft(id: "r1") }),
             ("DELETE", "/gmail/v1/users/me/drafts/r1", { try await transport.deleteDraft(id: "r1") }),
             ("POST", "/gmail/v1/users/me/messages/send", { _ = try await transport.sendMessage(rawMIME: raw, threadID: nil) }),

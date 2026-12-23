@@ -29,6 +29,7 @@ let package = Package(
         .package(path: "../BrevCrypto"),
         .package(path: "../BrevDesign"),
         .package(path: "../BrevJMAP"),
+        .package(path: "../BrevMicrosoftGraph"),
         .package(path: "../BrevPlugins"),
         .package(path: "../BrevSettings"),
         .package(path: "../BrevThemes"),
@@ -63,6 +64,7 @@ let package = Package(
                 "BrevMail",
                 "BrevBackend",
                 "BrevJMAP",
+                "BrevMicrosoftGraph",
                 "BrevAI",
                 "BrevThemes",
                 .product(name: "SnapshotTesting", package: "swift-snapshot-testing")

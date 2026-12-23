@@ -209,6 +209,12 @@ jobs:
           scripts/test-gmail-live-smoke.sh
           scripts/gmail-live-smoke.sh --compile-only
 
+      - name: Verify Google Calendar, Contacts, Tasks and Drive smoke scope without credentials
+        if: matrix.package == 'BrevCalendar'
+        run: |
+          scripts/test-google-pim-live-smoke.sh
+          scripts/google-pim-live-smoke.sh --compile-only
+
       - name: Verify IMAP smoke scope without credentials
         if: matrix.package == 'BrevBackend'
         run: |
@@ -281,9 +287,12 @@ jobs:
             -only-testing:BrevMailTests/ComposeHeaderAlignmentIOSTests \
             -only-testing:BrevMailTests/ComposeListIOSTests \
             -only-testing:BrevMailTests/IMAPAccountSetupKeyboardTraitsTests \
+            -only-testing:BrevMailTests/IOSAttachmentShareTests \
             -only-testing:BrevMailTests/IOSNativeAcceptanceHostedTests \
+            -only-testing:BrevMailTests/MessageListPagingIOSTests \
             -only-testing:BrevMailTests/ThreadMessageCardHeaderAlignmentIOSTests \
             '-only-testing:BrevMailTests/ComposeViewSnapshotTests/compactOverflowExposesNoReplyFollowUpToggle()' \
+            '-only-testing:BrevMailTests/PIMNativeChromePresentationTests/sectionButtonsShowLargeContent()' \
             test
 
       - name: Test compact Settings consent and onboarding layout

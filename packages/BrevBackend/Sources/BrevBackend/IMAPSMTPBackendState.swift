@@ -56,6 +56,11 @@ actor IMAPSMTPBackendState {
     private var draftSyncMetadataByID: [String: DraftSyncMetadata] = [:]
     private var stagedAttachmentsByID: [String: StagedAttachment] = [:]
     private var uidValidityByFolderID: [Folder.ID: Int] = [:]
+    /// The next three outlive a disconnect, because an editor can stay open across one.
+    private var renumberedFolderIDs: Set<Folder.ID> = []
+    /// Each UIDVALIDITY under which an editor got a UID.
+    private var openedUIDValidities: [OpenedUID: Set<Int>] = [:]
+    private var releasedUIDByDraftID: [Draft.ID: Draft.ID] = [:]
     private var highestListedUID: [Folder.ID: Int] = [:]
     private var knownMessageIDsByFolderID: [Folder.ID: Set<MessageHeader.ID>] = [:]
     private var activeIdleFolderID: Folder.ID?
@@ -247,9 +252,10 @@ actor IMAPSMTPBackendState {
         indexStatus = .ready(messageCount: messageCount)
         searchIndexProgress = nil
         lastSuccessfulSyncAt = Date()
-        let noun = failureCount == 1 ? "message body" : "message bodies"
-        lastErrorDescription =
-            "\(failureCount) \(noun) couldn't be cached during the index rebuild."
+        lastErrorDescription = String(
+            localized: "\(failureCount) message bodies couldn't be cached during the index rebuild.",
+            bundle: .module
+        )
         lastErrorRequiresReauthentication = false
     }
 
@@ -291,11 +297,12 @@ actor IMAPSMTPBackendState {
             return
         }
 
-        let noun = result.conflicts.count == 1 ? "change" : "changes"
         let firstMessage = result.conflicts[0].message
         lastReplayConflictCount = result.conflicts.count
-        lastReplayConflictDescription =
-            "\(result.conflicts.count) queued mail \(noun) needs review: \(firstMessage)"
+        lastReplayConflictDescription = String(
+            localized: "\(result.conflicts.count) queued mail changes needs review: \(firstMessage)",
+            bundle: .module
+        )
     }
 
     func clearReplayConflictDescription() {
@@ -309,9 +316,10 @@ actor IMAPSMTPBackendState {
     func recordReplayConflictDescription(_ message: String, count: Int) {
         guard count > 0 else { return }
         lastReplayConflictCount += count
-        let noun = lastReplayConflictCount == 1 ? "change" : "changes"
-        lastReplayConflictDescription =
-            "\(lastReplayConflictCount) queued mail \(noun) needs review: \(message)"
+        lastReplayConflictDescription = String(
+            localized: "\(lastReplayConflictCount) queued mail changes needs review: \(message)",
+            bundle: .module
+        )
     }
 
     func syncHealthSnapshot() -> IMAPSyncHealthSnapshot {
@@ -412,7 +420,50 @@ actor IMAPSMTPBackendState {
         knownMessageIDsByFolderID[folderID] = nil
         highestListedUID[folderID] = nil
         clearCachedPartData()
+        renumberedFolderIDs.insert(folderID)
+        // The old UIDs can belong to other drafts now, so they no longer find these.
+        stagedDraftsByID = stagedDraftsByID.filter { key, draft in
+            key == draft.id || (try? IMAPSMTPBackend.messageReference(from: key))?.folderID != folderID
+        }
         return true
+    }
+
+    func uidValidity(folderID: Folder.ID) -> Int? {
+        uidValidityByFolderID[folderID]
+    }
+
+    /// A UID and the draft it was handed out for. The draft is nil when an editor opened the server's copy,
+    /// because the composer chooses the local ID.
+    private struct OpenedUID: Hashable {
+        let remoteID: Draft.ID
+        let draftID: Draft.ID?
+    }
+
+    func recordOpenedUID(_ remoteID: Draft.ID, draftID: Draft.ID?, uidValidity: Int) {
+        openedUIDValidities[OpenedUID(remoteID: remoteID, draftID: draftID), default: []].insert(uidValidity)
+    }
+
+    /// Whether the folder was renumbered after an editor got this UID.
+    /// A UID handed out under two numberings is ambiguous, so it counts too.
+    func namesOtherMessage(_ remoteID: Draft.ID, draftID: Draft.ID, folderID: Folder.ID, uidValidity: Int?) -> Bool {
+        let opened = openedUIDValidities[OpenedUID(remoteID: remoteID, draftID: draftID)]
+            ?? openedUIDValidities[OpenedUID(remoteID: remoteID, draftID: nil)]
+        if let uidValidity, let opened { return opened != [uidValidity] }
+        return renumberedFolderIDs.contains(folderID)
+    }
+
+    /// Remembers the UID that an editor or a failed send can still use for a draft stored without it.
+    func recordReleasedUID(_ uid: Draft.ID, draftID: Draft.ID) { releasedUIDByDraftID[draftID] = uid }
+
+    func releasedUID(draftID: Draft.ID) -> Draft.ID? { releasedUIDByDraftID[draftID] }
+
+    /// Matches `IMAPDraftStagingStore.releaseUID(of:accountID:unless:)` for the copy in memory.
+    /// A copy that has moved on to another UID stays as it is.
+    func releaseDraftUID(_ uid: Draft.ID?, draftID: Draft.ID) {
+        guard var draft = stagedDraftsByID[draftID], let uid, draft.remoteID == uid else { return }
+        draft.remoteID = nil
+        stagedDraftsByID[draftID] = draft
+        if stagedDraftsByID[uid]?.id == draftID { stagedDraftsByID.removeValue(forKey: uid) }
     }
 
     func recordListedMessageIDs(
@@ -541,9 +592,11 @@ actor IMAPSMTPBackendState {
         stagedAttachmentsByID[attachmentID]
     }
 
-    func discardDraft(draftID: String, ifMatching staged: Draft?) throws {
-        try validateIMAPDraftRemoval(draftID: draftID, expected: staged) { stagedDraftsByID[$0] }
-        let idsToRemove = [draftID, staged?.id, staged?.remoteID].compactMap { $0 }
+    /// With `ownsUID` false the draft's UID belongs to another message now, so its local copy stays.
+    func discardDraft(draftID: String, ifMatching staged: Draft?, ownsUID: Bool = true) throws {
+        let uid = ownsUID ? staged?.remoteID : nil
+        try validateIMAPDraftRemoval(draftID: draftID, expected: staged, uid: uid) { stagedDraftsByID[$0] }
+        let idsToRemove = [draftID, staged?.id, uid].compactMap { $0 }
         for id in idsToRemove {
             stagedDraftsByID.removeValue(forKey: id)
         }

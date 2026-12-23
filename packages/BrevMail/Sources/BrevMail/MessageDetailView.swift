@@ -151,7 +151,13 @@ public struct MessageDetailView: View {
     private let readReceiptNotificationStore = MessageReadReceiptNotificationStore.shared
     private let bodyRenderer = BodyRenderer()
 
-    @StateObject private var htmlWebViewStore = HTMLBodyWebViewStore()
+    @Environment(\.readerWebViewStoreRecycler) private var sharedWebViewStoreRecycler
+    @StateObject private var fallbackHtmlWebViewStore = HTMLBodyWebViewStore()
+    @State private var recycledHtmlWebViewStore: HTMLBodyWebViewStore?
+    private var activeHtmlWebViewStore: HTMLBodyWebViewStore {
+        recycledHtmlWebViewStore ?? fallbackHtmlWebViewStore
+    }
+
     @ScaledMetric(relativeTo: .body) private var scaledBodyMetric: CGFloat = 100
 
     // Refresh menu labels after an in-place retention toggle.
@@ -364,7 +370,8 @@ public struct MessageDetailView: View {
                 }
             }
             .confirmationDialog(
-                pendingListUnsubscribeAction?.confirmationTitle ?? "Confirm unsubscribe",
+                pendingListUnsubscribeAction?.confirmationTitle
+                    ?? String(localized: "Confirm unsubscribe", bundle: .module),
                 isPresented: $isShowingListUnsubscribeConfirmation,
                 titleVisibility: .visible
             ) {
@@ -448,7 +455,7 @@ public struct MessageDetailView: View {
             .receive(on: DispatchQueue.main)) { _ in
                 offlineRetentionRevision &+= 1
         }
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+        .onReceive(NotificationCenter.default.publisher(for: .brevSignInCodeSettingsDidChange)
             .receive(on: DispatchQueue.main)) { _ in
                 syncSignInCodeSettingsFromDefaults()
         }
@@ -491,13 +498,36 @@ public struct MessageDetailView: View {
             }
         })
         #endif
+        .onAppear {
+            if recycledHtmlWebViewStore == nil, let recycler = sharedWebViewStoreRecycler {
+                let store = recycler.checkout()
+                recycledHtmlWebViewStore = store
+                if usesRichHTMLBodyRenderer {
+                    store.prewarm()
+                    recycler.prewarmSpare(minimumDetachedCount: 1)
+                }
+            }
+        }
+        .onDisappear {
+            if let store = recycledHtmlWebViewStore {
+                recycledHtmlWebViewStore = nil
+                if let recycler = sharedWebViewStoreRecycler {
+                    DispatchQueue.main.async {
+                        recycler.returnDetachedStore(store)
+                    }
+                } else {
+                    store.releaseWebView()
+                }
+            }
+        }
         .task {
             // This view sits in the detail column from launch on macOS /
             // iPadOS, so its web view can warm before the first open rather
             // than at it — leaving only document load + paint on the
             // measured `ui.body.visible` path.
             if usesRichHTMLBodyRenderer {
-                htmlWebViewStore.prewarm()
+                activeHtmlWebViewStore.prewarm()
+                sharedWebViewStoreRecycler?.prewarmSpare(minimumDetachedCount: 1)
             }
         }
     }
@@ -1491,7 +1521,7 @@ public struct MessageDetailView: View {
         }
         let analysis = MessageSecurityWarningPolicy.analyze(
             header: header,
-            bodyHTML: messageBody?.html,
+            precomputedLinkWarnings: bodyHTMLAnalysis.linkWarnings,
             replyTo: header.replyTo
         ).withoutDisplayNameWarning
         renderMemo.security = (key, analysis)
@@ -2467,14 +2497,15 @@ public struct MessageDetailView: View {
                 MessageTrackerNote(trackerCount: bodyHTMLAnalysis.trackerCount, strippingEnabled: stripTrackingPixels)
             }
             HTMLBodyWebView(
-                store: htmlWebViewStore,
+                store: activeHtmlWebViewStore,
                 html: html,
                 contentIdentity: HTMLBodyContentIdentity(
                     messageID: header.id,
                     revision: messageBodyRevision,
                     utf8Count: html.utf8.count
                 ),
-                allowRemoteContent: remoteContentState.allowsRemoteContent,
+                // Mail can hide a remote image from the detector, so the blocker stays on without consent.
+                allowRemoteContent: remoteContentState.hasConsent,
                 stripTrackingPixels: stripTrackingPixels,
                 fontFamily: mailboxFontFamily,
                 textSize: mailboxTextSize,
@@ -3000,8 +3031,8 @@ public struct MessageDetailView: View {
         messageOpenMessageID = nil
     }
 
-    private func setMessageBody(_ body: MessageBody?, analysis: ReaderHTMLAnalysis = ReaderHTMLAnalysis(nil)) {
-        bodyHTMLAnalysis = analysis
+    private func setMessageBody(_ body: MessageBody?, analysis: ReaderHTMLAnalysis? = nil) {
+        bodyHTMLAnalysis = analysis ?? ReaderHTMLAnalysis(body?.html)
         messageBody = body
         messageBodySourceID = body == nil ? nil : readerWorkflowSourceID
         messageBodyRevision &+= 1
@@ -3296,7 +3327,9 @@ public struct MessageDetailView: View {
             return nil
         case .clientSideIMIP:
             guard let parsedInvite else {
-                throw MailBackendError.backendSpecific(message: "Calendar invite is not loaded.")
+                throw MailBackendError.backendSpecific(
+                    message: String(localized: "Calendar invite is not loaded.", bundle: .module)
+                )
             }
             let payload = try CalendarInviteClientReplyComposer.compose(
                 event: parsedInvite,

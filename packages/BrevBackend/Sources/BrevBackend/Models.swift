@@ -387,6 +387,10 @@ public struct MessageHeader: Sendable, Hashable, Identifiable, Codable {
     /// `\Important`). Empty for folder-only providers.
     public var labels: [String]
 
+    /// A draft that the server does not have. Deleting it removes the only copy, and it cannot
+    /// be moved. Backends set this when they list Drafts; it is never stored with the header.
+    public var isOnlyOnThisDevice = false
+
     /// The message's RFC 5322 Message-ID when known, suitable for an outgoing
     /// reply's `In-Reply-To`/`References`.
     ///
@@ -545,7 +549,7 @@ public struct MessageHeader: Sendable, Hashable, Identifiable, Codable {
     /// A copy of this header filed under `threadID`. Used by
     /// `MessageThreadResolver` to name the conversation a message belongs to.
     public func withThreadID(_ threadID: String) -> MessageHeader {
-        MessageHeader(
+        var copy = MessageHeader(
             id: id,
             threadID: threadID,
             folderID: folderID,
@@ -568,6 +572,8 @@ public struct MessageHeader: Sendable, Hashable, Identifiable, Codable {
             references: references,
             labels: labels
         )
+        copy.isOnlyOnThisDevice = isOnlyOnThisDevice
+        return copy
     }
 }
 
@@ -1282,8 +1288,13 @@ public enum MailEvent: Sendable, Hashable {
     case messagesRemoved(folderID: String, messageIDs: [String])
     case messagesUpdated(folderID: String, messageIDs: [String])
     case accountConnected(accountID: String)
+    /// Brev closed this backend because the user removed the account, signed out or signed in again. It says
+    /// nothing about the sign-in itself, so it must never lead to signing an account out.
     case accountDisconnected(accountID: String)
     case mailboxChanged(mailboxID: String)
+    /// Another app changed a server draft while Brev had other text for it, so Brev stored its text as a separate
+    /// draft and left the server draft alone. The user must be told, because the text continues under a new draft.
+    case draftKeptSeparately
     /// Pending delivery or offline-work metadata changed for the emitting account.
     case outboxChanged
     /// Progress of a multi-folder background refresh: `completed` of

@@ -132,21 +132,25 @@ public enum PIMOccurrenceProjector {
             ($0.recurrenceDescriptor != nil || $0.recurrenceRule != nil)
                 && !isException($0)
         }
+        let masterIDs = Set(masters.map(\.id))
         let exceptions = events.filter(isException)
+        var exceptionsByCollectionKey: [String: [PIMEvent]] = [:]
+        for exception in exceptions {
+            let scopeKey = "\(exception.sourceID)\u{1F}\(exception.collectionID)"
+            exceptionsByCollectionKey[scopeKey, default: []].append(exception)
+        }
 
         var rows: [PIMEventOccurrence] = []
         var incomplete: [PIMIncompleteSeries] = []
 
         for master in masters {
             let interval = bounds(for: master)
-            let linked = exceptions.filter { exception in
-                exception.sourceID == master.sourceID
-                    && exception.collectionID == master.collectionID
-                    && (exception.providerItemKey == master.providerItemKey
-                        || exception.seriesMasterItemKey
-                        == master.providerItemKey
-                        || (exception.uid != nil
-                            && exception.uid == master.uid))
+            let scopeKey = "\(master.sourceID)\u{1F}\(master.collectionID)"
+            let scopedExceptions = exceptionsByCollectionKey[scopeKey] ?? []
+            let linked = scopedExceptions.filter { exception in
+                exception.providerItemKey == master.providerItemKey
+                    || exception.seriesMasterItemKey == master.providerItemKey
+                    || (exception.uid != nil && exception.uid == master.uid)
             }
             // Exception records override their original slot: a moved
             // instance renders as its own raw row, a cancelled marker
@@ -187,8 +191,13 @@ public enum PIMOccurrenceProjector {
                     // An in-window exception whose original start the
                     // pattern never produces means the cached series and
                     // its exceptions disagree; fail closed for the series.
-                    let unmatched = overriddenStarts.contains { start in
-                        start >= interval.start && start < interval.end
+                    // Google names the series of each exception and never
+                    // changes its original start. After the series got a new
+                    // time, both the pattern and the exception are there.
+                    let unmatched = linked.contains { exception in
+                        guard exception.seriesMasterItemKey != master.providerItemKey,
+                              let start = exception.recurrenceID else { return false }
+                        return start >= interval.start && start < interval.end
                             && !generatedStarts.contains(start)
                     }
                     if unmatched {
@@ -222,8 +231,7 @@ public enum PIMOccurrenceProjector {
                 appendRawRow(event, into: &rows, interval: interval)
                 continue
             }
-            guard masters.contains(where: { $0.id == event.id }) == false
-            else { continue }
+            guard !masterIDs.contains(event.id) else { continue }
             appendRawRow(event, into: &rows, interval: interval)
         }
 

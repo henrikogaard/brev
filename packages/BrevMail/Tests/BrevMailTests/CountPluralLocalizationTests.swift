@@ -28,6 +28,7 @@ struct CountPluralLocalizationTests {
         "Archive %lld messages",
         "%lld messages shown",
         "%lld threads shown",
+        "Show %lld earlier messages",
         "%lld Filters",
         "Sort and filter, %lld filters active, %@",
         "%lld days before",

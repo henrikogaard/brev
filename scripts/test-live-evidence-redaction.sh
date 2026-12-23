@@ -37,6 +37,9 @@ accepts() {
 
 person="kari.nordmann@"
 rejects "an address on a real domain" "email address" "From: ${person}brevtest-mailbox.no"
+rejects "an address at a domain that only starts like a demo domain" "email address" "From: ${person}examplebrevtest.no"
+rejects "another mailbox at the demo sender's domain" "email address" "From: ${person}github.com"
+rejects "an address that ends like the demo sender" "email address" "From: kari.notifications""@github.com"
 rejects "a SASL PLAIN command" "AUTH payload" "C: AUTH PLAIN $(b64 '\0000kari\0000hunter2hunter2')"
 rejects "a bare SASL PLAIN line" "AUTH payload" "C: $(b64 '\0000kari\0000hunter2hunter2')"
 rejects "a bare XOAUTH2 line" "AUTH payload" "$(b64 'user=kari\0001auth=Bearer abcdefgh\0001\0001')"
@@ -47,6 +50,7 @@ rejects "a spaced app password" "app password" "app password abcd efgh ijkl mnop
 rejects "a credential variable" "credential variable" "BREV_LIVE_MAIL_PASSWORD=correcthorse"
 rejects "a numeric sign-in code" "possible sign-in code" "Your verification code is 418302"
 rejects "a Norwegian sign-in code" "possible sign-in code" "Engangskode: 7K2M9Q"
+rejects "a sign-in code after an arrow" "possible sign-in code" "Sign-in code → 418302"
 rejects "a grouped sign-in code" "possible sign-in code" "sign-in code 418 302"
 rejects "a sign-in link" "sign-in link" "https://login.example.com/verify?to""ken=a1b2c3d4e5"
 rejects "a refresh token" "OAuth token" "refresh_to""ken=1a2b3c4d5e6f7g8h"
@@ -106,7 +110,10 @@ SMTP AUTH PLAIN and AUTH LOGIN exchange accepted; IMAP LOGIN command was rejecte
 Icon@2x.png and actions/checkout@v4 are not addresses
 The code at File.swift:1234 listens on localhost:8080, see issue #1234. Code: 2026-12-22
 Sign-in cases
-1234 messages were listed"
+1234 messages were listed
+The card spans x:0→1205 and says Sign in again
+Reply to GitHub <notifications@github.com>
+A polluted kari@acme.examplepost-merge was suggested"
 
 printf 'PNG\0kari' >"$SCRATCH/shot.png"
 printf 'PASS\n' >"$SCRATCH/evidence.md"
@@ -125,7 +132,7 @@ for arguments in "" "--unknown" "$SCRATCH/missing"; do
 done
 pass "missing paths and unknown options exit 2"
 
-"$CHECK" "$ROOT/docs/qa/results" >/dev/null || fail "docs/qa/results must pass the redaction check"
-pass "docs/qa/results is clean"
+"$CHECK" "$ROOT/docs/qa" >/dev/null || fail "docs/qa must pass the redaction check"
+pass "docs/qa is clean"
 
 echo "test-live-evidence-redaction: all checks passed"

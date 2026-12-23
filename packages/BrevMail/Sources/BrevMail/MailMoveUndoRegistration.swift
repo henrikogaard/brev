@@ -109,21 +109,31 @@ enum MailUndoableDelete {
     /// message is already inside Trash. Permanent deletes require prior user
     /// confirmation; callers funnel through this predicate before `perform`.
     static func isPermanentDelete(from folder: Folder, folders: [Folder]) -> Bool {
-        guard let trash = folders.first(where: { $0.role == .trash }) else { return true }
-        return folder.id == trash.id
+        isPermanentDelete(fromFolderID: folder.id, folders: folders)
     }
 
-    /// Alert copy for a permanent delete confirmation.
-    static func permanentDeleteMessage(count: Int, folders: [Folder]) -> String {
-        let noun = count == 1 ? "message" : "messages"
-        if folders.contains(where: { $0.role == .trash }) {
+    static func isPermanentDelete(fromFolderID folderID: Folder.ID, folders: [Folder]) -> Bool {
+        guard let trash = folders.first(where: { $0.role == .trash }) else { return true }
+        return folderID == trash.id
+    }
+
+    /// A draft that exists only on this device never reaches Trash, so deleting it is
+    /// permanent from every folder.
+    static func isPermanentDelete(of header: MessageHeader, from folderID: Folder.ID, folders: [Folder]) -> Bool {
+        header.isOnlyOnThisDevice || isPermanentDelete(fromFolderID: folderID, folders: folders)
+    }
+
+    /// Alert copy when every message skips Trash for the same reason. `MailDeleteConfirmation`
+    /// covers mixed selections and drafts that exist only on this device.
+    static func permanentDeleteMessage(count: Int, hasTrash: Bool) -> String {
+        if hasTrash {
             return String(
-                localized: "Permanently delete \(count) \(noun)? They are already in Trash, so this cannot be undone.",
+                localized: "Permanently delete \(count) messages? They are already in Trash, so this cannot be undone.",
                 bundle: .module
             )
         }
         return String(
-            localized: "Permanently delete \(count) \(noun)? There is no Trash for this folder, so this cannot be undone.",
+            localized: "Permanently delete \(count) messages? There is no Trash for this folder, so this cannot be undone.",
             bundle: .module
         )
     }

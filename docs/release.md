@@ -1,12 +1,8 @@
 # Release Runbook
 
-This runbook turns a verified local build into a shareable macOS beta
-or an internal iOS TestFlight build.
-It intentionally keeps signing, notarization, and Sparkle private keys
-on Henrik's release machine. CI may build unsigned artifacts, but it
-must not receive Developer ID certificates, App Store Connect API keys,
-or Sparkle EdDSA private keys unless a later ADR explicitly changes the
-release model.
+This runbook covers stable and Nightly macOS releases and internal iOS
+TestFlight builds. GitHub Actions signs, notarizes and publishes the macOS
+releases. The manual steps further down are the fallback.
 
 ## Automated releases (ADR-0080)
 
@@ -173,7 +169,6 @@ Keep these out of Git and out of CI logs:
 - App Store Connect API key ID, issuer ID, and `.p8` private key
   (`BREV_ASC_KEY_ID`, `BREV_ASC_ISSUER_ID`, `BREV_ASC_KEY_PATH`).
 - Sparkle EdDSA private key.
-- Any release server credentials for `updates.brevmail.eu`.
 
 The Sparkle public EdDSA key is intentionally not secret. It may be
 passed as `BREV_SPARKLE_PUBLIC_ED_KEY` during release builds and is
@@ -216,7 +211,7 @@ scripts/release-preflight.sh
 Expected:
 
 - All commands exit `0`.
-- `scripts/beta-readiness.sh` is the discoverable local beta gate. Use
+- `scripts/beta-readiness.sh` is the local release gate. Use
   `scripts/beta-readiness.sh --full` for workspace preparation plus
   mock smoke, and `scripts/beta-readiness.sh --release-machine` after
   release artifacts exist on the signing/notarization machine.
@@ -232,11 +227,10 @@ machine, use the bundled closeout collector:
 scripts/release-machine-closeout.sh --app-path /Applications/Brev.app
 ```
 
-It writes command transcripts and a GitHub-ready summary under
-`docs/qa/results/release-machine-$(date +%F)/`, including issue update
-snippets for #96, #97, #98, #99, and the umbrella #6. Review logs for
-secrets before posting them, and leave project cards in `In review`
-until maintainer QA accepts the release artifact.
+It writes command transcripts and a summary under
+`docs/qa/results/release-machine-$(date +%F)/`. Review the logs for secrets
+before posting them, and leave the release issues open until maintainer QA
+accepts the artifact.
 
 ## iOS TestFlight
 
@@ -538,23 +532,27 @@ machine injects the real public key.
    BREV_SPARKLE_PUBLIC_ED_KEY="$SPARKLE_PUBLIC_ED_KEY" \
      scripts/release-preflight.sh --strict
    ```
-2. Generate release notes HTML from `CHANGELOG.md`.
-3. Sign the DMG and generate the appcast with Sparkle's EdDSA key:
+2. Save the version's `CHANGELOG.md` section as a plain text notes file.
+3. Check out the `gh-pages` branch in a separate directory, then sign the DMG
+   and add it to the feed:
    ```bash
-   generate_appcast \
-     --ed-key-file "$SPARKLE_PRIVATE_KEY_PATH" \
-     "$PWD/build/release"
+   BREV_SPARKLE_PRIVATE_ED_KEY_FILE="$SPARKLE_PRIVATE_KEY_PATH" \
+     scripts/release-appcast.sh --ring stable \
+       --dmg build/release/BrevMail.dmg --version "<version>" \
+       --build-number "<build>" --download-url "<GitHub Release asset URL>" \
+       --notes-file "<notes file>" --site-dir "<gh-pages checkout>"
    ```
-4. Upload the DMG, release notes, and generated appcast to
-   `updates.brevmail.eu`.
-5. Validate the appcast URL from a clean installed copy with
-   Settings -> Updates -> Check for Updates.
+4. Commit and push `gh-pages` after the DMG is attached to the GitHub Release.
+5. Validate the feed from a clean installed copy with
+   Settings → Updates → Check for Updates.
 
-Never commit the Sparkle private key. Only the public key belongs in
-the app bundle. Publish stable releases to
-`https://updates.brevmail.eu/appcast.xml`; publish beta releases to
-`https://updates.brevmail.eu/appcast-beta.xml` only after opting the
-build/release notes into the beta channel.
+Never commit the Sparkle private key. Only the public key belongs in the app
+bundle. GitHub Pages serves both feeds:
+
+- Stable: `https://henrikogaard.github.io/brev/appcast.xml`
+- Nightly: `https://henrikogaard.github.io/brev/appcast-nightly.xml`
+
+The older `updates.brevmail.eu` address is no longer used.
 
 ### Local Test Appcast QA
 
@@ -646,36 +644,18 @@ Run on a clean macOS user account or clean VM:
    git tag -a "v<version>" -m "Brev <version>"
    git push origin "v<version>"
    ```
-2. Create a GitHub Release with:
-   - notarized DMG
-   - SHA-256 checksum
-   - release notes rendered from `CHANGELOG.md`
-   - known issues from the smoke checklist
-   Use `docs/releases/macos-beta-github-release-draft.md` as the
-   starting release body, and replace every `<...>` placeholder with
-   release-machine evidence before publishing. After the DMG exists,
-   generate the filled release body with:
-   ```bash
-   scripts/release-draft-fill.sh --version "<version>" \
-     --dmg-path build/release/BrevMail.dmg
-   ```
-   The fill step reads the artifact's `.sha256` file and verifies that the
-   generated body contains both the exact digest and the versioned
-   `Brev-<version>.dmg` asset name. Re-run the verifier with the artifact
-   cross-check before publishing:
-   ```bash
-   scripts/release-draft-verify.sh \
-     --draft build/release/github-release-<version>.md \
-     --dmg-path build/release/BrevMail.dmg \
-     --version "<version>"
-   ```
-3. Mark prereleases as prerelease until the daily-driver gate is met.
+2. Pushing the tag starts `release.yml`. It publishes the GitHub Release with
+   the notarized DMG and its SHA-256 checksum, and uses the version's
+   `CHANGELOG.md` section as the release notes. The same text appears in
+   Brev's update window, so keep it short and written for users.
+3. If you publish by hand, attach the DMG and `.sha256` file and paste the same
+   `CHANGELOG.md` section.
+4. Add known issues from the smoke checklist to the notes.
 
 ## Release-machine Evidence Runner
 
 To collect all release-machine closure evidence in one pass (archive,
-DMG, artifact verification, installed-app verification, release-draft
-gate), run:
+DMG, artifact verification and installed-app verification), run:
 
 ```bash
 scripts/release-machine-closeout.sh --app-path /Applications/Brev.app
@@ -686,21 +666,22 @@ This writes per-step logs and a summary under
 
 ## Rollback
 
-Direct-download rollback is manual because Brev has no telemetry-based
-rollout controls. Feeds live on the `gh-pages` branch, so rollback is a
-git edit plus push:
+**Fix forward. Do not send users back to an older version.** Each version can
+upgrade Brev's local databases, and an older app refuses to open a database
+that a newer version has upgraded. The older app then cannot show the mail,
+drafts or queued changes stored on that device.
 
-1. Check out `gh-pages`, remove the bad `<item>` from `appcast.xml` (or
-   `appcast-nightly.xml`), commit, and push. For a Nightly, deleting the
-   `nightly` release's assets also pulls the download.
-2. Re-publish the previous known-good appcast entry if the bad item was
-   the newest.
-3. Update the GitHub Release notes to mark the broken build as pulled.
-4. If the public key is compromised, rotate the Sparkle EdDSA keypair,
-   ship a manually downloaded recovery DMG signed with Developer ID,
-   and document the required reinstall path in release notes.
-5. Open a public issue describing the failure and the fixed version.
-6. Ship a patch release as soon as the root cause is fixed and verified.
+1. Stop the rollout. Check out `gh-pages`, remove the bad `<item>` from
+   `appcast.xml` (or `appcast-nightly.xml`), commit and push. For a Nightly,
+   deleting the `nightly` release's assets also removes the download.
+2. Do not publish the previous version as an update. Leaving the feed without
+   a new item is safe; people who already updated stay on the bad build until
+   the fix ships.
+3. Mark the build as withdrawn in its GitHub Release notes and say what fails.
+4. Fix the cause and ship a new version with a higher build number.
+5. If the Sparkle key is compromised, rotate the EdDSA keypair, publish a
+   manually downloaded DMG signed with Developer ID, and explain the reinstall
+   in its release notes.
 
 For App Store builds, use App Store Connect phased-release controls if
 available. If a submitted build is already live and harmful, submit a

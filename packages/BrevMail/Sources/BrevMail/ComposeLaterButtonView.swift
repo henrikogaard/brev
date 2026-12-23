@@ -48,23 +48,21 @@ struct ComposeLaterButtonView: View {
                 .buttonStyle(.plain)
             } else if usesGlass {
                 glassPillButton
+            } else if usesToolbarStyle {
+                Button(action: action) { toolbarLabel }
+                    .brevPlainButtonStyle()
             } else {
                 Button(action: action) {
-                    if usesToolbarStyle {
-                        toolbarLabel
-                    } else {
-                        Label(String(localized: "Later", bundle: .module), systemImage: "clock")
-                            .brevFont(.footnote)
-                            .brevChip(selected: isScheduled)
-                            .frame(minHeight: hitTargetSize)
-                            .contentShape(Rectangle())
-                    }
+                    Label(String(localized: "Later", bundle: .module), systemImage: "clock")
+                        .brevFont(.footnote)
+                        .brevChip(selected: isScheduled)
+                        .frame(minHeight: hitTargetSize)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
         .disabled(!isEnabled)
-        .opacity(usesToolbarStyle && !isEnabled ? 0.45 : 1)
         .accessibilityLabel(
             isScheduled
                 ? String(localized: "Edit scheduled send", bundle: .module)
@@ -75,6 +73,12 @@ struct ComposeLaterButtonView: View {
             isScheduled
                 ? String(localized: "Edit scheduled send", bundle: .module)
                 : ComposeToolbarAction.scheduleSend.accessibilityLabel
+        )
+        .composeLargeContentViewer(
+            isScheduled
+                ? String(localized: "Edit scheduled send", bundle: .module)
+                : String(localized: "Later", bundle: .module),
+            systemImage: isScheduled ? "clock.fill" : "clock"
         )
     }
 
@@ -143,5 +147,18 @@ struct ComposeLaterButtonView: View {
             }
             .frame(minHeight: hitTargetSize)
             .contentShape(Rectangle())
+    }
+}
+
+extension View {
+    /// The compose header has no room for larger buttons. At large text sizes on iPhone and iPad, holding one
+    /// shows its icon and name enlarged, as in a system tab bar.
+    @ViewBuilder
+    func composeLargeContentViewer(_ title: String, systemImage: String) -> some View {
+        #if os(iOS)
+        accessibilityShowsLargeContentViewer { Label(title, systemImage: systemImage) }
+        #else
+        self
+        #endif
     }
 }

@@ -306,6 +306,21 @@ public final class LocalMailBackend: MailBackend, MailImporting, @unchecked Send
         )
     }
 
+    /// Reads an attachment's bytes from the stored message.
+    public func downloadAttachment(_ attachment: Attachment) async throws -> Data {
+        // `IMAPMessageBodyParser` names each file "imap-source:<message ID>:<position>".
+        let prefix = "imap-source:"
+        guard let payload = attachment.resource.flatMap({ $0.hasPrefix(prefix) ? $0.dropFirst(prefix.count) : nil }),
+              let separator = payload.lastIndex(of: ":"),
+              let position = Int(payload[payload.index(after: separator)...]),
+              let data = try await bodyParser.attachmentData(
+                  attachmentIndex: position,
+                  rawMessage: rawSource(for: String(payload[..<separator]))
+              )
+        else { throw MailBackendError.notFound(id: attachment.id) }
+        return data
+    }
+
     /// Reads attachment metadata from local Maildir files without requiring indexing or remote access.
     public func cachedAttachmentMessages(in folders: [Folder]) async -> [CachedAttachmentMessage] {
         var messages: [CachedAttachmentMessage] = []
@@ -529,16 +544,19 @@ public final class LocalMailBackend: MailBackend, MailImporting, @unchecked Send
     }
 
     /// Searches the shared local index under the local account ID; falls back
-    /// to an in-memory header scan when no index is wired (tests, previews).
+    /// to a pre-normalized header scan when no index is wired (tests, previews).
     public func search(_ query: SearchQuery) async throws -> [MessageHeader] {
         if let localSearchIndex {
             return await localSearchIndex.search(query, account: account)
         }
+        let prepared = query.prepared()
+        let scopedFolders = query.folderScope
         var all: [MessageHeader] = []
         for record in try await store.folders() {
+            if let scopedFolders, !scopedFolders.contains(record.id) { continue }
             all += try await sortedHeaders(in: record.id)
         }
-        return all.filter { query.matches($0) }
+        return all.filter { prepared.matches($0) }
     }
 
     // MARK: - Helpers

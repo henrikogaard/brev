@@ -364,8 +364,9 @@ struct MailboxAgentDraftReviewCard: View {
                 }
                 Text(
                     String(
-                        format: String(localized: "To: %@", bundle: .module),
-                        proposal.to.joined(separator: ", ")
+                        localized: "draftReview.to",
+                        defaultValue: "To: \(proposal.to.joined(separator: ", "))",
+                        bundle: .module
                     )
                 )
                 .brevFont(.caption)

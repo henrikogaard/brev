@@ -1,6 +1,17 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Only this occurrence is deleted. The rest of the repeating task stays.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bare denne forekomsten blir slettet. Resten av den gjentakende oppgaven beholdes."
+          }
+        }
+      }
+    },
     "Prepare for my next meeting": {
       "extractionState": "manual",
       "localizations": {
@@ -99,6 +110,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "KI-innstillinger"
+          }
+        }
+      }
+    },
+    "This task repeats. All its occurrences are deleted, including changed ones.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne oppgaven gjentas. Alle forekomstene blir slettet, også de som er endret."
           }
         }
       }
@@ -280,6 +302,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gå til bokstav"
+          }
+        }
+      }
+    },
+    "The encryption key for mail saved on this device was missing. This can happen after restoring a backup. Your mail is downloaded again, but some items could not be fully restored.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Krypteringsnøkkelen for e-post lagret på denne enheten manglet. Det kan skje etter gjenoppretting fra en sikkerhetskopi. E-posten lastes ned på nytt, men noe kunne ikke gjenopprettes helt."
           }
         }
       }
@@ -488,6 +521,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bruk standard"
+          }
+        }
+      }
+    },
+    "Saved drafts that may lack your latest changes: %lld.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagrede utkast som kan mangle de siste endringene dine: %lld."
+          }
+        }
+      }
+    },
+    "Scheduled messages that will not be sent: %lld.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planlagte meldinger som ikke blir sendt: %lld."
           }
         }
       }
@@ -1292,17 +1347,6 @@
         }
       }
     },
-    "%lld %@ could not be filed locally.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld %@ kunne ikke lagres lokalt."
-          }
-        }
-      }
-    },
     "%lld Filters": {
       "extractionState": "manual",
       "localizations": {
@@ -1589,17 +1633,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld utløpte innloggingskoder"
-          }
-        }
-      }
-    },
-    "%lld hidden read message%@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld skjulte leste meldinger"
           }
         }
       }
@@ -3724,6 +3757,23 @@
         }
       }
     },
+    "An image or attachment in this message is no longer on this device. Remove it, add it again and try once more.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An image or attachment in this message is no longer on this device. Remove it, add it again and try once more."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Et bilde eller vedlegg i denne meldingen finnes ikke lenger på denne enheten. Fjern det, legg det til på nytt og prøv igjen."
+          }
+        }
+      }
+    },
     "Another mail action is still running. Wait for it to finish and try again.": {
       "extractionState": "manual",
       "localizations": {
@@ -4675,6 +4725,17 @@
         }
       }
     },
+    "Brev is still saving or sending this draft. Try again in a moment.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev lagrer eller sender fortsatt dette utkastet. Prøv igjen om litt."
+          }
+        }
+      }
+    },
     "Brev is checking this account for folders. Your mail will appear here when the first sync finishes.": {
       "extractionState": "manual",
       "localizations": {
@@ -5117,6 +5178,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Å endre én enkelt senere dato for en gjentakende hendelse er ikke tilgjengelig ennå. Velg den første datoen for å endre hele serien."
+          }
+        }
+      }
+    },
+    "Check your reply": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sjekk svaret ditt"
           }
         }
       }
@@ -6152,17 +6224,6 @@
         }
       }
     },
-    "Copied %lld %@ to %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kopierte %lld %@ til %@."
-          }
-        }
-      }
-    },
     "Copied, but could not be removed from the source account.": {
       "extractionState": "manual",
       "localizations": {
@@ -6601,6 +6662,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kunne ikke laste relatert e-post."
+          }
+        }
+      }
+    },
+    "Couldn't load the original message, so its files are missing.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke laste inn den opprinnelige meldingen, så filene fra den mangler."
           }
         }
       }
@@ -7911,6 +7983,17 @@
         }
       }
     },
+    "A draft has another version on the server, probably from another app. Brev saved your text as a separate draft and left the other version unchanged.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Et utkast har en annen versjon på serveren, trolig fra en annen app. Brev lagret teksten din som et eget utkast og lot den andre versjonen være uendret."
+          }
+        }
+      }
+    },
     "Draft saved.": {
       "extractionState": "manual",
       "localizations": {
@@ -7950,6 +8033,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Utkast"
+          }
+        }
+      }
+    },
+    "Drafts stored only on this device: %lld.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utkast som bare var lagret på denne enheten: %lld."
           }
         }
       }
@@ -8707,6 +8801,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Faks"
+          }
+        }
+      }
+    },
+    "Files from the original message": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filer fra den opprinnelige meldingen"
           }
         }
       }
@@ -10032,28 +10137,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Viktig"
-          }
-        }
-      }
-    },
-    "Imported %lld %@ into %@ with %lld %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Importerte %lld %@ til %@ med %lld %@."
-          }
-        }
-      }
-    },
-    "Imported %lld %@ into %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Importerte %lld %@ til %@."
           }
         }
       }
@@ -11818,17 +11901,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Flyttet"
-          }
-        }
-      }
-    },
-    "Moved %lld %@ to %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Flyttet %lld %@ til %@."
           }
         }
       }
@@ -13727,28 +13799,6 @@
         }
       }
     },
-    "Permanently delete %lld %@? There is no Trash for this folder, so this cannot be undone.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Slett %lld %@ for godt? Det finnes ingen Søppel for denne mappen, så dette kan ikke angres."
-          }
-        }
-      }
-    },
-    "Permanently delete %lld %@? They are already in Trash, so this cannot be undone.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Slett %lld %@ for godt? De ligger allerede i Søppel, så dette kan ikke angres."
-          }
-        }
-      }
-    },
     "Permanently remove all messages from \"%@\".": {
       "extractionState": "manual",
       "localizations": {
@@ -15406,6 +15456,17 @@
         }
       }
     },
+    "Saved “%@”": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagret «%@»"
+          }
+        }
+      }
+    },
     "Saved draft “%@” to Drafts for your review.": {
       "extractionState": "manual",
       "localizations": {
@@ -16419,6 +16480,47 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vis %@-søke­operatorer"
+          }
+        }
+      }
+    },
+    "Show %lld earlier messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Show %lld earlier message"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Show %lld earlier messages"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Vis %lld tidligere melding"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Vis %lld tidligere meldinger"
+                }
+              }
+            }
           }
         }
       }
@@ -18018,6 +18120,17 @@
         }
       }
     },
+    "The draft is stored on this device and not uploaded yet. Open it from Drafts and save it again to upload it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utkastet er lagret på denne enheten og ikke lastet opp ennå. Åpne det fra Utkast og lagre det på nytt for å laste det opp."
+          }
+        }
+      }
+    },
     "The event attachment can only be saved as a new copy.": {
       "extractionState": "manual",
       "localizations": {
@@ -18036,6 +18149,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hendelsen er ikke synkronisert til en Brev-kalender, så bare svaret ble sendt."
+          }
+        }
+      }
+    },
+    "The files from the original message are still loading. Wait for them or remove them, then try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filene fra den opprinnelige meldingen lastes fortsatt inn. Vent på dem eller fjern dem, og prøv igjen."
           }
         }
       }
@@ -18350,6 +18474,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Denne samlingen er skrivebeskyttet på serveren."
+          }
+        }
+      }
+    },
+    "This draft is already open in another window.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette utkastet er allerede åpent i et annet vindu."
+          }
+        }
+      }
+    },
+    "This draft was changed elsewhere, so it was not deleted. Anything you save here becomes a separate draft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette utkastet ble endret et annet sted, så det ble ikke slettet. Det du lagrer her, blir et eget utkast."
           }
         }
       }
@@ -20010,6 +20156,17 @@
         }
       }
     },
+    "Your reply was saved as a draft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Svaret ble lagret som et utkast."
+          }
+        }
+      }
+    },
     "You’re offline": {
       "extractionState": "manual",
       "localizations": {
@@ -21191,6 +21348,4540 @@
           "stringUnit": {
             "state": "translated",
             "value": "Skjul tråd"
+          }
+        }
+      }
+    },
+    "Download and attach": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last ned og legg ved"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download and attach"
+          }
+        }
+      }
+    },
+    "The change could not be discarded. %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Endringen kunne ikke forkastes. %@"
+          }
+        }
+      }
+    },
+    "%lld scheduled messages will not be sent until you review them in Outbox.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld planlagte meldinger blir ikke sendt før du går gjennom dem i Utboks."
+          }
+        }
+      }
+    },
+    "1 scheduled message will not be sent until you review it in Outbox.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 planlagt melding blir ikke sendt før du går gjennom den i Utboks."
+          }
+        }
+      }
+    },
+    "Delete %lld messages from %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett %lld meldinger fra %@?"
+          }
+        }
+      }
+    },
+    "Delete 1 message from %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett 1 melding fra %@?"
+          }
+        }
+      }
+    },
+    "Messages already in Trash will be deleted permanently. This cannot be undone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldinger som allerede ligger i Søppel, slettes for godt. Dette kan ikke angres."
+          }
+        }
+      }
+    },
+    "Open Outbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne Utboks"
+          }
+        }
+      }
+    },
+    "Permanently delete 1 message from %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett 1 melding fra %@ for godt?"
+          }
+        }
+      }
+    },
+    "Permanently delete %lld messages from %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett %lld meldinger fra %@ for godt?"
+          }
+        }
+      }
+    },
+    "This cannot be undone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette kan ikke angres."
+          }
+        }
+      }
+    },
+    "This cannot be undone from Brev once it reaches the server.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette kan ikke angres i Brev når det har nådd serveren."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This cannot be undone from Brev once it reaches the server."
+          }
+        }
+      }
+    },
+    "Not sent. You left Brev before Undo Send ended, so this is now a draft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ikke sendt. Du forlot Brev før tiden for Angre sending var ute, så dette er nå et utkast."
+          }
+        }
+      }
+    },
+    "Identity & style": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Identity & style"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Identitet og stil"
+          }
+        }
+      }
+    },
+    "Key people": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Key people"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Viktige personer"
+          }
+        }
+      }
+    },
+    "Scheduling": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scheduling"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avtaler og planlegging"
+          }
+        }
+      }
+    },
+    "Triage & alerts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Triage & alerts"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sortering og varsler"
+          }
+        }
+      }
+    },
+    "Active projects": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active projects"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktive prosjekter"
+          }
+        }
+      }
+    },
+    "You told Brev": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You told Brev"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du fortalte Brev"
+          }
+        }
+      }
+    },
+    "Learned locally": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Learned locally"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lært lokalt"
+          }
+        }
+      }
+    },
+    "Approved suggestion": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved suggestion"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Godkjent forslag"
+          }
+        }
+      }
+    },
+    "Enter a memory fact before saving.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a memory fact before saving."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriv inn et faktum før du lagrer."
+          }
+        }
+      }
+    },
+    "Memory facts must be %d characters or fewer.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Memory facts must be %d character or fewer."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Memory facts must be %d characters or fewer."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Fakta i minnet kan ha maks %d tegn."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Fakta i minnet kan ha maks %d tegn."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Brev blocked saving this memory because it looks like a code, password, key, or financial identifier.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev blocked saving this memory because it looks like a code, password, key, or financial identifier."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev lagret ikke dette i minnet fordi det ser ut som en kode, et passord, en nøkkel eller et konto- eller kortnummer."
+          }
+        }
+      }
+    },
+    "Memory updates after reading email require your explicit approval.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory updates after reading email require your explicit approval."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Endringer i minnet etter at e-post er lest, krever din uttrykkelige godkjenning."
+          }
+        }
+      }
+    },
+    "Agent memory is currently paused in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent memory is currently paused in Settings."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agentminnet er satt på pause i Innstillinger."
+          }
+        }
+      }
+    },
+    "That memory item could not be found.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That memory item could not be found."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fant ikke dette elementet i minnet."
+          }
+        }
+      }
+    },
+    "This memory item changed after it was saved, so Undo was skipped to avoid overwriting newer edits.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This memory item changed after it was saved, so Undo was skipped to avoid overwriting newer edits."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette elementet i minnet ble endret etter at det ble lagret. Det ble ikke angret, for å unngå å overskrive nyere endringer."
+          }
+        }
+      }
+    },
+    "Agent memory is full (%d pinned items). Unpin or delete an older item before saving another.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Agent memory is full (%d pinned item). Unpin or delete an older item before saving another."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Agent memory is full (%d pinned items). Unpin or delete an older item before saving another."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Agentminnet er fullt (%d festet element). Løsne eller slett et eldre element før du lagrer et nytt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Agentminnet er fullt (%d festede elementer). Løsne eller slett et eldre element før du lagrer et nytt."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "This memory change can no longer be undone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This memory change can no longer be undone."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne endringen i minnet kan ikke lenger angres."
+          }
+        }
+      }
+    },
+    "This CLI agent is already authenticated or manages sign-in in Terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This CLI agent is already authenticated or manages sign-in in Terminal."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne CLI-agenten er allerede logget inn eller håndterer innlogging i Terminal."
+          }
+        }
+      }
+    },
+    "Authenticated via %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Authenticated via %@."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logget inn via %@."
+          }
+        }
+      }
+    },
+    "No compatible models were advertised by %@ at %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No compatible models were advertised by %@ at %@."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ på %2$@ oppga ingen kompatible modeller."
+          }
+        }
+      }
+    },
+    "Attached %@ directly on %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attached %@ directly on %@."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koblet direkte til %1$@ på %2$@."
+          }
+        }
+      }
+    },
+    "Connect the source before re-authorizing it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect the source before re-authorizing it."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koble til kilden før du godkjenner den på nytt."
+          }
+        }
+      }
+    },
+    "Agent access is disabled for this account in Settings → AI & Agents.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent access is disabled for this account in Settings → AI & Agents."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenttilgang er slått av for denne kontoen i Innstillinger → AI og agenter."
+          }
+        }
+      }
+    },
+    "Confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bekreft"
+          }
+        }
+      }
+    },
+    "Check if the invite \"%@\" conflicts with my schedule.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check if the invite \"%@\" conflicts with my schedule."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sjekk om invitasjonen «%@» kolliderer med kalenderen min."
+          }
+        }
+      }
+    },
+    "Invite conflict": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invite conflict"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invitasjon kolliderer"
+          }
+        }
+      }
+    },
+    "Invite \"%@\" collides with %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invite \"%@\" collides with %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invitasjonen «%1$@» kolliderer med %2$@"
+          }
+        }
+      }
+    },
+    "another calendar commitment": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "another calendar commitment"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "en annen avtale i kalenderen"
+          }
+        }
+      }
+    },
+    "Mailbox chat couldn't answer right now.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mailbox chat couldn't answer right now."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Postkassechatten kunne ikke svare akkurat nå."
+          }
+        }
+      }
+    },
+    "Saved local rule “%@”.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved local rule “%@”."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagret den lokale regelen «%@»."
+          }
+        }
+      }
+    },
+    "Created Smart View “%@”.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Created Smart View “%@”."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opprettet smartvisningen «%@»."
+          }
+        }
+      }
+    },
+    "Saved follow-up reminder for “%@”.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved follow-up reminder for “%@”."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagret oppfølgingspåminnelse for «%@»."
+          }
+        }
+      }
+    },
+    "Undo is available.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo is available."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du kan angre dette."
+          }
+        }
+      }
+    },
+    "Filed %lld receipts to %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Filed %1$lld receipt to %2$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Filed %1$lld receipts to %2$@."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flyttet %1$lld kvittering til %2$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flyttet %1$lld kvitteringer til %2$@."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Filed %lld receipts to %@; %lld could not be moved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filed %#@receipts@ to %2$@; %3$lld could not be moved."
+          },
+          "substitutions": {
+            "receipts": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg receipt"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg receipts"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flyttet %#@receipts@ til %2$@. %3$lld kunne ikke flyttes."
+          },
+          "substitutions": {
+            "receipts": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg kvittering"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg kvitteringer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Filed receipts to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filed receipts to %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flyttet kvitteringer til %@"
+          }
+        }
+      }
+    },
+    "Could not move receipts right now.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not move receipts right now."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke flytte kvitteringer akkurat nå."
+          }
+        }
+      }
+    },
+    "Include indexed attachments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include indexed attachments"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ta med indekserte vedlegg"
+          }
+        }
+      }
+    },
+    "Include indexed attachments for next message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include indexed attachments for next message"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ta med indekserte vedlegg i neste melding"
+          }
+        }
+      }
+    },
+    "Include locally indexed attachments for this message only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include locally indexed attachments for this message only"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ta med lokalt indekserte vedlegg bare for denne meldingen"
+          }
+        }
+      }
+    },
+    "Local attachment indexing was disabled before this response completed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local attachment indexing was disabled before this response completed."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lokal vedleggsindeksering ble slått av før dette svaret var ferdig."
+          }
+        }
+      }
+    },
+    "Local attachment indexing was disabled before this action could be staged.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local attachment indexing was disabled before this action could be staged."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lokal vedleggsindeksering ble slått av før denne handlingen kunne klargjøres."
+          }
+        }
+      }
+    },
+    "Reading cached attachment text…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading cached attachment text…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leser bufret vedleggstekst …"
+          }
+        }
+      }
+    },
+    "Ignore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignore"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignorer"
+          }
+        }
+      }
+    },
+    "draftReview.to": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To: %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Til: %@"
+          }
+        }
+      }
+    },
+    "Cc: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cc: %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopi til: %@"
+          }
+        }
+      }
+    },
+    "Bcc: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bcc: %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blindkopi: %@"
+          }
+        }
+      }
+    },
+    "Show less": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show less"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis mindre"
+          }
+        }
+      }
+    },
+    "Permanently delete %lld messages? They are already in Trash, so this cannot be undone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Permanently delete %lld message? It is already in Trash, so this cannot be undone."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Permanently delete %lld messages? They are already in Trash, so this cannot be undone."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Slett %lld melding for godt? Den ligger allerede i Søppel, så dette kan ikke angres."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Slett %lld meldinger for godt? De ligger allerede i Søppel, så dette kan ikke angres."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Permanently delete %lld messages? There is no Trash for this folder, so this cannot be undone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Permanently delete %lld message? There is no Trash for this folder, so this cannot be undone."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Permanently delete %lld messages? There is no Trash for this folder, so this cannot be undone."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Slett %lld melding for godt? Det finnes ingen Søppel for denne mappen, så dette kan ikke angres."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Slett %lld meldinger for godt? Det finnes ingen Søppel for denne mappen, så dette kan ikke angres."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Imported %lld messages into %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Imported %1$lld message into %2$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Imported %1$lld messages into %2$@."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Importerte %1$lld melding til %2$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Importerte %1$lld meldinger til %2$@."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Imported %lld messages into %@ with %lld parse warnings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imported %#@messages@ into %2$@ with %#@warnings@."
+          },
+          "substitutions": {
+            "messages": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg message"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg messages"
+                    }
+                  }
+                }
+              }
+            },
+            "warnings": {
+              "argNum": 3,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg parse warning"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg parse warnings"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Importerte %#@messages@ til %2$@ med %#@warnings@."
+          },
+          "substitutions": {
+            "messages": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg melding"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg meldinger"
+                    }
+                  }
+                }
+              }
+            },
+            "warnings": {
+              "argNum": 3,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg tolkningsadvarsel"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg tolkningsadvarsler"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld messages could not be filed locally.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld message could not be filed locally."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld messages could not be filed locally."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld melding kunne ikke lagres lokalt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld meldinger kunne ikke lagres lokalt."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Moved %lld messages to %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Moved %1$lld message to %2$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Moved %1$lld messages to %2$@."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flyttet %1$lld melding til %2$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flyttet %1$lld meldinger til %2$@."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Copied %lld messages to %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Copied %1$lld message to %2$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Copied %1$lld messages to %2$@."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Kopierte %1$lld melding til %2$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Kopierte %1$lld meldinger til %2$@."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld hidden read messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld hidden read message"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld hidden read messages"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld skjult lest melding"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld skjulte leste meldinger"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%@ %lld more files couldn't be added.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$@ %2$lld more file couldn't be added."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$@ %2$lld more files couldn't be added."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$@ %2$lld fil til kunne ikke legges til."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$@ %2$lld filer til kunne ikke legges til."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Brev could not find OAuth IMAP/SMTP settings for this account.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev could not find OAuth IMAP/SMTP settings for this account."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev fant ikke IMAP/SMTP-innstillinger med OAuth for denne kontoen."
+          }
+        }
+      }
+    },
+    "Mailbox actions aren't available for this mailbox yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mailbox actions aren't available for this mailbox yet."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Postkassehandlinger er ikke tilgjengelige for denne postkassen ennå."
+          }
+        }
+      }
+    },
+    "Mailbox action couldn't be prepared right now.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mailbox action couldn't be prepared right now."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Postkassehandlingen kunne ikke klargjøres akkurat nå."
+          }
+        }
+      }
+    },
+    "I can only prepare sender-scoped delete, move, read-state, and flag actions right now.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I can only prepare sender-scoped delete, move, read-state, and flag actions right now."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Akkurat nå kan jeg bare klargjøre handlinger for én avsender: slette, flytte, merke som lest eller ulest og flagge."
+          }
+        }
+      }
+    },
+    "Tell me which sender to match.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tell me which sender to match."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fortell meg hvilken avsender det gjelder."
+          }
+        }
+      }
+    },
+    "Tell me which folder to move the messages to.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tell me which folder to move the messages to."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fortell meg hvilken mappe meldingene skal flyttes til."
+          }
+        }
+      }
+    },
+    "I couldn't find a folder named %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I couldn't find a folder named %@."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jeg fant ingen mappe som heter %@."
+          }
+        }
+      }
+    },
+    "More than one folder matches %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More than one folder matches %@."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flere mapper samsvarer med %@."
+          }
+        }
+      }
+    },
+    "Criteria": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Criteria"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kriterier"
+          }
+        }
+      }
+    },
+    "Matched folders": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Matched folders"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mapper med treff"
+          }
+        }
+      }
+    },
+    "Action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Action"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handling"
+          }
+        }
+      }
+    },
+    "agentReview.from": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fra %@"
+          }
+        }
+      }
+    },
+    "agentReview.folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mappe: %@"
+          }
+        }
+      }
+    },
+    "Older than %lld days": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Older than %lld day"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Older than %lld days"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Eldre enn %lld dag"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Eldre enn %lld dager"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Delete matched messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete matched messages"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett meldingene som ble funnet"
+          }
+        }
+      }
+    },
+    "Archive matched messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive matched messages"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arkiver meldingene som ble funnet"
+          }
+        }
+      }
+    },
+    "Flag matched messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flag matched messages"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flagg meldingene som ble funnet"
+          }
+        }
+      }
+    },
+    "Unflag matched messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unflag matched messages"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern flagg fra meldingene som ble funnet"
+          }
+        }
+      }
+    },
+    "Move %lld messages from %@ to %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Move %1$lld message from %2$@ to %3$@?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Move %1$lld messages from %2$@ to %3$@?"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flytte %1$lld melding fra %2$@ til %3$@?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flytte %1$lld meldinger fra %2$@ til %3$@?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "There are %lld messages from %@. Move them to %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There is %1$lld message from %2$@. Move it to %3$@?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There are %1$lld messages from %2$@. Move them to %3$@?"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Det er %1$lld melding fra %2$@. Flytte den til %3$@?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Det er %1$lld meldinger fra %2$@. Flytte dem til %3$@?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Confirm Move": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm Move"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bekreft flytting"
+          }
+        }
+      }
+    },
+    "agentReview.moveButton": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Move %lld Message"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Move %lld Messages"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flytt %lld melding"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flytt %lld meldinger"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "There are no messages from %@ to move to %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are no messages from %@ to move to %@."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det er ingen meldinger fra %1$@ som kan flyttes til %2$@."
+          }
+        }
+      }
+    },
+    "Moved %lld messages from %@ to %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Moved %1$lld message from %2$@ to %3$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Moved %1$lld messages from %2$@ to %3$@."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flyttet %1$lld melding fra %2$@ til %3$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flyttet %1$lld meldinger fra %2$@ til %3$@."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Archive %lld messages from %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Archive %1$lld message from %2$@?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Archive %1$lld messages from %2$@?"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Arkivere %1$lld melding fra %2$@?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Arkivere %1$lld meldinger fra %2$@?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "There are %lld messages from %@. Archive them?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There is %1$lld message from %2$@. Archive it?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There are %1$lld messages from %2$@. Archive them?"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Det er %1$lld melding fra %2$@. Arkivere den?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Det er %1$lld meldinger fra %2$@. Arkivere dem?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Confirm Archive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm Archive"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bekreft arkivering"
+          }
+        }
+      }
+    },
+    "agentReview.archiveButton": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Archive %lld Message"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Archive %lld Messages"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Arkiver %lld melding"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Arkiver %lld meldinger"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "There are no messages from %@ to archive.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are no messages from %@ to archive."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det er ingen meldinger fra %@ som kan arkiveres."
+          }
+        }
+      }
+    },
+    "Archived %lld messages from %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Archived %1$lld message from %2$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Archived %1$lld messages from %2$@."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Arkiverte %1$lld melding fra %2$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Arkiverte %1$lld meldinger fra %2$@."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Mark %lld messages from %@ as read?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Mark %1$lld message from %2$@ as read?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Mark %1$lld messages from %2$@ as read?"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Merke %1$lld melding fra %2$@ som lest?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Merke %1$lld meldinger fra %2$@ som lest?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "There are %lld messages from %@. Mark them as read?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There is %1$lld message from %2$@. Mark it as read?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There are %1$lld messages from %2$@. Mark them as read?"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Det er %1$lld melding fra %2$@. Merke den som lest?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Det er %1$lld meldinger fra %2$@. Merke dem som lest?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Confirm Mark Read": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm Mark Read"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bekreft merking som lest"
+          }
+        }
+      }
+    },
+    "Mark Read %lld Messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Mark Read %lld Message"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Mark Read %lld Messages"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Merk %lld melding som lest"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Merk %lld meldinger som lest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "There are no messages from %@ to mark as read.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are no messages from %@ to mark as read."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det er ingen meldinger fra %@ som kan merkes som lest."
+          }
+        }
+      }
+    },
+    "Marked %lld messages from %@ as read.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Marked %1$lld message from %2$@ as read."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Marked %1$lld messages from %2$@ as read."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Merket %1$lld melding fra %2$@ som lest."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Merket %1$lld meldinger fra %2$@ som lest."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Mark %lld messages from %@ as unread?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Mark %1$lld message from %2$@ as unread?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Mark %1$lld messages from %2$@ as unread?"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Merke %1$lld melding fra %2$@ som ulest?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Merke %1$lld meldinger fra %2$@ som ulest?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "There are %lld messages from %@. Mark them as unread?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There is %1$lld message from %2$@. Mark it as unread?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There are %1$lld messages from %2$@. Mark them as unread?"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Det er %1$lld melding fra %2$@. Merke den som ulest?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Det er %1$lld meldinger fra %2$@. Merke dem som ulest?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Confirm Mark Unread": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm Mark Unread"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bekreft merking som ulest"
+          }
+        }
+      }
+    },
+    "Mark Unread %lld Messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Mark Unread %lld Message"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Mark Unread %lld Messages"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Merk %lld melding som ulest"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Merk %lld meldinger som ulest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "There are no messages from %@ to mark as unread.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are no messages from %@ to mark as unread."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det er ingen meldinger fra %@ som kan merkes som ulest."
+          }
+        }
+      }
+    },
+    "Marked %lld messages from %@ as unread.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Marked %1$lld message from %2$@ as unread."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Marked %1$lld messages from %2$@ as unread."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Merket %1$lld melding fra %2$@ som ulest."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Merket %1$lld meldinger fra %2$@ som ulest."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Flag %lld messages from %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flag %1$lld message from %2$@?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flag %1$lld messages from %2$@?"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flagge %1$lld melding fra %2$@?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flagge %1$lld meldinger fra %2$@?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "There are %lld messages from %@. Flag them?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There is %1$lld message from %2$@. Flag it?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There are %1$lld messages from %2$@. Flag them?"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Det er %1$lld melding fra %2$@. Flagge den?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Det er %1$lld meldinger fra %2$@. Flagge dem?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Confirm Flag": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm Flag"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bekreft flagging"
+          }
+        }
+      }
+    },
+    "Flag %lld Messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flag %lld Message"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flag %lld Messages"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flagg %lld melding"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flagg %lld meldinger"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "There are no messages from %@ to flag.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are no messages from %@ to flag."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det er ingen meldinger fra %@ som kan flagges."
+          }
+        }
+      }
+    },
+    "Flagged %lld messages from %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flagged %1$lld message from %2$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flagged %1$lld messages from %2$@."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flagget %1$lld melding fra %2$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flagget %1$lld meldinger fra %2$@."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Unflag %lld messages from %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Unflag %1$lld message from %2$@?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Unflag %1$lld messages from %2$@?"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Fjerne flagg fra %1$lld melding fra %2$@?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Fjerne flagg fra %1$lld meldinger fra %2$@?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "There are %lld messages from %@. Unflag them?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There is %1$lld message from %2$@. Unflag it?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There are %1$lld messages from %2$@. Unflag them?"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Det er %1$lld melding fra %2$@. Fjerne flagget fra den?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Det er %1$lld meldinger fra %2$@. Fjerne flagget fra dem?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Confirm Unflag": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm Unflag"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bekreft fjerning av flagg"
+          }
+        }
+      }
+    },
+    "Unflag %lld Messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Unflag %lld Message"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Unflag %lld Messages"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Fjern flagg fra %lld melding"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Fjern flagg fra %lld meldinger"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "There are no messages from %@ to unflag.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are no messages from %@ to unflag."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det er ingen meldinger fra %@ som kan få flagget fjernet."
+          }
+        }
+      }
+    },
+    "Unflagged %lld messages from %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Unflagged %1$lld message from %2$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Unflagged %1$lld messages from %2$@."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Fjernet flagg fra %1$lld melding fra %2$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Fjernet flagg fra %1$lld meldinger fra %2$@."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "There are %lld messages from %@. Delete them?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There is %1$lld message from %2$@. Delete it?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "There are %1$lld messages from %2$@. Delete them?"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Det er %1$lld melding fra %2$@. Slette den?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Det er %1$lld meldinger fra %2$@. Slette dem?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Confirm Delete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm Delete"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bekreft sletting"
+          }
+        }
+      }
+    },
+    "Delete %lld Messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Delete %lld Message"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Delete %lld Messages"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Slett %lld melding"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Slett %lld meldinger"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "There are no messages from %@ to delete.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are no messages from %@ to delete."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det er ingen meldinger fra %@ som kan slettes."
+          }
+        }
+      }
+    },
+    "Deleted %lld messages from %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Deleted %1$lld message from %2$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Deleted %1$lld messages from %2$@."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Slettet %1$lld melding fra %2$@."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Slettet %1$lld meldinger fra %2$@."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Show full draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show full draft"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis hele utkastet"
+          }
+        }
+      }
+    },
+    "Create local mail rule?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create local mail rule?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opprette lokal e-postregel?"
+          }
+        }
+      }
+    },
+    "Then": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Then"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Så"
+          }
+        }
+      }
+    },
+    "Save Rule": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Rule"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagre regel"
+          }
+        }
+      }
+    },
+    "Create Smart View?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create Smart View?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opprette smartvisning?"
+          }
+        }
+      }
+    },
+    "Create View": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create View"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opprett visning"
+          }
+        }
+      }
+    },
+    "Suggested follow-up reminders": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suggested follow-up reminders"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Foreslåtte oppfølgingspåminnelser"
+          }
+        }
+      }
+    },
+    "Remind me": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remind me"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minn meg på det"
+          }
+        }
+      }
+    },
+    "File %lld receipts to %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "File %1$lld receipt to %2$@?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "File %1$lld receipts to %2$@?"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flytte %1$lld kvittering til %2$@?"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Flytte %1$lld kvitteringer til %2$@?"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Moves receipts to Archive. Undo is available after confirmation when supported by your provider.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moves receipts to Archive. Undo is available after confirmation when supported by your provider."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytter kvitteringer til Arkiv. Du kan angre etter bekreftelsen hvis leverandøren støtter det."
+          }
+        }
+      }
+    },
+    "File Receipts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File Receipts"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytt kvitteringer"
+          }
+        }
+      }
+    },
+    "Enter a name for the proposed rule or smart view.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a name for the proposed rule or smart view."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriv inn et navn på den foreslåtte regelen eller smartvisningen."
+          }
+        }
+      }
+    },
+    "At least one match condition is required.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "At least one match condition is required."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minst ett vilkår er påkrevd."
+          }
+        }
+      }
+    },
+    "At least one non-destructive rule action is required.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "At least one non-destructive rule action is required."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minst én regelhandling som ikke sletter noe, er påkrevd."
+          }
+        }
+      }
+    },
+    "Assistant cannot propose rules that permanently delete or auto-forward mail.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assistant cannot propose rules that permanently delete or auto-forward mail."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assistent kan ikke foreslå regler som sletter e-post for godt eller videresender den automatisk."
+          }
+        }
+      }
+    },
+    "Sender contains \"%@\"": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sender contains \"%@\""
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avsender inneholder «%@»"
+          }
+        }
+      }
+    },
+    "Recipient contains \"%@\"": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recipient contains \"%@\""
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mottaker inneholder «%@»"
+          }
+        }
+      }
+    },
+    "Subject contains \"%@\"": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subject contains \"%@\""
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Emne inneholder «%@»"
+          }
+        }
+      }
+    },
+    "Has attachment": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Has attachment"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Har vedlegg"
+          }
+        }
+      }
+    },
+    "Is unread": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Is unread"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Er ulest"
+          }
+        }
+      }
+    },
+    "Matches \"%@\"": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Matches \"%@\""
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Samsvarer med «%@»"
+          }
+        }
+      }
+    },
+    "Move to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytt til %@"
+          }
+        }
+      }
+    },
+    "Forward to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forward to %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Videresend til %@"
+          }
+        }
+      }
+    },
+    "Action: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Action: %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handling: %@"
+          }
+        }
+      }
+    },
+    "When %@ → %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When %@ → %@."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Når %1$@ → %2$@."
+          }
+        }
+      }
+    },
+    "Account not found.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account not found."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fant ikke kontoen."
+          }
+        }
+      }
+    },
+    "Message not found in local cache.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Message not found in local cache."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fant ikke meldingen i den lokale bufferen."
+          }
+        }
+      }
+    },
+    "Message body is not in Brev's local cache.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Message body is not in Brev's local cache."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingsteksten er ikke i Brevs lokale buffer."
+          }
+        }
+      }
+    },
+    "Folder not found: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder not found: %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fant ikke mappen: %@"
+          }
+        }
+      }
+    },
+    "Moved to Spam": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moved to Spam"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flyttet til Søppelpost"
+          }
+        }
+      }
+    },
+    "Moved to Trash": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moved to Trash"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flyttet til Søppel"
+          }
+        }
+      }
+    },
+    "Could not move %d message(s) from %@: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Could not move %1$d message from %2$@: %3$@"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Could not move %1$d messages from %2$@: %3$@"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Kunne ikke flytte %1$d melding fra %2$@: %3$@"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Kunne ikke flytte %1$d meldinger fra %2$@: %3$@"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Undo is unavailable for %d moved message(s) because the provider queued the move.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Undo is unavailable for %d moved message because the provider queued the move."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Undo is unavailable for %d moved messages because the provider queued the move."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Du kan ikke angre for %d flyttet melding, fordi leverandøren la flyttingen i kø."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Du kan ikke angre for %d flyttede meldinger, fordi leverandøren la flyttingen i kø."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Messages were cleaned up, but blocking %@ failed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Messages were cleaned up, but blocking %@ failed: %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingene ble ryddet opp, men blokkering av %1$@ mislyktes: %2$@"
+          }
+        }
+      }
+    },
+    "Cleaned up %d messages, but %d could not be moved. Undo is unavailable for %d moved message(s) because the provider did not return an undo receipt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cleaned up %#@cleaned@, but %2$d could not be moved. Undo is unavailable for %#@moved@ because the provider did not return an undo receipt."
+          },
+          "substitutions": {
+            "cleaned": {
+              "argNum": 1,
+              "formatSpecifier": "d",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg message"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg messages"
+                    }
+                  }
+                }
+              }
+            },
+            "moved": {
+              "argNum": 3,
+              "formatSpecifier": "d",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg moved message"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg moved messages"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ryddet opp i %#@cleaned@, men %2$d kunne ikke flyttes. Du kan ikke angre for %#@moved@, fordi leverandøren ikke returnerte en angrekvittering."
+          },
+          "substitutions": {
+            "cleaned": {
+              "argNum": 1,
+              "formatSpecifier": "d",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg melding"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg meldinger"
+                    }
+                  }
+                }
+              }
+            },
+            "moved": {
+              "argNum": 3,
+              "formatSpecifier": "d",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg flyttet melding"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg flyttede meldinger"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Cleaned up %d messages, but %d could not be moved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cleaned up %#@cleaned@, but %2$d could not be moved."
+          },
+          "substitutions": {
+            "cleaned": {
+              "argNum": 1,
+              "formatSpecifier": "d",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg message"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg messages"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ryddet opp i %#@cleaned@, men %2$d kunne ikke flyttes."
+          },
+          "substitutions": {
+            "cleaned": {
+              "argNum": 1,
+              "formatSpecifier": "d",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg melding"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg meldinger"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Quick sweep failed while moving %d messages: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Quick sweep failed while moving %1$d message: %2$@"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Quick sweep failed while moving %1$d messages: %2$@"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Hurtigoppryddingen mislyktes under flytting av %1$d melding: %2$@"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Hurtigoppryddingen mislyktes under flytting av %1$d meldinger: %2$@"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Quick sweep could not move the selected messages because the destination folder was unavailable.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick sweep could not move the selected messages because the destination folder was unavailable."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hurtigoppryddingen kunne ikke flytte de valgte meldingene fordi målmappen ikke var tilgjengelig."
+          }
+        }
+      }
+    },
+    "Quick sweep could not move %d messages because of unavailable folders and provider errors.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Quick sweep could not move %d message because of unavailable folders and provider errors."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Quick sweep could not move %d messages because of unavailable folders and provider errors."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Hurtigoppryddingen kunne ikke flytte %d melding på grunn av utilgjengelige mapper og feil hos leverandøren."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Hurtigoppryddingen kunne ikke flytte %d meldinger på grunn av utilgjengelige mapper og feil hos leverandøren."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Cleaned up %d messages, but Undo is unavailable for %d moved message(s) because the provider did not return an undo receipt.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cleaned up %#@cleaned@, but Undo is unavailable for %#@moved@ because the provider did not return an undo receipt."
+          },
+          "substitutions": {
+            "cleaned": {
+              "argNum": 1,
+              "formatSpecifier": "d",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg message"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg messages"
+                    }
+                  }
+                }
+              }
+            },
+            "moved": {
+              "argNum": 2,
+              "formatSpecifier": "d",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg moved message"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg moved messages"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ryddet opp i %#@cleaned@, men du kan ikke angre for %#@moved@, fordi leverandøren ikke returnerte en angrekvittering."
+          },
+          "substitutions": {
+            "cleaned": {
+              "argNum": 1,
+              "formatSpecifier": "d",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg melding"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg meldinger"
+                    }
+                  }
+                }
+              }
+            },
+            "moved": {
+              "argNum": 2,
+              "formatSpecifier": "d",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg flyttet melding"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg flyttede meldinger"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Enter a valid URL (https://, http://) or email address.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a valid URL (https://, http://) or email address."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriv inn en gyldig URL (https://, http://) eller e-postadresse."
+          }
+        }
+      }
+    },
+    "Confirm unsubscribe": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm unsubscribe"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bekreft avmelding"
+          }
+        }
+      }
+    },
+    "(Empty source)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(Empty source)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(Tom kilde)"
+          }
+        }
+      }
+    },
+    "Loading message source…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading message source…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laster meldingskilde …"
+          }
+        }
+      }
+    },
+    "Calendar invite is not loaded.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calendar invite is not loaded."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kalenderinvitasjonen er ikke lastet."
+          }
+        }
+      }
+    },
+    "Permanently delete %lld drafts? They exist only on this device and will not be moved to Trash.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Permanently delete %lld draft? It exists only on this device and will not be moved to Trash."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Permanently delete %lld drafts? They exist only on this device and will not be moved to Trash."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Slett %lld utkast for godt? Det finnes bare på denne enheten og flyttes ikke til Søppel."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Slett %lld utkast for godt? De finnes bare på denne enheten og flyttes ikke til Søppel."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld drafts exist only on this device and will be deleted permanently.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld draft exists only on this device and will be deleted permanently."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld drafts exist only on this device and will be deleted permanently."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld utkast finnes bare på denne enheten og slettes for godt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld utkast finnes bare på denne enheten og slettes for godt."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld messages will be deleted permanently.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld message will be deleted permanently."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld messages will be deleted permanently."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld melding slettes for godt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld meldinger slettes for godt."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld of them are drafts that exist only on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld of them is a draft that exists only on this device."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld of them are drafts that exist only on this device."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld av dem er et utkast som bare finnes på denne enheten."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld av dem er utkast som bare finnes på denne enheten."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld messages will be moved to Trash.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld message will be moved to Trash."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld messages will be moved to Trash."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld melding flyttes til Søppel."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld meldinger flyttes til Søppel."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld drafts exist only on this device. Open them and save them to the server before you move or archive them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld draft exists only on this device. Open it and save it to the server before you move or archive it."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld drafts exist only on this device. Open them and save them to the server before you move or archive them."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld utkast finnes bare på denne enheten. Åpne det og lagre det på serveren før du flytter eller arkiverer det."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld utkast finnes bare på denne enheten. Åpne dem og lagre dem på serveren før du flytter eller arkiverer dem."
+                }
+              }
+            }
           }
         }
       }

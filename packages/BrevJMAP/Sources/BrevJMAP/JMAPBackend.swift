@@ -27,21 +27,12 @@ public final class JMAPBackend: MailBackend,
     CachedListUnsubscribeProviding,
     CachedConversationProviding,
     LocalDraftAttachmentProviding,
+    StagedDraftAdopting,
     SyncHealthReporting,
     ScheduledSendManaging,
     @unchecked Sendable {
     private static let pageSize = 50
     private static let maxEventSourceBackoffSeconds: TimeInterval = 60
-
-    private struct StagedAttachment: Sendable {
-        let id: String
-        let draftID: String
-        let filename: String
-        let mimeType: String
-        let data: Data
-        let contentID: String?
-        var uploadedBlobID: String?
-    }
 
     /// Account metadata bound to this backend instance.
     public let account: BrevAccount
@@ -70,10 +61,7 @@ public final class JMAPBackend: MailBackend,
     private var bodiesByID: [String: MessageBody] = [:]
     private var rawSourceDataByID: [String: Data] = [:]
     private var freshDeliveryTimestamps: [String: Date] = [:]
-    private var stagedAttachmentsByID: [String: StagedAttachment] = [:]
-    private var stagedDraftsByRemoteID: [String: Draft] = [:]
-    private var stagedDraftsByLocalID: [String: Draft] = [:]
-    private var remoteDraftIDByLocalID: [String: String] = [:]
+    private var currentStaging = JMAPDraftStaging()
     private var subscribers: [UUID: AsyncStream<MailEvent>.Continuation] = [:]
     private var eventSourceTask: Task<Void, Never>?
     private var lastSuccessfulSyncAt: Date?
@@ -115,6 +103,12 @@ public final class JMAPBackend: MailBackend,
         if let sqliteStore = store as? SQLiteJMAPAccountStore {
             hydrateSynchronously(from: sqliteStore)
         }
+    }
+
+    /// Drafts and files that only this object holds. Taken once by every save and send, which can outlive a
+    /// new sign-in. Do not use with `lock` held.
+    private var staging: JMAPDraftStaging {
+        lock.withLock { currentStaging }
     }
 
     /// Last discovered JMAP session, if connected.
@@ -213,6 +207,7 @@ public final class JMAPBackend: MailBackend,
         if type == CachedListUnsubscribeProviding.self { return self as? Service }
         if type == CachedConversationProviding.self { return self as? Service }
         if type == LocalDraftAttachmentProviding.self { return self as? Service }
+        if type == StagedDraftAdopting.self { return self as? Service }
         if type == SyncHealthReporting.self { return self as? Service }
         if type == ScheduledSendManaging.self {
             return supportsDelayedSend ? (self as? Service) : nil
@@ -265,6 +260,9 @@ public final class JMAPBackend: MailBackend,
                         emailsByID.removeAll()
                         bodiesByID.removeAll()
                         rawSourceDataByID.removeAll()
+                        let earlierStaging = currentStaging
+                        currentStaging = JMAPDraftStaging()
+                        currentStaging.takeUnsavedDrafts(from: earlierStaging)
                     }
                     mailboxesByID = Dictionary(uniqueKeysWithValues: initial.mailboxes.list.map { ($0.id, $0) })
                     identities = initial.identities?.list ?? []
@@ -323,10 +321,7 @@ public final class JMAPBackend: MailBackend,
             bodiesByID.removeAll()
             rawSourceDataByID.removeAll()
             freshDeliveryTimestamps.removeAll()
-            stagedAttachmentsByID.removeAll()
-            stagedDraftsByRemoteID.removeAll()
-            stagedDraftsByLocalID.removeAll()
-            remoteDraftIDByLocalID.removeAll()
+            currentStaging = JMAPDraftStaging()
             lastSuccessfulSyncAt = nil
         }
         try await store?.removeAccount(accountID: account.id)
@@ -504,84 +499,21 @@ public final class JMAPBackend: MailBackend,
         }
     }
 
-    /// Purges all emails from a mailbox (such as Trash or Junk) via `Email/query` + `Email/set` `destroy`.
+    /// Empties a mailbox (such as Trash or Junk), destroying the emails that are filed nowhere else.
     ///
-    /// Respects server-advertised `maxObjectsInSet`, loops from position 0 until the folder is genuinely
-    /// empty (even when the server caps query pages), verifies deletion progress, and reconciles only
-    /// IDs confirmed in `destroyed`.
+    /// Lists the whole folder before it deletes anything, so a query index that lags behind the deletes
+    /// cannot hide what is left, and mail that arrives meanwhile stays. The index can also lack an email
+    /// filed here a moment ago, so cached rows are included. An email that turns out to be filed elsewhere
+    /// is kept.
     public func flushFolder(id: Folder.ID) async throws {
         let (session, accountId) = try requireConnectedSession()
-        let setBatchLimit = max(1, min(500, session.maxObjectsInSet ?? 500))
         do {
-            var allDestroyed: [String] = []
-            while true {
+            let stored = try await store?.headers(accountID: account.id, folderID: id, limit: nil, since: nil) ?? []
+            let cached = Set(loadedMessageIDs(in: id)).union(stored.map(\.id))
+            let listed = try await client.listEmailIDs(session: session, accountId: accountId, mailboxID: id)
+            for chunk in Self.chunked(cached.union(listed).sorted(), maxSize: Self.purgeBatchLimit(for: session)) {
                 try Task.checkCancellation()
-                let query = try await client.queryEmailIDs(
-                    session: session,
-                    accountId: accountId,
-                    filter: ["inMailbox": .string(id)],
-                    position: 0,
-                    limit: setBatchLimit
-                )
-                guard !query.ids.isEmpty else { break }
-
-                var destroyedInRound: [String] = []
-                var chunkStart = 0
-                while chunkStart < query.ids.count {
-                    let chunkEnd = min(chunkStart + setBatchLimit, query.ids.count)
-                    let chunk = Array(query.ids[chunkStart ..< chunkEnd])
-                    chunkStart = chunkEnd
-
-                    let setResult = try await client.setEmails(
-                        session: session,
-                        accountId: accountId,
-                        destroy: chunk,
-                        validateResult: false
-                    )
-                    let confirmed = setResult.destroyed ?? []
-                    if !confirmed.isEmpty {
-                        let confirmedSet = Set(confirmed)
-                        lock.withLock {
-                            for removedID in confirmed {
-                                emailsByID.removeValue(forKey: removedID)
-                                bodiesByID.removeValue(forKey: removedID)
-                                rawSourceDataByID.removeValue(forKey: removedID)
-                            }
-                            if let existing = headersByFolderID[id] {
-                                headersByFolderID[id] = existing.filter { !confirmedSet.contains($0.id) }
-                            }
-                        }
-                        try await store?.removeMessages(accountID: account.id, messageIDs: confirmed)
-                        destroyedInRound.append(contentsOf: confirmed)
-                        allDestroyed.append(contentsOf: confirmed)
-                    }
-                    if let setError = JMAPClient.firstSetError(in: setResult) {
-                        if !allDestroyed.isEmpty {
-                            broadcast(.messagesRemoved(folderID: id, messageIDs: allDestroyed))
-                            broadcast(.folderRefreshed(folderID: id))
-                        }
-                        throw setError
-                    }
-                    guard !confirmed.isEmpty else {
-                        throw JMAPError.methodError(
-                            type: "serverFail",
-                            description: "Email/set destroy made no progress"
-                        )
-                    }
-                }
-                guard !destroyedInRound.isEmpty else {
-                    throw JMAPError.methodError(
-                        type: "serverFail",
-                        description: "Email/set destroy made no progress"
-                    )
-                }
-            }
-            lock.withLock {
-                headersByFolderID[id] = []
-            }
-            try await store?.removeFolderHeaders(accountID: account.id, folderID: id)
-            if !allDestroyed.isEmpty {
-                broadcast(.messagesRemoved(folderID: id, messageIDs: allDestroyed))
+                _ = try await purge(chunk, from: id, session: session, accountId: accountId)
             }
             broadcast(.folderRefreshed(folderID: id))
         } catch let error as JMAPError {
@@ -594,7 +526,31 @@ public final class JMAPBackend: MailBackend,
 
     /// Fetches a page of headers in `folder` via single-round-trip batched `Email/query` + `Email/get`,
     /// or serves cached headers from `SQLiteJMAPAccountStore` when called offline before connecting.
+    ///
+    /// The first page of Drafts also has the drafts that exist only on this device, even when the server
+    /// cannot be reached.
     public func messages(in folder: Folder, pageToken: String?) async throws
+        -> (headers: [MessageHeader], nextPageToken: String?) {
+        guard folder.role == .drafts, pageToken == nil else {
+            return try await listMessages(in: folder, pageToken: pageToken)
+        }
+        do {
+            let page = try await listMessages(in: folder, pageToken: nil)
+            await findVersionsOfUnsavedDrafts(notIn: page.headers)
+            return (deviceOnlyHeaders(in: folder) + page.headers, page.nextPageToken)
+        } catch let error as MailBackendError {
+            let isUnreachable = switch error {
+            case .notConnected, .network: true
+            default: false
+            }
+            guard isUnreachable, !deviceOnlyHeaders(in: folder).isEmpty else { throw error }
+            // No page follows this one, so it has every cached draft.
+            let source = MailSourceID(accountID: account.id, mailboxID: account.id)
+            return try await (cachedMessageHeaders(in: folder, sourceID: source), nil)
+        }
+    }
+
+    private func listMessages(in folder: Folder, pageToken: String?) async throws
         -> (headers: [MessageHeader], nextPageToken: String?) {
         await ensureHydratedFromStore()
         let connected = lock.withLock { isConnected }
@@ -641,6 +597,7 @@ public final class JMAPBackend: MailBackend,
     ///
     /// Serves locally cached bodies from memory or `SQLiteJMAPAccountStore` without hitting the network.
     public func body(for messageID: String) async throws -> MessageBody {
+        if let body = deviceOnlyBody(for: messageID) { return body }
         if let cached = lock.withLock({ bodiesByID[messageID] }) {
             return cached
         }
@@ -757,6 +714,7 @@ public final class JMAPBackend: MailBackend,
     /// Marks messages read (`$seen: true`) or unread (`$seen: null`) via `Email/set`.
     public func setRead(_ isRead: Bool, for messageIDs: [String]) async throws {
         guard !messageIDs.isEmpty else { return }
+        try requireServerMessages(messageIDs)
         let (session, accountId) = try requireConnectedSession()
         let patchValue: JMAPJSONValue = isRead ? .bool(true) : .null
         let updates = Dictionary(uniqueKeysWithValues: messageIDs.map { ($0, ["keywords/$seen": patchValue]) })
@@ -784,6 +742,7 @@ public final class JMAPBackend: MailBackend,
     /// Sets or clears `$flagged` (and clears Apple flag-color bits when unflagging) via `Email/set`.
     public func setFlagged(_ isFlagged: Bool, for messageIDs: [String]) async throws {
         guard !messageIDs.isEmpty else { return }
+        try requireServerMessages(messageIDs)
         let (session, accountId) = try requireConnectedSession()
         var patch: [String: JMAPJSONValue] = [
             "keywords/$flagged": isFlagged ? .bool(true) : .null
@@ -822,6 +781,7 @@ public final class JMAPBackend: MailBackend,
     /// Sets or clears an Apple-compatible flag color using `$flagged` + `$MailFlagBit0..2` keywords via `Email/set`.
     public func setFlagColor(_ color: FlagColor?, for messageIDs: [String]) async throws {
         guard !messageIDs.isEmpty else { return }
+        try requireServerMessages(messageIDs)
         let (session, accountId) = try requireConnectedSession()
         let activeBits = color.map { AppleFlagKeyword.keywords(for: $0) } ?? []
         var patch: [String: JMAPJSONValue] = [:]
@@ -858,15 +818,30 @@ public final class JMAPBackend: MailBackend,
     }
 
     /// Moves messages to `folder` by replacing their `mailboxIds` map via `Email/set`.
+    ///
+    /// A draft that exists only on this device has nothing to move. Moving it to Trash deletes it.
     public func move(messageIDs: [String], to folder: Folder) async throws {
+        guard folder.role == .trash else {
+            try requireServerMessages(messageIDs)
+            return try await moveServerMessages(messageIDs, to: folder)
+        }
+        try await deletingDeviceOnlyDrafts(in: messageIDs) { try await moveServerMessages($0, to: folder) }
+    }
+
+    private func moveServerMessages(_ messageIDs: [String], to folder: Folder) async throws {
         guard !messageIDs.isEmpty else { return }
+        let staging = staging
+        let staged = staging.revisions(of: messageIDs)
         let (session, accountId) = try requireConnectedSession()
         let patch: [String: JMAPJSONValue] = [
             "mailboxIds": .object([folder.id: .bool(true)])
         ]
         let updates = Dictionary(uniqueKeysWithValues: messageIDs.map { ($0, patch) })
         do {
+            try await requireListedDrafts(in: messageIDs, session: session, accountId: accountId)
             _ = try await client.setEmails(session: session, accountId: accountId, update: updates)
+            if folder.role == .trash { staging.trash(staged, versions: messageIDs) }
+            seeDrafts(messageIDs, at: folder.role == .drafts ? .drafts : .elsewhere)
             let idSet = Set(messageIDs)
             var removedFromFolders: [String: [String]] = [:]
             var movedHeaders: [MessageHeader] = []
@@ -911,6 +886,7 @@ public final class JMAPBackend: MailBackend,
     /// Copies messages into `folder` while keeping their existing mailbox memberships via `Email/set` patch.
     public func copy(messageIDs: [String], to folder: Folder) async throws {
         guard !messageIDs.isEmpty else { return }
+        try requireServerMessages(messageIDs)
         let (session, accountId) = try requireConnectedSession()
         let patch: [String: JMAPJSONValue] = [
             "mailboxIds/\(folder.id)": .bool(true)
@@ -934,6 +910,7 @@ public final class JMAPBackend: MailBackend,
                     headersByFolderID[folder.id] = destination
                 }
             }
+            if folder.role == .drafts { seeDrafts(messageIDs, at: .drafts) }
             try await store?.copyHeaders(accountID: account.id, messageIDs: messageIDs, toFolderID: folder.id)
             broadcast(.messagesAdded(folderID: folder.id, messageIDs: messageIDs))
         } catch let error as JMAPError {
@@ -942,8 +919,18 @@ public final class JMAPBackend: MailBackend,
         }
     }
 
-    /// Moves messages to the Trash mailbox, or permanently destroys them if already in Trash (or no Trash exists).
+    /// Moves messages to the Trash mailbox, or permanently deletes them if already in Trash (or no Trash exists).
+    ///
+    /// A cached Trash row only starts a permanent delete. The server's current mailboxes decide what is
+    /// destroyed. A message that has left Trash, or that an account without Trash files in several
+    /// mailboxes, is kept and reported as an error.
     public func delete(messageIDs: [String]) async throws {
+        try await deletingDeviceOnlyDrafts(in: messageIDs) { try await deleteServerMessages($0) }
+    }
+
+    private func deleteServerMessages(_ requestedIDs: [String]) async throws {
+        var seenIDs: Set<String> = []
+        let messageIDs = requestedIDs.filter { seenIDs.insert($0).inserted }
         guard !messageIDs.isEmpty else { return }
         let (session, accountId) = try requireConnectedSession()
         let trashMailbox = lock.withLock {
@@ -980,48 +967,293 @@ public final class JMAPBackend: MailBackend,
         }
 
         if let trashMailbox, !allInTrash {
-            try await move(messageIDs: messageIDs, to: trashMailbox.toFolder())
+            try await moveServerMessages(messageIDs, to: trashMailbox.toFolder())
             return
         }
-
+        var leftAlone: [String] = []
         do {
-            _ = try await client.setEmails(
-                session: session,
-                accountId: accountId,
-                destroy: messageIDs
-            )
-            let idSet = Set(messageIDs)
-            var removedFromFolders: [String: [String]] = [:]
-            lock.withLock {
-                for id in messageIDs {
-                    emailsByID.removeValue(forKey: id)
-                    bodiesByID.removeValue(forKey: id)
-                    rawSourceDataByID.removeValue(forKey: id)
-                }
-                for (folderID, list) in headersByFolderID {
-                    let removed = list.filter { idSet.contains($0.id) }.map(\.id)
-                    if !removed.isEmpty {
-                        removedFromFolders[folderID] = removed
-                        headersByFolderID[folderID] = list.filter { !idSet.contains($0.id) }
-                    }
-                }
-            }
-            if let storeRemoved = try await store?.removeMessages(accountID: account.id, messageIDs: messageIDs) {
-                for (folderID, ids) in storeRemoved {
-                    let merged = Set(removedFromFolders[folderID] ?? []).union(ids)
-                    removedFromFolders[folderID] = Array(merged).sorted()
-                }
-            }
-            for (folderID, removedIDs) in removedFromFolders {
-                broadcast(.messagesRemoved(folderID: folderID, messageIDs: removedIDs))
+            try await requireListedDrafts(in: messageIDs, session: session, accountId: accountId)
+            for chunk in Self.chunked(messageIDs, maxSize: Self.purgeBatchLimit(for: session)) {
+                try Task.checkCancellation()
+                leftAlone += try await purge(chunk, from: trashMailbox?.id, session: session, accountId: accountId)
             }
         } catch let error as JMAPError {
             recordSyncFailure(error)
             throw error.asMailBackendError()
         }
+        guard leftAlone.isEmpty else {
+            throw (trashMailbox == nil ? JMAPError.filedElsewhere : .noLongerInTrash).asMailBackendError()
+        }
+    }
+
+    private static func purgeBatchLimit(for session: JMAPSession) -> Int {
+        max(1, min(500, session.maxObjectsInGet ?? 500, session.maxObjectsInSet ?? 500))
+    }
+
+    /// Takes emails out of `mailboxID`, destroying only those the server files nowhere else.
+    ///
+    /// Without a `mailboxID` the caller does not know which membership to remove, so an email filed in
+    /// several mailboxes is not changed.
+    /// - Returns: IDs that were not in `mailboxID`, or are filed in several mailboxes, and were not changed.
+    private func purge(
+        _ messageIDs: [String],
+        from mailboxID: String?,
+        session: JMAPSession,
+        accountId: String
+    ) async throws -> [String] {
+        let staging = staging
+        let staged = staging.revisions(of: messageIDs)
+        let result = try await client.removeEmails(session: session, accountId: accountId, ids: messageIDs) { email in
+            let mailboxIDs = email.mailboxIds.filter(\.value).keys
+            guard let mailboxID else { return mailboxIDs.count == 1 ? .destroy : .keep }
+            guard mailboxIDs.contains(mailboxID) else { return .keep }
+            return mailboxIDs.count == 1 ? .destroy : .takeOut(mailboxID: mailboxID)
+        }
+        // Unsaved text goes with the message, also when the message was not in Trash first.
+        staging.trash(staged, versions: result.goneIDs)
+        try await cache(result, leaving: mailboxID)
+        if let failure = result.failure { throw failure }
+        return result.kept.map(\.id)
+    }
+
+    /// Applies what the server holds after a removal to memory, disk and open lists.
+    /// - Parameter mailboxID: Mailbox whose open list must drop the emails no longer in it, even when
+    ///   their rows were only on disk.
+    private func cache(_ result: JMAPClient.EmailRemovalResult, leaving mailboxID: String? = nil) async throws {
+        let gone = Set(result.goneIDs)
+        let remaining = result.takenOut + result.kept
+        seeDrafts(remaining, goneIDs: result.goneIDs)
+        var rows = lock.withLock {
+            var rows = fileCachedEmailsUnlocked(remaining)
+            for id in gone {
+                emailsByID.removeValue(forKey: id)
+                bodiesByID.removeValue(forKey: id)
+                rawSourceDataByID.removeValue(forKey: id)
+            }
+            for (folderID, list) in headersByFolderID {
+                let removed = list.map(\.id).filter(gone.contains)
+                guard !removed.isEmpty else { continue }
+                headersByFolderID[folderID] = list.filter { !gone.contains($0.id) }
+                rows.removed[folderID, default: []] += removed
+            }
+            return rows
+        }
+        for (folderID, ids) in try await store?.removeMessages(accountID: account.id, messageIDs: result.goneIDs) ?? [:] {
+            rows.removed[folderID] = Set(rows.removed[folderID] ?? []).union(ids).sorted()
+        }
+        try await store?.applyEmailChanges(
+            accountID: account.id,
+            newEmailState: nil,
+            upsertedEmails: rows.upserts,
+            destroyedIDs: []
+        )
+        if let mailboxID {
+            let removedHere = gone.union(remaining.map(\.id))
+            rows.removed[mailboxID] = removedHere.isEmpty ? nil : removedHere.sorted()
+        }
+        broadcast(rows)
     }
 
     // MARK: - Drafts & Outbound Send
+
+    /// Drafts whose latest text is only in this object's memory, because no save has brought it to the server.
+    /// They are lost when the account is signed out or Brev quits.
+    public func unsyncedChangeCount() async -> Int { staging.unsavedCount }
+
+    /// Takes over the staged drafts and attachments of `previous` when the account is signed in again.
+    ///
+    /// On the same server account both backends then share them, so a save that is still running ends in the
+    /// right place. The address the person typed does not matter, because one server can have several. On
+    /// another server the email IDs mean nothing. Only unsaved text and files come along, as new drafts.
+    public func adoptStagedDrafts(from previous: any MailBackend) {
+        guard let previous = previous as? JMAPBackend, previous !== self else { return }
+        let earlier = previous.lock.withLock {
+            (staging: previous.currentStaging, apiURL: previous.session?.apiUrl, accountID: previous.primaryAccountID)
+        }
+        lock.withLock {
+            let isSameServer = if let apiURL = session?.apiUrl, let earlierURL = earlier.apiURL {
+                apiURL == earlierURL
+            } else {
+                sessionURL == previous.sessionURL
+            }
+            if isSameServer, primaryAccountID == earlier.accountID {
+                earlier.staging.forgetUploads()
+                currentStaging = earlier.staging
+            } else {
+                currentStaging.takeUnsavedDrafts(from: earlier.staging)
+            }
+        }
+    }
+
+    // MARK: Drafts that exist only on this device
+
+    /// Rows for unsaved text without an email in Drafts. They are never written to the header cache, where
+    /// listing Drafts would remove them.
+    private func deviceOnlyHeaders(in folder: Folder) -> [MessageHeader] {
+        guard folder.role == .drafts else { return [] }
+        let sender = Correspondent(name: account.displayName, email: account.emailAddress)
+        return staging.deviceOnlyDrafts().map { draft, stagedAt in
+            var header = Self.draftHeader(draft, id: draft.id, folderID: folder.id, from: sender, date: stagedAt)
+            header.isOnlyOnThisDevice = true
+            return header
+        }
+    }
+
+    private static func draftHeader(
+        _ draft: Draft,
+        id: String,
+        folderID: String,
+        from sender: Correspondent,
+        date: Date
+    ) -> MessageHeader {
+        let plainSnippet = (try? HTMLTextStripper.visibleText(from: Data(draft.htmlBody.utf8))) ?? draft.htmlBody
+        return MessageHeader(
+            id: id,
+            threadID: draft.threadID ?? id,
+            folderID: folderID,
+            from: sender,
+            to: draft.to,
+            cc: draft.cc,
+            bcc: draft.bcc,
+            subject: draft.subject,
+            snippet: String(plainSnippet.prefix(200)),
+            date: date,
+            internalDate: date,
+            isRead: true,
+            isFlagged: false,
+            hasAttachments: !draft.attachmentIDs.isEmpty,
+            inReplyTo: draft.inReplyToMessageID
+        )
+    }
+
+    private func deviceOnlyBody(for messageID: String) -> MessageBody? {
+        guard let draft = staging.deviceOnlyDrafts().first(where: { $0.draft.id == messageID })?.draft else { return nil }
+        return MessageBody(
+            messageID: messageID,
+            html: draft.htmlBody,
+            plainText: HTMLTextStripper.plainText(from: draft.htmlBody)
+        )
+    }
+
+    /// Refuses the whole selection before any request when it has a draft with nothing on the server to change.
+    private func requireServerMessages(_ messageIDs: [String]) throws {
+        guard Set(messageIDs).isDisjoint(with: staging.deviceOnlyDrafts().map(\.draft.id)) else {
+            throw JMAPError.draftOnlyOnThisDevice.asMailBackendError()
+        }
+    }
+
+    /// Deletes the drafts among `messageIDs` that exist only on this device.
+    ///
+    /// The server's messages go first, so a failure there leaves the only copy of a draft alone.
+    private func deletingDeviceOnlyDrafts(
+        in messageIDs: [String],
+        after deleteServerMessages: ([String]) async throws -> Void
+    ) async throws {
+        let staging = staging
+        let localIDs = Set(messageIDs).intersection(staging.deviceOnlyDrafts().map(\.draft.id))
+        let staged = staging.revisions(of: Array(localIDs))
+        try await deleteServerMessages(messageIDs.filter { !localIDs.contains($0) })
+        guard !staged.isEmpty else { return }
+        staging.forgetText(staged)
+        if let draftsMailbox {
+            broadcast(.messagesRemoved(folderID: draftsMailbox.id, messageIDs: localIDs.sorted()))
+        }
+    }
+
+    // MARK: Where the server has the drafts
+
+    private var draftsMailbox: JMAPMailbox? {
+        lock.withLock { mailboxesByID.values.first(where: { $0.folderRole == .drafts }) }
+    }
+
+    private func refreshDraftsList() {
+        if let draftsMailbox { broadcast(.folderRefreshed(folderID: draftsMailbox.id)) }
+    }
+
+    private static func place(of email: JMAPEmail, draftsMailbox: JMAPMailbox?) -> JMAPDraftStaging.Place {
+        if let draftsMailbox, email.mailboxIds[draftsMailbox.id] == true { return .drafts }
+        return email.keywords["$draft"] == true ? .elsewhere : .gone
+    }
+
+    /// Tells the staging where the server has these emails now.
+    private func seeDrafts(_ emails: [JMAPEmail], goneIDs: [String] = []) {
+        let draftsMailbox = draftsMailbox
+        var places: [String: JMAPDraftStaging.Place] = [:]
+        for email in emails {
+            places[email.id] = Self.place(of: email, draftsMailbox: draftsMailbox)
+        }
+        for id in goneIDs {
+            places[id] = .gone
+        }
+        if staging.see(places) { refreshDraftsList() }
+    }
+
+    private func seeDrafts(_ messageIDs: [String], at place: JMAPDraftStaging.Place) {
+        if staging.see(Dictionary(messageIDs.map { ($0, place) }, uniquingKeysWith: { first, _ in first })) {
+            refreshDraftsList()
+        }
+    }
+
+    /// Looks for the emails behind unsaved text that a page of Drafts does not list. They can be on a later page,
+    /// or gone. Without this, the text could be in no row at all.
+    private func findVersionsOfUnsavedDrafts(notIn listed: [MessageHeader]) async {
+        let missing = staging.versionsWithUnsavedText().subtracting(listed.map(\.id))
+        guard !missing.isEmpty, let (session, accountId) = try? requireConnectedSession(),
+              let current = try? await client.getEmails(
+                  session: session, accountId: accountId, ids: missing.sorted(), properties: JMAPClient.headerProperties
+              )
+        else { return }
+        seeDrafts(current.list, goneIDs: current.notFound)
+    }
+
+    /// Stops before moving or deleting a message that Drafts still lists, but that another app has sent or deleted.
+    ///
+    /// A sent message keeps the email ID of its draft, so the change would hit the message in Sent.
+    private func requireListedDrafts(in messageIDs: [String], session: JMAPSession, accountId: String) async throws {
+        guard let draftsMailbox else { return }
+        let ids = Set(messageIDs)
+        var listed = lock.withLock { ids.intersection((headersByFolderID[draftsMailbox.id] ?? []).map(\.id)) }
+        if let stored = try? await store?.headers(accountID: account.id, folderID: draftsMailbox.id, ids: ids) {
+            listed.formUnion(stored.map(\.id))
+        }
+        for chunk in Self.chunked(listed.sorted(), maxSize: Self.purgeBatchLimit(for: session)) {
+            let current = try await client.getEmails(
+                session: session, accountId: accountId, ids: chunk, properties: JMAPClient.headerProperties
+            )
+            let changed = current.list.filter { Self.place(of: $0, draftsMailbox: draftsMailbox) == .gone }
+            guard changed.isEmpty, current.notFound.isEmpty else {
+                try? await cache(JMAPClient.EmailRemovalResult(goneIDs: current.notFound, kept: changed))
+                throw JMAPError.draftChangedElsewhere.asMailBackendError()
+            }
+        }
+    }
+
+    /// Reads a draft as the server has it now, and takes it out of Drafts when another app has replaced, sent or
+    /// deleted it.
+    /// - Returns: `nil` when it is not a draft any more.
+    private func currentDraft(
+        _ id: String,
+        withText: Bool,
+        session: JMAPSession,
+        accountId: String
+    ) async throws -> JMAPEmail? {
+        let current = try await client.getEmails(
+            session: session,
+            accountId: accountId,
+            ids: [id],
+            properties: withText ? JMAPClient.draftProperties : JMAPClient.headerProperties,
+            fetchTextBodyValues: withText,
+            fetchHTMLBodyValues: withText
+        )
+        if let email = current.list.first, Self.place(of: email, draftsMailbox: draftsMailbox) != .gone {
+            seeDrafts([email])
+            return email
+        }
+        guard !current.list.isEmpty || current.notFound.contains(id) else { throw JMAPError.invalidResponse }
+        // The answer is known, so a failed cache write must not fail the caller.
+        try? await cache(JMAPClient.EmailRemovalResult(goneIDs: current.notFound, kept: current.list))
+        return nil
+    }
 
     /// Stages an attachment for `draftID` (uploaded via `Blob/upload` when saving or sending).
     public func uploadAttachment(
@@ -1031,7 +1263,7 @@ public final class JMAPBackend: MailBackend,
         mimeType: String
     ) async throws -> String {
         let attachmentID = "jmap-att-\(UUID().uuidString)"
-        let staged = StagedAttachment(
+        let staged = JMAPDraftStaging.File(
             id: attachmentID,
             draftID: draftID,
             filename: filename,
@@ -1040,9 +1272,7 @@ public final class JMAPBackend: MailBackend,
             contentID: nil,
             uploadedBlobID: nil
         )
-        lock.withLock {
-            stagedAttachmentsByID[attachmentID] = staged
-        }
+        staging.add(staged)
         return attachmentID
     }
 
@@ -1055,7 +1285,7 @@ public final class JMAPBackend: MailBackend,
         data: Data
     ) async throws -> String {
         let attachmentID = "jmap-cid-\(UUID().uuidString)"
-        let staged = StagedAttachment(
+        let staged = JMAPDraftStaging.File(
             id: attachmentID,
             draftID: draftID,
             filename: filename,
@@ -1064,91 +1294,74 @@ public final class JMAPBackend: MailBackend,
             contentID: contentID,
             uploadedBlobID: nil
         )
-        lock.withLock {
-            stagedAttachmentsByID[attachmentID] = staged
-        }
+        staging.add(staged)
         return attachmentID
     }
 
     /// Saves or replaces a draft in the Drafts mailbox via `Email/set` (uploading any attachments via `Blob/upload`).
+    ///
+    /// The draft is staged in memory before any network call, so a failed save throws but `draft(for:)` and
+    /// `localDraftAttachments(for:)` still return the attempted version. The staged version is lost when Brev quits.
+    /// A file that is missing here is named with `notFound` before anything is staged.
     public func save(draft: Draft) async throws -> Draft {
+        let staging = staging
+        _ = try staging.files(draft.attachmentIDs)
+        let attempt = staging.begin(draft, at: now())
+        do {
+            return try await store(draft, attempt: attempt, in: staging)
+        } catch {
+            // Text that did not reach the server may need a row of its own.
+            refreshDraftsList()
+            throw error
+        }
+    }
+
+    private func store(
+        _ draft: Draft,
+        attempt: JMAPDraftStaging.Attempt,
+        in staging: JMAPDraftStaging
+    ) async throws -> Draft {
         let (session, accountId) = try requireConnectedSession()
-        guard let draftsMailbox = lock.withLock({ mailboxesByID.values.first(where: { $0.folderRole == .drafts }) }) else {
+        guard let draftsMailbox else {
             throw JMAPError.missingDraftsMailbox.asMailBackendError()
         }
         do {
-            let uploadedAttachments = try await uploadStagedAttachments(
-                for: draft,
-                session: session,
-                accountId: accountId
+            let fromIdentity = try await resolveIdentity(
+                for: draft, isForSending: false, session: session, accountId: accountId
             )
-            let fromIdentity = try await resolveIdentity(for: draft, session: session, accountId: accountId)
-            let emailObject = buildEmailCreateObject(
-                draft: draft,
-                mailboxID: draftsMailbox.id,
-                fromAddress: JMAPEmailAddress(
-                    name: fromIdentity?.name.isEmpty == false ? fromIdentity?.name : account.displayName,
-                    email: fromIdentity?.email ?? account.emailAddress
-                ),
-                isDraft: true,
-                attachments: uploadedAttachments
+            let sender = JMAPEmailAddress(
+                name: fromIdentity?.name.isEmpty == false ? fromIdentity?.name : account.displayName,
+                email: fromIdentity?.email ?? account.emailAddress
             )
             // Create the new draft version FIRST so a rejected edit never erases the prior saved draft.
-            let setResult = try await client.setEmails(
-                session: session,
-                accountId: accountId,
-                create: ["draft": emailObject]
-            )
+            let setResult = try await withUploadedFiles(
+                of: draft, in: staging, session: session, accountId: accountId
+            ) { attachments in
+                try await client.setEmails(session: session, accountId: accountId, create: [
+                    "draft": buildEmailCreateObject(
+                        draft: draft, mailboxID: draftsMailbox.id, fromAddress: sender, isDraft: true, attachments: attachments
+                    )
+                ])
+            }
             guard let createdMeta = setResult.created?["draft"],
                   let createdID = createdMeta["id"]?.stringValue
             else {
                 throw JMAPError.invalidResponse
             }
-            var updatedDraft = draft
-            updatedDraft.remoteID = createdID
-            if let threadID = createdMeta["threadId"]?.stringValue {
-                updatedDraft.threadID = threadID
-            }
-            let draftDate = now()
-            let plainSnippet = (try? HTMLTextStripper.visibleText(from: Data(draft.htmlBody.utf8))) ?? draft.htmlBody
-            let cachedDraftHeader = MessageHeader(
-                id: createdID,
-                threadID: updatedDraft.threadID ?? createdID,
-                folderID: draftsMailbox.id,
-                from: Correspondent(
-                    name: fromIdentity?.name.isEmpty == false ? fromIdentity?.name : account.displayName,
-                    email: fromIdentity?.email ?? account.emailAddress
-                ),
-                to: draft.to,
-                cc: draft.cc,
-                bcc: draft.bcc,
-                subject: draft.subject,
-                snippet: String(plainSnippet.prefix(200)),
-                date: draftDate,
-                internalDate: draftDate,
-                isRead: true,
-                isFlagged: false,
-                hasAttachments: !uploadedAttachments.isEmpty,
-                inReplyTo: draft.inReplyToMessageID
+            let saved = staging.finish(attempt, of: draft, as: createdID, threadID: createdMeta["threadId"]?.stringValue)
+            let cachedDraftHeader = Self.draftHeader(
+                saved, id: createdID, folderID: draftsMailbox.id, from: sender.toCorrespondent(), date: now()
             )
             lock.withLock {
-                if let oldRemote = draft.remoteID, oldRemote != createdID {
-                    stagedDraftsByRemoteID.removeValue(forKey: oldRemote)
-                    if var existingDrafts = headersByFolderID[draftsMailbox.id] {
-                        existingDrafts.removeAll { $0.id == oldRemote }
-                        headersByFolderID[draftsMailbox.id] = existingDrafts
-                    }
-                }
                 if var existingDrafts = headersByFolderID[draftsMailbox.id] {
                     existingDrafts.removeAll { $0.id == createdID }
                     existingDrafts.insert(cachedDraftHeader, at: 0)
                     headersByFolderID[draftsMailbox.id] = existingDrafts
                 }
-                stagedDraftsByRemoteID[createdID] = updatedDraft
-                stagedDraftsByLocalID[updatedDraft.id] = updatedDraft
-                remoteDraftIDByLocalID[updatedDraft.id] = createdID
             }
-            try await store?.upsertHeaders(
+            // The server is already done, so a failed cache write must not fail the save. The next try would
+            // store the draft twice.
+            try? await store?.upsertHeaders(
                 [cachedDraftHeader],
                 blobIDsByMessageID: [:],
                 serverReceivedAtByMessageID: [:],
@@ -1156,56 +1369,50 @@ public final class JMAPBackend: MailBackend,
                 pruneFolderID: nil,
                 pruneStrictlyNewerThanServerReceivedAt: nil
             )
-            // Destroy the superseded remote draft separately; cleanup failure must not lose the new remoteID.
-            if let existingRemoteID = draft.remoteID, !existingRemoteID.isEmpty, existingRemoteID != createdID {
-                _ = try? await client.setEmails(
-                    session: session,
-                    accountId: accountId,
-                    destroy: [existingRemoteID]
-                )
-                _ = try? await store?.removeMessages(accountID: account.id, messageIDs: [existingRemoteID])
+            // Remove the superseded remote draft separately; cleanup failure must not lose the new remoteID.
+            if let earlierID = attempt.versionID, earlierID != createdID,
+               let place = try? await removeServerDraft(earlierID, session: session, accountId: accountId), place == .gone {
+                staging.earlierVersionWasGone(attempt)
             }
             broadcast(.folderRefreshed(folderID: draftsMailbox.id))
-            return updatedDraft
+            return saved
         } catch let error as JMAPError {
             recordSyncFailure(error)
             throw error.asMailBackendError()
         }
     }
 
-    /// Returns a staged copy of a draft (reconstructing and locally staging remote JMAP drafts after restart).
+    /// Returns the newest text of a draft, reading and staging the server's version when none is staged.
+    ///
+    /// Unsaved text is returned as it is. An unchanged copy is only returned after the server has confirmed that
+    /// its version still is a draft, or when the server cannot be asked. Throws when a draft listed in Drafts has
+    /// been changed, sent or deleted by another app, so that no caller falls back to the cached older text.
     public func draft(for messageID: String) async throws -> Draft? {
-        if let existing = lock.withLock({ stagedDraftsByRemoteID[messageID] ?? stagedDraftsByLocalID[messageID] }) {
-            return existing
-        }
-        let connectedSession: (JMAPSession, String)? = lock.withLock {
-            guard isConnected, let session, let primaryAccountID else { return nil }
-            return (session, primaryAccountID)
-        }
-        guard let (session, accountId) = connectedSession else {
-            return nil
+        let staging = staging
+        let copy = staging.draft(for: messageID)
+        if let copy, copy.isUnsaved { return copy.text }
+        guard let (session, accountId) = try? requireConnectedSession() else { return copy?.text }
+        var isListed = copy != nil && messageID != copy?.text.id
+        if !isListed, let draftsMailbox {
+            isListed = await cachedMessageHeader(messageID: messageID, folderID: draftsMailbox.id) != nil
         }
 
         do {
-            let response = try await client.getEmails(
-                session: session,
-                accountId: accountId,
-                ids: [messageID],
-                properties: JMAPClient.draftProperties,
-                fetchTextBodyValues: true,
-                fetchHTMLBodyValues: true
-            )
-            guard let email = response.list.first else {
+            let current: JMAPEmail?
+            do {
+                current = try await currentDraft(
+                    copy?.text.remoteID ?? messageID, withText: copy == nil, session: session, accountId: accountId
+                )
+            } catch let error as JMAPError where copy != nil {
+                recordSyncFailure(error)
+                return copy?.text
+            }
+            guard let email = current else {
+                if isListed { throw JMAPError.draftChangedElsewhere.asMailBackendError() }
                 return nil
             }
-            let draftsMailboxIDs = lock.withLock {
-                Set(mailboxesByID.values.filter { $0.folderRole == .drafts }.map(\.id))
-            }
-            let isDraft = email.keywords["$draft"] == true
-                || email.mailboxIds.contains { $0.value && draftsMailboxIDs.contains($0.key) }
-            guard isDraft else {
-                return nil
-            }
+            // Newer text may have been staged while the server answered.
+            if let copy { return staging.draft(for: copy.text.id)?.text ?? copy.text }
 
             let mappedBody = email.toMessageBody()
             let htmlBody: String = if let html = mappedBody.html {
@@ -1215,7 +1422,7 @@ public final class JMAPBackend: MailBackend,
             }
             let referencedCIDs = Self.referencedContentIDs(inHTML: htmlBody)
             let draftLocalID = UUID().uuidString
-            var stagedAttachments: [StagedAttachment] = []
+            var stagedAttachments: [JMAPDraftStaging.File] = []
             for attachment in mappedBody.attachments {
                 guard let blobId = attachment.resource, !blobId.isEmpty else {
                     throw JMAPError.invalidDownloadURL
@@ -1240,7 +1447,7 @@ public final class JMAPBackend: MailBackend,
                     ? "jmap-cid-\(UUID().uuidString)"
                     : "jmap-att-\(UUID().uuidString)"
                 stagedAttachments.append(
-                    StagedAttachment(
+                    JMAPDraftStaging.File(
                         id: stagedID,
                         draftID: draftLocalID,
                         filename: attachment.name,
@@ -1270,15 +1477,7 @@ public final class JMAPBackend: MailBackend,
                 htmlBody: htmlBody,
                 attachmentIDs: stagedAttachments.map(\.id)
             )
-            lock.withLock {
-                for attachment in stagedAttachments {
-                    stagedAttachmentsByID[attachment.id] = attachment
-                }
-                stagedDraftsByRemoteID[email.id] = reconstructed
-                stagedDraftsByLocalID[draftLocalID] = reconstructed
-                remoteDraftIDByLocalID[draftLocalID] = email.id
-            }
-            return reconstructed
+            return staging.open(reconstructed, files: stagedAttachments, at: now())
         } catch let error as JMAPError {
             recordSyncFailure(error)
             throw error.asMailBackendError()
@@ -1293,34 +1492,15 @@ public final class JMAPBackend: MailBackend,
 
     /// Read-only access to locally staged canonical draft attachments without performing network I/O.
     public func localDraftAttachments(for draft: Draft) async throws -> [MIMEMessageAttachment] {
-        try lock.withLock {
-            let canonical: Draft? = if let remoteID = draft.remoteID, let byRemote = stagedDraftsByRemoteID[remoteID] {
-                byRemote
-            } else if let remoteID = remoteDraftIDByLocalID[draft.id], let byRemote = stagedDraftsByRemoteID[remoteID] {
-                byRemote
-            } else {
-                stagedDraftsByLocalID[draft.id]
-            }
-            guard canonical == draft else {
-                throw MailBackendError.notFound(id: draft.id)
-            }
-            var result: [MIMEMessageAttachment] = []
-            for id in draft.attachmentIDs {
-                guard let staged = stagedAttachmentsByID[id], staged.draftID == draft.id else {
-                    throw MailBackendError.notFound(id: id)
-                }
-                result.append(
-                    MIMEMessageAttachment(
-                        id: staged.id,
-                        filename: staged.filename,
-                        mimeType: staged.mimeType,
-                        data: staged.data,
-                        isInline: staged.contentID != nil,
-                        contentID: staged.contentID
-                    )
-                )
-            }
-            return result
+        try staging.files(of: draft).map { file in
+            MIMEMessageAttachment(
+                id: file.id,
+                filename: file.filename,
+                mimeType: file.mimeType,
+                data: file.data,
+                isInline: file.contentID != nil,
+                contentID: file.contentID
+            )
         }
     }
 
@@ -1330,81 +1510,62 @@ public final class JMAPBackend: MailBackend,
         return try await localDraftAttachments(for: draft)
     }
 
-    /// Destroys a remote JMAP draft (resolving restored local draft IDs to their canonical server ID) and clears staging.
+    /// Discards a draft by its local ID, or by the ID of its email, together with its version on the server.
     public func discard(draftID: String) async throws {
-        enum DiscardTarget {
-            case remote(remoteID: String, localID: String?)
-            case localOnly(localID: String)
-        }
-        let target: DiscardTarget = lock.withLock {
-            if let mappedRemoteID = remoteDraftIDByLocalID[draftID] {
-                return .remote(remoteID: mappedRemoteID, localID: draftID)
-            }
-            if let stagedByRemote = stagedDraftsByRemoteID[draftID] {
-                return .remote(remoteID: draftID, localID: stagedByRemote.id)
-            }
-            if let matching = stagedDraftsByRemoteID.first(where: { $0.value.id == draftID }) {
-                return .remote(remoteID: matching.key, localID: draftID)
-            }
-            if let localOnly = stagedDraftsByLocalID[draftID], localOnly.remoteID == nil {
-                return .localOnly(localID: draftID)
-            }
-            if UUID(uuidString: draftID) == nil || emailsByID[draftID] != nil {
-                return .remote(remoteID: draftID, localID: nil)
-            }
-            return .localOnly(localID: draftID)
-        }
+        let staged = staging.draft(for: draftID)?.text
+        let isEmailID = UUID(uuidString: draftID) == nil || lock.withLock { emailsByID[draftID] != nil }
+        try await discard(
+            draftID: staged?.id ?? draftID,
+            confirmedRemoteID: staged == nil && isEmailID ? draftID : staged?.remoteID,
+            sourceID: nil
+        )
+    }
 
-        switch target {
-        case .localOnly(let localID):
-            lock.withLock {
-                stagedDraftsByLocalID.removeValue(forKey: localID)
-                remoteDraftIDByLocalID.removeValue(forKey: localID)
-                stagedAttachmentsByID = stagedAttachmentsByID.filter { $0.value.draftID != localID }
-            }
-            return
-        case .remote(let remoteID, let localID):
+    /// Discards only the server revision this composer confirmed, even if another editor has saved a newer one.
+    ///
+    /// If another app has replaced, sent or deleted that revision, only the text on this device is removed.
+    public func discard(draftID: String, confirmedRemoteID: String?, sourceID: MailSourceID?) async throws {
+        if let sourceID { try validateSource(sourceID) }
+        let staging = staging
+        let revision = staging.revisions(of: [draftID])[draftID]
+        let versionID = try staging.versionToDiscard(
+            draftID, confirmedID: confirmedRemoteID?.isEmpty == true ? nil : confirmedRemoteID
+        )
+        if let versionID {
             let (session, accountId) = try requireConnectedSession()
             do {
-                _ = try await client.setEmails(
-                    session: session,
-                    accountId: accountId,
-                    destroy: [remoteID]
-                )
+                try await removeServerDraft(versionID, session: session, accountId: accountId)
             } catch let error as JMAPError {
-                if case .notFound = error {
-                    // Remote draft was already removed on the server; proceed to clear local staging.
-                } else {
-                    recordSyncFailure(error)
-                    throw error.asMailBackendError()
-                }
-            }
-            var removedFromFolders: [String] = []
-            lock.withLock {
-                stagedDraftsByRemoteID.removeValue(forKey: remoteID)
-                if let localID {
-                    stagedDraftsByLocalID.removeValue(forKey: localID)
-                    remoteDraftIDByLocalID.removeValue(forKey: localID)
-                    stagedAttachmentsByID = stagedAttachmentsByID.filter { $0.value.draftID != localID }
-                } else {
-                    stagedAttachmentsByID = stagedAttachmentsByID.filter { $0.value.draftID != draftID }
-                }
-                emailsByID.removeValue(forKey: remoteID)
-                bodiesByID.removeValue(forKey: remoteID)
-                rawSourceDataByID.removeValue(forKey: remoteID)
-                for (folderID, list) in headersByFolderID where list.contains(where: { $0.id == remoteID }) {
-                    headersByFolderID[folderID] = list.filter { $0.id != remoteID }
-                    removedFromFolders.append(folderID)
-                }
-            }
-            _ = try? await store?.removeMessages(accountID: account.id, messageIDs: [remoteID])
-            for folderID in removedFromFolders {
-                broadcast(.messagesRemoved(folderID: folderID, messageIDs: [remoteID]))
-            }
-            if let draftsMailboxID = lock.withLock({ mailboxesByID.values.first(where: { $0.folderRole == .drafts })?.id }) {
-                broadcast(.folderRefreshed(folderID: draftsMailboxID))
+                recordSyncFailure(error)
+                throw error.asMailBackendError()
             }
         }
+        // Another editor may have staged newer text while the server worked. That text stays.
+        staging.forget(draftID, revision: revision)
+        refreshDraftsList()
+    }
+
+    /// Removes an earlier version of a draft from the server after a discard, save or send.
+    ///
+    /// Another client that sends the draft moves the same email ID from Drafts to Sent and clears `$draft`.
+    /// Such an email is kept without an error, and its cached rows follow it.
+    /// - Returns: `nil` when Brev removed the email. Otherwise where it already was. An email that is not marked
+    ///   as a draft stays in Drafts.
+    @discardableResult
+    private func removeServerDraft(
+        _ remoteID: String,
+        session: JMAPSession,
+        accountId: String
+    ) async throws -> JMAPDraftStaging.Place? {
+        let draftsMailbox = draftsMailbox
+        let result = try await client.removeEmails(session: session, accountId: accountId, ids: [remoteID]) {
+            $0.keywords["$draft"] == true && Self.place(of: $0, draftsMailbox: draftsMailbox) == .drafts ? .destroy : .keep
+        }
+        // The server is already done, so a failed cache write must not fail the caller.
+        try? await cache(result)
+        if let failure = result.failure { throw failure }
+        if result.missingIDs.contains(remoteID) { return .gone }
+        return result.kept.first.map { Self.place(of: $0, draftsMailbox: draftsMailbox) }
     }
 
     /// Source-scoped draft discard validating account ownership.
@@ -1421,6 +1582,9 @@ public final class JMAPBackend: MailBackend,
     /// server-set `sendAt`/`undoStatus` per RFC 8621 §7) so the JMAP server itself delivers the email while Brev is closed.
     /// Keeps any previously saved draft intact until submission succeeds so retries never lose the draft,
     /// and reports post-delivery cleanup issues as non-fatal `SendResultWarning` entries.
+    ///
+    /// The first send stops when that saved draft is no longer on the server as a draft, since another app may have
+    /// sent it, or when another window has saved or sent the draft since. Sending once more goes through.
     public func send(draft: Draft) async throws -> SendResult {
         let allRecipients = (draft.to + draft.cc + draft.bcc)
             .map { $0.email.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -1466,25 +1630,19 @@ public final class JMAPBackend: MailBackend,
         let destinationMailbox = (scheduledSendDate != nil ? scheduledMailbox : nil) ?? targetSentMailbox
         let stagingMailboxID = draftsMailbox?.id ?? destinationMailbox.id
 
+        let staging = staging
+        _ = try staging.files(draft.attachmentIDs)
+        let attempt = staging.begin(draft, at: now())
         do {
-            guard let identity = try await resolveIdentity(for: draft, session: session, accountId: accountId) else {
+            if let versionID = attempt.versionID {
+                _ = try await currentDraft(versionID, withText: false, session: session, accountId: accountId)
+            }
+            guard !staging.stops(attempt) else { throw JMAPError.draftMayBeSent.asMailBackendError() }
+            guard let identity = try await resolveIdentity(
+                for: draft, isForSending: true, session: session, accountId: accountId
+            ) else {
                 throw JMAPError.missingIdentity
             }
-            let uploadedAttachments = try await uploadStagedAttachments(
-                for: draft,
-                session: session,
-                accountId: accountId
-            )
-            let emailObject = buildEmailCreateObject(
-                draft: draft,
-                mailboxID: stagingMailboxID,
-                fromAddress: JMAPEmailAddress(
-                    name: identity.name.isEmpty ? account.displayName : identity.name,
-                    email: identity.email
-                ),
-                isDraft: true,
-                attachments: uploadedAttachments
-            )
             var onSuccessPatch: [String: JMAPJSONValue] = [
                 "keywords/$draft": .null,
                 "keywords/$seen": .bool(true)
@@ -1494,64 +1652,63 @@ public final class JMAPBackend: MailBackend,
                 onSuccessPatch["mailboxIds/\(destinationMailbox.id)"] = .bool(true)
             }
 
-            let (emailSet, _, _, onSuccessUpdateFailed) = try await client.createAndSubmitEmail(
-                session: session,
-                accountId: accountId,
-                creationID: "draft",
-                emailObject: emailObject,
-                identityId: identity.id,
-                mailFrom: identity.email,
-                rcptTo: allRecipients,
-                sendAt: scheduledSendDate,
-                onSuccessUpdateEmail: onSuccessPatch
-            )
+            let successPatch = onSuccessPatch
+            let (emailSet, _, _, onSuccessUpdateFailed) = try await withUploadedFiles(
+                of: draft, in: staging, session: session, accountId: accountId
+            ) { attachments in
+                try await client.createAndSubmitEmail(
+                    session: session,
+                    accountId: accountId,
+                    creationID: "draft",
+                    emailObject: buildEmailCreateObject(
+                        draft: draft,
+                        mailboxID: stagingMailboxID,
+                        fromAddress: JMAPEmailAddress(
+                            name: identity.name.isEmpty ? account.displayName : identity.name,
+                            email: identity.email
+                        ),
+                        isDraft: true,
+                        attachments: attachments
+                    ),
+                    identityId: identity.id,
+                    mailFrom: identity.email,
+                    rcptTo: allRecipients,
+                    sendAt: scheduledSendDate,
+                    onSuccessUpdateEmail: successPatch
+                )
+            }
             let sentMessageID = emailSet.created?["draft"]?["id"]?.stringValue
             var warnings: [SendResultWarning] = []
             if onSuccessUpdateFailed {
                 warnings.append(.sentCopyAppendFailed)
             }
 
-            // Destroy the prior saved draft only AFTER submission is confirmed.
+            // Remove the prior saved draft only AFTER submission is confirmed.
             // Never turn a post-delivery cleanup error into a failed send.
-            let priorRemoteID = draft.remoteID ?? lock.withLock { remoteDraftIDByLocalID[draft.id] }
-            if let priorRemoteID, !priorRemoteID.isEmpty, priorRemoteID != sentMessageID {
+            if let earlierID = attempt.versionID, earlierID != sentMessageID {
                 do {
-                    _ = try await client.setEmails(
-                        session: session,
-                        accountId: accountId,
-                        destroy: [priorRemoteID]
-                    )
-                    _ = try? await store?.removeMessages(accountID: account.id, messageIDs: [priorRemoteID])
-                } catch let error as JMAPError {
-                    if case .notFound = error {
-                        // Already deleted on the server.
-                        _ = try? await store?.removeMessages(accountID: account.id, messageIDs: [priorRemoteID])
-                    } else {
-                        warnings.append(.remoteDraftCleanupFailed)
-                    }
+                    let place = try await removeServerDraft(earlierID, session: session, accountId: accountId)
+                    if place == .drafts { warnings.append(.remoteDraftCleanupFailed) }
                 } catch {
                     warnings.append(.remoteDraftCleanupFailed)
                 }
             }
 
-            lock.withLock {
-                if let priorRemoteID {
-                    stagedDraftsByRemoteID.removeValue(forKey: priorRemoteID)
-                    for (folderID, list) in headersByFolderID where list.contains(where: { $0.id == priorRemoteID }) {
-                        headersByFolderID[folderID] = list.filter { $0.id != priorRemoteID }
-                    }
-                }
-                stagedDraftsByLocalID.removeValue(forKey: draft.id)
-                remoteDraftIDByLocalID.removeValue(forKey: draft.id)
-                stagedAttachmentsByID = stagedAttachmentsByID.filter { $0.value.draftID != draft.id }
+            staging.sent(attempt)
+            refreshDraftsList()
+            if destinationMailbox.id != draftsMailbox?.id {
+                broadcast(.folderRefreshed(folderID: destinationMailbox.id))
             }
-            broadcast(.folderRefreshed(folderID: destinationMailbox.id))
             return SendResult(
                 sentMessageID: sentMessageID,
                 scheduledFor: scheduledSendDate,
                 warnings: warnings
             )
-        } catch let error as JMAPError {
+        } catch {
+            // Nobody wrote a read receipt, and the message still offers to send one. It is not a draft to keep.
+            if draft.readReceiptResponse != nil { staging.forget(attempt.draftID, revision: attempt.revision) }
+            refreshDraftsList()
+            guard let error = error as? JMAPError else { throw error }
             recordSyncFailure(error)
             throw error.asMailBackendError()
         }
@@ -1758,10 +1915,16 @@ public final class JMAPBackend: MailBackend,
     /// Returns cached headers for `folder` without performing any network request.
     public func cachedMessageHeaders(in folder: Folder, sourceID: MailSourceID) async throws -> [MessageHeader] {
         try validateSource(sourceID)
+        let rows = deviceOnlyHeaders(in: folder)
         if let store {
-            return try await store.headers(accountID: account.id, folderID: folder.id, limit: nil, since: nil)
+            return try await rows + store.headers(accountID: account.id, folderID: folder.id, limit: nil, since: nil)
         }
-        return lock.withLock { headersByFolderID[folder.id] ?? [] }
+        return rows + lock.withLock { headersByFolderID[folder.id] ?? [] }
+    }
+
+    /// IDs of the rows loaded in memory for `folderID`. The rows on disk can include pages not loaded yet.
+    func loadedMessageIDs(in folderID: Folder.ID) -> [MessageHeader.ID] {
+        lock.withLock { (headersByFolderID[folderID] ?? []).map(\.id) }
     }
 
     /// Returns at most `limit` newest locally cached headers in `folder` (optionally on or after `since`)
@@ -1775,15 +1938,15 @@ public final class JMAPBackend: MailBackend,
         try validateSource(sourceID)
         guard limit > 0 else { return [] }
         try Task.checkCancellation()
+        let rows = deviceOnlyHeaders(in: folder)
+        let inMemory: [MessageHeader]
         if let store {
-            return try await store.headers(
-                accountID: account.id,
-                folderID: folder.id,
-                limit: limit,
-                since: since
-            )
+            let cached = try await store.headers(accountID: account.id, folderID: folder.id, limit: limit, since: since)
+            guard !rows.isEmpty else { return cached }
+            inMemory = rows + cached
+        } else {
+            inMemory = rows + lock.withLock { headersByFolderID[folder.id] ?? [] }
         }
-        let inMemory = lock.withLock { headersByFolderID[folder.id] ?? [] }
         let filtered: [MessageHeader] = if let since {
             inMemory.filter { $0.date >= since }
         } else {
@@ -1800,6 +1963,10 @@ public final class JMAPBackend: MailBackend,
     public func cachedMessageHeader(messageID: MessageHeader.ID, folderID: Folder.ID) async -> MessageHeader? {
         if let inMemory = lock.withLock({ headersByFolderID[folderID]?.first(where: { $0.id == messageID }) }) {
             return inMemory
+        }
+        if let draftsMailbox, draftsMailbox.id == folderID,
+           let row = deviceOnlyHeaders(in: draftsMailbox.toFolder()).first(where: { $0.id == messageID }) {
+            return row
         }
         return try? await store?.header(accountID: account.id, folderID: folderID, messageID: messageID)
     }
@@ -1818,6 +1985,7 @@ public final class JMAPBackend: MailBackend,
         if let sourceID, sourceID.accountID != account.id {
             return nil
         }
+        if let body = deviceOnlyBody(for: messageID) { return body }
         if let cached = lock.withLock({ bodiesByID[messageID] }) {
             return cached
         }
@@ -2063,6 +2231,7 @@ public final class JMAPBackend: MailBackend,
                 lastSyncError = nil
                 lastSyncRequiresReauth = false
             }
+            seeDrafts(get.list)
             try await persistAccountState()
             if position == 0, nextToken == nil {
                 try await store?.replaceFolderHeaders(
@@ -2256,6 +2425,7 @@ public final class JMAPBackend: MailBackend,
             )
             fetchedEmails.append(contentsOf: getResponse.list)
         }
+        seeDrafts(fetchedEmails, goneIDs: changes.destroyed)
 
         let inboxID = lock.withLock { mailboxesByID.values.first(where: { $0.folderRole == .inbox })?.id }
         var persistedInbox: [MessageHeader] = []
@@ -2266,11 +2436,7 @@ public final class JMAPBackend: MailBackend,
         let createdSet = Set(changes.created)
         let destroyedSet = Set(changes.destroyed)
         let timestamp = now()
-        var addedByFolder: [String: [String]] = [:]
-        var updatedByFolder: [String: [String]] = [:]
-        var removedByFolder: [String: [String]] = [:]
-        var cacheUpserts: [JMAPEmailCacheUpsert] = []
-        cacheUpserts.reserveCapacity(fetchedEmails.count)
+        var rows = FolderRowChanges()
 
         lock.withLock {
             emailState = changes.newState
@@ -2282,86 +2448,112 @@ public final class JMAPBackend: MailBackend,
                 for (folderID, list) in headersByFolderID {
                     if list.contains(where: { $0.id == destroyedID }) {
                         headersByFolderID[folderID] = list.filter { $0.id != destroyedID }
-                        removedByFolder[folderID, default: []].append(destroyedID)
+                        rows.removed[folderID, default: []].append(destroyedID)
                     }
                 }
             }
 
-            for email in fetchedEmails {
-                emailsByID[email.id] = email
-                let activeFolderIDs = Set(email.mailboxIds.compactMap { $0.value ? $0.key : nil })
-                var mappedHeadersByFolder: [String: MessageHeader] = [:]
-
-                // Remove from folders where this email is no longer present.
-                for (folderID, list) in headersByFolderID where !activeFolderIDs.contains(folderID) {
-                    if list.contains(where: { $0.id == email.id }) {
-                        headersByFolderID[folderID] = list.filter { $0.id != email.id }
-                        removedByFolder[folderID, default: []].append(email.id)
-                    }
+            let filed = fileCachedEmailsUnlocked(fetchedEmails)
+            rows.added = filed.added
+            rows.updated = filed.updated
+            rows.removed.merge(filed.removed, uniquingKeysWith: +)
+            rows.upserts = filed.upserts
+            if let inboxID {
+                for id in filed.added[inboxID] ?? [] where createdSet.contains(id) {
+                    freshDeliveryTimestamps[id] = timestamp
                 }
-
-                // Upsert into every current mailbox membership.
-                for folderID in activeFolderIDs {
-                    let header = email.toMessageHeader(folderID: folderID)
-                    mappedHeadersByFolder[folderID] = header
-                    var list = headersByFolderID[folderID] ?? []
-                    if let existingIndex = list.firstIndex(where: { $0.id == email.id }) {
-                        if list[existingIndex] != header {
-                            list[existingIndex] = header
-                            updatedByFolder[folderID, default: []].append(email.id)
-                        }
-                    } else {
-                        list.insert(header, at: 0)
-                        list.sort { $0.date > $1.date }
-                        addedByFolder[folderID, default: []].append(email.id)
-                        if folderID == inboxID, createdSet.contains(email.id) {
-                            freshDeliveryTimestamps[email.id] = timestamp
-                        }
-                    }
-                    headersByFolderID[folderID] = list
-                }
-                cacheUpserts.append(
-                    JMAPEmailCacheUpsert(
-                        messageID: email.id,
-                        blobID: email.blobId,
-                        serverReceivedAt: email.receivedAt.flatMap(JMAPDateCoding.parse),
-                        activeFolderIDs: activeFolderIDs,
-                        headersByFolder: mappedHeadersByFolder
-                    )
-                )
             }
         }
 
         try await store?.applyEmailChanges(
             accountID: account.id,
             newEmailState: changes.newState,
-            upsertedEmails: cacheUpserts,
+            upsertedEmails: rows.upserts,
             destroyedIDs: changes.destroyed
         )
 
         // A cold process can receive deltas for rows present only in SQLite.
         if let inboxID, !persistedInbox.isEmpty {
             let previousIDs = Set(persistedInbox.map(\.id))
-            addedByFolder[inboxID]?.removeAll { previousIDs.contains($0) }
+            rows.added[inboxID]?.removeAll { previousIDs.contains($0) }
             let upsertsByID = Dictionary(fetchedEmails.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-            var updated = Set(updatedByFolder[inboxID] ?? [])
-            var removed = Set(removedByFolder[inboxID] ?? [])
+            var updated = Set(rows.updated[inboxID] ?? [])
+            var removed = Set(rows.removed[inboxID] ?? [])
             for prior in persistedInbox {
                 if let email = upsertsByID[prior.id], email.mailboxIds[inboxID] == true {
                     if prior != email.toMessageHeader(folderID: inboxID) { updated.insert(prior.id) }
                 } else if destroyedSet.contains(prior.id) || upsertsByID[prior.id] != nil { removed.insert(prior.id) }
             }
-            if !updated.isEmpty { updatedByFolder[inboxID] = updated.sorted() }
-            if !removed.isEmpty { removedByFolder[inboxID] = removed.sorted() }
+            if !updated.isEmpty { rows.updated[inboxID] = updated.sorted() }
+            if !removed.isEmpty { rows.removed[inboxID] = removed.sorted() }
         }
 
-        for (folderID, ids) in removedByFolder {
+        broadcast(rows)
+    }
+
+    /// Cached folder rows changed by applying emails from the server.
+    private struct FolderRowChanges {
+        var added: [String: [String]] = [:]
+        var updated: [String: [String]] = [:]
+        var removed: [String: [String]] = [:]
+        var upserts: [JMAPEmailCacheUpsert] = []
+    }
+
+    /// Files each email's in-memory rows under exactly its current mailboxes. Call with `lock` held.
+    private func fileCachedEmailsUnlocked(_ emails: [JMAPEmail]) -> FolderRowChanges {
+        var rows = FolderRowChanges()
+        rows.upserts.reserveCapacity(emails.count)
+        for email in emails {
+            emailsByID[email.id] = email
+            let activeFolderIDs = Set(email.mailboxIds.compactMap { $0.value ? $0.key : nil })
+            var mappedHeadersByFolder: [String: MessageHeader] = [:]
+
+            // Remove from folders where this email is no longer present.
+            for (folderID, list) in headersByFolderID where !activeFolderIDs.contains(folderID) {
+                if list.contains(where: { $0.id == email.id }) {
+                    headersByFolderID[folderID] = list.filter { $0.id != email.id }
+                    rows.removed[folderID, default: []].append(email.id)
+                }
+            }
+
+            // Upsert into every current mailbox membership.
+            for folderID in activeFolderIDs {
+                let header = email.toMessageHeader(folderID: folderID)
+                mappedHeadersByFolder[folderID] = header
+                var list = headersByFolderID[folderID] ?? []
+                if let existingIndex = list.firstIndex(where: { $0.id == email.id }) {
+                    if list[existingIndex] != header {
+                        list[existingIndex] = header
+                        rows.updated[folderID, default: []].append(email.id)
+                    }
+                } else {
+                    list.insert(header, at: 0)
+                    list.sort { $0.date > $1.date }
+                    rows.added[folderID, default: []].append(email.id)
+                }
+                headersByFolderID[folderID] = list
+            }
+            rows.upserts.append(
+                JMAPEmailCacheUpsert(
+                    messageID: email.id,
+                    blobID: email.blobId,
+                    serverReceivedAt: email.receivedAt.flatMap(JMAPDateCoding.parse),
+                    activeFolderIDs: activeFolderIDs,
+                    headersByFolder: mappedHeadersByFolder
+                )
+            )
+        }
+        return rows
+    }
+
+    private func broadcast(_ rows: FolderRowChanges) {
+        for (folderID, ids) in rows.removed {
             broadcast(.messagesRemoved(folderID: folderID, messageIDs: ids))
         }
-        for (folderID, ids) in addedByFolder where !ids.isEmpty {
+        for (folderID, ids) in rows.added where !ids.isEmpty {
             broadcast(.messagesAdded(folderID: folderID, messageIDs: ids))
         }
-        for (folderID, ids) in updatedByFolder {
+        for (folderID, ids) in rows.updated {
             broadcast(.messagesUpdated(folderID: folderID, messageIDs: ids))
         }
     }
@@ -2503,14 +2695,18 @@ public final class JMAPBackend: MailBackend,
         }
     }
 
+    /// The identity chosen for a draft, or the account's own. Saving also falls back to the account's own when the
+    /// chosen one is gone. Sending doesn't, because that would reveal an address the user didn't choose.
     private func resolveIdentity(
         for draft: Draft,
+        isForSending: Bool,
         session: JMAPSession,
         accountId: String
     ) async throws -> JMAPIdentity? {
         let cached = lock.withLock { identities }
+        let isMissing = draft.identityID.map { id in !cached.contains { $0.id == id } } ?? false
         let candidates: [JMAPIdentity]
-        if !cached.isEmpty {
+        if !cached.isEmpty, !(isForSending && isMissing) {
             candidates = cached
         } else {
             let response = try await client.getIdentities(session: session, accountId: accountId)
@@ -2518,9 +2714,9 @@ public final class JMAPBackend: MailBackend,
             try? await persistAccountState()
             candidates = response.list
         }
-        if let requestedID = draft.identityID,
-           let matched = candidates.first(where: { $0.id == requestedID }) {
-            return matched
+        if let requestedID = draft.identityID {
+            if let matched = candidates.first(where: { $0.id == requestedID }) { return matched }
+            if isForSending { throw DraftValidationError.senderUnavailable }
         }
         if let matchedEmail = candidates.first(where: {
             $0.email.caseInsensitiveCompare(account.emailAddress) == .orderedSame
@@ -2542,9 +2738,10 @@ public final class JMAPBackend: MailBackend,
         }
         let cached = lock.withLock { identities }
         let candidates: [JMAPIdentity]
-        if !cached.isEmpty {
+        if cached.contains(where: { $0.email.caseInsensitiveCompare(rawEmail) == .orderedSame }) {
             candidates = cached
         } else if session.supportsSubmission(forAccountID: accountId) {
+            // Another app may use an identity added since the list was read.
             // Best-effort alias restoration: never block opening a draft if Identity/get is unavailable.
             do {
                 let response = try await client.getIdentities(session: session, accountId: accountId)
@@ -2633,28 +2830,46 @@ public final class JMAPBackend: MailBackend,
         return chunks
     }
 
-    private func uploadStagedAttachments(
-        for draft: Draft,
+    /// Runs `operation` with the draft's files on the server.
+    ///
+    /// The server may drop a file that no email refers to, also one that was part of a draft another app has
+    /// replaced. It then refuses to create the email. The files are uploaded again, once.
+    private func withUploadedFiles<Result>(
+        of draft: Draft,
+        in staging: JMAPDraftStaging,
+        session: JMAPSession,
+        accountId: String,
+        _ operation: ([(attachment: JMAPDraftStaging.File, blobId: String)]) async throws -> Result
+    ) async throws -> Result {
+        do {
+            return try await operation(uploadFiles(of: draft, in: staging, session: session, accountId: accountId))
+        } catch JMAPError.methodError(type: "blobNotFound", description: _) {
+            staging.setBlob(nil, of: draft.attachmentIDs)
+            return try await operation(uploadFiles(of: draft, in: staging, session: session, accountId: accountId))
+        }
+    }
+
+    private func uploadFiles(
+        of draft: Draft,
+        in staging: JMAPDraftStaging,
         session: JMAPSession,
         accountId: String
-    ) async throws -> [(attachment: StagedAttachment, blobId: String)] {
-        var uploaded: [(StagedAttachment, String)] = []
-        for attachmentID in draft.attachmentIDs {
-            guard let staged = lock.withLock({ stagedAttachmentsByID[attachmentID] }) else { continue }
-            if let existingBlob = staged.uploadedBlobID {
-                uploaded.append((staged, existingBlob))
+    ) async throws -> [(attachment: JMAPDraftStaging.File, blobId: String)] {
+        var uploaded: [(JMAPDraftStaging.File, String)] = []
+        // A save replaces the server draft and a send delivers it, so neither may leave a file out.
+        for file in try staging.files(draft.attachmentIDs) {
+            if let existingBlob = file.uploadedBlobID {
+                uploaded.append((file, existingBlob))
                 continue
             }
             let response = try await client.uploadBlob(
                 session: session,
                 accountId: accountId,
-                data: staged.data,
-                mimeType: staged.mimeType
+                data: file.data,
+                mimeType: file.mimeType
             )
-            lock.withLock {
-                stagedAttachmentsByID[attachmentID]?.uploadedBlobID = response.blobId
-            }
-            uploaded.append((staged, response.blobId))
+            staging.setBlob(response.blobId, of: [file.id])
+            uploaded.append((file, response.blobId))
         }
         return uploaded
     }
@@ -2664,7 +2879,7 @@ public final class JMAPBackend: MailBackend,
         mailboxID: String,
         fromAddress: JMAPEmailAddress,
         isDraft: Bool,
-        attachments: [(attachment: StagedAttachment, blobId: String)]
+        attachments: [(attachment: JMAPDraftStaging.File, blobId: String)]
     ) -> [String: JMAPJSONValue] {
         var keywords: [String: JMAPJSONValue] = ["$seen": .bool(true)]
         if isDraft {

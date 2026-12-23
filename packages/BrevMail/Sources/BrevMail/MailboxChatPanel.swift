@@ -487,7 +487,7 @@ struct MailboxChatPanel: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         #endif
-            .opacity(chip.isEnabled ? 1 : 0.45)
+            .brevDisabledFade(!chip.isEnabled)
             .accessibilityAddTraits(chip.isSelected ? .isSelected : [])
             .accessibilityLabel(chip.accessibilityLabel)
             .help(chip.isEnabled ? "" : scopeContext.chipDisabledHelp(for: chip.kind))

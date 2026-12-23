@@ -200,7 +200,10 @@ public actor CalDAVEventWriter {
             // RFC 4791 §5.3.2: conditional create.
             request.setValue("*", forHTTPHeaderField: "If-None-Match")
         }
-        request.httpBody = Data(ics.utf8)
+        // An invitation carries METHOD:REQUEST. RFC 4791 §4.1 forbids METHOD in a stored object.
+        var object = PIMICSComponent(calendar: ics)
+        object?.replace("METHOD", with: [])
+        request.httpBody = Data((object?.serialized ?? ics).utf8)
 
         let response: URLResponse
         do {

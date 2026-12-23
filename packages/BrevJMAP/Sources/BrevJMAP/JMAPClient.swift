@@ -87,11 +87,15 @@ public struct JMAPClient: Sendable {
         _ request: JMAPRequest,
         session: JMAPSession
     ) async throws -> JMAPResponse {
+        try await perform(makeHTTPRequest(for: request, session: session))
+    }
+
+    private func makeHTTPRequest(for request: JMAPRequest, session: JMAPSession) async throws -> JMAPHTTPRequest {
         let token = try await tokenProvider.bearerToken()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let payload = try encoder.encode(request)
-        let httpRequest = JMAPHTTPRequest(
+        return JMAPHTTPRequest(
             url: session.apiUrl,
             method: "POST",
             headers: [
@@ -102,6 +106,9 @@ public struct JMAPClient: Sendable {
             body: payload,
             allowCrossOriginRedirects: false
         )
+    }
+
+    private func perform(_ httpRequest: JMAPHTTPRequest) async throws -> JMAPResponse {
         let response = try await transport.send(httpRequest)
         try JMAPSessionClient.validateHTTPStatus(response)
         do {
@@ -297,6 +304,38 @@ public struct JMAPClient: Sendable {
         return try response.response(forCallID: "q0").decodeArguments(JMAPQueryResponse.self)
     }
 
+    /// Lists every email in `mailboxID` as one consistent list.
+    ///
+    /// Each page starts with the last ID of the page before. If another ID is there, the list moved between
+    /// the two requests and an email may have been skipped, so the reading starts over. The list is complete
+    /// only when the server has nothing after its last ID. After three attempts this throws
+    /// `accountKeptChanging`.
+    func listEmailIDs(session: JMAPSession, accountId: String, mailboxID: String) async throws -> [String] {
+        func page(at position: Int) async throws -> [String] {
+            try Task.checkCancellation()
+            return try await queryEmailIDs(
+                session: session,
+                accountId: accountId,
+                filter: ["inMailbox": .string(mailboxID)],
+                position: position
+            ).ids
+        }
+        for _ in 0 ..< 3 {
+            var ids = try await page(at: 0)
+            guard !ids.isEmpty else { return [] }
+            while true {
+                let next = try await page(at: ids.count - 1)
+                guard next.first == ids.last else { break }
+                if next.count == 1 {
+                    guard try await page(at: ids.count).isEmpty else { break }
+                    return ids
+                }
+                ids += next.dropFirst()
+            }
+        }
+        throw JMAPError.accountKeptChanging
+    }
+
     /// Fetches full or partial `Email` objects (`Email/get`).
     public func getEmails(
         session: JMAPSession,
@@ -358,16 +397,21 @@ public struct JMAPClient: Sendable {
     /// Creates, updates, or destroys emails (`Email/set`).
     ///
     /// Pass `validateResult: false` when the caller needs to inspect partial `destroyed`/`notDestroyed`
-    /// results before surfacing errors.
+    /// results before surfacing errors. With `ifInState` the server changes nothing, and answers
+    /// `stateMismatch`, unless its `Email` state is still the given one. Destroy through `removeEmails`.
     public func setEmails(
         session: JMAPSession,
         accountId: String,
         create: [String: [String: JMAPJSONValue]]? = nil,
         update: [String: [String: JMAPJSONValue]]? = nil,
         destroy: [String]? = nil,
+        ifInState: String? = nil,
         validateResult: Bool = true
     ) async throws -> JMAPSetResponse {
         var arguments: [String: JMAPJSONValue] = ["accountId": .string(accountId)]
+        if let ifInState {
+            arguments["ifInState"] = .string(ifInState)
+        }
         if let create, !create.isEmpty {
             arguments["create"] = .object(create.mapValues { .object($0) })
         }
@@ -389,6 +433,98 @@ public struct JMAPClient: Sendable {
             try validateSetResponse(result)
         }
         return result
+    }
+
+    /// What to do with an email, decided from where the server files it now.
+    enum EmailRemoval: Sendable {
+        case destroy
+        case takeOut(mailboxID: String)
+        case keep
+    }
+
+    /// What the server holds after `removeEmails`.
+    struct EmailRemovalResult: Sendable {
+        /// Emails that no longer exist.
+        var goneIDs: [String] = []
+        /// The part of `goneIDs` that did not exist to begin with.
+        var missingIDs: [String] = []
+        /// Emails taken out of one mailbox, with the mailboxes they are still in.
+        var takenOut: [JMAPEmail] = []
+        /// Emails left as they were.
+        var kept: [JMAPEmail] = []
+        /// The first change the server refused.
+        var failure: JMAPError?
+    }
+
+    /// Reads `ids` and then removes only what `decide` allows. Every email Brev destroys goes through here.
+    ///
+    /// One email ID covers every mailbox, so a remembered ID may by now be a restored or sent message. The
+    /// change is tied to the `Email` state of the read. If anything in the account has changed since, the
+    /// server refuses it and the emails are read again. After three refusals this throws
+    /// `accountKeptChanging`, and nothing in `ids` has been changed.
+    ///
+    /// A server that gives no state, against RFC 8620, cannot make that check. The change is then sent right
+    /// after the read without it, because nothing could be deleted on such an account otherwise.
+    func removeEmails(
+        session: JMAPSession,
+        accountId: String,
+        ids: [String],
+        decide: @Sendable (JMAPEmail) -> EmailRemoval
+    ) async throws -> EmailRemovalResult {
+        let requested = Set(ids)
+        for _ in 0 ..< 3 {
+            let current = try await getEmails(
+                session: session,
+                accountId: accountId,
+                ids: ids,
+                properties: Self.headerProperties
+            )
+            guard requested.isSubset(of: current.list.map(\.id) + current.notFound) else {
+                throw JMAPError.invalidResponse
+            }
+            let missingIDs = current.notFound.filter(requested.contains)
+            var result = EmailRemovalResult(goneIDs: missingIDs, missingIDs: missingIDs)
+            var destroyIDs: [String] = []
+            var updates: [String: [String: JMAPJSONValue]] = [:]
+            for var email in current.list where requested.contains(email.id) {
+                switch decide(email) {
+                case .destroy:
+                    destroyIDs.append(email.id)
+                case .takeOut(let mailboxID):
+                    updates[email.id] = ["mailboxIds/\(mailboxID)": .null]
+                    email.mailboxIds[mailboxID] = nil
+                    result.takenOut.append(email)
+                case .keep:
+                    result.kept.append(email)
+                }
+            }
+            guard !destroyIDs.isEmpty || !updates.isEmpty else { return result }
+
+            let response: JMAPSetResponse
+            do {
+                response = try await setEmails(
+                    session: session,
+                    accountId: accountId,
+                    update: updates,
+                    destroy: destroyIDs,
+                    ifInState: current.state.isEmpty ? nil : current.state,
+                    validateResult: false
+                )
+            } catch JMAPError.methodError(type: "stateMismatch", description: _) {
+                continue
+            }
+            let destroyed = Set(response.destroyed ?? [])
+            let goneIDs = destroyIDs.filter {
+                destroyed.contains($0) || response.notDestroyed?[$0]?.type == "notFound"
+            }
+            result.goneIDs += goneIDs
+            result.takenOut.removeAll { response.notUpdated?[$0.id] != nil }
+            if goneIDs.count < destroyIDs.count || result.takenOut.count < updates.count {
+                result.failure = Self.firstSetError(in: response) ?? .invalidResponse
+            }
+            return result
+        }
+        throw JMAPError.accountKeptChanging
     }
 
     /// Fetches sending identities (`Identity/get`).
@@ -421,6 +557,8 @@ public struct JMAPClient: Sendable {
     /// fails after `Email/set` created a staging copy, best-effort destroys the staging copy before rethrowing.
     /// Once `EmailSubmission/set` succeeds, any subsequent error or `notUpdated` failure for the implicit
     /// `onSuccessUpdateEmail` move is reported via `onSuccessUpdateFailed` without failing delivery.
+    /// Throws `JMAPError.deliveryOutcomeUnknown`, and leaves the created email alone, when the request
+    /// was dispatched but the server neither confirmed nor rejected the submission.
     public func createAndSubmitEmail(
         session: JMAPSession,
         accountId: String,
@@ -470,8 +608,8 @@ public struct JMAPClient: Sendable {
             ])
         ]
 
-        let response = try await execute(
-            JMAPRequest(
+        let httpRequest = try await makeHTTPRequest(
+            for: JMAPRequest(
                 using: [JMAPCapability.core, JMAPCapability.mail, JMAPCapability.submission],
                 methodCalls: [
                     JMAPInvocation(name: "Email/set", arguments: emailSetArgs, callID: "es0"),
@@ -480,8 +618,17 @@ public struct JMAPClient: Sendable {
             ),
             session: session
         )
-        let emailSet = try response.response(forCallID: "es0").decodeArguments(JMAPSetResponse.self)
-        try validateSetResponse(emailSet)
+        // Past this point even a cancellation can follow an accepted submission.
+        try Task.checkCancellation()
+        let response: JMAPResponse
+        let emailSet: JMAPSetResponse
+        do {
+            response = try await perform(httpRequest)
+            emailSet = try response.response(forCallID: "es0").decodeArguments(JMAPSetResponse.self)
+            try validateSetResponse(emailSet)
+        } catch {
+            throw Self.submissionFailure(for: error)
+        }
         let createdEmailID = emailSet.created?[creationID]?["id"]?.stringValue
 
         // Inspect `sub0` response tuples strictly in wire order so an error on the implicit
@@ -519,12 +666,16 @@ public struct JMAPClient: Sendable {
                 throw JMAPError.invalidResponse
             }
         } catch {
+            let failure = Self.submissionFailure(for: error)
             // Submission itself failed after Email/set created a staging copy — clean up the orphan copy
-            // without touching any previously saved draft so retries stay clean.
-            if let createdEmailID, !createdEmailID.isEmpty {
-                _ = try? await setEmails(session: session, accountId: accountId, destroy: [createdEmailID])
+            // without touching any previously saved draft so retries stay clean. With an unknown outcome
+            // the copy may be the delivered message.
+            if failure != .deliveryOutcomeUnknown, let createdEmailID, !createdEmailID.isEmpty {
+                _ = try? await removeEmails(session: session, accountId: accountId, ids: [createdEmailID]) {
+                    $0.keywords["$draft"] == true ? .destroy : .keep
+                }
             }
-            throw error
+            throw failure
         }
 
         // RFC 8621 §7.3: onSuccessUpdateEmail produces an implicit Email/set (or error) tuple after
@@ -682,6 +833,17 @@ public struct JMAPClient: Sendable {
             return .methodError(type: failure.type, description: failure.description)
         }
         return nil
+    }
+
+    /// Once a submission is dispatched, only an explicit rejection or a failure to reach the server
+    /// proves that nothing was delivered.
+    private static func submissionFailure(for error: any Error) -> JMAPError {
+        switch error as? JMAPError {
+        case nil, .responseLost, .serverError, .invalidResponse, .methodError(type: "serverPartialFail", _):
+            .deliveryOutcomeUnknown
+        case let known?:
+            known
+        }
     }
 
     private func validateSetResponse(_ response: JMAPSetResponse) throws {

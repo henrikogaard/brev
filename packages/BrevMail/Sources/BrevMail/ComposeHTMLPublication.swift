@@ -11,6 +11,52 @@
  */
 
 import Foundation
+import Observation
+
+/// Isolates live editor cursor/selection updates from `ComposeView.body` so
+/// caret movement (`selectedRange.length == 0`) never invalidates the parent
+/// compose view hierarchy, and selection highlights only invalidate AI menu
+/// scopes that explicitly observe `selection`.
+@MainActor
+@Observable
+final class ComposeBodyCursorBox {
+    private(set) var selection: ComposeBodyTextSelection?
+    private(set) var hasInsertionPoint = false
+
+    @ObservationIgnored
+    private var insertionPointStorage: ComposeBodyInsertionPoint?
+
+    var insertionPoint: ComposeBodyInsertionPoint? {
+        get {
+            _ = hasInsertionPoint
+            return insertionPointStorage
+        }
+        set {
+            insertionPointStorage = newValue
+            let nextHas = newValue != nil
+            if hasInsertionPoint != nextHas {
+                hasInsertionPoint = nextHas
+            }
+        }
+    }
+
+    func setSelection(_ next: ComposeBodyTextSelection?) {
+        guard selection != next else { return }
+        selection = next
+    }
+}
+
+/// Fast O(1) check whether two Swift `String` values share identical contiguous UTF-8 storage.
+func composeStringsShareStorage(_ lhs: String, _ rhs: String) -> Bool {
+    guard lhs.utf8.count == rhs.utf8.count else { return false }
+    if lhs.isEmpty { return true }
+    let matched: Bool? = lhs.utf8.withContiguousStorageIfAvailable { lhsBuf in
+        rhs.utf8.withContiguousStorageIfAvailable { rhsBuf in
+            lhsBuf.baseAddress == rhsBuf.baseAddress && lhsBuf.count == rhsBuf.count
+        } ?? false
+    }
+    return matched ?? false
+}
 
 /// Storage changes matter even for canonically equivalent text. The native editor uses UTF-16 ranges.
 struct ComposeEditorBody: Equatable {
@@ -81,17 +127,23 @@ final class ComposeHTMLPublicationController<Value> {
     private var state = ComposeDebouncedPublicationState<() -> Value>()
     private var publicationTask: Task<Void, Never>?
     private var lastPublished: String?
+    private let isCurrent: () -> Bool
     private let serialize: (Value) -> String
     private let publish: (String) -> Void
     private let delayNanoseconds: UInt64
 
     /// Creates a debounced publication controller.
+    /// - Parameter isCurrent: Whether the editor shows the text SwiftUI holds. Right after Brev replaces the
+    ///   body itself it still shows the old one. Its HTML would then pass for the HTML of the new text, so it is
+    ///   dropped: the replacement schedules its own publication.
     init(
         delayNanoseconds: UInt64 = ComposeHTMLPublicationPolicy.debounceNanoseconds,
+        isCurrent: @escaping () -> Bool = { true },
         serialize: @escaping (Value) -> String,
         publish: @escaping (String) -> Void
     ) {
         self.delayNanoseconds = delayNanoseconds
+        self.isCurrent = isCurrent
         self.serialize = serialize
         self.publish = publish
     }
@@ -109,7 +161,8 @@ final class ComposeHTMLPublicationController<Value> {
             }
             guard let self,
                   !Task.isCancelled,
-                  let pending = state.takePending(for: generation) else {
+                  let pending = state.takePending(for: generation),
+                  isCurrent() else {
                 return
             }
             let serialized = serialize(pending())

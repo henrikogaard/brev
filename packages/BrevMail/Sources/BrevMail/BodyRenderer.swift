@@ -14,15 +14,17 @@ import BrevBackend
 import BrevCrypto
 import Foundation
 
-/// Document-specific values used by the reader's privacy controls.
+/// Document-specific values used by the reader's privacy and link-safety controls.
 struct ReaderHTMLAnalysis: Sendable {
     let assets: MessageRemoteContentAssetReport
     let trackerCount: Int
+    let linkWarnings: [MessageSecurityLinkWarning]
 
-    init(_ html: String?) {
+    init(_ html: String?, precomputedLinkWarnings: [MessageSecurityLinkWarning]? = nil) {
         assets = html.map(MessageRemoteContentDetector.remoteAssetReport) ?? .empty
         trackerCount = assets.hasLikelyTrackers ? html
             .map { MessageRemoteContentDetector.strippingLikelyTrackers($0).removedCount } ?? 0 : 0
+        linkWarnings = precomputedLinkWarnings ?? MessageSecurityWarningPolicy.linkWarnings(in: html)
     }
 }
 
@@ -80,11 +82,16 @@ public struct RenderedBody: Sendable {
         self.referencedInlineContentIDs = referencedInlineContentIDs
     }
 
-    /// Inline attachment enrichment changes only the HTML, retaining all security metadata.
+    /// Inline attachment enrichment rewrites `cid:` images to `data:` URLs without
+    /// changing anchor links, so precomputed `linkWarnings` are retained without
+    /// re-scanning multi-megabyte base64 data URIs.
     func replacingHTML(_ html: String?) -> Self {
         var copy = self
         copy.html = html
-        copy.htmlAnalysis = ReaderHTMLAnalysis(html)
+        copy.htmlAnalysis = ReaderHTMLAnalysis(
+            html,
+            precomputedLinkWarnings: html == nil ? [] : htmlAnalysis.linkWarnings
+        )
         return copy
     }
 }

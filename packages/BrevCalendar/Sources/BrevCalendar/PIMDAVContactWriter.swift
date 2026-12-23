@@ -31,7 +31,7 @@ public struct PIMDAVContactWriter: Sendable {
         case conflict
         /// The server answered with a status Brev cannot use.
         case invalidResponse
-        /// Connectivity or an unspecified transport failure.
+        /// The server could not be reached, so nothing was sent.
         case transportFailed
         /// The collection's provider key or the record's href is not a
         /// usable URL.
@@ -164,6 +164,21 @@ public struct PIMDAVContactWriter: Sendable {
         try requireSuccess(response, allowed: [200, 204, 404])
     }
 
+    /// Reads what is stored where a create would put this contact, or `nil` when nothing is.
+    func existing(
+        _ contact: PIMContact,
+        in collection: PIMCollection,
+        credential: CalDAVCredential
+    ) async throws -> (body: String, etag: String?, resourceURL: URL)? {
+        let resourceURL = try Self.resourceURL(forUID: contact.uid ?? contact.providerItemKey, collection: collection)
+        var request = URLRequest(url: resourceURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.setValue(credential.authorizationHeaderValue, forHTTPHeaderField: "Authorization")
+        let (data, response) = try await send(request)
+        if response.statusCode == 404 { return nil }
+        try requireSuccess(response, allowed: [200])
+        return (String(decoding: data, as: UTF8.self), response.value(forHTTPHeaderField: "ETag"), resourceURL)
+    }
+
     // MARK: - PUT
 
     private enum Precondition {
@@ -247,13 +262,17 @@ public struct PIMDAVContactWriter: Sendable {
     private func send(
         _ request: URLRequest
     ) async throws -> (Data, HTTPURLResponse) {
+        let (data, response): (Data, HTTPURLResponse)
         do {
-            return try await transport(request)
+            (data, response) = try await transport(request)
         } catch let error as WriteError {
             throw error
         } catch {
+            if let interruption = PIMWriteInterruption(transportError: error) { throw interruption }
             throw WriteError.transportFailed
         }
+        if let interruption = PIMWriteInterruption(davResponse: response, body: data) { throw interruption }
+        return (data, response)
     }
 
     private func requireSuccess(

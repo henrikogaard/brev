@@ -134,7 +134,7 @@ CACHE_DIR="${TMPDIR:-/tmp}/brev-sign-in-evidence-cache"
 trap 'rm -rf "$WORK_DIR"' EXIT
 SOURCES="$WORK_DIR/Sources/BrevSignInEvidence"
 mkdir -p "$SOURCES" "$CACHE_DIR"
-for file in LiveSmokeScope LiveSmokeSupport LiveMailAccount LiveGmailAccount LiveSignInCases; do
+for file in LiveSmokeScope LiveSmokeSupport LiveGoogleSignIn LiveMailAccount LiveGmailAccount LiveSignInCases; do
   cp "$ROOT/scripts/$file.swift" "$SOURCES/"
 done
 cp "$ROOT/scripts/LiveSignInEvidence.swift" "$SOURCES/main.swift"

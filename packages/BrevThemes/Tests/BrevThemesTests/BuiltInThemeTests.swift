@@ -89,6 +89,83 @@ struct BuiltInThemeTests {
         }
     }
 
+    /// Every palette as views receive it with Increase Contrast on, light and dark.
+    private static let increasedContrastThemes = BrevTheme.brevBuiltIns
+        .map { $0.withActionAccent.withReadableAccent(increasedContrast: true) }
+
+    @Test("Increase Contrast keeps the caret at 7:1 on both panes", arguments: increasedContrastThemes)
+    func increasedContrastCaret(theme: BrevTheme) {
+        for surface in [theme.bgPrimary, theme.bgSecondary] {
+            #expect(theme.accent.contrastRatio(against: surface) >= 7, "\(theme.id) on \(surface.hex)")
+        }
+    }
+
+    @Test("Increase Contrast keeps labels readable while the pointer is over a control",
+          arguments: increasedContrastThemes)
+    func increasedContrastHover(theme: BrevTheme) {
+        let neutral = BrevStateOpacity.neutralFill(isHovered: true, increasedContrast: true)
+        let destructive = BrevStateOpacity.destructiveFill(isHovered: true, increasedContrast: true)
+        for surface in [theme.bgPrimary, theme.bgSecondary] {
+            let hovered = surface.blended(with: theme.textPrimary, amount: neutral)
+            #expect(theme.textPrimary.contrastRatio(against: hovered) >= 4.5, "\(theme.id) label on \(hovered.hex)")
+            #expect(theme.semanticAccent.contrastRatio(against: hovered) >= 4.5, "\(theme.id) accent on \(hovered.hex)")
+            // Icon buttons: 3:1, as for other graphics.
+            #expect(theme.textSecondary.contrastRatio(against: hovered) >= 3, "\(theme.id) icon on \(hovered.hex)")
+            #expect(theme.danger.contrastRatio(against: hovered) >= 3, "\(theme.id) danger icon on \(hovered.hex)")
+
+            let danger = surface.blended(with: theme.danger, amount: destructive)
+            #expect(theme.danger.contrastRatio(against: danger) >= 4.5, "\(theme.id) danger on \(danger.hex)")
+        }
+        // Rows and attachment cards use the tertiary surface under the pointer and while pressed.
+        for text in [theme.textPrimary, theme.textSecondary, theme.textTertiary] {
+            #expect(text.contrastRatio(against: theme.bgTertiary) >= 4.5, "\(theme.id) \(text.hex) on a hovered row")
+        }
+    }
+
+    @Test("Increase Contrast keeps pressed and disabled controls at 3:1", arguments: increasedContrastThemes)
+    func increasedContrastPressedAndDisabled(theme: BrevTheme) {
+        let pressed = BrevStateOpacity.pressed(increasedContrast: true)
+        let disabled = BrevStateOpacity.disabled(increasedContrast: true)
+        for surface in [theme.bgPrimary, theme.bgSecondary] {
+            for (state, amount) in [("pressed", pressed), ("disabled", disabled)] {
+                for ink in [theme.textPrimary, theme.textSecondary, theme.textTertiary, theme.accent, theme.danger] {
+                    let faded = surface.blended(with: ink, amount: amount)
+                    #expect(faded.contrastRatio(against: surface) >= 3, "\(theme.id) \(state) \(ink.hex) on \(surface.hex)")
+                }
+                // Filled buttons fade as a whole, label and fill together.
+                for (fill, label) in [(theme.accent, theme.onAccent), (theme.danger, theme.bgPrimary)] {
+                    let fadedFill = surface.blended(with: fill, amount: amount)
+                    let fadedLabel = surface.blended(with: label, amount: amount)
+                    #expect(fadedLabel.contrastRatio(against: fadedFill) >= 3, "\(theme.id) \(state) label on \(fill.hex)")
+                }
+            }
+        }
+        // The disabled Send button swaps its colours instead of fading.
+        #expect(theme.textTertiary.contrastRatio(against: theme.bgSecondary) >= 4.5, "\(theme.id) disabled Send")
+    }
+
+    @Test("Increase Contrast keeps the selected tab readable", arguments: increasedContrastThemes)
+    func increasedContrastSelectedTab(theme: BrevTheme) {
+        let amount = BrevStateOpacity.selectedTabFill(mode: theme.mode, increasedContrast: true)
+        for surface in [theme.bgPrimary, theme.bgSecondary] {
+            // The strongest track under a tab is `textPrimary` at 8%.
+            let tab = surface.blended(with: theme.textPrimary, amount: 0.08).blended(with: theme.semanticAccent, amount: amount)
+            #expect(theme.textPrimary.contrastRatio(against: tab) >= 4.5, "\(theme.id) on \(tab.hex)")
+        }
+    }
+
+    @Test("Increase Contrast only changes control states when it is on")
+    func standardStateOpacities() {
+        #expect(BrevStateOpacity.disabled(increasedContrast: false) == 0.45)
+        #expect(BrevStateOpacity.disabled(standard: 0.5, increasedContrast: false) == 0.5)
+        #expect(BrevStateOpacity.pressed(increasedContrast: false) == 0.6)
+        #expect(BrevStateOpacity.neutralFill(isHovered: true, increasedContrast: false) == 0.14)
+        #expect(BrevStateOpacity.neutralFill(isHovered: false, increasedContrast: false) == 0.08)
+        #expect(BrevStateOpacity.destructiveFill(isHovered: true, increasedContrast: false) == 0.12)
+        #expect(BrevStateOpacity.selectedTabFill(mode: .dark, increasedContrast: false) == 0.36)
+        #expect(BrevStateOpacity.selectedTabFill(mode: .light, increasedContrast: false) == 0.19)
+    }
+
     @Test("avatar initials stay legible on every built-in swatch",
           arguments: BrevTheme.brevBuiltIns)
     func avatarInitialsContrast(theme: BrevTheme) {

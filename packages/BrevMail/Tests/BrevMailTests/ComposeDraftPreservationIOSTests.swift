@@ -20,6 +20,77 @@ import UIKit
 @Suite("Compose draft preservation on iOS", .serialized)
 @MainActor
 struct ComposeDraftPreservationIOSTests {
+    @Test("leaving Brev saves edits once as one draft, and an untouched compose not at all")
+    func backgroundSavesEditsOnce() async throws {
+        let backend = MockBackend()
+        let original = try await backend.save(draft: Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Background",
+            htmlBody: "<strong>Hello</strong>"
+        ))
+        let harness = try Harness(backend: backend, original: original)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        await harness.render { harness.editor != nil }
+        let editor = try #require(harness.editor)
+
+        await harness.visitBackground()
+        #expect(harness.completions.isEmpty)
+        #expect(harness.backgroundTasks.begun == 0)
+
+        for (count, text) in ["typed before Home", "typed on return"].enumerated() {
+            editor.selectedRange = NSRange(location: (editor.text as NSString).length, length: 0)
+            editor.insertText(" \(text)")
+            await harness.render { harness.mounted?.flushedDismissalState().isDirty == true }
+            await harness.visitBackground()
+            #expect(harness.completions.count == count + 1)
+            // Leaving again without edits writes nothing.
+            await harness.visitBackground()
+            #expect(harness.completions.count == count + 1)
+            let saved = try #require(await backend.draft(for: original.remoteID ?? original.id))
+            #expect(saved.id == original.id)
+            #expect(saved.htmlBody.contains(text))
+        }
+        #expect(harness.backgroundTasks.begun == 2)
+        #expect(harness.backgroundTasks.ended == 2)
+        #expect(harness.closeCount == 0)
+        let drafts = try #require(await backend.folders().first { $0.role == .drafts })
+        #expect(try await backend.messages(in: drafts, pageToken: nil).0.filter { $0.subject == "Background" }.count == 1)
+    }
+
+    @Test("leaving Brev during the undo-send countdown keeps one draft, sends nothing and says so")
+    func backgroundStopsUndoSendCountdown() async throws {
+        let backend = MockBackend()
+        let original = try await backend.save(draft: Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Countdown \(UUID().uuidString)",
+            htmlBody: "<strong>Hello</strong>"
+        ))
+        let harness = try Harness(backend: backend, original: original)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        await harness.render { harness.editor != nil }
+        let editor = try #require(harness.editor)
+        editor.selectedRange = NSRange(location: (editor.text as NSString).length, length: 0)
+        editor.insertText(" sent then Home")
+        await harness.render { harness.mounted?.flushedDismissalState().isDirty == true }
+        let mounted = try #require(harness.mounted)
+        mounted.performSendButtonAction()
+        await harness.render { mounted.flushedDismissalState().isUndoSendPending }
+        #expect(mounted.flushedDismissalState().isUndoSendPending)
+
+        await harness.visitBackground()
+        #expect(!mounted.flushedDismissalState().isUndoSendPending)
+        #expect(mounted.currentRecoveryNotice == .sendStoppedInBackground)
+        #expect(harness.closeCount == 0)
+        let saved = try #require(await backend.draft(for: original.remoteID ?? original.id))
+        #expect(saved.htmlBody.contains("sent then Home"))
+        let sent = try #require(await backend.folders().first { $0.role == .sent })
+        #expect(try await !backend.messages(in: sent, pageToken: nil).0.contains { $0.subject == original.subject })
+    }
+
     @Test("clearing Send Later alone blocks a swipe and saves the rest of the rich draft intact")
     func clearScheduleBeforeClosing() async throws {
         let backend = MockBackend()
@@ -386,9 +457,27 @@ struct ComposeDraftPreservationIOSTests {
         let harness = try Harness(backend: backend, original: original, format: format)
         defer { harness.dispose() }
         try await harness.prepare()
-        #expect(harness.editor != nil)
-        await harness.mounted?.saveDraft()
+        let editor = try #require(harness.editor)
+        let mounted = try #require(harness.mounted)
+        await mounted.saveDraft()
         #expect(try await backend.draft(for: original.remoteID ?? original.id)?.htmlBody == html)
+
+        // Save briefly disables the editor; typing before SwiftUI re-enables it is dropped.
+        await harness.render { editor.isEditable }
+        let expected = editor.text + "typed"
+        #expect(Self.typeText("typed", at: NSRange(location: (editor.text as NSString).length, length: 0), in: editor))
+        await harness.render { mounted.flushedDismissalState().isDirty }
+        await mounted.saveDraft()
+        harness.dispose()
+
+        let saved = try #require(await backend.draft(for: original.remoteID ?? original.id))
+        #expect(saved.htmlBody == html + "typed")
+        let second = try Harness(backend: backend, original: saved, format: format)
+        defer { second.dispose() }
+        try await second.prepare()
+        #expect(second.editor?.text == expected)
+        await second.mounted?.saveDraft()
+        #expect(try await backend.draft(for: saved.remoteID ?? saved.id) == saved)
     }
 
     @Test(
@@ -512,6 +601,141 @@ struct ComposeDraftPreservationIOSTests {
         #expect(try await backend.draft(for: saved.remoteID ?? saved.id, sourceID: source) == saved)
     }
 
+    @Test("a reopened reply keeps its locked quote and its picture through signature changes and typing on iOS")
+    func quoteAndPictureSurviveSignatureChanges() async throws {
+        let backend = MockBackend(automaticDeliveryEnabled: false)
+        let source = try await backend.sourceID(for: backend.currentMailbox())
+        let id = UUID().uuidString
+        let picture = "<img src=\"cid:photo@brev.inline\">"
+        let quote = "<br><br>On Mon, Bob wrote:<br><blockquote>Can you come?</blockquote>"
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).pngData { context in
+            context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+        }
+        let inline = try await backend.stageInlineAttachment(
+            draftID: id, contentID: "photo@brev.inline", filename: "photo.png", mimeType: "image/png", data: png,
+            sourceID: source
+        )
+        let original = try await backend.save(draft: Draft(
+            id: id,
+            threadID: "thread",
+            inReplyToMessageID: "<parent@example.invalid>",
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Re: Hello",
+            htmlBody: "<strong>Thanks</strong> \(picture)\(quote)",
+            attachmentIDs: [inline],
+            quoteBoundary: DraftQuoteBoundary(marker: "On Mon, Bob wrote:", edge: .bottom)
+        ), sourceID: source)
+        let staged = try await backend.localDraftAttachments(for: original, sourceID: source)
+        let harness = try Harness(backend: backend, original: original, sourceID: source, attachments: staged)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        await harness.render { harness.editor != nil }
+        let editor = try #require(harness.editor)
+        let mounted = try #require(harness.mounted)
+        let openingText = "Thanks \u{FFFC}\n\nOn Mon, Bob wrote:\n> Can you come?"
+        #expect(editor.text == openingText)
+
+        for signature in ["Ada", "Ada Example"] {
+            mounted.applySignatureSelection(ComposeSignatureOption(id: signature, title: signature, body: signature))
+            await harness.render { editor.text.contains("-- \n\(signature)\n\nOn Mon, Bob wrote:") }
+            #expect(editor.text == "Thanks \u{FFFC}\n\n-- \n\(signature)\n\nOn Mon, Bob wrote:\n> Can you come?")
+            try Self.expectLockedQuote(in: editor)
+            await mounted.saveDraft()
+            await harness.render { editor.isEditable }
+            let saved = try #require(await backend.draft(for: original.remoteID ?? original.id, sourceID: source))
+            #expect(saved.htmlBody == "<strong>Thanks</strong> \(picture)<br><br>-- <br>\(signature)\(quote)")
+            #expect(saved.quoteBoundary == original.quoteBoundary)
+            #expect(try await backend.localDraftAttachments(for: saved, sourceID: source).map(\.data) == [png])
+        }
+
+        mounted.applySignatureSelection(nil)
+        await harness.render { editor.text == openingText }
+        #expect(editor.text == openingText)
+        try Self.expectLockedQuote(in: editor)
+        await mounted.saveDraft()
+        await harness.render { editor.isEditable }
+        let cleared = try #require(await backend.draft(for: original.remoteID ?? original.id, sourceID: source))
+        #expect(cleared.htmlBody == original.htmlBody)
+        #expect(cleared.quoteBoundary == original.quoteBoundary)
+
+        // The reply itself still takes text, also right after the picture.
+        #expect(Self.typeText(" See you", at: NSRange(location: 8, length: 0), in: editor))
+        await harness.render { mounted.flushedDismissalState().isDirty }
+        await mounted.saveDraft()
+        let edited = try #require(await backend.draft(for: original.remoteID ?? original.id, sourceID: source))
+        #expect(edited.htmlBody == "<strong>Thanks</strong> \(picture) See you\(quote)")
+        #expect(edited.threadID == original.threadID)
+        #expect(edited.inReplyToMessageID == original.inReplyToMessageID)
+        #expect(edited.quoteBoundary == original.quoteBoundary)
+        #expect(try await backend.localDraftAttachments(for: edited, sourceID: source).map(\.data) == [png])
+    }
+
+    @Test("a file picked on iOS is attached, saved and still there when the draft is reopened")
+    func pickedFileIsSaved() async throws {
+        let backend = MockBackend(automaticDeliveryEnabled: false)
+        let source = try await backend.sourceID(for: backend.currentMailbox())
+        let original = try await backend.save(draft: Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Picked file",
+            htmlBody: "<strong>See the file</strong>"
+        ), sourceID: source)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("notes.txt")
+        let contents = Data("Synthetic notes".utf8)
+        try contents.write(to: file)
+
+        let first = try Harness(backend: backend, original: original, sourceID: source)
+        defer { first.dispose() }
+        try await first.prepare()
+        let mounted = try #require(first.mounted)
+        #expect(!mounted.flushedDismissalState().isDirty)
+        mounted.handleFilePick(.success([file]))
+        await first.render { mounted.flushedDismissalState().isDirty }
+        #expect(mounted.currentErrorMessage == nil)
+        await mounted.saveDraft()
+        first.dispose()
+        // The draft keeps its own copy, so the picked file can go away.
+        try FileManager.default.removeItem(at: file)
+
+        let saved = try #require(await backend.draft(for: original.remoteID ?? original.id, sourceID: source))
+        #expect(saved.htmlBody == original.htmlBody)
+        let payloads = try await backend.localDraftAttachments(for: saved, sourceID: source)
+        #expect(payloads.map(\.filename) == ["notes.txt"])
+        #expect(payloads.map(\.mimeType) == ["text/plain"])
+        #expect(payloads.map(\.data) == [contents])
+
+        let second = try Harness(backend: backend, original: saved, sourceID: source, attachments: payloads)
+        defer { second.dispose() }
+        try await second.prepare()
+        await second.mounted?.saveDraft()
+        #expect(try await backend.draft(for: saved.remoteID ?? saved.id, sourceID: source) == saved)
+        #expect(try await backend.localDraftAttachments(for: saved, sourceID: source).map(\.data) == [contents])
+    }
+
+    /// Tries to write, delete and format inside the quote. The text and its formatting must stay as they were.
+    private static func expectLockedQuote(in editor: ComposeBodyTextView) throws {
+        let before = NSAttributedString(attributedString: editor.attributedText)
+        let quoted = (editor.text as NSString).range(of: "Can you come?")
+        #expect(!typeText("X", at: NSRange(location: quoted.location + 3, length: 0), in: editor))
+        #expect(!typeText("", at: quoted, in: editor))
+        editor.selectedRange = quoted
+        try #require(editor.delegate as? ComposeIOSRichTextTarget).toggleBold()
+        #expect(editor.text == before.string)
+        let html = ComposeRichTextHTMLSerializer.html(from: before)
+        #expect(ComposeRichTextHTMLSerializer.html(from: editor.attributedText) == html)
+    }
+
+    /// Types like the keyboard does: UIKit asks the editor before it changes the text.
+    private static func typeText(_ text: String, at range: NSRange, in editor: ComposeBodyTextView) -> Bool {
+        editor.selectedRange = range
+        guard editor.delegate?.textView?(editor, shouldChangeTextIn: range, replacementText: text) != false else { return false }
+        if text.isEmpty { editor.deleteBackward() } else { editor.insertText(text) }
+        return true
+    }
+
     private static func emphasizedFont(
         _ traits: UIFontDescriptor.SymbolicTraits,
         base: UIFont
@@ -527,6 +751,8 @@ struct ComposeDraftPreservationIOSTests {
         private var host: UIHostingController<AnyView>?
         var closeCount = 0
         var completions: [ComposeCompletion] = []
+        private(set) var backgroundTasks = (begun: 0, ended: 0)
+        private var makeRoot: (ScenePhase) -> AnyView = { _ in AnyView(EmptyView()) }
         private let defaultsName: String
         private let defaults: UserDefaults
         private let accountID: String
@@ -579,7 +805,9 @@ struct ComposeDraftPreservationIOSTests {
             )
             view.inspection = { [weak self] in self?.mounted = $0 }
             let size = CGSize(width: 390, height: 740)
-            let controller = UIHostingController(rootView: AnyView(view.defaultAppStorage(defaults)))
+            let root = view.defaultAppStorage(defaults)
+            makeRoot = { AnyView(root.environment(\.scenePhase, $0)) }
+            let controller = UIHostingController(rootView: makeRoot(.active))
             let uiWindow = UIWindow(frame: CGRect(origin: .zero, size: size))
             uiWindow.rootViewController = controller
             uiWindow.makeKeyAndVisible()
@@ -594,6 +822,23 @@ struct ComposeDraftPreservationIOSTests {
             host?.view.setNeedsLayout()
             host?.view.layoutIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+
+        /// Sends the compose to the background, waits for what it saves there
+        /// and returns to the foreground.
+        func visitBackground() async {
+            let beginTask = ComposeBackgroundTime.beginTask
+            defer { ComposeBackgroundTime.beginTask = beginTask }
+            ComposeBackgroundTime.beginTask = { [weak self] _ in
+                self?.backgroundTasks.begun += 1
+                return { self?.backgroundTasks.ended += 1 }
+            }
+            host?.rootView = makeRoot(.background)
+            layout()
+            _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(30))
+            await render { backgroundTasks.begun == backgroundTasks.ended }
+            host?.rootView = makeRoot(.active)
+            layout()
         }
 
         func prepare() async throws {

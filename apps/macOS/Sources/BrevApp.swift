@@ -41,7 +41,7 @@ struct BrevApp: App {
     @State private var sessionRestoreAttempted = false
     @State private var didStartWithoutAccounts = false
     @State private var isShowingPrivacyOnboardingSheet = false
-    @State private var settingsMailboxContext = SettingsMailboxContext()
+    @State private var settingsMailboxContextStore = SettingsMailboxContextStore()
     @State private var settingsSectionRequest: SettingsSection?
     @State private var isShowingAddAccountSheet = false
     /// Email handed to the add-account sheet when signing in a restored account.
@@ -49,11 +49,12 @@ struct BrevApp: App {
     @State private var pendingComposePrefill: ComposePrefill?
     @State private var pendingNotificationRoute: NotificationMailRoute?
     @State private var showRestoreErrorAlert = false
-    /// Coalesces bursts of `UserDefaults.didChangeNotification` into one
-    /// background-mail reconcile.
-    @State private var reconcileDebounceTask: Task<Void, Never>?
+    @AppStorage(NotificationSettings.backgroundMailEnabledStorageKey)
+    private var storedBackgroundMailEnabled = false
+    @AppStorage(FetchScheduleSettings.Key.interval)
+    private var storedFetchIntervalRaw = FetchScheduleSettings.defaults.interval.rawValue
     /// Menu-bar presence mirrors the per-device setting (ADR-0075); reconciled
-    /// on launch and whenever defaults change.
+    /// on launch and whenever the background-mail or fetch-interval keys change.
     @State private var backgroundMailInserted = NotificationSettings.load().backgroundMailEnabled
     /// Hoisted so brev://event deep links can reveal a record in the
     /// shared instance (#10); the Calendar window renders this model.
@@ -64,6 +65,11 @@ struct BrevApp: App {
     /// Hoisted so brev://task deep links can reveal a record in the
     /// shared instance (#12); the Tasks window renders this model.
     @State private var tasksBrowsingModel: TasksBrowsingModel
+    @State private var calendarEditingModel: CalendarEditingModel
+    @State private var contactsEditingModel: ContactsEditingModel
+    @State private var tasksEditingModel: TasksEditingModel
+    @State private var senderContactActions: MailSenderContactActions
+    @State private var inviteReconciler: CalendarInviteReconciler
     private let browserLinkOpener = BrowserLinkOpener()
 
     init() {
@@ -96,6 +102,43 @@ struct BrevApp: App {
                 taskSyncService: session.pimTaskSyncService
             )
         )
+        let contactsEditing = ContactsEditingModel(
+            writeService: session.pimContactWriteService,
+            coordinator: session.pimSourceCoordinator,
+            collectionService: session.pimCollectionService
+        )
+        _calendarEditingModel = State(
+            initialValue: CalendarEditingModel(
+                writeService: session.pimEventWriteService,
+                coordinator: session.pimSourceCoordinator,
+                collectionService: session.pimCollectionService,
+                driveFeature: session.googleDriveFeature
+            )
+        )
+        _contactsEditingModel = State(initialValue: contactsEditing)
+        _tasksEditingModel = State(
+            initialValue: TasksEditingModel(
+                writeService: session.pimTaskWriteService,
+                coordinator: session.pimSourceCoordinator,
+                collectionService: session.pimCollectionService
+            )
+        )
+        _senderContactActions = State(
+            initialValue: MailSenderContactActions(
+                coordinator: session.pimSourceCoordinator,
+                contactSyncService: session.pimContactSyncService,
+                collectionService: session.pimCollectionService,
+                editing: contactsEditing
+            )
+        )
+        _inviteReconciler = State(
+            initialValue: CalendarInviteReconciler(
+                coordinator: session.pimSourceCoordinator,
+                eventSyncService: session.pimEventSyncService,
+                collectionService: session.pimCollectionService,
+                writeService: session.pimEventWriteService
+            )
+        )
     }
 
     var body: some Scene {
@@ -111,7 +154,6 @@ struct BrevApp: App {
                         aiBackends: session.aiBackends,
                         aiBackendsGeneration: session.aiBackendsGeneration,
                         onDeviceThreadTriageStore: session.onDeviceThreadTriageStore,
-                        onSignOut: { await session.signOut() },
                         onChangeTheme: { newTheme in
                             session.theme = newTheme
                         },
@@ -136,7 +178,7 @@ struct BrevApp: App {
                         onOpenCalendar: { openWindow(id: BrevWindowID.calendar) },
                         onOpenContacts: { openWindow(id: BrevWindowID.contacts) },
                         onOpenTasks: { openWindow(id: BrevWindowID.tasks) },
-                        onSettingsMailboxContextChange: { settingsMailboxContext = $0 },
+                        onSettingsMailboxContextChange: { settingsMailboxContextStore.update($0) },
                         onAddAccount: {
                             addAccountPrefillEmail = ""
                             isShowingAddAccountSheet = true
@@ -164,28 +206,9 @@ struct BrevApp: App {
                         pimSyncScheduler: session.pimSyncScheduler,
                         localBackend: session.localBackend,
                         onLocalFoldersChanged: { session.refreshLocalFolders() },
-                        calendarEditing: CalendarEditingModel(
-                            writeService: session.pimEventWriteService,
-                            coordinator: session.pimSourceCoordinator,
-                            collectionService: session.pimCollectionService,
-                            driveFeature: session.googleDriveFeature
-                        ),
-                        senderContactActions: MailSenderContactActions(
-                            coordinator: session.pimSourceCoordinator,
-                            contactSyncService: session.pimContactSyncService,
-                            collectionService: session.pimCollectionService,
-                            editing: ContactsEditingModel(
-                                writeService: session.pimContactWriteService,
-                                coordinator: session.pimSourceCoordinator,
-                                collectionService: session.pimCollectionService
-                            )
-                        ),
-                        inviteReconciler: CalendarInviteReconciler(
-                            coordinator: session.pimSourceCoordinator,
-                            eventSyncService: session.pimEventSyncService,
-                            collectionService: session.pimCollectionService,
-                            writeService: session.pimEventWriteService
-                        ),
+                        calendarEditing: calendarEditingModel,
+                        senderContactActions: senderContactActions,
+                        inviteReconciler: inviteReconciler,
                         driveFeature: session.googleDriveFeature,
                         spotlightIndexer: session.spotlightIndexer,
                         agentMemoryStore: session.agentMemoryStore,
@@ -386,20 +409,16 @@ struct BrevApp: App {
             ) { _ in
                 consumePendingBrevURL()
             }
-            // Covers both `notifications.backgroundMailEnabled` and
-            // `fetch.interval` writes from any settings pane. UserDefaults
-            // posts didChangeNotification for *every* write in the process
-            // (including window-frame saves on each resize/move), so the
-            // reconcile is debounced rather than run per write.
+            .onChange(of: storedBackgroundMailEnabled) { _, _ in
+                reconcileBackgroundMail()
+            }
+            .onChange(of: storedFetchIntervalRaw) { _, _ in
+                reconcileBackgroundMail()
+            }
             .onReceive(
-                NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+                NotificationCenter.default.publisher(for: .brevNotificationSettingsDidChange)
             ) { _ in
-                reconcileDebounceTask?.cancel()
-                reconcileDebounceTask = Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(0.3))
-                    guard !Task.isCancelled else { return }
-                    reconcileBackgroundMail()
-                }
+                reconcileBackgroundMail()
             }
         }
         .defaultSize(width: 1440, height: 820)
@@ -429,12 +448,7 @@ struct BrevApp: App {
         Window("Calendar", id: BrevWindowID.calendar) {
             CalendarRootView(
                 model: calendarBrowsingModel,
-                editing: CalendarEditingModel(
-                    writeService: session.pimEventWriteService,
-                    coordinator: session.pimSourceCoordinator,
-                    collectionService: session.pimCollectionService,
-                    driveFeature: session.googleDriveFeature
-                ),
+                editing: calendarEditingModel,
                 onOpenSettings: { section in
                     settingsSectionRequest = section
                     openWindow(id: BrevWindowID.settings)
@@ -452,11 +466,7 @@ struct BrevApp: App {
         Window("Contacts", id: BrevWindowID.contacts) {
             ContactsRootView(
                 model: contactsBrowsingModel,
-                editing: ContactsEditingModel(
-                    writeService: session.pimContactWriteService,
-                    coordinator: session.pimSourceCoordinator,
-                    collectionService: session.pimCollectionService
-                ),
+                editing: contactsEditingModel,
                 onOpenSettings: { section in
                     settingsSectionRequest = section
                     openWindow(id: BrevWindowID.settings)
@@ -474,11 +484,7 @@ struct BrevApp: App {
         Window("Tasks", id: BrevWindowID.tasks) {
             TasksRootView(
                 model: tasksBrowsingModel,
-                editing: TasksEditingModel(
-                    writeService: session.pimTaskWriteService,
-                    coordinator: session.pimSourceCoordinator,
-                    collectionService: session.pimCollectionService
-                ),
+                editing: tasksEditingModel,
                 onOpenSettings: { section in
                     settingsSectionRequest = section
                     openWindow(id: BrevWindowID.settings)
@@ -501,7 +507,7 @@ struct BrevApp: App {
                 sectionRequest: $settingsSectionRequest,
                 initialAccounts: session.visibleBackends.map(\.account),
                 initialCurrentAccountID: session.backend?.account.id,
-                mailboxContext: settingsMailboxContext,
+                mailboxContext: settingsMailboxContextStore.context,
                 updateActions: updateController.settingsActions,
                 updateRing: updateController.releaseRing,
                 developerActions: DeveloperSettingsActions { _ in

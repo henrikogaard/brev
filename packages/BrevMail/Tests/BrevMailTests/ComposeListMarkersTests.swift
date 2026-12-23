@@ -22,6 +22,11 @@ import Testing
 /// not (2026-12-16: Bulleted List indented the line but showed no bullet).
 /// The pending-list rule for an empty line is shared with the iOS editor, so
 /// this suite runs on both.
+///
+/// It stays on the main actor: the first `NSTextStorage` initializes `NSFont`,
+/// which posts a defaults change that main-queue observers must answer. Off the
+/// main thread that can deadlock with a test that needs a font there.
+@MainActor
 @Suite("Compose list markers")
 struct ComposeListMarkersTests {
     @Test("bulleted paragraphs get a bullet and plain ones none")

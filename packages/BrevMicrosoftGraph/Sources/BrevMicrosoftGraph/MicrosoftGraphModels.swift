@@ -88,6 +88,8 @@ public enum MicrosoftGraphError: Error, Sendable, Equatable, LocalizedError, IMA
     case invalidResponse
     /// A transport-level connectivity failure occurred.
     case networkFailure
+    /// A send was dispatched but not confirmed. The mail may have been delivered, so it must not be resent automatically.
+    case deliveryOutcomeUnknown
     /// The supplied shared mailbox email address is malformed.
     case invalidMailboxAddress(String)
     /// The stored `@odata.deltaLink` expired (`410 Gone`) and requires a fresh full sync.
@@ -143,6 +145,11 @@ public enum MicrosoftGraphError: Error, Sendable, Equatable, LocalizedError, IMA
             return String(localized: "Microsoft 365 returned an unreadable response.", bundle: .module)
         case .networkFailure:
             return String(localized: "Could not reach Microsoft 365. Check your network connection.", bundle: .module)
+        case .deliveryOutcomeUnknown:
+            return String(
+                localized: "The message may have been delivered, but Microsoft 365 did not confirm it. Check Sent before trying again.",
+                bundle: .module
+            )
         case .invalidMailboxAddress:
             return String(localized: "Enter a valid shared mailbox email address.", bundle: .module)
         case .syncTokenExpired:
@@ -428,6 +435,9 @@ public struct MicrosoftGraphMailFolder: Sendable, Hashable, Codable, Identifiabl
         )
     }
 
+    /// Well-known names Brev resolves to folder IDs, because display names follow the mailbox language.
+    public static let wellKnownNames = ["inbox", "sentitems", "drafts", "deleteditems", "junkemail", "archive"]
+
     /// Maps a Microsoft Graph well-known folder name to `FolderRole`.
     public static func role(forWellKnownName name: String) -> FolderRole? {
         switch name {
@@ -446,6 +456,33 @@ public struct MicrosoftGraphMailFolder: Sendable, Hashable, Codable, Identifiabl
         default:
             return nil
         }
+    }
+}
+
+extension Folder {
+    /// Applies resolved well-known folder IDs, which outrank localized or user-chosen display names.
+    ///
+    /// A folder that only looks like a role by name becomes `.custom` once another folder owns that role.
+    func applyingWellKnownFolderIDs(_ folderIDsByName: [String: String]) -> Folder {
+        var resolvedRole = role
+        for (name, folderID) in folderIDsByName {
+            guard let knownRole = MicrosoftGraphMailFolder.role(forWellKnownName: name) else { continue }
+            if folderID == id {
+                resolvedRole = knownRole
+                break
+            }
+            if knownRole == role {
+                resolvedRole = .custom
+            }
+        }
+        return Folder(
+            id: id,
+            name: name,
+            role: resolvedRole,
+            parentID: parentID,
+            unreadCount: unreadCount,
+            totalCount: totalCount
+        )
     }
 }
 
@@ -649,6 +686,8 @@ public struct MicrosoftGraphMessage: Sendable, Hashable, Codable, Identifiable {
     public let createdDateTime: String?
     /// ISO 8601 last-modified timestamp.
     public let lastModifiedDateTime: String?
+    /// Version of the message. Exchange assigns a new one on every change.
+    public internal(set) var changeKey: String?
     /// Read status flag.
     public let isRead: Bool?
     /// Draft marker.
@@ -681,6 +720,9 @@ public struct MicrosoftGraphMessage: Sendable, Hashable, Codable, Identifiable {
     public let attachments: [MicrosoftGraphAttachment]?
     /// Present on deleted message tombstones in `messages/delta`.
     public let removed: MicrosoftGraphRemovedMarker?
+    /// Header fields a `messages/delta` item left out because they did not change. Empty for every other source,
+    /// and never contains a field that Graph sent as `null` or empty.
+    var omittedHeaderFields: Set<CodingKeys> = []
 
     /// Creates a Graph message model.
     public init(
@@ -693,6 +735,7 @@ public struct MicrosoftGraphMessage: Sendable, Hashable, Codable, Identifiable {
         sentDateTime: String? = nil,
         createdDateTime: String? = nil,
         lastModifiedDateTime: String? = nil,
+        changeKey: String? = nil,
         isRead: Bool? = nil,
         isDraft: Bool? = nil,
         hasAttachments: Bool? = nil,
@@ -719,6 +762,7 @@ public struct MicrosoftGraphMessage: Sendable, Hashable, Codable, Identifiable {
         self.sentDateTime = sentDateTime
         self.createdDateTime = createdDateTime
         self.lastModifiedDateTime = lastModifiedDateTime
+        self.changeKey = changeKey
         self.isRead = isRead
         self.isDraft = isDraft
         self.hasAttachments = hasAttachments
@@ -737,7 +781,7 @@ public struct MicrosoftGraphMessage: Sendable, Hashable, Codable, Identifiable {
         self.removed = removed
     }
 
-    private enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey {
         case id
         case conversationId
         case parentFolderId
@@ -747,6 +791,7 @@ public struct MicrosoftGraphMessage: Sendable, Hashable, Codable, Identifiable {
         case sentDateTime
         case createdDateTime
         case lastModifiedDateTime
+        case changeKey
         case isRead
         case isDraft
         case hasAttachments
@@ -815,6 +860,44 @@ public struct MicrosoftGraphMessage: Sendable, Hashable, Codable, Identifiable {
             inReplyTo: parsedInReplyTo,
             references: parsedReferences,
             labels: categories ?? []
+        )
+    }
+
+    /// Whether a delta item lacks the fields that Graph includes with every complete message.
+    var isPartial: Bool {
+        !omittedHeaderFields.isDisjoint(with: [.conversationId, .parentFolderId, .receivedDateTime])
+    }
+
+    /// Converts a delta item, taking the fields it left out from the cached header.
+    func toMessageHeader(fallbackFolderID: String, keeping cached: MessageHeader?) -> MessageHeader {
+        let fresh = toMessageHeader(fallbackFolderID: fallbackFolderID)
+        guard let cached, !omittedHeaderFields.isEmpty else { return fresh }
+        func value<Value>(_ field: CodingKeys, _ keyPath: KeyPath<MessageHeader, Value>) -> Value {
+            omittedHeaderFields.contains(field) ? cached[keyPath: keyPath] : fresh[keyPath: keyPath]
+        }
+        return MessageHeader(
+            id: id,
+            threadID: value(.conversationId, \.threadID),
+            folderID: fresh.folderID,
+            from: value(.from, \.from),
+            replyTo: value(.replyTo, \.replyTo),
+            to: value(.toRecipients, \.to),
+            cc: value(.ccRecipients, \.cc),
+            bcc: value(.bccRecipients, \.bcc),
+            subject: value(.subject, \.subject),
+            snippet: value(.bodyPreview, \.snippet),
+            date: value(.receivedDateTime, \.date),
+            internalDate: value(.receivedDateTime, \.internalDate),
+            isRead: value(.isRead, \.isRead),
+            isFlagged: value(.flag, \.isFlagged),
+            isAnswered: cached.isAnswered,
+            isForwarded: cached.isForwarded,
+            hasAttachments: value(.hasAttachments, \.hasAttachments),
+            flagColor: cached.flagColor,
+            messageID: value(.internetMessageId, \.messageID),
+            inReplyTo: fresh.inReplyTo ?? cached.inReplyTo,
+            references: fresh.references ?? cached.references,
+            labels: value(.categories, \.labels)
         )
     }
 
@@ -1087,8 +1170,9 @@ public struct MicrosoftGraphDraftPayload: Sendable, Hashable, Codable {
     public let ccRecipients: [MicrosoftGraphRecipient]
     /// `Bcc` recipients.
     public let bccRecipients: [MicrosoftGraphRecipient]
-    /// Optional custom/threading headers.
-    public let internetMessageHeaders: [MicrosoftGraphInternetMessageHeader]?
+    /// Reply threading data for a new draft. Graph's `internetMessageHeaders` only accepts custom `x-` names, so
+    /// `In-Reply-To` and `References` must be set as Outlook properties.
+    public let singleValueExtendedProperties: [MicrosoftGraphExtendedProperty]?
     /// Optional inline/file attachments (supported inline in `sendMail` or draft creation).
     public let attachments: [MicrosoftGraphFileAttachmentUpload]?
 
@@ -1099,7 +1183,7 @@ public struct MicrosoftGraphDraftPayload: Sendable, Hashable, Codable {
         toRecipients: [MicrosoftGraphRecipient] = [],
         ccRecipients: [MicrosoftGraphRecipient] = [],
         bccRecipients: [MicrosoftGraphRecipient] = [],
-        internetMessageHeaders: [MicrosoftGraphInternetMessageHeader]? = nil,
+        singleValueExtendedProperties: [MicrosoftGraphExtendedProperty]? = nil,
         attachments: [MicrosoftGraphFileAttachmentUpload]? = nil
     ) {
         self.subject = subject
@@ -1107,9 +1191,29 @@ public struct MicrosoftGraphDraftPayload: Sendable, Hashable, Codable {
         self.toRecipients = toRecipients
         self.ccRecipients = ccRecipients
         self.bccRecipients = bccRecipients
-        self.internetMessageHeaders = internetMessageHeaders
+        self.singleValueExtendedProperties = singleValueExtendedProperties
         self.attachments = attachments
     }
+}
+
+/// Single-value extended property, addressed by its Outlook property tag.
+public struct MicrosoftGraphExtendedProperty: Sendable, Hashable, Codable {
+    /// Property type and tag, for example `"String 0x1042"`.
+    public let id: String
+    /// Property value.
+    public let value: String
+
+    /// Creates an extended property.
+    public init(id: String, value: String) {
+        self.id = id
+        self.value = value
+    }
+
+    /// `PidTagInReplyToId`, which Exchange writes as the `In-Reply-To` header.
+    static func inReplyTo(_ messageID: String) -> Self { Self(id: "String 0x1042", value: messageID) }
+
+    /// `PidTagInternetReferences`, which Exchange writes as the `References` header.
+    static func references(_ messageIDs: String) -> Self { Self(id: "String 0x1039", value: messageIDs) }
 }
 
 /// Request body for `POST /sendMail`.
@@ -1185,6 +1289,27 @@ public struct MicrosoftGraphFolderDeltaResult: Sendable, Equatable {
     }
 }
 
+/// Decodes a `messages/delta` item. Graph may send only the changed fields, so this records which are missing.
+struct MicrosoftGraphMessageDeltaItem: Sendable, Codable {
+    let message: MicrosoftGraphMessage
+
+    private static let headerFields: Set<MicrosoftGraphMessage.CodingKeys> = [
+        .conversationId, .parentFolderId, .subject, .bodyPreview, .receivedDateTime, .isRead, .hasAttachments, .flag,
+        .from, .replyTo, .toRecipients, .ccRecipients, .bccRecipients, .internetMessageId, .categories
+    ]
+
+    init(from decoder: any Decoder) throws {
+        var message = try MicrosoftGraphMessage(from: decoder)
+        let container = try decoder.container(keyedBy: MicrosoftGraphMessage.CodingKeys.self)
+        message.omittedHeaderFields = Self.headerFields.filter { !container.contains($0) }
+        self.message = message
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        try message.encode(to: encoder)
+    }
+}
+
 /// Result of a `messages/delta` synchronization pass.
 public struct MicrosoftGraphMessageDeltaResult: Sendable, Equatable {
     /// Added or updated messages.
@@ -1193,16 +1318,23 @@ public struct MicrosoftGraphMessageDeltaResult: Sendable, Equatable {
     public let removedIDs: [String]
     /// New `@odata.deltaLink` to persist for the next incremental pass.
     public let deltaLink: String?
+    /// Page to continue from when the run stopped at the page cap before Graph returned a delta link.
+    public let nextLink: String?
+
+    /// Whether Graph listed everything. An unfinished run must not be used to prune cached mail.
+    public var isComplete: Bool { nextLink == nil }
 
     /// Creates a message delta result.
     public init(
         upserted: [MicrosoftGraphMessage],
         removedIDs: [String],
-        deltaLink: String?
+        deltaLink: String?,
+        nextLink: String? = nil
     ) {
         self.upserted = upserted
         self.removedIDs = removedIDs
         self.deltaLink = deltaLink
+        self.nextLink = nextLink
     }
 }
 

@@ -210,7 +210,7 @@ struct PIMTaskWriteTests {
         title: String? = "Buy milk",
         status: PIMTaskStatus = .needsAction
     ) -> PIMTask {
-        PIMTask(
+        var task = PIMTask(
             id: PIMTask.makeID(
                 collectionID: collectionID,
                 providerItemKey: providerItemKey
@@ -223,6 +223,9 @@ struct PIMTaskWriteTests {
             title: title,
             status: status
         )
+        // A cached CalDAV task always keeps the object it was read from.
+        if providerItemKey.hasPrefix("https://") { task.rawPayload = PIMTaskICSWriter.vcalendar(for: task) }
+        return task
     }
 
     private static func makeService(
@@ -496,7 +499,7 @@ struct PIMTaskWriteTests {
             (401, GoogleTaskWriter.WriteError.authenticationRequired),
             (403, GoogleTaskWriter.WriteError.authenticationRequired),
             (412, GoogleTaskWriter.WriteError.conflict),
-            (500, GoogleTaskWriter.WriteError.invalidResponse),
+            (507, GoogleTaskWriter.WriteError.invalidResponse),
         ] {
             let transport = ScriptedTransport(steps: [.response(status)])
             let writer = GoogleTaskWriter(

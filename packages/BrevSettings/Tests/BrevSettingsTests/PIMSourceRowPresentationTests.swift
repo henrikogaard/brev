@@ -23,6 +23,17 @@ struct PIMSourceRowPresentationTests {
         #expect(PIMSourceRowPresentation.editingToggleTitle == "Allow editing")
     }
 
+    @Test("the removal dialog states how many unsynced changes are lost")
+    func removalCountsUnsyncedChanges() {
+        let source = Self.source(status: .ready)
+        let message = { PIMSourceRemovalPresentation.message(for: source, unsyncedChangeCount: $0) }
+
+        #expect(message(0).contains("Work DAV"))
+        #expect(!message(0).contains("unsynced"))
+        #expect(message(1) == message(0) + " 1 unsynced change will be lost.")
+        #expect(message(4) == message(0) + " 4 unsynced changes will be lost.")
+    }
+
     private static func source(
         status: PIMSourceStatus,
         provider: PIMSourceProvider = .calDAV,

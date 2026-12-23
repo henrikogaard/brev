@@ -65,6 +65,26 @@ private extension View {
 }
 #endif
 
+/// Mounts `MessageAttachmentController` lazily only on expanded cards that actually
+/// list non-inline attachments, avoiding `O(N)` idle `ObservableObject` allocations
+/// across collapsed cards in 50+ message mega-threads.
+private struct ThreadCardAttachmentsHost: View {
+    let attachments: [Attachment]
+    let context: MessageAttachmentController.Context
+
+    @StateObject private var attachmentController = MessageAttachmentController()
+
+    var body: some View {
+        MessageAttachmentsSection(
+            attachments: attachments,
+            controller: attachmentController,
+            context: context,
+            driveAvailable: false
+        )
+        .quickLookPreview($attachmentController.quickLookURL)
+    }
+}
+
 /// One expandable card in a `ThreadConversationView` conversation stack.
 ///
 /// Body is loaded lazily on first expansion and cached for the view's lifetime.
@@ -121,9 +141,7 @@ struct ThreadMessageCard: View {
     @State private var inlineCIDResolvedMessageID: MessageHeader.ID?
     @State private var pendingSuspiciousLink: MessageSecurityLinkWarning?
     @State private var htmlWebViewStore: HTMLBodyWebViewStore?
-    /// The listed attachments' actions and state, shared with the
-    /// single-message reader.
-    @StateObject private var attachmentController = MessageAttachmentController()
+    @State private var isWebViewDemoted = false
     @ScaledMetric(relativeTo: .body) private var scaledBodyMetric: CGFloat = 100
     /// Shared per-conversation pool: bounds how many WebKit renderers a fully
     /// expanded thread keeps warm and how many body/CID fetches run at once.
@@ -181,7 +199,7 @@ struct ThreadMessageCard: View {
         let renderPool = renderPool ?? ThreadConversationRenderPool()
         self.renderPool = renderPool
         self.webViewStoreRecycler = webViewStoreRecycler
-        _renderedBody = State(initialValue: initialRenderedBody)
+        _renderedBody = State(initialValue: initialRenderedBody ?? renderPool.cachedRenderedBody(for: header.id))
         // Never check out from `webViewStoreRecycler` inside `init` because
         // SwiftUI reconstructs view structs on parent redraws while keeping
         // existing `@State`. Checkout runs exclusively in `.onAppear` and
@@ -282,10 +300,10 @@ struct ThreadMessageCard: View {
                 releaseOwnedWebViewStore()
                 return
             }
-            if htmlWebViewStore == nil {
-                htmlWebViewStore = webViewStoreRecycler?.checkout()
-                    ?? renderPool.checkoutWebViewStore(for: header.id)
+            if renderedBody == nil, let cached = renderPool.cachedRenderedBody(for: header.id) {
+                renderedBody = cached
             }
+            acquireWebViewStoreIfNeeded()
             syncRemoteContentPolicyFromDefaults()
             if renderedBody == nil {
                 await loadBody()
@@ -297,9 +315,11 @@ struct ThreadMessageCard: View {
             releaseOwnedWebViewStore()
         }
         .onAppear {
-            if isExpanded, htmlWebViewStore == nil {
-                htmlWebViewStore = webViewStoreRecycler?.checkout()
-                    ?? renderPool.checkoutWebViewStore(for: header.id)
+            if isExpanded {
+                if renderedBody == nil, let cached = renderPool.cachedRenderedBody(for: header.id) {
+                    renderedBody = cached
+                }
+                acquireWebViewStoreIfNeeded()
             }
             syncRemoteContentPolicyFromDefaults()
         }
@@ -346,11 +366,20 @@ struct ThreadMessageCard: View {
     /// instead of opening directly.
     private func handleLink(_ url: URL, bodyHTML: String) {
         guard MessageLinkSchemePolicy.isDirectlyOpenable(url) else { return }
-        let analysis = MessageSecurityWarningPolicy.analyze(
-            header: header,
-            bodyHTML: bodyHTML,
-            replyTo: header.replyTo
-        )
+        let analysis: MessageSecurityAnalysis
+        if let renderedBody {
+            analysis = MessageSecurityWarningPolicy.analyze(
+                header: header,
+                precomputedLinkWarnings: renderedBody.htmlAnalysis.linkWarnings,
+                replyTo: header.replyTo
+            )
+        } else {
+            analysis = MessageSecurityWarningPolicy.analyze(
+                header: header,
+                bodyHTML: bodyHTML,
+                replyTo: header.replyTo
+            )
+        }
         if let warning = analysis.warning(for: url) {
             pendingSuspiciousLink = warning
         } else {
@@ -558,13 +587,10 @@ struct ThreadMessageCard: View {
             referencedContentIDs: renderedBody?.referencedInlineContentIDs ?? []
         )
         if !attachments.isEmpty {
-            MessageAttachmentsSection(
+            ThreadCardAttachmentsHost(
                 attachments: attachments,
-                controller: attachmentController,
-                context: attachmentContext,
-                driveAvailable: false
+                context: attachmentContext
             )
-            .quickLookPreview($attachmentController.quickLookURL)
         }
     }
 
@@ -696,8 +722,31 @@ struct ThreadMessageCard: View {
                         textSize: mailboxTextSize,
                         renderingMode: htmlRenderingMode,
                         onOpenURL: { handleLink($0, bodyHTML: html) },
-                        fallbackText: renderedBody?.plainText
+                        fallbackText: renderedBody?.plainText,
+                        initialMeasuredHeight: renderPool.measuredHeight(for: header.id),
+                        onMeasuredHeightChange: { height in
+                            renderPool.recordMeasuredHeight(height, for: header.id)
+                        }
                     )
+                } else if isWebViewDemoted {
+                    let previewText = ThreadMessageBodyPresentation.htmlFallback(
+                        html,
+                        plainText: renderedBody?.plainText
+                    )
+                    PlainReaderBody(
+                        text: previewText.isEmpty ? String(localized: "(No body)", bundle: .module) : previewText,
+                        revision: renderedBodyRevision,
+                        style: messageBodyStyle
+                    )
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: renderPool.measuredHeight(for: header.id),
+                        alignment: .topLeading
+                    )
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        acquireWebViewStoreIfNeeded()
+                    }
                 }
             }
 
@@ -719,9 +768,20 @@ struct ThreadMessageCard: View {
         }
     }
 
-    /// Relinquishes this card's exclusive `HTMLBodyWebViewStore` reference
-    /// before returning it to the recycler so no two cards can ever share a store.
-    private func releaseOwnedWebViewStore() {
+    private func acquireWebViewStoreIfNeeded() {
+        isWebViewDemoted = false
+        if htmlWebViewStore == nil {
+            htmlWebViewStore = webViewStoreRecycler?.checkout()
+                ?? renderPool.checkoutWebViewStore(for: header.id)
+        }
+        let messageID = header.id
+        renderPool.registerActiveWebView(for: messageID) {
+            isWebViewDemoted = true
+            relinquishWebViewStoreOnly()
+        }
+    }
+
+    private func relinquishWebViewStoreOnly() {
         guard let store = htmlWebViewStore else { return }
         htmlWebViewStore = nil
         if let webViewStoreRecycler {
@@ -732,6 +792,14 @@ struct ThreadMessageCard: View {
             renderPool.releaseWebViewStore(for: header.id)
             store.releaseWebView()
         }
+    }
+
+    /// Relinquishes this card's exclusive `HTMLBodyWebViewStore` reference
+    /// before returning it to the recycler so no two cards can ever share a store.
+    private func releaseOwnedWebViewStore() {
+        isWebViewDemoted = false
+        renderPool.unregisterActiveWebView(for: header.id)
+        relinquishWebViewStoreOnly()
     }
 
     private var remoteContentBlockedBanner: some View {
@@ -861,6 +929,7 @@ struct ThreadMessageCard: View {
             // The same enrichment path also handles preloaded and re-expanded cards.
             renderedBody = rendered
             renderedBodyRevision &+= 1
+            renderPool.cacheRenderedBody(rendered, for: messageID)
             onBodyLoaded?(messageID, rendered)
             await updateDerivedBodyState()
             while nativeHTMLImportRefreshPending, !Task.isCancelled, bodyLoadID == requestID {
@@ -905,6 +974,7 @@ struct ThreadMessageCard: View {
             if resolved.html != currentBody.html {
                 renderedBody = resolved
                 renderedBodyRevision &+= 1
+                renderPool.cacheRenderedBody(resolved, for: header.id)
             }
             inlineCIDResolvedMessageID = header.id
         }
@@ -1153,7 +1223,9 @@ struct ThreadMessageCard: View {
             return nil
         case .clientSideIMIP:
             guard let parsedInvite else {
-                throw MailBackendError.backendSpecific(message: "Calendar invite is not loaded.")
+                throw MailBackendError.backendSpecific(
+                    message: String(localized: "Calendar invite is not loaded.", bundle: .module)
+                )
             }
             let payload = try CalendarInviteClientReplyComposer.compose(
                 event: parsedInvite,

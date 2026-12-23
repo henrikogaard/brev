@@ -77,11 +77,14 @@ check_no_matches \
 
 check_no_matches \
   "No obvious secret or message-content logging" \
-  '(print|Logger|os_log).*?(accessToken|refreshToken|authorizationCode|authorization|messageBody|rawBody|attachment|token)' \
+  '(print|[Ll]ogger|os_log).*?(accessToken|refreshToken|authorizationCode|authorization|messageBody|rawBody|attachment|token)' \
   apps \
   packages/BrevAI \
   packages/BrevBackend \
+  packages/BrevCalendar \
+  packages/BrevGmail \
   packages/BrevMail \
+  packages/BrevSettings \
   --glob '*.swift'
 
 check_no_matches \

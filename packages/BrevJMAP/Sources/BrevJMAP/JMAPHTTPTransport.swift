@@ -374,7 +374,8 @@ public final class URLSessionJMAPHTTPTransport: NSObject, JMAPHTTPTransport, @un
             if error is CancellationError {
                 throw error
             }
-            throw JMAPError.networkFailure
+            let code = (error as? URLError)?.code
+            throw code.map(Self.undispatchedErrorCodes.contains) == true ? JMAPError.networkFailure : .responseLost
         }
 
         if let captured = takeLastRedirectError() {
@@ -401,6 +402,27 @@ public final class URLSessionJMAPHTTPTransport: NSObject, JMAPHTTPTransport, @un
             finalURL: finalURL
         )
     }
+
+    /// Failures that happen before the server can act on a request. Any other one leaves the outcome open.
+    private static let undispatchedErrorCodes: Set<URLError.Code> = [
+        .notConnectedToInternet,
+        .cannotFindHost,
+        .cannotConnectToHost,
+        .dnsLookupFailed,
+        .internationalRoamingOff,
+        .dataNotAllowed,
+        .callIsActive,
+        .badURL,
+        .unsupportedURL,
+        .secureConnectionFailed,
+        .serverCertificateHasBadDate,
+        .serverCertificateUntrusted,
+        .serverCertificateHasUnknownRoot,
+        .serverCertificateNotYetValid,
+        .clientCertificateRejected,
+        .clientCertificateRequired,
+        .appTransportSecurityRequiresSecureConnection
+    ]
 
     /// Opens an RFC 8620 §7.3 `EventSource` endpoint and awaits HTTP 200 readiness before returning the stream.
     public func openEventStream(

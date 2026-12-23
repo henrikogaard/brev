@@ -49,7 +49,7 @@ struct BrevApp: App {
     @State private var sessionRestoreAttempted = false
     @State private var didStartWithoutAccounts = false
     @State private var isShowingPrivacyOnboardingSheet = false
-    @State private var settingsMailboxContext = SettingsMailboxContext()
+    @State private var settingsMailboxContextStore = SettingsMailboxContextStore()
     @State private var isShowingAddAccountSheet = false
     @State private var showRestoreErrorAlert = false
     /// Hoisted so brev://event deep links can reveal a record in the
@@ -61,6 +61,10 @@ struct BrevApp: App {
     /// Hoisted so brev://task deep links can reveal a record in the
     /// shared instance (#12); the Tasks view renders this model.
     @State private var tasksBrowsingModel: TasksBrowsingModel
+    @State private var calendarEditingModel: CalendarEditingModel
+    @State private var tasksEditingModel: TasksEditingModel
+    @State private var senderContactActions: MailSenderContactActions
+    @State private var inviteReconciler: CalendarInviteReconciler
     private let browserLinkOpener = BrowserLinkOpener()
 
     init() {
@@ -94,6 +98,41 @@ struct BrevApp: App {
                 taskSyncService: session.pimTaskSyncService
             )
         )
+        _calendarEditingModel = State(
+            initialValue: CalendarEditingModel(
+                writeService: session.pimEventWriteService,
+                coordinator: session.pimSourceCoordinator,
+                collectionService: session.pimCollectionService,
+                driveFeature: session.googleDriveFeature
+            )
+        )
+        _tasksEditingModel = State(
+            initialValue: TasksEditingModel(
+                writeService: session.pimTaskWriteService,
+                coordinator: session.pimSourceCoordinator,
+                collectionService: session.pimCollectionService
+            )
+        )
+        _senderContactActions = State(
+            initialValue: MailSenderContactActions(
+                coordinator: session.pimSourceCoordinator,
+                contactSyncService: session.pimContactSyncService,
+                collectionService: session.pimCollectionService,
+                editing: ContactsEditingModel(
+                    writeService: session.pimContactWriteService,
+                    coordinator: session.pimSourceCoordinator,
+                    collectionService: session.pimCollectionService
+                )
+            )
+        )
+        _inviteReconciler = State(
+            initialValue: CalendarInviteReconciler(
+                coordinator: session.pimSourceCoordinator,
+                eventSyncService: session.pimEventSyncService,
+                collectionService: session.pimCollectionService,
+                writeService: session.pimEventWriteService
+            )
+        )
     }
 
     private func openOrganizerSettings(_ section: SettingsSection) {
@@ -114,7 +153,7 @@ struct BrevApp: App {
             pushesInitialSection: settingsPushesInitialSection,
             initialAccounts: session.visibleBackends.map(\.account),
             initialCurrentAccountID: session.backend?.account.id,
-            mailboxContext: settingsMailboxContext,
+            mailboxContext: settingsMailboxContextStore.context,
             backendProvider: { accountID in session.backends[accountID] },
             pimSourceCoordinator: session.pimSourceCoordinator,
             pimCollectionService: session.pimCollectionService,
@@ -184,7 +223,6 @@ struct BrevApp: App {
                         aiBackends: session.aiBackends,
                         aiBackendsGeneration: session.aiBackendsGeneration,
                         onDeviceThreadTriageStore: session.onDeviceThreadTriageStore,
-                        onSignOut: { await session.signOut() },
                         onChangeTheme: { newTheme in
                             session.theme = newTheme
                         },
@@ -199,7 +237,7 @@ struct BrevApp: App {
                             }
                             isShowingAddAccountSheet = true
                         },
-                        onSettingsMailboxContextChange: { settingsMailboxContext = $0 },
+                        onSettingsMailboxContextChange: { settingsMailboxContextStore.update($0) },
                         signatureContextProvider: { account in
                             AppSessionFactory.composeSignatureContext(for: account)
                         },
@@ -222,33 +260,10 @@ struct BrevApp: App {
                         pimSyncScheduler: session.pimSyncScheduler,
                         localBackend: session.localBackend,
                         onLocalFoldersChanged: { session.refreshLocalFolders() },
-                        calendarEditing: CalendarEditingModel(
-                            writeService: session.pimEventWriteService,
-                            coordinator: session.pimSourceCoordinator,
-                            collectionService: session.pimCollectionService,
-                            driveFeature: session.googleDriveFeature
-                        ),
-                        taskEditing: TasksEditingModel(
-                            writeService: session.pimTaskWriteService,
-                            coordinator: session.pimSourceCoordinator,
-                            collectionService: session.pimCollectionService
-                        ),
-                        senderContactActions: MailSenderContactActions(
-                            coordinator: session.pimSourceCoordinator,
-                            contactSyncService: session.pimContactSyncService,
-                            collectionService: session.pimCollectionService,
-                            editing: ContactsEditingModel(
-                                writeService: session.pimContactWriteService,
-                                coordinator: session.pimSourceCoordinator,
-                                collectionService: session.pimCollectionService
-                            )
-                        ),
-                        inviteReconciler: CalendarInviteReconciler(
-                            coordinator: session.pimSourceCoordinator,
-                            eventSyncService: session.pimEventSyncService,
-                            collectionService: session.pimCollectionService,
-                            writeService: session.pimEventWriteService
-                        ),
+                        calendarEditing: calendarEditingModel,
+                        taskEditing: tasksEditingModel,
+                        senderContactActions: senderContactActions,
+                        inviteReconciler: inviteReconciler,
                         driveFeature: session.googleDriveFeature,
                         spotlightIndexer: session.spotlightIndexer,
                         agentMemoryStore: session.agentMemoryStore,
@@ -847,11 +862,15 @@ extension AppSession {
                     makeLocalSearchIndex(accountID: accountID)
                 },
                 makeDemoBackend: {
-                    MockBackend(
+                    let mock = MockBackend(
                         capabilities: .full.union(.smtpOAuth),
                         persistenceDirectory: applicationSupportURL
                             .appendingPathComponent("Brev/MockScheduledSends/Demo", isDirectory: true)
                     )
+                    if MockBackend.isAttachedDraftRequested {
+                        Task { _ = try? await mock.saveAttachedDraft() }
+                    }
+                    return mock
                 },
                 googleOAuthAccountProvisioningCoordinator: { result in
                     let connected = try await gmailConnector.provision(result)

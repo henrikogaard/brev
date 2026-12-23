@@ -23,8 +23,8 @@ import Foundation
 /// owns, so provider fields the model does not read are preserved
 /// server-side. Photo bytes never ride updatePersonFields —
 /// updateContactPhoto/deleteContactPhoto handle them. Group membership
-/// is written through the memberships field — the contactGroups
-/// resource is untouched.
+/// is written through the memberships field when the user changed it —
+/// the contactGroups resource is untouched.
 public struct GooglePeopleContactWriter: Sendable {
     /// Errors surfaced by the Google write path.
     public enum WriteError: Error, Sendable, Hashable, LocalizedError {
@@ -35,7 +35,7 @@ public struct GooglePeopleContactWriter: Sendable {
         case conflict
         /// The provider answered with a status or body Brev cannot use.
         case invalidResponse
-        /// Connectivity or an unspecified transport failure.
+        /// The server could not be reached, so nothing was sent.
         case transportFailed
 
         public var errorDescription: String? {
@@ -152,7 +152,9 @@ public struct GooglePeopleContactWriter: Sendable {
         components.queryItems = [
             URLQueryItem(
                 name: "updatePersonFields",
-                value: Self.writableFields.joined(separator: ",")
+                value: Self.writableFields
+                    .filter { $0 != "memberships" || Self.changedGroups(of: contact) != nil }
+                    .joined(separator: ",")
             ),
         ]
         guard let url = components.url else {
@@ -197,67 +199,45 @@ public struct GooglePeopleContactWriter: Sendable {
         try requireSuccess(response, data: nil, allowed: [200, 204, 404])
     }
 
-    /// Outcome of a photo write — the latest etag plus the photo URL
-    /// Google reports (nil after a delete or when only the default
-    /// placeholder remains).
-    public struct PhotoWriteResult: Sendable, Hashable {
-        public let etag: String?
-        public let photoURL: String?
-
-        public init(etag: String?, photoURL: String?) {
-            self.etag = etag
-            self.photoURL = photoURL
-        }
-    }
-
     /// Uploads contact photo bytes — never part of updatePersonFields.
+    /// Returns the contact as Google has it afterwards, or nil when the
+    /// answer does not say.
     public func updatePhoto(
         _ contact: PIMContact,
         photoData: Data,
         accessToken: String
-    ) async throws -> PhotoWriteResult {
-        var request = try photoRequest(
-            contact,
+    ) async throws -> PIMContact? {
+        var request = try jsonRequest(
+            url: photoActionURL(for: contact, action: "updateContactPhoto"),
             method: "PATCH",
-            action: "updateContactPhoto",
             accessToken: accessToken
         )
-        request.httpBody = try JSONSerialization.data(
-            withJSONObject: ["photoBytes": photoData.base64EncodedString()]
-        )
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "photoBytes": photoData.base64EncodedString(),
+            "personFields": GooglePeopleContactSync.personFields,
+        ])
         let (data, response) = try await send(request)
         try requireSuccess(response, data: data, allowed: 200 ..< 300)
-        return try parsePhotoResult(data)
+        return try parsePhotoAnswer(data, for: contact)
     }
 
     /// Removes the contact photo. A remote 404 counts as done — the
-    /// photo-less end state already holds.
+    /// photo-less end state already holds. Returns the contact as Google
+    /// has it afterwards, or nil when the answer does not say.
     public func deletePhoto(
         _ contact: PIMContact,
         accessToken: String
-    ) async throws -> PhotoWriteResult {
-        let request = try photoRequest(
-            contact,
-            method: "DELETE",
-            action: "deleteContactPhoto",
-            accessToken: accessToken
-        )
+    ) async throws -> PIMContact? {
+        var url = try photoActionURL(for: contact, action: "deleteContactPhoto")
+        url.append(queryItems: [URLQueryItem(name: "personFields", value: GooglePeopleContactSync.personFields)])
+        let request = try jsonRequest(url: url, method: "DELETE", accessToken: accessToken)
         let (data, response) = try await send(request)
         try requireSuccess(response, data: data, allowed: [200, 204, 404])
-        // A 404 answers an empty body — the end state is photo-free.
-        guard response.statusCode != 404, !data.isEmpty else {
-            return PhotoWriteResult(etag: nil, photoURL: nil)
-        }
-        return try parsePhotoResult(data)
+        return response.statusCode == 404 ? nil : try parsePhotoAnswer(data, for: contact)
     }
 
-    /// The shared request builder for the two contacts photo actions.
-    private func photoRequest(
-        _ contact: PIMContact,
-        method: String,
-        action: String,
-        accessToken: String
-    ) throws -> URLRequest {
+    /// The address of one of the two contacts photo actions.
+    private func photoActionURL(for contact: PIMContact, action: String) throws -> URL {
         let resourceName = contact.providerItemKey
         guard !resourceName.isEmpty,
               let encoded = resourceName.addingPercentEncoding(
@@ -269,42 +249,22 @@ public struct GooglePeopleContactWriter: Sendable {
         else {
             throw WriteError.invalidResponse
         }
-        return try jsonRequest(
-            url: url,
-            method: method,
-            accessToken: accessToken
-        )
+        return url
     }
 
-    /// Reads the nested `person` from a photo action's response — its
-    /// etag and the first non-default https photo URL.
-    private func parsePhotoResult(
-        _ data: Data
-    ) throws -> PhotoWriteResult {
-        guard let json = try? JSONSerialization.jsonObject(with: data)
-            as? [String: Any],
-            let person = json["person"] as? [String: Any]
-        else {
+    /// Reads the nested `person` from a photo action's response. Google
+    /// leaves it out unless the request names `personFields`, so a success
+    /// without it is still a success.
+    private func parsePhotoAnswer(_ data: Data, for contact: PIMContact) throws -> PIMContact? {
+        guard !data.isEmpty else { return nil }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw WriteError.invalidResponse
         }
-        return PhotoWriteResult(
-            etag: person["etag"] as? String,
-            photoURL: Self.photoURL(from: person)
-        )
-    }
-
-    /// The first non-default https photo URL on a Person — the same
-    /// filter the sync path applies.
-    static func photoURL(from person: [String: Any]) -> String? {
-        let photos = person["photos"] as? [[String: Any]] ?? []
-        for photo in photos {
-            guard photo["default"] as? Bool != true,
-                  let url = photo["url"] as? String,
-                  url.lowercased().hasPrefix("https://")
-            else { continue }
-            return url
+        let saved = (json["person"] as? [String: Any]).flatMap {
+            GooglePeopleContactSync.contact(from: $0, sourceID: contact.sourceID)
         }
-        return nil
+        // Google can give a contact a new resource name. The next sync sorts that out.
+        return saved?.providerItemKey == contact.providerItemKey ? saved : nil
     }
 
     // MARK: - Body mapping
@@ -317,6 +277,7 @@ public struct GooglePeopleContactWriter: Sendable {
         for contact: PIMContact,
         includeEtag: Bool
     ) throws -> Data {
+        let saved = Self.savedPerson(of: contact)
         var dict: [String: Any] = [:]
         if includeEtag, let etag = contact.providerVersion {
             dict["etag"] = etag
@@ -341,10 +302,10 @@ public struct GooglePeopleContactWriter: Sendable {
             dict["nicknames"] = [["value": nickname]]
         }
         dict["emailAddresses"] = contact.emails.map { field in
-            labeledField(value: field.value, type: field.label)
+            labeledField(field, in: saved["emailAddresses"])
         }
         dict["phoneNumbers"] = contact.phones.map { field in
-            labeledField(value: field.value, type: field.label)
+            labeledField(field, in: saved["phoneNumbers"])
         }
         if let organization = contact.organization,
            !organization.isEmpty {
@@ -358,8 +319,8 @@ public struct GooglePeopleContactWriter: Sendable {
             .filter { !$0.isEmpty }
             .map { address -> [String: Any] in
                 var entry: [String: Any] = [:]
-                if let label = address.label, !label.isEmpty {
-                    entry["type"] = label
+                entry["type"] = Self.type(for: address.label, in: saved["addresses"]) {
+                    $0["streetAddress"] as? String == address.street
                 }
                 if let street = address.street {
                     entry["streetAddress"] = street
@@ -402,33 +363,21 @@ public struct GooglePeopleContactWriter: Sendable {
         if !events.isEmpty {
             dict["events"] = events.map { date -> [String: Any] in
                 var entry: [String: Any] = ["date": googleDate(date)]
-                let label = date.label?.lowercased()
-                if label == "anniversary" {
-                    entry["type"] = "anniversary"
-                } else {
-                    entry["type"] = "custom"
-                    entry["customType"] = date.label ?? "other"
-                }
+                entry["type"] = Self.type(for: date.label, in: saved["events"])
                 return entry
             }
         }
         if !contact.urls.isEmpty {
             dict["urls"] = contact.urls
                 .filter { !$0.value.isEmpty }
-                .map { labeledField(value: $0.value, type: $0.label) }
+                .map { labeledField($0, in: saved["urls"]) }
         }
-        // Memberships are written as contactGroupMembership entries.
-        // The system myContacts group is implicit — sending it back
-        // errors, so it is filtered out here and re-added by Google.
-        dict["memberships"] = contact.groupKeys
-            .filter { !$0.hasSuffix("/myContacts") }
-            .map { key in
-                [
-                    "contactGroupMembership": [
-                        "contactGroupResourceName": key,
-                    ],
-                ] as [String: Any]
-            }
+        // Google puts a new contact in My Contacts itself. An edit
+        // replaces the whole list, so it carries the system groups too.
+        let groups = includeEtag
+            ? Self.changedGroups(of: contact)
+            : contact.groupKeys.filter { $0 != Self.myContacts }
+        dict["memberships"] = groups.map(Self.memberships)
         do {
             return try JSONSerialization.data(withJSONObject: dict)
         } catch {
@@ -436,15 +385,71 @@ public struct GooglePeopleContactWriter: Sendable {
         }
     }
 
-    private func labeledField(
-        value: String,
-        type: String?
-    ) -> [String: Any] {
-        var entry: [String: Any] = ["value": value]
-        if let type, !type.isEmpty {
-            entry["type"] = type
-        }
+    private func labeledField(_ field: PIMContactField, in saved: Any?) -> [String: Any] {
+        var entry: [String: Any] = ["value": field.value]
+        entry["type"] = Self.type(for: field.label, in: saved) { $0["value"] as? String == field.value }
         return entry
+    }
+
+    // MARK: - What Google has
+
+    private static let myContacts = "contactGroups/myContacts"
+
+    /// The person that Google last sent for a contact.
+    private static func savedPerson(of contact: PIMContact) -> [String: Any] {
+        contact.rawPayload.flatMap {
+            try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+        } ?? [:]
+    }
+
+    /// The type to send for a label. The label can be Google's translation of the type, in lowercase, so one that
+    /// is in `saved` goes back as the type Google has there. `isSame` picks the entry when several have the label.
+    private static func type(
+        for label: String?,
+        in saved: Any?,
+        isSame: ([String: Any]) -> Bool = { _ in true }
+    ) -> String? {
+        guard let label, !label.isEmpty else { return nil }
+        let entries = (saved as? [[String: Any]] ?? []).filter { entry in
+            ["type", "formattedType"].contains { (entry[$0] as? String)?.lowercased() == label.lowercased() }
+        }
+        return (entries.first(where: isSame) ?? entries.first)?["type"] as? String ?? label
+    }
+
+    /// The groups an edit sends, or nil when they are the ones Google has. Google refuses a contact without a group.
+    private static func changedGroups(of contact: PIMContact) -> [String]? {
+        let saved = GooglePeopleContactSync.groupKeys(in: savedPerson(of: contact))
+        guard Set(contact.groupKeys) != Set(saved) else { return nil }
+        // A contact that Brev created is in My Contacts, also before a sync has said so.
+        let needsMyContacts = contact.groupKeys.isEmpty || saved.isEmpty && !contact.groupKeys.contains(myContacts)
+        return contact.groupKeys + (needsMyContacts ? [myContacts] : [])
+    }
+
+    private static func memberships(_ groups: [String]) -> [[String: Any]] {
+        groups.map { ["contactGroupMembership": ["contactGroupResourceName": $0]] }
+    }
+
+    /// A contact after its groups were sent or queued. The next edit then only sends groups that change after this.
+    static func savingGroups(of contact: PIMContact) -> PIMContact {
+        guard let groups = changedGroups(of: contact) else { return contact }
+        var saved = replacingSavedGroups(of: contact, with: memberships(groups))
+        saved.groupKeys = groups
+        return saved
+    }
+
+    /// The contact with the groups that Google had when `waiting` was made, or nil when they are the same as its own.
+    static func unsavingGroups(of contact: PIMContact, waitingIn waiting: PIMContact) -> PIMContact? {
+        let unsaved = replacingSavedGroups(of: contact, with: savedPerson(of: waiting)["memberships"])
+        return changedGroups(of: unsaved) == nil ? nil : unsaved
+    }
+
+    private static func replacingSavedGroups(of contact: PIMContact, with memberships: Any?) -> PIMContact {
+        var person = savedPerson(of: contact)
+        person["memberships"] = memberships
+        guard let data = try? JSONSerialization.data(withJSONObject: person, options: [.sortedKeys]) else { return contact }
+        var saved = contact
+        saved.rawPayload = String(data: data, encoding: .utf8)
+        return saved
     }
 
     /// google.type.Date — year omitted for year-less dates.
@@ -499,13 +504,17 @@ public struct GooglePeopleContactWriter: Sendable {
     private func send(
         _ request: URLRequest
     ) async throws -> (Data, HTTPURLResponse) {
+        let (data, response): (Data, HTTPURLResponse)
         do {
-            return try await transport(request)
+            (data, response) = try await transport(request)
         } catch let error as WriteError {
             throw error
         } catch {
+            if let interruption = PIMWriteInterruption(transportError: error) { throw interruption }
             throw WriteError.transportFailed
         }
+        if let interruption = PIMWriteInterruption(googleResponse: response, body: data) { throw interruption }
+        return (data, response)
     }
 
     private func requireSuccess(

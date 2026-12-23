@@ -459,7 +459,7 @@ final class MailboxChatController: ObservableObject {
         }
         guard let executeAction else {
             turns.append(.error(
-                text: "Mailbox actions aren't available for this mailbox yet.",
+                text: String(localized: "Mailbox actions aren't available for this mailbox yet.", bundle: .module),
                 providerLabel: MailboxChatProviderLabelPolicy.localError()
             ))
             return
@@ -518,7 +518,7 @@ final class MailboxChatController: ObservableObject {
     func stageArchiveCards(_ cards: [AssistantConversationCard]) {
         guard executeAction != nil else {
             turns.append(.clarification(
-                text: "Mailbox actions aren't available for this mailbox yet.",
+                text: String(localized: "Mailbox actions aren't available for this mailbox yet.", bundle: .module),
                 providerLabel: MailboxChatProviderLabelPolicy.localClarification()
             ))
             return
@@ -582,7 +582,7 @@ final class MailboxChatController: ObservableObject {
         }
         guard executeAction != nil else {
             turns.append(.clarification(
-                text: "Mailbox actions aren't available for this mailbox yet.",
+                text: String(localized: "Mailbox actions aren't available for this mailbox yet.", bundle: .module),
                 providerLabel: MailboxChatProviderLabelPolicy.localClarification()
             ))
             return
@@ -624,7 +624,7 @@ final class MailboxChatController: ObservableObject {
                 return nil
             } catch {
                 let message = error.localizedDescription.isEmpty
-                    ? "Mailbox action couldn't be prepared right now."
+                    ? String(localized: "Mailbox action couldn't be prepared right now.", bundle: .module)
                     : error.localizedDescription
                 return .error(
                     text: message,

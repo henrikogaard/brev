@@ -28,7 +28,9 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
     private static let folderDeltaScopeKey = "__folders__"
 
     private let lock = NSLock()
+    private let readLock = NSLock()
     private let database: OpaquePointer?
+    private var readDatabase: OpaquePointer?
     private let isInMemory: Bool
     private let cipher: LocalStoreCipher
 
@@ -43,14 +45,16 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
     ///
     /// Defaults to `.defaultForDiskStore()` (persistent device-only Keychain key outside
     /// automated test harnesses) for Layer B AES-256-GCM payload encryption at rest.
+    /// `onKeyRecovery` receives the drafts and attachments that were lost because their key is gone.
     public convenience init(
         databaseURL: URL,
-        cipher: LocalStoreCipher = .defaultForDiskStore()
+        cipher: LocalStoreCipher = .defaultForDiskStore(),
+        onKeyRecovery: ([LocalStoreRecoveryLoss]) -> Void = { LocalStoreRecoveryLog.record($0) }
     ) throws {
         let directory = databaseURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         BrevStoreProtection.applyProtection()
-        try self.init(databasePath: databaseURL.path, isInMemory: false, cipher: cipher)
+        try self.init(databasePath: databaseURL.path, isInMemory: false, cipher: cipher, onKeyRecovery: onKeyRecovery)
     }
 
     /// Opens an in-memory SQLite database (`:memory:`) for isolated unit tests.
@@ -64,7 +68,12 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try self.init(databasePath: ":memory:", isInMemory: true, cipher: cipher)
     }
 
-    private init(databasePath: String, isInMemory: Bool, cipher: LocalStoreCipher) throws {
+    private init(
+        databasePath: String,
+        isInMemory: Bool,
+        cipher: LocalStoreCipher,
+        onKeyRecovery: ([LocalStoreRecoveryLoss]) -> Void = { _ in }
+    ) throws {
         self.isInMemory = isInMemory
         self.cipher = cipher
         var pointer: OpaquePointer?
@@ -77,18 +86,42 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         sqlite3_busy_timeout(pointer, 3000)
 
         do {
-            try configureAndMigrate()
+            try configureAndMigrate(onKeyRecovery: onKeyRecovery)
+            if !isInMemory {
+                var openedRead: OpaquePointer?
+                let readFlags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
+                if sqlite3_open_v2(databasePath, &openedRead, readFlags, nil) == SQLITE_OK, let openedRead {
+                    sqlite3_busy_timeout(openedRead, 3000)
+                    readDatabase = openedRead
+                } else {
+                    sqlite3_close(openedRead)
+                }
+            }
         } catch let error as MicrosoftGraphAccountStoreError {
-            sqlite3_close(pointer)
+            // deinit closes the connections. It also runs when this initializer throws.
             throw error
         } catch {
-            sqlite3_close(pointer)
             throw MicrosoftGraphAccountStoreError.migrationFailed
         }
     }
 
     deinit {
+        if let readDatabase {
+            sqlite3_close(readDatabase)
+        }
         sqlite3_close(database)
+    }
+
+    private func withReadConnection<T>(_ operation: (OpaquePointer) throws -> T) throws -> T {
+        if let readDatabase {
+            return try readLock.withLock {
+                try operation(readDatabase)
+            }
+        }
+        return try lock.withLock {
+            guard let database else { throw MicrosoftGraphAccountStoreError.databaseFailure }
+            return try operation(database)
+        }
     }
 
     // MARK: Diagnostic helpers (for verification tests)
@@ -228,10 +261,12 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
                         "DELETE FROM graph_folders WHERE account_id = ? AND mailbox_key = ? AND folder_id = ?;",
                         bindings: [.text(accountID), .text(mailboxKey), .text(folderID)]
                     )
-                    try execute(
-                        "DELETE FROM graph_delta_links WHERE account_id = ? AND mailbox_key = ? AND scope_key = ?;",
-                        bindings: [.text(accountID), .text(mailboxKey), .text(Self.messageDeltaScopeKey(folderID))]
-                    )
+                    for scopeKey in [Self.messageDeltaScopeKey(folderID), Self.unlistedMessagesScopeKey(folderID)] {
+                        try execute(
+                            "DELETE FROM graph_delta_links WHERE account_id = ? AND mailbox_key = ? AND scope_key = ?;",
+                            bindings: [.text(accountID), .text(mailboxKey), .text(scopeKey)]
+                        )
+                    }
                     try execute(
                         "DELETE FROM graph_messages WHERE account_id = ? AND mailbox_key = ? AND folder_id = ?;",
                         bindings: [.text(accountID), .text(mailboxKey), .text(folderID)]
@@ -243,6 +278,33 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
                 throw normalized(error)
             }
         }
+    }
+
+    public func wellKnownFolderIDs(accountID: String, mailboxKey: String) async throws -> [String: String] {
+        var folderIDs: [String: String] = [:]
+        for name in MicrosoftGraphMailFolder.wellKnownNames {
+            folderIDs[name] = try await readDeltaLink(
+                accountID: accountID,
+                mailboxKey: mailboxKey,
+                scopeKey: Self.wellKnownFolderScopeKey(name)
+            )
+        }
+        return folderIDs
+    }
+
+    public func setWellKnownFolderID(
+        _ folderID: String,
+        name: String,
+        accountID: String,
+        mailboxKey: String
+    ) async throws {
+        try validate(folderID)
+        try await writeDeltaLink(
+            folderID,
+            accountID: accountID,
+            mailboxKey: mailboxKey,
+            scopeKey: Self.wellKnownFolderScopeKey(name)
+        )
     }
 
     // MARK: Messages
@@ -332,14 +394,14 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try validate(mailboxKey)
         try validate(folderID)
         guard limit > 0 else { return [] }
-        return try lock.withLock {
+        let blobs: [Data] = try withReadConnection { connection in
             let sincePredicate = since == nil ? "" : " AND received_at >= ?"
             let statement = try prepare("""
             SELECT header_json FROM graph_messages
             WHERE account_id = ? AND mailbox_key = ? AND folder_id = ?\(sincePredicate)
             ORDER BY received_at DESC, message_id ASC
             LIMIT ?;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             var index: Int32 = 1
             bind(accountID, to: statement, at: index)
@@ -353,8 +415,9 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
                 index += 1
             }
             sqlite3_bind_int64(statement, index, Int64(limit))
-            return try decodeHeaderRows(from: statement)
+            return try collectHeaderBlobs(from: statement)
         }
+        return try decodeHeaderBlobs(blobs)
     }
 
     public func messagesPage(
@@ -368,21 +431,22 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try validate(mailboxKey)
         try validate(folderID)
         guard limit > 0 else { return [] }
-        return try lock.withLock {
+        let blobs: [Data] = try withReadConnection { connection in
             let statement = try prepare("""
             SELECT header_json FROM graph_messages
             WHERE account_id = ? AND mailbox_key = ? AND folder_id = ?
             ORDER BY received_at DESC, message_id ASC
             LIMIT ? OFFSET ?;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             bind(mailboxKey, to: statement, at: 2)
             bind(folderID, to: statement, at: 3)
             sqlite3_bind_int64(statement, 4, Int64(limit))
             sqlite3_bind_int64(statement, 5, Int64(max(0, offset)))
-            return try decodeHeaderRows(from: statement)
+            return try collectHeaderBlobs(from: statement)
         }
+        return try decodeHeaderBlobs(blobs)
     }
 
     public func conversationMessages(
@@ -393,18 +457,19 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try validate(accountID)
         try validate(mailboxKey)
         try validate(conversationID)
-        return try lock.withLock {
+        let blobs: [Data] = try withReadConnection { connection in
             let statement = try prepare("""
             SELECT header_json FROM graph_messages
             WHERE account_id = ? AND mailbox_key = ? AND conversation_id = ?
             ORDER BY received_at ASC, message_id ASC;
-            """)
+            """, on: connection)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             bind(mailboxKey, to: statement, at: 2)
             bind(conversationID, to: statement, at: 3)
-            return try decodeHeaderRows(from: statement)
+            return try collectHeaderBlobs(from: statement)
         }
+        return try decodeHeaderBlobs(blobs)
     }
 
     public func searchCachedMessages(
@@ -416,7 +481,7 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try validate(accountID)
         try validate(mailboxKey)
         guard limit > 0 else { return [] }
-        return try lock.withLock {
+        return try {
             var clauses = ["account_id = ?", "mailbox_key = ?"]
             var bindings: [SQLiteBinding] = [.text(accountID), .text(mailboxKey)]
 
@@ -451,34 +516,43 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             WHERE \(clauses.joined(separator: " AND "))
             ORDER BY received_at DESC, message_id ASC;
             """
-            let statement = try prepare(sql)
-            defer { sqlite3_finalize(statement) }
-            bindAll(bindings, to: statement)
+            let rawBlobs: [Data] = try withReadConnection { connection in
+                let statement = try prepare(sql, on: connection)
+                defer { sqlite3_finalize(statement) }
+                bindAll(bindings, to: statement)
+
+                var blobs: [Data] = []
+                var step = sqlite3_step(statement)
+                while step == SQLITE_ROW {
+                    guard let rawData = blob(statement, column: 0) else {
+                        throw MicrosoftGraphAccountStoreError.malformedStoredRecord
+                    }
+                    blobs.append(rawData)
+                    step = sqlite3_step(statement)
+                }
+                guard step == SQLITE_DONE else {
+                    throw MicrosoftGraphAccountStoreError.databaseFailure
+                }
+                return blobs
+            }
 
             let decoder = JSONDecoder()
+            let prepared = query.prepared()
             var matches: [MessageHeader] = []
-            var step = sqlite3_step(statement)
-            while step == SQLITE_ROW {
-                guard let rawData = blob(statement, column: 0) else {
-                    throw MicrosoftGraphAccountStoreError.malformedStoredRecord
-                }
+            for rawData in rawBlobs {
                 let data = try cipher.open(rawData)
                 guard let header = try? decoder.decode(MessageHeader.self, from: data) else {
                     throw MicrosoftGraphAccountStoreError.malformedStoredRecord
                 }
-                if query.matches(header) {
+                if prepared.matches(header) {
                     matches.append(header)
                     if matches.count >= limit {
                         break
                     }
                 }
-                step = sqlite3_step(statement)
-            }
-            guard step == SQLITE_DONE || matches.count >= limit else {
-                throw MicrosoftGraphAccountStoreError.databaseFailure
             }
             return matches
-        }
+        }()
     }
 
     public func updateMessageRead(
@@ -914,6 +988,39 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         )
     }
 
+    public func unlistedMessageIDs(
+        accountID: String,
+        mailboxKey: String,
+        folderID: String
+    ) async throws -> Set<String>? {
+        try validate(folderID)
+        guard let json = try await readDeltaLink(
+            accountID: accountID,
+            mailboxKey: mailboxKey,
+            scopeKey: Self.unlistedMessagesScopeKey(folderID)
+        ) else { return nil }
+        guard let messageIDs = try? JSONDecoder().decode(Set<String>.self, from: Data(json.utf8)) else {
+            throw MicrosoftGraphAccountStoreError.malformedStoredRecord
+        }
+        return messageIDs
+    }
+
+    public func setUnlistedMessageIDs(
+        _ messageIDs: Set<String>?,
+        accountID: String,
+        mailboxKey: String,
+        folderID: String
+    ) async throws {
+        try validate(folderID)
+        let json = try messageIDs.map { try String(decoding: JSONEncoder().encode($0), as: UTF8.self) }
+        try await writeDeltaLink(
+            json,
+            accountID: accountID,
+            mailboxKey: mailboxKey,
+            scopeKey: Self.unlistedMessagesScopeKey(folderID)
+        )
+    }
+
     // MARK: Exchange categories
 
     public func categories(
@@ -1051,38 +1158,57 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
     // MARK: Staged drafts & attachments
 
     public func upsertStagedDraft(
-        _ draft: Draft,
-        remoteID: String,
+        _ record: MicrosoftGraphStagedDraft,
         accountID: String,
         mailboxKey: String
     ) async throws {
         try validate(accountID)
         try validate(mailboxKey)
-        try validate(remoteID)
-        try validate(draft.id)
-        let data = try cipher.seal(JSONEncoder().encode(draft))
+        try inTransaction {
+            try ensureAccountRow(accountID: accountID)
+            if let remoteID = record.draft.remoteID,
+               let other = try? readStagedDraft(idOrRemoteID: remoteID, accountID: accountID, mailboxKey: mailboxKey),
+               other.draft.id != record.draft.id, other.isUnsynced {
+                try writeStagedDraft(other.withoutServerCopy(), accountID: accountID, mailboxKey: mailboxKey)
+            }
+            try writeStagedDraft(record, accountID: accountID, mailboxKey: mailboxKey)
+        }
+    }
+
+    @discardableResult
+    public func changeStagedDraft(
+        idOrRemoteID: String,
+        accountID: String,
+        mailboxKey: String,
+        _ change: @Sendable (MicrosoftGraphStagedDraft) -> MicrosoftGraphStagedDraft?
+    ) async throws -> (before: MicrosoftGraphStagedDraft?, after: MicrosoftGraphStagedDraft?) {
+        try validate(accountID)
+        try validate(mailboxKey)
+        try validate(idOrRemoteID)
+        return try inTransaction {
+            guard let before = try readStagedDraft(idOrRemoteID: idOrRemoteID, accountID: accountID, mailboxKey: mailboxKey)
+            else { return (nil, nil) }
+            let after = change(before)
+            if let after {
+                if after != before { try writeStagedDraft(after, accountID: accountID, mailboxKey: mailboxKey) }
+            } else {
+                try execute(
+                    "DELETE FROM graph_staged_drafts WHERE account_id = ? AND mailbox_key = ? AND local_id = ?;",
+                    bindings: [.text(accountID), .text(mailboxKey), .text(before.draft.id)]
+                )
+            }
+            return (before, after)
+        }
+    }
+
+    /// Runs `body` as one transaction while holding the lock.
+    private func inTransaction<Result>(_ body: () throws -> Result) throws -> Result {
         try lock.withLock {
             try begin()
             do {
-                try ensureAccountRow(accountID: accountID)
-                try execute(
-                    "DELETE FROM graph_staged_drafts WHERE account_id = ? AND mailbox_key = ? AND local_id = ? AND remote_id != ?;",
-                    bindings: [.text(accountID), .text(mailboxKey), .text(draft.id), .text(remoteID)]
-                )
-                try execute("""
-                INSERT INTO graph_staged_drafts (account_id, mailbox_key, remote_id, local_id, draft_json)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(account_id, mailbox_key, remote_id) DO UPDATE SET
-                    local_id = excluded.local_id,
-                    draft_json = excluded.draft_json;
-                """, bindings: [
-                    .text(accountID),
-                    .text(mailboxKey),
-                    .text(remoteID),
-                    .text(draft.id),
-                    .blob(data)
-                ])
+                let result = try body()
                 try commit()
+                return result
             } catch {
                 try? rollback()
                 throw normalized(error)
@@ -1090,52 +1216,133 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         }
     }
 
-    public func stagedDraft(
+    /// Stores the only row of a draft, keyed by its remote ID or, without a server copy, by its local ID.
+    private func writeStagedDraft(_ record: MicrosoftGraphStagedDraft, accountID: String, mailboxKey: String) throws {
+        let key = record.draft.remoteID ?? record.draft.id
+        try validate(key)
+        try validate(record.draft.id)
+        let data = try cipher.seal(JSONEncoder().encode(record))
+        try execute(
+            "DELETE FROM graph_staged_drafts WHERE account_id = ? AND mailbox_key = ? AND local_id = ? AND remote_id != ?;",
+            bindings: [.text(accountID), .text(mailboxKey), .text(record.draft.id), .text(key)]
+        )
+        try execute("""
+        INSERT INTO graph_staged_drafts (account_id, mailbox_key, remote_id, local_id, draft_json)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(account_id, mailbox_key, remote_id) DO UPDATE SET
+            local_id = excluded.local_id,
+            draft_json = excluded.draft_json;
+        """, bindings: [
+            .text(accountID),
+            .text(mailboxKey),
+            .text(key),
+            .text(record.draft.id),
+            .blob(data)
+        ])
+    }
+
+    public func stagedDraftRecord(
         idOrRemoteID: String,
         accountID: String,
         mailboxKey: String
-    ) async throws -> Draft? {
+    ) async throws -> MicrosoftGraphStagedDraft? {
         try validate(accountID)
         try validate(mailboxKey)
         try validate(idOrRemoteID)
         return try lock.withLock {
+            try readStagedDraft(idOrRemoteID: idOrRemoteID, accountID: accountID, mailboxKey: mailboxKey)
+        }
+    }
+
+    public func localOnlyDrafts(accountID: String, mailboxKey: String) async throws -> [MicrosoftGraphStagedDraft] {
+        try stagedDrafts(accountID: accountID, mailboxKey: mailboxKey, hasServerCopy: false)
+            .sorted { ($0.savedAt ?? .distantPast) > ($1.savedAt ?? .distantPast) }
+    }
+
+    public func unsyncedServerDrafts(accountID: String, mailboxKey: String) async throws -> [MicrosoftGraphStagedDraft] {
+        try stagedDrafts(accountID: accountID, mailboxKey: mailboxKey, hasServerCopy: true).filter(\.isUnsynced)
+    }
+
+    private func stagedDrafts(
+        accountID: String,
+        mailboxKey: String,
+        hasServerCopy: Bool
+    ) throws -> [MicrosoftGraphStagedDraft] {
+        try validate(accountID)
+        try validate(mailboxKey)
+        return try lock.withLock {
             let statement = try prepare("""
             SELECT draft_json FROM graph_staged_drafts
-            WHERE account_id = ? AND mailbox_key = ? AND (remote_id = ? OR local_id = ?)
-            LIMIT 1;
+            WHERE account_id = ? AND mailbox_key = ? AND remote_id \(hasServerCopy ? "!=" : "=") local_id;
             """)
             defer { sqlite3_finalize(statement) }
             bind(accountID, to: statement, at: 1)
             bind(mailboxKey, to: statement, at: 2)
-            bind(idOrRemoteID, to: statement, at: 3)
-            bind(idOrRemoteID, to: statement, at: 4)
-            let step = sqlite3_step(statement)
-            if step == SQLITE_DONE { return nil }
-            guard step == SQLITE_ROW, let rawData = blob(statement, column: 0) else {
-                throw MicrosoftGraphAccountStoreError.malformedStoredRecord
+            var records: [MicrosoftGraphStagedDraft] = []
+            var step = sqlite3_step(statement)
+            while step == SQLITE_ROW {
+                // One damaged row must not hide the other drafts.
+                if let record = try? decodeStagedDraftRow(statement), (record.draft.remoteID != nil) == hasServerCopy {
+                    records.append(record)
+                }
+                step = sqlite3_step(statement)
             }
-            let data = try cipher.open(rawData)
-            guard let draft = try? JSONDecoder().decode(Draft.self, from: data) else {
-                throw MicrosoftGraphAccountStoreError.malformedStoredRecord
-            }
-            return draft
+            guard step == SQLITE_DONE else { throw MicrosoftGraphAccountStoreError.databaseFailure }
+            return records
         }
     }
 
-    public func removeStagedDraft(
+    public func unsyncedDraftCount(accountID: String) async throws -> Int {
+        try validate(accountID)
+        return try lock.withLock {
+            let statement = try prepare(
+                "SELECT draft_json, remote_id = local_id FROM graph_staged_drafts WHERE account_id = ?;"
+            )
+            defer { sqlite3_finalize(statement) }
+            bind(accountID, to: statement, at: 1)
+            var count = 0
+            var step = sqlite3_step(statement)
+            while step == SQLITE_ROW {
+                // A damaged row still counts when the server has no copy of it.
+                let hasNoServerCopy = sqlite3_column_int(statement, 1) != 0
+                if hasNoServerCopy || (try? decodeStagedDraftRow(statement))?.isUnsynced == true { count += 1 }
+                step = sqlite3_step(statement)
+            }
+            guard step == SQLITE_DONE else { throw MicrosoftGraphAccountStoreError.databaseFailure }
+            return count
+        }
+    }
+
+    private func readStagedDraft(
         idOrRemoteID: String,
         accountID: String,
         mailboxKey: String
-    ) async throws {
-        try validate(accountID)
-        try validate(mailboxKey)
-        try validate(idOrRemoteID)
-        try lock.withLock {
-            try execute(
-                "DELETE FROM graph_staged_drafts WHERE account_id = ? AND mailbox_key = ? AND (remote_id = ? OR local_id = ?);",
-                bindings: [.text(accountID), .text(mailboxKey), .text(idOrRemoteID), .text(idOrRemoteID)]
-            )
+    ) throws -> MicrosoftGraphStagedDraft? {
+        let statement = try prepare("""
+        SELECT draft_json FROM graph_staged_drafts
+        WHERE account_id = ? AND mailbox_key = ? AND (remote_id = ? OR local_id = ?)
+        LIMIT 1;
+        """)
+        defer { sqlite3_finalize(statement) }
+        bind(accountID, to: statement, at: 1)
+        bind(mailboxKey, to: statement, at: 2)
+        bind(idOrRemoteID, to: statement, at: 3)
+        bind(idOrRemoteID, to: statement, at: 4)
+        let step = sqlite3_step(statement)
+        if step == SQLITE_DONE { return nil }
+        guard step == SQLITE_ROW else { throw MicrosoftGraphAccountStoreError.malformedStoredRecord }
+        return try decodeStagedDraftRow(statement)
+    }
+
+    private func decodeStagedDraftRow(_ statement: OpaquePointer) throws -> MicrosoftGraphStagedDraft {
+        guard let rawData = blob(statement, column: 0) else {
+            throw MicrosoftGraphAccountStoreError.malformedStoredRecord
         }
+        let data = try cipher.open(rawData)
+        guard let record = try? JSONDecoder().decode(MicrosoftGraphStagedDraft.self, from: data) else {
+            throw MicrosoftGraphAccountStoreError.malformedStoredRecord
+        }
+        return record
     }
 
     public func upsertStagedAttachment(
@@ -1419,7 +1626,7 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
 
     // MARK: Schema & migration
 
-    private func configureAndMigrate() throws {
+    private func configureAndMigrate(onKeyRecovery: ([LocalStoreRecoveryLoss]) -> Void) throws {
         try execute("PRAGMA foreign_keys = ON;")
         if !isInMemory {
             try executeScript("PRAGMA journal_mode = WAL;")
@@ -1443,7 +1650,10 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
                 supported: Self.currentSchemaVersion
             )
         }
-        guard version < Self.currentSchemaVersion else { return }
+        guard version < Self.currentSchemaVersion else {
+            if !isInMemory { recoverFromReplacedKey(database: database, onKeyRecovery: onKeyRecovery) }
+            return
+        }
 
         try begin()
         do {
@@ -1454,6 +1664,89 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
             try? rollback()
             throw error
         }
+    }
+
+    /// Drops cached mail and unreadable compose state when their encryption key is gone.
+    /// Accounts, folders, categories and added shared mailboxes are not encrypted and stay.
+    private func recoverFromReplacedKey(
+        database: OpaquePointer,
+        onKeyRecovery: ([LocalStoreRecoveryLoss]) -> Void
+    ) {
+        let recovery = LocalStoreKeyRecovery(database: database, cipher: cipher)
+        var losses: [LocalStoreRecoveryLoss] = []
+        let recovered = recovery.recoverIfKeyWasReplaced(
+            mayContainEncryptedRows: true,
+            columns: [
+                .init("graph_messages", "header_json"),
+                .init("graph_staged_drafts", "draft_json"),
+                .init("graph_staged_attachments", "filename"),
+                .init("graph_bodies", "body_json"),
+                .init("graph_raw_sources", "raw_data"),
+                .init("graph_staged_attachments", "data"),
+                .init("graph_attachments", "data")
+            ]
+        ) {
+            // A failed save leaves a draft that exists only here, with its local ID in place of the remote one.
+            let drafts = try recovery.deleteUnreadableRows(
+                table: "graph_staged_drafts", encryptedColumns: ["draft_json"],
+                returning: ["account_id", "local_id", "remote_id", "mailbox_key"]
+            )
+            let attachments = try recovery.deleteUnreadableRows(
+                table: "graph_staged_attachments", encryptedColumns: ["filename", "data"],
+                returning: ["account_id", "draft_id", "remote_attachment_id"]
+            )
+            losses = try recoveryLosses(drafts: drafts, unsentAttachments: attachments.filter { $0[2] == nil })
+            // The folder link stays with its folders. A message link would skip the discarded mail.
+            try executeScript("""
+            DELETE FROM graph_messages;
+            DELETE FROM graph_bodies;
+            DELETE FROM graph_raw_sources;
+            DELETE FROM graph_attachments;
+            DELETE FROM graph_delta_links WHERE scope_key != '\(Self.folderDeltaScopeKey)';
+            """)
+        }
+        if recovered { onKeyRecovery(losses) }
+    }
+
+    /// Counts each lost draft once per account, also when both its text and its attachments are gone.
+    private func recoveryLosses(
+        drafts: [[String?]],
+        unsentAttachments: [[String?]]
+    ) throws -> [LocalStoreRecoveryLoss] {
+        var localDrafts: [String: Set<String?>] = [:]
+        var savedDrafts: [String: Set<String?>] = [:]
+        for row in drafts {
+            guard let accountID = row[0], let remoteID = row[2] else { continue }
+            if row[1] == remoteID {
+                localDrafts[accountID, default: []].insert(row[1])
+            } else if try isMessageCached(remoteID, accountID: accountID, mailboxKey: row[3] ?? "") {
+                // The stored text of a draft that was sent or deleted elsewhere is no loss.
+                savedDrafts[accountID, default: []].insert(row[1])
+            }
+        }
+        for row in unsentAttachments {
+            localDrafts[row[0] ?? "", default: []].insert(row[1])
+        }
+        return Set(localDrafts.keys).union(savedDrafts.keys).sorted().map { accountID in
+            let prefix = "\(BrevAccount.microsoftGraphBackendIdentifier):"
+            let local = localDrafts[accountID] ?? []
+            return LocalStoreRecoveryLoss(
+                accountName: accountID.hasPrefix(prefix) ? String(accountID.dropFirst(prefix.count)) : accountID,
+                localDrafts: local.count,
+                savedDrafts: savedDrafts[accountID]?.subtracting(local).count ?? 0
+            )
+        }
+    }
+
+    private func isMessageCached(_ messageID: String, accountID: String, mailboxKey: String) throws -> Bool {
+        let statement = try prepare(
+            "SELECT 1 FROM graph_messages WHERE account_id = ? AND mailbox_key = ? AND message_id = ?;"
+        )
+        defer { sqlite3_finalize(statement) }
+        bind(accountID, to: statement, at: 1)
+        bind(mailboxKey, to: statement, at: 2)
+        bind(messageID, to: statement, at: 3)
+        return sqlite3_step(statement) == SQLITE_ROW
     }
 
     private static let schemaSQL = """
@@ -1597,6 +1890,16 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
 
     private static func messageDeltaScopeKey(_ folderID: String) -> String {
         "folder:\(folderID)"
+    }
+
+    // `graph_delta_links` holds one sync value per scope key. Folder IDs and unfinished full syncs share it so
+    // an older Brev build can still open the cache, which a schema version bump would prevent.
+    private static func unlistedMessagesScopeKey(_ folderID: String) -> String {
+        "unlisted:\(folderID)"
+    }
+
+    private static func wellKnownFolderScopeKey(_ name: String) -> String {
+        "wellknown:\(name)"
     }
 
     private func explainPlan(_ sql: String) throws -> [String] {
@@ -1805,23 +2108,36 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         }
     }
 
-    private func decodeHeaderRows(from statement: OpaquePointer) throws -> [MessageHeader] {
-        let decoder = JSONDecoder()
-        var headers: [MessageHeader] = []
+    private func collectHeaderBlobs(from statement: OpaquePointer) throws -> [Data] {
+        var blobs: [Data] = []
         var step = sqlite3_step(statement)
         while step == SQLITE_ROW {
             guard let rawData = blob(statement, column: 0) else {
                 throw MicrosoftGraphAccountStoreError.malformedStoredRecord
             }
+            blobs.append(rawData)
+            step = sqlite3_step(statement)
+        }
+        guard step == SQLITE_DONE else { throw MicrosoftGraphAccountStoreError.databaseFailure }
+        return blobs
+    }
+
+    private func decodeHeaderBlobs(_ blobs: [Data]) throws -> [MessageHeader] {
+        let decoder = JSONDecoder()
+        var headers: [MessageHeader] = []
+        headers.reserveCapacity(blobs.count)
+        for rawData in blobs {
             let data = try cipher.open(rawData)
             guard let header = try? decoder.decode(MessageHeader.self, from: data) else {
                 throw MicrosoftGraphAccountStoreError.malformedStoredRecord
             }
             headers.append(header)
-            step = sqlite3_step(statement)
         }
-        guard step == SQLITE_DONE else { throw MicrosoftGraphAccountStoreError.databaseFailure }
         return headers
+    }
+
+    private func decodeHeaderRows(from statement: OpaquePointer) throws -> [MessageHeader] {
+        try decodeHeaderBlobs(collectHeaderBlobs(from: statement))
     }
 
     private func begin() throws {
@@ -1836,10 +2152,10 @@ public final class SQLiteMicrosoftGraphAccountStore: MicrosoftGraphAccountStore,
         try execute("ROLLBACK;")
     }
 
-    private func prepare(_ sql: String) throws -> OpaquePointer {
-        guard let database else { throw MicrosoftGraphAccountStoreError.databaseFailure }
+    private func prepare(_ sql: String, on connection: OpaquePointer? = nil) throws -> OpaquePointer {
+        guard let target = connection ?? database else { throw MicrosoftGraphAccountStoreError.databaseFailure }
         var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+        guard sqlite3_prepare_v2(target, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
             throw MicrosoftGraphAccountStoreError.databaseFailure
         }
         return statement

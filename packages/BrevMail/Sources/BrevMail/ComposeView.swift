@@ -88,6 +88,16 @@ private struct ComposeAttachmentRetryRequiredError: LocalizedError {
     }
 }
 
+/// The account no longer has a file of this message, and staging it again did not help.
+private struct ComposeMissingFileError: LocalizedError {
+    var errorDescription: String? {
+        String(
+            localized: "An image or attachment in this message is no longer on this device. Remove it, add it again and try once more.",
+            bundle: .module
+        )
+    }
+}
+
 enum ComposeRichTextCommand: CaseIterable {
     case bold
     case italic
@@ -273,6 +283,7 @@ public struct ComposeView: View {
     private let prefill: ComposePrefill?
     private let recoveredDraft: ComposeDraftRecoverySnapshot?
     private let recoveryDefaults: UserDefaults
+    private let openDrafts: ComposeOpenDrafts
     private let existingDraftIsServerSourced: Bool
     /// The already-saved draft this compose session re-opened, when present.
     /// Threading metadata and scheduled send are carried forward on save;
@@ -321,21 +332,40 @@ public struct ComposeView: View {
     @State private var showFrom = false
     @State private var subject = ""
     @State private var editorBody = ComposeEditorBody(text: "", html: nil)
+    @State private var bodyEditRevision: UInt64 = 0
+    @State private var autoSaveCoalesceTask: Task<Void, Never>?
+    @State private var hasUnreconciledBodyEdit = false
     private var bodyText: String {
         get { editorBody.text }
-        nonmutating set { editorBody.text = newValue }
+        nonmutating set {
+            editorBody.text = newValue
+            bodyEditRevision &+= 1
+            hasUnreconciledBodyEdit = true
+        }
     }
 
     private var bodyHTML: String? {
         get { editorBody.html }
-        nonmutating set { editorBody.html = newValue }
+        nonmutating set {
+            editorBody.html = newValue
+            bodyEditRevision &+= 1
+        }
     }
 
-    @State private var bodySelection: ComposeBodyTextSelection?
-    @State private var bodyInsertionPoint: ComposeBodyInsertionPoint?
+    @State private var cursorBox = ComposeBodyCursorBox()
+    private var bodySelection: ComposeBodyTextSelection? {
+        get { cursorBox.selection }
+        nonmutating set { cursorBox.setSelection(newValue) }
+    }
+
+    private var bodyInsertionPoint: ComposeBodyInsertionPoint? {
+        get { cursorBox.insertionPoint }
+        nonmutating set { cursorBox.insertionPoint = newValue }
+    }
+
     @State private var isSending = false
     @State private var isSavingDraft = false
-    @State private var errorMessage: String?
+    @State private(set) var errorMessage: String?
     @State private var draftID = UUID().uuidString
     @State private var savedDraftRemoteID: String?
     @State private var hasCompletedExplicitOperation = false
@@ -343,6 +373,8 @@ public struct ComposeView: View {
     @State private var nextComposeOperationRequestID = 0
     @State private var activeComposeOperationRequest: ComposeOperationRequest?
     @State private var pendingAttachments: [PendingAttachment] = []
+    /// The original message's files that a forward does not have yet.
+    @State private var forwardedFiles: ComposeForwardedFiles
     @State private var didImportPrefillAttachments = false
     @State private var isPickingFile = false
     @State private var insertFileInline = false
@@ -366,6 +398,8 @@ public struct ComposeView: View {
     @State private var provisionalSignedBody: String?
     /// Read-only quoted-original region of the body for reply/forward sessions.
     @State private var quoteProtection: ComposeQuoteProtection?
+    /// The text Brev quoted in a new reply or forward. Anything else in the body is the user's.
+    @State private var quotedOriginal: String?
     @State private var isQuotedBodyUpgradePending: Bool
     @State private var pendingSendGuardWarning: ComposeSendGuardWarning?
     @State private var signMessage: Bool
@@ -392,6 +426,7 @@ public struct ComposeView: View {
     /// formatting, attachments, options), for the Mac close.
     @State private var closeBaseline: ComposeCloseBaseline?
     #if os(iOS)
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showsCancelOptions = false
     @State private var showsDiscardConfirmation = false
     @State private var isAttachPhotoPickerPresented = false
@@ -426,14 +461,63 @@ public struct ComposeView: View {
     /// dismissal saves can serialize behind an in-flight autosave, reuse its
     /// remote draft ID, and read staged inline IDs even after SwiftUI detaches
     /// `@State` in `.onDisappear`.
-    private final class InlineAttachmentSessionState {
+    private final class InlineAttachmentSessionState: ComposeDraftHolder {
         var isDismissalSaveInFlight = false
         // The tracked save owns recovery cleanup even if it finishes before onDisappear.
         var dismissalOwnsRecovery = false
+        /// The editor went away; a save still running then does its cleanup.
+        var isEditorGone = false
+        /// Saves, sends and deletes of the draft that still run.
+        var runningWrites = 0
+        #if os(macOS)
+        weak var window: NSWindow?
+        #endif
         var staged: [String: ComposeStagedInlineAttachment] = [:]
+        /// The new ID of each file that was staged again because the account no longer had it.
+        var restagedIDs: [String: String] = [:]
+        /// The original message, loaded once for the quote and the files of a forward.
+        var quotedOriginalTask: Task<MessageBody?, Never>?
+        /// The files of a compose that closed, for its closing saves: files of the original message that arrive
+        /// later are added, and a file that is in the draft already is not uploaded again.
+        var closingFiles: [PendingAttachment] = []
         var activeAutoSaveTask: Task<Void, Never>?
         var latestSavedRemoteID: String?
+        /// A save or send handed the draft to the account. A failed one counts too: the account can keep its text.
         var attemptedPersistence = false
+        /// What the account holds now, for the decision whether anything is left to save.
+        var accountCopy = ComposeAccountCopy.asOpened
+        /// What this compose opened, last saved or tried to write since. The account can keep a failed
+        /// write too. Any other stored version comes from another mail app.
+        var knownVersions: [Draft] = []
+
+        /// This compose wrote its draft, tried to, or is writing it.
+        var hasWrittenDraft: Bool {
+            attemptedPersistence || activeAutoSaveTask != nil
+        }
+
+        /// The ID the account now has for the file first staged as `id`.
+        func currentAttachmentID(_ id: String) -> String {
+            var id = id
+            while let newer = restagedIDs[id] {
+                id = newer
+            }
+            return id
+        }
+
+        func markClosingFileUploaded(id: PendingAttachment.ID, remoteID: String) {
+            guard let index = closingFiles.firstIndex(where: { $0.id == id }) else { return }
+            closingFiles[index] = ComposeAttachmentUploadState.markUploaded(closingFiles[index], remoteID: remoteID)
+        }
+
+        /// Only on the Mac. An iPhone shows one composer, and iPadOS arranges its own windows.
+        @MainActor
+        func bringForward() {
+            #if os(macOS)
+            guard let window, window.isVisible || window.isMiniaturized else { return }
+            window.deminiaturize(nil)
+            window.makeKeyAndOrderFront(nil)
+            #endif
+        }
     }
 
     /// Synchronously captured editor/draft state at `close()` time so a dismissal
@@ -443,7 +527,6 @@ public struct ComposeView: View {
         let draft: Draft
         let cidSourceHTML: String
         let activeCIDs: Set<String>
-        let pendingAttachments: [PendingAttachment]
     }
 
     // #251 Rich-compose: inline images + link sheet
@@ -451,7 +534,6 @@ public struct ComposeView: View {
     /// Passed down into `ComposeBodyEditor` so the Coordinator can stage images.
     @State private var inlineImageRegistry = ComposeInlineImageRegistry()
     @State private var inlineAttachmentSession = InlineAttachmentSessionState()
-    @State private var hasSavedDraftInSession = false
     /// Bridges the mounted platform editor so save/send can publish the latest
     /// coalesced HTML snapshot before building a draft.
     @State private var htmlPublicationFlushBox = ComposeHTMLPublicationFlushBox()
@@ -621,6 +703,8 @@ public struct ComposeView: View {
         driveFeature: GoogleDriveFeature? = nil,
         /// Where new-message recovery records live; tests pass an isolated suite.
         recoveryDefaults: UserDefaults = .standard,
+        /// The drafts open in any window; tests pass a list of their own.
+        openDrafts: ComposeOpenDrafts? = nil,
         hostStyle: ComposeHostStyle = .window,
         /// An AI Writer preview to show at once; snapshot tests use it.
         initialAIPreview: ComposeAIPreviewState? = nil,
@@ -630,6 +714,7 @@ public struct ComposeView: View {
         onCompletion: @escaping (ComposeCompletion, MailSourceID?) async -> Void = { _, _ in }
     ) {
         self.recoveryDefaults = recoveryDefaults
+        self.openDrafts = openDrafts ?? .shared
         self.hostStyle = hostStyle
         _aiPreview = State(initialValue: initialAIPreview)
         let fallbackSenderOption = Self.fallbackSenderOption(
@@ -671,6 +756,10 @@ public struct ComposeView: View {
         _isDraftRestorationPending = State(initialValue: existingDraft != nil || recoveredDraft != nil)
         _pendingAttachments = State(initialValue: draftRestorationError == nil && existingDraft != nil
             ? ComposeDraftRestoration.pendingAttachments(from: existingDraftAttachments) : [])
+        // A saved or recovered forward has its own files, without those the user removed.
+        _forwardedFiles = State(initialValue: ComposeForwardedFiles(
+            of: existingDraft == nil && recoveredDraft == nil ? forwardingFrom : nil
+        ))
         _errorMessage = State(initialValue: draftRestorationError)
         self.aiBackend = aiBackend
         self.backendSupportsAIWriter = backendSupportsAIWriter ?? backend.capabilities.contains(.aiWriter)
@@ -693,14 +782,13 @@ public struct ComposeView: View {
             ))
             _subject = State(initialValue: ComposeReplyFormatter.subject(for: replyingTo.subject))
             let placement = ComposeReplyQuotePlacement.load()
+            let replyBody = ComposeReplyFormatter.body(for: replyingTo, placement: placement)
             initialBodyText = ComposeReplyPrefillPolicy.bodyText(
                 prefillBodyText: prefill?.bodyText,
-                replyBody: ComposeReplyFormatter.body(
-                    for: replyingTo,
-                    placement: placement
-                ),
+                replyBody: replyBody,
                 placement: placement
             )
+            _quotedOriginal = State(initialValue: replyBody.trimmingCharacters(in: .whitespacesAndNewlines))
             _quoteProtection = State(initialValue: ComposeQuoteProtection(
                 marker: ComposeReplyFormatter.quoteMarker(for: replyingTo),
                 edge: placement == .belowReply ? .bottom : .top
@@ -708,6 +796,7 @@ public struct ComposeView: View {
         } else if let forwardingFrom {
             _subject = State(initialValue: ComposeForwardFormatter.subject(for: forwardingFrom.subject))
             initialBodyText = ComposeForwardFormatter.body(for: forwardingFrom)
+            _quotedOriginal = State(initialValue: initialBodyText.trimmingCharacters(in: .whitespacesAndNewlines))
             _quoteProtection = State(initialValue: ComposeQuoteProtection(
                 marker: ComposeForwardFormatter.quoteMarker,
                 edge: .bottom
@@ -812,6 +901,9 @@ public struct ComposeView: View {
             // that window, retitle it or take over its toolbar.
             .modifier(ComposeWindowTranslucency(isEnabled: hostStyle == .window))
         #if os(macOS)
+            // Tab reaches the banner's button only when keyboard navigation is on in System Settings.
+            .onExitCommand(perform: shownErrorMessage == nil ? nil : dismissError)
+            .background(ComposeWindowReader { [inlineAttachmentSession] in inlineAttachmentSession.window = $0 })
             .background {
                 if hostStyle == .window {
                     ZStack {
@@ -858,6 +950,7 @@ public struct ComposeView: View {
                 await upgradeQuotedOriginalBodyIfNeeded()
             }
             .task {
+                loadForwardedFiles()
                 await importPrefillAttachmentsIfNeeded()
             }
             .task(id: activeComposeSourceID) {
@@ -896,9 +989,15 @@ public struct ComposeView: View {
                 )
                 .brevSheetAppearance(theme)
             }
-            .onAppear { captureDismissalBaselineIfNeeded() }
+            .onAppear {
+                inlineAttachmentSession.isEditorGone = false
+                // A draft that another window has is refused when it is restored.
+                if draftRestorationError == nil { try? claimDraft() }
+                captureDismissalBaselineIfNeeded()
+            }
             .task { await applyInitialFocusIfNeeded() }
             .onDisappear {
+                inlineAttachmentSession.isEditorGone = true
                 if let request = inlineImageRegistry.pendingImport { inlineImageRegistry.finishImport(request) }
                 // A dismissed editor ends recovery only after restoration succeeded.
                 // If `close()` started a dismissal save, keep inline-image state
@@ -907,23 +1006,26 @@ public struct ComposeView: View {
                     if !inlineAttachmentSession.dismissalOwnsRecovery {
                         forgetNewMessageRecovery(draftID: draftID, remoteID: savedDraftRemoteID)
                     }
-                    invalidateComposeOperation()
-                    cleanupInlineImageSession()
+                    endComposeSession()
                 }
                 cancelDraftRestoration()
                 cancelAutoSaveDraftTask()
                 pendingUndoSendTask?.cancel()
             }
-            .onChange(of: autoSaveFingerprint) {
-                closeBaseline?.observe(autoSaveFingerprint)
-                scheduleAutoSaveAfterInactivity()
+            .onChange(of: autoSaveTriggerToken) {
+                scheduleCoalescedAutoSaveObservation()
             }
             .modifier(ComposeFileImporter(
                 isPickingFile: $isPickingFile,
                 insertImage: insertFileInline,
                 handleFilePick: handleFilePick
             ))
-            .brevComposeHandoff(payload: composeHandoffPayload, backend: selectedComposeBackend)
+            .brevComposeHandoff(
+                revision: handoffRevisionToken,
+                backend: selectedComposeBackend
+            ) {
+                composeHandoffPayload
+            }
             .modifier(ComposeAIConsentAlert(
                 showAIConsent: $showAIConsent,
                 aiEnabled: $aiEnabled,
@@ -942,6 +1044,9 @@ public struct ComposeView: View {
             }
         #if os(iOS)
         return content
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { handleEnteredBackground() }
+            }
             .photosPicker(
                 isPresented: $isInlineImagePickerPresented,
                 selection: $selectedInlineImageItem,
@@ -1247,17 +1352,27 @@ public struct ComposeView: View {
         )
     }
 
+    private var shownErrorMessage: String? {
+        guard let message = currentErrorMessage, message != activeUnsupportedBackendSecurityWarning,
+              ComposePresentation.showsErrorBanner(errorMessage: message, restorationError: draftRestorationError)
+        else { return nil }
+        return message
+    }
+
+    private func dismissError() {
+        errorMessage = nil
+        forwardedFiles.dismissRefusal()
+    }
+
     @ViewBuilder
     private var errorBanner: some View {
-        if let errorMessage,
-           errorMessage != activeUnsupportedBackendSecurityWarning,
-           ComposePresentation.showsErrorBanner(errorMessage: errorMessage, restorationError: draftRestorationError) {
+        if let errorMessage = shownErrorMessage {
             let status = ComposePresentation.errorStatus(errorMessage)
             BrevDivider()
             BrevInlineStatus(
                 message: status.message,
                 tone: status.tone.inlineStatusTone,
-                onDismiss: status.isDismissible ? { self.errorMessage = nil } : nil,
+                onDismiss: status.isDismissible ? dismissError : nil,
                 lineLimit: status.lineLimit
             )
         }
@@ -1667,7 +1782,7 @@ public struct ComposeView: View {
     /// iOS Mail's Cancel dismiss control (circular Liquid Glass `xmark` on iOS 26+,
     /// text "Cancel" fallback on earlier OS / Reduce Transparency). On a dirty draft
     /// it asks Delete Draft / Save Draft; a clean draft just closes.
-    private var cancelButton: some View {
+    var cancelButton: some View {
         #if os(iOS)
         let usesGlass = ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
         let circleDiameter = ComposeLayoutPolicy.sendButtonVisualDiameter(for: composeLayoutPlatform)
@@ -1699,6 +1814,7 @@ public struct ComposeView: View {
         .accessibilityLabel(String(localized: "Cancel", bundle: .module))
         .disabled(isBusy || pendingUndoSendTask != nil)
         .keyboardShortcut(.cancelAction)
+        .composeLargeContentViewer(String(localized: "Cancel", bundle: .module), systemImage: "xmark")
         .confirmationDialog(
             Text("Draft options", bundle: .module),
             isPresented: $showsCancelOptions,
@@ -1735,16 +1851,46 @@ public struct ComposeView: View {
     private var dismissalState: ComposeDismissalState {
         ComposeDismissalState(
             isDirty: isDirtyForDismissal,
+            hasEdits: isEdited,
             isBusy: isBusy,
             isUndoSendPending: pendingUndoSendTask != nil || isStartingImmediateSend,
             hasCompletedExplicitOperation: hasCompletedExplicitOperation
         )
     }
 
+    /// The account can hold something else than what is on screen. The Mac
+    /// close, Cancel, leaving Brev and the autosave all ask this.
     private var isDirtyForDismissal: Bool {
-        guard !restorationBlocksWork else { return false }
-        guard let dismissalBaseline else { return false }
-        if ComposeDismissalPolicy.isDirty(current: currentDismissalContent, baseline: dismissalBaseline) { return true }
+        guard !restorationBlocksWork, dismissalBaseline != nil else { return false }
+        // An autosave that still stages files has not read the text it will write.
+        if inlineAttachmentSession.activeAutoSaveTask != nil { return true }
+        // While a body keystroke is coalescing inside the 250 ms debounce window,
+        // avoid running full-body SHA-256 on every keystroke for interactiveDismissDisabled.
+        if cachedBodyDirtyFlag && hasUnreconciledBodyEdit { return true }
+        return inlineAttachmentSession.accountCopy.differs(
+            from: ComposeAccountCopy.Version(
+                screen: autoSaveFingerprint,
+                attachmentIDs: Set(currentAttachmentIDs)
+            ),
+            isEdited: isEdited,
+            hasUnsentFiles: pendingAttachments.contains { $0.uploadedAttachmentID == nil }
+                || !forwardedFiles.missing.isEmpty || inlineImageRegistry.pendingImport != nil
+        )
+    }
+
+    @State private var cachedBodyDirtyFlag = false
+
+    /// The screen differs from what this compose opened with.
+    private var isEdited: Bool {
+        guard !restorationBlocksWork, let dismissalBaseline else { return false }
+        if cachedBodyDirtyFlag && hasUnreconciledBodyEdit {
+            return true
+        }
+        return computeExactIsDirtyForDismissal(baseline: dismissalBaseline)
+    }
+
+    private func computeExactIsDirtyForDismissal(baseline: ComposeDismissalContent) -> Bool {
+        if ComposeDismissalPolicy.isDirty(current: currentDismissalContent, baseline: baseline) { return true }
         #if os(iOS)
         guard canSave || hasPersistedDraft else { return false }
         #endif
@@ -1753,8 +1899,19 @@ public struct ComposeView: View {
 
     /// Flush before deciding to close. Formatting may still be waiting for the editor's next HTML publication.
     func flushedDismissalState() -> ComposeDismissalState {
+        let hadPendingCoalesce = autoSaveCoalesceTask != nil
+        autoSaveCoalesceTask?.cancel()
+        autoSaveCoalesceTask = nil
         htmlPublicationFlushBox.performFlush()
-        closeBaseline?.observe(autoSaveFingerprint)
+        let fingerprint = autoSaveFingerprint
+        closeBaseline?.observe(fingerprint)
+        hasUnreconciledBodyEdit = false
+        if let dismissalBaseline {
+            cachedBodyDirtyFlag = computeExactIsDirtyForDismissal(baseline: dismissalBaseline)
+        }
+        if hadPendingCoalesce {
+            scheduleAutoSaveAfterInactivity()
+        }
         return dismissalState
     }
 
@@ -1772,20 +1929,63 @@ public struct ComposeView: View {
             break
         }
     }
+
+    /// iOS can end Brev at any time in the background. Edits are saved as a
+    /// draft now, and an undo-send countdown stops: the message stays here as a
+    /// draft instead of being cut off mid-send.
+    private func handleEnteredBackground() {
+        switch ComposeDismissalPolicy.backgroundDecision(
+            for: flushedDismissalState(),
+            isSendingOrSaving: isSending || isSavingDraft || isStartingImmediateSend
+        ) {
+        case .doNothing:
+            return
+        case .finishRunningOperation:
+            break
+        case .cancelCountdownThenSave:
+            cancelUndoSend()
+            draftRecoveryNotice = .sendStoppedInBackground
+            ComposeDismissalSaveTracker.shared.track { await saveForBackground() }
+        case .save:
+            ComposeDismissalSaveTracker.shared.track { await saveForBackground() }
+        }
+        ComposeBackgroundTime.finishPendingSaves()
+    }
     #endif
+
+    /// Saves what the message has now, because iOS may end Brev before the files of a forward arrive. Each
+    /// file is added when it does. Only iOS calls this; tests also run it on the Mac.
+    func saveForBackground() async {
+        cancelAutoSaveDraftTask()
+        // A file or the full quote that arrives during a save stops that save, so the next one follows at once.
+        var arrivals: [String] { pendingAttachments.map(\.id.uuidString) + [quotedOriginal ?? ""] }
+        var saved: [String]?
+        repeat {
+            // An autosave already writing finishes first: this save then reuses its
+            // remote ID, or finds nothing left to add.
+            await inlineAttachmentSession.activeAutoSaveTask?.value
+            while arrivals != saved {
+                guard !isDismissalSaveInFlight, !hasCompletedExplicitOperation, !isStoredAsShown else { return }
+                saved = arrivals
+                await autoSaveDraft(requireApplicableResponse: true, dismissalSnapshot: nil, isLastChance: true)
+            }
+        } while await forwardedFiles.finishNextFile()
+    }
 
     #if os(macOS)
     /// The toolbar's Close and the window's close button, Command-W and
     /// File > Close (before the window closes) land here. Edits are saved as a
-    /// draft; an untouched compose closes without leaving one.
-    /// Quitting Brev and closing the main window land here with `.teardown`.
-    /// - Returns: Whether the compose closed.
+    /// draft first, and the compose closes itself once Drafts holds it; an
+    /// untouched compose closes without leaving a draft.
+    /// Quitting Brev and closing the main window land here with `.teardown`,
+    /// which closes at once and saves behind the close.
+    /// - Returns: Whether the compose closed. `false` while its save runs.
     @discardableResult
     func handleMacCloseRequest(_ reason: ComposeMacCloseReason = .window) -> Bool {
         switch ComposeDismissalPolicy.macCloseDecision(
             for: flushedDismissalState(),
             isSendingOrSaving: isSending || isSavingDraft || isStartingImmediateSend,
-            hasWrittenDraftInSession: hasWrittenDraftForMacClose,
+            isUnsavedRecovery: isUnsavedRecovery,
             reason: reason
         ) {
         case .ignore:
@@ -1794,32 +1994,45 @@ public struct ComposeView: View {
             // Skip the close-time autosave, as iOS Cancel does on a clean draft.
             hasCompletedExplicitOperation = true
             close()
-        case .saveAndClose:
-            // The window can still veto a close while a file needs uploading.
-            // Leave the retry controls available if the provider refuses it.
-            if reason == .window,
-               hasFailedAttachment || !ComposeAttachmentUploadState.attachmentsNeedingUpload(pendingAttachments).isEmpty {
-                Task { @MainActor in await saveDraft() }
-                return false
+        case .saveThenClose:
+            // Nothing a draft could hold, or a draft that never loaded.
+            guard !restorationBlocksWork, hasContentToSave || hasPersistedDraft else {
+                close()
+                return true
             }
-            close(savingWhileBusy: reason == .teardown)
+            // An image still being read is not in the message yet.
+            guard inlineImageRegistry.pendingImport == nil else { return false }
+            Task { @MainActor in await saveDraft(isClosing: true) }
+            return false
+        case .saveAndClose:
+            close(savingWhileBusy: true)
         case .cancelCountdownThenSaveAndClose:
             cancelUndoSend()
+            hasCompletedExplicitOperation = isStoredAsShown
             close(savingWhileBusy: true)
         }
         return true
     }
-
-    /// An autosave or save wrote, or is writing, this compose's draft. A
-    /// recovered message counts too: it is saved on close even when untouched,
-    /// so it keeps a draft after its crash-recovery record is forgotten.
-    private var hasWrittenDraftForMacClose: Bool {
-        hasSavedDraftInSession
-            || inlineAttachmentSession.activeAutoSaveTask != nil
-            || inlineAttachmentSession.latestSavedRemoteID != nil
-            || isRecoverySession
-    }
     #endif
+
+    /// A recovered message is saved on close even when untouched, so it keeps
+    /// a draft after its crash-recovery record is forgotten. One save is enough.
+    private var isUnsavedRecovery: Bool {
+        isRecoverySession && inlineAttachmentSession.accountCopy == .asOpened
+    }
+
+    /// The account has the draft this compose opened, and the compose has not let go of it.
+    private var holdsOpenedDraft: Bool {
+        restoredDraft?.id == draftID
+    }
+
+    /// The account already has the draft as the screen shows it. A reopened
+    /// draft that nobody changed here is then never written on its own: the
+    /// account may hold a newer version from another mail app.
+    private var isStoredAsShown: Bool {
+        !isDirtyForDismissal && !isUnsavedRecovery
+            && (holdsOpenedDraft || inlineAttachmentSession.accountCopy != .asOpened)
+    }
 
     private var currentDismissalContent: ComposeDismissalContent {
         ComposeDismissalContent(
@@ -1830,6 +2043,7 @@ public struct ComposeView: View {
             userBody: ComposeDismissalContent.userBody(
                 from: bodyText,
                 quoteProtection: quoteProtection,
+                quotedOriginal: quotedOriginal,
                 managedSignatureBody: insertedSignatureBody
             ),
             attachmentCount: pendingAttachments.count
@@ -1859,6 +2073,10 @@ public struct ComposeView: View {
             carriesQuickReplyText: replyingTo != nil && restoredDraft == nil && prefill?.bodyText.isEmpty == false
         )
         closeBaseline = ComposeCloseBaseline(autoSaveFingerprint)
+        hasUnreconciledBodyEdit = false
+        if let dismissalBaseline {
+            cachedBodyDirtyFlag = computeExactIsDirtyForDismissal(baseline: dismissalBaseline)
+        }
     }
 
     #if os(iOS)
@@ -1920,7 +2138,7 @@ public struct ComposeView: View {
         }
         .menuStyle(.borderlessButton)
         .disabled(aiWriterMenuDisabled)
-        .opacity(aiWriterMenuDisabled ? 0.45 : 1)
+        .brevDisabledFade(aiWriterMenuDisabled)
         .accessibilityLabel(ComposeToolbarAction.aiWriter.accessibilityLabel)
 
         if usesGlass {
@@ -1982,7 +2200,7 @@ public struct ComposeView: View {
         }
         .menuStyle(.borderlessButton)
         .disabled(isInteractionBlocked)
-        .opacity(isInteractionBlocked ? 0.45 : 1)
+        .brevDisabledFade(isInteractionBlocked)
         .accessibilityLabel(ComposeToolbarAction.attach.accessibilityLabel)
         .photosPicker(
             isPresented: $isAttachPhotoPickerPresented,
@@ -2311,9 +2529,8 @@ public struct ComposeView: View {
         Button(action: action) {
             toolbarControlIcon(systemImage)
         }
-        .buttonStyle(.plain)
+        .brevPlainButtonStyle()
         .disabled(isDisabled)
-        .opacity(isDisabled ? 0.45 : 1)
         .accessibilityLabel(label)
         .accessibilityRepresentation {
             Button(label, action: action)
@@ -2386,7 +2603,7 @@ public struct ComposeView: View {
         }
     }
 
-    private var scheduleSendButton: some View {
+    var scheduleSendButton: some View {
         ComposeLaterButtonView(
             isScheduled: scheduledSendDate != nil,
             isEnabled: canPresentScheduleSend,
@@ -2418,7 +2635,7 @@ public struct ComposeView: View {
         isInteractionBlocked || (!canSend && pendingUndoSendTask == nil)
     }
 
-    private func performSendButtonAction() {
+    func performSendButtonAction() {
         guard !isSendButtonDisabled else { return }
         if pendingUndoSendTask != nil {
             cancelUndoSend()
@@ -2430,6 +2647,7 @@ public struct ComposeView: View {
     /// Runs the security and send-warning checks before the Undo Send
     /// countdown, so a warning never follows the countdown (`ComposeSendStart`).
     private func startSend(bypassingSendGuard: Bool) {
+        guard !refusesWithoutForwardedFiles() else { return }
         if let securityWarning = sendSecurityWarning() {
             errorMessage = securityWarning
             return
@@ -2451,7 +2669,7 @@ public struct ComposeView: View {
         )
     }
 
-    private var sendButton: some View {
+    var sendButton: some View {
         let isDisabled = isSendButtonDisabled
         let usesGlass = ComposeLiquidGlass.isEnabled(reduceTransparency: reduceTransparency)
         return Button(action: performSendButtonAction) {
@@ -2527,6 +2745,12 @@ public struct ComposeView: View {
                 pendingUndoSendTask != nil
                     ? String(localized: "Cancel Send", bundle: .module)
                     : sendButtonLabel
+            )
+            .composeLargeContentViewer(
+                pendingUndoSendTask != nil
+                    ? String(localized: "Cancel Send", bundle: .module)
+                    : sendButtonLabel,
+                systemImage: "paperplane.fill"
             )
     }
 
@@ -2910,8 +3134,9 @@ public struct ComposeView: View {
         senderOptions.count > 1
     }
 
+    /// A chosen alias also counts when the account no longer has any, so the user can go back to the main address.
     private var hasAliasOptions: Bool {
-        selectedComposeBackend.capabilities.contains(.aliases) && !aliases.isEmpty
+        selectedAliasID != nil || selectedComposeBackend.capabilities.contains(.aliases) && !aliases.isEmpty
     }
 
     private var shouldShowFromPicker: Bool {
@@ -3133,12 +3358,15 @@ public struct ComposeView: View {
 
     @ViewBuilder
     private var attachmentsList: some View {
-        if !pendingAttachments.isEmpty {
+        if !pendingAttachments.isEmpty || !forwardedFiles.rows.isEmpty {
             ComposeAttachmentRows(
                 attachments: pendingAttachments,
                 retry: retryAttachmentUpload,
-                remove: { attachment in pendingAttachments.removeAll { $0.id == attachment.id } },
-                onFailure: { errorMessage = $0 }
+                remove: removeAttachment,
+                onFailure: { errorMessage = $0 },
+                forwarded: forwardedFiles.rows,
+                retryForwarded: retryForwardedFile,
+                removeForwarded: removeForwardedFile
             )
             BrevDivider()
         }
@@ -3228,10 +3456,32 @@ public struct ComposeView: View {
 
     private var composeBodyEditor: some View {
         ComposeBodyEditor(
-            text: $editorBody.text,
-            richHTML: $editorBody.html,
-            selection: $bodySelection,
-            insertionPoint: $bodyInsertionPoint,
+            text: Binding(
+                get: { editorBody.text },
+                set: { newValue in
+                    editorBody.text = newValue
+                    bodyEditRevision &+= 1
+                    hasUnreconciledBodyEdit = true
+                    if !cachedBodyDirtyFlag, let dismissalBaseline {
+                        cachedBodyDirtyFlag = computeExactIsDirtyForDismissal(baseline: dismissalBaseline)
+                    }
+                }
+            ),
+            richHTML: Binding(
+                get: { editorBody.html },
+                set: { newValue in
+                    editorBody.html = newValue
+                    bodyEditRevision &+= 1
+                }
+            ),
+            selection: Binding(
+                get: { cursorBox.selection },
+                set: { cursorBox.setSelection($0) }
+            ),
+            insertionPoint: Binding(
+                get: { cursorBox.insertionPoint },
+                set: { cursorBox.insertionPoint = $0 }
+            ),
             bodyFormat: composeBodyFormat,
             appearance: bodyAppearance,
             htmlPublicationFlushBox: htmlPublicationFlushBox,
@@ -3371,9 +3621,8 @@ public struct ComposeView: View {
                     .frame(height: toolbarMetrics.hitTargetSize)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .brevPlainButtonStyle()
             .disabled(isDisabled)
-            .opacity(isDisabled ? 0.45 : 1)
             .accessibilityLabel(ComposeToolbarAction.format.accessibilityLabel)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .help(ComposeToolbarAction.format.accessibilityLabel)
@@ -3636,46 +3885,48 @@ public struct ComposeView: View {
     }
 
     private func aiPreviewActions(_ preview: ComposeAIPreviewState) -> some View {
-        HStack(spacing: BrevSpacing.sm) {
-            if preview.generatedText != nil {
-                Button(preview.replaceActionTitle) {
-                    applyAIPreview(.replaceTarget)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!canApplyAIPreview(preview, action: .replaceTarget))
+        ObservationScope {
+            HStack(spacing: BrevSpacing.sm) {
+                if preview.generatedText != nil {
+                    Button(preview.replaceActionTitle) {
+                        applyAIPreview(.replaceTarget)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canApplyAIPreview(preview, action: .replaceTarget))
 
-                if preview.applyTarget == .body, bodyInsertionPoint != nil {
-                    Button(String(localized: "Insert at Cursor", bundle: .module)) {
-                        applyAIPreview(.insertAtCursor)
+                    if preview.applyTarget == .body, bodyInsertionPoint != nil {
+                        Button(String(localized: "Insert at Cursor", bundle: .module)) {
+                            applyAIPreview(.insertAtCursor)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(!canApplyAIPreview(preview, action: .insertAtCursor))
+                    }
+
+                    Button(String(localized: "Copy", bundle: .module)) {
+                        if let text = preview.copyText {
+                            copyToPasteboard(text)
+                        }
                     }
                     .buttonStyle(.bordered)
-                    .disabled(!canApplyAIPreview(preview, action: .insertAtCursor))
                 }
 
-                Button(String(localized: "Copy", bundle: .module)) {
-                    if let text = preview.copyText {
-                        copyToPasteboard(text)
-                    }
+                Spacer()
+
+                Button(String(localized: "Try Again", bundle: .module)) {
+                    retryAIPreview(preview)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!preview.canRetry(
+                    currentBodyText: bodyText,
+                    currentSelection: bodySelection,
+                    currentSubject: subject
+                ) || isAIWorking)
+
+                Button(String(localized: "Cancel", bundle: .module)) {
+                    cancelAIPreview()
                 }
                 .buttonStyle(.bordered)
             }
-
-            Spacer()
-
-            Button(String(localized: "Try Again", bundle: .module)) {
-                retryAIPreview(preview)
-            }
-            .buttonStyle(.bordered)
-            .disabled(!preview.canRetry(
-                currentBodyText: bodyText,
-                currentSelection: bodySelection,
-                currentSubject: subject
-            ) || isAIWorking)
-
-            Button(String(localized: "Cancel", bundle: .module)) {
-                cancelAIPreview()
-            }
-            .buttonStyle(.bordered)
         }
     }
 
@@ -3727,10 +3978,9 @@ public struct ComposeView: View {
                 toolbarControlIcon("textformat")
             }
             .menuStyle(.button)
-            .buttonStyle(.plain)
+            .brevPlainButtonStyle()
             .frame(width: toolbarMetrics.hitTargetSize, height: toolbarMetrics.hitTargetSize)
             .disabled(isInteractionBlocked)
-            .opacity(isInteractionBlocked ? 0.45 : 1)
             .accessibilityLabel(String(localized: "Format", bundle: .module))
             .help(String(localized: "Format", bundle: .module))
             #else
@@ -3740,7 +3990,7 @@ public struct ComposeView: View {
                 toolbarControlIcon("textformat")
             }
             .disabled(isInteractionBlocked)
-            .opacity(isInteractionBlocked ? 0.45 : 1)
+            .brevDisabledFade(isInteractionBlocked)
             .accessibilityLabel(String(localized: "Format", bundle: .module))
             #endif
         }
@@ -3939,6 +4189,7 @@ public struct ComposeView: View {
     // MARK: - Undo-send
 
     private func beginUndoSend(action: @escaping @MainActor () async -> Void) {
+        if draftRecoveryNotice == .sendStoppedInBackground { draftRecoveryNotice = nil }
         let delaySeconds = ComposeUndoSendPolicy.delaySeconds()
         guard delaySeconds > 0 else {
             // Until `send()` sets `isSending`, this keeps a close from
@@ -4045,7 +4296,7 @@ public struct ComposeView: View {
                 }
                 .disabled(disabledReason(for: aiAction) != nil)
             }
-            if bodySelection != nil {
+            if cursorBox.selection != nil {
                 Divider()
                 Menu(String(localized: "Rewrite Selection", bundle: .module)) {
                     selectedTextAIButtons(backend: aiBackend)
@@ -4077,10 +4328,12 @@ public struct ComposeView: View {
 
     @ViewBuilder
     private var selectedTextAIContextMenu: some View {
-        if let aiBackend, aiAvailability.providerUnavailableReason == nil, aiWriterSettings.isAvailable {
-            selectedTextAIButtons(backend: aiBackend)
-            Divider()
-            Text(aiBackend.transparencyLabel)
+        ObservationScope {
+            if let aiBackend, aiAvailability.providerUnavailableReason == nil, aiWriterSettings.isAvailable {
+                selectedTextAIButtons(backend: aiBackend)
+                Divider()
+                Text(aiBackend.transparencyLabel)
+            }
         }
     }
 
@@ -4689,14 +4942,10 @@ public struct ComposeView: View {
     // MARK: - Logic
 
     /// The email address the composer is currently sending as.
-    /// Resolves the selected alias when one is set, otherwise falls
-    /// back to the account's default identity.
     private var currentFromEmail: String {
-        if let selectedAliasID,
-           let alias = aliases.first(where: { $0.id == selectedAliasID }) {
-            return alias.email
-        }
-        return selectedSenderOption.email
+        ComposeSenderIdentity.address(
+            selectedAliasID: selectedAliasID, aliases: aliases, accountAddress: selectedSenderOption.email
+        )
     }
 
     private var canSend: Bool {
@@ -4730,11 +4979,47 @@ public struct ComposeView: View {
     }
 
     private var hasPersistedDraft: Bool {
-        hasSavedDraftInSession
+        inlineAttachmentSession.hasWrittenDraft
             || savedDraftRemoteID != nil
             || inlineAttachmentSession.latestSavedRemoteID != nil
-            || inlineAttachmentSession.activeAutoSaveTask != nil
             || restoredDraft != nil
+    }
+
+    /// The editor is gone and no save of it is running.
+    private func endComposeSession() {
+        forwardedFiles.cancel()
+        inlineAttachmentSession.quotedOriginalTask?.cancel()
+        invalidateComposeOperation()
+        cleanupInlineImageSession()
+        releaseDraft()
+    }
+
+    /// Throws while another composer has this draft.
+    private func claimDraft() throws {
+        try openDrafts.claim(draftID, serverID: openServerID(savedDraftRemoteID), for: inlineAttachmentSession)
+    }
+
+    private func openServerID(_ remoteID: String?) -> ComposeOpenDrafts.ServerID? {
+        remoteID.map { ComposeOpenDrafts.ServerID(sourceID: activeComposeSourceID, remoteID: $0) }
+    }
+
+    /// Lets the draft be opened again, unless the account still works on it.
+    private func releaseDraft() {
+        guard inlineAttachmentSession.runningWrites == 0 else { return }
+        openDrafts.close(inlineAttachmentSession)
+    }
+
+    /// Runs a save, send or delete. When the window goes away meanwhile, the
+    /// draft stays taken until it is done: nobody opens what is about to
+    /// change, be sent or be deleted.
+    private func holdingDraft<Value>(_ write: @MainActor () async throws -> Value) async rethrows -> Value {
+        let session = inlineAttachmentSession
+        session.runningWrites += 1
+        defer {
+            session.runningWrites -= 1
+            if session.isEditorGone, !session.isDismissalSaveInFlight { releaseDraft() }
+        }
+        return try await write()
     }
 
     private func cleanupInlineImageSession() {
@@ -4742,7 +5027,7 @@ public struct ComposeView: View {
         inlineAttachmentSession.staged = [:]
     }
 
-    private var canSave: Bool {
+    private var hasContentToSave: Bool {
         ComposeDraftBuilder.canSave(
             to: to + [toInputText], cc: cc + [ccInputText], bcc: bcc + [bccInputText],
             subject: subject,
@@ -4750,7 +5035,11 @@ public struct ComposeView: View {
             hasAttachments: !pendingAttachments.isEmpty,
             hasPreservedQuotedHTML: restoredBody?.preservedQuotedHTML != nil,
             hasInlineImages: !activeInlineImages.isEmpty
-        ) && !ComposeQuotedBodyUpgradePolicy.blocksSending(
+        )
+    }
+
+    private var canSave: Bool {
+        hasContentToSave && !ComposeQuotedBodyUpgradePolicy.blocksSending(
             isUpgradePending: isQuotedBodyUpgradePending
         )
     }
@@ -4820,6 +5109,7 @@ public struct ComposeView: View {
             isUpgradePending: isQuotedBodyUpgradePending
         ) else { return }
         guard canStartComposeOperation(kind: .send) else { return }
+        guard !refusesWithoutForwardedFiles() else { return }
         if let securityWarning = sendSecurityWarning() {
             errorMessage = securityWarning
             return
@@ -4833,21 +5123,29 @@ public struct ComposeView: View {
             return
         }
         cancelAutoSaveDraftTask()
-        let request = startComposeOperation(kind: .send)
         isSending = true
+        if let autosave = inlineAttachmentSession.activeAutoSaveTask {
+            // A draft write already running assigns the remote ID. Sending past
+            // it would leave that draft behind in Drafts.
+            await autosave.value
+            guard isSending else { return }
+        }
+        let request = startComposeOperation(kind: .send)
         errorMessage = nil
         defer { finishComposeOperation(request) }
 
         do {
-            let draft = try await draftForSend(request: request)
-            let backend = selectedComposeBackend
-            let sourceID = selectedComposeSourceID
-            let result = try await send(draft, using: backend, sourceID: sourceID)
-            await onAcceptedSend?(draft, result, sourceID, backend)
+            let (sentDraft, result, sourceID, backend) = try await holdingDraft {
+                let draft = try await draftForSend(request: request)
+                let (backend, sourceID) = (selectedComposeBackend, selectedComposeSourceID)
+                let (sentDraft, result) = try await send(draft, using: backend, sourceID: sourceID)
+                return (sentDraft, result, sourceID, backend)
+            }
+            await onAcceptedSend?(sentDraft, result, sourceID, backend)
             guard canApplyComposeOperationResponse(request) else { return }
-            RecentRecipientStore().recordDelivery(of: draft, result: result, accountID: selectedComposeBackend.account.id)
+            RecentRecipientStore().recordDelivery(of: sentDraft, result: result, accountID: selectedComposeBackend.account.id)
             await onCompletion(.sentMessage(
-                draft: draft,
+                draft: sentDraft,
                 result: result,
                 relatedHeader: replyingTo ?? forwardingFrom
             ))
@@ -4861,8 +5159,31 @@ public struct ComposeView: View {
         }
     }
 
-    func saveDraft() async {
-        guard !isSaveDraftBlocked else { return }
+    /// Saves the compose as a draft and closes it once the save succeeded, or
+    /// once a failed upload left this exact draft on this device. Any other
+    /// failed save leaves it open with the error.
+    /// - Parameter isClosing: The Mac window is asked to close. The save then
+    ///   also runs while the mailbox refreshes or a quoted original still loads:
+    ///   refusing it would leave a window that does not close and says nothing.
+    func saveDraft(isClosing: Bool = false) async {
+        // Tracked so quitting or leaving Brev waits for the write (bounded).
+        await ComposeDismissalSaveTracker.shared.perform {
+            guard isClosing else { return await saveDraftAndClose(isClosing: false) }
+            guard !isBusy, !restorationBlocksWork, !isDismissalSaveInFlight, !hasCompletedExplicitOperation else { return }
+            // The main window can take this compose down while the save runs.
+            // The save then still owns its result: a failed one keeps the
+            // crash-recovery record.
+            let session = inlineAttachmentSession
+            session.dismissalOwnsRecovery = true
+            session.isDismissalSaveInFlight = true
+            await saveDraftAndClose(isClosing: true)
+            session.isDismissalSaveInFlight = false
+            if session.isEditorGone { endComposeSession() }
+        }
+    }
+
+    private func saveDraftAndClose(isClosing: Bool) async {
+        guard isClosing || !isSaveDraftBlocked else { return }
         if let autosave = inlineAttachmentSession.activeAutoSaveTask {
             // Reserve the command without superseding the write that assigns the
             // remote draft ID. Teardown invalidates the reservation.
@@ -4870,19 +5191,20 @@ public struct ComposeView: View {
             isSavingDraft = true
             defer { isSavingDraft = false }
             await autosave.value
-            guard isSavingDraft, !Task.isCancelled, !isDismissalSaveInFlight, !hasCompletedExplicitOperation else { return }
+            guard isSavingDraft, !Task.isCancelled, isClosing || !isDismissalSaveInFlight,
+                  !hasCompletedExplicitOperation else { return }
         }
-        guard !ComposeQuotedBodyUpgradePolicy.blocksSending(
+        guard isClosing || !ComposeQuotedBodyUpgradePolicy.blocksSending(
             isUpgradePending: isQuotedBodyUpgradePending
         ) else { return }
-        guard canStartComposeOperation(kind: .saveDraft) else { return }
+        guard canStartComposeOperation(kind: .saveDraft, isLastChance: isClosing) else { return }
         let request = startComposeOperation(kind: .saveDraft)
         isSavingDraft = true
         errorMessage = nil
         defer { finishComposeOperation(request) }
 
         do {
-            let saved = try await persistDraft(for: request)
+            let saved = try await holdingDraft { try await persistDraft(for: request) }
             guard canApplyComposeOperationResponse(request) else { return }
             await onCompletion(.savedDraft(saved))
             hasCompletedExplicitOperation = true
@@ -4891,8 +5213,27 @@ public struct ComposeView: View {
             // The composer may be dismissed while work is in flight.
         } catch {
             guard canApplyComposeOperationResponse(request) else { return }
-            errorMessage = ComposePresentation.saveDraftErrorMessage(for: error)
+            let keptDraft = await draftKeptOnDevice()
+            guard canApplyComposeOperationResponse(request) else { return }
+            guard let keptDraft else {
+                errorMessage = ComposePresentation.saveDraftErrorMessage(for: error)
+                return
+            }
+            await onCompletion(.keptDraftOnDevice(keptDraft))
+            hasCompletedExplicitOperation = true
+            close()
         }
+    }
+
+    /// What is on screen, when its upload failed but the account keeps exactly
+    /// this draft on this device and lists it in Drafts. A file that was never
+    /// uploaded exists only in this editor, so the editor must stay open.
+    private func draftKeptOnDevice() async -> Draft? {
+        guard pendingAttachments.allSatisfy({ $0.uploadedAttachmentID != nil }), forwardedFiles.missing.isEmpty
+        else { return nil }
+        htmlPublicationFlushBox.performFlush()
+        let draft = currentDraft()
+        return await selectedComposeBackend.keepsLocalCopy(of: draft) ? draft : nil
     }
 
     /// Deletes the current draft (locally staged or remotely saved) and
@@ -4910,20 +5251,29 @@ public struct ComposeView: View {
         let sourceID = selectedComposeSourceID
         let draft = currentDraft()
         do {
-            let hasLocalCopy = hasSavedDraftInSession || (restoredDraft != nil && !existingDraftIsServerSourced)
-            if let id = ComposeDraftRestoration.discardID(
-                for: draft, isServerSourced: existingDraftIsServerSourced, hasLocalCopy: hasLocalCopy
-            ) {
-                try await backend.discard(draftID: id, confirmedRemoteID: draft.remoteID, sourceID: sourceID)
-            } else if inlineAttachmentSession.attemptedPersistence {
-                // A failed save or send can stage local data. Never probe the server for a local UUID.
-                try await backend.discard(draftID: draft.id, confirmedRemoteID: nil, sourceID: sourceID)
+            // A failed save or send can stage local data too. An untouched new
+            // message has nothing to delete.
+            if hasPersistedDraft {
+                let isDeleted = try await holdingDraft {
+                    // A sync can bring in another mail app's version under the same ID, so
+                    // the account cannot tell the two apart. Only the content can.
+                    if let stored = try await storedDraft(draft.id, in: backend, sourceID: sourceID),
+                       !inlineAttachmentSession.knownVersions.contains(where: { $0.hasSameContent(as: stored) }) {
+                        return false
+                    }
+                    // Always this editor's own ID, also before its first save. The account
+                    // refuses when another draft on this device holds the server draft.
+                    try await backend.discard(draftID: draft.id, confirmedRemoteID: draft.remoteID, sourceID: sourceID)
+                    return true
+                }
+                guard isDeleted else {
+                    letGoOfSavedDraft()
+                    errorMessage = ComposePresentation.discardKeptOtherVersionMessage
+                    return
+                }
             }
         } catch {
-            errorMessage = String(
-                localized: "Couldn't discard the draft.",
-                bundle: .module
-            )
+            errorMessage = ComposePresentation.discardErrorMessage(for: error)
             return
         }
         ComposeDraftRecoveryStore.clear(
@@ -4934,17 +5284,45 @@ public struct ComposeView: View {
         )
         savedDraftRemoteID = nil
         inlineAttachmentSession.latestSavedRemoteID = nil
-        hasSavedDraftInSession = false
         hasCompletedExplicitOperation = true
         onDiscard?()
         close()
     }
 
-    private func canStartComposeOperation(kind: ComposeOperationKind) -> Bool {
+    private func storedDraft(_ id: Draft.ID, in backend: any MailBackend, sourceID: MailSourceID?) async throws -> Draft? {
+        guard let sourceID else { return try await backend.draft(for: id) }
+        return try await backend.draft(for: id, sourceID: sourceID)
+    }
+
+    /// Leaves the saved draft as it was changed elsewhere. What this window
+    /// saves or sends from now on is a draft of its own.
+    private func letGoOfSavedDraft() {
+        forgetNewMessageRecovery(draftID: draftID, remoteID: savedDraftRemoteID)
+        startNewDraftIdentity()
+        savedDraftRemoteID = nil
+        inlineAttachmentSession.attemptedPersistence = false
+        inlineAttachmentSession.latestSavedRemoteID = nil
+        inlineAttachmentSession.accountCopy = .asOpened
+        inlineAttachmentSession.knownVersions = []
+        // The uploads belong to the other draft. The next save uploads the files again.
+        inlineAttachmentSession.staged = [:]
+        pendingAttachments = pendingAttachments.map(ComposeAttachmentUploadState.markNotUploaded)
+    }
+
+    /// From here on this window has a draft of its own, and the earlier one can be opened elsewhere.
+    private func startNewDraftIdentity() {
+        let id = UUID().uuidString
+        draftID = id
+        openDrafts.open(id, in: inlineAttachmentSession)
+    }
+
+    /// - Parameter isLastChance: The text could be lost if the save waited, so
+    ///   a mailbox refresh or AI Writer does not hold it back.
+    private func canStartComposeOperation(kind: ComposeOperationKind, isLastChance: Bool = false) -> Bool {
         ComposeOperationStartPolicy.canStartOperation(
             requestedKind: kind,
-            isInteractionBusy: isBusy,
-            isBlocked: isWorkBlocked || restorationBlocksWork
+            isInteractionBusy: isLastChance ? isSending || isSavingDraft : isBusy,
+            isBlocked: (isWorkBlocked && !isLastChance) || restorationBlocksWork
                 || (kind != .autoSaveDraft && inlineImageRegistry.pendingImport != nil),
             activeRequest: activeComposeOperationRequest
         )
@@ -4967,6 +5345,8 @@ public struct ComposeView: View {
                 if let draftRestorationError {
                     throw MailBackendError.backendSpecific(message: draftRestorationError)
                 }
+                // Before anything is read, so two windows never both show the draft.
+                try claimDraft()
                 let resolved: ComposeRestoredDraft
                 if let recoveredDraft {
                     resolved = try await ComposeDraftRestoration.resolveRecovery(
@@ -5000,6 +5380,7 @@ public struct ComposeView: View {
                 draftID = draft.id
                 savedDraftRemoteID = draft.remoteID
                 inlineAttachmentSession.latestSavedRemoteID = draft.remoteID
+                inlineAttachmentSession.knownVersions = [draft]
                 to = draft.to.map(\.email)
                 cc = draft.cc.map(\.email)
                 bcc = draft.bcc.map(\.email)
@@ -5036,16 +5417,19 @@ public struct ComposeView: View {
                 quoteProtection = body.preservedQuotedHTML == nil
                     ? draft.quoteBoundary.map(ComposeQuoteProtection.init(boundary:))
                     : nil
+                quotedOriginal = nil
                 bodyText = body.attributedText.string
                 bodyHTML = body.initialEditorHTML
                 restoredBody = body
                 let preservedQuoteCIDs = body.preservedQuotedHTML.map(ComposeInlineImageRegistry.contentIDs(inHTML:)) ?? []
                 inlineImageRegistry.setProtectedContentIDs(preservedQuoteCIDs)
                 dismissalBaseline = currentDismissalContent
-                closeBaseline = ComposeCloseBaseline(autoSaveFingerprint)
+                closeBaseline = ComposeCloseBaseline(autoSaveFingerprint, comparesBodyText: true)
                 draftRecoveryNotice = recoveredDraft != nil ? .recovered : nil
                 isDraftRestorationPending = false
             } catch {
+                // Without its content this composer never writes to the draft.
+                releaseDraft()
                 // A lookup can report missing data after the window has already closed.
                 if error is CancellationError || Task.isCancelled || isDraftRestorationCancelled {
                     isDraftRestorationCancelled = true
@@ -5057,7 +5441,8 @@ public struct ComposeView: View {
                     // Give the blank message its own identity. An unproven recovery
                     // cannot authorize removing the original mailbox's hint.
                     startBlankNewMessage()
-                    draftRecoveryNotice = .notReopened
+                    // A draft open in another window is not missing, so there is nothing to tell.
+                    draftRecoveryNotice = error is ComposeDraftInUseError ? nil : .notReopened
                     isDraftRestorationPending = false
                     return
                 }
@@ -5092,10 +5477,10 @@ public struct ComposeView: View {
     /// Replaces a refused recovery with the state of a fresh New Message.
     private func startBlankNewMessage() {
         isRecoverySession = false
-        draftID = UUID().uuidString
+        startNewDraftIdentity()
         savedDraftRemoteID = nil
         inlineAttachmentSession.latestSavedRemoteID = nil
-        hasSavedDraftInSession = false
+        inlineAttachmentSession.knownVersions = []
         to = []
         cc = []
         bcc = []
@@ -5103,6 +5488,7 @@ public struct ComposeView: View {
         pendingAttachments = []
         cleanupInlineImageSession()
         quoteProtection = nil
+        quotedOriginal = nil
         restoredBody = nil
         bodyHTML = nil
         let signature = activeSignatureContext?.selectedSignature
@@ -5119,6 +5505,59 @@ public struct ComposeView: View {
         guard isDraftRestorationPending else { return }
         isDraftRestorationCancelled = true
         draftRestorationTask?.cancel()
+    }
+
+    /// The window is closed; tests read it.
+    var isEditorGone: Bool {
+        inlineAttachmentSession.isEditorGone
+    }
+
+    /// The error for the banner under the message.
+    var currentErrorMessage: String? {
+        errorMessage ?? forwardedFiles.refusal
+    }
+
+    /// Tests address a reply or forward with it, because they have no window to type in.
+    func addRecipient(_ email: String) {
+        to.append(email)
+    }
+
+    /// The files this message has; tests read it.
+    var currentAttachments: [PendingAttachment] {
+        pendingAttachments
+    }
+
+    func removeAttachment(_ attachment: PendingAttachment) {
+        pendingAttachments.removeAll { $0.id == attachment.id }
+    }
+
+    /// The files of a forward that are not in the message yet; tests read it.
+    var currentForwardedFiles: ComposeForwardedFiles {
+        forwardedFiles
+    }
+
+    func retryForwardedFile(_ file: ComposeForwardedFiles.File) {
+        guard let transfer = forwardedFilesTransfer else { return }
+        errorMessage = nil
+        forwardedFiles.retry(file.id, transfer)
+        // The quote needs the original message too.
+        if file.attachment == nil { Task { await upgradeQuotedOriginalBodyIfNeeded() } }
+    }
+
+    func removeForwardedFile(_ file: ComposeForwardedFiles.File) {
+        guard let transfer = forwardedFilesTransfer else { return }
+        errorMessage = nil
+        forwardedFiles.remove(file.id, transfer)
+    }
+
+    /// The note above the message; tests read it.
+    var currentRecoveryNotice: ComposeDraftRecoveryNotice? {
+        draftRecoveryNotice
+    }
+
+    /// An autosave waits for a pause in typing; tests read it.
+    var isAutoSaveScheduled: Bool {
+        autoSaveDraftTask != nil || autoSaveCoalesceTask != nil
     }
 
     var hasFailedAttachment: Bool {
@@ -5143,7 +5582,7 @@ public struct ComposeView: View {
         // save records it again, so forget it only after that save completes.
         let closingDraftID = draftID
         if !restorationBlocksWork, ComposeAutoSavePolicy.shouldAutoSaveOnDismiss(
-            canSave: canSave,
+            canSave: hasContentToSave,
             hasPersistedDraft: hasPersistedDraft,
             isBusy: isBusy && !savingWhileBusy,
             hasCompletedExplicitOperation: hasCompletedExplicitOperation
@@ -5151,26 +5590,34 @@ public struct ComposeView: View {
             let dismissalSnapshot = DismissalSaveSnapshot(
                 draft: currentDraft(),
                 cidSourceHTML: fullInlineCIDSourceHTML,
-                activeCIDs: activeInlineContentIDs,
-                pendingAttachments: pendingAttachments
+                activeCIDs: activeInlineContentIDs
             )
             let inFlightAutoSave = inlineAttachmentSession.activeAutoSaveTask
+            inlineAttachmentSession.closingFiles = pendingAttachments
             inlineAttachmentSession.dismissalOwnsRecovery = true
             inlineAttachmentSession.isDismissalSaveInFlight = true
             // Tracked so quitting Brev waits for this save (bounded).
             ComposeDismissalSaveTracker.shared.track { @MainActor in
                 defer {
                     inlineAttachmentSession.isDismissalSaveInFlight = false
-                    invalidateComposeOperation()
-                    cleanupInlineImageSession()
+                    endComposeSession()
                 }
                 if let inFlightAutoSave {
                     await inFlightAutoSave.value
                 }
+                let savedCount = inlineAttachmentSession.closingFiles.count
                 await autoSaveDraftOnDismiss(snapshot: dismissalSnapshot)
+                // Quitting may not wait for the files of a forward, so the rest is safe before they arrive.
+                await forwardedFiles.finishLoading()
+                let arrived = inlineAttachmentSession.closingFiles.dropFirst(savedCount)
+                if arrived.contains(where: { $0.uploadedAttachmentID == nil }) {
+                    await autoSaveDraftOnDismiss(snapshot: dismissalSnapshot)
+                }
             }
         } else {
             forgetNewMessageRecovery(draftID: closingDraftID, remoteID: savedDraftRemoteID)
+            // The view can stay on screen a while longer, for example while an iPhone sheet slides away.
+            releaseDraft()
         }
         if let onClose {
             onClose()
@@ -5195,24 +5642,21 @@ public struct ComposeView: View {
         await autoSaveDraft(requireApplicableResponse: true, dismissalSnapshot: nil, isDismissal: false)
     }
 
+    /// - Parameter isLastChance: iOS may end Brev after this, so files are
+    ///   uploaded too, and a mailbox refresh or AI Writer does not hold it back.
     private func autoSaveDraft(
         requireApplicableResponse: Bool,
         dismissalSnapshot: DismissalSaveSnapshot?,
-        isDismissal: Bool = false
+        isDismissal: Bool = false,
+        isLastChance: Bool = false
     ) async {
         if dismissalSnapshot != nil {
-            guard !isWorkBlocked, !restorationBlocksWork else { return }
+            // The compose is gone after this, so a mailbox refresh must not stop it.
+            guard !restorationBlocksWork else { return }
         } else {
-            guard canStartComposeOperation(kind: .autoSaveDraft) else { return }
+            guard canStartComposeOperation(kind: .autoSaveDraft, isLastChance: isLastChance) else { return }
+            htmlPublicationFlushBox.performFlush()
         }
-        let hasContentToSave = ComposeDraftBuilder.canSave(
-            to: to + [toInputText], cc: cc + [ccInputText], bcc: bcc + [bccInputText],
-            subject: subject,
-            bodyText: bodyTextExcludingManagedSignature,
-            hasAttachments: !pendingAttachments.isEmpty,
-            hasPreservedQuotedHTML: restoredBody?.preservedQuotedHTML != nil,
-            hasInlineImages: !activeInlineImages.isEmpty
-        )
         guard dismissalSnapshot != nil || hasContentToSave || hasPersistedDraft else { return }
         let request = startComposeOperation(kind: .autoSaveDraft)
         let task = Task { @MainActor in
@@ -5223,17 +5667,19 @@ public struct ComposeView: View {
                 }
             }
             do {
-                let saved = try await persistDraft(
-                    for: request,
-                    dismissalSnapshot: dismissalSnapshot,
-                    isDismissal: isDismissal
-                )
+                let saved = try await holdingDraft {
+                    try await persistDraft(
+                        for: request,
+                        dismissalSnapshot: dismissalSnapshot,
+                        isDismissal: isDismissal,
+                        uploadsAttachments: isLastChance
+                    )
+                }
                 if requireApplicableResponse {
                     guard canApplyComposeOperationResponse(request) else { return }
                 }
                 savedDraftRemoteID = saved.remoteID
                 inlineAttachmentSession.latestSavedRemoteID = saved.remoteID
-                hasSavedDraftInSession = true
                 await onCompletion(.savedDraft(saved))
                 if let dismissalSnapshot {
                     forgetNewMessageRecovery(draftID: dismissalSnapshot.draft.id, remoteID: nil)
@@ -5315,25 +5761,7 @@ public struct ComposeView: View {
                 for: stagingSourceID
             ) else { continue }
             inlineAttachmentSession.attemptedPersistence = true
-            let attID: String
-            if let sourceID {
-                attID = try await backend.stageInlineAttachment(
-                    draftID: draftID,
-                    contentID: image.contentID,
-                    filename: image.filename,
-                    mimeType: image.mimeType,
-                    data: image.data,
-                    sourceID: sourceID
-                )
-            } else {
-                attID = try await backend.stageInlineAttachment(
-                    draftID: draftID,
-                    contentID: image.contentID,
-                    filename: image.filename,
-                    mimeType: image.mimeType,
-                    data: image.data
-                )
-            }
+            let attID = try await stageInlineImage(image, on: backend, sourceID: sourceID)
             inlineAttachmentSession.staged[image.contentID] = ComposeStagedInlineAttachment(
                 attachmentID: attID,
                 sourceID: stagingSourceID
@@ -5341,22 +5769,96 @@ public struct ComposeView: View {
         }
     }
 
+    private func stageInlineImage(
+        _ image: ComposeInlineImage,
+        on backend: any MailBackend,
+        sourceID: MailSourceID?
+    ) async throws -> String {
+        if let sourceID {
+            return try await backend.stageInlineAttachment(
+                draftID: draftID,
+                contentID: image.contentID,
+                filename: image.filename,
+                mimeType: image.mimeType,
+                data: image.data,
+                sourceID: sourceID
+            )
+        }
+        return try await backend.stageInlineAttachment(
+            draftID: draftID,
+            contentID: image.contentID,
+            filename: image.filename,
+            mimeType: image.mimeType,
+            data: image.data
+        )
+    }
+
+    /// Runs a save or send, and stages again every file the account says it no longer has.
+    ///
+    /// Signing in again replaces the account object, and some accounts keep staged files in memory only.
+    /// An account names a missing file before it saves or sends anything, so the attempt can be repeated.
+    /// - Returns: The draft with the IDs the account accepted, and the result.
+    private func withStagedFiles<Output>(
+        of draft: Draft,
+        in files: [PendingAttachment],
+        on backend: any MailBackend,
+        sourceID: MailSourceID?,
+        perform: @MainActor (Draft) async throws -> Output
+    ) async throws -> (Draft, Output) {
+        let session = inlineAttachmentSession
+        var draft = draft
+        var stagedNow: Set<String> = []
+        while true {
+            do {
+                return try await (draft, perform(draft))
+            } catch MailBackendError.notFound(let missingID) where draft.attachmentIDs.contains(missingID) {
+                guard !stagedNow.contains(missingID),
+                      let newID = try await stageAgain(missingID, in: files, on: backend, sourceID: sourceID)
+                else { throw ComposeMissingFileError() }
+                stagedNow.insert(newID)
+                if newID != missingID { session.restagedIDs[missingID] = newID }
+                draft.attachmentIDs = draft.attachmentIDs.map(session.currentAttachmentID)
+            }
+        }
+    }
+
+    /// Returns `nil` when this composer does not hold the file either.
+    private func stageAgain(
+        _ missingID: String,
+        in files: [PendingAttachment],
+        on backend: any MailBackend,
+        sourceID: MailSourceID?
+    ) async throws -> String? {
+        let session = inlineAttachmentSession
+        if let file = files.first(where: { $0.uploadedAttachmentID.map(session.currentAttachmentID) == missingID }) {
+            return try await uploadAttachment(
+                draftID: draftID, data: file.data, filename: file.filename, mimeType: file.mimeType,
+                on: backend, sourceID: sourceID
+            )
+        }
+        let contentID = session.staged.first { session.currentAttachmentID($0.value.attachmentID) == missingID }?.key
+        guard let image = inlineImageRegistry.staged.first(where: { $0.contentID == contentID }) else { return nil }
+        return try await stageInlineImage(image, on: backend, sourceID: sourceID)
+    }
+
     private func persistDraft(
         for request: ComposeOperationRequest,
         dismissalSnapshot: DismissalSaveSnapshot? = nil,
-        isDismissal: Bool = false
+        isDismissal: Bool = false,
+        uploadsAttachments: Bool = false
     ) async throws -> Draft {
         let effectiveDismissal = isDismissal || dismissalSnapshot != nil
         if dismissalSnapshot == nil {
             htmlPublicationFlushBox.performFlush()
         }
-        var attachmentsToPersist = dismissalSnapshot?.pendingAttachments ?? pendingAttachments
-        let shouldUploadAttachments = ComposeAttachmentUploadState.shouldUploadAttachments(
+        var attachmentsToPersist = dismissalSnapshot == nil ? pendingAttachments : inlineAttachmentSession.closingFiles
+        let shouldUploadAttachments = uploadsAttachments || ComposeAttachmentUploadState.shouldUploadAttachments(
             for: request.kind,
             isDismissal: effectiveDismissal
         )
-        if shouldUploadAttachments,
-           ComposeAttachmentUploadState.unresolvedFailureMessage(for: attachmentsToPersist) != nil {
+        let hasUnresolvedAttachment = shouldUploadAttachments
+            && ComposeAttachmentUploadState.unresolvedFailureMessage(for: attachmentsToPersist) != nil
+        if hasUnresolvedAttachment, request.kind == .send {
             throw ComposeAttachmentRetryRequiredError()
         }
 
@@ -5371,7 +5873,7 @@ public struct ComposeView: View {
             snapshotDraft.remoteID = inlineAttachmentSession.latestSavedRemoteID
                 ?? savedDraftRemoteID
                 ?? snapshotDraft.remoteID
-            snapshotDraft.attachmentIDs = ComposeAttachmentUploadState.mergedAttachmentIDs(
+            snapshotDraft.attachmentIDs = mergedAttachmentIDs(
                 inline: ComposeAttachmentUploadState.inlineAttachmentIDs(
                     from: inlineAttachmentSession.staged,
                     for: activeComposeSourceID,
@@ -5384,14 +5886,25 @@ public struct ComposeView: View {
         } else {
             draft = currentDraft()
         }
-        var saved = try await save(draft)
+        // Read together with the draft: the user can type while the account answers.
+        let screen = autoSaveFingerprint
+        var saved = try await save(draft, showing: screen, files: attachmentsToPersist)
         // Record the server-assigned id before any bail-out: if the request was
         // superseded by a newer keystroke, the draft we just saved still exists
         // on the server, so the next save must reuse this id to supersede it
         // rather than orphaning it as a duplicate draft.
         savedDraftRemoteID = saved.remoteID
         inlineAttachmentSession.latestSavedRemoteID = saved.remoteID
-        hasSavedDraftInSession = true
+        // The text is safe now. The file still needs the user's retry or removal.
+        if hasUnresolvedAttachment {
+            throw ComposeAttachmentRetryRequiredError()
+        }
+        if request.kind == .saveDraft {
+            // The compose stays open and says why.
+            if refusesWithoutForwardedFiles() { throw CancellationError() }
+            // The last file can have arrived while the text was saved.
+            attachmentsToPersist = pendingAttachments
+        }
         if !effectiveDismissal {
             guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
         }
@@ -5402,13 +5915,18 @@ public struct ComposeView: View {
                     draftID: saved.id,
                     data: att.data,
                     filename: att.filename,
-                    mimeType: att.mimeType
+                    mimeType: att.mimeType,
+                    on: selectedComposeBackend,
+                    sourceID: selectedComposeSourceID
                 )
                 if let index = attachmentsToPersist.firstIndex(where: { $0.id == att.id }) {
                     attachmentsToPersist[index] = ComposeAttachmentUploadState.markUploaded(
                         attachmentsToPersist[index],
                         remoteID: attID
                     )
+                }
+                if dismissalSnapshot != nil {
+                    inlineAttachmentSession.markClosingFileUploaded(id: att.id, remoteID: attID)
                 }
                 if !effectiveDismissal {
                     guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
@@ -5431,7 +5949,7 @@ public struct ComposeView: View {
             let reconciledAttachmentIDs = currentAttachmentIDs
             let targetAttachmentIDs: [String]
             if let snapshot = dismissalSnapshot {
-                targetAttachmentIDs = ComposeAttachmentUploadState.mergedAttachmentIDs(
+                targetAttachmentIDs = mergedAttachmentIDs(
                     inline: ComposeAttachmentUploadState.inlineAttachmentIDs(
                         from: inlineAttachmentSession.staged,
                         for: activeComposeSourceID,
@@ -5441,7 +5959,7 @@ public struct ComposeView: View {
                     preserving: snapshot.draft.attachmentIDs
                 )
             } else if effectiveDismissal {
-                targetAttachmentIDs = ComposeAttachmentUploadState.mergedAttachmentIDs(
+                targetAttachmentIDs = mergedAttachmentIDs(
                     inline: currentInlineAttachmentIDs,
                     regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: attachmentsToPersist),
                     preserving: restoredDraft?.attachmentIDs ?? []
@@ -5454,7 +5972,7 @@ public struct ComposeView: View {
                 reconciledAttachmentIDs: targetAttachmentIDs
             ) {
                 saved.attachmentIDs = targetAttachmentIDs
-                saved = try await save(saved)
+                saved = try await save(saved, showing: screen, files: attachmentsToPersist)
                 // As above, record the server id before cancellation checks so
                 // a newer operation supersedes the actual latest remote draft.
                 savedDraftRemoteID = saved.remoteID
@@ -5476,10 +5994,24 @@ public struct ComposeView: View {
     }
 
     private var currentAttachmentIDs: [String] {
-        ComposeAttachmentUploadState.mergedAttachmentIDs(
+        mergedAttachmentIDs(
             inline: currentInlineAttachmentIDs,
             regular: ComposeAttachmentUploadState.uploadedAttachmentIDs(from: pendingAttachments),
             preserving: restoredDraft?.attachmentIDs ?? []
+        )
+    }
+
+    /// Every list keeps the ID a file was first staged with. The draft gets the ID the account has now.
+    private func mergedAttachmentIDs(
+        inline: [String],
+        regular: [String],
+        preserving originalOrder: [String]
+    ) -> [String] {
+        let session = inlineAttachmentSession
+        return ComposeAttachmentUploadState.mergedAttachmentIDs(
+            inline: inline.map(session.currentAttachmentID),
+            regular: regular.map(session.currentAttachmentID),
+            preserving: originalOrder.map(session.currentAttachmentID)
         )
     }
 
@@ -5549,6 +6081,94 @@ public struct ComposeView: View {
         OutboundMessageSecurityMode(signing: signMessage, encrypting: encryptMessage)
     }
 
+    private struct ComposeAutoSaveTriggerToken: Equatable {
+        let senderID: String
+        let identityID: String?
+        let to: [String]
+        let toInputText: String
+        let cc: [String]
+        let ccInputText: String
+        let bcc: [String]
+        let bccInputText: String
+        let subject: String
+        let bodyEditRevision: UInt64
+        let bodyFormat: ComposeBodyFormat
+        let attachmentCount: Int
+        let inlineImageCount: Int
+        let requestReadReceipt: Bool
+        let remindIfNoReply: Bool
+        let scheduledFor: Date?
+        let securityMode: OutboundMessageSecurityMode
+    }
+
+    private struct ComposeHandoffRevisionToken: Equatable {
+        let accountID: String
+        let to: [String]
+        let toInputText: String
+        let cc: [String]
+        let ccInputText: String
+        let bcc: [String]
+        let bccInputText: String
+        let subject: String
+        let bodyEditRevision: UInt64
+    }
+
+    private var autoSaveTriggerToken: ComposeAutoSaveTriggerToken {
+        ComposeAutoSaveTriggerToken(
+            senderID: selectedSenderID,
+            identityID: selectedAliasID,
+            to: to,
+            toInputText: toInputText,
+            cc: cc,
+            ccInputText: ccInputText,
+            bcc: bcc,
+            bccInputText: bccInputText,
+            subject: subject,
+            bodyEditRevision: bodyEditRevision,
+            bodyFormat: composeBodyFormat,
+            attachmentCount: pendingAttachments.count,
+            inlineImageCount: inlineImageRegistry.staged.count,
+            requestReadReceipt: requestReadReceipt,
+            remindIfNoReply: remindIfNoReply,
+            scheduledFor: scheduledSendDate,
+            securityMode: selectedSecurityMode
+        )
+    }
+
+    private var handoffRevisionToken: ComposeHandoffRevisionToken {
+        ComposeHandoffRevisionToken(
+            accountID: selectedComposeBackend.account.id,
+            to: to,
+            toInputText: toInputText,
+            cc: cc,
+            ccInputText: ccInputText,
+            bcc: bcc,
+            bccInputText: bccInputText,
+            subject: subject,
+            bodyEditRevision: bodyEditRevision
+        )
+    }
+
+    private func scheduleCoalescedAutoSaveObservation() {
+        autoSaveCoalesceTask?.cancel()
+        autoSaveCoalesceTask = Task { @MainActor in
+            do {
+                try await Task.sleep(for: .milliseconds(250))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            autoSaveCoalesceTask = nil
+            let fingerprint = autoSaveFingerprint
+            closeBaseline?.observe(fingerprint)
+            hasUnreconciledBodyEdit = false
+            if let dismissalBaseline {
+                cachedBodyDirtyFlag = computeExactIsDirtyForDismissal(baseline: dismissalBaseline)
+            }
+            scheduleAutoSaveAfterInactivity()
+        }
+    }
+
     private var autoSaveFingerprint: ComposeAutoSaveFingerprint {
         ComposeAutoSaveFingerprint(
             senderID: selectedSenderID,
@@ -5578,17 +6198,10 @@ public struct ComposeView: View {
         ) else {
             return
         }
-        #if os(macOS)
-        // An untouched reply or prefill must not gain a draft just by staying
-        // open: the editor's first HTML and the quote upgrade change the
-        // fingerprint without any edit.
-        guard ComposeDismissalPolicy.allowsMacInactivityAutoSave(
-            isDirty: isDirtyForDismissal,
-            hasWrittenDraftInSession: hasWrittenDraftForMacClose
-        ) else {
-            return
-        }
-        #endif
+        // Restoring a draft, the editor's first HTML and the full quote change
+        // the fingerprint without any edit. A message must not gain a draft, or
+        // write over a newer one, just by staying open.
+        guard isDirtyForDismissal || isUnsavedRecovery else { return }
         autoSaveDraftTask = Task { @MainActor in
             do {
                 try await Task.sleep(nanoseconds: ComposeAutoSavePolicy.inactivityDelayNanoseconds)
@@ -5600,6 +6213,8 @@ public struct ComposeView: View {
     }
 
     private func cancelAutoSaveDraftTask() {
+        autoSaveCoalesceTask?.cancel()
+        autoSaveCoalesceTask = nil
         autoSaveDraftTask?.cancel()
         autoSaveDraftTask = nil
     }
@@ -5608,6 +6223,40 @@ public struct ComposeView: View {
         guard let index = pendingAttachments.firstIndex(where: { $0.id == attachment.id }) else { return }
         pendingAttachments[index] = ComposeAttachmentUploadState.clearFailure(pendingAttachments[index])
         errorMessage = nil
+    }
+
+    /// Adds the original message's files to a forward. Does nothing in any other compose.
+    private func loadForwardedFiles() {
+        guard let transfer = forwardedFilesTransfer else { return }
+        forwardedFiles.load(transfer)
+    }
+
+    private var forwardedFilesTransfer: ComposeForwardedFiles.Transfer? {
+        guard let forwardingFrom else { return nil }
+        return ComposeForwardedFiles.Transfer(
+            original: { await quotedOriginalBody(for: forwardingFrom) },
+            download: { attachment in
+                if let quotedMessageSourceID {
+                    return try await quotedMessageBackend.downloadAttachment(attachment, sourceID: quotedMessageSourceID)
+                }
+                return try await quotedMessageBackend.downloadAttachment(attachment)
+            },
+            attached: { pendingAttachments },
+            attach: { file in
+                pendingAttachments.append(file)
+                if inlineAttachmentSession.isDismissalSaveInFlight { inlineAttachmentSession.closingFiles.append(file) }
+                // The files are part of what the forward opened with, so an untouched one closes without a draft.
+                dismissalBaseline?.attachmentCount += 1
+                closeBaseline?.includeOpeningAttachments([file.id])
+            }
+        )
+    }
+
+    /// Sending or saving would drop the files that are not in the message yet.
+    private func refusesWithoutForwardedFiles() -> Bool {
+        guard forwardedFiles.refuse() else { return false }
+        errorMessage = nil
+        return true
     }
 
     private func markAttachmentUploaded(id: UUID, remoteID: String) {
@@ -5626,16 +6275,38 @@ public struct ComposeView: View {
         )
     }
 
-    private func save(_ draft: Draft) async throws -> Draft {
+    /// Notes that the account can hold `draft` from here on, or still what it held before.
+    private func willWrite(_ draft: Draft, showing screen: ComposeAutoSaveFingerprint) {
         inlineAttachmentSession.attemptedPersistence = true
+        inlineAttachmentSession.knownVersions.append(draft)
+        inlineAttachmentSession.accountCopy.willWrite(
+            ComposeAccountCopy.Version(screen: screen, attachmentIDs: Set(draft.attachmentIDs)),
+            matchesOpenedDraft: holdsOpenedDraft && !isEdited
+        )
+    }
+
+    /// - Parameters:
+    ///   - screen: What the compose showed when `draft` was made from it.
+    ///   - files: The regular attachments of `draft`, with the bytes to stage again if the account lost them.
+    private func save(
+        _ draft: Draft,
+        showing screen: ComposeAutoSaveFingerprint,
+        files: [PendingAttachment]
+    ) async throws -> Draft {
         let backend = selectedComposeBackend
         let sourceID = selectedComposeSourceID
-        let saved: Draft
-        if let sourceID {
-            saved = try await backend.save(draft: draft, sourceID: sourceID)
-        } else {
-            saved = try await backend.save(draft: draft)
+        let (written, saved) = try await withStagedFiles(of: draft, in: files, on: backend, sourceID: sourceID) { draft in
+            willWrite(draft, showing: screen)
+            if let sourceID {
+                return try await backend.save(draft: draft, sourceID: sourceID)
+            }
+            return try await backend.save(draft: draft)
         }
+        inlineAttachmentSession.knownVersions = [written, saved]
+        inlineAttachmentSession.accountCopy = .saved(
+            ComposeAccountCopy.Version(screen: screen, attachmentIDs: Set(written.attachmentIDs))
+        )
+        openDrafts.didSave(as: openServerID(saved.remoteID), in: inlineAttachmentSession)
         // An IMAP save can replace the previous UID before a later attachment
         // upload fails. Keep only this draft's existing recovery record current.
         if let prior = ComposeDraftRecoveryStore.load(
@@ -5654,10 +6325,11 @@ public struct ComposeView: View {
         draftID: String,
         data: Data,
         filename: String,
-        mimeType: String
+        mimeType: String,
+        on backend: any MailBackend,
+        sourceID: MailSourceID?
     ) async throws -> String {
-        let backend = selectedComposeBackend
-        if let sourceID = selectedComposeSourceID {
+        if let sourceID {
             return try await backend.uploadAttachment(
                 draftID: draftID,
                 data: data,
@@ -5678,12 +6350,40 @@ public struct ComposeView: View {
         _ draft: Draft,
         using backend: any MailBackend,
         sourceID: MailSourceID?
-    ) async throws -> SendResult {
-        inlineAttachmentSession.attemptedPersistence = true
-        if let sourceID {
-            return try await backend.send(draft: draft, sourceID: sourceID)
+    ) async throws -> (draft: Draft, result: SendResult) {
+        let screen = autoSaveFingerprint
+        do {
+            return try await withStagedFiles(of: draft, in: pendingAttachments, on: backend, sourceID: sourceID) { draft in
+                willWrite(draft, showing: screen)
+                if let sourceID {
+                    return try await backend.send(draft: draft, sourceID: sourceID)
+                }
+                return try await backend.send(draft: draft)
+            }
+        } catch {
+            if inlineAttachmentSession.accountCopy != .uncertain, await !stillHolds(draft, in: backend, sourceID: sourceID) {
+                inlineAttachmentSession.accountCopy = .uncertain
+            }
+            throw error
         }
-        return try await backend.send(draft: draft)
+    }
+
+    /// Whether the account still has the version that a failed send of `draft` started from. A send stops
+    /// when another app has deleted, sent or replaced it, and this window can then have the only text.
+    ///
+    /// Most accounts answer from this device. One that asks its server gets a second, so the error is not held back.
+    private func stillHolds(_ draft: Draft, in backend: any MailBackend, sourceID: MailSourceID?) async -> Bool {
+        let lookup = Task { try await storedDraft(draft.id, in: backend, sourceID: sourceID) }
+        let limit = Task {
+            try await Task.sleep(for: .seconds(1))
+            lookup.cancel()
+        }
+        defer { limit.cancel() }
+        guard let stored = try? await lookup.value else {
+            // A draft opened from the server alone has no copy on this device before its first save or send.
+            return existingDraftIsServerSourced && inlineAttachmentSession.accountCopy == .asOpened
+        }
+        return stored.remoteID == draft.remoteID
     }
 
     private func startComposeOperation(kind: ComposeOperationKind) -> ComposeOperationRequest {
@@ -5761,7 +6461,8 @@ public struct ComposeView: View {
         ComposeDraftBuilder.recipientAddresses(from: bcc + [bccInputText])
     }
 
-    private func handleFilePick(_ result: Result<[URL], Error>) {
+    /// Takes the answer from the system file picker. Tests hand it a file, because they cannot tap in the picker.
+    func handleFilePick(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
             #if os(iOS)
@@ -5875,58 +6576,12 @@ public struct ComposeView: View {
     /// Performs the user's Drive choice: a real attachment via download
     /// or workspace export, or a Drive link appended to the body.
     private func attachDriveResult(_ result: GoogleDriveAttachResult) async {
-        let accountID = selectedComposeBackend.account.id
-        switch result {
-        case .attachLink(let pick):
-            guard let url = pick.url else { return }
-            if !bodyText.isEmpty,
-               !bodyText.hasSuffix("\n") {
-                bodyText += "\n"
-            }
-            bodyText += pick.name + " — " + url + "\n"
-        case .attachFile(let pick, let export):
-            guard let files = driveFeature?.files else { return }
-            do {
-                let data: Data
-                let filename: String
-                let mimeType: String
-                if let export {
-                    data = try await files.export(
-                        fileID: pick.id,
-                        mimeType: export.mimeType,
-                        accountID: accountID
-                    )
-                    filename = GoogleDriveExportFormats.exportedFilename(
-                        for: pick.name, format: export
-                    )
-                    mimeType = export.mimeType
-                } else {
-                    data = try await files.download(
-                        fileID: pick.id,
-                        accountID: accountID
-                    )
-                    filename = pick.name
-                    mimeType = pick.mimeType
-                }
-                guard data.count <= ComposeAttachmentImport.maxAttachmentByteCount
-                    - (restoredDraft == nil ? 0 : pendingAttachments.reduce(0) { $0 + $1.data.count }) else {
-                    errorMessage = ComposeAttachmentImport.attachmentBudgetExceededMessage(
-                        filename: filename
-                    )
-                    return
-                }
-                pendingAttachments.append(
-                    PendingAttachment(
-                        filename: filename,
-                        mimeType: mimeType,
-                        data: data
-                    )
-                )
-            } catch {
-                errorMessage = (error as? LocalizedError)?.errorDescription
-                    ?? error.localizedDescription
-            }
-        }
+        await GoogleDriveAttachModel.add(
+            result, toBody: Binding(get: { bodyText }, set: { bodyText = $0 }),
+            attachments: $pendingAttachments, errorMessage: $errorMessage,
+            countsOtherFiles: restoredDraft != nil, files: driveFeature?.files,
+            accountID: selectedComposeBackend.account.id
+        )
     }
 
     // MARK: - Aliases and signature reload
@@ -5938,30 +6593,22 @@ public struct ComposeView: View {
 
         let header: MessageHeader
         let placement = ComposeReplyQuotePlacement.load()
-        let buildBase: (String) -> String
+        let buildQuote: (String) -> String
         if let replyingTo {
             header = replyingTo
-            buildBase = { quoteText in
-                ComposeReplyPrefillPolicy.bodyText(
-                    prefillBodyText: prefill?.bodyText,
-                    replyBody: ComposeReplyFormatter.body(
-                        for: replyingTo,
-                        quoteText: quoteText,
-                        placement: placement
-                    ),
-                    placement: placement
-                )
+            buildQuote = { quoteText in
+                ComposeReplyFormatter.body(for: replyingTo, quoteText: quoteText, placement: placement)
             }
         } else if let forwardingFrom {
             header = forwardingFrom
-            buildBase = { quoteText in
+            buildQuote = { quoteText in
                 ComposeForwardFormatter.body(for: forwardingFrom, quoteText: quoteText)
             }
         } else {
             return
         }
 
-        guard let messageBody = await loadQuotedOriginalBody(for: header) else {
+        guard let messageBody = await quotedOriginalBody(for: header) else {
             return
         }
 
@@ -5969,7 +6616,12 @@ public struct ComposeView: View {
             body: messageBody,
             fallbackSnippet: header.snippet
         )
-        let upgradedBase = buildBase(quoteText)
+        let quote = buildQuote(quoteText)
+        let upgradedBase = replyingTo == nil ? quote : ComposeReplyPrefillPolicy.bodyText(
+            prefillBodyText: prefill?.bodyText,
+            replyBody: quote,
+            placement: placement
+        )
         let upgraded = ComposeSignatureBodyPolicy.body(
             afterSelecting: selectedSignature?.body,
             in: upgradedBase,
@@ -5978,13 +6630,27 @@ public struct ComposeView: View {
 
         guard bodyText.utf16.elementsEqual(provisionalSignedBody.utf16) else { return }
         if !upgraded.utf16.elementsEqual(bodyText.utf16) {
-            closeBaseline?.expectBodyRewrite(to: upgraded)
+            closeBaseline?.expectBodyRewrite(to: upgraded, from: autoSaveFingerprint)
         }
         bodyText = upgraded
+        // A forwarded message that ends with this same signature lost it to the one above the quote.
+        quotedOriginal = ComposeSignatureBodyPolicy.body(removing: insertedSignatureBody, from: quote)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         self.provisionalSignedBody = upgraded
         insertedSignatureBody = ComposeSignatureBodyPolicy.managedSignatureBody(
             from: selectedSignature?.body
         )
+    }
+
+    /// The quote and the files of a forward share one download. A failed one can be tried again.
+    private func quotedOriginalBody(for header: MessageHeader) async -> MessageBody? {
+        let session = inlineAttachmentSession
+        if let running = session.quotedOriginalTask { return await running.value }
+        let task = Task { await loadQuotedOriginalBody(for: header) }
+        session.quotedOriginalTask = task
+        let body = await task.value
+        if body == nil { session.quotedOriginalTask = nil }
+        return body
     }
 
     /// Loads the original message body for reply/forward quoting strictly from
@@ -6028,7 +6694,7 @@ public struct ComposeView: View {
 
     /// Draft and attachment IDs belong to the mailbox that staged them.
     var locksSenderToOriginalSource: Bool {
-        isRecoverySession || hasPersistedDraft || inlineAttachmentSession.attemptedPersistence
+        isRecoverySession || hasPersistedDraft
     }
 
     func selectSender(_ option: ComposeSenderOption) {
@@ -6111,7 +6777,7 @@ public struct ComposeView: View {
                 replacing: insertedSignatureBody
             )
             if signedBody != bodyText {
-                closeBaseline?.expectBodyRewrite(to: signedBody)
+                closeBaseline?.expectBodyRewrite(to: signedBody, from: autoSaveFingerprint)
             }
             applySignatureSelection(selected)
         }
@@ -6198,6 +6864,28 @@ private struct ComposeNativeToolbarContentBridge: NSViewRepresentable {
         view.sendAction = sendAction
         view.windowCloseAction = windowCloseAction
         view.updateToolbar()
+    }
+}
+
+/// Reports the window a compose is in.
+private struct ComposeWindowReader: NSViewRepresentable {
+    let onChange: (NSWindow?) -> Void
+
+    func makeNSView(context _: Context) -> ReaderView {
+        let view = ReaderView()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateNSView(_: ReaderView, context _: Context) {}
+
+    final class ReaderView: NSView {
+        var onChange: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onChange?(window)
+        }
     }
 }
 

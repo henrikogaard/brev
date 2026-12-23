@@ -46,12 +46,41 @@ struct FolderAppearancePreferences {
     static let storageKey = "folder.appearance"
     private var overrides: [SourceFolderID: FolderAppearance]
 
+    private static let decodeCacheLock = NSLock()
+    private nonisolated(unsafe) static var decodeCache: [Data: [SourceFolderID: FolderAppearance]] = [:]
+    private static let maxDecodeCacheEntries = 16
+
     init(data: Data = Data()) {
-        overrides = data.isEmpty ? [:] : (try? JSONDecoder().decode([SourceFolderID: FolderAppearance].self, from: data)) ?? [:]
+        guard !data.isEmpty else {
+            overrides = [:]
+            return
+        }
+        if let cached = Self.decodeCacheLock.withLock({ Self.decodeCache[data] }) {
+            overrides = cached
+            return
+        }
+        let decoded = (try? JSONDecoder().decode([SourceFolderID: FolderAppearance].self, from: data)) ?? [:]
+        Self.decodeCacheLock.withLock {
+            if Self.decodeCache.count >= Self.maxDecodeCacheEntries {
+                Self.decodeCache.removeAll(keepingCapacity: true)
+            }
+            Self.decodeCache[data] = decoded
+        }
+        overrides = decoded
     }
 
     var data: Data {
-        overrides.isEmpty ? Data() : (try? JSONEncoder().encode(overrides)) ?? Data()
+        guard !overrides.isEmpty,
+              let encoded = try? JSONEncoder().encode(overrides) else {
+            return Data()
+        }
+        Self.decodeCacheLock.withLock {
+            if Self.decodeCache.count >= Self.maxDecodeCacheEntries {
+                Self.decodeCache.removeAll(keepingCapacity: true)
+            }
+            Self.decodeCache[encoded] = overrides
+        }
+        return encoded
     }
 
     subscript(key: SourceFolderID) -> FolderAppearance {

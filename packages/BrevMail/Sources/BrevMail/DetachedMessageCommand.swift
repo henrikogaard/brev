@@ -77,6 +77,15 @@ enum DetachedMessageCommand: String, Sendable {
         }
     }
 
+    /// These commands act on the server copy, which a draft that exists only on this
+    /// device does not have.
+    var needsServerCopy: Bool {
+        switch self {
+        case .archive, .move, .copyToFolder, .moveToLocalFolder, .setJunk: true
+        default: false
+        }
+    }
+
     /// Return mutations and presentations to the owning mailbox window.
     /// Detached readers capture an immutable header, so stateful toggles must
     /// leave that snapshot instead of allowing a second stale-header action.
@@ -227,9 +236,9 @@ enum ReaderCommandSourceHandoff {
         guard request.command == .delete,
               let sourceID = request.sourceID ?? navigation.selectedSourceID,
               let section = sections.first(where: { $0.id == sourceID }), section.loadError == nil else { return false }
-        let folder = section.folders.first { $0.id == request.header.folderID }
-            ?? Folder(id: request.header.folderID, name: request.header.folderID, role: .custom)
-        return MailUndoableDelete.isPermanentDelete(from: folder, folders: section.folders)
+        return MailUndoableDelete.isPermanentDelete(
+            of: request.header, from: request.header.folderID, folders: section.folders
+        )
     }
 
     static func prepare(

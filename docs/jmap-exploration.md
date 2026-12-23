@@ -2,7 +2,7 @@
 
 **Issue:** #15  
 **Date:** 2026-05-29  
-**Status:** Research complete, ADR draft pending
+**Status:** Superseded. JMAP shipped as `BrevJMAP`; see [the provider design](design/providers.md). These notes are kept as background.
 
 ## What is JMAP?
 

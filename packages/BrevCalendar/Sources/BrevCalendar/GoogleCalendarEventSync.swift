@@ -40,15 +40,64 @@ public struct GoogleCalendarEventSync: Sendable {
         self.transport = transport
     }
 
+    /// Reads one event again, with every record of its series when it
+    /// repeats. Returns nothing once Google no longer has the event.
+    func currentEvents(
+        itemKey: String,
+        collection: PIMCollection,
+        source: PIMSource,
+        accessToken: String
+    ) async throws -> [PIMEvent] {
+        guard let calendarID = collection.providerKey.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let eventID = itemKey.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "\(Self.eventsBaseURL)/\(calendarID)/events/\(eventID)")
+        else { throw PIMEventSyncError.invalidResponse }
+        let (data, response) = try await send(url, accessToken: accessToken)
+        switch response.statusCode {
+        case 200:
+            break
+        case 401, 403:
+            throw PIMEventSyncError.authenticationRequired
+        case 404, 410:
+            return []
+        default:
+            throw PIMEventSyncError.invalidResponse
+        }
+        guard let item = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              item["id"] as? String == itemKey
+        else { throw PIMEventSyncError.invalidResponse }
+        guard item["recurrence"] != nil || item["recurringEventId"] != nil,
+              let uid = item["iCalUID"] as? String
+        else {
+            var result = PIMEventSyncResult()
+            mapItem(item, collection: collection, source: source, into: &result)
+            return result.events
+        }
+        let series = try await syncCollection(
+            collection,
+            source: source,
+            cursorToken: nil,
+            windowStart: .distantPast,
+            windowEnd: .distantFuture,
+            accessToken: accessToken,
+            uid: uid
+        )
+        // Google just returned the event, so an empty answer does not mean that it is gone.
+        guard !series.events.isEmpty || !series.removedItemKeys.isEmpty else { throw PIMEventSyncError.invalidResponse }
+        return series.events
+    }
+
     /// Syncs one collection. `cursorToken` selects incremental mode;
-    /// nil runs a windowed full listing.
+    /// nil runs a windowed full listing. `uid` limits the listing to one
+    /// event and its exceptions, whatever their dates.
     public func syncCollection(
         _ collection: PIMCollection,
         source: PIMSource,
         cursorToken: String?,
         windowStart: Date,
         windowEnd: Date,
-        accessToken: String
+        accessToken: String,
+        uid: String? = nil
     ) async throws -> PIMEventSyncResult {
         var result = PIMEventSyncResult(
             isFullSnapshot: cursorToken == nil
@@ -60,7 +109,8 @@ public struct GoogleCalendarEventSync: Sendable {
                 cursorToken: cursorToken,
                 pageToken: pageToken,
                 windowStart: windowStart,
-                windowEnd: windowEnd
+                windowEnd: windowEnd,
+                uid: uid
             )
             let (data, response) = try await send(url, accessToken: accessToken)
             switch response.statusCode {
@@ -98,7 +148,8 @@ public struct GoogleCalendarEventSync: Sendable {
         cursorToken: String?,
         pageToken: String?,
         windowStart: Date,
-        windowEnd: Date
+        windowEnd: Date,
+        uid: String?
     ) throws -> URL {
         guard let encodedID = collection.providerKey.addingPercentEncoding(
             withAllowedCharacters: .urlPathAllowed
@@ -115,6 +166,12 @@ public struct GoogleCalendarEventSync: Sendable {
             // Incremental: Google rejects time bounds, expansion and
             // filter parameters alongside syncToken — send only the token.
             query.append(URLQueryItem(name: "syncToken", value: cursorToken))
+        } else if let uid {
+            query.append(contentsOf: [
+                URLQueryItem(name: "singleEvents", value: "false"),
+                URLQueryItem(name: "showDeleted", value: "true"),
+                URLQueryItem(name: "iCalUID", value: uid)
+            ])
         } else {
             query.append(contentsOf: [
                 URLQueryItem(name: "singleEvents", value: "false"),
@@ -133,6 +190,7 @@ public struct GoogleCalendarEventSync: Sendable {
             query.append(URLQueryItem(name: "pageToken", value: pageToken))
         }
         components?.queryItems = query
+        components?.encodePlusSigns()
         guard let url = components?.url else {
             throw PIMEventSyncError.invalidResponse
         }
@@ -372,7 +430,7 @@ public struct GoogleCalendarEventSync: Sendable {
         )
     }
 
-    private static func mapPerson(
+    static func mapPerson(
         _ dict: [String: Any]?
     ) -> PIMEventPerson? {
         guard let dict,
@@ -390,7 +448,7 @@ public struct GoogleCalendarEventSync: Sendable {
     /// Google `attachments[]` entries → link attachments (#14).
     /// Entries without a `fileUrl` are dropped — a linkless
     /// attachment cannot be opened.
-    private static func mapAttachments(
+    static func mapAttachments(
         _ entries: [[String: Any]]?
     ) -> [PIMEventAttachment] {
         (entries ?? []).compactMap { entry in
@@ -406,7 +464,7 @@ public struct GoogleCalendarEventSync: Sendable {
         }
     }
 
-    private static func mapReminders(
+    static func mapReminders(
         _ dict: [String: Any]?
     ) -> [PIMEventReminder] {
         guard let dict else { return [] }

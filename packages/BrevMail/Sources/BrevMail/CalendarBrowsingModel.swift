@@ -75,9 +75,15 @@ public final class CalendarBrowsingModel {
     public private(set) var retainedSourceIDs: [PIMSource.ID] = []
     /// Discovered collections per source; empty when discovery never ran.
     public private(set) var collectionsBySource:
-        [PIMSource.ID: [PIMCollection]] = [:]
+        [PIMSource.ID: [PIMCollection]] = [:] {
+        didSet { invalidateProjectionFilterMemo() }
+    }
+
     /// All cached events across calendar sources, sorted by start.
-    public private(set) var events: [PIMEvent] = []
+    public private(set) var events: [PIMEvent] = [] {
+        didSet { invalidateEventsMemo() }
+    }
+
     public private(set) var isLoading = false
     /// Inline error text for the last failed load or sync pass.
     public private(set) var lastError: String?
@@ -85,7 +91,10 @@ public final class CalendarBrowsingModel {
     public private(set) var syncingSourceIDs: Set<PIMSource.ID> = []
 
     /// Local-only query over the cached event fields.
-    public var searchText = ""
+    public var searchText = "" {
+        didSet { invalidateProjectionFilterMemo() }
+    }
+
     /// Selection shared between the agenda and the detail pane —
     /// an occurrence row ID, never a bare record assumption (ADR-0089).
     public var selectedOccurrenceID: PIMEventOccurrence.ID? {
@@ -109,7 +118,7 @@ public final class CalendarBrowsingModel {
 
     private let coordinator: PIMSourceCoordinator?
     private let collectionService: PIMCollectionService?
-    private let eventSyncService: PIMEventSyncService?
+    let eventSyncService: PIMEventSyncService?
     private let now: () -> Date
     private let calendar: Calendar
     /// Whether load() finished at least once — deep links ensure the
@@ -122,9 +131,33 @@ public final class CalendarBrowsingModel {
         interval: DateInterval(start: .distantPast, end: .distantPast),
         occurrences: [],
         incompleteSeries: []
-    )
+    ) {
+        didSet { invalidateProjectionFilterMemo() }
+    }
+
     /// The last resolved occurrence for the selection during cache refreshes.
     private var retainedOccurrence: PIMEventOccurrence?
+
+    @ObservationIgnored private var memoizedVisibleOccurrences: [PIMEventOccurrence]?
+    @ObservationIgnored private var memoizedDays: [DaySection]?
+    @ObservationIgnored private var memoizedEventsByDay: [Date: [PIMEventOccurrence]] = [:]
+    @ObservationIgnored private var memoizedAllDayByDay: [Date: [PIMEventOccurrence]] = [:]
+    @ObservationIgnored private var memoizedTimedLanesByDay: [Date: [CalendarGridLayout.LanePlacement]] = [:]
+    @ObservationIgnored private var memoizedEventsByID: [PIMEvent.ID: PIMEvent]?
+    @ObservationIgnored private var memoizedLastSyncAt: Date??
+
+    private func invalidateProjectionFilterMemo() {
+        memoizedVisibleOccurrences = nil
+        memoizedDays = nil
+        memoizedEventsByDay.removeAll(keepingCapacity: true)
+        memoizedAllDayByDay.removeAll(keepingCapacity: true)
+        memoizedTimedLanesByDay.removeAll(keepingCapacity: true)
+    }
+
+    private func invalidateEventsMemo() {
+        memoizedEventsByID = nil
+        memoizedLastSyncAt = nil
+    }
 
     /// - Parameters:
     ///   - coordinator: Source registry; nil in sessions without PIM.
@@ -153,27 +186,39 @@ public final class CalendarBrowsingModel {
     /// search applied, sorted by start. A row whose collection has no
     /// discovery record still shows — it was synced while visible.
     public var visibleOccurrences: [PIMEventOccurrence] {
+        _ = projection
+        _ = collectionsBySource
+        _ = searchText
+        if let cached = memoizedVisibleOccurrences {
+            return cached
+        }
         let hiddenCollectionIDs = Set(
             collectionsBySource.values.flatMap { $0 }
                 .filter { !$0.isVisible }
                 .map(\.id)
         )
-        return projection.occurrences.filter {
+        let computed = projection.occurrences.filter {
             !hiddenCollectionIDs.contains($0.event.collectionID)
                 && CalendarEventPresentation.matches(
                     $0.event,
                     query: searchText
                 )
         }
+        memoizedVisibleOccurrences = computed
+        return computed
     }
 
     /// Agenda sections in chronological order; undated rows trail the
     /// dated sections rather than being dropped.
     public var days: [DaySection] {
+        let visible = visibleOccurrences
+        if let cached = memoizedDays {
+            return cached
+        }
         var order: [Date] = []
         var byDay: [Date: [PIMEventOccurrence]] = [:]
         var undated: [PIMEventOccurrence] = []
-        for occurrence in visibleOccurrences {
+        for occurrence in visible {
             if let day = CalendarEventPresentation.dayStart(
                 for: occurrence,
                 calendar: calendar
@@ -197,6 +242,7 @@ public final class CalendarBrowsingModel {
                 DaySection(id: "undated", day: nil, events: undated)
             )
         }
+        memoizedDays = sections
         return sections
     }
 
@@ -205,11 +251,18 @@ public final class CalendarBrowsingModel {
     /// The occurrences covering one day — hidden collections and the
     /// search query applied, all-day first then chronological.
     public func events(onDay day: Date) -> [PIMEventOccurrence] {
-        CalendarGridLayout.events(
-            visibleOccurrences,
+        let visible = visibleOccurrences
+        let normalizedDay = calendar.startOfDay(for: day)
+        if let cached = memoizedEventsByDay[normalizedDay] {
+            return cached
+        }
+        let computed = CalendarGridLayout.events(
+            visible,
             onDay: day,
             calendar: calendar
         )
+        memoizedEventsByDay[normalizedDay] = computed
+        return computed
     }
 
     /// The all-day occurrences covering one day — the grid views pin
@@ -217,11 +270,18 @@ public final class CalendarBrowsingModel {
     public func allDayEvents(
         onDay day: Date
     ) -> [PIMEventOccurrence] {
-        CalendarGridLayout.allDayEvents(
-            visibleOccurrences,
+        let visible = visibleOccurrences
+        let normalizedDay = calendar.startOfDay(for: day)
+        if let cached = memoizedAllDayByDay[normalizedDay] {
+            return cached
+        }
+        let computed = CalendarGridLayout.allDayEvents(
+            visible,
             onDay: day,
             calendar: calendar
         )
+        memoizedAllDayByDay[normalizedDay] = computed
+        return computed
     }
 
     /// Lane-placed timed events for one day — overlapping events split
@@ -229,11 +289,18 @@ public final class CalendarBrowsingModel {
     public func timedLanes(
         onDay day: Date
     ) -> [CalendarGridLayout.LanePlacement] {
-        CalendarGridLayout.timedLanes(
-            visibleOccurrences,
+        let visible = visibleOccurrences
+        let normalizedDay = calendar.startOfDay(for: day)
+        if let cached = memoizedTimedLanesByDay[normalizedDay] {
+            return cached
+        }
+        let computed = CalendarGridLayout.timedLanes(
+            visible,
             onDay: day,
             calendar: calendar
         )
+        memoizedTimedLanesByDay[normalizedDay] = computed
+        return computed
     }
 
     /// The seven days of the selected day\u2019s week.
@@ -353,7 +420,13 @@ public final class CalendarBrowsingModel {
     /// The most recent cache write across loaded events — the "Updated"
     /// label's timestamp. Nil when the cache is empty.
     public var lastSyncAt: Date? {
-        events.map(\.syncedAt).max()
+        _ = events
+        if let cached = memoizedLastSyncAt {
+            return cached
+        }
+        let computed = events.map(\.syncedAt).max()
+        memoizedLastSyncAt = .some(computed)
+        return computed
     }
 
     /// Sources whose cached data may be stale — failed, needs
@@ -393,7 +466,13 @@ public final class CalendarBrowsingModel {
     /// The cached record behind a selection, if it still exists.
     public func event(id: PIMEvent.ID?) -> PIMEvent? {
         guard let id else { return nil }
-        return events.first { $0.id == id }
+        _ = events
+        if let map = memoizedEventsByID {
+            return map[id]
+        }
+        let built = Dictionary(events.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        memoizedEventsByID = built
+        return built[id]
     }
 
     /// The collection a cached event belongs to, for color and

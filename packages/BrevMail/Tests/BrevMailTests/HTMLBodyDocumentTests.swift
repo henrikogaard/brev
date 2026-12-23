@@ -421,6 +421,51 @@ struct HTMLBodyDocumentTests {
     }
 
     @MainActor
+    @Test("reader web view uses a non-persistent data store so remote images do not share cookies")
+    func readerWebViewUsesNonPersistentWebsiteDataStore() {
+        let store = HTMLBodyWebViewStore()
+        let webView = store.webView
+
+        #expect(!webView.configuration.websiteDataStore.isPersistent)
+    }
+
+    @MainActor
+    @Test("allowing remote content installs the insecure-HTTP-only blocker mode")
+    func allowingRemoteContentKeepsInsecureHTTPBlocked() async throws {
+        let store = HTMLBodyWebViewStore()
+        var completions = 0
+        let reader = HTMLBodyWebView(
+            store: store,
+            html: "<p>Trusted newsletter</p>",
+            allowRemoteContent: true,
+            stripTrackingPixels: true,
+            fontFamily: .system,
+            textSize: .medium,
+            renderingMode: .dark,
+            onOpenURL: { _ in },
+            onDidFinishRendering: { completions += 1 }
+        )
+        let host = NSHostingView(rootView: reader)
+        let window = NSWindow(
+            contentRect: CGRect(x: -4000, y: 0, width: 480, height: 280),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+
+        for _ in 0 ..< 150 where completions < 1 {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(completions == 1)
+        #expect(store.installedBlockerMode == .blockInsecureHTTPOnly)
+        #expect(store.installedBlockerActive == false)
+    }
+
+    @MainActor
     @Test("reader store prewarms and retains one web view across message changes")
     func readerStoreRetainsWebView() {
         let store = HTMLBodyWebViewStore()
@@ -626,6 +671,84 @@ struct HTMLBodyDocumentTests {
         #expect(!rule.contains(#""url-filter":".*""#))
         #expect(!rule.contains("data:"))
         #expect(!rule.contains("cid:"))
+    }
+
+    @Test("insecure HTTP blocker rejects plain HTTP while permitting HTTPS and inline assets")
+    func insecureHTTPBlockerTargetsPlainHTTPOnly() {
+        let rule = HTMLRemoteContentBlockerRule.encodedInsecureHTTPContentRuleList
+
+        #expect(rule.contains(#""url-filter":"^http://""#))
+        #expect(!rule.contains("https"))
+        #expect(!rule.contains("data:"))
+        #expect(!rule.contains("cid:"))
+    }
+
+    #if DEBUG
+    @Test("loopback test override only applies when remote content is allowed and scopes strictly to 127.0.0.1")
+    func loopbackTestOverrideIsScopedToAllowedRemoteLoopback() throws {
+        #expect(HTMLRemoteContentBlockerMode.resolved(allowRemoteContent: false) == .blockAllRemote)
+        #expect(HTMLRemoteContentBlockerMode.resolved(allowRemoteContent: true) == .blockInsecureHTTPOnly)
+        let blockedMode = HTMLRemoteContentBlockerMode.resolved(
+            allowRemoteContent: false,
+            allowLoopbackHTTP: true
+        )
+        #expect(blockedMode == .blockAllRemote)
+        let allowedMode = HTMLRemoteContentBlockerMode.resolved(
+            allowRemoteContent: true,
+            allowLoopbackHTTP: true
+        )
+        #expect(allowedMode == .blockInsecureHTTPExceptLoopbackForTesting)
+
+        let ruleData = Data(HTMLRemoteContentBlockerRule.encodedInsecureHTTPExceptLoopbackTestRuleList.utf8)
+        let object = try JSONSerialization.jsonObject(with: ruleData)
+        let rules = try #require(object as? [[String: [String: String]]])
+        #expect(rules.count == 2)
+        #expect(rules[0]["trigger"]?["url-filter"] == "^http://")
+        #expect(rules[0]["action"]?["type"] == "block")
+        #expect(rules[1]["trigger"]?["url-filter"] == #"^http://127\.0\.0\.1:[0-9]+/"#)
+        #expect(rules[1]["action"]?["type"] == "ignore-previous-rules")
+    }
+    #endif
+
+    @Test("wrapped message documents set a no-referrer meta policy")
+    func wrappedDocumentSetsNoReferrerPolicy() {
+        let document = HTMLBodyDocument.wrap("<p>Hello</p>", linkColorHex: "#7A6DFF")
+
+        #expect(document.contains(#"<meta name="referrer" content="no-referrer">"#))
+    }
+
+    @Test("website data reset policy flushes cookies when reusing a reader for another message")
+    func websiteDataResetPolicyIsolatesMessages() {
+        #expect(!HTMLBodyWebsiteDataResetPolicy.shouldClearWebsiteData(
+            hasAllowedRemoteContentSession: false,
+            needsWebsiteDataReset: false,
+            previousMessageID: "msg-1",
+            nextMessageID: "msg-2"
+        ))
+        #expect(HTMLBodyWebsiteDataResetPolicy.shouldClearWebsiteData(
+            hasAllowedRemoteContentSession: false,
+            needsWebsiteDataReset: true,
+            previousMessageID: "msg-1",
+            nextMessageID: "msg-1"
+        ))
+        #expect(!HTMLBodyWebsiteDataResetPolicy.shouldClearWebsiteData(
+            hasAllowedRemoteContentSession: true,
+            needsWebsiteDataReset: false,
+            previousMessageID: "msg-1",
+            nextMessageID: "msg-1"
+        ))
+        #expect(HTMLBodyWebsiteDataResetPolicy.shouldClearWebsiteData(
+            hasAllowedRemoteContentSession: true,
+            needsWebsiteDataReset: false,
+            previousMessageID: "msg-1",
+            nextMessageID: "msg-2"
+        ))
+        #expect(HTMLBodyWebsiteDataResetPolicy.shouldClearWebsiteData(
+            hasAllowedRemoteContentSession: true,
+            needsWebsiteDataReset: false,
+            previousMessageID: nil,
+            nextMessageID: "msg-2"
+        ))
     }
 
     @Test("static snapshot rendering preserves readable HTML text")

@@ -547,6 +547,11 @@ public final class PIMSourceSettingsModel {
         }
     }
 
+    /// Number of offline changes that removing these sources would delete.
+    public func unsyncedChangeCount(for sourceIDs: [PIMSource.ID]) async -> Int {
+        await (try? coordinator.unsyncedChangeCount(for: sourceIDs)) ?? 0
+    }
+
     /// Removes a source. Sync cursors and unsent drafts are always
     /// deleted; the readable cache follows the user's choice. Never
     /// contacts the provider.

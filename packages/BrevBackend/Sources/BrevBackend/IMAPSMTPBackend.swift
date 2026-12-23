@@ -167,6 +167,14 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     public typealias DraftAppendOperation =
         @Sendable (IMAPAccountConfiguration, MailAccountCredential, Folder.ID, Data, Set<IMAPSystemFlag>) async throws
             -> Int
+    /// Appends a draft and also reports which UIDVALIDITY its UID belongs to.
+    public typealias DraftAppendWithResultOperation =
+        @Sendable (IMAPAccountConfiguration, MailAccountCredential, Folder.ID, Data, Set<IMAPSystemFlag>) async throws
+            -> IMAPAppendResult
+    /// Permanently deletes one draft, only if the folder still has the given UIDVALIDITY.
+    public typealias DraftDeleteOperation =
+        @Sendable (IMAPAccountConfiguration, MailAccountCredential, Folder.ID, Int, Int) async throws
+            -> Void
     public typealias IdleEventOperation =
         @Sendable (IMAPAccountConfiguration, MailAccountCredential, Folder.ID)
             async -> AsyncThrowingStream<IMAPIdleEvent, any Error>
@@ -239,7 +247,8 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     /// the persisted replacement before retrying their own command once.
     private let oauthCredentialRefreshCoordinator = IMAPOAuthCredentialRefreshCoordinator()
     private let appendSentMessageOperation: MessageAppendOperation?
-    private let appendDraftMessageOperation: DraftAppendOperation?
+    private let appendDraftMessageOperation: DraftAppendWithResultOperation?
+    private let deleteDraftOperation: DraftDeleteOperation?
     private let idleEventsOperation: IdleEventOperation?
     private let condstoreSyncOperation: CONDSTORESyncOperation?
     private let manageSieveRuleSyncOperation: ManageSieveRuleSyncOperation?
@@ -255,6 +264,9 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     private let disconnectSessionOperation: SessionDisconnectOperation?
     private let folderCache: (any IMAPFolderSnapshotCache)?
     private let headerCache: (any IMAPMailboxHeaderCache)?
+    /// Zero-disk `:memory:` SQLite FTS5 trigram accelerator for non-`SQLiteSyncStore`
+    /// `headerCache` search paths (nil when `IndexedIMAPMailboxHeaderCache` is active).
+    private let fallbackHeaderSearchFTS: InMemoryHeaderFTSIndex?
     private let sourceCache: (any IMAPMessageSourceCache)?
     private let bodyCache: (any IMAPMessageBodyCache)?
     let localSearchIndex: (any MailLocalSearchIndex)?
@@ -296,6 +308,9 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     /// send it twice.
     private let scheduledWorkGate: ScheduledSendWorkGate
     private let scheduledEditingLifetime = ScheduledEditingLifetime()
+    /// Counts draft saves, sends and discards, so a listing never changes a draft that one of them is using.
+    private let draftActivityLock = NSLock()
+    private var draftActivity = (running: 0, started: 0)
     private let scheduledSubjectLock = NSLock()
     private var scheduledSubjects: [String: String] = [:]
 
@@ -326,6 +341,8 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     private static let cacheSizeMetricsRefreshInterval: TimeInterval = 60
     private let deferredStartupLock = NSLock()
     private var didStartDeferredStartupWork = false
+    /// The pauses before each look for a Sent copy that the server files itself.
+    private let sentCopyCheckDelays: [TimeInterval]
     private let signInTrustNow: @Sendable () -> Date
     private let signInTrustReconnectTimeout: TimeInterval
     private let signInReceiverProvenance: IMAPSignInReceiverProvenance?
@@ -361,6 +378,8 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         refreshOAuthCredential: OAuthCredentialRefreshOperation? = nil,
         appendSentMessage: MessageAppendOperation? = nil,
         appendDraftMessage: DraftAppendOperation? = nil,
+        appendDraftMessageWithResult: DraftAppendWithResultOperation? = nil,
+        deleteDraft: DraftDeleteOperation? = nil,
         idleEvents: IdleEventOperation? = nil,
         condstoreSync: CONDSTORESyncOperation? = nil,
         manageSieveRuleSync: ManageSieveRuleSyncOperation? = nil,
@@ -378,6 +397,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         outboundMessagePreparer: (any OutboundMessagePreparing)? = nil,
         sentMessageLedger: SentMessageLedger? = nil,
         attachmentIndexConsent: AttachmentIndexConsentStore? = nil,
+        sentCopyCheckDelays: [TimeInterval] = [0, 1, 2, 3, 4],
         signInTrustNow: @escaping @Sendable () -> Date = { Date() },
         signInTrustReconnectTimeout: TimeInterval = 5,
         signInReceiverProvenance: IMAPSignInReceiverProvenance? = nil
@@ -406,7 +426,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         sendMessageOperation = sendMessage
         refreshOAuthCredentialOperation = refreshOAuthCredential
         appendSentMessageOperation = appendSentMessage
-        appendDraftMessageOperation = appendDraftMessage
+        appendDraftMessageOperation = appendDraftMessageWithResult ?? appendDraftMessage.map { append in
+            { @Sendable in try await IMAPAppendResult(uid: append($0, $1, $2, $3, $4)) }
+        }
+        deleteDraftOperation = deleteDraft
         idleEventsOperation = idleEvents
         condstoreSyncOperation = condstoreSync
         manageSieveRuleSyncOperation = manageSieveRuleSync
@@ -416,8 +439,13 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         self.folderCache = folderCache
         if let index = localSearchIndex as? any IMAPHeaderPageIndex {
             self.headerCache = IndexedIMAPMailboxHeaderCache(index: index, account: account, legacy: headerCache)
+            fallbackHeaderSearchFTS = nil
         } else {
-            self.headerCache = headerCache is LegacyIMAPMailboxHeaderCache ? InMemoryIMAPMailboxHeaderCache() : headerCache
+            let resolvedHeaderCache = headerCache is LegacyIMAPMailboxHeaderCache
+                ? InMemoryIMAPMailboxHeaderCache()
+                : headerCache
+            self.headerCache = resolvedHeaderCache
+            fallbackHeaderSearchFTS = resolvedHeaderCache == nil ? nil : InMemoryHeaderFTSIndex()
         }
         self.sourceCache = sourceCache
         self.bodyCache = bodyCache
@@ -428,6 +456,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         self.outboundMessagePreparer = outboundMessagePreparer
         self.sentMessageLedger = sentMessageLedger
         self.attachmentIndexConsent = attachmentIndexConsent
+        self.sentCopyCheckDelays = sentCopyCheckDelays
         self.signInTrustNow = signInTrustNow
         self.signInTrustReconnectTimeout = signInTrustReconnectTimeout
         let resolvedReceiverProvenance = signInReceiverProvenance
@@ -573,22 +602,34 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             // Keep connect on the critical path for folder install + first paint.
             // The root explicitly starts pollers, draft hydration, and due-send
             // delivery after the first usable content frame.
-        } catch {
-            if error is CancellationError {
-                throw error
+        } catch let connectError {
+            if connectError is CancellationError {
+                throw connectError
             }
+            var error = connectError
             if retryOAuthCredential,
                credential.authentication == .xoauth2,
-               Self.isAuthenticationFailure(error),
+               Self.isAuthenticationFailure(connectError),
                let refreshOAuthCredentialOperation {
-                let refreshedCredential = try await refreshOAuthCredentialOperation(
-                    account.id,
-                    configuration,
-                    credential
-                )
-                replaceCredentialForReconnect(refreshedCredential)
-                try await connect(retryOAuthCredential: false)
-                return
+                var refreshedCredential: MailAccountCredential?
+                do {
+                    refreshedCredential = try await refreshOAuthCredentialOperation(
+                        account.id,
+                        configuration,
+                        credential
+                    )
+                } catch let refreshError {
+                    if refreshError is CancellationError {
+                        throw refreshError
+                    }
+                    // The reason for the failed refresh decides whether the user must sign in again.
+                    error = refreshError
+                }
+                if let refreshedCredential {
+                    replaceCredentialForReconnect(refreshedCredential)
+                    try await connect(retryOAuthCredential: false)
+                    return
+                }
             }
             if Self.shouldUseCacheFallback(for: error),
                let cachedSnapshot = await folderCache?.snapshot(accountID: account.id),
@@ -670,6 +711,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             }
             await bodyCache?.removeBodies(inFolder: folderID, accountID: account.id)
             await headerCache?.clear(accountID: account.id, folderID: folderID)
+            fallbackHeaderSearchFTS?.clearFolder(folderID)
             await localSearchIndex?.clearFolder(folderID: folderID, account: account)
         }
     }
@@ -876,7 +918,11 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 // it first and never take the "nothing changed" early-return when it
                 // changed — fall through to a full refetch instead.
                 let uidValidityChanged = await reconcileUIDValidity(result.uidValidity, folderID: folder.id)
-                if !pendingRecovery, !uidValidityChanged, let newModSeq = result.highestModSeq, newModSeq == cachedModSeq {
+                // An edit can have failed after the server's copy was already known to be gone. Only a
+                // listing shows that, and until then Drafts would not show the edit.
+                let hasUnsyncedDrafts = folder.role == .drafts ? await !unsyncedServerDrafts().isEmpty : false
+                if !pendingRecovery, !hasUnsyncedDrafts, !uidValidityChanged,
+                   let newModSeq = result.highestModSeq, newModSeq == cachedModSeq {
                     // Nothing changed — skip the full header fetch entirely.
                     await state.clearBackgroundSyncFailure()
                     return
@@ -891,6 +937,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             }
         }
 
+        let draftActivity = idleDraftActivity()
         let page = try await listMessagesWithAuthenticatedOAuthRetry(
             folderID: folder.id,
             pageToken: nil,
@@ -925,6 +972,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 freshDeliveryRegistry.record(addedIDs.map { (id: $0, messageDate: headerDatesByID[$0] ?? nil) })
             } : nil
         )
+        await releaseMissingDraftUIDs(in: folder, firstPage: page, since: draftActivity)
         await state.clearBackgroundSyncFailure()
     }
 
@@ -1018,7 +1066,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             if let pageToken,
                !visitedPageTokens.insert(pageToken).inserted {
                 throw MailBackendError.backendSpecific(
-                    message: "IMAP folder flush did not advance the page cursor."
+                    message: String(
+                        localized: "The mail server repeated a page of messages. Refresh the mailbox and try again.",
+                        bundle: .module
+                    )
                 )
             }
             let page = try await listMessagesWithAuthenticatedOAuthRetry(
@@ -1080,14 +1131,29 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         recordsActiveFolder: Bool,
         allowsCacheFallback: Bool = true
     ) async throws -> (headers: [MessageHeader], nextPageToken: String?) {
-        let page = try await unthreadedMessages(
-            in: folder,
-            pageToken: pageToken,
-            recordsActiveFolder: recordsActiveFolder,
-            allowsCacheFallback: allowsCacheFallback
-        )
+        // Bulk enumeration reports only what the server holds.
+        var localDrafts = pageToken == nil && allowsCacheFallback && folder.role == .drafts
+            ? await localOnlyDraftHeaders(folderID: folder.id) : []
+        let page: (headers: [MessageHeader], nextPageToken: String?)
+        do {
+            page = try await unthreadedMessages(
+                in: folder,
+                pageToken: pageToken,
+                recordsActiveFolder: recordsActiveFolder,
+                allowsCacheFallback: allowsCacheFallback
+            )
+        } catch {
+            guard !localDrafts.isEmpty, Self.shouldUseCacheFallback(for: error) else { throw error }
+            return (localDrafts, nil)
+        }
+        // The listing can show that the server copy of an unsaved edit is gone.
+        if pageToken == nil, allowsCacheFallback, folder.role == .drafts {
+            let known = Set(localDrafts.map(\.id))
+            let current = await localOnlyDraftHeaders(folderID: folder.id)
+            localDrafts += current.filter { !known.contains($0.id) }
+        }
         return await (
-            headers: threadedHeaders(page.headers, folderID: folder.id),
+            headers: localDrafts + threadedHeaders(page.headers, folderID: folder.id),
             nextPageToken: page.nextPageToken
         )
     }
@@ -1268,6 +1334,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             throw error
         }
         do {
+            let draftActivity = idleDraftActivity()
             let page = try await listMessagesWithAuthenticatedOAuthRetry(
                 folderID: folder.id,
                 pageToken: pageToken,
@@ -1302,6 +1369,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                         freshDeliveryRegistry.record(addedIDs.map { (id: $0, messageDate: headerDatesByID[$0] ?? nil) })
                     } : nil
                 )
+                await releaseMissingDraftUIDs(in: folder, firstPage: page, since: draftActivity)
             } else {
                 var headerChangeEvents: [MailEvent] = []
                 if let updateEvent = await cachedHeaderUpdateEvent(
@@ -1656,6 +1724,11 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         for messageID: String,
         prioritizesForegroundIMAPRead: Bool
     ) async throws -> MessageBody {
+        if let draft = await localOnlyDrafts(matching: [messageID]).first?.draft {
+            return MessageBody(
+                messageID: messageID, html: draft.htmlBody, plainText: HTMLTextStripper.plainText(from: draft.htmlBody)
+            )
+        }
         let interval = MailPerformanceDiagnostics.beginInterval("IMAP Body Fetch")
         defer { MailPerformanceDiagnostics.endInterval(interval) }
         let reference = try Self.messageReference(from: messageID)
@@ -1897,6 +1970,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         for messageIDs: [String],
         sourceID: MailSourceID?
     ) async throws {
+        try await requireServerCopies(of: messageIDs)
         do {
             try await setSystemFlag(.seen, isEnabled: isRead, for: messageIDs)
         } catch {
@@ -1932,6 +2006,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         for messageIDs: [String],
         sourceID: MailSourceID?
     ) async throws {
+        try await requireServerCopies(of: messageIDs)
         do {
             try await setSystemFlag(.flagged, isEnabled: isFlagged, for: messageIDs)
         } catch {
@@ -1967,6 +2042,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         for messageIDs: [String],
         sourceID: MailSourceID?
     ) async throws {
+        try await requireServerCopies(of: messageIDs)
         do {
             try await performSetJunk(isJunk, for: messageIDs)
         } catch {
@@ -1989,6 +2065,24 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                              sourceID: MailSourceID) async throws -> MailMoveUndo? {
         try validateSourceID(sourceID)
         guard !messageIDs.isEmpty, sourceFolder.id != destination.id else { return nil }
+        if destination.role == .trash, case let localIDs = await localOnlyDrafts(matching: messageIDs).map(\.draft.id),
+           !localIDs.isEmpty {
+            // A draft without a server copy has nothing to move, so it is deleted, last: a refused
+            // server move must not leave only the text on this device erased. Undo restores it from memory.
+            let serverIDs = messageIDs.filter { !localIDs.contains($0) }
+            let serverUndo = serverIDs.isEmpty ? nil : try await moveWithUndo(
+                messageIDs: serverIDs, from: sourceFolder, to: destination, sourceID: sourceID
+            )
+            guard let restore = try await removeLocalOnlyDrafts(in: localIDs),
+                  serverIDs.isEmpty || serverUndo != nil else { return nil }
+            return MailMoveUndo(sourceID: sourceID, originalFolder: sourceFolder) {
+                // First, because this text exists nowhere else if the server refuses the rest.
+                try await restore()
+                let restored = try await serverUndo?.restore() ?? [:]
+                return localIDs.reduce(into: restored) { $0[$1] = $1 }
+            }
+        }
+        try await requireServerCopies(of: messageIDs)
         guard moveMessagesWithResultOperation != nil else {
             try await move(messageIDs: messageIDs, to: destination, sourceID: sourceID)
             return nil
@@ -2065,6 +2159,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         to folder: Folder,
         sourceID: MailSourceID?
     ) async throws {
+        try await requireServerCopies(of: messageIDs)
         do {
             try await performMove(messageIDs: messageIDs, toFolderID: folder.id)
         } catch {
@@ -2129,14 +2224,15 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         to folder: Folder,
         sourceID: MailSourceID?
     ) async throws {
+        try await requireServerCopies(of: messageIDs)
         do {
             try await performCopy(messageIDs: messageIDs, toFolderID: folder.id)
-        } catch {
+        } catch MutationReplayError.partiallyApplied(let remaining, let error) {
             if try await enqueueOfflineMutation(
                 PendingMutation(
                     kind: .copy(folderID: folder.id),
                     sourceID: sourceID,
-                    messageIDs: messageIDs
+                    messageIDs: remaining
                 ),
                 for: error
             ) {
@@ -2148,32 +2244,43 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
 
     /// Copy leaves the originals in place, so — unlike `performMove` — it must
     /// not invalidate the source folder's caches or emit `.messagesRemoved`.
-    /// It only refreshes the destination. See ADR-0045.
+    /// It only refreshes the destination. See ADR-0045. Failures are thrown as
+    /// `MutationReplayError.partiallyApplied`, naming the messages left to copy.
     private func performCopy(messageIDs: [String], toFolderID folderID: Folder.ID) async throws {
-        try await state.requireConnected()
-        guard !messageIDs.isEmpty else { return }
-        guard let copyMessagesOperation else {
-            throw MailBackendError.notSupported(capabilities)
-        }
-
+        var remaining = messageIDs
         var didCopy = false
-        for group in try Self.messageReferencesByFolder(from: messageIDs)
-            where group.folderID != folderID {
-            try await withAuthenticatedOAuthRetry { credential in
-                try await copyMessagesOperation(
-                    self.configuration,
-                    credential,
-                    group.folderID,
-                    group.uids,
-                    folderID
-                )
+        var failure: (any Error)?
+        do {
+            try await state.requireConnected()
+            guard !messageIDs.isEmpty else { return }
+            guard let copyMessagesOperation else {
+                throw MailBackendError.notSupported(capabilities)
             }
-            didCopy = true
+            for group in try Self.messageReferencesByFolder(from: messageIDs)
+                where group.folderID != folderID {
+                try await withAuthenticatedOAuthRetry { credential in
+                    try await copyMessagesOperation(
+                        self.configuration,
+                        credential,
+                        group.folderID,
+                        group.uids,
+                        folderID
+                    )
+                }
+                didCopy = true
+                let copied = Set(Self.messageIDs(from: group))
+                remaining.removeAll { copied.contains($0) }
+            }
+        } catch {
+            failure = error
         }
         // Refresh the destination once, even when the copy spanned several
         // source folders (the refresh is idempotent for that one folder).
-        if didCopy {
+        if didCopy || failure is IMAPCopyOutcomeUnknownError {
             await state.emit(.folderRefreshed(folderID: folderID))
+        }
+        if let failure {
+            throw MutationReplayError.partiallyApplied(remainingMessageIDs: remaining, underlying: failure)
         }
     }
 
@@ -2187,24 +2294,27 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     }
 
     private func delete(
-        messageIDs: [String],
+        messageIDs requestedIDs: [String],
         sourceID: MailSourceID?
     ) async throws {
-        do {
-            try await performDelete(messageIDs: messageIDs)
-        } catch {
-            if try await enqueueOfflineMutation(
-                PendingMutation(
-                    kind: .delete,
-                    sourceID: sourceID,
-                    messageIDs: messageIDs
-                ),
-                for: error
-            ) {
-                return
+        let localIDs = await localOnlyDrafts(matching: requestedIDs).map(\.draft.id)
+        let messageIDs = requestedIDs.filter { !localIDs.contains($0) }
+        if !messageIDs.isEmpty || requestedIDs.isEmpty {
+            do {
+                try await performDelete(messageIDs: messageIDs)
+            } catch {
+                guard try await enqueueOfflineMutation(
+                    PendingMutation(
+                        kind: .delete,
+                        sourceID: sourceID,
+                        messageIDs: messageIDs
+                    ),
+                    for: error
+                ) else { throw error }
             }
-            throw error
         }
+        // Last, so a refused server delete never leaves only the text on this device erased.
+        _ = try await removeLocalOnlyDrafts(in: localIDs)
     }
 
     private func performDelete(messageIDs: [String]) async throws {
@@ -2259,7 +2369,51 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         }
     }
 
-    public func save(draft: Draft) async throws -> Draft {
+    /// Saves locally before uploading, so a failed upload never loses the text.
+    /// The failure is still thrown so the composer can report it.
+    public func save(draft submitted: Draft) async throws -> Draft {
+        beginDraftActivity()
+        defer { endDraftActivity() }
+        let wasListedLocally = await !localOnlyDrafts(matching: [submitted.id]).isEmpty
+        let draft = await releasingOutdatedUID(submitted)
+        let staged = await stageBeforeUpload(draft)
+        do {
+            let saved = try await uploadDraft(draft, staged: staged)
+            // Another editor's edit can still be listed under this ID.
+            if wasListedLocally, await localOnlyDrafts(matching: [draft.id]).isEmpty { await emitLocalDraftRemoved(draft.id) }
+            return saved
+        } catch {
+            if !wasListedLocally, let staged, Self.existsOnlyLocally(staged),
+               let folder = try? await state.draftsFolder() {
+                await state.emit(.folderRefreshed(folderID: folder.id))
+            }
+            throw error
+        }
+    }
+
+    /// Returns the local copy that the upload may replace. Another editor's
+    /// newer revision stays in place, and a closed session is never written to.
+    private func stageBeforeUpload(_ draft: Draft) async -> Draft? {
+        let uidValidity = await uidOwner(draft.remoteID, draftID: draft.id).uidValidity
+        let isStaged = try? await scheduledEditingLifetime.perform { () async -> Bool in
+            if let store = self.draftStagingStore,
+               await !store.stageBeforeUpload(draft, accountID: self.account.id, uidValidity: uidValidity) {
+                return false
+            }
+            await self.state.markDraftDirty(self.state.stageDraft(draft, assignLocalID: false))
+            return true
+        }
+        if isStaged == true { return draft }
+        guard let draftStagingStore else { return await state.draft(for: draft.id) }
+        let stored = await draftStagingStore.draft(accountID: account.id, draftID: draft.id)
+        // Another editor's edit that never reached the server exists only here, so no upload replaces it.
+        // Under the same UID it is this editor's older edit, and the disk was too full for the new one.
+        if stored?.remoteID != draft.remoteID,
+           await draftStagingStore.serverState(accountID: account.id, draftID: draft.id)?.isUnsynced == true { return nil }
+        return stored
+    }
+
+    private func uploadDraft(_ draft: Draft, staged expected: Draft?) async throws -> Draft {
         try await state.requireConnected()
         if let appendDraftMessageOperation,
            let draftsFolder = try await state.draftsFolder() {
@@ -2274,7 +2428,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 attachments: attachments,
                 includeBccHeader: true
             ).build()
-            let uid = try await withAuthenticatedOAuthRetry { credential in
+            let appended = try await withAuthenticatedOAuthRetry { credential in
                 try await appendDraftMessageOperation(
                     self.configuration,
                     credential,
@@ -2283,16 +2437,43 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                     [.draft]
                 )
             }
+            guard let uid = appended.uid else {
+                throw IMAPClientError.malformedResponse("APPEND missing APPENDUID")
+            }
+            // The answer can be the first sign that the folder was renumbered.
+            await reconcileUIDValidity(appended.uidValidity, folderID: draftsFolder.id)
+            let previousOwner = await uidOwner(draft.remoteID, draftID: draft.id)
+            let uidValidity = await knownUIDValidity(folderID: draftsFolder.id)
             var saved = draft
             saved.remoteID = "\(draftsFolder.id):\(uid)"
-            let staged = await state.stageDraft(saved)
-            await draftStagingStore?.setDraft(staged, accountID: account.id)
-            if draft.remoteID != staged.remoteID {
-                _ = await deleteRemoteDraftIfPossible(draft.remoteID)
+            let uploaded = saved
+            if let uidValidity {
+                await state.recordOpenedUID("\(draftsFolder.id):\(uid)", draftID: draft.id, uidValidity: uidValidity)
             }
-            let fingerprint = DraftContentFingerprint.fingerprint(for: staged)
-            await state.markDraftSynced(staged, fingerprint: fingerprint)
-            return staged
+            let replacedLocalCopy = try? await scheduledEditingLifetime.perform {
+                if let store = self.draftStagingStore {
+                    return await store.replaceDraft(
+                        uploaded, accountID: self.account.id, ifMatching: expected, uidValidity: uidValidity
+                    )
+                }
+                return await sameIMAPDraft(self.state.draft(for: uploaded.id), expected)
+            }
+            if replacedLocalCopy == false {
+                // The staged text is a newer edit or another editor's, and it stays. Drafts lists it through
+                // the UID it names. Any other copy is this editor's last one.
+                let staged = await draftStagingStore?.draft(accountID: account.id, draftID: draft.id)
+                if draft.remoteID != uploaded.remoteID, staged?.remoteID != draft.remoteID {
+                    _ = await deleteRemoteDraftIfPossible(draft.remoteID, owner: previousOwner)
+                }
+                return uploaded
+            }
+            _ = await state.stageDraft(uploaded)
+            if draft.remoteID != uploaded.remoteID {
+                _ = await deleteRemoteDraftIfPossible(draft.remoteID, owner: previousOwner)
+            }
+            let fingerprint = DraftContentFingerprint.fingerprint(for: uploaded)
+            await state.markDraftSynced(uploaded, fingerprint: fingerprint)
+            return uploaded
         }
         let saved = await state.stageDraft(draft)
         await draftStagingStore?.setDraft(saved, accountID: account.id)
@@ -2401,14 +2582,13 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     /// Staged drafts are indexed under both their local id and remote id
     /// (`folder:uid`), so a drafts-folder message header id resolves directly.
     public func draft(for messageID: String) async throws -> Draft? {
-        guard let draft = await draftStagingStore?.draft(accountID: account.id, draftID: messageID) else { return nil }
         // Earlier versions persisted listing-only placeholders under the server UID.
         // Let compose fetch the real body, but never discard a saved local edit.
-        if let remoteID = draft.remoteID, let reference = try? Self.messageReference(from: remoteID),
-           draft.id == "remote-\(reference.uid)-\(reference.folderID)",
-           draft == Draft(
-               id: draft.id, remoteID: remoteID, to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject
-           ) {
+        guard let draft = await draftStagingStore?.draft(accountID: account.id, draftID: messageID),
+              !isIMAPListingPlaceholder(draft)
+        else {
+            // Compose opens the server body under this UID.
+            await rememberNumbering(of: messageID)
             return nil
         }
         // Older UIDs can still prove attachment ownership. They cannot prove
@@ -2419,7 +2599,20 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                   sameIMAPDraft(current, draft)
             else { throw MailBackendError.notFound(id: messageID) }
         }
+        await rememberNumbering(of: draft.remoteID, draftID: draft.id)
         return draft
+    }
+
+    /// Remembers which numbering a UID is from when an editor gets it. The editor can hold the UID longer
+    /// than the store does, and by then the UID can name another message.
+    private func rememberNumbering(of remoteID: Draft.ID?, draftID: Draft.ID? = nil) async {
+        guard let remoteID, let folderID = (try? Self.messageReference(from: remoteID))?.folderID else { return }
+        var uidValidity: Int?
+        if let draftID, await draftStagingStore?.draft(accountID: account.id, draftID: draftID)?.remoteID == remoteID {
+            uidValidity = await draftStagingStore?.serverState(accountID: account.id, draftID: draftID)?.uidValidity
+        }
+        if uidValidity == nil { uidValidity = await knownUIDValidity(folderID: folderID) }
+        if let uidValidity { await state.recordOpenedUID(remoteID, draftID: draftID, uidValidity: uidValidity) }
     }
 
     public func draft(for messageID: String, sourceID: MailSourceID) async throws -> Draft? {
@@ -2456,6 +2649,199 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         return try await localDraftAttachments(for: draft)
     }
 
+    private static func existsOnlyLocally(_ draft: Draft) -> Bool {
+        guard let remoteID = draft.remoteID else { return true }
+        return (try? messageReference(from: remoteID)) == nil
+    }
+
+    /// Drafts whose text exists only on this device. Queued and scheduled sends stay in Outbox.
+    private func localOnlyDrafts(matching ids: [Draft.ID]? = nil) async -> [IMAPLocalDraft] {
+        guard let draftStagingStore else { return [] }
+        var drafts: [IMAPLocalDraft] = []
+        if let ids {
+            // Server messages never match, so an ordinary action skips the store.
+            for id in ids where (try? Self.messageReference(from: id)) == nil {
+                guard let draft = await draftStagingStore.draft(accountID: account.id, draftID: id),
+                      draft.id == id else { continue }
+                drafts.append(IMAPLocalDraft(draft: draft, savedAt: .distantPast))
+            }
+        } else {
+            drafts = await draftStagingStore.localDrafts(accountID: account.id)
+        }
+        return await unfinishedDrafts(drafts.filter { Self.existsOnlyLocally($0.draft) })
+    }
+
+    /// Edits that never reached the server and are listed through its older copy.
+    private func unsyncedServerDrafts() async -> [IMAPLocalDraft] {
+        await unfinishedDrafts((draftStagingStore?.localDrafts(accountID: account.id) ?? []).filter {
+            $0.server.isUnsynced && !Self.existsOnlyLocally($0.draft) && !isIMAPListingPlaceholder($0.draft)
+        })
+    }
+
+    /// Leaves out drafts that wait in Outbox or were sent, and copies made of a conflicting server draft.
+    private func unfinishedDrafts(_ drafts: [IMAPLocalDraft]) async -> [IMAPLocalDraft] {
+        guard !drafts.isEmpty else { return [] }
+        let outbox = await outboxDraftIDs((try? offlineMutationQueue?.pending()) ?? [])
+        return drafts.filter { local in
+            guard !outbox.contains(local.draft.id), !local.draft.id.contains("-conflict-") else { return false }
+            // A sent revision can outlive failed cleanup. It is not unfinished work.
+            guard let sentMessageLedger, let revision = try? PendingMutation.revision(of: local.draft) else { return true }
+            return !sentMessageLedger.contains(draftID: local.draft.id, accountID: account.id, revision: revision)
+        }
+    }
+
+    private func outboxDraftIDs(_ pending: [PendingMutation]) -> Set<Draft.ID> {
+        var ids = Set(scheduledSendStore.entries(accountID: account.id).map(\.draftID))
+        for mutation in pending {
+            switch mutation.kind {
+            case .send(draft: let draft): ids.insert(draft.id)
+            case .sendStagedDraft(let id): ids.insert(id)
+            default: break
+            }
+        }
+        return ids
+    }
+
+    /// Refuses the whole selection before any server call when it holds a draft with nothing on the
+    /// server to act on. Skipping such a draft would look like success for every row.
+    private func requireServerCopies(of messageIDs: [MessageHeader.ID]) async throws {
+        guard await localOnlyDrafts(matching: messageIDs).isEmpty else {
+            throw MailBackendError.backendSpecific(message: String(
+                localized: "A draft that exists only on this device can't be moved or changed here. Open it and save it to the server first.",
+                bundle: .module
+            ))
+        }
+    }
+
+    public func keepsLocalCopy(of draft: Draft) async -> Bool {
+        guard let stored = await draftStagingStore?.draft(accountID: account.id, draftID: draft.id) else { return false }
+        var expected = draft
+        if await uidOwner(draft.remoteID, draftID: draft.id) == .otherMessage { expected.remoteID = nil }
+        guard sameIMAPDraft(stored, expected),
+              await !unfinishedDrafts([IMAPLocalDraft(draft: stored, savedAt: .distantPast)]).isEmpty,
+              // Drafts lists it on its own, or the row of the older server copy opens it.
+              await (try? cachedFolders())?.contains(where: { $0.role == .drafts }) == true
+        else { return false }
+        if !Self.existsOnlyLocally(stored), let uid = stored.remoteID {
+            guard let opened = try? await self.draft(for: uid), sameIMAPDraft(opened, stored) else { return false }
+        }
+        // A file that never reached the store exists only in the editor.
+        return await (try? localDraftAttachments(for: stored)) != nil
+    }
+
+    public func unsyncedChangeCount() async -> Int {
+        let pending = await (try? offlineMutationQueue?.pending()) ?? []
+        let outbox = outboxDraftIDs(pending)
+        let queuedChanges = pending.filter { mutation in
+            switch mutation.kind {
+            case .send, .sendStagedDraft: false
+            default: true
+            }
+        }
+        let drafts = await unfinishedDrafts((draftStagingStore?.localDrafts(accountID: account.id) ?? []).filter {
+            $0.server.isUnsynced || Self.existsOnlyLocally($0.draft)
+        })
+        return queuedChanges.count + outbox.count + drafts.count
+    }
+
+    private func localOnlyDraftHeaders(folderID: Folder.ID) async -> [MessageHeader] {
+        await localOnlyDrafts().sorted { $0.savedAt > $1.savedAt }.map { local in
+            var header = MessageHeader(
+                id: local.draft.id,
+                threadID: local.draft.id,
+                folderID: folderID,
+                from: Correspondent(name: configuration.displayName, email: configuration.emailAddress),
+                to: local.draft.to,
+                cc: local.draft.cc,
+                bcc: local.draft.bcc,
+                subject: local.draft.subject,
+                snippet: String(HTMLTextStripper.plainText(from: local.draft.htmlBody)
+                    .split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(200)),
+                date: local.savedAt,
+                isRead: true,
+                hasAttachments: !local.draft.attachmentIDs.isEmpty
+            )
+            header.isOnlyOnThisDevice = true
+            return header
+        }
+    }
+
+    private func emitLocalDraftRemoved(_ id: Draft.ID) async {
+        guard let folder = try? await state.draftsFolder() else { return }
+        await state.emit(.messagesRemoved(folderID: folder.id, messageIDs: [id]))
+    }
+
+    /// Deletes drafts that have no server copy, all or none. Returns an undo
+    /// that puts the text and attachments back.
+    private func removeLocalOnlyDrafts(
+        in messageIDs: [MessageHeader.ID]
+    ) async throws -> (@Sendable () async throws -> Void)? {
+        let drafts = await localOnlyDrafts(matching: messageIDs).map(\.draft)
+        guard !drafts.isEmpty, let store = draftStagingStore else { return nil }
+        var attachments: [IMAPDraftStagedAttachment] = []
+        for id in drafts.flatMap(\.attachmentIDs) {
+            if let attachment = await store.attachment(accountID: account.id, attachmentID: id) {
+                attachments.append(attachment)
+            }
+        }
+        var removed: [Draft] = []
+        do {
+            for draft in drafts {
+                // An undo restores the text. An open editor or a failed send can still know the draft by its former UID.
+                if let uid = await formerUID(ofDeviceOnlyDraft: draft.id) {
+                    await state.recordReleasedUID(uid, draftID: draft.id)
+                }
+                try await removeStagedDraft(draftRemovalSnapshot(draftID: draft.id, confirmedRemoteID: draft.remoteID))
+                removed.append(draft)
+            }
+        } catch {
+            try? await restoreLocalOnlyDrafts(removed, attachments: attachments)
+            throw error
+        }
+        let saved = attachments
+        let restored = RestoredDrafts()
+        return { [self] in try await restoreLocalOnlyDrafts(drafts, attachments: saved, restored: restored) }
+    }
+
+    /// The drafts an undo has put back. If the server refuses its part, the undo can be tried again, and by
+    /// then a restored draft may have been edited, sent or deleted.
+    private actor RestoredDrafts {
+        private var ids: Set<Draft.ID> = []
+        func contains(_ id: Draft.ID) -> Bool { ids.contains(id) }
+        func insert(_ id: Draft.ID) { ids.insert(id) }
+    }
+
+    private func restoreLocalOnlyDrafts(
+        _ drafts: [Draft], attachments: [IMAPDraftStagedAttachment], restored: RestoredDrafts = RestoredDrafts()
+    ) async throws {
+        guard !drafts.isEmpty, let store = draftStagingStore else { return }
+        let accountID = account.id
+        let failure = MailBackendError.backendSpecific(message: String(
+            localized: "The draft could not be saved locally. Try again.", bundle: .module
+        ))
+        try await scheduledEditingLifetime.perform {
+            for draft in drafts {
+                if await restored.contains(draft.id) { continue }
+                for file in attachments where draft.attachmentIDs.contains(file.id) {
+                    if await store.attachment(accountID: accountID, attachmentID: file.id) == nil {
+                        await store.setAttachment(file, accountID: accountID)
+                    }
+                    guard await store.attachment(accountID: accountID, attachmentID: file.id) != nil else { throw failure }
+                }
+                // An editor that was still open can have saved the draft again. That text is newer.
+                if await store.draft(accountID: accountID, draftID: draft.id) == nil {
+                    guard await store.stageForRetry(draft, accountID: accountID, ifMatching: nil, uidValidity: nil)
+                    else { throw failure }
+                    _ = await self.state.stageDraft(draft, assignLocalID: false)
+                }
+                await restored.insert(draft.id)
+            }
+        }
+        if let folder = try? await state.draftsFolder() {
+            await state.emit(.folderRefreshed(folderID: folder.id))
+        }
+    }
+
     public func discard(draftID: String) async throws {
         let remoteID = await remoteDraftID(for: draftID)
         try await discard(draftID: draftID, confirmedRemoteID: remoteID, sourceID: nil)
@@ -2464,10 +2850,15 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     /// Discard only the IMAP revision this composer confirmed, even if another editor saves during deletion.
     public func discard(draftID: String, confirmedRemoteID: String?, sourceID: MailSourceID?) async throws {
         if let sourceID { try validateSourceID(sourceID) }
+        beginDraftActivity()
+        defer { endDraftActivity() }
+        // If this draft already let go of that UID, only the copy on this device is left to discard.
+        let isReleased = await formerUID(ofDeviceOnlyDraft: draftID).map { $0 == confirmedRemoteID } ?? false
+        let confirmedRemoteID = isReleased ? nil : confirmedRemoteID
         let snapshot = try await draftRemovalSnapshot(draftID: draftID, confirmedRemoteID: confirmedRemoteID)
         if let confirmedRemoteID, (try? Self.messageReference(from: confirmedRemoteID)) != nil {
             try await state.requireConnected()
-            try await deleteRemoteDraft(confirmedRemoteID)
+            try await deleteRemoteDraft(confirmedRemoteID, owner: uidOwner(confirmedRemoteID, draftID: draftID))
         }
         try await removeStagedDraft(snapshot)
     }
@@ -2477,6 +2868,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         let remoteID: Draft.ID?
         let staged: Draft?
         let stored: Draft?
+        /// The empty record that 0.3.0 kept under the UID of every listed draft. It is no other editor's text.
+        let placeholder: Draft?
+        /// False when the UID now names another message, whose own local copy must stay.
+        let ownsUID: Bool
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.id == rhs.id && lhs.remoteID == rhs.remoteID
@@ -2484,11 +2879,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         }
     }
 
-    private func draftRemovalSnapshot(
-        draftID: Draft.ID,
-        confirmedRemoteID: Draft.ID?,
-        allowUnstaged: Bool = false
-    ) async throws -> DraftRemovalSnapshot {
+    private func draftRemovalSnapshot(draftID: Draft.ID, confirmedRemoteID: Draft.ID?) async throws -> DraftRemovalSnapshot {
         func copies(of id: Draft.ID) async -> (staged: Draft?, stored: Draft?) {
             let staged = await state.draft(for: id)
             let stored = await draftStagingStore?.draft(accountID: account.id, draftID: id)
@@ -2500,30 +2891,45 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         let localID = requested.stored?.id ?? requested.staged?.id ?? draftID
         let local = localID == draftID ? requested : await copies(of: localID)
         let known = [requested.staged, requested.stored, local.staged, local.stored].compactMap { $0 }
+        // Nothing is known about an editor that never saved the server draft it opened. The check
+        // below then refuses when another draft on this device has the UID.
         guard requested.staged == nil || local.staged != nil, requested.stored == nil || local.stored != nil,
-              allowUnstaged || confirmedRemoteID == nil || draftID == confirmedRemoteID || !known.isEmpty,
               known.allSatisfy({ $0.id == localID && $0.remoteID == confirmedRemoteID })
         else { throw MailBackendError.notFound(id: draftID) }
+        // The editor of a text that exists only here names it by its local ID. One that knows only the UID
+        // never saw that text and cannot remove it.
+        if localID != draftID, await draftStagingStore?.serverState(accountID: account.id, draftID: localID)?.isUnsynced == true {
+            throw MailBackendError.notFound(id: draftID)
+        }
 
-        if let confirmedRemoteID, (try? Self.messageReference(from: confirmedRemoteID)) != nil {
+        let ownsUID = await uidOwner(confirmedRemoteID, draftID: localID) != .otherMessage
+        var placeholder: Draft?
+        if ownsUID, let confirmedRemoteID, (try? Self.messageReference(from: confirmedRemoteID)) != nil {
             let alias = confirmedRemoteID == draftID ? requested : await copies(of: confirmedRemoteID)
+            if local.stored == nil, let stored = alias.stored, isIMAPListingPlaceholder(stored) { placeholder = stored }
             guard alias.staged == nil || sameIMAPDraft(alias.staged, local.staged),
-                  alias.stored == nil || sameIMAPDraft(alias.stored, local.stored)
+                  alias.stored == nil || placeholder != nil || sameIMAPDraft(alias.stored, local.stored)
             else { throw MailBackendError.notFound(id: draftID) }
         }
-        return DraftRemovalSnapshot(id: localID, remoteID: confirmedRemoteID, staged: local.staged, stored: local.stored)
+        return DraftRemovalSnapshot(
+            id: localID, remoteID: confirmedRemoteID, staged: local.staged, stored: local.stored,
+            placeholder: placeholder, ownsUID: ownsUID
+        )
     }
 
     private func removeStagedDraft(_ snapshot: DraftRemovalSnapshot) async throws {
-        try await state.discardDraft(draftID: snapshot.id, ifMatching: snapshot.staged)
+        try await state.discardDraft(draftID: snapshot.id, ifMatching: snapshot.staged, ownsUID: snapshot.ownsUID)
         try await draftStagingStore?.removeDraft(accountID: account.id, draftID: snapshot.id, ifMatching: snapshot.stored)
+        if let stored = snapshot.stored, Self.existsOnlyLocally(stored) { await emitLocalDraftRemoved(stored.id) }
         // A server-only draft can own uploads under its UID without a local draft record.
-        guard let remoteID = snapshot.remoteID, remoteID != snapshot.id else { return }
+        guard snapshot.ownsUID, let remoteID = snapshot.remoteID, remoteID != snapshot.id else { return }
         if snapshot.staged == nil {
             try await state.discardDraft(draftID: remoteID, ifMatching: nil)
         }
         if snapshot.stored == nil {
-            try await draftStagingStore?.removeDraft(accountID: account.id, draftID: remoteID, ifMatching: nil)
+            try await draftStagingStore?.removeDraft(
+                accountID: account.id, draftID: remoteID, ifMatching: snapshot.placeholder
+            )
         }
     }
 
@@ -2532,8 +2938,23 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         try await discard(draftID: draftID)
     }
 
-    public func send(draft: Draft) async throws -> SendResult {
+    public func send(draft submitted: Draft) async throws -> SendResult {
+        beginDraftActivity()
+        defer { endDraftActivity() }
+        let draft = await releasingOutdatedUID(submitted)
+        let result = try await sendOrQueue(draft: draft)
+        // An older copy can still be in Drafts under a UID that Brev no longer knows.
+        guard draft.remoteID != submitted.remoteID, result.scheduledFor == nil,
+              !result.warnings.contains(.queuedForRetry) else { return result }
+        return SendResult(
+            sentMessageID: result.sentMessageID, scheduledFor: nil,
+            warnings: result.warnings + [.remoteDraftCleanupFailed]
+        )
+    }
+
+    private func sendOrQueue(draft: Draft) async throws -> SendResult {
         let prior = await draftStagingStore?.draft(accountID: account.id, draftID: draft.id)
+        let uidValidity = await uidOwner(draft.remoteID, draftID: draft.id).uidValidity
         do {
             guard !Self.recipientEmails(from: draft).isEmpty else {
                 throw DraftValidationError.missingRecipients
@@ -2546,8 +2967,12 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             // Keep the full draft in the existing local staging store. The
             // queue stores just its stable ID and a digest, never the message or recipients.
             if error is ScheduledSendEditingError { throw error }
-            if let draftStagingStore, await !draftStagingStore.stageForRetry(draft, accountID: account.id, ifMatching: prior) {
-                throw error
+            if let draftStagingStore {
+                guard await draftStagingStore.stageForRetry(
+                    draft, accountID: account.id, ifMatching: prior, uidValidity: uidValidity
+                ) else { throw error }
+                // Cleanup after the send compares both copies.
+                _ = await state.stageDraft(draft, assignLocalID: false)
             }
             if let offlineMutationQueue, Self.shouldQueueOfflineMutation(for: error) {
                 try await offlineMutationQueue.enqueue(stagedSendMutation(for: draft))
@@ -2573,9 +2998,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     ) async throws -> SendResult {
         // Capture staged content before SMTP. The submitted draft can contain
         // legitimate last-minute edits that have not yet been autosaved.
-        let snapshot = try? await draftRemovalSnapshot(
-            draftID: draft.id, confirmedRemoteID: draft.remoteID, allowUnstaged: true
-        )
+        let snapshot = try? await draftRemovalSnapshot(draftID: draft.id, confirmedRemoteID: draft.remoteID)
         if requiresStagedRevision {
             // The durable stage owns the send. A stale in-memory alias can block
             // cleanup without invalidating that exact submitted revision.
@@ -2705,6 +3128,14 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             scheduledFor: lastResult.scheduledFor,
             warnings: accumulatedWarnings
         )
+        let finalSentCopyData = sentCopyData ?? messageData
+        let sentMessageIDHeader = MIMEMessageBuilder.messageIDHeaderValue(draftID: draft.id, fromEmail: from.email)
+        var sentCopy: (uid: Int?, warning: SendResultWarning?)?
+        if serverFilesSentCopy {
+            // Check before the draft-level receipt. The recipient receipts already prevent a second delivery,
+            // so a replay after a relaunch comes back here and finishes the check.
+            sentCopy = await fileSentCopyIfPossible(finalSentCopyData, messageID: sentMessageIDHeader)
+        }
         // All recipients were accepted and the Sent copy is ready; record the
         // full draft (pruning intermediate per-recipient entries) so a later
         // replay of the same draft skips delivery completely.
@@ -2719,17 +3150,18 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             sentMessageLedger?.record(draftID: draft.id, accountID: account.id, revision: revision)
         }
         clearInMemoryAcceptedRecipients(for: draft.id)
-        let finalSentCopyData = sentCopyData ?? messageData
-        let (sentCopyUID, sentCopyWarning) = await appendSentCopyIfPossible(finalSentCopyData)
+        if sentCopy == nil {
+            sentCopy = await fileSentCopyIfPossible(finalSentCopyData, messageID: sentMessageIDHeader)
+        }
         if let scheduledGeneration, await !(scheduledEditingLifetime.isCurrent(scheduledGeneration)) { return result }
         let draftCleanupWarning = await finishSentDraftCleanup(
             draft, snapshot: snapshot, scheduledGeneration: scheduledGeneration, deleteRemote: true
         )
-        let sentMessageID = sentCopyUID.map { "\($0)" } ?? result.sentMessageID
+        let sentMessageID = sentCopy?.uid.map { "\($0)" } ?? result.sentMessageID
         return SendResult(
             sentMessageID: sentMessageID,
             scheduledFor: result.scheduledFor,
-            warnings: result.warnings + [sentCopyWarning, draftCleanupWarning].compactMap { $0 }
+            warnings: result.warnings + [sentCopy?.warning, draftCleanupWarning].compactMap { $0 }
         )
     }
 
@@ -2741,21 +3173,21 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     ) async -> SendResultWarning? {
         // After SMTP accepts, cleanup can warn but must never trigger another send.
         guard let snapshot, let current = try? await draftRemovalSnapshot(
-            draftID: draft.id, confirmedRemoteID: draft.remoteID, allowUnstaged: true
+            draftID: draft.id, confirmedRemoteID: draft.remoteID
         ), current == snapshot else { return .remoteDraftCleanupFailed }
 
         if let scheduledGeneration, await !scheduledEditingLifetime.isCurrent(scheduledGeneration) { return nil }
         var warning: SendResultWarning?
         if deleteRemote, let remoteID = draft.remoteID, (try? Self.messageReference(from: remoteID)) != nil {
-            warning = await deleteRemoteDraftIfPossible(remoteID)
+            warning = await deleteRemoteDraftIfPossible(remoteID, owner: uidOwner(remoteID, draftID: draft.id))
         }
         do {
             if let scheduledGeneration {
                 try await scheduledEditingLifetime.perform(generation: scheduledGeneration) {
-                    try await self.removeStagedDraft(snapshot)
+                    try await self.removeStagedDraft(current)
                 }
             } else {
-                try await removeStagedDraft(snapshot)
+                try await removeStagedDraft(current)
             }
         } catch { return .remoteDraftCleanupFailed }
         return warning
@@ -3048,14 +3480,28 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 throw ScheduledSendEditingError.busy
             }
             guard let draftStagingStore = self.draftStagingStore else { throw ScheduledSendEditingError.stagingUnavailable }
+            // The message can leave after a relaunch, so every file must be in the store now. Naming a missing
+            // one lets the composer add it again, which nobody can do at the send time.
+            for id in draft.attachmentIDs {
+                guard await draftStagingStore.attachment(accountID: self.account.id, attachmentID: id) != nil
+                else { throw MailBackendError.notFound(id: id) }
+            }
             if !requiresStagedRevision {
-                await draftStagingStore.setDraft(draft, accountID: self.account.id)
+                let uidValidity = await self.uidOwner(draft.remoteID, draftID: draft.id).uidValidity
+                if await !draftStagingStore.stageBeforeUpload(draft, accountID: self.account.id, uidValidity: uidValidity) {
+                    // Another editor's text may only be replaced when the server has it too.
+                    guard let server = await draftStagingStore.serverState(accountID: self.account.id, draftID: draft.id),
+                          !server.isUnsynced else { throw ScheduledSendEditingError.stagingUnavailable }
+                    await draftStagingStore.setDraft(draft, accountID: self.account.id, uidValidity: uidValidity)
+                }
             }
             let staged = await draftStagingStore.draft(accountID: self.account.id, draftID: draft.id)
             guard sameIMAPDraft(staged, draft) else {
                 if requiresStagedRevision { throw MailBackendError.notFound(id: draft.id) }
                 throw ScheduledSendEditingError.stagingUnavailable
             }
+            // Cleanup after the send compares both copies.
+            if !requiresStagedRevision { _ = await self.state.stageDraft(draft, assignLocalID: false) }
             self.scheduledSubjectLock.withLock { self.scheduledSubjects[draft.id] = draft.subject }
             try self.scheduledSendStore.add(
                 entry: ScheduledDraftEntry(
@@ -3155,10 +3601,13 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             return scheduledSubjects
         }
         return entries.map {
-            let state: ScheduledSendState = $0
+            // 0.3.0 saved schedules without a draft revision. They can never be
+            // sent, so ask for review now instead of when the time has passed.
+            let isUnverifiable = $0.draftRevision == nil && $0.claimedAt == nil
+            let state: ScheduledSendState = isUnverifiable ? .needsReview : $0
                 .claimedAt == nil ? .waiting : (scheduledWorkGate.isDelivering($0.draftID) ? .delivering : .needsReview)
             let error: String?
-            switch $0.reviewReason {
+            switch isUnverifiable ? .draftChanged : $0.reviewReason {
             case .draftChanged: error = ScheduledSendEditingError.draftChanged.errorDescription
             case .draftUnavailable: error = String(
                     localized: "The local draft is unavailable. Restore it before retrying, or cancel the schedule.",
@@ -3206,10 +3655,13 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             // Withdrawing an obsolete schedule must not edit the replacement draft.
             var draft: Draft?
             if let store = self.draftStagingStore,
-               let stored = await store.draft(accountID: self.account.id, draftID: id), entry.matches(stored) {
+               let scheduled = await store.draft(accountID: self.account.id, draftID: id), entry.matches(scheduled) {
+                let stored = await self.releasingOutdatedUID(scheduled, isWithdrawn: true)
                 var editable = stored
                 editable.scheduledFor = nil
-                guard await store.stageForRetry(editable, accountID: self.account.id, ifMatching: stored) else {
+                guard await store.stageForRetry(
+                    editable, accountID: self.account.id, ifMatching: stored, uidValidity: nil
+                ) else {
                     throw ScheduledSendEditingError.stagingUnavailable
                 }
                 draft = editable
@@ -3611,7 +4063,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             guard case .send(draft: let draft) = mutation.kind else { continue }
             // A different staged draft must survive migration. Its digest will
             // fail validation and surface the old intent as a conflict.
-            _ = await draftStagingStore?.stageForRetry(draft, accountID: account.id, ifMatching: nil)
+            _ = await draftStagingStore?.stageForRetry(draft, accountID: account.id, ifMatching: nil, uidValidity: nil)
             try await queue.update(stagedSendMutation(for: draft, replacing: mutation))
         }
     }
@@ -3819,7 +4271,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 if let pageToken,
                    !visitedPageTokens.insert(pageToken).inserted {
                     throw MailBackendError.backendSpecific(
-                        message: "IMAP index rebuild did not advance the page cursor."
+                        message: String(
+                            localized: "The mail server repeated a page of messages. Refresh the mailbox and try again.",
+                            bundle: .module
+                        )
                     )
                 }
 
@@ -3979,12 +4434,14 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             throw MailBackendError.notSupported(capabilities)
         }
         guard localSearchIndex != nil else {
-            let message = "Local search index storage is unavailable."
+            let message = String(localized: "Local search index storage is unavailable.", bundle: .module)
             await state.recordIndexingFailed(message)
             throw MailBackendError.backendSpecific(message: message)
         }
         guard await state.beginIndexingIfIdle() else {
-            throw MailBackendError.backendSpecific(message: "Mail download is already running.")
+            throw MailBackendError.backendSpecific(
+                message: String(localized: "Mail download is already running.", bundle: .module)
+            )
         }
         do {
             try await connect()
@@ -4012,12 +4469,15 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
               metrics.searchDocumentCount >= summary.indexedMessageCount
         else {
             throw MailBackendError.backendSpecific(
-                message: "Local search index rebuild did not persist all indexed messages."
+                message: String(localized: "Local search index rebuild did not persist all indexed messages.", bundle: .module)
             )
         }
         guard metrics.cachedBodyCount >= summary.cachedBodyMessageIDs.count else {
             throw MailBackendError.backendSpecific(
-                message: "Local search index rebuild did not persist all cached message bodies."
+                message: String(
+                    localized: "Local search index rebuild did not persist all cached message bodies.",
+                    bundle: .module
+                )
             )
         }
         for messageID in summary.cachedBodyMessageIDs {
@@ -4026,7 +4486,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 account: account
             ) != nil else {
                 throw MailBackendError.backendSpecific(
-                    message: "Local search index rebuild did not persist all cached message bodies."
+                    message: String(
+                        localized: "Local search index rebuild did not persist all cached message bodies.",
+                        bundle: .module
+                    )
                 )
             }
         }
@@ -4040,7 +4503,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         ) ?? []
         guard results.contains(where: { $0.id == validationHeader.id }) else {
             throw MailBackendError.backendSpecific(
-                message: "Local search index rebuild did not make indexed messages searchable."
+                message: String(
+                    localized: "Local search index rebuild did not make indexed messages searchable.",
+                    bundle: .module
+                )
             )
         }
     }
@@ -4085,7 +4551,9 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     public func resetLocalCacheAndIndex(for sourceID: MailSourceID) async throws {
         try validateSourceID(sourceID)
         guard await state.beginLocalResetIfIdle() else {
-            throw MailBackendError.backendSpecific(message: "Mail download is already running.")
+            throw MailBackendError.backendSpecific(
+                message: String(localized: "Mail download is already running.", bundle: .module)
+            )
         }
         await clearLocalCaches()
         await draftStagingStore?.clear(accountID: account.id)
@@ -4112,12 +4580,13 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
 
         var retryMutation = conflict.mutation
         if case .send(draft: let draft) = retryMutation.kind {
-            _ = await draftStagingStore?.stageForRetry(draft, accountID: account.id, ifMatching: nil)
+            _ = await draftStagingStore?.stageForRetry(draft, accountID: account.id, ifMatching: nil, uidValidity: nil)
             retryMutation = try stagedSendMutation(for: draft, replacing: retryMutation)
         }
         // Enqueuing replaces other sends for the same ID. Refuse stale
         // retries before they can displace a newer delivery request.
         if case .sendStagedDraft(let draftID) = retryMutation.kind {
+            retryMutation = try await followingReleasedUID(retryMutation, draftID: draftID)
             _ = try await validatedStagedDraft(draftID, for: retryMutation)
         }
         retryMutation.attempt = 0
@@ -4142,7 +4611,13 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         case .move(let folderID):
             try await performMove(messageIDs: mutation.messageIDs, toFolderID: folderID)
         case .copy(let folderID):
-            try await performCopy(messageIDs: mutation.messageIDs, toFolderID: folderID)
+            do {
+                try await performCopy(messageIDs: mutation.messageIDs, toFolderID: folderID)
+            } catch MutationReplayError.partiallyApplied(let remaining, let error) where error is IMAPCopyOutcomeUnknownError {
+                throw MutationReplayError.partiallyApplied(
+                    remainingMessageIDs: remaining, underlying: MutationReplayError.deliveryUncertain
+                )
+            }
         case .delete:
             try await performDelete(messageIDs: mutation.messageIDs)
         case .setJunk(let isJunk):
@@ -4155,6 +4630,18 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             let draft = try await validatedStagedDraft(stagedDraftID, for: mutation)
             try await replaySendDraft(draft, requiresStagedRevision: true)
         }
+    }
+
+    /// A failed send is listed in Drafts, so its draft lets go of a server copy that is gone. The message
+    /// is still the one the user sent, so the send follows it. Any other change is an edit and stays refused.
+    private func followingReleasedUID(_ mutation: PendingMutation, draftID: Draft.ID) async throws -> PendingMutation {
+        guard let store = draftStagingStore, let stored = await store.draft(accountID: account.id, draftID: draftID)
+        else { return mutation }
+        var sent = stored
+        sent.remoteID = await store.serverState(accountID: account.id, draftID: draftID)?.formerRemoteID
+        if sent.remoteID == nil { sent.remoteID = await state.releasedUID(draftID: draftID) }
+        guard try PendingMutation.revision(of: sent) == mutation.stagedDraftRevision else { return mutation }
+        return try stagedSendMutation(for: stored, replacing: mutation)
     }
 
     private func validatedStagedDraft(_ id: Draft.ID, for mutation: PendingMutation) async throws -> Draft {
@@ -4513,7 +5000,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             Folder(
                 id: listing.path,
                 name: listing.displayName,
-                role: listing.role,
+                role: IMAPFolderListing.isPrimary(listing, in: selectableListings) ? listing.role : .custom,
                 parentID: parentID(
                     for: listing,
                     selectablePaths: selectablePaths,
@@ -4736,7 +5223,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 for header in headers {
                     headersByID[header.id] = header
                 }
-                await headerCache?.setSnapshot(
+                await setCachedHeaderSnapshot(
                     IMAPMailboxHeaderCacheSnapshot(
                         headers: Self.sortedHeaders(Array(headersByID.values)),
                         uidValidity: uidValidity ?? cachedSnapshot.uidValidity,
@@ -4745,7 +5232,6 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                         firstPageHeaderIDs: firstPageHeaderIDs,
                         pageHeaderIDsByToken: cachedSnapshot.pageHeaderIDsByToken
                     ),
-                    accountID: account.id,
                     folderID: folderID
                 )
                 return
@@ -4760,7 +5246,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                     existing: cachedSnapshot.headers,
                     incoming: headers
                 )
-                await headerCache?.setSnapshot(
+                await setCachedHeaderSnapshot(
                     IMAPMailboxHeaderCacheSnapshot(
                         headers: mergedHeaders,
                         uidValidity: cachedSnapshot.uidValidity,
@@ -4769,13 +5255,12 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                         firstPageHeaderIDs: cachedSnapshot.firstPageHeaderIDs,
                         pageHeaderIDsByToken: pageHeaderIDsByToken
                     ),
-                    accountID: account.id,
                     folderID: folderID
                 )
                 return
             }
         }
-        await headerCache?.setSnapshot(
+        await setCachedHeaderSnapshot(
             IMAPMailboxHeaderCacheSnapshot(
                 headers: Self.deduplicatedByID(headers),
                 uidValidity: uidValidity,
@@ -4786,7 +5271,6 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                     [$0: firstPageHeaderIDs]
                 } ?? [:]
             ),
-            accountID: account.id,
             folderID: folderID
         )
     }
@@ -4799,10 +5283,25 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     private func reconcileUIDValidity(_ uidValidity: Int?, folderID: Folder.ID) async -> Bool {
         guard let uidValidity else { return false }
         let cachedUIDValidity = await cachedHeaderMetadata(folderID: folderID)?.uidValidity
-        guard await state.recordUIDValidity(
+        let previous = await [state.uidValidity(folderID: folderID), cachedUIDValidity]
+            .compactMap { $0 }.first { $0 != uidValidity }
+        let didChange = await state.recordUIDValidity(
             uidValidity, folderID: folderID, cachedUIDValidity: cachedUIDValidity
-        ) else { return false }
+        )
+        // Before the caches go: they are the only other record of the previous value.
+        await draftStagingStore?.recordUIDValidity(
+            uidValidity, replacing: didChange ? previous : nil, folderID: folderID, accountID: account.id
+        )
+        guard didChange else { return false }
         freshDeliveryRegistry.removeAll(in: folderID)
+        // The caches also say which numbering the drafts from 0.3.0 used. The server can have renumbered Drafts too.
+        if let drafts = try? await state.draftsFolder(), drafts.id != folderID,
+           await state.uidValidity(folderID: drafts.id) == nil,
+           let cached = await cachedHeaderMetadata(folderID: drafts.id)?.uidValidity {
+            await draftStagingStore?.recordUIDValidity(
+                cached, replacing: nil, folderID: drafts.id, accountID: account.id
+            )
+        }
         await clearLocalCaches()
         _ = await state.recordUIDValidity(uidValidity, folderID: folderID)
         // The folder's UIDs were reassigned, so any queued offline mutation
@@ -4810,6 +5309,8 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         // Evict those as recoverable conflicts instead of letting replay act
         // on the wrong message.
         await invalidatePendingMutations(targetingFolderID: folderID)
+        // Rows on screen still carry the old UIDs, which can open another message.
+        await state.emit(.folderRefreshed(folderID: folderID))
         return true
     }
 
@@ -4836,8 +5337,10 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             conflicts.append(MutationConflict(
                 mutation: mutation,
                 reason: .targetMissing,
-                message: "“\(mutation.kind.operationDescription)” could not be applied: the folder was "
-                    + "resynced (its message IDs changed), so the original messages can no longer be located."
+                message: String(
+                    localized: "“\(mutation.kind.operationDescription)” could not be applied: the folder was resynced (its message IDs changed), so the original messages can no longer be located.",
+                    bundle: .module
+                )
             ))
         }
 
@@ -5149,9 +5652,8 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         guard !Task.isCancelled, !appliedIDs.isEmpty else { return }
 
         current.headers = Self.sortedHeaders(current.headers)
-        await headerCache?.setSnapshot(
+        await setCachedHeaderSnapshot(
             current,
-            accountID: account.id,
             folderID: folderID
         )
         let appliedHeaders = current.headers.filter { appliedIDs.contains($0.id) }
@@ -5167,6 +5669,14 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
 
     private func cachedHeaderSnapshot(folderID: Folder.ID) async -> IMAPMailboxHeaderCacheSnapshot? {
         await headerCache?.snapshot(accountID: account.id, folderID: folderID)
+    }
+
+    private func setCachedHeaderSnapshot(
+        _ snapshot: IMAPMailboxHeaderCacheSnapshot,
+        folderID: Folder.ID
+    ) async {
+        await headerCache?.setSnapshot(snapshot, accountID: account.id, folderID: folderID)
+        fallbackHeaderSearchFTS?.syncFolder(folderID, headers: snapshot.headers)
     }
 
     private func cachedHeaderMetadata(folderID: Folder.ID) async -> IMAPHeaderMetadata? {
@@ -5221,7 +5731,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 return header
             }
         }
-        await headerCache?.setSnapshot(snapshot, accountID: account.id, folderID: folderID)
+        await setCachedHeaderSnapshot(snapshot, folderID: folderID)
         await localSearchIndex?.storeHeaders(
             snapshot.headers.filter { targetIDs.contains($0.id) },
             account: account
@@ -5255,7 +5765,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         snapshot.pageHeaderIDsByToken = snapshot.pageHeaderIDsByToken.mapValues { ids in
             ids.subtracting(targetIDs)
         }
-        await headerCache?.setSnapshot(snapshot, accountID: account.id, folderID: folderID)
+        await setCachedHeaderSnapshot(snapshot, folderID: folderID)
     }
 
     private func applyCONDSTOREFlagChanges(
@@ -5289,7 +5799,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
                 return updated
             }
             if let newHighestModSeq { snapshot.highestModSeq = newHighestModSeq }
-            await headerCache?.setSnapshot(snapshot, accountID: account.id, folderID: folderID)
+            await setCachedHeaderSnapshot(snapshot, folderID: folderID)
             await localSearchIndex?.storeHeaders(changedHeaders, account: account)
             changedIDs = changedHeaders.map(\.id)
         }
@@ -5303,7 +5813,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         }
         guard var snapshot = await cachedHeaderSnapshot(folderID: folderID) else { return }
         snapshot.highestModSeq = newModSeq
-        await headerCache?.setSnapshot(snapshot, accountID: account.id, folderID: folderID)
+        await setCachedHeaderSnapshot(snapshot, folderID: folderID)
     }
 
     private func cachedSearchResults(
@@ -5362,9 +5872,19 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             logResult(results)
             return results
         }
+        let prepared = query.prepared()
         for folderID in folderIDs {
             if let cached = await cachedHeaders(folderID: folderID) {
-                headers.append(contentsOf: cached.filter { query.matches($0) })
+                if let fts = fallbackHeaderSearchFTS, !fts.hasIndexedFolder(folderID) {
+                    fts.syncFolder(folderID, headers: cached)
+                }
+                if let candidateIDs = fallbackHeaderSearchFTS?.candidateIDs(for: prepared, inFolder: folderID) {
+                    if !candidateIDs.isEmpty {
+                        headers.append(contentsOf: cached.filter { candidateIDs.contains($0.id) && prepared.matches($0) })
+                    }
+                } else {
+                    headers.append(contentsOf: cached.filter { prepared.matches($0) })
+                }
             }
         }
         let results = Array(Self.sortedHeaders(Self.deduplicatedByID(headers)).prefix(limit))
@@ -5561,6 +6081,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         threadResolutionLock.withLock { threadResolvers.removeAll() }
         await folderCache?.clear(accountID: account.id)
         await headerCache?.clear(accountID: account.id)
+        fallbackHeaderSearchFTS?.clearAll()
         await sourceCache?.clear(accountID: account.id)
         await bodyCache?.clear(accountID: account.id)
         if let index = localSearchIndex as? any IMAPHeaderPageIndex {
@@ -5629,7 +6150,8 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         // for network/connectivity errors only.
         if error is OutboundCryptoEngineUnavailableError
             || error is OutboundMessageSecurityError
-            || error is DraftValidationError {
+            || error is DraftValidationError
+            || error is IMAPCopyOutcomeUnknownError {
             return false
         }
         if let refreshError = error as? OAuthRefreshError {
@@ -5670,7 +6192,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         if case MailBackendError.authenticationRequired = error {
             return true
         }
-        return false
+        return (error as? OAuthRefreshError)?.isPermanent == true
     }
 
     /// Runs one authenticated IMAP command and retries it exactly once when
@@ -5887,12 +6409,6 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         let sorted = conflicts.sorted { $0.detectedAt > $1.detectedAt }
         let firstMessage = sorted.first?.message
             ?? String(localized: "Review the queued mail action.", bundle: .module)
-        if conflicts.count == 1 {
-            return String(
-                localized: "1 queued mail change needs review: \(firstMessage)",
-                bundle: .module
-            )
-        }
         return String(
             localized: "\(conflicts.count) queued mail changes needs review: \(firstMessage)",
             bundle: .module
@@ -6249,6 +6765,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         sourceID: MailSourceID?
     ) async throws {
         try validateMutationSource(sourceID)
+        try await requireServerCopies(of: messageIDs)
         do {
             try await performSetLabels(labels, isEnabled: isEnabled, for: messageIDs)
         } catch {
@@ -6332,7 +6849,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             }
             return updated
         }
-        await headerCache?.setSnapshot(snapshot, accountID: account.id, folderID: folderID)
+        await setCachedHeaderSnapshot(snapshot, folderID: folderID)
         await localSearchIndex?.storeHeaders(
             snapshot.headers.filter { targetIDs.contains($0.id) },
             account: account
@@ -6517,6 +7034,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             pageToken: nil,
             limit: 50
         ), !Task.isCancelled else { return }
+        await reconcileUIDValidity(page.uidValidity, folderID: draftsFolder.id)
 
         for listing in page.messages {
             guard !Task.isCancelled else { return }
@@ -6571,32 +7089,42 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             .replacingOccurrences(of: "\n", with: "<br>")
     }
 
-    private func deleteRemoteDraftIfPossible(_ draftID: Draft.ID?) async -> SendResultWarning? {
+    private func deleteRemoteDraftIfPossible(_ draftID: Draft.ID?, owner: DraftUIDOwner) async -> SendResultWarning? {
         do {
-            try await deleteRemoteDraft(draftID)
+            try await deleteRemoteDraft(draftID, owner: owner)
             return nil
         } catch {
             return .remoteDraftCleanupFailed
         }
     }
 
-    private func deleteRemoteDraft(_ draftID: Draft.ID?) async throws {
+    private func deleteRemoteDraft(_ draftID: Draft.ID?, owner: DraftUIDOwner) async throws {
         guard let draftID = await remoteDraftID(for: draftID),
               let reference = try? Self.messageReference(from: draftID)
         else {
             return
         }
-        guard let permanentlyDeleteMessagesOperation else {
+        guard case .draft(let uidValidity) = owner else { throw Self.draftMovedOnServerError() }
+        guard deleteDraftOperation != nil || permanentlyDeleteMessagesOperation != nil else {
             throw MailBackendError.notSupported(capabilities)
         }
         try await prepareIndexedHeaderCaches(folderIDs: [reference.folderID])
-        try await withAuthenticatedOAuthRetry { credential in
-            try await permanentlyDeleteMessagesOperation(
-                self.configuration,
-                credential,
-                reference.folderID,
-                [reference.uid]
-            )
+        do {
+            try await withAuthenticatedOAuthRetry { credential in
+                if let uidValidity, let deleteDraft = self.deleteDraftOperation {
+                    try await deleteDraft(self.configuration, credential, reference.folderID, reference.uid, uidValidity)
+                } else {
+                    try await self.permanentlyDeleteMessagesOperation?(
+                        self.configuration,
+                        credential,
+                        reference.folderID,
+                        [reference.uid]
+                    )
+                }
+            }
+        } catch IMAPClientError.commandFailed(command: "SELECT", _) {
+            // The server refused to open the folder under that UIDVALIDITY. Nothing was deleted.
+            throw Self.draftMovedOnServerError()
         }
         await removeCachedMessageSources(folderID: reference.folderID, uids: [reference.uid])
         await removeCachedHeaders(folderID: reference.folderID, uids: [reference.uid])
@@ -6604,6 +7132,134 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             folderID: reference.folderID,
             messageIDs: [draftID]
         ))
+    }
+
+    private static func draftMovedOnServerError() -> MailBackendError {
+        .backendSpecific(message: String(
+            localized: "The Drafts folder changed on the server, so Brev can't tell which message is this draft. Nothing was deleted. Close the draft and delete it from the refreshed list.",
+            bundle: .module
+        ))
+    }
+
+    /// Which message a draft's UID names. A renumbered folder can give the same UID to another message.
+    private enum DraftUIDOwner: Equatable {
+        /// The draft's own server copy, in the folder with this UIDVALIDITY if it is known.
+        case draft(uidValidity: Int?)
+        case otherMessage
+
+        var uidValidity: Int? {
+            if case .draft(let uidValidity) = self { return uidValidity }
+            return nil
+        }
+    }
+
+    private func uidOwner(_ remoteID: Draft.ID?, draftID: Draft.ID) async -> DraftUIDOwner {
+        guard let remoteID, let folderID = (try? Self.messageReference(from: remoteID))?.folderID else {
+            return .draft(uidValidity: nil)
+        }
+        let current = await knownUIDValidity(folderID: folderID)
+        // An editor that knows the draft only by its UID can have opened it before the folder was renumbered.
+        // Then the stored draft with that UID is another one and proves nothing.
+        if draftID != remoteID, let store = draftStagingStore,
+           let stored = await store.draft(accountID: account.id, draftID: draftID),
+           let server = await store.serverState(accountID: account.id, draftID: draftID) {
+            if stored.remoteID == remoteID {
+                if let own = server.uidValidity {
+                    return current == nil || own == current ? .draft(uidValidity: own) : .otherMessage
+                }
+            } else if server.formerRemoteID == remoteID {
+                return .otherMessage
+            } else if stored.remoteID == nil, await state.releasedUID(draftID: draftID) == remoteID {
+                return .otherMessage
+            }
+        }
+        return await state.namesOtherMessage(remoteID, draftID: draftID, folderID: folderID, uidValidity: current)
+            ? .otherMessage : .draft(uidValidity: current)
+    }
+
+    private func knownUIDValidity(folderID: Folder.ID) async -> Int? {
+        if let recorded = await state.uidValidity(folderID: folderID) { return recorded }
+        return await cachedHeaderMetadata(folderID: folderID)?.uidValidity
+    }
+
+    /// An editor can still hold a UID that now names another message. Continue as a draft without a
+    /// server copy, so nothing on the server is replaced or deleted.
+    private func releasingOutdatedUID(_ draft: Draft, isWithdrawn: Bool = false) async -> Draft {
+        guard let remoteID = draft.remoteID,
+              await uidOwner(remoteID, draftID: draft.id) == .otherMessage else { return draft }
+        // Outbox recognizes its message by the whole stored draft, so a waiting send keeps its UID.
+        let pending = isWithdrawn ? [] : await (try? offlineMutationQueue?.pending()) ?? []
+        if isWithdrawn || !outboxDraftIDs(pending).contains(draft.id) {
+            let stored = await draftStagingStore?.draft(accountID: account.id, draftID: draft.id)
+            if let stored, stored.remoteID == remoteID {
+                _ = await draftStagingStore?.releaseUID(of: stored, accountID: account.id, unless: { false })
+            }
+            if stored == nil { await state.recordReleasedUID(remoteID, draftID: draft.id) }
+            await state.releaseDraftUID(remoteID, draftID: draft.id)
+        }
+        // Another editor's edit that let go of a different UID exists only here. Without a UID, this draft
+        // would pass for that one and replace it.
+        if let stored = await draftStagingStore?.draft(accountID: account.id, draftID: draft.id), stored.remoteID == nil,
+           await formerUID(ofDeviceOnlyDraft: draft.id) != remoteID { return draft }
+        var released = draft
+        released.remoteID = nil
+        return released
+    }
+
+    /// The UID an editor can still hold for a draft that has no server copy any more.
+    private func formerUID(ofDeviceOnlyDraft id: Draft.ID) async -> Draft.ID? {
+        guard let store = draftStagingStore, let stored = await store.draft(accountID: account.id, draftID: id),
+              stored.remoteID == nil else { return nil }
+        if let known = await store.serverState(accountID: account.id, draftID: id)?.formerRemoteID { return known }
+        return await state.releasedUID(draftID: id)
+    }
+
+    /// An edit that never reached the server is listed through its older server copy. When that copy is
+    /// gone, or the folder was renumbered, the edit lets go of the UID and Drafts lists it on its own.
+    private func releaseMissingDraftUIDs(
+        in folder: Folder, firstPage page: IMAPMessageListingPage, since activity: Int?
+    ) async {
+        guard folder.role == .drafts, let store = draftStagingStore, let activity else { return }
+        let listed = Set(page.messages.map(\.uid))
+        var didRelease = false
+        for local in await unsyncedServerDrafts() {
+            guard let reference = try? local.draft.remoteID.map(Self.messageReference(from:)) else { continue }
+            if reference.folderID != folder.id {
+                // The server's Drafts folder was renamed or replaced.
+                guard await state.folder(id: reference.folderID) == nil else { continue }
+            } else if await uidOwner(local.draft.remoteID, draftID: local.draft.id) != .otherMessage {
+                guard !listed.contains(reference.uid) else { continue }
+                // A page holds every UID from its lowest one up. Ask about an older UID.
+                if page.nextPageToken != nil, reference.uid < listed.min() ?? .max {
+                    guard let older = try? await listMessagesWithAuthenticatedOAuthRetry(
+                        folderID: folder.id, pageToken: IMAPSessionClient.pageToken(before: reference.uid + 1), limit: 1
+                    ), !older.messages.contains(where: { $0.uid == reference.uid }) else { continue }
+                }
+            }
+            if await store.releaseUID(of: local.draft, accountID: account.id, unless: { [self] in
+                idleDraftActivity() != activity
+            }) {
+                await state.releaseDraftUID(local.draft.remoteID, draftID: local.draft.id)
+                didRelease = true
+            }
+        }
+        if didRelease { await state.emit(.folderRefreshed(folderID: folder.id)) }
+    }
+
+    private func beginDraftActivity() {
+        draftActivityLock.withLock {
+            draftActivity.running += 1
+            draftActivity.started += 1
+        }
+    }
+
+    private func endDraftActivity() {
+        draftActivityLock.withLock { draftActivity.running -= 1 }
+    }
+
+    /// Identifies a moment without a running save, send or discard. Nil while one runs.
+    private func idleDraftActivity() -> Int? {
+        draftActivityLock.withLock { draftActivity.running == 0 ? draftActivity.started : nil }
     }
 
     private func remoteDraftID(for draftID: Draft.ID?) async -> Draft.ID? {
@@ -6625,7 +7281,48 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         return nil
     }
 
-    private func appendSentCopyIfPossible(_ messageData: Data) async -> (uid: Int?, warning: SendResultWarning?) {
+    /// Google's SMTP server files each message it accepts in the Sent folder of the same account, and Google asks
+    /// mail apps not to save their own copy. When the account reads its mail elsewhere, that folder is another one.
+    private var serverFilesSentCopy: Bool {
+        listMessagesOperation != nil && searchRelatedHeadersOperation != nil
+            && ["smtp.gmail.com", "smtp.googlemail.com"].contains(configuration.outgoing.host.lowercased())
+            && ["imap.gmail.com", "imap.googlemail.com"].contains(configuration.incoming.host.lowercased())
+    }
+
+    /// Waits a bounded time for the copy that the server files. Returns nil when it is not in the folder,
+    /// and throws when the folder could not be read, because then nobody knows.
+    private func serverSentCopyUID(messageID: String, folderID: Folder.ID) async throws -> Int? {
+        try await Self.withTimeout(seconds: Self.sentCopyAppendTimeout) {
+            for delay in self.sentCopyCheckDelays {
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                let newest = try? await self.listMessagesWithAuthenticatedOAuthRetry(
+                    folderID: folderID, pageToken: nil, limit: 20
+                )
+                if let uid = newest?.messages.first(where: { Self.names($0, messageID) })?.uid { return uid }
+            }
+            // After a relaunch, newer messages can have pushed the copy out of that page. The search also finds
+            // replies that cite the message.
+            let candidates = try await self.withAuthenticatedOAuthRetry { credential in
+                try await self.searchRelatedHeadersOperation?(
+                    self.configuration, credential, folderID, [Self.bareMessageID(messageID)], 50, nil
+                )
+            }
+            return candidates?.messages.first { Self.names($0, messageID) }?.uid
+        }
+    }
+
+    private static func names(_ listing: IMAPMessageListing, _ messageID: String) -> Bool {
+        bareMessageID(listing.messageID) == bareMessageID(messageID)
+    }
+
+    private static func bareMessageID(_ value: String) -> String {
+        value.trimmingCharacters(in: CharacterSet(charactersIn: "<> "))
+    }
+
+    private func fileSentCopyIfPossible(
+        _ messageData: Data,
+        messageID: String
+    ) async -> (uid: Int?, warning: SendResultWarning?) {
         // No append operation means sent-copy placement is not this backend's
         // responsibility (e.g. a provider that files sent mail server-side), so
         // skipping is intentional and silent.
@@ -6640,6 +7337,9 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         let configuration = configuration
         let folderID = sentFolder.id
         do {
+            if serverFilesSentCopy, let uid = try await serverSentCopyUID(messageID: messageID, folderID: folderID) {
+                return (uid, nil)
+            }
             // The message is already delivered (SMTP accepted it). Filing the
             // Sent copy is a best-effort follow-up, so bound it with a timeout —
             // a slow or stalled APPEND must never hang the composer's "Send".

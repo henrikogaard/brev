@@ -29,3 +29,9 @@ match = re.fullmatch(r"macosx(\d+)(?:\.\d+)*", sdk)
 if not match or int(match.group(1)) < MIN_SDK_MAJOR:
     sys.exit(f"App was built with the {sdk or 'unknown'} SDK; release builds need macosx{MIN_SDK_MAJOR} or newer")
 print(f"    OK: built with the {sdk} SDK")
+
+# Sparkle's licence must travel with every binary copy (THIRD_PARTY_LICENSES.md).
+if (app / "Contents/Frameworks/Sparkle.framework").exists():
+    if not any(app.rglob("Sparkle-LICENSE.txt")):
+        sys.exit("App embeds Sparkle but does not include Sparkle-LICENSE.txt")
+    print("    OK: Sparkle licence included")

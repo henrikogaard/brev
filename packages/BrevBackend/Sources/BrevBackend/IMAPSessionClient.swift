@@ -40,6 +40,19 @@ public extension IMAPSessionTransport {
     }
 }
 
+/// The connection failed after COPY was sent, so the server may have copied the
+/// messages. Repeating the command could duplicate them.
+public struct IMAPCopyOutcomeUnknownError: Error, Equatable, LocalizedError, Sendable {
+    public init() {}
+
+    public var errorDescription: String? {
+        String(
+            localized: "The messages may already have been copied. Check the destination folder before copying them again.",
+            bundle: .module
+        )
+    }
+}
+
 public enum IMAPClientError: Error, Equatable, LocalizedError, Sendable {
     case invalidServerKind(MailServerProtocolKind)
     case unsupportedTLSMode(MailServerTLSMode)
@@ -423,23 +436,58 @@ public struct IMAPFolderListing: Sendable, Hashable {
     // to fall through to `.custom`.
     static let sentFolderNames: Set<String> = ["sent", "sent mail", "sent messages", "sent items", "sendt e-post", "sendt"]
     static let draftsFolderNames: Set<String> = ["drafts", "draft", "utkast"]
-    static let trashFolderNames: Set<String> = [
-        "trash", "deleted messages", "deleted items", "deleted", "bin",
-    ]
-    static let junkFolderNames: Set<String> = [
-        "junk", "spam", "junk e-mail", "junk email", "bulk mail",
-    ]
+    static let englishTrashFolderNames: Set<String> = ["trash", "deleted messages", "deleted items", "deleted", "bin"]
+    static let trashFolderNames: Set<String> = englishTrashFolderNames.union([
+        // Norwegian and Danish
+        "papirkurv", "papirkorg", "slettet", "slettede", "slettede elementer", "slettede meldinger",
+        "slettet post", "slettede beskeder", "sletta element",
+        // Swedish
+        "papperskorg", "papperskorgen", "borttaget", "borttagna objekt", "borttagna meddelanden",
+        // German
+        "papierkorb", "gelöscht", "gelöschte elemente", "gelöschte objekte", "gelöschte nachrichten",
+    ])
+    // "Søppel" is left out: clients use it for both Junk and Trash.
+    static let englishJunkFolderNames: Set<String> = ["junk", "spam", "junk e-mail", "junk email", "bulk mail"]
+    static let junkFolderNames: Set<String> = englishJunkFolderNames.union([
+        // Norwegian and Danish
+        "søppelpost", "søppel-e-post", "nettsøppel", "uønsket e-post", "uønsket epost", "uønsket post", "uønsket mail",
+        // Swedish
+        "skräppost", "skräp",
+        // German
+        "junk-e-mail", "junk-mail", "spamverdacht", "spam-verdacht",
+    ])
     static let archiveFolderNames: Set<String> = ["archive", "archives", "arkiv"]
     static let allMailFolderNames: Set<String> = [
         "all mail", "all messages", "all",
     ]
 
-    static func role(for path: String, flags: Set<String>) -> FolderRole {
-        let lowercasedPath = path.lowercased()
-        let components = lowercasedPath
+    /// Trash and Junk are one folder each, so deleted and junk mail has one place to go. The folder the
+    /// server flags wins, then the English names, then the first translated name.
+    static func isPrimary(_ listing: IMAPFolderListing, in listings: [IMAPFolderListing]) -> Bool {
+        let flag: String
+        let englishNames: Set<String>
+        switch listing.role {
+        case .trash: (flag, englishNames) = ("trash", englishTrashFolderNames)
+        case .spam: (flag, englishNames) = ("junk", englishJunkFolderNames)
+        default: return true
+        }
+        let candidates = listings.filter { $0.role == listing.role }
+        let primary = candidates.first { $0.flags.contains(flag) }
+            ?? candidates.first { englishNames.contains(nameComponents(of: $0.path).last ?? "") }
+            ?? candidates.first
+        return primary?.path == listing.path
+    }
+
+    private static func nameComponents(of path: String) -> [String] {
+        path.lowercased()
             .components(separatedBy: CharacterSet(charactersIn: "/."))
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
+    }
+
+    static func role(for path: String, flags: Set<String>) -> FolderRole {
+        let lowercasedPath = path.lowercased()
+        let components = nameComponents(of: path)
         let lastComponent = components.last ?? lowercasedPath
         // Name-based fallback matching should only promote top-level folders
         // (or immediate children of `INBOX` / `[Gmail]`), never deep custom
@@ -465,9 +513,9 @@ public struct IMAPFolderListing: Sendable, Hashable {
     }
 }
 
-/// The IMAP extension atoms a server advertised (RFC 3501 §7.2.1). Captured
-/// passively from the greeting, the tagged authentication `OK`, and any
-/// untagged `CAPABILITY` line; Brev issues no extra round trip for it.
+/// The IMAP extension atoms a server advertised (RFC 3501 §7.2.1). Captured from
+/// the greeting and from what the server sends while signing in. Brev asks for the
+/// list itself only before it would refuse a targeted expunge.
 public struct IMAPServerCapabilities: Sendable, Hashable {
     /// Upper-cased capability atoms, e.g. `IMAP4REV1`, `CONDSTORE`, `X-GM-EXT-1`.
     public let atoms: Set<String>
@@ -2093,7 +2141,7 @@ public actor IMAPSessionClient {
             tagCounter: &tagCounter
         )
         let nextPageToken = searchableUIDs.count > uids.count
-            ? "before:\(uids.min() ?? 0)"
+            ? Self.pageToken(before: uids.min() ?? 0)
             : nil
         return IMAPMessageListingPage(
             messages: messages,
@@ -2665,6 +2713,7 @@ public actor IMAPSessionClient {
         )
     }
 
+    /// Throws ``IMAPCopyOutcomeUnknownError`` if the server got the command but its answer was lost.
     public func loginAndCopyMessages(
         configuration: IMAPAccountConfiguration,
         credential: MailAccountCredential,
@@ -2677,17 +2726,25 @@ public actor IMAPSessionClient {
         }
         guard !uids.isEmpty, sourceFolderPath != destinationFolderPath else { return }
 
-        try await withAuthenticatedSession(
-            configuration: configuration,
-            credential: credential,
-            retriesAfterDisconnect: false
-        ) { tagCounter in
-            _ = try await select(folderPath: sourceFolderPath, tagCounter: &tagCounter)
-            try await copyMessages(
-                uids: uids,
-                destinationFolderPath: destinationFolderPath,
-                tagCounter: &tagCounter
-            )
+        var didSendCopy = false
+        do {
+            try await withAuthenticatedSession(
+                configuration: configuration,
+                credential: credential,
+                retriesAfterDisconnect: false
+            ) { tagCounter in
+                _ = try await select(folderPath: sourceFolderPath, tagCounter: &tagCounter)
+                didSendCopy = true
+                try await copyMessages(
+                    uids: uids,
+                    destinationFolderPath: destinationFolderPath,
+                    tagCounter: &tagCounter
+                )
+            }
+        } catch {
+            // RFC 3501 requires a refused COPY to leave the destination unchanged.
+            if case IMAPClientError.commandFailed = error { throw error }
+            throw didSendCopy ? IMAPCopyOutcomeUnknownError() : error
         }
     }
 
@@ -2710,7 +2767,7 @@ public actor IMAPSessionClient {
             retriesAfterDisconnect: false
         ) { tagCounter in
             _ = try await select(folderPath: folderPath, tagCounter: &tagCounter, expectedUIDValidity: expectedUIDValidity)
-            try requireTargetedExpungeSupport()
+            try await requireTargetedExpungeSupport(tagCounter: &tagCounter)
             try await storeFlag(
                 uids: uids,
                 flag: .deleted,
@@ -2902,7 +2959,8 @@ public actor IMAPSessionClient {
                 try await transport.writeLine("")
                 continue
             }
-            // Untagged capabilities or status lines — ignore.
+            // Gmail lists what it offers after sign-in in an untagged line, not in the tagged OK.
+            noteServerCapabilities(fromResponseLine: line)
         }
     }
 
@@ -2945,7 +3003,7 @@ public actor IMAPSessionClient {
                 commandName: commandName
             )
             guard line.hasPrefix("\(tag) ") else {
-                if commandName == "CAPABILITY" {
+                if commandName == "CAPABILITY" || commandName == "LOGIN" {
                     noteServerCapabilities(fromResponseLine: line)
                 }
                 untaggedResponses.append(line)
@@ -3320,7 +3378,7 @@ public actor IMAPSessionClient {
         uids: [Int], destinationFolderPath: String, tagCounter: inout Int
     ) async throws -> IMAPMoveResult {
         try Task.checkCancellation()
-        try requireTargetedExpungeSupport()
+        try await requireTargetedExpungeSupport(tagCounter: &tagCounter)
         let responses = try await execute(
             tag: nextTag(&tagCounter), commandName: "UID COPY",
             command: "UID COPY \(Self.uidSet(uids)) \(Self.quotedMailboxName(destinationFolderPath))",
@@ -3349,7 +3407,7 @@ public actor IMAPSessionClient {
         uids: [Int],
         tagCounter: inout Int
     ) async throws {
-        try requireTargetedExpungeSupport()
+        try await requireTargetedExpungeSupport(tagCounter: &tagCounter)
         _ = try await execute(
             tag: nextTag(&tagCounter),
             commandName: "UID EXPUNGE",
@@ -3359,7 +3417,11 @@ public actor IMAPSessionClient {
 
     /// Plain EXPUNGE can delete unrelated messages that already carry
     /// `\\Deleted`. Refuse to use it unless the server advertises UIDPLUS.
-    private func requireTargetedExpungeSupport() throws {
+    /// Servers may offer it only after sign-in without saying so, so ask before refusing.
+    private func requireTargetedExpungeSupport(tagCounter: inout Int) async throws {
+        if !serverCapabilities.supportsUIDPlus {
+            _ = try await execute(tag: nextTag(&tagCounter), commandName: "CAPABILITY", command: "CAPABILITY")
+        }
         guard serverCapabilities.supportsUIDPlus else {
             throw IMAPClientError.commandNotSupported(
                 command: "UID EXPUNGE",
@@ -3608,6 +3670,11 @@ public actor IMAPSessionClient {
             throw IMAPClientError.malformedResponse("Invalid IMAP page token: \(pageToken)")
         }
         return sortedUIDs.filter { $0 < boundary }
+    }
+
+    /// The page token for messages with a UID below `uid`.
+    static func pageToken(before uid: Int) -> String {
+        "before:\(uid)"
     }
 
     private static func pageBoundary(from pageToken: String) -> Int? {

@@ -453,6 +453,8 @@ public final class SignInCodePanelController: SignInCodePresenting {
     private var watchTask: Task<Void, Never>?
     /// Opens a link and reports whether the system accepted it; tests inject a fake.
     var urlOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    /// Shows the finished panel; a test without windows leaves it hidden.
+    var orderFront: (NSPanel) -> Void = { $0.orderFrontRegardless() }
     /// Exposes the underlying `NSPanel` for hosted macOS non-activating focus and lifecycle tests.
     var panelForTesting: NSPanel? { panel }
     #endif
@@ -505,7 +507,7 @@ public final class SignInCodePanelController: SignInCodePresenting {
         let fitting = hosting.view.fittingSize
         let size = NSSize(width: max(360, fitting.width), height: max(68, fitting.height))
         positionBottomCenter(panel: targetPanel, size: size)
-        targetPanel.orderFrontRegardless()
+        orderFront(targetPanel)
         installAppLocalEscapeMonitor()
         startAutoHideWatcher()
     }
