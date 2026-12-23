@@ -1,5 +1,12 @@
 # Worklog
 
+## 2026-12-23 — Duplicate sends, wrong senders and lost changes
+
+- A Gmail send counts as not sent only when the request never left or Gmail refused it. A message that has no Gmail draft leaves nothing to look for afterwards, so its stored draft is marked (`gmailMayBeSent`) before the request leaves. Any new way to send without a Gmail draft must do the same.
+- JMAP never picks a sender that the user has not seen. When an account can't send from its own address, `MailBackend.fallbackIdentityID()` names the identity to use instead. The composer shows it, and everything that sends without a From field uses it too.
+- On iOS, a file that arrives late must not wait in view state for its sheet. UIKit can drop a presentation without a word, and the file then comes up for the next message. Save and Share of an attachment use `IOSAttachmentSheet`, which belongs to no view and gives up when the user moves on. A card in a conversation only knows that through `isInReader`.
+- `PIMEventWriteService.undoesSingleDates` alone decides, by provider, whether a calendar save undoes changed or deleted dates. The editor only asks the user. When it is not known what a server does, Brev asks. Brev does not carry the dates over to a new time or a new series, because Google needs a request for each of them.
+
 ## 2026-12-22 — Unknown outcomes, permanent deletes and missing keys (#278, #281, #284, #239, #3)
 
 - A send, copy or create whose answer was lost has an unknown outcome. Never repeat it automatically. IMAP copies are marked for review before they run. Graph and JMAP sends report possible delivery. Google Tasks and Contacts have no lookup by ID, so those creates wait for the user.
