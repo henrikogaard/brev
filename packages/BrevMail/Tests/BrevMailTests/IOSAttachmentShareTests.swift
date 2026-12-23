@@ -200,9 +200,21 @@ struct IOSAttachmentShareTests {
             attachments: [attachment], controller: controller, context: context, driveAvailable: false
         ))
         window.rootViewController = root
+        // The test process has no app that runs the animations of sheets.
+        UIView.setAnimationsEnabled(false)
         window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        if isBelowSheet { root.present(UIViewController(), animated: false) }
+        defer {
+            root.dismiss(animated: false)
+            window.isHidden = true
+            UIView.setAnimationsEnabled(true)
+        }
+        // The user taps Save in a reader that is on screen, and the sheet comes up after that.
+        try await waitUntil { !root.children.isEmpty }
+        if isBelowSheet {
+            let sheet = UIViewController()
+            root.present(sheet, animated: false)
+            try await waitUntil { sheet.viewIfLoaded?.window != nil && !sheet.isBeingPresented }
+        }
 
         await controller.run(.save, attachment: attachment, context: context)
         let staged = try #require(controller.pendingSave).fileURL
@@ -210,15 +222,17 @@ struct IOSAttachmentShareTests {
         #expect(try Data(contentsOf: staged) == bytes)
         #expect(controller.saveToast == nil)
 
-        func openPicker() -> UIDocumentPickerViewController? {
-            var top: UIViewController? = root
-            while let next = top?.presentedViewController {
-                top = next
-            }
-            return top as? UIDocumentPickerViewController
+        func onScreen() -> [UIViewController] {
+            Array(sequence(first: root as UIViewController) { $0.presentedViewController })
         }
+        func openPicker() -> UIDocumentPickerViewController? { onScreen().last as? UIDocumentPickerViewController }
         try await waitUntil { openPicker() != nil }
-        let picker = try #require(openPicker(), "The system does not ask where to save the file")
+        let picker = try #require(openPicker(), """
+        The system does not ask where to save the file. Reader parts: \(root.children.count). On screen: \(onScreen().map {
+            "\(type(of: $0)), in window: \($0.viewIfLoaded?.window != nil), opening: \($0.isBeingPresented)"
+        })
+        """)
+        #expect(onScreen().count == (isBelowSheet ? 3 : 2))
 
         switch ending {
         case .saved:
@@ -228,7 +242,8 @@ struct IOSAttachmentShareTests {
         case .messageChanged:
             controller.cancelActiveDownload()
             try await waitUntil { openPicker() == nil }
-            #expect(openPicker() == nil)
+            #expect(openPicker() == nil, "In window: \(picker.view.window != nil), closing: \(picker.isBeingDismissed)")
+            #expect(onScreen().count == (isBelowSheet ? 2 : 1), "Only the picker closes")
         }
         #expect(controller.saveToast?.contains("My receipt.pdf") == (ending == .saved ? true : nil))
         #expect(controller.error == nil)

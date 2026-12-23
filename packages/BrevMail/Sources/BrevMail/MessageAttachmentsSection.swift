@@ -713,7 +713,7 @@ struct MessageAttachmentsSection: View {
             .frame(width: 0, height: 0)
         )
         .background(
-            IOSAttachmentSavePresenter(item: controller.pendingSave) { controller.finishSave(at: $0) }
+            IOSAttachmentSavePresenter(controller: controller)
                 .frame(width: 0, height: 0)
         )
         #endif

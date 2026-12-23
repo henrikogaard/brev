@@ -11,6 +11,7 @@
  */
 
 #if canImport(UIKit)
+import Combine
 import SwiftUI
 import UIKit
 
@@ -118,7 +119,7 @@ struct IOSAttachmentSharePresenter: UIViewControllerRepresentable {
     }
 
     @MainActor
-    fileprivate static func resolvePresenter(from anchorController: UIViewController) -> UIViewController? {
+    private static func resolvePresenter(from anchorController: UIViewController) -> UIViewController? {
         var root: UIViewController? = anchorController.view.window != nil
             ? anchorController
             : activeKeyWindowRootViewController()
@@ -142,25 +143,106 @@ struct IOSAttachmentSharePresenter: UIViewControllerRepresentable {
 /// Asks where to save a downloaded attachment. Unlike SwiftUI's `fileMover`, it also opens when another sheet came up
 /// during the download, and it closes when the reader moves on to another message.
 struct IOSAttachmentSavePresenter: UIViewControllerRepresentable {
-    let item: PendingAttachmentShare?
-    /// Gets the place of the saved copy, or `nil` when nothing was saved.
-    let onFinish: @MainActor (URL?) -> Void
+    let controller: MessageAttachmentController
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIViewController(context _: Context) -> UIViewController {
+        let anchor = UIViewController()
+        anchor.view.backgroundColor = .clear
+        anchor.view.isUserInteractionEnabled = false
+        return anchor
+    }
+
+    func updateUIViewController(_ anchor: UIViewController, context: Context) {
+        context.coordinator.follow(controller, from: anchor)
+    }
+
+    static func dismantleUIViewController(_: UIViewController, coordinator: Coordinator) {
+        coordinator.stop()
+    }
 
     @MainActor
     final class Coordinator: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
-        fileprivate var onFinish: @MainActor (URL?) -> Void
-        fileprivate var shown: (itemID: UUID, picker: UIDocumentPickerViewController)?
+        private var controller: MessageAttachmentController?
+        private var changes: AnyCancellable?
+        private weak var anchor: UIViewController?
+        /// The window of the reader, also while a full-screen cover keeps the reader out of it.
+        private weak var window: UIWindow?
+        /// The file that waits for a place.
+        private var waiting: PendingAttachmentShare?
+        private var shown: (itemID: UUID, picker: UIDocumentPickerViewController)?
+        private var matching: Task<Void, Never>?
 
-        fileprivate init(onFinish: @escaping @MainActor (URL?) -> Void) {
-            self.onFinish = onFinish
+        /// Listens to the controller itself, because SwiftUI may not update a reader that is covered.
+        fileprivate func follow(_ controller: MessageAttachmentController, from anchor: UIViewController) {
+            self.anchor = anchor
+            window = anchor.view.window ?? window
+            guard self.controller !== controller else { return }
+            self.controller = controller
+            changes = controller.$pendingSave.sink { [weak self] item in
+                MainActor.assumeIsolated { self?.wait(for: item) }
+            }
         }
 
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            finish(at: urls.first, ifShowing: controller)
+        fileprivate func stop() {
+            changes = nil
+            let asked = shown == nil ? nil : waiting
+            wait(for: nil)
+            guard let asked, let controller else { return }
+            Task { if controller.pendingSave == asked { controller.finishSave(at: nil) } }
         }
 
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            finish(at: nil, ifShowing: controller)
+        /// UIKit ignores a sheet that opens or closes while another one is on the move, so this tries until the picker
+        /// is open for the waiting file, or gone when no file waits.
+        private func wait(for item: PendingAttachmentShare?) {
+            waiting = item
+            guard matching == nil else { return }
+            matching = Task {
+                while !matchWaitingFile() {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                matching = nil
+            }
+        }
+
+        private func matchWaitingFile() -> Bool {
+            if let shown, shown.itemID != waiting?.id {
+                guard let presenter = shown.picker.presentingViewController else {
+                    self.shown = nil
+                    return waiting == nil
+                }
+                if !shown.picker.isBeingDismissed { presenter.dismiss(animated: true) }
+                return false
+            }
+            guard let waiting, shown == nil else { return true }
+            guard let presenter = topController() else { return false }
+            let picker = UIDocumentPickerViewController(forExporting: [waiting.fileURL], asCopy: true)
+            picker.delegate = self
+            picker.presentationController?.delegate = self
+            presenter.present(picker, animated: true)
+            guard picker.presentingViewController != nil else { return false }
+            shown = (waiting.id, picker)
+            return true
+        }
+
+        /// What the user sees on top, or `nil` while a sheet or menu is closing.
+        private func topController() -> UIViewController? {
+            window = anchor?.view.window ?? window
+            var top = anchor?.view.window == nil ? window?.rootViewController : anchor
+            while let next = top?.presentedViewController {
+                guard !next.isBeingDismissed else { return nil }
+                top = next
+            }
+            return top
+        }
+
+        func documentPicker(_ picker: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            finish(at: urls.first, ifShowing: picker)
+        }
+
+        func documentPickerWasCancelled(_ picker: UIDocumentPickerViewController) {
+            finish(at: nil, ifShowing: picker)
         }
 
         /// The user swiped the picker away.
@@ -168,54 +250,11 @@ struct IOSAttachmentSavePresenter: UIViewControllerRepresentable {
             finish(at: nil, ifShowing: presentationController.presentedViewController)
         }
 
-        private func finish(at place: URL?, ifShowing controller: UIViewController) {
-            guard let shown, shown.picker === controller else { return }
+        private func finish(at place: URL?, ifShowing picker: UIViewController) {
+            guard let shown, shown.picker === picker, shown.itemID == waiting?.id else { return }
             self.shown = nil
-            onFinish(place)
+            controller?.finishSave(at: place)
         }
-
-        /// Closes a picker that the reader no longer waits for.
-        fileprivate func close() {
-            shown?.picker.presentingViewController?.dismiss(animated: true)
-            shown = nil
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(onFinish: onFinish) }
-
-    func makeUIViewController(context _: Context) -> UIViewController {
-        let controller = UIViewController()
-        controller.view.backgroundColor = .clear
-        controller.view.isUserInteractionEnabled = false
-        return controller
-    }
-
-    func updateUIViewController(_ anchorController: UIViewController, context: Context) {
-        let coordinator = context.coordinator
-        coordinator.onFinish = onFinish
-        guard coordinator.shown?.itemID != item?.id else { return }
-        coordinator.close()
-        guard let item, let presenter = IOSAttachmentSharePresenter.resolvePresenter(from: anchorController)
-        else { return }
-
-        let picker = UIDocumentPickerViewController(forExporting: [item.fileURL], asCopy: true)
-        picker.delegate = coordinator
-        picker.presentationController?.delegate = coordinator
-        coordinator.shown = (item.id, picker)
-        // A sheet or menu that is just closing must be gone first.
-        if let closing = presenter.presentedViewController?.transitionCoordinator {
-            closing.animate(alongsideTransition: nil) { _ in
-                if coordinator.shown?.picker === picker { presenter.present(picker, animated: true) }
-            }
-        } else {
-            presenter.present(picker, animated: true)
-        }
-    }
-
-    static func dismantleUIViewController(_: UIViewController, coordinator: Coordinator) {
-        guard coordinator.shown != nil else { return }
-        coordinator.close()
-        Task { @MainActor in coordinator.onFinish(nil) }
     }
 }
 #endif
