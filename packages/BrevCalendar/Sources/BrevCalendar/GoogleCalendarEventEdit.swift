@@ -95,8 +95,10 @@ extension GoogleCalendarEventWriter {
             // The record is that of the series, which has the times of its first date.
             times = times.map { time in time.map { originalStart + $0.timeIntervalSince(first) } }
         }
+        // An event without a zone gets one when it starts to repeat, because Google requires it then.
+        let zone = (changes["start"] as? [String: Any])?["timeZone"] as? String
         let isSame = [event.start, event.end] == times && event.isAllDay == (start["date"] != nil)
-            && (event.isAllDay || event.timeZoneIdentifier == start["timeZone"] as? String)
+            && (event.isAllDay || zone == start["timeZone"] as? String)
         for (key, old) in [("start", start), ("end", end)] {
             guard !isSame, let new = changes[key] as? [String: Any], !new.isEmpty else {
                 changes[key] = nil

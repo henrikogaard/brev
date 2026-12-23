@@ -776,6 +776,33 @@ struct PIMEventWriteTests {
         ])
     }
 
+    @Test("a Google event without a time zone gets one when it starts to repeat", arguments: [false, true], [false, true])
+    func googleRepeatNeedsTimeZone(isSynced: Bool, offline: Bool) async throws {
+        let calendar = try await GoogleCalendar(isSynced ? #"""
+        {"id":"g-1","status":"confirmed","summary":"Planning",
+         "start":{"dateTime":"2026-11-03T18:00:00+01:00"},"end":{"dateTime":"2026-11-03T19:00:00+01:00"}}
+        """# : nil)
+        if !isSynced {
+            let start = Date(timeIntervalSince1970: 1_793_725_200)
+            let event = Self.event(
+                collectionID: calendar.collection.id, providerItemKey: "draft", uid: "new@example.com",
+                start: start, end: start + 3600
+            )
+            _ = try await calendar.service.create(event, in: calendar.collection, source: calendar.source)
+        }
+        calendar.google.isOffline = offline
+        try await calendar.edit { $0.recurrenceRule = .init(frequency: .daily, count: 4) }
+        try await calendar.edit { $0.summary = "Retrospective" }
+        // Google refuses the change without a zone, and Brev then holds it as a conflict.
+        try await calendar.reconnect()
+        for key in ["start", "end"] {
+            #expect((calendar.google.record[key] as? [String: Any])?["timeZone"] as? String == TimeZone.current.identifier)
+        }
+        #expect(calendar.google.record["recurrence"] as? [String] == ["RRULE:FREQ=DAILY;COUNT=4"])
+        // The times are sent only once.
+        #expect(calendar.google.patches.map { Set($0.body.keys) } == [["recurrence", "start", "end"], ["summary"]])
+    }
+
     @Test("clearing the place of one date in a Google series is sent for that date only", arguments: [false, true])
     func googleClearsFieldOfOccurrence(offline: Bool) async throws {
         var record = Self.googleRecord
@@ -816,6 +843,7 @@ struct PIMEventWriteTests {
     """#
 
     /// One event in Google. A PATCH changes only the fields it names, also inside a time, and null clears one.
+    /// A timed event that repeats needs a time zone.
     private final class GoogleEvent: PIMDAVTransport, @unchecked Sendable {
         var record: [String: Any]
         var isOffline = false
@@ -844,7 +872,12 @@ struct PIMEventWriteTests {
             if let body {
                 revision += 1
                 if request.httpMethod == "PATCH" { patches.append((body, url.query?.components(separatedBy: "&") ?? [])) }
-                if !isOccurrence { record = Self.merge(body, into: record) }
+                let changed = isOccurrence ? record : Self.merge(body, into: record)
+                if changed["recurrence"] != nil, let start = changed["start"] as? [String: Any],
+                   start["dateTime"] != nil, start["timeZone"] == nil {
+                    return ServerRefusal.google(400, reason: "required").answer(to: request)
+                }
+                record = changed
             }
             var answer = record.merging(["id": isOccurrence ? url.lastPathComponent : "g-1", "etag": "r\(revision)"]) { $1 }
             if body == nil, url.lastPathComponent == "events" { answer = record.isEmpty ? [:] : ["items": [answer]] }
