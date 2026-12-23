@@ -595,12 +595,13 @@ func run() async -> Int32 {
                 ),
                 sourceID: source
             )
+            guard !saved.id.isEmpty, !before.contains(saved.id) else { throw SmokeScopeError.unverifiedTarget }
+            pendingRuleIDs.insert(saved.id)
+            // Gmail leaves out the archive action when it lists a filter that moves mail to Trash.
             let matching = try await rules.serverRules(for: source).filter {
-                $0.conditions == [.senderContains(blockAddress)] && $0.actions == [.archive, .delete]
+                $0.conditions == [.senderContains(blockAddress)] && $0.actions.contains(.delete)
             }.map(\.id)
-            let id = try GmailSmokeScope.newBlockID(saved: saved.id, existing: before, matching: matching)
-            pendingRuleIDs.insert(id)
-            blockRuleID = id
+            blockRuleID = try GmailSmokeScope.newBlockID(saved: saved.id, existing: before, matching: matching)
         }
         if let blockRuleID {
             await reporter.step("sender filter: delete") { try await deleteRule(blockRuleID) }
