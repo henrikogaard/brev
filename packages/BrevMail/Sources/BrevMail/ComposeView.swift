@@ -3084,8 +3084,9 @@ public struct ComposeView: View {
         senderOptions.count > 1
     }
 
+    /// A chosen alias also counts when the account no longer has any, so the user can go back to the main address.
     private var hasAliasOptions: Bool {
-        selectedComposeBackend.capabilities.contains(.aliases) && !aliases.isEmpty
+        selectedAliasID != nil || selectedComposeBackend.capabilities.contains(.aliases) && !aliases.isEmpty
     }
 
     private var shouldShowFromPicker: Bool {

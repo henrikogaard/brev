@@ -69,6 +69,26 @@ struct JMAPSendOutcomeTests {
         ))
     }
 
+    @Test("a sender that is gone keeps the text but never sends from the account's own address")
+    func refusesMissingIdentity() async throws {
+        let server = FakeJMAPServer()
+        let backend = try await Self.connectedBackend(to: server)
+        var draft = try await Self.savedDraft(on: backend)
+        draft.identityID = "id-2"
+        draft.subject = "Minutes from the team"
+        draft = try await backend.save(draft: draft)
+
+        await #expect(throws: DraftValidationError.senderUnavailable) { _ = try await backend.send(draft: draft) }
+
+        #expect(await server.submissions.isEmpty)
+        #expect(try await backend.draft(for: #require(draft.remoteID))?.subject == "Minutes from the team")
+        // The list is asked for again, so a sender added since connecting works.
+        await server.addIdentity(id: "id-2", email: "team@example.org")
+        _ = try await backend.send(draft: draft)
+        let submission = try #require(await server.submissions.first)
+        #expect(submission.arguments["create"]?.objectValue?["send"]?.objectValue?["identityId"] == .string("id-2"))
+    }
+
     @Test("a reply lost after the submission reports unknown delivery and keeps the draft", arguments: LostReply.allCases)
     func lostReplyReportsUnknownDelivery(_ lost: LostReply) async throws {
         let server = FakeJMAPServer()

@@ -69,11 +69,18 @@ public enum MailBackendError: Error, Sendable {
 public enum DraftValidationError: Error, LocalizedError, Sendable, Equatable {
     /// The draft has no To, Cc, or Bcc recipients.
     case missingRecipients
+    /// The account can no longer send from the address in the draft's `identityID`.
+    case senderUnavailable
 
     public var errorDescription: String? {
         switch self {
         case .missingRecipients:
             String(localized: "Add at least one recipient.", bundle: .module)
+        case .senderUnavailable:
+            String(
+                localized: "The address chosen for this message can't be used any more. Choose another one under From and try again.",
+                bundle: .module
+            )
         }
     }
 }

@@ -42,12 +42,13 @@ struct TestMailbox: Sendable {
     /// The whole directory, because SQLite keeps files beside the database.
     func remove() { try? FileManager.default.removeItem(at: directory) }
 
-    func makeBackend() -> GmailAPIBackend {
+    func makeBackend(grantedScopes: Set<String> = []) -> GmailAPIBackend {
         GmailAPIBackend(
             account: Self.account,
             transport: server,
             store: store,
             client: server,
+            grantedScopes: grantedScopes,
             syncReconciler: GmailSyncReconciler(client: server, store: store, accountID: Self.account.id),
             offlineMutationQueue: queue,
             offlineMutationConflictStore: conflicts,
@@ -55,8 +56,8 @@ struct TestMailbox: Sendable {
         )
     }
 
-    func connect() async throws -> GmailAPIBackend {
-        let backend = makeBackend()
+    func connect(grantedScopes: Set<String> = []) async throws -> GmailAPIBackend {
+        let backend = makeBackend(grantedScopes: grantedScopes)
         try await backend.connect()
         await backend.initialSyncSettled()
         return backend
@@ -136,9 +137,11 @@ actor GmailDraftServer: GmailAPIClientProtocol, GmailAPITransporting {
     private var failsCreates = false
     private var losesNextAnswer = false
     private var trashKeepsDraft = false
+    private var sendAs: [GmailSendAs]?
     private var holdsLookups = false
     private var heldLookups: [CheckedContinuation<Void, Never>] = []
 
+    func setSendAs(_ value: [GmailSendAs]) { sendAs = value }
     func setOffline(_ value: Bool) { isOffline = value }
     func failCreates(_ value: Bool) { failsCreates = value }
     func setTrashKeepsDraft(_ value: Bool) { trashKeepsDraft = value }
@@ -197,12 +200,13 @@ actor GmailDraftServer: GmailAPIClientProtocol, GmailAPITransporting {
     }
 
     /// Another app saves new text in the draft, which gives it a new message.
-    func editElsewhere(draftID: String, subject: String = "Draft", html: String, file: String? = nil) {
+    func editElsewhere(draftID: String, subject: String = "Draft", from sender: String = "primary@example.com",
+                       html: String, file: String? = nil) {
         let part = file.map { MIMEMessageAttachment(id: $0, filename: $0, mimeType: "text/plain", data: Data($0.utf8)) }
         let edited = Draft(id: "elsewhere", to: [.init(name: "Maya", email: "maya@example.org")], subject: subject,
                            htmlBody: html, attachmentIDs: file.map { [$0] } ?? [])
         editElsewhere(draftID: draftID, raw: String(decoding: MIMEMessageBuilder(
-            draft: edited, from: .init(email: "primary@example.com"), attachments: part.map { [$0] } ?? []
+            draft: edited, from: .init(email: sender), attachments: part.map { [$0] } ?? []
         ).build(), as: UTF8.self))
     }
 
@@ -284,7 +288,10 @@ actor GmailDraftServer: GmailAPIClientProtocol, GmailAPITransporting {
         return message
     }
 
-    func listSendAs() throws -> [GmailSendAs] { throw GmailAPIError.insufficientPermissions }
+    func listSendAs() throws -> [GmailSendAs] {
+        guard let sendAs else { throw GmailAPIError.insufficientPermissions }
+        return sendAs
+    }
 
     // MARK: Messages
 
