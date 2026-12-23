@@ -31,12 +31,28 @@ struct MailHostedControl {
     )
 
     static func element(in window: NSWindow, containing text: String, role: NSAccessibility.Role? = nil) async throws -> Self {
+        try await element(containing: text, role: role) {
+            window.layoutIfNeeded()
+            return window.contentView
+        }
+    }
+
+    /// Finds a control in a view that has no window.
+    static func element(in view: NSView, containing text: String, role: NSAccessibility.Role? = nil) async throws -> Self {
+        try await element(containing: text, role: role) {
+            view.layoutSubtreeIfNeeded()
+            return view
+        }
+    }
+
+    private static func element(
+        containing text: String, role: NSAccessibility.Role?, in laidOutView: () -> NSView?
+    ) async throws -> Self {
         _ = enableAccessibility
         let deadline = ContinuousClock.now + .seconds(5)
         var match: Self?
         while true {
-            window.layoutIfNeeded()
-            match = find(in: window.contentView, containing: text, role: role)
+            match = find(in: laidOutView(), containing: text, role: role)
             if let match { return match }
             if ContinuousClock.now >= deadline { break }
             try await Task.sleep(for: .milliseconds(25))

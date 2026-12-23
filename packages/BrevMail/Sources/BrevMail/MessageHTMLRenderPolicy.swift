@@ -25,7 +25,11 @@ enum MessageHTMLRenderPolicy {
 }
 
 struct MessageRemoteContentRenderState: Equatable, Sendable {
+    /// Also true when no remote asset was recognized. That is not consent, so a
+    /// web view must follow `hasConsent` instead.
     let allowsRemoteContent: Bool
+    /// The reader allowed remote content for this message, its sender or all mail.
+    let hasConsent: Bool
     let isBlocked: Bool
     let senderDomain: String?
     let trustedSenderSource: TrustedSenderSource?
@@ -62,14 +66,15 @@ enum MessageRemoteContentRenderPolicy {
                 senderAuthenticationFailed: senderAuthenticationFailed
             )
             : nil
-        let allowsRemoteContent = !hasRemoteAssets
-            || effectiveAllowRemoteDefault
+        let hasConsent = effectiveAllowRemoteDefault
             || loadOnce
             || allowedByPolicy
             || trustedSenderSource != nil
+        let allowsRemoteContent = !hasRemoteAssets || hasConsent
 
         return MessageRemoteContentRenderState(
             allowsRemoteContent: allowsRemoteContent,
+            hasConsent: hasConsent,
             isBlocked: hasRemoteAssets && !allowsRemoteContent,
             senderDomain: RemoteContentPolicy.senderDomain(for: senderEmail),
             trustedSenderSource: trustedSenderSource,
