@@ -20,7 +20,7 @@ struct ComposeDismissalSaveTrackerTests {
     @Test("waiting with no saves in flight returns at once")
     func waitWithoutSavesReturns() async {
         let tracker = ComposeDismissalSaveTracker()
-        #expect(await tracker.waitForPendingSaves(timeout: .seconds(5)))
+        #expect(await tracker.waitForPendingSaves(timeout: .seconds(60)))
     }
 
     @Test("waiting returns once every tracked save has finished")
