@@ -42,6 +42,14 @@ struct PIMNativeChromePresentationTests {
         #expect(placement(867, 350, division: .vertical) == .bottom)
         #expect(placement(1100, 250, pad: true) == .bottom)
     }
+
+    @Test("Every section button offers an enlarged label at large text sizes")
+    @MainActor
+    func sectionButtonsShowLargeContent() {
+        // Only a held finger opens the viewer, so check that the buttons carry the modifier.
+        let body = BrevSectionSwitcher(selection: .constant(.mail)).body
+        #expect(String(reflecting: type(of: body)).contains("LargeContentView"))
+    }
     #endif
 
     @Test("The main switcher includes Mail and every organizer in the same order")
@@ -50,14 +58,6 @@ struct PIMNativeChromePresentationTests {
         #expect(BrevSection(link: .event(id: "event")) == .calendar)
         #expect(BrevSection(link: .contact(id: "person")) == .contacts)
         #expect(BrevSection(link: .task(id: "task")) == .tasks)
-    }
-
-    @Test("Every section button offers an enlarged label at large text sizes")
-    @MainActor
-    func sectionButtonsShowLargeContent() {
-        // The viewer opens on iPhone and iPad only, so check that the buttons carry the modifier.
-        let body = BrevSectionSwitcher(selection: .constant(.mail)).body
-        #expect(String(reflecting: type(of: body)).contains("LargeContentView"))
     }
 
     @Test("Reopening a selected organizer row after Back shows its detail again")

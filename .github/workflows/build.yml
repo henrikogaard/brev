@@ -292,6 +292,7 @@ jobs:
             -only-testing:BrevMailTests/MessageListPagingIOSTests \
             -only-testing:BrevMailTests/ThreadMessageCardHeaderAlignmentIOSTests \
             '-only-testing:BrevMailTests/ComposeViewSnapshotTests/compactOverflowExposesNoReplyFollowUpToggle()' \
+            '-only-testing:BrevMailTests/PIMNativeChromePresentationTests/sectionButtonsShowLargeContent()' \
             test
 
       - name: Test compact Settings consent and onboarding layout
