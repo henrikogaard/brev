@@ -180,12 +180,13 @@ struct IOSAttachmentShareTests {
         #expect(controller.error == nil)
     }
 
-    /// How the user ends the question where to save a file.
-    enum SaveEnding: CaseIterable, Sendable { case saved, cancelled, failed }
+    /// How the question where to save a file ends.
+    enum SaveEnding: CaseIterable, Sendable { case saved, cancelled, messageChanged }
 
-    @Test("Save asks where to put the file and says it is saved only when it is", arguments: SaveEnding.allCases)
+    @Test("Save asks where to put the file, also above another sheet, and says it is saved only when it is",
+          arguments: SaveEnding.allCases, [false, true])
     @MainActor
-    func save(ending: SaveEnding) async throws {
+    func save(ending: SaveEnding, isBelowSheet: Bool) async throws {
         let controller = MessageAttachmentController()
         let bytes = Data("%PDF-1.4".utf8)
         let attachment = Attachment(id: "att-3", name: "receipt.pdf", mimeType: "application/pdf",
@@ -195,11 +196,13 @@ struct IOSAttachmentShareTests {
             download: { _ in bytes }, currentSelection: { (nil, "msg-1") }
         )
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        window.rootViewController = UIHostingController(rootView: MessageAttachmentsSection(
+        let root = UIHostingController(rootView: MessageAttachmentsSection(
             attachments: [attachment], controller: controller, context: context, driveAvailable: false
         ))
+        window.rootViewController = root
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
+        if isBelowSheet { root.present(UIViewController(), animated: false) }
 
         await controller.run(.save, attachment: attachment, context: context)
         let staged = try #require(controller.pendingSave).fileURL
@@ -207,23 +210,37 @@ struct IOSAttachmentShareTests {
         #expect(try Data(contentsOf: staged) == bytes)
         #expect(controller.saveToast == nil)
 
-        var picker: UIDocumentPickerViewController?
-        for _ in 0 ..< 200 where picker == nil {
-            try await Task.sleep(for: .milliseconds(50))
-            picker = window.rootViewController?.presentedViewController as? UIDocumentPickerViewController
+        func openPicker() -> UIDocumentPickerViewController? {
+            var top: UIViewController? = root
+            while let next = top?.presentedViewController {
+                top = next
+            }
+            return top as? UIDocumentPickerViewController
         }
-        #expect(picker != nil, "The system does not ask where to save the file")
+        try await waitUntil { openPicker() != nil }
+        let picker = try #require(openPicker(), "The system does not ask where to save the file")
 
         switch ending {
-        case .saved: controller.finishSave(.success(URL(fileURLWithPath: "/chosen/My receipt.pdf")))
-        case .cancelled: controller.finishSave(nil)
-        case .failed: controller.finishSave(.failure(CocoaError(.fileWriteOutOfSpace)))
+        case .saved:
+            picker.delegate?.documentPicker?(picker, didPickDocumentsAt: [URL(fileURLWithPath: "/chosen/My receipt.pdf")])
+        case .cancelled:
+            picker.delegate?.documentPickerWasCancelled?(picker)
+        case .messageChanged:
+            controller.cancelActiveDownload()
+            try await waitUntil { openPicker() == nil }
+            #expect(openPicker() == nil)
         }
         #expect(controller.saveToast?.contains("My receipt.pdf") == (ending == .saved ? true : nil))
-        #expect((controller.error != nil) == (ending == .failed))
+        #expect(controller.error == nil)
         #expect(controller.pendingSave == nil)
-        #expect(!controller.isChoosingSavePlace)
         #expect(!FileManager.default.fileExists(atPath: staged.path))
+    }
+
+    @MainActor
+    private func waitUntil(_ isDone: () -> Bool) async throws {
+        for _ in 0 ..< 200 where !isDone() {
+            try await Task.sleep(for: .milliseconds(50))
+        }
     }
     #endif
 

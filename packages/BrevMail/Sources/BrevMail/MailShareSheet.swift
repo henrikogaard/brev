@@ -118,7 +118,7 @@ struct IOSAttachmentSharePresenter: UIViewControllerRepresentable {
     }
 
     @MainActor
-    private static func resolvePresenter(from anchorController: UIViewController) -> UIViewController? {
+    fileprivate static func resolvePresenter(from anchorController: UIViewController) -> UIViewController? {
         var root: UIViewController? = anchorController.view.window != nil
             ? anchorController
             : activeKeyWindowRootViewController()
@@ -136,6 +136,86 @@ struct IOSAttachmentSharePresenter: UIViewControllerRepresentable {
             .windows
             .first(where: \.isKeyWindow)?
             .rootViewController
+    }
+}
+
+/// Asks where to save a downloaded attachment. Unlike SwiftUI's `fileMover`, it also opens when another sheet came up
+/// during the download, and it closes when the reader moves on to another message.
+struct IOSAttachmentSavePresenter: UIViewControllerRepresentable {
+    let item: PendingAttachmentShare?
+    /// Gets the place of the saved copy, or `nil` when nothing was saved.
+    let onFinish: @MainActor (URL?) -> Void
+
+    @MainActor
+    final class Coordinator: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+        fileprivate var onFinish: @MainActor (URL?) -> Void
+        fileprivate var shown: (itemID: UUID, picker: UIDocumentPickerViewController)?
+
+        fileprivate init(onFinish: @escaping @MainActor (URL?) -> Void) {
+            self.onFinish = onFinish
+        }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            finish(at: urls.first, ifShowing: controller)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            finish(at: nil, ifShowing: controller)
+        }
+
+        /// The user swiped the picker away.
+        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+            finish(at: nil, ifShowing: presentationController.presentedViewController)
+        }
+
+        private func finish(at place: URL?, ifShowing controller: UIViewController) {
+            guard let shown, shown.picker === controller else { return }
+            self.shown = nil
+            onFinish(place)
+        }
+
+        /// Closes a picker that the reader no longer waits for.
+        fileprivate func close() {
+            shown?.picker.presentingViewController?.dismiss(animated: true)
+            shown = nil
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onFinish: onFinish) }
+
+    func makeUIViewController(context _: Context) -> UIViewController {
+        let controller = UIViewController()
+        controller.view.backgroundColor = .clear
+        controller.view.isUserInteractionEnabled = false
+        return controller
+    }
+
+    func updateUIViewController(_ anchorController: UIViewController, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.onFinish = onFinish
+        guard coordinator.shown?.itemID != item?.id else { return }
+        coordinator.close()
+        guard let item, let presenter = IOSAttachmentSharePresenter.resolvePresenter(from: anchorController)
+        else { return }
+
+        let picker = UIDocumentPickerViewController(forExporting: [item.fileURL], asCopy: true)
+        picker.delegate = coordinator
+        picker.presentationController?.delegate = coordinator
+        coordinator.shown = (item.id, picker)
+        // A sheet or menu that is just closing must be gone first.
+        if let closing = presenter.presentedViewController?.transitionCoordinator {
+            closing.animate(alongsideTransition: nil) { _ in
+                if coordinator.shown?.picker === picker { presenter.present(picker, animated: true) }
+            }
+        } else {
+            presenter.present(picker, animated: true)
+        }
+    }
+
+    static func dismantleUIViewController(_: UIViewController, coordinator: Coordinator) {
+        guard coordinator.shown != nil else { return }
+        coordinator.close()
+        Task { @MainActor in coordinator.onFinish(nil) }
     }
 }
 #endif

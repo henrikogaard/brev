@@ -135,8 +135,6 @@ final class MessageAttachmentController: ObservableObject {
     #if os(iOS)
     /// The downloaded file that waits while the user picks a place for it.
     @Published private(set) var pendingSave: PendingAttachmentShare?
-    /// Whether the system asks where to save `pendingSave`.
-    @Published var isChoosingSavePlace = false
     #endif
 
     private var activeRequest: MessageAttachmentDownloadRequest?
@@ -160,6 +158,9 @@ final class MessageAttachmentController: ObservableObject {
             pendingDriveSave.payload.clear()
             self.pendingDriveSave = nil
         }
+        #if os(iOS)
+        finishSave(at: nil)
+        #endif
     }
 
     /// Runs one card action.
@@ -224,32 +225,18 @@ final class MessageAttachmentController: ObservableObject {
         }
         #else
         guard let url = await stageForSystemSheet(attachment, context: context) else { return }
-        if let previous = pendingSave {
-            AttachmentShareStaging.cleanupStagedFile(at: previous.fileURL)
-        }
+        finishSave(at: nil)
         pendingSave = PendingAttachmentShare(fileURL: url)
-        isChoosingSavePlace = true
         #endif
     }
 
     #if os(iOS)
-    /// Ends a save. `result` has the file's new place, or is `nil` when the user cancelled.
-    func finishSave(_ result: Result<URL, any Error>?) {
+    /// Ends a save. `place` is where the file is now, or `nil` when it was not saved.
+    func finishSave(at place: URL?) {
         guard let saved = pendingSave else { return }
         pendingSave = nil
-        isChoosingSavePlace = false
         AttachmentShareStaging.cleanupStagedFile(at: saved.fileURL)
-        switch result {
-        case .success(let url):
-            reportSaved(url.lastPathComponent)
-        case .failure(let error):
-            self.error = MessageDetailPresentation.attachmentDownloadErrorStatus(
-                filename: saved.fileURL.lastPathComponent,
-                error: error
-            )
-        case nil:
-            break
-        }
+        if let place { reportSaved(place.lastPathComponent) }
     }
     #endif
 
@@ -725,11 +712,9 @@ struct MessageAttachmentsSection: View {
             }
             .frame(width: 0, height: 0)
         )
-        .fileMover(
-            isPresented: $controller.isChoosingSavePlace,
-            file: controller.pendingSave?.fileURL,
-            onCompletion: { controller.finishSave($0) },
-            onCancellation: { controller.finishSave(nil) }
+        .background(
+            IOSAttachmentSavePresenter(item: controller.pendingSave) { controller.finishSave(at: $0) }
+                .frame(width: 0, height: 0)
         )
         #endif
     }
