@@ -2549,7 +2549,8 @@ public final class AppSession {
     /// authorization flow: reconnect is exactly the moment the grant
     /// must be re-obtained. The requested scope union preserves the
     /// source's current write grant so reconnect never downgrades
-    /// editing to read-only.
+    /// editing to read-only. Afterwards the source can sync again, and
+    /// so can the account's other Google sources that were rejected.
     @discardableResult
     public func reauthorizeGooglePIMSource(
         accountID: BrevAccount.ID,
@@ -2576,7 +2577,13 @@ public final class AppSession {
         try await googlePIMEnablementCoordinator(
             accountID, kind, source.enabledCapabilities.contains(.write)
         )
-        return source
+        // The account's sources share one grant. One that still lacks its
+        // permission is rejected again by its next sync.
+        for linked in try await pimSourceCoordinator.linkedSources(accountID: accountID)
+            where linked.provider == .google && linked.status == .authenticationRequired {
+            _ = try await pimSourceCoordinator.markStatus(.ready, for: linked.id)
+        }
+        return try await pimSourceCoordinator.markStatus(.ready, for: source.id)
     }
 
     /// How the host completes re-authentication for a rejected credential.
