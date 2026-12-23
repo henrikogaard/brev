@@ -430,7 +430,7 @@ public struct GoogleCalendarEventSync: Sendable {
         )
     }
 
-    private static func mapPerson(
+    static func mapPerson(
         _ dict: [String: Any]?
     ) -> PIMEventPerson? {
         guard let dict,
@@ -448,7 +448,7 @@ public struct GoogleCalendarEventSync: Sendable {
     /// Google `attachments[]` entries → link attachments (#14).
     /// Entries without a `fileUrl` are dropped — a linkless
     /// attachment cannot be opened.
-    private static func mapAttachments(
+    static func mapAttachments(
         _ entries: [[String: Any]]?
     ) -> [PIMEventAttachment] {
         (entries ?? []).compactMap { entry in
@@ -464,7 +464,7 @@ public struct GoogleCalendarEventSync: Sendable {
         }
     }
 
-    private static func mapReminders(
+    static func mapReminders(
         _ dict: [String: Any]?
     ) -> [PIMEventReminder] {
         guard let dict else { return [] }

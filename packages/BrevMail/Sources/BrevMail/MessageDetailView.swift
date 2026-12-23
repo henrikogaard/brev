@@ -2475,7 +2475,8 @@ public struct MessageDetailView: View {
                     revision: messageBodyRevision,
                     utf8Count: html.utf8.count
                 ),
-                allowRemoteContent: remoteContentState.allowsRemoteContent,
+                // Mail can hide a remote image from the detector, so the blocker stays on without consent.
+                allowRemoteContent: remoteContentState.hasConsent,
                 stripTrackingPixels: stripTrackingPixels,
                 fontFamily: mailboxFontFamily,
                 textSize: mailboxTextSize,

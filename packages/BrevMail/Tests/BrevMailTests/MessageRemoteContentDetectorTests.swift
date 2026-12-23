@@ -89,6 +89,18 @@ struct MessageRemoteContentDetectorTests {
         ))
     }
 
+    @Test("detects remote images outside the usual img src", arguments: [
+        #"<svg><image href="https://cdn.example.com/a.png"/></svg>"#,
+        #"<svg><image xlink:href="https://cdn.example.com/a.png"/></svg>"#,
+        #"<base href="https://cdn.example.com/"><img src="a.png">"#,
+        #"<object data="https://cdn.example.com/a.png"></object>"#,
+        #"<img src="cid:logo" srcset="https://cdn.example.com/a.png 2x">"#
+    ])
+    func detectsUnusualRemoteImages(html: String) {
+        #expect(MessageRemoteContentDetector.remoteAssetHosts(html) == ["cdn.example.com"])
+        #expect(MessageRemoteContentDetector.remoteAssetReport(html).assetCount == 1)
+    }
+
     @Test("does not treat ordinary links as remote assets")
     func doesNotTreatOrdinaryLinksAsRemoteAssets() {
         #expect(MessageRemoteContentDetector.hasRemoteAssets(

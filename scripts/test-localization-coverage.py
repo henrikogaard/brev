@@ -11,6 +11,8 @@ key with the catalog of its own module. It reports:
 - localized calls in packages that would look in the app bundle
 - English singular/plural pairs ("message"/"messages") chosen in Swift instead
   of through plural variations in the catalog
+- error texts that skip the catalog: a bare literal in `errorDescription` or in
+  the message of `MailBackendError.backendSpecific`
 - keys that differ only in case or punctuation, which generate the same symbol
 
 Run without arguments for the self-test followed by the repository check.
@@ -51,6 +53,9 @@ SWIFTUI_CALLS = {
     ".navigationTitle", ".navigationSubtitle", ".help", ".accessibilityLabel", ".accessibilityHint",
     ".accessibilityValue", ".accessibilityAction", ".alert", ".confirmationDialog", ".badge",
 }
+# The demo and test backend. Only developer builds can open it, so its messages stay in English.
+BARE_ERROR_EXEMPT = {"MockBackend.swift"}
+
 BUNDLE_AWARE = {"Text", "LocalizedStringResource"}
 # Labeled parameters that take a localized literal: (call, label).
 SWIFTUI_LABELS = {
@@ -345,6 +350,33 @@ def plural_pairs(name, masked, literals, localized):
             yield first
 
 
+def bare_error_texts(name, masked, literals):
+    """Yield error texts that skip the catalog, so everyone reads them in English.
+
+    Looks at `errorDescription` bodies and at the arguments of `backendSpecific`.
+    Text inside a `String(localized:)` call is a key or its default value, and a
+    literal that is compared or matched by a `case` is never shown.
+    """
+    if name.rsplit("/", 1)[-1] in BARE_ERROR_EXEMPT:
+        return
+
+    def spans(pattern):
+        return [(match.end(), closing(masked, match.end() - 1)) for match in re.finditer(pattern, masked)]
+
+    shown = spans(r"\bvar\s+errorDescription\s*:\s*String\??\s*\{|\bbackendSpecific\s*\(")
+    localized = spans(r"\bString\s*\((?=\s*localized\s*:)")
+    for literal in literals:
+        start = max((start for start, end in shown if start <= literal.start < end), default=None)
+        if start is None or not has_words(literal.text) or literal.text in UNTRANSLATED:
+            continue
+        if any(first <= literal.start < last for first, last in localized):
+            continue
+        if re.search(r"(?:[=!~]=\s*|\bcase\b[^:]*)$", masked[start:literal.start]) \
+                or re.match(r"\s*[=!]=", masked[literal.end:]):
+            continue
+        yield literal
+
+
 def translated(localization):
     """Whether a catalog localization has text for every form it needs."""
     unit = localization.get("stringUnit", {})
@@ -392,6 +424,8 @@ def check_source(name, parsed, strings, in_package, helpers):
             problems.append(f"{name}:{literal.line}: {literal.text!r} is not in the module's String Catalog")
     for literal in plural_pairs(name, masked, literals, [literal for literal, _ in localized]):
         problems.append(f"{name}:{literal.line}: {literal.text!r} is chosen by count; use a plural variation")
+    for literal in bare_error_texts(name, masked, literals):
+        problems.append(f"{name}:{literal.line}: {literal.text!r} is an error text without String(localized:)")
     return problems
 
 
@@ -511,6 +545,29 @@ class CoverageTests(unittest.TestCase):
             with self.subTest(source):
                 self.assertEqual(self.check(source), [])
         self.assertEqual(self.check('days == 1 ? "day" : "days"', name="a/MailboxActionAgentPlanner.swift"), [])
+
+    def test_error_texts_need_the_catalog(self):
+        for source, text in (
+            ('var errorDescription: String? { "Unlisted" }', "Unlisted"),
+            ('var errorDescription: String? { switch self { case .a: "Unlisted \\(id)"; case .b: nil } }', "Unlisted {}"),
+            ('var errorDescription: String? { String(format: "Unlisted %@", name) }', "Unlisted %@"),
+            ('throw MailBackendError.backendSpecific(message: "Unlisted")', "Unlisted"),
+            ('throw MailBackendError.backendSpecific(\n    message: detail ?? "Unlisted"\n)', "Unlisted"),
+        ):
+            with self.subTest(source):
+                self.assertEqual(self.check(source), [f"{text!r} is an error text without String(localized:)"])
+        for source in (
+            'var errorDescription: String? { String(localized: "Reply", bundle: .module) }',
+            'var errorDescription: String? { String(localized: "review.from", defaultValue: "From \\(a)", bundle: .module) }',
+            'var errorDescription: String? { code == "denied" ? message : nil }',
+            'var errorDescription: String? { switch code { case "denied", "gone": message; default: "\\(code): \\(detail)" } }',
+            'var errorDescription: String? { message }\nvar title: String { "Unlisted" }',
+            'throw MailBackendError.backendSpecific(message: String(localized: "Reply", bundle: .module))',
+            'case .backendSpecific(let message): message.isEmpty ? "Unlisted" : message',
+        ):
+            with self.subTest(source):
+                self.assertEqual(self.check(source), [])
+        self.assertEqual(self.check('backendSpecific(message: "Unlisted")', name="a/MockBackend.swift"), [])
 
     def test_catalog_entries_need_norwegian(self):
         incomplete = entry(("%lld fil", "%lld filer"))

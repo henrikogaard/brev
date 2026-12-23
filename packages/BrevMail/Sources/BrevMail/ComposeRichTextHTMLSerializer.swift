@@ -276,7 +276,8 @@ enum ComposeRichTextHTMLSerializer {
 
             var lineSegment = ""
             attributedString.enumerateAttributes(in: effective, options: []) { attrs, runRange, _ in
-                if let contentID = attrs[ComposeInlineImageAttribute.contentID] as? String {
+                let segment = nsString.substring(with: runRange)
+                if let contentID = attrs[ComposeInlineImageAttribute.contentID] as? String, segment.contains(imageCharacter) {
                     if !lineSegment.isEmpty {
                         currentCodeLines.append(lineSegment)
                         lineSegment = ""
@@ -290,8 +291,7 @@ enum ComposeRichTextHTMLSerializer {
                     }
                     output += "<img src=\"cid:\(escapedAttribute(contentID))\"\(altSuffix)>"
                 } else {
-                    let raw = nsString.substring(with: runRange)
-                        .replacingOccurrences(of: "\u{FFFC}", with: "")
+                    let raw = segment.replacingOccurrences(of: imageCharacter, with: "")
                     if !raw.isEmpty {
                         lineSegment += escapedHTMLText(raw)
                     }
@@ -400,6 +400,9 @@ enum ComposeRichTextHTMLSerializer {
 
     // MARK: - Inline Runs
 
+    /// The character that stands for an attachment in the editor's text.
+    private static let imageCharacter = "\u{FFFC}"
+
     /// Generates inline HTML for all attribute runs within a paragraph range.
     ///
     /// - Parameter allowsQuoteLine: Whether an unformatted paragraph starting
@@ -457,7 +460,29 @@ enum ComposeRichTextHTMLSerializer {
             } else {
                 altSuffix = ""
             }
-            return "<img src=\"cid:\(escapedAttribute(contentID))\"\(altSuffix)>"
+            let image = "<img src=\"cid:\(escapedAttribute(contentID))\"\(altSuffix)>"
+            // Text typed or inserted right after an image takes over its attributes. Only the image character is the image.
+            var textAttributes = attributes
+            textAttributes[ComposeInlineImageAttribute.contentID] = nil
+            let nsString = attributedString.string as NSString
+            var html = ""
+            var location = range.location
+            while location < range.upperBound {
+                let rest = NSRange(location: location, length: range.upperBound - location)
+                let found = nsString.range(of: imageCharacter, options: .literal, range: rest)
+                let textEnd = found.location == NSNotFound ? range.upperBound : found.location
+                if textEnd > location {
+                    html += wrapping(
+                        for: NSRange(location: location, length: textEnd - location),
+                        in: attributedString,
+                        attributes: textAttributes,
+                        suppressBaseBold: suppressBaseBold
+                    )
+                }
+                if found.location != NSNotFound { html += image }
+                location = textEnd + found.length
+            }
+            return html
         }
 
         let rawText = attributedString.attributedSubstring(from: range).string

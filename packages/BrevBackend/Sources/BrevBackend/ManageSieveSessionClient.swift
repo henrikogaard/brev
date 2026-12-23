@@ -36,9 +36,17 @@ public enum ManageSieveClientError: Error, Sendable, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .commandRejected(let command, let message):
-            "ManageSieve \(command) was rejected\(message.map { ": \($0)" } ?? ".")"
+            if let message {
+                String(localized: "ManageSieve \(command) was rejected: \(message)", bundle: .module)
+            } else {
+                String(localized: "ManageSieve \(command) was rejected.", bundle: .module)
+            }
         case .authenticationFailed(let message):
-            "ManageSieve authentication failed\(message.map { ": \($0)" } ?? ".")"
+            if let message {
+                String(localized: "ManageSieve authentication failed: \(message)", bundle: .module)
+            } else {
+                String(localized: "ManageSieve authentication failed.", bundle: .module)
+            }
         case .startTLSUnavailable:
             String(localized: "The ManageSieve server does not offer STARTTLS.", bundle: .module)
         case .unexpectedDisconnect:

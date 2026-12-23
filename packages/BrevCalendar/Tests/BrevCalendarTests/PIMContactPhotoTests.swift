@@ -903,12 +903,15 @@ struct PIMContactPhotoTests {
         private(set) var photo: Data?
         /// The writes that were carried out, by name.
         private(set) var requests: [String] = []
+        /// The fields that the last edit replaced.
+        private(set) var updatedFields: [String] = []
 
         init(photo: Data?) {
             for key in ["people/k-1", "people/k-2"] {
                 people[key] = [
                     "resourceName": key, "etag": "r0", "metadata": ["sources": [["type": "CONTACT"]]],
                     "names": [["displayName": "Kari Nordmann", "givenName": "Kari", "familyName": "Nordmann"]],
+                    "memberships": Self.memberships(["contactGroups/myContacts"]),
                 ]
             }
             self.photo = photo
@@ -938,6 +941,35 @@ struct PIMContactPhotoTests {
         /// Another device changes the first contact.
         func changeNote(_ text: String) { change("people/k-1") { $0["biographies"] = [["value": text]] } }
         func changePhoto(_ data: Data?) { setPhoto(data, of: "people/k-1") }
+        func changeFields(_ json: String) throws {
+            let fields = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+            change("people/k-1") { $0.merge(fields) { $1 } }
+        }
+
+        func groups(of key: String = "people/k-1") -> [String] {
+            GooglePeopleContactSync.groupKeys(in: people[key] ?? [:])
+        }
+
+        /// The types of an entry list on the first contact, as Google keeps them.
+        func types(_ field: String) -> [String] {
+            (people["people/k-1"]?[field] as? [[String: Any]] ?? []).compactMap { $0["type"] as? String }
+        }
+
+        private static func memberships(_ groups: [String]) -> [[String: Any]] {
+            groups.map { ["contactGroupMembership": ["contactGroupResourceName": $0]] }
+        }
+
+        /// The account uses Norwegian, so Google adds a translated name to each type it knows.
+        private static func translated(_ person: [String: Any]) -> [String: Any] {
+            let names = ["work": "Arbeid", "home": "Hjem", "homeFax": "Faks hjemme", "anniversary": "Merkedag", "other": "Annet"]
+            return person.mapValues { value in
+                guard let entries = value as? [[String: Any]] else { return value }
+                return entries.map { entry in
+                    guard let type = entry["type"] as? String else { return entry }
+                    return entry.merging(["formattedType": names[type] ?? type]) { $1 }
+                }
+            }
+        }
 
         private func change(_ key: String, _ apply: (inout [String: Any]) -> Void) {
             revision += 1
@@ -967,14 +999,24 @@ struct PIMContactPhotoTests {
             case "connections":
                 let known = parameter("syncToken").flatMap { Int($0) } ?? -1
                 let changed = people.values.filter { Int(($0["etag"] as? String ?? "").dropFirst()) ?? 0 > known }
-                answer = ["connections": changed, "nextSyncToken": "\(revision)"]
+                answer = ["connections": changed.map(Self.translated), "nextSyncToken": "\(revision)"]
             case "updateContact":
                 guard body["etag"] as? String == people[key]?["etag"] as? String else {
                     return ServerRefusal(status: 400, body: #"{"error":{"code":400,"status":"FAILED_PRECONDITION"}}"#)
                         .answer(to: request)
                 }
+                let fields = (parameter("updatePersonFields") ?? "").split(separator: ",").map(String.init)
+                let groups = GooglePeopleContactSync.groupKeys(in: body)
+                updatedFields = fields
+                // A contact must stay in a group, and an event has no other fields than these.
+                guard !fields.contains("memberships") || !groups.isEmpty,
+                      (body["events"] as? [[String: Any]] ?? []).allSatisfy({ Set($0.keys).isSubset(of: ["date", "type"]) })
+                else {
+                    return ServerRefusal(status: 400, body: #"{"error":{"code":400,"status":"INVALID_ARGUMENT"}}"#)
+                        .answer(to: request)
+                }
                 change(key) { person in
-                    for field in (parameter("updatePersonFields") ?? "").split(separator: ",").map(String.init) {
+                    for field in fields {
                         person[field] = body[field]
                     }
                     person["names"] = Self.names(in: body)
@@ -985,6 +1027,9 @@ struct PIMContactPhotoTests {
                 change(created) { person in
                     person.merge(body) { $1 }
                     person["resourceName"] = created
+                    if GooglePeopleContactSync.groupKeys(in: body).isEmpty {
+                        person["memberships"] = Self.memberships(["contactGroups/myContacts"])
+                    }
                     person["metadata"] = ["sources": [["type": "CONTACT"]]]
                     person["names"] = Self.names(in: body)
                 }
@@ -1083,6 +1128,13 @@ struct PIMContactPhotoTests {
                 credentials: credentials, googleSync: GooglePeopleContactSync(transport: server),
                 googleAccessToken: { _ in "synthetic" }
             )
+            try await sync()
+        }
+
+        /// Another device moves the first contact to other groups, and Brev syncs.
+        func setGroups(_ groups: [String]) async throws {
+            let entries = groups.map { #"{"contactGroupMembership":{"contactGroupResourceName":"\#($0)"}}"# }
+            try await server.changeFields(#"{"memberships":[\#(entries.joined(separator: ","))]}"#)
             try await sync()
         }
 

@@ -91,9 +91,8 @@ public struct BrevIconButton: View {
                 )
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .brevPlainButtonStyle()
         .onHover { isHovered = $0 && macHitSize > 0 }
-        .opacity(isEnabled ? 1.0 : 0.45)
         .accessibilityLabel(accessibilityLabel)
         .help(help ?? accessibilityLabel)
     }

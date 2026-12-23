@@ -262,7 +262,9 @@ struct BrevSectionSwitcher: View {
                 .background {
                     if selected {
                         #if os(macOS)
-                        Capsule().fill(theme.semanticAccent.color.opacity(theme.mode == .dark ? 0.36 : 0.19))
+                        Capsule().fill(theme.semanticAccent.color.opacity(
+                            BrevStateOpacity.selectedTabFill(mode: theme.mode, increasedContrast: contrast == .increased)
+                        ))
                         if contrast == .increased {
                             Capsule().strokeBorder(theme.textPrimary.color, lineWidth: 2)
                         }
@@ -284,6 +286,8 @@ struct BrevSectionSwitcher: View {
             .buttonStyle(.plain)
             .accessibilityLabel(Text(verbatim: section.title))
             .accessibilityAddTraits(selected ? .isSelected : [])
+            // At large text sizes only the icons fit. Holding one then shows it enlarged, as in a system tab bar.
+            .accessibilityShowsLargeContentViewer { Label(section.title, systemImage: section.symbol) }
             .help(section.title)
             #if os(macOS)
                 .onHover { inside in hovered = inside ? section : nil }

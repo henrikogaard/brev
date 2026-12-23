@@ -793,6 +793,74 @@
         }
       }
     },
+    "ManageSieve %@ was rejected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ManageSieve %@ was rejected."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ManageSieve-kommandoen %@ ble avvist."
+          }
+        }
+      }
+    },
+    "ManageSieve %@ was rejected: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ManageSieve %1$@ was rejected: %2$@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ManageSieve-kommandoen %1$@ ble avvist: %2$@"
+          }
+        }
+      }
+    },
+    "ManageSieve authentication failed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ManageSieve authentication failed."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ManageSieve-innloggingen mislyktes."
+          }
+        }
+      }
+    },
+    "ManageSieve authentication failed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ManageSieve authentication failed: %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ManageSieve-innloggingen mislyktes: %@"
+          }
+        }
+      }
+    },
     "ManageSieve connection error: %@": {
       "extractionState": "manual",
       "localizations": {

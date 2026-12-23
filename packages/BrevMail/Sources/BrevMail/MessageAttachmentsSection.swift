@@ -135,6 +135,12 @@ final class MessageAttachmentController: ObservableObject {
 
     private var activeRequest: MessageAttachmentDownloadRequest?
     private var downloadedURLs: [String: URL] = [:]
+    #if canImport(AppKit)
+    /// Asks where to save a file with the suggested name; tests answer without a panel.
+    var chooseSaveDestination: @MainActor (String) -> URL? = MessageAttachmentController.runSavePanel
+    /// Opens a downloaded file in its default app; tests inject a fake.
+    var fileOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    #endif
 
     /// Whether any download or Save All is running.
     var isBusy: Bool { downloadingAttachmentID != nil || isSavingAll }
@@ -195,7 +201,15 @@ final class MessageAttachmentController: ObservableObject {
         do {
             let url = try await downloadFile(attachment, purpose: .savePanelStaging, context: context)
             #if canImport(AppKit)
-            guard try Self.saveAs(url: url, suggestedName: attachment.name) != nil else {
+            do {
+                guard try saveAs(url: url, suggestedName: attachment.name) != nil else {
+                    return
+                }
+            } catch {
+                self.error = MessageDetailPresentation.attachmentDownloadErrorStatus(
+                    filename: attachment.name,
+                    error: error
+                )
                 return
             }
             #endif
@@ -288,7 +302,7 @@ final class MessageAttachmentController: ObservableObject {
         do {
             let url = try await downloadedURL(for: attachment, context: context)
             #if canImport(AppKit)
-            _ = NSWorkspace.shared.open(url)
+            _ = fileOpener(url)
             #else
             quickLookURL = url
             #endif
@@ -484,17 +498,20 @@ final class MessageAttachmentController: ObservableObject {
     #endif
 
     #if canImport(AppKit)
-    private static func saveAs(url: URL, suggestedName: String) throws -> URL? {
+    private static func runSavePanel(suggestedName: String) -> URL? {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = MessageAttachmentDownloadFilenamePolicy.safeFilename(
-            suggestedName: suggestedName
-        )
+        panel.nameFieldStringValue = suggestedName
         panel.canCreateDirectories = true
         panel.directoryURL = FileManager.default.urls(
             for: .downloadsDirectory,
             in: .userDomainMask
         ).first
-        guard panel.runModal() == .OK, let destination = panel.url else {
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    private func saveAs(url: URL, suggestedName: String) throws -> URL? {
+        let name = MessageAttachmentDownloadFilenamePolicy.safeFilename(suggestedName: suggestedName)
+        guard let destination = chooseSaveDestination(name) else {
             return nil
         }
         if FileManager.default.fileExists(atPath: destination.path) {

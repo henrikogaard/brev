@@ -305,6 +305,8 @@ struct PIMDAVClientTests {
         await #expect(throws: URLError.self) {
             try await transport.send(request)
         }
-        #expect(started.duration(to: .now) < .seconds(10))
+        // The clock also counts the wait for a free thread, which took over 10 s on a busy CI
+        // runner. 30 s leaves room for that and still catches the 60 s default.
+        #expect(started.duration(to: .now) < .seconds(30))
     }
 }

@@ -784,6 +784,48 @@ struct PIMOccurrenceProjectionTests {
         #expect(projection.occurrences.map(\.id).sorted() == ["m1", "stray"])
     }
 
+    /// Google keeps the original start of a changed or deleted date when the whole series gets another time.
+    @Test("a Google series with a new time shows its dates and the ones changed before")
+    func googleSeriesWithNewTime() {
+        let event = Self.master(
+            startBasis: .zoned("Europe/Oslo"),
+            start: Self.zoneDate(Self.oslo, "2026-10-16 10:00")
+        )
+        func exception(_ day: String, status: PIMEventStatus = .confirmed) -> PIMEvent {
+            PIMEvent(
+                id: day, sourceID: "s1", collectionID: "c1", providerItemKey: "item-m1_\(day)", uid: "uid-m1",
+                start: status == .cancelled ? nil : Self.zoneDate(Self.oslo, "\(day) 15:00"), status: status,
+                recurrenceID: Self.zoneDate(Self.oslo, "\(day) 09:00"), seriesMasterItemKey: "item-m1"
+            )
+        }
+        let projection = PIMOccurrenceProjector.project(
+            [event, exception("2026-10-17"), exception("2026-10-18", status: .cancelled)],
+            in: Self.interval("2026-10-16 00:00", "2026-10-23 00:00")
+        )
+        #expect(projection.incompleteSeries.isEmpty)
+        #expect(Self.projectedStarts(projection) == [
+            "2026-10-16 10:00", "2026-10-17 10:00", "2026-10-17 15:00", "2026-10-18 10:00", "2026-10-19 10:00",
+            "2026-10-20 10:00",
+        ].map { Self.zoneDate(Self.oslo, $0) })
+    }
+
+    @Test("a changed date of another Google series with the same UID still fails the series closed")
+    func exceptionOfUnknownSeries() {
+        let event = Self.master(
+            startBasis: .zoned("Europe/Oslo"),
+            start: Self.zoneDate(Self.oslo, "2026-10-16 09:00")
+        )
+        let stray = PIMEvent(
+            id: "stray", sourceID: "s1", collectionID: "c1", providerItemKey: "other_1", uid: "uid-m1",
+            start: Self.zoneDate(Self.oslo, "2026-10-17 15:00"),
+            recurrenceID: Self.zoneDate(Self.oslo, "2026-10-17 10:30"), seriesMasterItemKey: "other"
+        )
+        let projection = PIMOccurrenceProjector.project(
+            [event, stray], in: Self.interval("2026-10-16 00:00", "2026-10-23 00:00")
+        )
+        #expect(projection.incompleteSeries.map(\.reason) == [.exceptions])
+    }
+
     @Test("an exception outside the window does not block projection inside it")
     func outOfWindowException() {
         let event = Self.master(

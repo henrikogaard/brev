@@ -47,8 +47,11 @@ enum MailKeyboardShortcutInventory {
     static var sections: [MailKeyboardShortcutSection] {
         #if os(macOS)
         let mailUndoShortcut = "⌘Z"
+        // The compose window closes like any other window.
+        let closeComposeShortcut = "⌘W"
         #else
         let mailUndoShortcut = "⌘⌥Z"
+        let closeComposeShortcut = "Escape"
         #endif
         let messages: [MailKeyboardShortcut] = [
             .init(
@@ -74,7 +77,7 @@ enum MailKeyboardShortcutInventory {
             ),
             .init(
                 action: String(localized: "Cancel / Close Compose", bundle: .module),
-                shortcut: "Escape"
+                shortcut: closeComposeShortcut
             ),
         ]
         let actions: [MailKeyboardShortcut] = [
@@ -123,6 +126,25 @@ enum MailKeyboardShortcutInventory {
             .init(
                 action: String(localized: "Search Mail", bundle: .module),
                 shortcut: "⌘⌥F",
+                isMacOSOnly: true
+            ),
+            .init(
+                action: String(localized: "Find in Message", bundle: .module),
+                shortcut: "⌘⌥⇧F",
+                isMacOSOnly: true
+            ),
+            .init(
+                action: String(localized: "Focus Reading", bundle: .module),
+                shortcut: "⌃⌘R",
+                isMacOSOnly: true
+            ),
+            .init(
+                action: String(localized: "Start Triage", bundle: .module),
+                shortcut: "⌘⇧T"
+            ),
+            .init(
+                action: String(localized: "Command Palette…", bundle: .module),
+                shortcut: "⌘K",
                 isMacOSOnly: true
             ),
             .init(

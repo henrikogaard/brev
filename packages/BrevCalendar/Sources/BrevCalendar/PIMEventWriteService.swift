@@ -286,7 +286,7 @@ public actor PIMEventWriteService {
                 attachments: draft.attachments,
                 recurrenceRule: draft.recurrenceRule,
                 recurrenceID: draft.recurrenceID,
-                rawPayload: draft.rawPayload,
+                rawPayload: source.provider == .google ? googleWriter.payload(forNew: draft) : draft.rawPayload,
                 providerUpdatedAt: draft.providerUpdatedAt,
                 syncedAt: now(),
                 recurrenceDescriptor: Self.resolvedDescriptor(for: draft),
@@ -328,6 +328,7 @@ public actor PIMEventWriteService {
             let result = try await insertGoogleEvent(draft, in: collection, accessToken: token, existing: policy)
             draft.providerItemKey = result.eventID
             draft.providerVersion = result.etag
+            draft.rawPayload = googleWriter.payload(forNew: draft)
             // The provider's conference (pending until entry points
             // arrive) replaces the local create intent (#13).
             if let conference = result.conference {
@@ -579,7 +580,8 @@ public actor PIMEventWriteService {
                 in: collection, source: source, superseding: supersedingID
             )
         } else {
-            record = Self.withResolvedDescriptor(queued)
+            let shown = source.provider == .google ? googleWriter.applyingChanges(of: queued, to: stored) : queued
+            record = Self.withResolvedDescriptor(shown)
             try await store(record, in: collection, superseding: supersedingID)
         }
         try await queue.enqueue(
@@ -780,6 +782,7 @@ public actor PIMEventWriteService {
                     accessToken: token
                 )
             }
+            updated = googleWriter.applyingChanges(of: updated, to: stored)
             updated.providerVersion = result.etag
             // Patch responses carry the full resource — refresh the
             // conference so a pending create resolves in place (#13).
@@ -861,6 +864,7 @@ public actor PIMEventWriteService {
             originalStart: originalStart,
             in: collection, source: source
         )
+        let exception = Self.restoring(exception, in: resolved, source: source)
         if let offlineQueue, try await isWaiting(resolved.master) {
             return try await enqueueOptimisticUpdateOccurrence(
                 exception, originalStart: originalStart, resolved: resolved,
@@ -884,6 +888,17 @@ public actor PIMEventWriteService {
                 in: collection, source: source, queue: offlineQueue
             )
         }
+    }
+
+    /// An edit of a date that was deleted in the meantime brings it back. Google then needs all of it, not only
+    /// what the user changed.
+    private static func restoring(
+        _ exception: PIMEvent, in resolved: ResolvedSeriesContext, source: PIMSource
+    ) -> PIMEvent {
+        guard source.provider == .google, resolved.matchingException?.status == .cancelled else { return exception }
+        var exception = exception
+        exception.rawPayload = nil
+        return exception
     }
 
     private func enqueueOptimisticUpdateOccurrence(
@@ -1819,19 +1834,21 @@ public actor PIMEventWriteService {
                 matchingException: resolved.matchingException,
                 originalStart: originalStart
             )
-            let (etag, exists) = try await resolveGoogleInstanceETag(
+            let found = try await resolveGoogleInstance(
                 instanceID: instanceID,
                 matchingException: resolved.matchingException,
                 resolveLatestPrecondition: resolveLatestPrecondition,
                 in: collection,
                 accessToken: token
             )
-            guard exists else {
+            if found?.isCancelled ?? true {
                 let hasSeries = try await googleHasEvent(master.seriesItemKey, in: collection, accessToken: token)
                 guard hasSeries else { throw WriteError.eventGone }
-                throw operation == nil ? WriteError.conflict : .occurrenceGone
             }
-            var normalized = exception
+            guard let instance = found else { throw operation == nil ? WriteError.conflict : .occurrenceGone }
+            var normalized = Self.restoring(exception, in: resolved, source: source)
+            // Another device deleted the date, and no sync has told Brev yet.
+            if instance.isCancelled { normalized.rawPayload = nil }
             normalized.uid = master.uid ?? exception.uid
             normalized.recurrenceRule = nil
             normalized.recurrenceDescriptor = nil
@@ -1844,11 +1861,14 @@ public actor PIMEventWriteService {
                     originalStart: originalStart,
                     masterIsAllDay: master.isAllDay,
                     masterTimeZoneIdentifier: master.timeZoneIdentifier,
-                    etag: etag,
+                    etag: instance.etag,
                     in: collection,
                     accessToken: token
                 )
             }
+            normalized = googleWriter.applyingChanges(
+                of: normalized, originalStart: originalStart, to: resolved.matchingException
+            )
             if let conference = result.conference {
                 normalized.conference = conference
                 normalized.conferenceURL = conference.joinURL
@@ -1965,18 +1985,18 @@ public actor PIMEventWriteService {
                 matchingException: resolved.matchingException,
                 originalStart: originalStart
             )
-            let (etag, exists) = try await resolveGoogleInstanceETag(
+            let instance = try await resolveGoogleInstance(
                 instanceID: instanceID,
                 matchingException: resolved.matchingException,
                 resolveLatestPrecondition: resolveLatestPrecondition,
                 in: collection,
                 accessToken: token
             )
-            if exists {
+            if let instance {
                 try await mapGoogleError {
                     try await googleWriter.deleteInstance(
                         instanceID: instanceID,
-                        etag: etag,
+                        etag: instance.etag,
                         in: collection,
                         accessToken: token
                     )
@@ -2059,6 +2079,11 @@ public actor PIMEventWriteService {
                 master: master,
                 matchingException: resolved.matchingException,
                 originalStart: originalStart
+            )
+            var exception = exception
+            exception.seriesMasterItemKey = master.seriesItemKey
+            exception = googleWriter.applyingChanges(
+                of: exception, originalStart: originalStart, to: resolved.matchingException
             )
             let optimistic = PIMEvent(
                 id: PIMEvent.makeID(
@@ -2169,27 +2194,25 @@ public actor PIMEventWriteService {
     /// Resolves the concrete Google Calendar instance's ETag before a
     /// conditional PATCH or DELETE. Never falls back to the series master's
     /// ETag because Google checks `If-Match` against the instance resource.
-    private func resolveGoogleInstanceETag(
+    /// - Returns: `nil` when Google does not know the instance. One that Google
+    ///   had to be asked for also tells whether it is deleted.
+    private func resolveGoogleInstance(
         instanceID: String,
         matchingException: PIMEvent?,
         resolveLatestPrecondition: Bool,
         in collection: PIMCollection,
         accessToken: String
-    ) async throws -> (etag: String?, exists: Bool) {
+    ) async throws -> GoogleCalendarEventWriter.WriteResult? {
         if !resolveLatestPrecondition, let cachedETag = matchingException?.providerVersion {
-            return (cachedETag, true)
+            return GoogleCalendarEventWriter.WriteResult(eventID: instanceID, etag: cachedETag)
         }
-        let fetched = try await mapGoogleError {
+        return try await mapGoogleError {
             try await googleWriter.fetchEvent(
                 eventID: instanceID,
                 in: collection,
                 accessToken: accessToken
             )
         }
-        guard let fetched else {
-            return (nil, false)
-        }
-        return (fetched.etag, true)
     }
 
     /// Whether Google has the event, and does not only remember that it was deleted.
@@ -2430,7 +2453,9 @@ public actor PIMEventWriteService {
             event.providerVersion = version
         }
         let retry = context.resolveLatestPrecondition && context.rekeyedItemKey == nil && context.updatedVersion == nil
-        guard retry || source.provider == .calDAV else { return (event, pending.id, nil) }
+        guard retry || source.provider == .calDAV else {
+            return try await (event, pending.id, storedRecord(matching: event, in: collection, source: source))
+        }
         if retry { event = try await withLastSeenVersion(event, in: collection, source: source) }
         guard let stored = try await storedRecord(matching: event, in: collection, source: source) else {
             return (event, pending.id, nil)

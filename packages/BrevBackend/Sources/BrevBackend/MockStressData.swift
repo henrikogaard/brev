@@ -26,6 +26,32 @@ public extension MockBackend {
         return min(parsed, 25000)
     }
 
+    /// Whether `BREV_MOCK_ATTACHED_DRAFT=1` asks for a draft with a file. UI tests use it, because the system file
+    /// picker has no files to offer on a new simulator.
+    static var isAttachedDraftRequested: Bool {
+        ProcessInfo.processInfo.environment["BREV_MOCK_ATTACHED_DRAFT"] == "1"
+    }
+
+    /// Saves one synthetic message with an attached file in Drafts.
+    /// - Returns: The saved draft.
+    @discardableResult
+    func saveAttachedDraft() async throws -> Draft {
+        let id = UUID().uuidString
+        let attachmentID = try await uploadAttachment(
+            draftID: id,
+            data: Data("Skis, wool socks, coffee\n".utf8),
+            filename: "Packing list.txt",
+            mimeType: "text/plain"
+        )
+        return try await save(draft: Draft(
+            id: id,
+            to: [Correspondent(name: "Kari Nordmann", email: "kari@example.org")],
+            subject: "Packing list for Hemsedal",
+            htmlBody: "Here is what we need for the trip.",
+            attachmentIDs: [attachmentID]
+        ))
+    }
+
     /// Generates `extraCount` realistic synthetic messages spanning multiple
     /// senders, multi-message threads, Norwegian/English subjects, empty
     /// snippets, attachments, and HTML layout/data-table showcase emails.

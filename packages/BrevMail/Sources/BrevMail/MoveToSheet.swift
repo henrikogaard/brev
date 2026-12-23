@@ -327,9 +327,8 @@ public struct MoveToSheet: View {
             .padding(.vertical, BrevSpacing.sm)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .brevPlainButtonStyle(disabledOpacity: isCurrent ? 0.5 : 1)
         .disabled(isCurrent || isMoving)
-        .opacity(isCurrent ? 0.5 : 1)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 

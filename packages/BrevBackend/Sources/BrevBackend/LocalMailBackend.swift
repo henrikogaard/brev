@@ -306,6 +306,21 @@ public final class LocalMailBackend: MailBackend, MailImporting, @unchecked Send
         )
     }
 
+    /// Reads an attachment's bytes from the stored message.
+    public func downloadAttachment(_ attachment: Attachment) async throws -> Data {
+        // `IMAPMessageBodyParser` names each file "imap-source:<message ID>:<position>".
+        let prefix = "imap-source:"
+        guard let payload = attachment.resource.flatMap({ $0.hasPrefix(prefix) ? $0.dropFirst(prefix.count) : nil }),
+              let separator = payload.lastIndex(of: ":"),
+              let position = Int(payload[payload.index(after: separator)...]),
+              let data = try await bodyParser.attachmentData(
+                  attachmentIndex: position,
+                  rawMessage: rawSource(for: String(payload[..<separator]))
+              )
+        else { throw MailBackendError.notFound(id: attachment.id) }
+        return data
+    }
+
     /// Reads attachment metadata from local Maildir files without requiring indexing or remote access.
     public func cachedAttachmentMessages(in folders: [Folder]) async -> [CachedAttachmentMessage] {
         var messages: [CachedAttachmentMessage] = []

@@ -448,9 +448,8 @@ public struct IMAPAccountSetupSheet: View {
                     }
                     .contentShape(RoundedRectangle(cornerRadius: BrevRadius.md))
             }
-            .buttonStyle(.plain)
+            .brevPlainButtonStyle(disabledOpacity: 0.5)
             .disabled(isDiscovering || session.isSigningIn)
-            .opacity(isDiscovering || session.isSigningIn ? 0.5 : 1)
             #else
             BrevButton(verbatim: shortcut.title, style: .secondary) {
                 applySkip(shortcut)

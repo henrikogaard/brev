@@ -978,6 +978,97 @@ struct PIMWaitingSeriesTests {
         #expect(try await fixture.serverTitles().contains("Title 2"))
     }
 
+    @Test("a series with a new time shows all its dates, also with changes from before", arguments: [
+        PIMSourceProvider.google, .calDAV,
+    ], [false, true])
+    func newTimeAfterChanges(provider: PIMSourceProvider, offline: Bool) async throws {
+        let fixture = try await Fixture(provider)
+        _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        try await fixture.apply(.edit, number: 0)
+        await fixture.goOffline(offline)
+        try await fixture.apply(.moveHour, number: 1)
+        let titles = try await fixture.shown()
+        // CalDAV objects are rewritten so that the change follows its date. Google keeps the time it had.
+        #expect(titles.count == (provider == .google ? 5 : 4))
+        #expect(titles.filter { $0 == "Title 0" }.count == 1)
+        await fixture.goOffline(false)
+        _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+        try await fixture.sync()
+        #expect(try await fixture.shown() == titles)
+        #expect(try await fixture.serverTitles() == titles)
+    }
+
+    @Test("an edit of a Google date that another device deleted brings it back", arguments: [false, true])
+    func editOfDeletedDate(offline: Bool) async throws {
+        let fixture = try await Fixture(.google)
+        _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        try await fixture.apply(.edit, number: 0)
+        var occurrence = try #require(await fixture.cached().first { $0.recurrenceID != nil })
+        let series = try #require(await fixture.cached().first { $0.recurrenceID == nil })
+        await fixture.google.remove(occurrence.providerItemKey)
+        try await fixture.sync()
+        #expect(try await fixture.shown().count == 3)
+        await fixture.goOffline(offline)
+        occurrence.summary = "Title 1"
+        _ = try await fixture.events.updateOccurrence(
+            occurrence, originalStart: #require(occurrence.recurrenceID), master: series, in: fixture.list,
+            source: fixture.source
+        )
+        await fixture.goOffline(false)
+        _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+        #expect(try await fixture.shown() == ["Standup", "Title 1", "Standup", "Standup"])
+        #expect(try await fixture.serverTitles() == ["Standup", "Title 1", "Standup", "Standup"])
+    }
+
+    /// How a change gets to the server.
+    enum Route: CaseIterable {
+        case online, offline, retry
+    }
+
+    @Test("an edit brings a Google date back that was deleted elsewhere since the last sync", arguments: Route.allCases)
+    func editOfDateDeletedSinceSync(route: Route) async throws {
+        let fixture = try await Fixture(.google)
+        _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        // Brev knows the version of a changed date, and Google refuses the next edit of it.
+        if route == .retry { try await fixture.apply(.edit, number: 0) }
+        try await fixture.sync()
+        await fixture.google.remove("g1_" + PIMEventICSWriter.utcStamp(Self.start + Self.day))
+        await fixture.goOffline(route != .online)
+        try await fixture.apply(.edit, number: 1)
+        await fixture.goOffline(false)
+        _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+        let conflicts = try await fixture.queue.allConflicts()
+        #expect(conflicts.count == (route == .retry ? 1 : 0))
+        for conflict in conflicts {
+            try await fixture.decide(.retry, about: conflict)
+        }
+        #expect(try await fixture.queue.allConflicts().isEmpty)
+        try await fixture.sync()
+        #expect(try await fixture.shown() == ["Standup", "Title 1", "Standup", "Standup"])
+        #expect(try await fixture.serverTitles() == ["Standup", "Title 1", "Standup", "Standup"])
+    }
+
+    @Test("an edit of a changed Google date does not bring it back when its series was deleted elsewhere")
+    func editOfDateInDeletedSeries() async throws {
+        let fixture = try await Fixture(.google)
+        _ = try await fixture.events.create(fixture.series(), in: fixture.list, source: fixture.source)
+        try await fixture.apply(.edit, number: 0)
+        await fixture.google.remove("g1")
+        await fixture.goOffline(true)
+        try await fixture.apply(.edit, number: 1)
+        await fixture.goOffline(false)
+        _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
+        let refused = try await fixture.queue.allConflicts()
+        #expect(refused.count == 1)
+        for conflict in refused {
+            try await fixture.decide(.retry, about: conflict)
+        }
+        #expect(try await fixture.queue.allConflicts().map(\.message) == [
+            PIMEventWriteService.WriteError.eventGone.localizedDescription,
+        ])
+        #expect(try await fixture.serverTitles().isEmpty)
+    }
+
     // MARK: - Fixture
 
     /// The part of the Google Calendar API that a series needs. An event ID it does not know gets a 404.
@@ -1034,6 +1125,7 @@ struct PIMWaitingSeriesTests {
         }
 
         func remove(_ id: String) {
+            items[id] = items[id] ?? occurrence(id)
             for (key, item) in items where key == id || item["recurringEventId"] as? String == id {
                 save(["status": "cancelled"].merging(item.filter {
                     ["recurringEventId", "originalStartTime", "iCalUID"].contains($0.key)
@@ -1104,7 +1196,6 @@ struct PIMWaitingSeriesTests {
                 writes += 1
                 return try answer(200, items[id] ?? [:])
             case "DELETE":
-                items[id] = item
                 remove(id)
                 writes += 1
                 return try answer(204)

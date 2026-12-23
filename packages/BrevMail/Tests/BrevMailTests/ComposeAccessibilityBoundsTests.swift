@@ -64,6 +64,16 @@ struct ComposeAccessibilityBoundsTests {
         #expect(offenders.isEmpty)
     }
 
+    @Test("Cancel, Send Later and Send offer an enlarged label at large text sizes")
+    func headerButtonsShowLargeContent() {
+        // Only a held finger opens the viewer, so check that the buttons carry the modifier.
+        let backend = MockBackend()
+        let view = ComposeView(backend: backend, from: backend.account)
+        #expect(String(reflecting: type(of: view.cancelButton)).contains("LargeContentView"))
+        #expect(String(reflecting: type(of: view.scheduleSendButton.body)).contains("LargeContentView"))
+        #expect(String(reflecting: type(of: view.sendButton)).contains("LargeContentView"))
+    }
+
     @Test(
         "landscape compose keeps top bar, scrollable body, and utility bar inside a keyboard-constrained viewport (#362)",
         arguments: [CGSize(width: 852, height: 393), CGSize(width: 852, height: 185)]

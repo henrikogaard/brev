@@ -457,13 +457,14 @@ struct MailSearchSuggestionPanel: View {
 
 private struct MailSuggestionButtonStyle: ButtonStyle {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(theme.textPrimary.color)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.6 : 1)
+            .opacity(configuration.isPressed ? BrevStateOpacity.pressed(increasedContrast: contrast == .increased) : 1)
     }
 }
 #endif

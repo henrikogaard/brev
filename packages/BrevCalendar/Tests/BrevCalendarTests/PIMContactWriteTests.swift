@@ -390,6 +390,30 @@ struct PIMContactWriteTests {
         )
     }
 
+    @Test("Google update sends the groups of an existing contact when one has changed")
+    func googleUpdateGroups() async throws {
+        let transport = ScriptedTransport(steps: [
+            .response(200, body: #"{"resourceName":"people/c1","etag":"\"e2\""}"#),
+        ])
+        let writer = GooglePeopleContactWriter(transport: { try await transport.send($0) })
+        var contact = Self.contact(
+            providerItemKey: "people/c1",
+            rawPayload: #"{"memberships":[{"contactGroupMembership":{"contactGroupResourceName":"contactGroups/myContacts"}},"#
+                + #"{"contactGroupMembership":{"contactGroupResourceName":"contactGroups/friends"}}]}"#
+        )
+        contact.groupKeys = ["contactGroups/myContacts", "contactGroups/family"]
+        _ = try await writer.update(contact, accessToken: "token")
+
+        let request = try #require(transport.requests.first)
+        #expect(request.url?.query()?.contains("memberships") == true)
+        let body = try #require(request.httpBody)
+        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(json["memberships"] as? [[String: [String: String]]] == [
+            ["contactGroupMembership": ["contactGroupResourceName": "contactGroups/myContacts"]],
+            ["contactGroupMembership": ["contactGroupResourceName": "contactGroups/family"]],
+        ])
+    }
+
     @Test("Google update maps a 400 FAILED_PRECONDITION to conflict")
     func googleUpdateConflict() async throws {
         let transport = ScriptedTransport(steps: [
@@ -1207,8 +1231,9 @@ struct PIMContactWriteTests {
         #expect(events.count == 2)
         let anniversary = events.first { $0["type"] as? String == "anniversary" }
         #expect(anniversary != nil)
-        let custom = events.first { $0["type"] as? String == "custom" }
-        #expect(custom?["customType"] as? String == "Nameday")
+        // An event has no other field for a label of the user's own.
+        #expect(events.contains { $0["type"] as? String == "Nameday" })
+        #expect(events.allSatisfy { Set($0.keys) == ["date", "type"] })
         let urls = try #require(json["urls"] as? [[String: Any]])
         #expect(urls.first?["value"] as? String == "https://h.example.com")
         #expect(urls.first?["type"] as? String == "home")

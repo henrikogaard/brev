@@ -34,6 +34,41 @@ struct PIMDAVStubServerTests {
         #expect(client.collections.map(\.displayName).sorted() == ["Stub Calendar", "work"])
     }
 
+    @Test("a source works again once the right password follows a wrong one")
+    func reconnect() async throws {
+        let client = try await Client(StubServer(), .calendar)
+        let coordinator = client.coordinator
+        try await coordinator.markStatus(.authenticationRequired, for: client.source.id)
+        await #expect(throws: PIMDAVConnectError.authenticationRequired) {
+            try await coordinator.reconnect(
+                sourceID: client.source.id, credential: .basic(username: "user", password: "wrong")
+            )
+        }
+        #expect(try await coordinator.source(id: client.source.id)?.status == .authenticationRequired)
+        let source = try await coordinator.reconnect(
+            sourceID: client.source.id, credential: .basic(username: "user", password: "synthetic")
+        )
+        #expect(source.status == .ready)
+        #expect(source.enabledCapabilities == client.source.enabledCapabilities)
+        _ = try await client.events.create(client.event(), in: client.main, source: source)
+        #expect(try await client.syncedEvents().map(\.summary) == ["Lunch"])
+    }
+
+    @Test("a secure address of a server without TLS fails within 15 seconds")
+    func noTLS() async throws {
+        let server = try StubServer()
+        let address = server.url.absoluteString.replacingOccurrences(of: "http://", with: "https://")
+        let started = ContinuousClock.now
+        await #expect(throws: PIMDAVConnectError.tlsValidationFailed) {
+            try await PIMDAVClient().validate(
+                endpoint: .manual(#require(URL(string: address))), kind: .calendar,
+                credential: .basic(username: "user", password: "synthetic")
+            )
+        }
+        #expect(started.duration(to: .now) < .seconds(15))
+        #expect(try await !server.get("/__control/log").contains("PROPFIND"))
+    }
+
     @Test("an event is created, edited, protected against another client and deleted")
     func event() async throws {
         let client = try await Client(StubServer(), .calendar)
@@ -212,6 +247,7 @@ struct PIMDAVStubServerTests {
     private struct Client {
         let server: StubServer
         let queue = PIMOfflineWriteQueue.inMemory()
+        let coordinator: PIMSourceCoordinator
         let source: PIMSource
         let collections: [PIMCollection]
         let main: PIMCollection
@@ -230,7 +266,7 @@ struct PIMDAVStubServerTests {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             let localData = FilePIMSourceLocalDataStore(rootURL: root)
             let credentials = InMemoryCalDAVCredentialStore()
-            let coordinator = PIMSourceCoordinator(
+            coordinator = PIMSourceCoordinator(
                 store: JSONPIMSourceStore(fileURL: root.appendingPathComponent("sources.json")),
                 credentials: credentials, localData: localData, offlineWriteQueue: queue
             )

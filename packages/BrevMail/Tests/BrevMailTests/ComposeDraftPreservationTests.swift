@@ -1278,6 +1278,402 @@ struct ComposeDraftPreservationTests {
         #expect(try await backing.draft(for: id)?.htmlBody.contains("Yes.") == true)
     }
 
+    // MARK: Files of a forwarded message
+
+    private func forward(
+        _ files: ComposeOriginalFiles, from backing: MockBackend, as kind: String = "forward",
+        saveGate: ComposeWriteGate? = nil, uploads: ComposeStagedFiles? = nil,
+        quote: String = "See attached.", arrival: ComposeWriteGate? = nil
+    ) async throws -> Harness {
+        let backend = NormalizingDraftSaveBackend(
+            backing: backing, behavior: saveGate.map { .saveThroughGate($0) } ?? .normal,
+            files: uploads, quotedText: quote, originalFiles: files, arrival: arrival
+        )
+        let header = Self.received(snippet: "See attached.")
+        let harness = try Harness(
+            backend: backend, format: "plainText",
+            replyingTo: kind == "forward" ? nil : header, forwardingFrom: kind == "forward" ? header : nil
+        )
+        await harness.render { harness.editor != nil }
+        return harness
+    }
+
+    /// Everything has loaded or failed.
+    private func waitForFiles(_ harness: Harness) async throws -> ComposeView {
+        let mounted = try #require(harness.mounted)
+        await harness.render { mounted.currentForwardedFiles.missing.allSatisfy { $0.errorMessage != nil } }
+        await settle(harness)
+        return mounted
+    }
+
+    private func type(_ text: String, in harness: Harness) async throws {
+        try #require(harness.editor).insertText(text, replacementRange: NSRange(location: 0, length: 0))
+        let mounted = try #require(harness.mounted)
+        await harness.render { mounted.flushedDismissalState().isDirty }
+        #expect(mounted.flushedDismissalState().isDirty)
+    }
+
+    private func contents(of draft: Draft, in backing: MockBackend) async throws -> [String] {
+        try await backing.localDraftAttachments(for: draft).map {
+            "\($0.filename) \($0.mimeType) \(String(bytes: $0.data, encoding: .utf8) ?? "-")"
+        }
+    }
+
+    @Test("a saved forward has the original message's files, and a reply has none", arguments: ["forward", "reply"])
+    func savedForwardHasFiles(kind: String) async throws {
+        let backing = MockBackend()
+        let harness = try await forward(ComposeOriginalFiles(["Q3, report.pdf", "logo.png"]), from: backing, as: kind)
+        defer { harness.dispose() }
+        let mounted = try await waitForFiles(harness)
+        try await type("For you.\n", in: harness)
+
+        await mounted.saveDraft()
+
+        #expect(harness.closeCount == 1)
+        let draft = try #require(await backing.draft(for: mounted.currentDraft().id))
+        #expect(draft.htmlBody.contains("For you."))
+        #expect(try await contents(of: draft, in: backing) == (kind == "reply" ? [] : [
+            "Q3, report.pdf application/pdf bytes of Q3, report.pdf", "logo.png image/png bytes of logo.png"
+        ]))
+    }
+
+    @Test("two forwards of one message are each sent with the file")
+    func sentForwardsHaveFiles() async throws {
+        let backing = MockBackend()
+        let sent = ComposeDraftSendProbe()
+        backing.sendHandler = { draft, _ in
+            await sent.record(draft: draft, sourceID: nil, saveAttemptsBeforeSend: 0)
+            return SendResult(sentMessageID: "sent")
+        }
+        let files = ComposeOriginalFiles(["report.pdf"])
+        for _ in 0 ..< 2 {
+            let harness = try await forward(files, from: backing)
+            defer { harness.dispose() }
+            let mounted = try await waitForFiles(harness)
+            mounted.addRecipient("recipient@example.invalid")
+
+            await mounted.send(bypassingSendGuard: true)
+
+            #expect(harness.acceptedSends.count == 1)
+            let draft = try #require(await sent.snapshot().sentDraft)
+            #expect(draft.id == mounted.currentDraft().id)
+            #expect(try await contents(of: draft, in: backing) == ["report.pdf application/pdf bytes of report.pdf"])
+        }
+    }
+
+    @Test("a forward opens at once and is not sent or closed while a file is loading")
+    func forwardWaitsForFiles() async throws {
+        let backing = MockBackend()
+        let gate = ComposeWriteGate()
+        let harness = try await forward(ComposeOriginalFiles(["report.pdf"], gate: gate), from: backing)
+        defer { harness.dispose() }
+        let mounted = try #require(harness.mounted)
+        await harness.render { mounted.currentForwardedFiles.rows.map(\.filename) == ["report.pdf"] }
+        #expect(mounted.currentForwardedFiles.rows.map(\.filename) == ["report.pdf"])
+        #expect(mounted.currentAttachments.isEmpty)
+        try await type("For you.\n", in: harness)
+        mounted.addRecipient("recipient@example.invalid")
+        await harness.render { mounted.currentDraft().htmlBody.contains("See attached.") }
+
+        await mounted.send(bypassingSendGuard: true)
+        #expect(harness.acceptedSends.isEmpty)
+        let refusal = try #require(mounted.currentErrorMessage)
+        #expect(refusal.contains("still loading"))
+        #expect(!mounted.handleMacCloseRequest(.window))
+        await harness.render { !mounted.isDismissalSaveInFlight }
+        await settle(harness)
+        #expect(harness.closeCount == 0)
+        #expect(mounted.currentErrorMessage == refusal)
+        // The text is safe already.
+        #expect(try await backing.draft(for: mounted.currentDraft().id)?.htmlBody.contains("For you.") == true)
+
+        await gate.open()
+        _ = try await waitForFiles(harness)
+        #expect(mounted.currentErrorMessage == nil)
+        #expect(!mounted.handleMacCloseRequest(.window))
+        await harness.render { harness.closeCount == 1 }
+        let draft = try #require(await backing.draft(for: mounted.currentDraft().id))
+        #expect(try await contents(of: draft, in: backing) == ["report.pdf application/pdf bytes of report.pdf"])
+    }
+
+    @Test("a file that does not load is named and holds the message back until it loads or is removed",
+          arguments: [false, true])
+    func brokenFileIsNamed(retries: Bool) async throws {
+        let backing = MockBackend()
+        let files = ComposeOriginalFiles(["broken.pdf", "report.pdf"], broken: ["broken.pdf"])
+        let harness = try await forward(files, from: backing)
+        defer { harness.dispose() }
+        let mounted = try await waitForFiles(harness)
+        #expect(mounted.currentAttachments.map(\.filename) == ["report.pdf"])
+        let broken = try #require(mounted.currentForwardedFiles.rows.first)
+        #expect(mounted.currentForwardedFiles.rows.count == 1)
+        #expect(broken.errorMessage?.contains("broken.pdf") == true)
+        mounted.addRecipient("recipient@example.invalid")
+
+        await mounted.send(bypassingSendGuard: true)
+        #expect(harness.acceptedSends.isEmpty)
+        #expect(mounted.currentErrorMessage != nil)
+        await mounted.saveDraft()
+        #expect(harness.closeCount == 0)
+        #expect(mounted.currentErrorMessage != nil)
+
+        if retries {
+            await files.repair()
+            mounted.retryForwardedFile(broken)
+        } else {
+            mounted.removeForwardedFile(broken)
+        }
+        _ = try await waitForFiles(harness)
+        #expect(mounted.currentForwardedFiles.rows.isEmpty)
+        #expect(mounted.currentErrorMessage == nil)
+        await mounted.send(bypassingSendGuard: true)
+        let draft = try #require(harness.acceptedSends.first?.0)
+        #expect(draft.attachmentIDs.count == (retries ? 2 : 1))
+    }
+
+    @Test("a forward whose original message does not load says that files can be missing")
+    func unreadableOriginalIsNamed() async throws {
+        let files = ComposeOriginalFiles(["report.pdf"], broken: [ComposeOriginalFiles.message])
+        let harness = try await forward(files, from: MockBackend())
+        defer { harness.dispose() }
+        let mounted = try await waitForFiles(harness)
+        let row = try #require(mounted.currentForwardedFiles.rows.first)
+        #expect(row.errorMessage != nil)
+        mounted.addRecipient("recipient@example.invalid")
+        await mounted.send(bypassingSendGuard: true)
+        #expect(harness.acceptedSends.isEmpty)
+
+        await files.repair()
+        mounted.retryForwardedFile(row)
+        _ = try await waitForFiles(harness)
+        await harness.render { mounted.currentAttachments.count == 1 }
+        #expect(mounted.currentForwardedFiles.missing.isEmpty)
+        #expect(mounted.currentAttachments.map(\.filename) == ["report.pdf"])
+        #expect(await files.listCount == 2, "The quote and the files share one download.")
+        await mounted.send(bypassingSendGuard: true)
+        #expect(harness.acceptedSends.count == 1)
+    }
+
+    @Test("a file removed while it loads stays away and does not hold up the next one")
+    func removedFileStaysAway() async throws {
+        let backing = MockBackend()
+        let gate = ComposeWriteGate()
+        let files = ComposeOriginalFiles(["large.pdf", "report.pdf"], gate: gate)
+        let harness = try await forward(files, from: backing)
+        defer { harness.dispose() }
+        let mounted = try #require(harness.mounted)
+        await harness.render { mounted.currentForwardedFiles.rows.count == 2 }
+
+        try mounted.removeForwardedFile(#require(mounted.currentForwardedFiles.rows.first))
+        await settle(harness)
+        #expect(await files.downloads == ["large.pdf", "report.pdf"])
+        await gate.open()
+        _ = try await waitForFiles(harness)
+
+        #expect(mounted.currentAttachments.map(\.filename) == ["report.pdf"])
+    }
+
+    @Test("an untouched forward closes without a draft before and after its files arrive",
+          arguments: [false, true], [ComposeMacCloseReason.window, .teardown])
+    func untouchedForwardWithFilesLeavesNoDraft(arrives: Bool, reason: ComposeMacCloseReason) async throws {
+        let backing = MockBackend()
+        let gate = ComposeWriteGate()
+        let files = ComposeOriginalFiles(["one.pdf", "two.pdf"], gate: gate)
+        let harness = try await forward(files, from: backing)
+        let mounted = try #require(harness.mounted)
+        await harness.render { mounted.currentForwardedFiles.rows.count == 2 }
+        if arrives {
+            await gate.open()
+            _ = try await waitForFiles(harness)
+            #expect(mounted.currentAttachments.count == 2)
+        }
+        #expect(!mounted.flushedDismissalState().isDirty)
+        #expect(!mounted.isAutoSaveScheduled)
+
+        #expect(mounted.handleMacCloseRequest(reason))
+        #expect(harness.closeCount == 1)
+        harness.dispose()
+        await gate.open()
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+
+        #expect(try await backing.draft(for: mounted.currentDraft().id) == nil)
+        #expect(await files.downloads.count == (arrives ? 2 : 1), "A closed window loads nothing more.")
+    }
+
+    @Test("removing a file that has arrived is an edit")
+    func removedAttachmentIsKeptOut() async throws {
+        let backing = MockBackend()
+        let harness = try await forward(ComposeOriginalFiles(["one.pdf", "two.pdf"]), from: backing)
+        defer { harness.dispose() }
+        let mounted = try await waitForFiles(harness)
+        #expect(mounted.currentAttachments.count == 2)
+
+        try mounted.removeAttachment(#require(mounted.currentAttachments.first))
+        await harness.render { mounted.flushedDismissalState().isDirty }
+        #expect(mounted.flushedDismissalState().isDirty)
+        await mounted.saveDraft()
+
+        let draft = try #require(await backing.draft(for: mounted.currentDraft().id))
+        #expect(try await contents(of: draft, in: backing) == ["two.pdf application/pdf bytes of two.pdf"])
+    }
+
+    @Test("quitting while an edited forward loads its files still saves them with the text")
+    func teardownWaitsForFiles() async throws {
+        let backing = MockBackend()
+        let gate = ComposeWriteGate()
+        let harness = try await forward(ComposeOriginalFiles(["one.pdf", "two.pdf"], gate: gate), from: backing)
+        let mounted = try #require(harness.mounted)
+        await harness.render { mounted.currentForwardedFiles.rows.count == 2 }
+        try await type("For you.\n", in: harness)
+        let id = mounted.currentDraft().id
+
+        #expect(mounted.handleMacCloseRequest(.teardown))
+        #expect(harness.closeCount == 1)
+        harness.dispose()
+        await gate.open()
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+
+        let draft = try #require(await backing.draft(for: id))
+        #expect(draft.htmlBody.contains("For you."))
+        #expect(try await contents(of: draft, in: backing) == [
+            "one.pdf application/pdf bytes of one.pdf", "two.pdf application/pdf bytes of two.pdf"
+        ])
+    }
+
+    /// Attaches a file of the user's own while the files of the original message are still loading.
+    private func attachOwnFile(in harness: Harness) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("own.txt")
+        try Data("mine".utf8).write(to: url)
+        let mounted = try #require(harness.mounted)
+        await mounted.importAttachments(from: [url])
+        #expect(mounted.currentAttachments.map(\.filename) == ["own.txt"])
+    }
+
+    /// The names of the files in the stored draft, once they are `expected` or after a while.
+    private func storedFiles(_ expected: [String], of id: Draft.ID, in backing: MockBackend) async throws -> [String] {
+        var names: [String] = []
+        for _ in 0 ..< 500 {
+            // A save between the two reads makes the first one outdated, and the next round reads again.
+            if let draft = try await backing.draft(for: id),
+               let files = try? await backing.localDraftAttachments(for: draft) {
+                names = files.map(\.filename)
+            }
+            if names == expected { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return names
+    }
+
+    @Test("a forwarded file that arrives while the text is being saved is in the draft", arguments: [false, true])
+    func fileArrivingDuringSaveIsKept(closesWindow: Bool) async throws {
+        let backing = MockBackend()
+        let (gate, saveGate) = (ComposeWriteGate(), ComposeWriteGate())
+        let harness = try await forward(ComposeOriginalFiles(["report.pdf"], gate: gate), from: backing, saveGate: saveGate)
+        defer { harness.dispose() }
+        let mounted = try #require(harness.mounted)
+        await harness.render { mounted.currentForwardedFiles.rows.map(\.filename) == ["report.pdf"] }
+        try await type("For you.\n", in: harness)
+
+        let save = Task {
+            if closesWindow { mounted.handleMacCloseRequest(.window) } else { await mounted.saveDraft() }
+        }
+        await saveGate.waitForVisitor()
+        await gate.open()
+        _ = try await waitForFiles(harness)
+        #expect(mounted.currentAttachments.map(\.filename) == ["report.pdf"])
+        await saveGate.open()
+        await save.value
+        await harness.render { harness.closeCount == 1 }
+
+        #expect(harness.closeCount == 1)
+        #expect(mounted.currentErrorMessage == nil)
+        let draft = try #require(await backing.draft(for: mounted.currentDraft().id))
+        #expect(try await contents(of: draft, in: backing) == ["report.pdf application/pdf bytes of report.pdf"])
+    }
+
+    @Test("leaving Brev saves the user's own file at once and each forwarded file when it arrives", arguments: [false, true])
+    func backgroundSaveDoesNotWaitForFiles(oneArrivesDuringSave: Bool) async throws {
+        let backing = MockBackend()
+        let (gate, saveGate) = (ComposeWriteGate(), ComposeWriteGate())
+        let files = ComposeOriginalFiles(["one.pdf", "two.pdf"], gate: gate)
+        let harness = try await forward(files, from: backing, saveGate: saveGate)
+        defer { harness.dispose() }
+        let mounted = try #require(harness.mounted)
+        await harness.render { mounted.currentForwardedFiles.rows.count == 2 }
+        try await attachOwnFile(in: harness)
+        try await type("For you.\n", in: harness)
+        let id = mounted.currentDraft().id
+
+        let save = Task { await mounted.saveForBackground() }
+        await saveGate.waitForVisitor()
+        if oneArrivesDuringSave {
+            await gate.letOnePass()
+            await harness.render { mounted.currentAttachments.count == 2 }
+        }
+        await saveGate.open()
+        let first = oneArrivesDuringSave ? ["own.txt", "one.pdf"] : ["own.txt"]
+        #expect(try await storedFiles(first, of: id, in: backing) == first)
+
+        await gate.open()
+        await save.value
+        let draft = try #require(await backing.draft(for: id))
+        #expect(draft.htmlBody.contains("For you."))
+        #expect(try await storedFiles(["own.txt", "one.pdf", "two.pdf"], of: id, in: backing)
+            == ["own.txt", "one.pdf", "two.pdf"])
+        #expect(harness.closeCount == 0)
+    }
+
+    @Test("the full quote that arrives while Brev saves in the background does not hold back the user's own file")
+    func backgroundSaveSurvivesQuote() async throws {
+        let backing = MockBackend()
+        let (gate, saveGate, arrival) = (ComposeWriteGate(), ComposeWriteGate(), ComposeWriteGate())
+        let harness = try await forward(
+            ComposeOriginalFiles(["report.pdf"], gate: gate), from: backing, saveGate: saveGate,
+            quote: "See attached. Kind regards", arrival: arrival
+        )
+        defer { harness.dispose() }
+        let mounted = try #require(harness.mounted)
+        try await attachOwnFile(in: harness)
+        let id = mounted.currentDraft().id
+
+        let save = Task { await mounted.saveForBackground() }
+        await saveGate.waitForVisitor()
+        await arrival.open()
+        await harness.render { mounted.currentDraft().htmlBody.contains("Kind regards") }
+        await saveGate.open()
+        #expect(try await storedFiles(["own.txt"], of: id, in: backing) == ["own.txt"])
+        let draft = try #require(await backing.draft(for: id))
+        #expect(draft.htmlBody.contains("Kind regards"))
+
+        await gate.open()
+        await save.value
+        #expect(try await storedFiles(["own.txt", "report.pdf"], of: id, in: backing) == ["own.txt", "report.pdf"])
+    }
+
+    @Test("quitting saves the user's own file without waiting for the forwarded ones")
+    func teardownSavesOwnFileFirst() async throws {
+        let backing = MockBackend()
+        let (gate, uploads) = (ComposeWriteGate(), ComposeStagedFiles())
+        let harness = try await forward(ComposeOriginalFiles(["report.pdf"], gate: gate), from: backing, uploads: uploads)
+        let mounted = try #require(harness.mounted)
+        await harness.render { mounted.currentForwardedFiles.rows.map(\.filename) == ["report.pdf"] }
+        try await attachOwnFile(in: harness)
+        try await type("For you.\n", in: harness)
+        let id = mounted.currentDraft().id
+
+        #expect(mounted.handleMacCloseRequest(.teardown))
+        harness.dispose()
+        #expect(try await storedFiles(["own.txt"], of: id, in: backing) == ["own.txt"])
+
+        await gate.open()
+        _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(5))
+        #expect(try await storedFiles(["own.txt", "report.pdf"], of: id, in: backing) == ["own.txt", "report.pdf"])
+        #expect(await uploads.stagedCount == 2, "The second save keeps the file that is already in the draft.")
+    }
+
     @Test("a window that let go of its draft leaves no copy when nothing on screen was changed")
     func attemptIsForgottenWithTheDraft() async throws {
         let backing = MockBackend()
@@ -2500,6 +2896,8 @@ struct ComposeDraftPreservationTests {
             case failSlowly
             /// Offline, but every save and send waits until the test opens the gate.
             case failThroughGate(ComposeWriteGate)
+            /// Every save waits until the test opens the gate.
+            case saveThroughGate(ComposeWriteGate)
             /// Offline, but the account keeps the draft on this device and lists it in Drafts.
             case failKeepingCopy
             /// Offline for this many saves, then back.
@@ -2531,6 +2929,8 @@ struct ComposeDraftPreservationTests {
         /// The full text of any message, for a reply or forward.
         private let quotedText: String?
         private let signature: String?
+        /// The files of any message, for a reply or forward.
+        private let originalFiles: ComposeOriginalFiles?
         /// The signature and the full text wait here.
         private let arrival: ComposeWriteGate?
 
@@ -2540,13 +2940,15 @@ struct ComposeDraftPreservationTests {
 
         init(
             backing: MockBackend, behavior: Behavior, files: ComposeStagedFiles? = nil,
-            quotedText: String? = nil, signature: String? = nil, arrival: ComposeWriteGate? = nil
+            quotedText: String? = nil, signature: String? = nil, originalFiles: ComposeOriginalFiles? = nil,
+            arrival: ComposeWriteGate? = nil
         ) {
             self.backing = backing
             self.behavior = behavior
             self.files = files
             self.quotedText = quotedText
             self.signature = signature
+            self.originalFiles = originalFiles
             self.arrival = arrival
         }
 
@@ -2569,8 +2971,17 @@ struct ComposeDraftPreservationTests {
 
         func body(for messageID: String) async throws -> MessageBody {
             await arrival?.pass()
-            if let quotedText { return MessageBody(messageID: messageID, plainText: quotedText) }
+            if let quotedText {
+                return try await MessageBody(
+                    messageID: messageID, plainText: quotedText, attachments: originalFiles?.list() ?? []
+                )
+            }
             return try await backing.body(for: messageID)
+        }
+
+        func downloadAttachment(_ attachment: BrevBackend.Attachment) async throws -> Data {
+            guard let originalFiles else { return try await backing.downloadAttachment(attachment) }
+            return try await originalFiles.download(attachment)
         }
 
         func setRead(_ isRead: Bool, for messageIDs: [String]) async throws {
@@ -2709,6 +3120,7 @@ struct ComposeDraftPreservationTests {
                 await gate.pass()
                 throw DraftSaveFailure.failed
             }
+            if case .saveThroughGate(let gate) = behavior { await gate.pass() }
             if case .failFirstSaves(let count) = behavior, await saveAttempts.count() <= count {
                 throw DraftSaveFailure.failed
             }
@@ -2883,6 +3295,60 @@ private actor ComposeWriteGate {
         isOpen = true
         waiting.forEach { $0.resume() }
         waiting = []
+    }
+
+    /// Lets the first one through that waits here. The gate stays closed.
+    func letOnePass() {
+        guard !waiting.isEmpty else { return }
+        waiting.removeFirst().resume()
+    }
+
+    func waitForVisitor() async {
+        for _ in 0 ..< 500 where waiting.isEmpty {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+}
+
+/// The files of the message that is forwarded. A name in `broken` does not load.
+private actor ComposeOriginalFiles {
+    private let files: [(attachment: BrevBackend.Attachment, bytes: Data)]
+    private let gate: ComposeWriteGate?
+    private(set) var broken: Set<String>
+    /// The name of the message itself in `broken`.
+    static let message = "message"
+    private(set) var downloads: [String] = []
+    private(set) var listCount = 0
+
+    init(_ names: [String], broken: Set<String> = [], gate: ComposeWriteGate? = nil) {
+        files = names.enumerated().map { index, name in
+            let bytes = Data("bytes of \(name)".utf8)
+            return (
+                BrevBackend.Attachment(
+                    id: "file-\(index)", name: name, mimeType: name.hasSuffix(".png") ? "image/png" : "application/pdf",
+                    sizeBytes: bytes.count, isInline: name.hasSuffix(".png"), contentID: name.hasSuffix(".png") ? "cid" : nil
+                ),
+                bytes
+            )
+        }
+        self.broken = broken
+        self.gate = gate
+    }
+
+    func repair() { broken = [] }
+
+    func list() throws -> [BrevBackend.Attachment] {
+        listCount += 1
+        if broken.contains(Self.message) { throw MailBackendError.network(underlying: "Offline") }
+        return files.map(\.attachment)
+    }
+
+    func download(_ attachment: BrevBackend.Attachment) async throws -> Data {
+        downloads.append(attachment.name)
+        await gate?.pass()
+        guard !broken.contains(attachment.name), let file = files.first(where: { $0.attachment.id == attachment.id })
+        else { throw MailBackendError.network(underlying: "Offline") }
+        return file.bytes
     }
 }
 

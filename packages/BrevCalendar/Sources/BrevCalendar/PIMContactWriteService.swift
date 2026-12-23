@@ -226,7 +226,8 @@ public actor PIMContactWriteService {
                 providerUpdatedAt: optimisticDraft.providerUpdatedAt,
                 syncedAt: now()
             )
-            try await store(optimistic)
+            let shown = source.provider == .google ? GooglePeopleContactWriter.savingGroups(of: optimistic) : optimistic
+            try await store(shown)
             let operation = PIMOfflineWriteOperation(
                 id: operationID,
                 sourceID: source.id,
@@ -241,7 +242,7 @@ public actor PIMContactWriteService {
             } else {
                 try await offlineQueue.enqueue(operation)
             }
-            return optimistic
+            return shown
         }
     }
 
@@ -276,6 +277,7 @@ public actor PIMContactWriteService {
             }
             draft.providerItemKey = result.resourceName
             draft.providerVersion = result.etag
+            draft = GooglePeopleContactWriter.savingGroups(of: draft)
             // Photo bytes ride their own endpoint — never the fields
             // mask. Runs after create so the resourceName exists.
             if draft.photoData?.isEmpty == false {
@@ -609,7 +611,7 @@ public actor PIMContactWriteService {
         }
         do {
             return try await performUpdate(
-                target,
+                withWaitingGroups(target, source: source),
                 photoChange: photoChange,
                 source: source,
                 supersedingID: contact.id,
@@ -628,6 +630,19 @@ public actor PIMContactWriteService {
                 madeAt: madeAt
             )
         }
+    }
+
+    /// The cache counts the groups of an unsent edit as saved. An edit that goes to Google before it must send them
+    /// too. The ETag tells whether Google still has the groups from before the unsent edit.
+    private func withWaitingGroups(_ contact: PIMContact, source: PIMSource) async -> PIMContact {
+        guard source.provider == .google, let offlineQueue else { return contact }
+        let pending = await (try? offlineQueue.pendingWrites(for: source.id)) ?? []
+        let conflicts = await (try? offlineQueue.conflicts(for: source.id)) ?? []
+        for case .updateContact(let waiting) in (conflicts.map(\.operation) + pending).map(\.payload)
+            where waiting.providerItemKey == contact.providerItemKey && waiting.providerVersion == contact.providerVersion {
+            if let edit = GooglePeopleContactWriter.unsavingGroups(of: contact, waitingIn: waiting) { return edit }
+        }
+        return contact
     }
 
     /// What an edit does to the photo of a Google contact. CardDAV sends the photo inside the vCard.
@@ -664,7 +679,7 @@ public actor PIMContactWriteService {
         if photoChange != .keep { optimistic.photoURL = nil }
         optimistic.syncedAt = now()
         let record = reanchored(optimistic)
-        var shown = record
+        var shown = source.provider == .google ? GooglePeopleContactWriter.savingGroups(of: record) : record
         if source.provider == .google, let synced = try await storedRecord(matching: record, source: source),
            synced.providerVersion != record.providerVersion {
             // A sync has brought a newer copy during the request, and the next one does not bring it again.
@@ -711,6 +726,7 @@ public actor PIMContactWriteService {
                 )
             }
             updated.providerVersion = result.etag
+            updated = GooglePeopleContactWriter.savingGroups(of: updated)
             sentVersion = result.etag
             // The same photo is on its way already, and the user has not chosen another one since. That
             // request puts it in the queue if it fails.

@@ -338,6 +338,8 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
     private static let cacheSizeMetricsRefreshInterval: TimeInterval = 60
     private let deferredStartupLock = NSLock()
     private var didStartDeferredStartupWork = false
+    /// The pauses before each look for a Sent copy that the server files itself.
+    private let sentCopyCheckDelays: [TimeInterval]
     private let signInTrustNow: @Sendable () -> Date
     private let signInTrustReconnectTimeout: TimeInterval
     private let signInReceiverProvenance: IMAPSignInReceiverProvenance?
@@ -392,6 +394,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         outboundMessagePreparer: (any OutboundMessagePreparing)? = nil,
         sentMessageLedger: SentMessageLedger? = nil,
         attachmentIndexConsent: AttachmentIndexConsentStore? = nil,
+        sentCopyCheckDelays: [TimeInterval] = [0, 1, 2, 3, 4],
         signInTrustNow: @escaping @Sendable () -> Date = { Date() },
         signInTrustReconnectTimeout: TimeInterval = 5,
         signInReceiverProvenance: IMAPSignInReceiverProvenance? = nil
@@ -445,6 +448,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         self.outboundMessagePreparer = outboundMessagePreparer
         self.sentMessageLedger = sentMessageLedger
         self.attachmentIndexConsent = attachmentIndexConsent
+        self.sentCopyCheckDelays = sentCopyCheckDelays
         self.signInTrustNow = signInTrustNow
         self.signInTrustReconnectTimeout = signInTrustReconnectTimeout
         let resolvedReceiverProvenance = signInReceiverProvenance
@@ -590,22 +594,34 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             // Keep connect on the critical path for folder install + first paint.
             // The root explicitly starts pollers, draft hydration, and due-send
             // delivery after the first usable content frame.
-        } catch {
-            if error is CancellationError {
-                throw error
+        } catch let connectError {
+            if connectError is CancellationError {
+                throw connectError
             }
+            var error = connectError
             if retryOAuthCredential,
                credential.authentication == .xoauth2,
-               Self.isAuthenticationFailure(error),
+               Self.isAuthenticationFailure(connectError),
                let refreshOAuthCredentialOperation {
-                let refreshedCredential = try await refreshOAuthCredentialOperation(
-                    account.id,
-                    configuration,
-                    credential
-                )
-                replaceCredentialForReconnect(refreshedCredential)
-                try await connect(retryOAuthCredential: false)
-                return
+                var refreshedCredential: MailAccountCredential?
+                do {
+                    refreshedCredential = try await refreshOAuthCredentialOperation(
+                        account.id,
+                        configuration,
+                        credential
+                    )
+                } catch let refreshError {
+                    if refreshError is CancellationError {
+                        throw refreshError
+                    }
+                    // The reason for the failed refresh decides whether the user must sign in again.
+                    error = refreshError
+                }
+                if let refreshedCredential {
+                    replaceCredentialForReconnect(refreshedCredential)
+                    try await connect(retryOAuthCredential: false)
+                    return
+                }
             }
             if Self.shouldUseCacheFallback(for: error),
                let cachedSnapshot = await folderCache?.snapshot(accountID: account.id),
@@ -3103,6 +3119,14 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             scheduledFor: lastResult.scheduledFor,
             warnings: accumulatedWarnings
         )
+        let finalSentCopyData = sentCopyData ?? messageData
+        let sentMessageIDHeader = MIMEMessageBuilder.messageIDHeaderValue(draftID: draft.id, fromEmail: from.email)
+        var sentCopy: (uid: Int?, warning: SendResultWarning?)?
+        if serverFilesSentCopy {
+            // Check before the draft-level receipt. The recipient receipts already prevent a second delivery,
+            // so a replay after a relaunch comes back here and finishes the check.
+            sentCopy = await fileSentCopyIfPossible(finalSentCopyData, messageID: sentMessageIDHeader)
+        }
         // All recipients were accepted and the Sent copy is ready; record the
         // full draft (pruning intermediate per-recipient entries) so a later
         // replay of the same draft skips delivery completely.
@@ -3117,17 +3141,18 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
             sentMessageLedger?.record(draftID: draft.id, accountID: account.id, revision: revision)
         }
         clearInMemoryAcceptedRecipients(for: draft.id)
-        let finalSentCopyData = sentCopyData ?? messageData
-        let (sentCopyUID, sentCopyWarning) = await appendSentCopyIfPossible(finalSentCopyData)
+        if sentCopy == nil {
+            sentCopy = await fileSentCopyIfPossible(finalSentCopyData, messageID: sentMessageIDHeader)
+        }
         if let scheduledGeneration, await !(scheduledEditingLifetime.isCurrent(scheduledGeneration)) { return result }
         let draftCleanupWarning = await finishSentDraftCleanup(
             draft, snapshot: snapshot, scheduledGeneration: scheduledGeneration, deleteRemote: true
         )
-        let sentMessageID = sentCopyUID.map { "\($0)" } ?? result.sentMessageID
+        let sentMessageID = sentCopy?.uid.map { "\($0)" } ?? result.sentMessageID
         return SendResult(
             sentMessageID: sentMessageID,
             scheduledFor: result.scheduledFor,
-            warnings: result.warnings + [sentCopyWarning, draftCleanupWarning].compactMap { $0 }
+            warnings: result.warnings + [sentCopy?.warning, draftCleanupWarning].compactMap { $0 }
         )
     }
 
@@ -6143,7 +6168,7 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         if case MailBackendError.authenticationRequired = error {
             return true
         }
-        return false
+        return (error as? OAuthRefreshError)?.isPermanent == true
     }
 
     /// Runs one authenticated IMAP command and retries it exactly once when
@@ -7232,7 +7257,48 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         return nil
     }
 
-    private func appendSentCopyIfPossible(_ messageData: Data) async -> (uid: Int?, warning: SendResultWarning?) {
+    /// Google's SMTP server files each message it accepts in the Sent folder of the same account, and Google asks
+    /// mail apps not to save their own copy. When the account reads its mail elsewhere, that folder is another one.
+    private var serverFilesSentCopy: Bool {
+        listMessagesOperation != nil && searchRelatedHeadersOperation != nil
+            && ["smtp.gmail.com", "smtp.googlemail.com"].contains(configuration.outgoing.host.lowercased())
+            && ["imap.gmail.com", "imap.googlemail.com"].contains(configuration.incoming.host.lowercased())
+    }
+
+    /// Waits a bounded time for the copy that the server files. Returns nil when it is not in the folder,
+    /// and throws when the folder could not be read, because then nobody knows.
+    private func serverSentCopyUID(messageID: String, folderID: Folder.ID) async throws -> Int? {
+        try await Self.withTimeout(seconds: Self.sentCopyAppendTimeout) {
+            for delay in self.sentCopyCheckDelays {
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                let newest = try? await self.listMessagesWithAuthenticatedOAuthRetry(
+                    folderID: folderID, pageToken: nil, limit: 20
+                )
+                if let uid = newest?.messages.first(where: { Self.names($0, messageID) })?.uid { return uid }
+            }
+            // After a relaunch, newer messages can have pushed the copy out of that page. The search also finds
+            // replies that cite the message.
+            let candidates = try await self.withAuthenticatedOAuthRetry { credential in
+                try await self.searchRelatedHeadersOperation?(
+                    self.configuration, credential, folderID, [Self.bareMessageID(messageID)], 50, nil
+                )
+            }
+            return candidates?.messages.first { Self.names($0, messageID) }?.uid
+        }
+    }
+
+    private static func names(_ listing: IMAPMessageListing, _ messageID: String) -> Bool {
+        bareMessageID(listing.messageID) == bareMessageID(messageID)
+    }
+
+    private static func bareMessageID(_ value: String) -> String {
+        value.trimmingCharacters(in: CharacterSet(charactersIn: "<> "))
+    }
+
+    private func fileSentCopyIfPossible(
+        _ messageData: Data,
+        messageID: String
+    ) async -> (uid: Int?, warning: SendResultWarning?) {
         // No append operation means sent-copy placement is not this backend's
         // responsibility (e.g. a provider that files sent mail server-side), so
         // skipping is intentional and silent.
@@ -7247,6 +7313,9 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         let configuration = configuration
         let folderID = sentFolder.id
         do {
+            if serverFilesSentCopy, let uid = try await serverSentCopyUID(messageID: messageID, folderID: folderID) {
+                return (uid, nil)
+            }
             // The message is already delivered (SMTP accepted it). Filing the
             // Sent copy is a best-effort follow-up, so bound it with a timeout —
             // a slow or stalled APPEND must never hang the composer's "Send".
