@@ -10,16 +10,36 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
-#if os(macOS)
-import AppKit
 import BrevBackend
 @testable import BrevMail
 import SwiftUI
 import Testing
+#if os(macOS)
+import AppKit
 
 @Suite("Message list appear load", .serialized)
 @MainActor
 struct MessageListAppearLoadTests {
+    @Test("successive saves update the selected draft without changing its ID", .timeLimit(.minutes(1)))
+    func sameDraftRefresh() async throws {
+        let list = HostedList(folder: Folder(id: "drafts", name: "Drafts", role: .drafts))
+        defer { list.close() }
+        try await list.waitForHeaders(["a", "b", "c"])
+        list.navigation.selectedMessageID = "a"
+        for text in ["First version", "Second version"] {
+            list.backend.editFirstSnippet(text)
+            list.navigation.requestReload()
+            await Task.yield()
+            list.navigation.requestReload()
+            for _ in 0 ..< 500 where list.navigation.selectedHeader?.snippet != text {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(list.navigation.selectedHeader?.id == "a")
+            #expect(list.navigation.selectedHeader?.snippet == text)
+            #expect(list.navigation.currentFolderHeaders.first?.snippet == text)
+        }
+    }
+
     @Test("A failed same-folder refresh preserves loaded mail, reader and retry", .timeLimit(.minutes(1)))
     func failedRefreshKeepsReader() async throws {
         let list = HostedList(pageSize: 2)
@@ -163,8 +183,7 @@ private struct HostedList {
     let navigation = MailNavigationState()
     private let window: NSWindow
 
-    init(searchText: String = "", pageSize: Int? = nil) {
-        let folder = Folder(id: "inbox", name: "Inbox", role: .inbox)
+    init(searchText: String = "", pageSize: Int? = nil, folder: Folder = Folder(id: "inbox", name: "Inbox", role: .inbox)) {
         let headers = ["a", "b", "c"].enumerated().map { index, id in
             MessageHeader(id: id, threadID: id, folderID: folder.id,
                           from: Correspondent(email: "fixture@example.org"),
@@ -211,17 +230,20 @@ private struct HostedList {
         try await Task.sleep(for: .milliseconds(300))
     }
 }
+#endif
 
 /// Counts first-page fetches. It answers on the main actor without suspending, like a
 /// backend serving the page from a warm cache, so a load has always finished before the
 /// next main-actor job runs and a redundant one cannot hide behind the in-flight check.
-private final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
+/// `MessageListPagingIOSTests` pages through it too.
+final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
     let account = BrevAccount(id: "counting", displayName: "Counting", emailAddress: "counting@example.org")
     let capabilities: BackendCapabilities = []
     private let folder: Folder
     @MainActor private var headers: [MessageHeader]
     private let pageSize: Int?
     @MainActor var rejectFirstPage = false
+    @MainActor var firstPageError: any Error = URLError(.networkConnectionLost)
     @MainActor var rejectOlderPage: (String?) -> Bool = { _ in false }
     @MainActor private(set) var rejectedPageCount = 0
     @MainActor private(set) var firstPageFetchCount = 0
@@ -231,6 +253,10 @@ private final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
         self.pageSize = pageSize
         self.folder = folder
         self.headers = headers
+    }
+
+    @MainActor func editFirstSnippet(_ text: String) {
+        headers[0].snippet = text
     }
 
     @MainActor func insertNewest(_ id: String) {
@@ -261,7 +287,7 @@ private final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
         }
         if pageToken == nil {
             firstPageFetchCount += 1
-            if rejectFirstPage { throw URLError(.networkConnectionLost) }
+            if rejectFirstPage { throw firstPageError }
         }
         guard let pageSize else { return (headers, nil) }
         let start = pageToken.flatMap(Int.init) ?? 0
@@ -322,4 +348,3 @@ private final class FirstPageCountingBackend: MailBackend, @unchecked Sendable {
 
     func extensionService<Service>(_: Service.Type) -> Service? { nil }
 }
-#endif

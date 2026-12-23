@@ -1063,7 +1063,8 @@ if info.get("BRIsolatedMockProfile", "strict") != profile:
     sys.exit("error: isolated mock profile does not match build request")
 expected = {"com.apple.security.app-sandbox"}
 if profile == "content-qa":
-    expected.update({"com.apple.security.network.client", "com.apple.security.files.user-selected.read-only"})
+    expected.update({"com.apple.security.network.client", "com.apple.security.files.user-selected.read-only",
+                     "com.apple.security.print"})
 elif profile != "strict":
     sys.exit("error: unknown isolated mock profile")
 entitlements = plistlib.loads(sys.stdin.buffer.read())

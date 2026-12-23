@@ -36,7 +36,7 @@ public struct PIMDAVEventWriter: Sendable {
         case conflict
         /// The server answered with a status Brev cannot use.
         case invalidResponse
-        /// Connectivity or an unspecified transport failure.
+        /// The server could not be reached, so nothing was sent.
         case transportFailed
         /// The collection's provider key is not a usable URL.
         case invalidCollection
@@ -170,6 +170,30 @@ public struct PIMDAVEventWriter: Sendable {
         try requireSuccess(response, allowed: [200, 204, 404])
     }
 
+    /// Reads what is stored where a create would put this event, or `nil` when nothing is.
+    func existing(
+        _ event: PIMEvent,
+        in collection: PIMCollection,
+        credential: CalDAVCredential
+    ) async throws -> (body: String, etag: String?, resourceURL: URL)? {
+        try await object(
+            at: Self.resourceURL(forUID: event.uid ?? event.providerItemKey, collection: collection), credential: credential
+        )
+    }
+
+    /// Reads the object at `resourceURL`, or `nil` when nothing is there.
+    func object(
+        at resourceURL: URL,
+        credential: CalDAVCredential
+    ) async throws -> (body: String, etag: String?, resourceURL: URL)? {
+        var request = URLRequest(url: resourceURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.setValue(credential.authorizationHeaderValue, forHTTPHeaderField: "Authorization")
+        let (data, response) = try await send(request)
+        if response.statusCode == 404 { return nil }
+        try requireSuccess(response, allowed: [200])
+        return (String(decoding: data, as: UTF8.self), response.value(forHTTPHeaderField: "ETag"), resourceURL)
+    }
+
     // MARK: - PUT
 
     private enum Precondition {
@@ -208,7 +232,7 @@ public struct PIMDAVEventWriter: Sendable {
         }
         request.httpBody = Data(ics.utf8)
         let (_, response) = try await send(request)
-        try requireSuccess(response, allowed: 200 ..< 300)
+        try requireSuccess(response, allowed: [200, 201, 204])
         return WriteResult(
             etag: response.value(forHTTPHeaderField: "ETag"),
             resourceURL: resourceURL
@@ -253,13 +277,17 @@ public struct PIMDAVEventWriter: Sendable {
     private func send(
         _ request: URLRequest
     ) async throws -> (Data, HTTPURLResponse) {
+        let (data, response): (Data, HTTPURLResponse)
         do {
-            return try await transport(request)
+            (data, response) = try await transport(request)
         } catch let error as WriteError {
             throw error
         } catch {
+            if let interruption = PIMWriteInterruption(transportError: error) { throw interruption }
             throw WriteError.transportFailed
         }
+        if let interruption = PIMWriteInterruption(davResponse: response, body: data) { throw interruption }
+        return (data, response)
     }
 
     private func requireSuccess(

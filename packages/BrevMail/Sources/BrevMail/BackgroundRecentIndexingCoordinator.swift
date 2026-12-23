@@ -342,7 +342,7 @@ public final class BackgroundRecentIndexingCoordinator {
         guard activeTask == nil else { return }
         activeGeneration &+= 1
         let generation = activeGeneration
-        activeTask = Task<Void, Never> { @MainActor [weak self] in
+        activeTask = Task<Void, Never>(priority: .utility) { @MainActor [weak self] in
             await self?.executeBacklog(generation: generation)
         }
     }
@@ -460,6 +460,10 @@ public final class BackgroundRecentIndexingCoordinator {
 
         for backend in backends {
             guard isStillEligible(generation: generation) else { return .stopped }
+            if backend.extensionService(MailboxAvailabilityProviding.self)?.retryAvailableAt != nil {
+                // Skip rate-limited accounts cleanly until their provider pause expires.
+                continue
+            }
             let accountID = backend.account.id
             var progress = progressStore.load(accountID: accountID)
             var progressMutated = false
@@ -616,6 +620,12 @@ public final class BackgroundRecentIndexingCoordinator {
             let currentSettings = settingsProvider()
             let accountID = candidate.backend.account.id
             let scopedKey = ScopedMessageKey(accountID: accountID, messageID: candidate.header.id)
+            if candidate.backend.extensionService(MailboxAvailabilityProviding.self)?.retryAvailableAt != nil {
+                if deferredMessages.insert(scopedKey).inserted {
+                    advancedOrDeferredInBatch = true
+                }
+                continue
+            }
             var progress = progressByAccount[accountID] ?? progressStore.load(accountID: accountID)
 
             do {
@@ -673,6 +683,14 @@ public final class BackgroundRecentIndexingCoordinator {
                 return .stopped
             } catch {
                 guard isStillEligible(generation: generation) else { return .stopped }
+                if candidate.backend.extensionService(MailboxAvailabilityProviding.self)?.retryAvailableAt != nil {
+                    // The provider rate-limited this account mid-batch; defer this
+                    // candidate and let remaining accounts continue without failing.
+                    if deferredMessages.insert(scopedKey).inserted {
+                        advancedOrDeferredInBatch = true
+                    }
+                    continue
+                }
                 state = .failed(error.localizedDescription)
                 publishStatus()
                 return .stopped

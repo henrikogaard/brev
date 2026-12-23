@@ -17,21 +17,24 @@ import Testing
 
 @Suite("ComposeDraftRestoration")
 struct ComposeDraftRestorationTests {
-    @Test("discard never sends an unpersisted editor ID to a provider")
-    func discardTargets() {
-        let draft = Draft(id: "local", remoteID: "server")
-        #expect(ComposeDraftRestoration.discardID(
-            for: Draft(id: "fresh"), isServerSourced: false, hasLocalCopy: false
-        ) == nil)
-        #expect(ComposeDraftRestoration.discardID(
-            for: draft, isServerSourced: true, hasLocalCopy: false
-        ) == "server")
-        #expect(ComposeDraftRestoration.discardID(
-            for: draft, isServerSourced: true, hasLocalCopy: true
-        ) == "local")
-        #expect(ComposeDraftRestoration.discardID(
-            for: Draft(id: "staged"), isServerSourced: false, hasLocalCopy: true
-        ) == "staged")
+    @Test("a stale draft cannot replace a different Unicode spelling of saved text", arguments: [false, true], [false, true])
+    func staleLiteralText(server: Bool, subjectOnly: Bool) async throws {
+        let backend = MockBackend()
+        let saved = try await backend.save(draft: Draft(
+            id: "literal", subject: "Cafe\u{301}", htmlBody: "<strong>cafe\u{301}</strong>"
+        ))
+        var stale = saved
+        if subjectOnly {
+            stale.subject = "Caf\u{e9}"
+        } else {
+            stale.htmlBody = "<strong>caf\u{e9}</strong>"
+        }
+        #expect(stale == saved)
+        await #expect(throws: MailBackendError.self) {
+            _ = try await ComposeDraftRestoration.resolveExisting(
+                draft: stale, isServerSourced: server, backend: backend, sourceID: nil
+            )
+        }
     }
 
     @Test("literal CID text remains editable without attachments", arguments: [

@@ -102,6 +102,11 @@ struct BrevMailNativeToolbarState: Equatable {
     var usesExternalSettingsWindow = false
     var isMailContextPresented = false
 
+    /// False for a draft that exists only on this device, which cannot be archived or moved.
+    private var hasServerCopy: Bool {
+        selectedHeader?.isOnlyOnThisDevice == false
+    }
+
     func isEnabled(_ item: BrevMailNativeToolbarItem) -> Bool {
         switch item {
         case .compose:
@@ -128,7 +133,7 @@ struct BrevMailNativeToolbarState: Equatable {
                 && !isSwitchingMailbox
                 && !isPerformingCommandMutation
         case .archive:
-            return selectedHeader != nil
+            return hasServerCopy
                 && canArchive
                 && !hasPresentedSheet
                 && !isRefreshing
@@ -139,7 +144,7 @@ struct BrevMailNativeToolbarState: Equatable {
         case .followUp:
             return selectedHeader != nil && canFollowUp
         case .move:
-            return selectedHeader != nil && canMove
+            return hasServerCopy && canMove
         }
     }
 

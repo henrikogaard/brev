@@ -23,7 +23,7 @@ import Testing
 @Suite("Rich HTML compose v2 (inline images, paste, tables, code blocks)")
 @MainActor
 struct ComposeRichTextV2Tests {
-    private static let minimalPNG = Data([
+    static let minimalPNG = Data([
         0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
         0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
         0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
@@ -848,8 +848,39 @@ struct ComposeRichTextV2Tests {
         #expect(await backend.recordedSavedDrafts().count == 1)
     }
 
-    @Test("close() serializes newer edits and inline images behind an in-flight autosave and reuses its remote draft ID")
-    func closeSerializesNewerEditsBehindInFlightAutoSaveAndReusesRemoteID() async throws {
+    @Test("Send waits for a running autosave, so it sends that draft instead of leaving it in Drafts")
+    func sendWaitsForRunningAutosave() async throws {
+        let backing = MockBackend()
+        let original = try await backing.save(draft: Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Send after autosave",
+            htmlBody: "Body"
+        ))
+        let backend = GatedFirstSaveBackend(backing: backing)
+        let harness = try ComposeViewHarness(backend: backend, existingDraft: original)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        let mounted = try #require(harness.mounted)
+        let autosave = Task { await mounted.autoSaveDraftAfterInactivity() }
+        try await backend.waitForFirstSavePaused()
+        let send = Task { await mounted.send(bypassingSendGuard: true) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await backend.sentDrafts().isEmpty)
+        await backend.releaseFirstSave()
+        await autosave.value
+        await send.value
+        let saved = try #require(await backend.recordedSavedDrafts().first)
+        #expect(await backend.sentDrafts().map(\.remoteID) == [saved.remoteID])
+        #expect(harness.didUnmountOnClose)
+    }
+
+    enum NextSave: CaseIterable, Sendable {
+        case close, explicit, inactivity
+    }
+
+    @Test("Save, Close and inactivity serialize edits and images behind autosave", arguments: NextSave.allCases)
+    func closeSerializesNewerEditsBehindInFlightAutoSaveAndReusesRemoteID(next: NextSave) async throws {
         let backing = MockBackend()
         let gatedBackend = GatedFirstSaveBackend(backing: backing)
         let harness = try ComposeViewHarness(backend: gatedBackend)
@@ -868,19 +899,29 @@ struct ComposeRichTextV2Tests {
         }
         try await gatedBackend.waitForFirstSavePaused()
 
-        // 2. While the first autosave is still in flight, add newer edits + an inline image and click Close.
+        // 2. While autosave is in flight, add newer edits and an inline image.
         let end = (editor.string as NSString).length
         editor.setSelectedRange(NSRange(location: end, length: 0))
         editor.insertText(" + newer edit before close ", replacementRange: NSRange(location: end, length: 0))
         #expect(editor.brevInsertImagePayload(data: Self.minimalPNG, mimeType: "image/png"))
         await harness.render { editor.string.contains("newer edit before close") }
 
-        mounted.close()
-        #expect(harness.didUnmountOnClose)
-
-        // 3. Release the first autosave; the dismissal save must run afterward and reuse its remoteID.
-        await gatedBackend.releaseFirstSave()
+        // 3. A second inactivity timer can expire before the first save returns.
+        switch next {
+        case .close:
+            mounted.close()
+            await gatedBackend.releaseFirstSave()
+        case .explicit, .inactivity:
+            let release = Task { @MainActor in await gatedBackend.releaseFirstSave() }
+            if next == .explicit {
+                await mounted.saveDraft()
+            } else {
+                await mounted.autoSaveDraftAfterInactivity()
+            }
+            await release.value
+        }
         await inFlightAutoSave.value
+        try #require(harness.didUnmountOnClose == (next != .inactivity))
         await harness.waitUntil {
             harness.savedDrafts.contains { $0.htmlBody.contains("newer edit before close") }
         }
@@ -1118,7 +1159,12 @@ struct ComposeRichTextV2Tests {
             try await backing.discard(draftID: draftID)
         }
 
-        func send(draft: Draft) async throws -> SendResult { try await backing.send(draft: draft) }
+        func sentDrafts() async -> [Draft] { await gate.sentDrafts }
+        func send(draft: Draft) async throws -> SendResult {
+            await gate.record(sent: draft)
+            return try await backing.send(draft: draft)
+        }
+
         func search(_ query: SearchQuery) async throws -> [MessageHeader] {
             try await backing.search(query)
         }
@@ -1148,6 +1194,9 @@ struct ComposeRichTextV2Tests {
         private var savedDrafts: [Draft] = []
         private var rejectDiscard = false
         private(set) var discards: [String] = []
+        private(set) var sentDrafts: [Draft] = []
+
+        func record(sent draft: Draft) { sentDrafts.append(draft) }
 
         func rejectNextDiscard() { rejectDiscard = true }
 

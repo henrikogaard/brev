@@ -32,6 +32,15 @@ struct MessageListPresentationTests {
         #endif
     }
 
+    @Test("Accessibility follows the visible reader row or the checked rows in bulk selection")
+    func accessibilitySelection() {
+        let policy = MessageListRowPresentationPolicy.self
+        #expect(policy.isAccessibilitySelected(isSelected: true, isInSelectionMode: false, isChecked: false))
+        #expect(!policy.isAccessibilitySelected(isSelected: false, isInSelectionMode: false, isChecked: true))
+        #expect(!policy.isAccessibilitySelected(isSelected: true, isInSelectionMode: true, isChecked: false))
+        #expect(policy.isAccessibilitySelected(isSelected: false, isInSelectionMode: true, isChecked: true))
+    }
+
     @Test("message list selection chrome keeps calm inset pills on iOS without shifting macOS snapshots")
     func rowSelectionChromeMatchesPlatformGeometry() {
         let iosPhone = MessageListRowSelectionChrome.resolve(platform: .iPhone)

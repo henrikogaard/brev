@@ -1,10 +1,18 @@
 # iOS snapshot baseline policy
 
-The required iOS snapshot lane uses `scripts/ios-simulator-destination.sh`
-with `BREV_IOS_RUNTIME=27.0` and `BREV_IOS_DEVICE="iPhone 17 Pro"`. CI fixes
-the test language and region to `en` / `en_US` so host locale settings cannot
-change dates, number formatting, or localized controls. The current toolchain
-is Xcode 27.0 (`27A5237l`) and the iOS 27.0 simulator runtime.
+No pull request check fails on an iOS pixel difference today. The non-blocking
+`iOS pixel comparison` job in `.github/workflows/snapshot-review.yml` compares
+the suites in `.github/snapshots/ios.txt` on GitHub's `xcode-27` runner with
+Xcode 27.2, iOS 27.2 and an iPhone 17 Pro simulator that the job creates, the
+setup most references were recorded on. It fixes the test language and region
+to `en` / `en_US` so host locale settings cannot change dates, number formatting
+or localized controls. The job never records. It uploads the expected, actual
+and difference image of every mismatch as `ios-pixel-mismatches`.
+
+The job becomes a gate when every mismatch has been explained and the
+maintainer has accepted the references. Until then, a red job means "look at
+the images", not "the change is wrong". The Build workflow only checks that the
+required reference files and this metadata exist.
 
 References are not refreshed merely because pixels differ. A refresh requires
 visual inspection that explains every change: platform rendering drift, or an
@@ -13,7 +21,7 @@ accept unrelated text, ordering, spacing, or state changes. Commit reviewed
 PNGs with this metadata updated. Under `xcodebuild`, prefix recording variables
 with `TEST_RUNNER_` so they reach the test process; compare again without them.
 
-## Required iOS 27 lane
+## Compared on iOS 27.2
 
 The Home pass uses Xcode 27.2 and the iPhone 17 Pro simulator on iOS 27.2 in English (US). Check the new Home row above Favorites, including large text and the iPad sidebar. On this runtime the compact setup block sits four points higher in the native list. Two captures matched, and correcting for that offset left the block pixel-identical. The dock and toolbar stay fixed.
 
@@ -26,6 +34,7 @@ The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro
 | Test | Reference | Verification |
 | --- | --- | --- |
 | `PhoneMailboxSnapshotTests/home(dark:)` | `PhoneMailboxSnapshotTests/home-dark.*.png` | Graphite and Paper at 340 pt with a meeting, a task, an unread reply and shortcuts to Ask Brev and Inbox. |
+| `PhoneMailboxSnapshotTests/compactAccessibilityHeading(size:)` | `PhoneMailboxSnapshotTests/compactAccessibilityHeading-size.nb-{ax3,ax5}.png` | Xcode 27.2, iOS 27.2, 390×140 pt inline `NavigationStack` toolbar in Graphite dark mode at `AX3` and `AX5` (`nb_NO`): verifies `MailCompactListHeading` keeps Norwegian `Innboks` and `11 uleste` visible without truncation or UIKit `.principal` dropping beside leading/trailing controls (#281). |
 | `PhoneMailboxSnapshotTests/askBrev()` | `PhoneMailboxSnapshotTests/askBrev.graphite.png` | The mailbox, provider, four prompt shortcuts and composer fit a narrow phone. |
 | `PhoneMailboxSnapshotTests/liveSearchResults(dark:)` | `PhoneMailboxSnapshotTests/liveSearchResults-dark.*.png` | Graphite and Paper show two messages below one row of filters. |
 | `PhoneMailboxSnapshotTests/profiles(editing:)` | `PhoneMailboxSnapshotTests/profiles-editing.*.png` | First profile in dark mode and editing a saved profile in light mode. |
@@ -43,11 +52,13 @@ The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro
 | `PIMNativeChromeSnapshotTests/contactRow(variant:)` | `PIMNativeChromeSnapshotTests/contactRow-variant.contact-row-*.png` | Name and subtitle hierarchy with the new row spacing. |
 | `PIMNativeChromeSnapshotTests/taskRows(variant:)` | `PIMNativeChromeSnapshotTests/taskRows-variant.task-rows-*.png` | Due dates and separate checkboxes without repeated group names. |
 | `PIMNativeChromeSnapshotTests/taskDetail(variant:)` | `PIMNativeChromeSnapshotTests/taskDetail-variant.task-detail-*.png` | Long title with wrapping actions and no duplicate completion control. |
+| `PIMNativeChromeSnapshotTests/workspacePositions()` | `PIMNativeChromeSnapshotTests/workspacePositions.dock-envelope.png` | Xcode 27.2 (27B52), iPhone 17 Pro, iOS 27.2, en_US. Mailboxes toolbar and bottom section switcher align with Calendar/Contacts/Tasks while showing the Home row above Favorites and unboxed unread counts (`3`). |
 | `PhoneMessageListSnapshotTests/portraitDrawerHeading()` | `PhoneMessageListSnapshotTests/portraitDrawerHeading.inbox.png` | Same environment. A 401 pt inbox drawer with the account name and a four-digit unread count below the toolbar. |
 | `SettingsFormSnapshotTests/sourceSetup(variant:)` | `SettingsFormSnapshotTests/forms.source-setup-*.png` | Same environment. DAV service choices and sync disclosure in light, dark and accessibility 3. |
 | `BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError()` | `BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError.submission-error.png` | Same environment. Editing enabled for a new connection, permission disclosure and server error. |
 | `SettingsFormSnapshotTests/pimSources(variant:)` | `SettingsFormSnapshotTests/forms.pim-sources-*.png` | Same environment. Time format above the source list in light, dark and accessibility 3. |
 | `SettingsFormSnapshotTests/signInCodes(variant:)` | `SettingsFormSnapshotTests/forms.signin-codes-*.png` | Xcode 27.2, iPhone 17 Pro, iOS 27.2, en_US (2026-12-16, #239). The new "After using a code or link" picker sits under the two switches for the eligible account. Accessibility 3 uses a 2000 pt canvas so the footer stays in view. |
+| `MegaThreadConversationSnapshotTests/megaThreadPhoneStates(_:)` | `MegaThreadConversationSnapshotTests/megaThreadPhoneStates-_.phone-*.png` | Xcode 27.2, iOS 27.2, en_US / nb_NO (#523). 80-message conversation showing starter anchors, folded `"Show 58 earlier messages"` + `"Show All"` banner in Paper light and Graphite dark, `+40` step-revealed `"Show 18 earlier messages"` (hiding `"Show All"`), fully unfolded contiguous cards, 320×960 pt narrow `AX3` stacked banner, and Norwegian Bokmål `"80 meldinger"` / `"Vis 58 tidligere meldinger"` / `"Vis alle"`. |
 | `BrevMailRootViewSnapshotTests/rootViewCompactLayout()` | `BrevMailRootViewSnapshotTests/rootViewCompactLayout.root-compact.png` | Compact Mailboxes uses the full phone viewport. The initial sync message, Check Again, Compose and all four workspace buttons remain visible. |
 | `BrevMailRootViewSnapshotTests/rootViewWideLayout()` | `BrevMailRootViewSnapshotTests/rootViewWideLayout.root-wide.png` | #53: corrected the phone-cropped capture to the actual 960×600 initial empty-reader surface. Does not prove a loaded three-column layout. |
 | `MessageDetailViewSnapshotTests/bodyLoadErrorState()` | `MessageDetailViewSnapshotTests/bodyLoadErrorState.body-load-error.png` | #53: reviewed theme contrast refresh; error state/copy preserved. |
@@ -55,6 +66,7 @@ The December 15 workspace pass uses Xcode 27.2 and iOS 27.2 on the iPhone 17 Pro
 | `BrevMailSnapshotTests/threadConversationViewRendersDeterministically()` | `BrevMailSnapshotTests/threadConversationViewRendersDeterministically.thread-conversation-deterministic-brev-paper.png` | #53: compact conversation metadata and menu; Hemsedal content and message count preserved. |
 | `BrevMailSnapshotTests/composeViewRendersSignaturePicker()` | `BrevMailSnapshotTests/composeViewRendersSignaturePicker.signature-picker.png` | #53: reviewed toolbar changes; Work signature picker remains visible. |
 | `ComposeViewSnapshotTests/emptyCompose()` | `ComposeViewSnapshotTests/emptyCompose.empty-compose.png` | #53: Close/mode/Send above, Attach/More below; empty fields and sender preserved. |
+| `ComposeViewSnapshotTests/longRecipientAddress()` | `ComposeViewSnapshotTests/longRecipientAddress.long-recipient-compose.png` | #281. Xcode 27.2, iOS 27.2, iPhone 18 Pro Max, English (US), fixed 390 × 844 pt. The chip truncates in the middle and keeps the domain suffix and remove button visible. |
 | `ComposeViewSnapshotTests/replyCompose()` | `ComposeViewSnapshotTests/replyCompose.reply-compose.png` | #53: same toolbar changes; recipient chip, subject, sender and quoted body preserved. |
 | `ComposeNativeSheetsSnapshotTests` | `ComposeNativeSheetsSnapshotTests/*.png` (8 references) | iOS compose slice: Insert Link (new, existing link), Schedule Send (quick picks, custom date; calendar and locale pinned to UTC / en_US), Templates (populated, empty), Drive sheet chrome at phone width, Cc/Bcc rows. Rendered in a real `UIWindow`. |
 | `MessageDetailViewSnapshotTests/noSelectionPlaceholder()` | `MessageDetailViewSnapshotTests/noSelectionPlaceholder.no-selection.png` | #53: reviewed theme contrast refresh; envelope and no-selection copy preserved. |
@@ -76,9 +88,9 @@ row. `MessageDetailViewSnapshotTests/headerPresentRendersSubjectAndSender()`,
 suite `CompactReaderSnapshotTests` (expanded card light and dark, collapsed card
 at AX3, quick-reply bar light and dark, undo toast) joins the required lane.
 
-The required lane intentionally stays small and deterministic. It is the
-blocking signal for stable UIKit snapshots, not a claim that every snapshot
-suite is currently baseline-complete.
+The list intentionally stays small and deterministic. It is not a claim that
+every snapshot suite is baseline-complete. The dated notes below call it the
+required lane, which was the plan before the comparison ran in hosted CI.
 
 The seven formerly WebKit-backed cases now use the injected
 `HTMLBodyRenderTarget.staticSnapshot` target for their UIKit chrome checks in
@@ -94,27 +106,28 @@ semantic tests.
 These references were visually inspected and are now part of the required
 lane; the previously pending references are no longer deferred debt.
 
-The macOS snapshot lane also runs the stable AppKit suites that are compiled
-out of an iOS destination: `FolderSidebarSnapshotTests`,
-`MailRootStatusRailSnapshotTests`, `MessageListRowSnapshotTests`,
-`ThreadInlineChildRowSnapshotTests`, and all nine `MailContextColumnSnapshotTests`
-cases. This prevents an iOS job from reporting success after selecting only
-macOS tests (zero executed tests).
+The AppKit suites that are compiled out of an iOS destination are listed in
+`.github/snapshots/macos.txt` and compared on `macos-26`. Both comparisons fail
+when a listed suite runs no tests, so neither job can report success for
+comparing nothing.
 
 ## Explicitly deferred suites
 
 These tests remain in the source tree and are probed separately or require a
 semantic baseline decision. They must not be silently added to (or removed
-from) the required lane.
+from) `.github/snapshots/ios.txt`.
 
 | Suite | Reason it is deferred | Next action |
 | --- | --- | --- |
 | `BrevMailSnapshotTests` | Remaining folder/theme cases still have fixture text/order differences from older references (English folder names versus the older Norwegian reference). | Resolve the intended fixture semantics before refreshing the remaining cases. |
 | `BrevMailViewSnapshotTests` | UIKit tests have no committed references; first-run recording is not platform drift evidence. | Review and record deterministic iOS 27 references as a dedicated baseline change. |
 | `MessageNoteSheetSnapshotTests` | Existing references show semantic/layout differences on the current branch. | Review product intent before recording. |
-| `AllAttachmentsViewSnapshotTests`, `ImportProgressBannerSnapshotTests`, `SavedSearchEditorViewSnapshotTests`, `MessageRawSourceSheetSnapshotTests` | No committed UIKit references. | Add reviewed references in separate focused changes. |
+| `AllAttachmentsViewSnapshotTests`, `SavedSearchEditorViewSnapshotTests`, `MessageRawSourceSheetSnapshotTests` | No committed UIKit references. | Add reviewed references in separate focused changes. |
 
-Run `scripts/check-ios-snapshot-baselines.sh` before changing the lane. It
+`ImportProgressBannerSnapshotTests` left this table when its four references were
+committed, and `ios.txt` compares it.
+
+Run `scripts/check-ios-snapshot-baselines.sh` before changing the list. It
 fails if required references disappear or a deferred suite is no longer
 documented, preventing a failing suite from being dropped just to make CI
 green.

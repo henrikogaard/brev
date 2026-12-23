@@ -264,7 +264,10 @@ struct AgentMemorySettingsGroup: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: BrevSpacing.xs) {
-                    categoryFilterPill(title: String(localized: "All", bundle: .module), category: nil)
+                    categoryFilterPill(
+                        title: String(localized: "memoryFilter.all", defaultValue: "All", bundle: .module),
+                        category: nil
+                    )
                     ForEach(AgentMemorySettingsCategory.allCases) { category in
                         categoryFilterPill(title: category.title, category: category)
                     }

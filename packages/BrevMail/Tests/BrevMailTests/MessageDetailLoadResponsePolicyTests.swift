@@ -10,11 +10,63 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 @testable import BrevMail
+import Foundation
 import Testing
 
 @Suite("MessageDetailLoadResponsePolicy")
 struct MessageDetailLoadResponsePolicyTests {
+    @MainActor
+    @Test("only drafts reload on a same-ID folder refresh", arguments: [FolderRole.drafts, .inbox])
+    func sameMessageFolderRefresh(role: FolderRole) {
+        let folder = Folder(id: "folder", name: "Folder", role: role)
+        let header = MessageHeader(
+            id: "same", threadID: "thread", folderID: folder.id,
+            from: Correspondent(email: "author@example.invalid"),
+            subject: "Unchanged", snippet: "Same text", date: Date()
+        )
+        let navigation = MailNavigationState()
+        let reader = MessageDetailView(
+            backend: MockBackend(), header: header, navigation: navigation, allFolders: [folder]
+        )
+        let fixed = MessageDetailView(
+            backend: MockBackend(), header: header, navigation: navigation, allFolders: [folder],
+            preloadedBody: MessageBody(messageID: header.id, plainText: "Fixed")
+        )
+        let sibling = MessageHeader(
+            id: "other", threadID: "thread", folderID: folder.id,
+            from: header.from, subject: header.subject, snippet: header.snippet, date: header.date
+        )
+        let thread = ThreadConversationView(
+            threadHeaders: [header, sibling], backend: MockBackend(), navigation: navigation, allFolders: [folder]
+        )
+        let original = reader.reloadKey
+        let preload = fixed.reloadKey
+        let originalCard = thread.cardID(for: header)
+        #expect(originalCard != thread.cardID(for: sibling))
+        navigation.requestReload()
+        navigation.requestReload()
+        #expect((reader.reloadKey != original) == (role == .drafts))
+        #expect(fixed.reloadKey == preload)
+        #expect((thread.cardID(for: header) != originalCard) == (role == .drafts))
+        #expect(thread.cardID(for: header) != thread.cardID(for: sibling))
+    }
+
+    @MainActor
+    @Test("A reader without an explicit mailbox reloads a reused message ID on account change")
+    func implicitSourceChanges() {
+        let header = MessageHeader(
+            id: "same", threadID: "thread", folderID: "inbox",
+            from: Correspondent(email: "author@example.invalid"),
+            subject: "Unchanged", snippet: "Same text", date: Date()
+        )
+        let other = BrevAccount(id: "second", displayName: "Second", emailAddress: "second@example.invalid")
+        let first = MessageDetailView(backend: MockBackend(), header: header)
+        let second = MessageDetailView(backend: MockBackend(account: other), header: header)
+        #expect(first.reloadKey != second.reloadKey)
+    }
+
     @Test("a late response from the first visit to a message cannot finish the return visit")
     func returnVisitRejectsFirstVisit() {
         let firstVisit = MessageDetailLoadRequest(messageID: "A")
@@ -74,34 +126,6 @@ struct MessageDetailLoadResponsePolicyTests {
             request: MessageDetailLoadRequest(messageID: "message-2"),
             activeRequest: MessageDetailLoadRequest(messageID: "message-1"),
             isBlocked: false
-        ))
-    }
-
-    @Test("pending detail reload resumes when root work unblocks")
-    func pendingDetailReloadResumesWhenRootWorkUnblocks() {
-        #expect(MessageDetailWorkResumePolicy.shouldReloadMessage(
-            wasBlocked: true,
-            isBlocked: false,
-            hasPendingReload: true
-        ))
-    }
-
-    @Test("detail reload does not resume without a pending blocked start")
-    func detailReloadDoesNotResumeWithoutPendingBlockedStart() {
-        #expect(!MessageDetailWorkResumePolicy.shouldReloadMessage(
-            wasBlocked: true,
-            isBlocked: false,
-            hasPendingReload: false
-        ))
-        #expect(!MessageDetailWorkResumePolicy.shouldReloadMessage(
-            wasBlocked: true,
-            isBlocked: true,
-            hasPendingReload: true
-        ))
-        #expect(!MessageDetailWorkResumePolicy.shouldReloadMessage(
-            wasBlocked: false,
-            isBlocked: false,
-            hasPendingReload: true
         ))
     }
 

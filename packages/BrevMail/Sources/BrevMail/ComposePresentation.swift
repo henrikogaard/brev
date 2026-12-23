@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import BrevBackend
 import CoreGraphics
 import Foundation
 
@@ -353,6 +354,30 @@ enum ComposePresentation {
             prefix: String(localized: "Couldn't save draft:", bundle: .module),
             fallback: String(localized: "Couldn't save your draft.", bundle: .module),
             error: error
+        )
+    }
+
+    /// The account's own sentence says why it kept the draft, for example because another app changed it.
+    static func discardErrorMessage(for error: any Error) -> String {
+        if case MailBackendError.backendSpecific = error { return error.localizedDescription }
+        return String(localized: "Couldn't discard the draft.", bundle: .module)
+    }
+
+    /// The account's own explanation of why a reply sent without the composer was not confirmed as sent.
+    /// Nil when it only says that the account is unreachable, or names an internal ID.
+    static func replyFailureReason(for error: any Error) -> String? {
+        switch error {
+        case MailBackendError.notConnected, MailBackendError.network, MailBackendError.notFound: nil
+        default: (error as? any LocalizedError)?.errorDescription
+        }
+    }
+
+    /// Shown when Discard finds a version of the draft that this window never had,
+    /// for example from another mail app.
+    static var discardKeptOtherVersionMessage: String {
+        String(
+            localized: "This draft was changed elsewhere, so it was not deleted. Anything you save here becomes a separate draft.",
+            bundle: .module
         )
     }
 

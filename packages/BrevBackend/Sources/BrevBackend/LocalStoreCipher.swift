@@ -50,6 +50,14 @@ public enum LocalStoreCipherError: Error, LocalizedError, Sendable, Equatable {
 public protocol LocalStoreKeyProviding: Sendable {
     /// Returns the 256-bit symmetric key, creating and persisting one if needed.
     func symmetricKey() throws -> SymmetricKey
+    /// False for a key that only lives in this process. Such a key can never prove
+    /// that the key of a store on disk was lost.
+    var isPersistent: Bool { get }
+}
+
+public extension LocalStoreKeyProviding {
+    /// Keys are expected to outlive the process unless a provider says otherwise.
+    var isPersistent: Bool { true }
 }
 
 /// In-memory `LocalStoreKeyProviding` backed by a fixed 256-bit `SymmetricKey`.
@@ -59,6 +67,9 @@ public final class StaticLocalStoreKeyProvider: LocalStoreKeyProviding, @uncheck
 
     private let key: SymmetricKey
 
+    /// False for `ephemeral()` keys.
+    public let isPersistent: Bool
+
     /// Creates a provider from an existing 256-bit `SymmetricKey`.
     public init(key: SymmetricKey) throws {
         let actualBytes = key.bitCount / 8
@@ -66,6 +77,7 @@ public final class StaticLocalStoreKeyProvider: LocalStoreKeyProviding, @uncheck
             throw LocalStoreCipherError.invalidKeyLength(expected: Self.keyByteCount, actual: actualBytes)
         }
         self.key = key
+        isPersistent = true
     }
 
     /// Creates a provider from raw 32-byte key material.
@@ -74,15 +86,17 @@ public final class StaticLocalStoreKeyProvider: LocalStoreKeyProviding, @uncheck
             throw LocalStoreCipherError.invalidKeyLength(expected: Self.keyByteCount, actual: rawKeyData.count)
         }
         key = SymmetricKey(data: rawKeyData)
+        isPersistent = true
     }
 
-    private init(validatedKey: SymmetricKey) {
-        key = validatedKey
+    private init(ephemeralKey: SymmetricKey) {
+        key = ephemeralKey
+        isPersistent = false
     }
 
     /// Creates a provider with a freshly generated random in-memory 256-bit key.
     public static func ephemeral() -> StaticLocalStoreKeyProvider {
-        StaticLocalStoreKeyProvider(validatedKey: SymmetricKey(size: .bits256))
+        StaticLocalStoreKeyProvider(ephemeralKey: SymmetricKey(size: .bits256))
     }
 
     /// Returns the fixed 256-bit symmetric key.
@@ -262,6 +276,17 @@ public struct LocalStoreCipher: Sendable {
     /// True when this cipher resolves keys from the persistent device-only Keychain.
     var usesDeviceKeychain: Bool {
         keyProvider is KeychainLocalStoreKeyProvider
+    }
+
+    /// True when the key outlives the process, so a mismatch says something about the store.
+    var hasPersistentKey: Bool {
+        keyProvider.isPersistent
+    }
+
+    /// One-way value that identifies the key without revealing it.
+    func keyFingerprint() throws -> Data {
+        let purpose = Data("eu.brevmail.local-store-key-fingerprint.v1".utf8)
+        return try Data(HMAC<SHA256>.authenticationCode(for: purpose, using: keyProvider.symmetricKey()))
     }
 
     /// Creates a cipher backed by `keyProvider`.

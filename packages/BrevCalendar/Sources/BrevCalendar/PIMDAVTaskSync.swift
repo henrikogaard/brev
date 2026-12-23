@@ -104,10 +104,9 @@ public struct PIMDAVTaskSync: Sendable {
             throw PIMTaskSyncError.invalidResponse
         }
 
-        let report = PIMDAVSyncReportParser.parse(
-            data,
-            relativeTo: collectionURL
-        )
+        guard let report = PIMDAVSyncReportParser.parse(
+            data, relativeTo: collectionURL, kind: .calendar
+        ) else { throw PIMTaskSyncError.invalidResponse }
         var result = PIMTaskSyncResult(
             removedItemKeys: report.removedHrefs,
             nextCursorToken: report.syncToken ?? cursorToken,
@@ -116,11 +115,11 @@ public struct PIMDAVTaskSync: Sendable {
 
         var needsFetch: [String] = []
         for member in report.members {
-            guard let href = member.href else { continue }
-            if let calendarData = member.calendarData {
+            let href = member.href
+            if let calendarData = member.payload {
                 result.tasks.append(
-                    contentsOf: mapCalendarData(
-                        calendarData,
+                    contentsOf: Self.records(
+                        from: calendarData,
                         href: href,
                         etag: member.etag,
                         collection: collection,
@@ -174,13 +173,12 @@ public struct PIMDAVTaskSync: Sendable {
             throw PIMTaskSyncError.invalidResponse
         }
 
-        let report = PIMDAVSyncReportParser.parse(
-            data,
-            relativeTo: collectionURL
-        )
+        guard let report = PIMDAVSyncReportParser.parse(
+            data, relativeTo: collectionURL, kind: .calendar
+        ) else { throw PIMTaskSyncError.invalidResponse }
         var listed: [String: String] = [:]
         for member in report.members {
-            guard let href = member.href else { continue }
+            let href = member.href
             listed[href] = member.etag ?? ""
         }
 
@@ -233,17 +231,16 @@ public struct PIMDAVTaskSync: Sendable {
             )
             switch response.statusCode {
             case 207:
-                let report = PIMDAVSyncReportParser.parse(
-                    data,
-                    relativeTo: collectionURL
-                )
+                guard let report = PIMDAVSyncReportParser.parse(
+                    data, relativeTo: collectionURL, kind: .calendar, requestedHrefs: chunk
+                ) else { throw PIMTaskSyncError.invalidResponse }
                 for member in report.members {
-                    guard let href = member.href,
-                          let calendarData = member.calendarData
+                    let href = member.href
+                    guard let calendarData = member.payload
                     else { continue }
                     tasks.append(
-                        contentsOf: mapCalendarData(
-                            calendarData,
+                        contentsOf: Self.records(
+                            from: calendarData,
                             href: href,
                             etag: member.etag,
                             collection: collection,
@@ -265,8 +262,8 @@ public struct PIMDAVTaskSync: Sendable {
     /// Parses one calendar-data payload into one record per VTODO.
     /// A DAV task resource holds exactly one VTODO; extra components
     /// still map so nothing is silently dropped.
-    private func mapCalendarData(
-        _ calendarData: String,
+    static func records(
+        from calendarData: String,
         href: String,
         etag: String?,
         collection: PIMCollection,
@@ -283,6 +280,7 @@ public struct PIMDAVTaskSync: Sendable {
                 providerItemKey: href,
                 providerVersion: etag,
                 uid: parsed.uid,
+                recurrenceID: parsed.recurrenceID,
                 title: parsed.summary,
                 notes: parsed.description,
                 due: parsed.due,

@@ -21,13 +21,6 @@ struct ComposeRestoredDraft: Sendable {
 }
 
 enum ComposeDraftRestoration {
-    /// A server-only edit has a synthetic local ID until its first save.
-    /// A fresh editor has neither a provider draft nor anything staged to delete.
-    static func discardID(for draft: Draft, isServerSourced: Bool, hasLocalCopy: Bool) -> String? {
-        if hasLocalCopy { return draft.id }
-        return isServerSourced ? draft.remoteID : nil
-    }
-
     static func resolveExisting(
         draft: Draft,
         isServerSourced: Bool = false,
@@ -45,7 +38,12 @@ enum ComposeDraftRestoration {
             canonical = try await backend.draft(for: draft.remoteID ?? draft.id)
         }
         // ADR-0093: a server-sourced open excuses a missing copy, never a different one.
-        guard canonical == draft || (isServerSourced && canonical == nil) else {
+        // Swift equality alone accepts distinct Unicode spellings of the subject and HTML.
+        let matches = canonical.map {
+            $0 == draft && $0.subject.utf16.elementsEqual(draft.subject.utf16)
+                && $0.htmlBody.utf16.elementsEqual(draft.htmlBody.utf16)
+        }
+        guard matches ?? isServerSourced else {
             throw MailBackendError.backendSpecific(message: recoveryUnavailableMessage)
         }
         try Task.checkCancellation()
@@ -148,7 +146,21 @@ enum ComposeDraftRestoration {
                     throw MailBackendError.backendSpecific(message: unavailableMessage)
                 }
             } else if header.hasAttachments {
-                throw MailBackendError.backendSpecific(message: unavailableMessage)
+                // The row can be older than the draft, which may have lost its files in another app since.
+                let current = await backend.extensionService(CachedMessageHeaderProviding.self)?
+                    .cachedMessageHeader(messageID: header.id, folderID: header.folderID)
+                var hasNoFiles = current?.hasAttachments == false
+                if !hasNoFiles, let service = backend.extensionService(LocalDraftAttachmentProviding.self) {
+                    // The server can also still have a file that was removed here in a save that failed. The backend
+                    // answers only for a draft that is stored here in full.
+                    let files = if let sourceID {
+                        try? await service.localDraftAttachments(for: staged, sourceID: sourceID)
+                    } else {
+                        try? await service.localDraftAttachments(for: staged)
+                    }
+                    hasNoFiles = files?.isEmpty == true
+                }
+                guard hasNoFiles else { throw MailBackendError.backendSpecific(message: unavailableMessage) }
             }
             if let message = validationError(draft: staged, attachments: attachments) {
                 throw MailBackendError.backendSpecific(message: message)

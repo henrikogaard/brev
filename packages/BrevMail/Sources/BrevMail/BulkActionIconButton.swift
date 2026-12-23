@@ -51,9 +51,8 @@ struct BulkActionIconButton: View {
                 .frame(minWidth: hitSize, minHeight: hitSize)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .brevPlainButtonStyle()
         .disabled(isDisabled)
-        .opacity(isDisabled ? 0.45 : 1)
         .accessibilityLabel(label)
         .help(label)
     }

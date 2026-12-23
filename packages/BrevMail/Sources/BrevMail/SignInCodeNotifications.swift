@@ -196,7 +196,8 @@ public protocol SignInCodeNotificationScheduling: AnyObject {
 /// Redacted from default logging/mirrors so magic-link destinations stay memory-only.
 public struct SignInCodeLinkConfirmation: Identifiable, Equatable, Sendable,
     CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
-    public var id: String { "\(accountID):\(messageID)" }
+    /// Distinct even when the same message is presented again.
+    public let id = UUID()
     public let accountID: String
     public let messageID: String
     /// The folder the message arrived in, used only for the after-use action.
@@ -285,6 +286,7 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
     }
 
     private struct StoredEntry {
+        let id = UUID()
         let presentation: SignInCodePresentation
         let recordedAt: Date
         let identifier: String
@@ -306,9 +308,19 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
     public typealias BackgroundReextractor = @MainActor (NotificationMailRoute) async -> SignInCodePresentation?
 
     /// Foreground link confirmation waiting for the user to verify the real host.
-    public var pendingLinkConfirmation: SignInCodeLinkConfirmation?
+    public var pendingLinkConfirmation: SignInCodeLinkConfirmation? { pendingLink?.confirmation }
+
+    private struct PendingLink {
+        let confirmation: SignInCodeLinkConfirmation
+        let sender: SignInCodePresentation.ReplacementSender?
+        let recordedAt: Date
+    }
+
+    private var pendingLink: PendingLink?
+    @ObservationIgnored private var linkExpiry: Task<Void, Never>?
 
     private var entries: [EntryKey: StoredEntry] = [:]
+    @ObservationIgnored private var pendingPosts: [UUID: Task<Void, Never>] = [:]
     private let scheduler: any SignInCodeNotificationScheduling
     private let pasteboard: any SignInCodePasteboardWriting
     private let settings: () -> SignInCodeSettings
@@ -362,19 +374,25 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
             messageID: presentation.messageID
         )
 
+        if let pendingLink, pendingLink.confirmation.accountID == presentation.accountID,
+           pendingLink.confirmation.messageID == presentation.messageID
+           || (pendingLink.sender != nil && pendingLink.sender == presentation.replacementSender) {
+            clearPendingLinkConfirmation(id: pendingLink.confirmation.id)
+        }
+
         var replacedIdentifiers: [String] = []
-        let normalizedSender = presentation.sender.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !normalizedSender.isEmpty {
+        if let normalizedSender = presentation.replacementSender {
             let duplicateKeys = entries.compactMap { existingKey, entry -> EntryKey? in
                 guard existingKey != key,
                       existingKey.accountID == presentation.accountID,
-                      entry.presentation.sender.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedSender
+                      entry.presentation.replacementSender == normalizedSender
                 else { return nil }
                 return existingKey
             }
             for duplicateKey in duplicateKeys {
                 if let removed = entries.removeValue(forKey: duplicateKey) {
                     replacedIdentifiers.append(removed.identifier)
+                    removeProvenance(accountID: duplicateKey.accountID, messageID: duplicateKey.messageID)
                 }
             }
         }
@@ -383,15 +401,31 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
         }
 
         let anchorDate = presentation.receivedAt ?? now()
-        entries[key] = StoredEntry(
+        let entry = StoredEntry(
             presentation: presentation,
             recordedAt: anchorDate,
             identifier: identifier
         )
+        entries[key] = entry
         recordProvenance(accountID: presentation.accountID, messageID: presentation.messageID, recordedAt: anchorDate)
         let payload = SignInCodeNotificationPolicy.contentPayload(for: presentation)
-        Task { [scheduler] in
+        let postID = entry.id
+        pendingPosts[postID] = Task { [weak self, scheduler] in
+            defer { self?.pendingPosts[postID] = nil }
+            guard self?.entries[key]?.id == postID else { return }
             await scheduler.postSignInNotification(identifier: identifier, payload: payload)
+            // Authorization or delivery can suspend while the entry is replaced, used or dismissed.
+            // A newer entry with the same key owns the same system notification identifier.
+            if let self, entries[key] == nil {
+                scheduler.removeSignInNotifications(withIdentifiers: [identifier])
+            }
+        }
+    }
+
+    /// Wait for scheduled posts without relying on task scheduling order in tests.
+    func settlePosts() async {
+        for post in Array(pendingPosts.values) {
+            await post.value
         }
     }
 
@@ -404,8 +438,8 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
         }
         entries = entries.filter { $0.key.accountID != accountID }
         removeProvenance(forAccountID: accountID)
-        if pendingLinkConfirmation?.accountID == accountID {
-            pendingLinkConfirmation = nil
+        if let pendingLinkConfirmation, pendingLinkConfirmation.accountID == accountID {
+            clearPendingLinkConfirmation(id: pendingLinkConfirmation.id)
         }
         if !identifiersToRemove.isEmpty {
             scheduler.removeSignInNotifications(withIdentifiers: identifiersToRemove)
@@ -419,6 +453,10 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
     /// and reconciles delivered sign-in notifications left over from a previous process.
     public func pruneExpired(at referenceDate: Date? = nil) {
         let current = referenceDate ?? now()
+        if let pendingLink,
+           current.timeIntervalSince(pendingLink.recordedAt) >= SignInCodeNotificationPolicy.freshnessWindow {
+            clearPendingLinkConfirmation(id: pendingLink.confirmation.id)
+        }
         var expiredKeys: [EntryKey] = []
         var expiredIdentifiers: [String] = []
         for (key, entry) in entries
@@ -454,43 +492,56 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
         }
     }
 
+    /// Consume only the notification that started this action. A cold wake must still have
+    /// a fresh delivery record when the provider finishes rechecking the message.
+    private func takePresentation(
+        for route: NotificationMailRoute,
+        enabled: KeyPath<SignInCodeSettings.AccountOverride, Bool>
+    ) async -> (presentation: SignInCodePresentation, recordedAt: Date)? {
+        let key = EntryKey(accountID: route.accountID, messageID: route.messageID)
+        let entryID = entries[key]?.id
+        defer {
+            if entries[key]?.id == entryID {
+                entries.removeValue(forKey: key)
+                removeProvenance(accountID: route.accountID, messageID: route.messageID)
+                let identifier = SignInCodeNotificationPolicy.notificationIdentifier(
+                    accountID: route.accountID, messageID: route.messageID
+                )
+                scheduler.removeSignInNotifications(withIdentifiers: [identifier])
+            }
+        }
+        guard settings().accountOverride(for: route.accountID)[keyPath: enabled] else { return nil }
+        pruneExpired()
+        if let entry = entries[key] { return (entry.presentation, entry.recordedAt) }
+        guard let provenance = loadActiveProvenance(at: now()).first(where: {
+            $0.accountID == key.accountID && $0.messageID == key.messageID
+        }),
+            let presentation = await backgroundReextractor?(route),
+            presentation.accountID == key.accountID, presentation.messageID == key.messageID,
+            entries[key] == nil,
+            loadActiveProvenance(at: now()).contains(provenance),
+            settings().accountOverride(for: route.accountID)[keyPath: enabled] else { return nil }
+        let receipt = min(provenance.recordedAt, presentation.receivedAt ?? provenance.recordedAt)
+        guard now().timeIntervalSince(receipt) < SignInCodeNotificationPolicy.freshnessWindow else { return nil }
+        // On a cold launch the old sender is unknown until re-extraction finishes.
+        if let sender = presentation.replacementSender {
+            if entries.values.contains(where: {
+                $0.presentation.accountID == key.accountID && $0.presentation.replacementSender == sender
+                    && $0.recordedAt >= receipt
+            }) { return nil }
+            if let pendingLink, pendingLink.confirmation.accountID == key.accountID,
+               pendingLink.sender == sender, pendingLink.recordedAt >= receipt { return nil }
+        }
+        return (presentation, receipt)
+    }
+
     /// Handles the biometric-gated `Copy code` notification action without foregrounding.
     /// Rechecks per-account consent and the 10-minute freshness window before writing
     /// to the concealed, 60-second-expiring local pasteboard. Always removes the delivered
     /// notification immediately.
     @discardableResult
     public func handleCopyCodeAction(route: NotificationMailRoute) async -> Bool {
-        let key = EntryKey(accountID: route.accountID, messageID: route.messageID)
-        let identifier = SignInCodeNotificationPolicy.notificationIdentifier(
-            accountID: route.accountID,
-            messageID: route.messageID
-        )
-        defer {
-            entries.removeValue(forKey: key)
-            removeProvenance(accountID: route.accountID, messageID: route.messageID)
-            scheduler.removeSignInNotifications(withIdentifiers: [identifier])
-        }
-
-        guard settings().accountOverride(for: route.accountID).codesEnabled else {
-            return false
-        }
-
-        let current = now()
-        pruneExpired(at: current)
-
-        let presentation: SignInCodePresentation?
-        if let entry = entries[key],
-           current.timeIntervalSince(entry.recordedAt) < SignInCodeNotificationPolicy.freshnessWindow {
-            presentation = entry.presentation
-        } else if let reextractor = backgroundReextractor {
-            presentation = await reextractor(route)
-        } else {
-            presentation = nil
-        }
-
-        // Recheck consent after any async re-extraction.
-        guard settings().accountOverride(for: route.accountID).codesEnabled,
-              let presentation,
+        guard let (presentation, _) = await takePresentation(for: route, enabled: \.codesEnabled),
               case .code(let code) = presentation.content
         else { return false }
 
@@ -509,37 +560,7 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
     /// so Brev displays the real destination host first (ADR-0088 Decision 6).
     @discardableResult
     public func handleOpenLinkAction(route: NotificationMailRoute) async -> SignInCodeLinkConfirmation? {
-        let key = EntryKey(accountID: route.accountID, messageID: route.messageID)
-        let identifier = SignInCodeNotificationPolicy.notificationIdentifier(
-            accountID: route.accountID,
-            messageID: route.messageID
-        )
-        defer {
-            entries.removeValue(forKey: key)
-            removeProvenance(accountID: route.accountID, messageID: route.messageID)
-            scheduler.removeSignInNotifications(withIdentifiers: [identifier])
-        }
-
-        guard settings().accountOverride(for: route.accountID).linksEnabled else {
-            return nil
-        }
-
-        let current = now()
-        pruneExpired(at: current)
-
-        let presentation: SignInCodePresentation?
-        if let entry = entries[key],
-           current.timeIntervalSince(entry.recordedAt) < SignInCodeNotificationPolicy.freshnessWindow {
-            presentation = entry.presentation
-        } else if let reextractor = backgroundReextractor {
-            presentation = await reextractor(route)
-        } else {
-            presentation = nil
-        }
-
-        // Recheck consent after any async re-extraction.
-        guard settings().accountOverride(for: route.accountID).linksEnabled,
-              let presentation,
+        guard let (presentation, receipt) = await takePresentation(for: route, enabled: \.linksEnabled),
               case .link(let destination, let host) = presentation.content
         else { return nil }
 
@@ -553,25 +574,45 @@ public final class SignInCodeNotificationPresenter: SignInCodePresenting,
             host: host
         )
         guard confirmation.destinationURL != nil else { return nil }
-        pendingLinkConfirmation = confirmation
+        let remaining = SignInCodeNotificationPolicy.freshnessWindow - now().timeIntervalSince(receipt)
+        guard remaining > 0 else { return nil }
+        linkExpiry?.cancel()
+        pendingLink = PendingLink(confirmation: confirmation, sender: presentation.replacementSender, recordedAt: receipt)
+        let id = confirmation.id
+        linkExpiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(remaining))
+            guard !Task.isCancelled else { return }
+            self?.clearPendingLinkConfirmation(id: id)
+        }
         return confirmation
     }
 
-    /// Reports that the person confirmed opening the link, so the after-use action can run.
-    /// On iPhone the system does not say whether the browser opened, so "used" means
-    /// the person tapped Open.
-    public func noteLinkOpened(_ confirmation: SignInCodeLinkConfirmation) async {
-        await onUsed?(SignInCodeUsedMessage(
+    /// Consumes the currently displayed confirmation once, before handing its URL to the browser.
+    /// On iPhone the after-use action follows an explicit Open tap.
+    @discardableResult
+    public func openConfirmedLink(_ confirmation: SignInCodeLinkConfirmation, open: (URL) -> Void) -> Bool {
+        guard let pendingLink, pendingLink.confirmation.id == confirmation.id else { return false }
+        clearPendingLinkConfirmation(id: confirmation.id)
+        guard settings().accountOverride(for: confirmation.accountID).linksEnabled,
+              now().timeIntervalSince(pendingLink.recordedAt) < SignInCodeNotificationPolicy.freshnessWindow,
+              let url = pendingLink.confirmation.destinationURL else { return false }
+        let used = SignInCodeUsedMessage(
             accountID: confirmation.accountID,
             messageID: confirmation.messageID,
             folderID: confirmation.folderID,
             sourceID: confirmation.sourceID
-        ))
+        )
+        open(url)
+        if let onUsed { Task { await onUsed(used) } }
+        return true
     }
 
-    /// Clears the pending foreground link confirmation after the user opens or cancels it.
-    public func clearPendingLinkConfirmation() {
-        pendingLinkConfirmation = nil
+    /// Dismisses only the alert that initiated the action.
+    public func clearPendingLinkConfirmation(id: UUID) {
+        guard pendingLink?.confirmation.id == id else { return }
+        linkExpiry?.cancel()
+        linkExpiry = nil
+        pendingLink = nil
     }
 
     private func loadAllProvenance() -> [ProvenanceRecord] {

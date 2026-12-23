@@ -108,10 +108,14 @@ public protocol GmailAPITransporting: Sendable {
     func updateDraft(id: String, rawMIME: String, threadID: String?) async throws -> GmailDraft
     /// Lists Gmail drafts with their message identifiers.
     func listDrafts(maxResults: Int, pageToken: String?) async throws -> GmailDraftPage
+    /// Looks up a Gmail draft and the message it holds, without the message's content.
+    func getDraft(id: String) async throws -> GmailDraft
     /// Deletes a Gmail draft.
     func deleteDraft(id: String) async throws
     /// Sends an existing Gmail draft.
     func sendDraft(id: String) async throws -> GmailMessage
+    /// Sends the current composer content and consumes the saved draft in one request.
+    func sendDraft(id: String, rawMIME: String, threadID: String?) async throws -> GmailMessage
     /// Sends raw MIME through Gmail.
     func sendMessage(rawMIME: String, threadID: String?) async throws -> GmailMessage
     /// Lists send-as aliases and signatures.
@@ -119,6 +123,11 @@ public protocol GmailAPITransporting: Sendable {
 }
 
 public extension GmailAPITransporting {
+    /// A transport that cannot send edits must never deliver the older saved message.
+    func sendDraft(id _: String, rawMIME _: String, threadID _: String?) async throws -> GmailMessage {
+        throw GmailAPIError.invalidRequest
+    }
+
     /// Custom transports default to no provider pause.
     var retryAvailableAt: Date? { nil }
 
@@ -206,6 +215,9 @@ public struct GmailAPITransportConfiguration: Sendable, Equatable {
     public var retryBaseDelay: TimeInterval
     /// Maximum in-request wait. Longer provider delays defer work to a later sync.
     public var retryMaxDelay: TimeInterval
+    /// Minimum spacing between consecutive HTTP batch requests so multi-batch
+    /// syncs stay below Gmail's 250 quota units/second per-user ceiling.
+    public var minBatchInterval: TimeInterval
 
     /// Creates transport configuration.
     public init(
@@ -214,7 +226,8 @@ public struct GmailAPITransportConfiguration: Sendable, Equatable {
         maxAttachmentResponseBytes: Int? = nil,
         maxRetryAttempts: Int = 3,
         retryBaseDelay: TimeInterval = 0.5,
-        retryMaxDelay: TimeInterval = 30
+        retryMaxDelay: TimeInterval = 30,
+        minBatchInterval: TimeInterval = 0.6
     ) {
         self.baseURL = baseURL
         self.maxResponseBytes = max(1, maxResponseBytes ?? 4 * 1024 * 1024)
@@ -223,6 +236,7 @@ public struct GmailAPITransportConfiguration: Sendable, Equatable {
         self.maxRetryAttempts = max(1, maxRetryAttempts)
         self.retryBaseDelay = max(0, retryBaseDelay)
         self.retryMaxDelay = max(0, retryMaxDelay)
+        self.minBatchInterval = max(0, minBatchInterval)
     }
 }
 
@@ -373,7 +387,7 @@ public enum GmailAPIError: Error, Sendable, Equatable, LocalizedError, IMAPFallb
         case .malformedResponse: return String(localized: "Gmail returned data Brev could not read.", bundle: .module)
         case .transportFailure: return String(localized: "Brev could not reach Gmail.", bundle: .module)
         case .ambiguousSendOutcome: return String(
-                localized: "Gmail may have received the message, but Brev did not receive confirmation.",
+                localized: "The message may have been delivered, but Gmail did not confirm it. Check Sent before trying again.",
                 bundle: .module
             )
         case .ambiguousDraftWriteOutcome: return String(
@@ -395,7 +409,7 @@ public final class URLSessionGmailAPIHTTPExecutor: GmailAPIHTTPExecutor, @unchec
 
     /// Executes a request through URLSession.
     public func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try await session.data(for: request)
+        try await session.dataReportingLostAnswer(for: request)
     }
 }
 
@@ -495,6 +509,26 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
     /// The account connector gives all Gmail clients for one account the same transport.
     public var retryAvailableAt: Date? { activePause?.until }
 
+    var batchMinInterval: TimeInterval { configuration.minBatchInterval }
+    var batchRetryBaseDelay: TimeInterval { configuration.retryBaseDelay }
+    var batchRetryMaxDelay: TimeInterval { configuration.retryMaxDelay }
+
+    func currentDate() -> Date { now() }
+
+    func activePauseError() -> GmailAPIError? { activePause?.error }
+
+    func recordRateLimitPause(delay: TimeInterval, error: GmailAPIError) {
+        deferRequests(for: delay, error: error)
+    }
+
+    func sleepForBackoff(_ seconds: TimeInterval) async throws {
+        guard seconds > 0 else {
+            try Task.checkCancellation()
+            return
+        }
+        try await sleep(UInt64(seconds * 1_000_000_000))
+    }
+
     private var activePause: (until: Date, error: GmailAPIError)? {
         let instant = now()
         return pauseLock.withLock {
@@ -503,12 +537,22 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
         }
     }
 
-    private func deferRequests(for delay: TimeInterval, error: GmailAPIError) {
-        guard delay > 0 else { return }
+    @discardableResult
+    private func deferRequests(for delay: TimeInterval, error: GmailAPIError) -> Date? {
+        guard delay > 0 else { return nil }
         let until = now().addingTimeInterval(delay)
         pauseLock.withLock {
             if let pause, pause.until >= until { return }
             pause = (until, error)
+        }
+        return until
+    }
+
+    private func clearOwnPauseIfMatching(_ ownUntil: Date) {
+        pauseLock.withLock {
+            if let pause, pause.until == ownUntil {
+                self.pause = nil
+            }
         }
     }
 
@@ -550,6 +594,10 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
         guard (200 ..< 300).contains(response.statusCode) else {
             let error = classify(response: response, body: result.0)
             let providerDelay = error.retryAfter ?? 0
+            if case .quotaExceeded(.dailyLimitExceeded, _) = error {
+                deferRequests(for: providerDelay > 0 ? providerDelay : 3600, error: error)
+                throw error
+            }
             let limited = response.statusCode == 429 || (response.statusCode == 403 && error.isRetryable)
             deferRequests(for: providerDelay > 0 ? providerDelay : (limited ? 30 : 0), error: error)
             throw error
@@ -588,37 +636,42 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
         let urlRequest = try makeURLRequest(for: request, accessToken: token)
         let canRetry = Self.isIdempotent(request)
         var attempt = 0
+        var ownRetryPauseUntil: Date?
         while true {
             try Task.checkCancellation()
-            if let pause = activePause { throw pause.error }
+            if let pause = activePause, ownRetryPauseUntil.map({ pause.until > $0 }) ?? true {
+                throw pause.error
+            }
             attempt += 1
             let result: (Data, URLResponse)
             do {
                 result = try await httpExecutor.data(for: urlRequest)
-            } catch let phase as GmailAPIRequestFailurePhase {
-                if phase == .postDispatch {
-                    if Self.isSendRequest(request) {
-                        throw GmailAPIError.ambiguousSendOutcome
-                    }
-                    if Self.isDraftWriteRequest(request) {
-                        throw GmailAPIError.ambiguousDraftWriteOutcome
-                    }
-                }
-                throw GmailAPIError.transportFailure
             } catch {
-                // URLSession's ordinary offline/DNS errors are pre-dispatch
-                // from this seam; never call a send ambiguous without explicit
-                // post-dispatch evidence.
+                if Self.mayHaveReachedGmail(error) {
+                    if Self.isSendRequest(request) { throw GmailAPIError.ambiguousSendOutcome }
+                    if Self.isDraftWriteRequest(request) { throw GmailAPIError.ambiguousDraftWriteOutcome }
+                }
                 throw GmailAPIError.transportFailure
             }
 
             guard let response = result.1 as? HTTPURLResponse else {
+                if Self.isSendRequest(request) { throw GmailAPIError.ambiguousSendOutcome }
                 throw GmailAPIError.invalidResponse
             }
             let success = (200 ..< 300).contains(response.statusCode)
             let limit = isAttachment && success ? configuration.maxAttachmentResponseBytes : configuration.maxResponseBytes
+            // A gateway can fail after Gmail accepted the message.
+            let mayBeSent = Self.isSendRequest(request) && (success || response.statusCode >= 500)
+            if mayBeSent, response.statusCode == 202 || result.0.count > limit {
+                throw GmailAPIError.ambiguousSendOutcome
+            }
             guard result.0.count <= limit else { throw GmailAPIError.responseTooLarge(limit: limit) }
-            if success { return result.0 }
+            if success {
+                if let ownRetryPauseUntil {
+                    clearOwnPauseIfMatching(ownRetryPauseUntil)
+                }
+                return result.0
+            }
             let error = classify(response: response, body: result.0)
             let providerDelay = error.retryAfter ?? 0
             if case .quotaExceeded(.dailyLimitExceeded, _) = error {
@@ -628,24 +681,24 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
                 throw error
             }
             let limited = response.statusCode == 429 || (response.statusCode == 403 && error.isRetryable)
-            // Keep interactive requests responsive. Without a deadline a
-            // quota failure cools down the entire account before polling.
-            if limited, providerDelay == 0, configuration.retryBaseDelay > 0 {
-                deferRequests(for: 30, error: error)
-                throw error
-            }
+            let maxInRequestWait = min(2, configuration.retryMaxDelay)
             guard canRetry, error.isRetryable, attempt < configuration.maxRetryAttempts,
-                  providerDelay <= min(2, configuration.retryMaxDelay) else {
+                  providerDelay <= maxInRequestWait else {
                 deferRequests(for: providerDelay > 0 ? providerDelay : (limited ? 30 : 0), error: error)
+                if mayBeSent { throw GmailAPIError.ambiguousSendOutcome }
                 throw error
             }
             let exponential = configuration.retryBaseDelay * pow(2, Double(attempt - 1))
-            let jitteredExponential = min(
-                configuration.retryMaxDelay,
-                max(0, jitter(exponential))
-            )
-            let delay = max(min(2, jitteredExponential), providerDelay)
-            if limited || providerDelay > 0 { deferRequests(for: delay, error: error) }
+            // Equal jitter keeps per-second rate-limit retries spaced past the
+            // exhausted 1-second quota window while spreading concurrent callers.
+            let rawDelay = limited ? exponential * 0.5 + jitter(exponential * 0.5) : jitter(exponential)
+            let jitteredExponential = min(configuration.retryMaxDelay, max(0, rawDelay))
+            let delay = max(min(maxInRequestWait, jitteredExponential), providerDelay)
+            if limited || providerDelay > 0 {
+                ownRetryPauseUntil = deferRequests(for: delay, error: error)
+            } else {
+                ownRetryPauseUntil = nil
+            }
             if delay > 0 {
                 try await sleep(UInt64(delay * 1_000_000_000))
             } else {
@@ -797,13 +850,18 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
 
     private func retryAfter(from response: HTTPURLResponse) -> TimeInterval? {
         guard let value = response.value(forHTTPHeaderField: "Retry-After") else { return nil }
-        if let seconds = TimeInterval(value), seconds.isFinite, seconds >= 0 { return seconds }
+        return Self.parseRetryAfter(value, now: now())
+    }
+
+    static func parseRetryAfter(_ value: String, now: Date) -> TimeInterval? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let seconds = TimeInterval(trimmed), seconds.isFinite, seconds >= 0 { return seconds }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
-        if let date = formatter.date(from: value) {
-            return max(0, date.timeIntervalSince(now()))
+        if let date = formatter.date(from: trimmed) {
+            return max(0, date.timeIntervalSince(now))
         }
         return nil
     }
@@ -826,6 +884,24 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
 
     private static func pathComponent(_ value: String) -> String {
         GmailAPIPathComponentEncoder.encode(value)
+    }
+
+    /// Failures that happen before Gmail can act on a request. Any other one leaves the outcome open.
+    private static let undispatchedErrorCodes: Set<URLError.Code> = [
+        .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive,
+        .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost,
+        .badURL, .unsupportedURL, .appTransportSecurityRequiresSecureConnection,
+        .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+        .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
+        .clientCertificateRequired, .clientCertificateRejected
+    ]
+
+    private static func mayHaveReachedGmail(_ error: any Error) -> Bool {
+        switch error {
+        case let phase as GmailAPIRequestFailurePhase: phase == .postDispatch
+        case let error as URLError: !undispatchedErrorCodes.contains(error.code)
+        default: true
+        }
     }
 
     private static func isSendRequest(_ request: GmailAPIRequest) -> Bool {
@@ -851,6 +927,21 @@ public final class GmailAPITransport: GmailAPITransporting, @unchecked Sendable 
 // protocol's defaults answered every one of those calls with `invalidRequest`.
 // The typed client already builds the requests, so the transport delegates to it.
 public extension GmailAPITransport {
+    /// Loads many messages through Gmail's HTTP batch endpoint.
+    func getMessages(
+        messageIDs: [String],
+        format: GmailMessageFormat,
+        metadataHeaders: [String],
+        maxConcurrentRequests: Int
+    ) async throws -> [String: Result<GmailMessage, GmailAPIError>] {
+        try await GmailAPIClient(transport: self).getMessages(
+            ids: messageIDs,
+            format: format,
+            metadataHeaders: metadataHeaders,
+            maxConcurrentRequests: maxConcurrentRequests
+        )
+    }
+
     /// Creates a Gmail draft from raw MIME source.
     func createDraft(rawMIME: String, threadID: String? = nil) async throws -> GmailDraft {
         try await GmailAPIClient(transport: self).createDraft(rawMIME: rawMIME, threadID: threadID)
@@ -866,6 +957,11 @@ public extension GmailAPITransport {
         try await GmailAPIClient(transport: self).listDrafts(maxResults: maxResults, pageToken: pageToken)
     }
 
+    /// Looks up a Gmail draft and the message it holds, without the message's content.
+    func getDraft(id: String) async throws -> GmailDraft {
+        try await GmailAPIClient(transport: self).getDraft(id: id)
+    }
+
     /// Deletes a Gmail draft.
     func deleteDraft(id: String) async throws {
         try await GmailAPIClient(transport: self).deleteDraft(id: id)
@@ -874,6 +970,11 @@ public extension GmailAPITransport {
     /// Sends an existing Gmail draft.
     func sendDraft(id: String) async throws -> GmailMessage {
         try await GmailAPIClient(transport: self).sendDraft(id: id)
+    }
+
+    /// Sends a saved draft with the final recipients, body and attachments.
+    func sendDraft(id: String, rawMIME: String, threadID: String?) async throws -> GmailMessage {
+        try await GmailAPIClient(transport: self).sendDraft(id: id, rawMIME: rawMIME, threadID: threadID)
     }
 
     /// Sends raw MIME through Gmail.

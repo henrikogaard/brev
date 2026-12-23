@@ -35,7 +35,8 @@ let package = Package(
         .testTarget(
             name: "BrevSyncEngineTests",
             dependencies: ["BrevSyncEngine"],
-            path: "Tests/BrevSyncEngineTests"
+            path: "Tests/BrevSyncEngineTests",
+            resources: [.copy("Fixtures")]
         )
     ]
 )

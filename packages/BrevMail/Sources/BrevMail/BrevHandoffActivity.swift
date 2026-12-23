@@ -450,4 +450,78 @@ extension View {
             BrevHandoffActivity.populate(activity, with: payload)
         }
     }
+
+    /// Coalesces Continuity Handoff `NSUserActivity` serialization during active compose typing
+    /// so individual keystrokes do not scan/truncate 16 KB draft bodies or dirty `useractivityd`.
+    func brevComposeHandoff<Revision: Equatable>(
+        revision: Revision,
+        backend: any MailBackend,
+        makePayload: @escaping () -> HandoffComposePayload?
+    ) -> some View {
+        modifier(
+            DebouncedComposeHandoffModifier(
+                revision: revision,
+                backend: backend,
+                makePayload: makePayload
+            )
+        )
+    }
+}
+
+private struct DebouncedComposeHandoffModifier<Revision: Equatable>: ViewModifier {
+    private final class PopulatedCache {
+        weak var activity: NSUserActivity?
+        var payload: HandoffComposePayload?
+    }
+
+    let revision: Revision
+    let backend: any MailBackend
+    let makePayload: () -> HandoffComposePayload?
+
+    @State private var activePayload: HandoffComposePayload?
+    @State private var debounceTask: Task<Void, Never>?
+    @State private var populatedCache = PopulatedCache()
+
+    func body(content: Content) -> some View {
+        let isAllowed = BrevHandoffActivity.isAdvertisingAllowed(
+            accountBackendIdentifier: backend.account.backendIdentifier
+        )
+        let isActive = activePayload != nil && isAllowed
+        content
+            .onAppear {
+                guard isAllowed else {
+                    activePayload = nil
+                    return
+                }
+                activePayload = makePayload()
+            }
+            .onChange(of: revision) { _, _ in
+                debounceTask?.cancel()
+                guard isAllowed else {
+                    if activePayload != nil { activePayload = nil }
+                    return
+                }
+                debounceTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(500))
+                    guard !Task.isCancelled else { return }
+                    let next = makePayload()
+                    if next != activePayload {
+                        activePayload = next
+                    }
+                }
+            }
+            .onDisappear {
+                debounceTask?.cancel()
+                debounceTask = nil
+            }
+            .userActivity(BrevHandoffActivity.composeType, isActive: isActive) { activity in
+                guard let payload = activePayload else { return }
+                if populatedCache.activity === activity, populatedCache.payload == payload {
+                    return
+                }
+                BrevHandoffActivity.populate(activity, with: payload)
+                populatedCache.activity = activity
+                populatedCache.payload = payload
+            }
+    }
 }

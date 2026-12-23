@@ -252,6 +252,82 @@ struct GmailAccountConnectorTests {
         #expect(await tokens.token(for: accountID) != nil)
     }
 
+    @Test("account removal revokes the stored Google OAuth token after local cleanup succeeds")
+    func removalRevokesGoogleTokenAfterLocalCleanup() async throws {
+        let configurations = InMemoryGmailAccountConfigurationStore()
+        let tokens = InMemoryTokenStore()
+        let store = InMemoryGmailAccountStore()
+        let revokedTokens = RecordedRevocations()
+        let accountID = "gmail-api:revoke-success"
+        try await configurations.setConfiguration(
+            GoogleOAuthAccountConfiguration(
+                subject: "revoke-success",
+                email: "revoke@example.com",
+                platform: .macOS,
+                providerMode: .gmailAPI
+            )
+        )
+        let savedToken = Token(
+            accessToken: "access-1",
+            refreshToken: "refresh-1",
+            expiresAt: .distantFuture
+        )
+        await tokens.setToken(savedToken, for: accountID)
+        let connector = GmailAccountConnector(
+            configurationStore: configurations,
+            tokenStore: tokens,
+            storeFactory: { _ in store },
+            transportFactory: { _, _ in StubGmailTransport() },
+            refresher: OAuthTokenRefresher(tokenStore: tokens),
+            platform: .macOS,
+            tokenRevoker: { token in
+                await revokedTokens.record(token)
+            }
+        )
+
+        try await connector.remove(accountID: accountID)
+
+        #expect(await tokens.token(for: accountID) == nil)
+        #expect(await configurations.configuration(for: accountID) == nil)
+        #expect(await revokedTokens.tokens == [savedToken])
+    }
+
+    @Test("account removal skips remote token revocation when local cleanup or Keychain deletion fails")
+    func removalSkipsRevocationWhenCleanupFails() async throws {
+        let configurations = InMemoryGmailAccountConfigurationStore()
+        let tokens = FailingClearTokenStore()
+        let revokedTokens = RecordedRevocations()
+        let accountID = "gmail-api:revoke-skipped"
+        try await configurations.setConfiguration(
+            GoogleOAuthAccountConfiguration(
+                subject: "revoke-skipped",
+                email: "skip@example.com",
+                platform: .macOS,
+                providerMode: .gmailAPI
+            )
+        )
+        await tokens.setToken(
+            Token(accessToken: "access", refreshToken: "refresh", expiresAt: .distantFuture),
+            for: accountID
+        )
+        let connector = GmailAccountConnector(
+            configurationStore: configurations,
+            tokenStore: tokens,
+            storeFactory: { _ in InMemoryGmailAccountStore() },
+            transportFactory: { _, _ in StubGmailTransport() },
+            refresher: OAuthTokenRefresher(tokenStore: tokens),
+            platform: .macOS,
+            tokenRevoker: { token in
+                await revokedTokens.record(token)
+            }
+        )
+
+        await #expect(throws: GmailAccountConnectorError.removalCleanupFailed) {
+            try await connector.remove(accountID: accountID)
+        }
+        #expect(await revokedTokens.tokens.isEmpty)
+    }
+
     private static func oauthResult() -> GoogleOAuthResult {
         GoogleOAuthResult(
             accessToken: "access",
@@ -405,6 +481,14 @@ private final class MockURLProtocol: URLProtocol, @unchecked Sendable {
             headerFields: ["Content-Type": "application/json"]
         )!
         return (Data(body.utf8), response)
+    }
+}
+
+private actor RecordedRevocations {
+    private(set) var tokens: [Token] = []
+
+    func record(_ token: Token) {
+        tokens.append(token)
     }
 }
 

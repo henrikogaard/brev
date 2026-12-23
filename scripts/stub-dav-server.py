@@ -9,6 +9,8 @@
 # Usage:
 #   scripts/stub-dav-server.py --port 8643 [--auth user:pass]
 #       [--seed dir-with-.ics/.vcf] [--log requests.log]
+#       [--extra-calendar name]
+#   Port 0 picks a free port. The first line of output names it.
 #
 # Control endpoints (never authed):
 #   GET  /__control/log            — request log so far
@@ -17,16 +19,20 @@
 #   POST /__control/expire-sync    — mark all issued sync-tokens expired;
 #                                    next sync-collection REPORT answers
 #                                    DAV:valid-sync-token so the client resyncs
+#   POST /__control/drop-next      — carry out the next PUT or DELETE, then
+#                                    close the connection without an answer
 #
 # Layout served:
 #   /                    — endpoint; PROPFIND exposes principal + home sets
 #   /principals/u/       — current-user-principal target
-#   /cal/u/              — calendar home set; /cal/u/main/ VEVENT+VTODO
+#   /cal/u/              — calendar home set; /cal/u/main/ VEVENT+VTODO,
+#                          and /cal/u/<name>/ with --extra-calendar
 #   /card/u/             — addressbook home set; /card/u/main/ addressbook
 
 import argparse
 import base64
 import json
+import socket
 import sys
 import threading
 import time
@@ -40,6 +46,8 @@ STATE = {
     "expired_epochs": set(),
     "auth": None,         # (user, pass) or None
     "log": [],            # request log lines
+    "calendars": ["main"],
+    "drop_next": False,   # commit the next write but never answer it
 }
 
 NS = (
@@ -80,18 +88,19 @@ def principal_props():
     )
 
 
-def collection_props(kind):
+def collection_props(kind, name="main"):
     if kind == "calendar":
+        title = "Stub Calendar" if name == "main" else name
         return (
             "<d:resourcetype><d:collection/><cal:calendar/></d:resourcetype>"
-            "<d:displayname>Stub Calendar</d:displayname>"
+            "<d:displayname>%s</d:displayname>"
             "<cal:supported-calendar-component-set>"
             '<cal:comp name="VEVENT"/><cal:comp name="VTODO"/>'
             "</cal:supported-calendar-component-set>"
             "<cs:getctag>ctag-cal-%d</cs:getctag>"
             "<d:sync-token>http://stub/sync/%d</d:sync-token>"
             "<ical:calendar-color>#3A7BD5</ical:calendar-color>"
-        ) % (STATE["sync_epoch"], STATE["sync_epoch"])
+        ) % (escape(title), STATE["sync_epoch"], STATE["sync_epoch"])
     return (
         "<d:resourcetype><d:collection/><card:addressbook/></d:resourcetype>"
         "<d:displayname>Stub Contacts</d:displayname>"
@@ -101,8 +110,12 @@ def collection_props(kind):
     ) % (STATE["sync_epoch"], STATE["sync_epoch"])
 
 
+def collection_names(kind):
+    return STATE["calendars"] if kind == "cal" else ["main"]
+
+
 def is_collection_path(path, kind):
-    return path.rstrip("/") == f"/{kind}/u/main"
+    return path.rstrip("/") in [f"/{kind}/u/{name}" for name in collection_names(kind)]
 
 
 def home_set(path):
@@ -160,6 +173,12 @@ class StubDAV(BaseHTTPRequestHandler):
     def _send(self, status, body=b"", content_type="application/xml; charset=utf-8", etag=None):
         if isinstance(body, str):
             body = body.encode()
+        if STATE["drop_next"] and self.command in ("PUT", "DELETE") and status < 300:
+            STATE["drop_next"] = False
+            self.close_connection = True
+            self.connection.shutdown(socket.SHUT_RDWR)
+            self._record(f"{status} (dropped)")
+            return
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
@@ -171,6 +190,8 @@ class StubDAV(BaseHTTPRequestHandler):
         self._record(status)
 
     def _reject_auth(self):
+        # See _control. Clients answer a challenge on the same connection.
+        self._read_body()
         self.send_response(401)
         self.send_header("WWW-Authenticate", 'Basic realm="stubdav"')
         self.send_header("Content-Length", "0")
@@ -186,13 +207,18 @@ class StubDAV(BaseHTTPRequestHandler):
     # -- control ----------------------------------------------------------
 
     def _control(self):
+        # Always read the body. On a kept-alive connection it would become the next request.
+        body = self._read_body()
         if self.path == "/__control/log":
             self._send(200, "\n".join(STATE["log"]) + "\n", "text/plain")
         elif self.path == "/__control/expire-sync":
             STATE["expired_epochs"].add(STATE["sync_epoch"])
             self._send(200, "ok\n", "text/plain")
+        elif self.path == "/__control/drop-next":
+            STATE["drop_next"] = True
+            self._send(200, "ok\n", "text/plain")
         elif self.path == "/__control/add" and self.command == "POST":
-            payload = json.loads(self._read_body() or b"{}")
+            payload = json.loads(body or b"{}")
             self._store(payload["href"], payload["body"])
             self._send(200, "ok\n", "text/plain")
         else:
@@ -229,10 +255,15 @@ class StubDAV(BaseHTTPRequestHandler):
             return
         if home_set(path) and depth == "1":
             kind = home_set(path)
-            coll = f"/{kind}/u/main/"
             body = multistatus(
                 propstat(path + "/", "<d:resourcetype><d:collection/></d:resourcetype>"),
-                propstat(coll, collection_props("calendar" if kind == "cal" else "addressbook")),
+                *[
+                    propstat(
+                        f"/{kind}/u/{name}/",
+                        collection_props("calendar" if kind == "cal" else "addressbook", name),
+                    )
+                    for name in collection_names(kind)
+                ],
             )
             self._send(207, body)
             return
@@ -245,7 +276,7 @@ class StubDAV(BaseHTTPRequestHandler):
                 if collection_of(href) == prefix
             ]
             members.insert(0, propstat(prefix, collection_props(
-                "calendar" if "/cal/" in prefix else "addressbook")))
+                "calendar" if "/cal/" in prefix else "addressbook", prefix.split("/")[-2])))
             self._send(207, multistatus(*members))
             return
         self._send(404, "<html>not found</html>", "text/html")
@@ -381,11 +412,15 @@ def main():
     parser.add_argument("--auth", help="user:pass — require HTTP Basic")
     parser.add_argument("--seed", type=Path, help="dir of .ics/.vcf seed files")
     parser.add_argument("--log", type=Path, help="append request log here")
+    parser.add_argument("--extra-calendar", help="name of a second calendar, for list moves")
     args = parser.parse_args()
 
     if args.auth:
         user, _, pw = args.auth.partition(":")
         STATE["auth"] = (user, pw)
+
+    if args.extra_calendar:
+        STATE["calendars"].append(args.extra_calendar)
 
     if args.seed:
         for f in sorted(args.seed.iterdir()):
@@ -411,7 +446,7 @@ def main():
         globals()["log_line"] = both
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), StubDAV)
-    print(f"stub-dav listening on http://127.0.0.1:{args.port}", flush=True)
+    print(f"stub-dav listening on http://127.0.0.1:{server.server_address[1]}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

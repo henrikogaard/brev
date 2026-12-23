@@ -50,6 +50,8 @@ public enum MailBackendError: Error, Sendable {
     case authenticationRequired
     case notSupported(BackendCapabilities)
     case notFound(id: String)
+    /// The server refused the action. `message` is the provider's own text and is
+    /// shown only as a detail after a localized explanation.
     case permissionDenied(message: String)
     case quotaExceeded
     case rateLimited(retryAfter: TimeInterval?)
@@ -58,6 +60,8 @@ public enum MailBackendError: Error, Sendable {
     /// is locked before first unlock at launch). Distinct from
     /// `authenticationRequired` so callers retry instead of forcing re-sign-in.
     case credentialStoreUnavailable
+    /// Anything else. `message` is shown as is, so pass a localized sentence and
+    /// add raw provider text only as a detail within it.
     case backendSpecific(message: String)
 }
 
@@ -65,11 +69,18 @@ public enum MailBackendError: Error, Sendable {
 public enum DraftValidationError: Error, LocalizedError, Sendable, Equatable {
     /// The draft has no To, Cc, or Bcc recipients.
     case missingRecipients
+    /// The account can't send from the draft's `identityID`, or from its own address when that is `nil`.
+    case senderUnavailable
 
     public var errorDescription: String? {
         switch self {
         case .missingRecipients:
             String(localized: "Add at least one recipient.", bundle: .module)
+        case .senderUnavailable:
+            String(
+                localized: "This account can't send from the address the message had. Choose a sender under From and try again.",
+                bundle: .module
+            )
         }
     }
 }
@@ -91,7 +102,11 @@ extension MailBackendError: LocalizedError {
         case .notFound(let id):
             String(localized: "Couldn't find \(id).", bundle: .module)
         case .permissionDenied(let message):
-            message
+            if message.isEmpty {
+                String(localized: "The mail server didn't allow this action.", bundle: .module)
+            } else {
+                String(localized: "The mail server didn't allow this action. \(message)", bundle: .module)
+            }
         case .quotaExceeded:
             String(localized: "Mailbox quota exceeded.", bundle: .module)
         case .rateLimited(let retryAfter):
@@ -108,7 +123,7 @@ extension MailBackendError: LocalizedError {
                 bundle: .module
             )
         case .backendSpecific(let message):
-            message
+            message.isEmpty ? String(localized: "The mail account couldn't complete this action.", bundle: .module) : message
         }
     }
 }
@@ -282,6 +297,15 @@ public protocol MailBackend: AnyObject, Sendable {
     /// Persist a draft remotely (if supported) or just locally.
     func save(draft: Draft) async throws -> Draft
 
+    /// Whether exactly this draft is stored on this device and listed in Drafts, so the
+    /// compose window may close although `save` could not upload it. `false` unless the
+    /// backend keeps failed uploads.
+    func keepsLocalCopy(of draft: Draft) async -> Bool
+
+    /// How many drafts and queued mail changes exist only on this device. Removing the account
+    /// or signing out deletes them.
+    func unsyncedChangeCount() async -> Int
+
     /// The backend's staged copy of a draft for `messageID`, when it keeps
     /// one (for example an IMAP draft saved on this device). `messageID` is
     /// the message header id shown in the drafts folder. `nil` means there is
@@ -322,6 +346,11 @@ public protocol MailBackend: AnyObject, Sendable {
 
     /// Discard a composer draft with its last confirmed remote identity. A nil remote ID
     /// must never promote a failed first save's local staging ID to a server ID.
+    ///
+    /// `draftID` is always the composer's own. The account does not know it when the composer opened
+    /// a draft that exists only on the server and never saved it. The server draft is then deleted,
+    /// unless another draft on this device has that remote ID: another window has saved it, so this
+    /// throws and deletes nothing.
     func discard(draftID: String, confirmedRemoteID: String?, sourceID: MailSourceID?) async throws
 
     /// Send a draft. Returns the resulting message id (or scheduled
@@ -336,6 +365,12 @@ public protocol MailBackend: AnyObject, Sendable {
     /// Capability-gated by `BackendExtendedCapabilities.serverAliases`.
     /// Backends without the capability must throw `.notSupported`.
     func listAliases() async throws -> [ServerAlias]
+
+    /// The identity to send with when nobody chose a sender and the account may not send from its own address.
+    ///
+    /// Put it in `Draft.identityID`, and show its address wherever the user can see the sender. `nil` means that
+    /// the account's own address works, or that there is nothing to use instead.
+    func fallbackIdentityID() async -> String?
 
     /// Returns the server-side signatures or signature templates.
     ///
@@ -644,6 +679,8 @@ public extension MailBackend {
     func listAliases() async throws -> [ServerAlias] {
         throw MailBackendError.notSupported(capabilities)
     }
+
+    func fallbackIdentityID() async -> String? { nil }
 
     func listServerSignatures() async throws -> [ServerSignature] {
         throw MailBackendError.notSupported(capabilities)
@@ -981,7 +1018,20 @@ public extension MailBackend {
         )
     }
 
-    func discard(draftID: String, confirmedRemoteID _: String?, sourceID: MailSourceID?) async throws {
+    func keepsLocalCopy(of _: Draft) async -> Bool { false }
+
+    func unsyncedChangeCount() async -> Int { 0 }
+
+    func discard(draftID: String, confirmedRemoteID: String?, sourceID: MailSourceID?) async throws {
+        func stored(_ id: String) async throws -> Draft? {
+            guard let sourceID else { return try await draft(for: id) }
+            return try await draft(for: id, sourceID: sourceID)
+        }
+        var draftID = draftID
+        if let confirmedRemoteID, try await stored(draftID) == nil {
+            guard try await stored(confirmedRemoteID) == nil else { throw MailBackendError.notFound(id: draftID) }
+            draftID = confirmedRemoteID
+        }
         if let sourceID {
             try await discard(draftID: draftID, sourceID: sourceID)
         } else {

@@ -72,16 +72,6 @@
         }
       }
     },
-    "Gmail may have received the message, but Brev did not receive confirmation.": {
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gmail kan ha mottatt meldingen, men Brev fikk ingen bekreftelse."
-          }
-        }
-      }
-    },
     "Gmail quota is temporarily unavailable (%@, HTTP 403).": {
       "localizations": {
         "nb": {
@@ -158,6 +148,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gmail-forespørselen kunne ikke opprettes."
+          }
+        }
+      }
+    },
+    "The Gmail account configuration is invalid.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Gmail account configuration is invalid."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gmail-kontooppsettet er ugyldig."
           }
         }
       }
@@ -634,6 +641,119 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gmail-filter"
+          }
+        }
+      }
+    },
+    "Brev can't show everything in this draft, and saving it here would remove the rest. The draft was left unchanged. Continue in the app you wrote it in.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev can't show everything in this draft, and saving it here would remove the rest. The draft was left unchanged. Continue in the app you wrote it in."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kan ikke vise alt i dette utkastet, og resten ville forsvinne om du lagret det her. Utkastet er uendret. Fortsett i appen du skrev det i."
+          }
+        }
+      }
+    },
+    "This draft was changed in another app, so that version was not deleted. Discard again to remove only the text you see here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This draft was changed in another app, so that version was not deleted. Discard again to remove only the text you see here."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette utkastet ble endret i en annen app, så den versjonen ble ikke slettet. Forkast på nytt for å fjerne bare teksten du ser her."
+          }
+        }
+      }
+    },
+    "This draft was changed in another app, so the message was not sent. The other version is still in Drafts. Send the message again if you still want to send the text you see here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This draft was changed in another app, so the message was not sent. The other version is still in Drafts. Send the message again if you still want to send the text you see here."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dette utkastet ble endret i en annen app, så meldingen ble ikke sendt. Den andre versjonen ligger fortsatt i Utkast. Send meldingen på nytt hvis du fortsatt vil sende teksten du ser her."
+          }
+        }
+      }
+    },
+    "A saved copy of this draft is no longer on the server, so the message was not sent. That copy may have been sent or deleted elsewhere. Check Sent, then send the message again if you still want to.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A saved copy of this draft is no longer on the server, so the message was not sent. That copy may have been sent or deleted elsewhere. Check Sent, then send the message again if you still want to."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En lagret kopi av dette utkastet finnes ikke lenger på serveren, så meldingen ble ikke sendt. Kopien kan være sendt eller slettet et annet sted. Sjekk Sendt, og send meldingen på nytt hvis du fortsatt ønsker det."
+          }
+        }
+      }
+    },
+    "A draft that exists only on this device can't be moved or changed here. Open it and save it to the server first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Et utkast som bare finnes på denne enheten, kan ikke flyttes eller endres her. Åpne det og lagre det på serveren først."
+          }
+        }
+      }
+    },
+    "The message may have been delivered, but Gmail did not confirm it. Check Sent before trying again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The message may have been delivered, but Gmail did not confirm it. Check Sent before trying again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingen kan ha blitt levert, men Gmail bekreftet det ikke. Sjekk Sendt før du prøver igjen."
+          }
+        }
+      }
+    },
+    "This message may already have been sent, because Gmail never confirmed an earlier attempt. It was not sent now. Check Sent, then send it again if you still want to.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This message may already have been sent, because Gmail never confirmed an earlier attempt. It was not sent now. Check Sent, then send it again if you still want to."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne meldingen kan allerede være sendt, fordi Gmail aldri bekreftet et tidligere forsøk. Den ble ikke sendt nå. Sjekk Sendt, og send den på nytt hvis du fortsatt ønsker det."
           }
         }
       }

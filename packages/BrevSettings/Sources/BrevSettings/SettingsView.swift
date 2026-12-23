@@ -768,6 +768,9 @@ public struct SettingsView: View {
                 onSignOut: onSignOut,
                 onRemoveAccount: onRemoveAccount,
                 linkedSourcesProvider: linkedSourcesProvider,
+                unsyncedChangeCountProvider: { [pimSourceModel] sourceIDs in
+                    await pimSourceModel?.unsyncedChangeCount(for: sourceIDs) ?? 0
+                },
                 onSignInRestoredAccount: onSignInRestoredAccount
             )
         case .appearance:

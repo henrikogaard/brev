@@ -39,7 +39,8 @@ final class MailUndoSelectionRestorer {
         guard let navigation, let revision, navigation.readerSelectionRevision == revision,
               matchesLocation(navigation), sourceID == nil || sourceID == receipt.sourceID,
               receipt.originalFolder.id == header.folderID, let restoredID = mapping[header.id] else { return }
-        let restored = header.withIdentity(restoredID, folderID: receipt.originalFolder.id)
+        var restored = header.withIdentity(restoredID, folderID: receipt.originalFolder.id)
+        restored.isOnlyOnThisDevice = header.isOnlyOnThisDevice
         let current = navigation.selectedSourceID == sourceID ? navigation.currentFolderHeaders : []
         let headers = current.filter { $0.id != header.id && $0.id != restoredID } + [restored]
         navigation.restoreMovedSelection(restored, in: sourceID != nil || collectionID != nil ? receipt.sourceID : nil,

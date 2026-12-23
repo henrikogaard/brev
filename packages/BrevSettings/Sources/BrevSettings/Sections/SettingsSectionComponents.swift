@@ -468,11 +468,10 @@ private struct SettingsHighContrastSwitchToggleStyle: ToggleStyle {
                         .padding(2)
                 }
                 .contentShape(Capsule())
-                // The row's text stays readable when disabled; only the
-                // control fades, as a native switch does.
-                .opacity(isEnabled ? 1 : 0.45)
             }
-            .buttonStyle(.plain)
+            // The row's text stays readable when disabled; only the
+            // control fades, as a native switch does.
+            .brevPlainButtonStyle()
             .focusable(isEnabled)
             .onKeyPress(.space, phases: .down) { _ in
                 guard isEnabled else { return .ignored }

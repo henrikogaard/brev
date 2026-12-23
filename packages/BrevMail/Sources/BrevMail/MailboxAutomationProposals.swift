@@ -88,9 +88,9 @@ public struct MailboxRuleProposal: Identifiable, Equatable, Sendable {
         case .archive:
             String(localized: "Archive", bundle: .module)
         case .markRead:
-            String(localized: "Mark as read", bundle: .module)
+            String(localized: "Mark as Read", bundle: .module)
         case .markUnread:
-            String(localized: "Mark as unread", bundle: .module)
+            String(localized: "Mark as Unread", bundle: .module)
         case .flag:
             String(localized: "Flag", bundle: .module)
         case .delete:

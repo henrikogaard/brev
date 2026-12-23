@@ -129,7 +129,7 @@ final class GoogleDriveSaveModel {
         }
     }
 
-    /// Explicitly replaces the named Brev copy, if one was found.
+    /// Replaces the matched file only after the user chooses Replace.
     func replaceConflict() {
         guard let existingConflict = conflict,
               Self.canReplace(
@@ -333,11 +333,16 @@ final class GoogleDriveSaveModel {
                   await validate(token: token, requireGrant: true)
             else { return }
             guard lifetime.isCurrent(token), isValid() else { return }
+            errorMessage = nil
             pickerAccessToken = resolved
             pickerOperationToken = token
             phase = .picking(accessToken: resolved)
         } catch {
             guard lifetime.isCurrent(token), isValid() else { return }
+            if error as? GoogleDriveClient.DriveError == .authenticationRequired {
+                resetAfterAccessLoss(eligible: true)
+                return
+            }
             errorMessage = Self.genericSaveFailure
         }
     }
@@ -385,17 +390,7 @@ final class GoogleDriveSaveModel {
                 )
             }
         } catch {
-            guard lifetime.isCurrent(token), isValid() else { return }
-            uploadActive = false
-            progress = nil
-            if error as? GoogleDriveSaveError == .sourceUnavailable {
-                phase = .optIn
-                pickerOperationToken = nil
-            } else if let pickerAccessToken {
-                phase = .picking(accessToken: pickerAccessToken)
-                pickerOperationToken = token
-            }
-            publish(error, token: token)
+            handleSaveFailure(error, token: token)
         }
     }
 
@@ -441,18 +436,26 @@ final class GoogleDriveSaveModel {
             guard lifetime.isCurrent(token), isValid() else { return }
             finalizeUpload(result, token: token)
         } catch {
-            guard lifetime.isCurrent(token), isValid() else { return }
-            uploadActive = false
-            progress = nil
-            if error as? GoogleDriveSaveError == .sourceUnavailable {
-                phase = .optIn
-                pickerOperationToken = nil
-            } else if let pickerAccessToken {
-                phase = .picking(accessToken: pickerAccessToken)
-                pickerOperationToken = token
-            }
-            publish(error, token: token)
+            handleSaveFailure(error, token: token)
         }
+    }
+
+    private func handleSaveFailure(_ error: Error, token: Int) {
+        guard lifetime.isCurrent(token), isValid() else { return }
+        if error as? GoogleDriveClient.DriveError == .authenticationRequired {
+            resetAfterAccessLoss(eligible: true)
+            return
+        }
+        uploadActive = false
+        progress = nil
+        if error as? GoogleDriveSaveError == .sourceUnavailable {
+            phase = .optIn
+            pickerOperationToken = nil
+        } else if let pickerAccessToken {
+            phase = .picking(accessToken: pickerAccessToken)
+            pickerOperationToken = token
+        }
+        publish(error, token: token)
     }
 
     private func executeUpload(
@@ -473,7 +476,7 @@ final class GoogleDriveSaveModel {
               lifetime.isCurrent(token)
         else { throw GoogleDriveSaveError.payloadUnavailable }
         let data = try await payload.uploadBytes()
-        guard lifetime.isCurrent(token), isValid(), !Task.isCancelled else { throw CancellationError() }
+        guard await validate(token: token, requireGrant: true) else { throw CancellationError() }
         uploadActive = true
         let callback: @Sendable (Int64, Int64) -> Void = { [weak self] sent, total in
             guard total > 0 else { return }
@@ -534,17 +537,24 @@ final class GoogleDriveSaveModel {
     }
 
     private func validate(token: Int, requireGrant: Bool) async -> Bool {
-        guard lifetime.isCurrent(token), isValid() else { return false }
-        guard await feature.isEligible(accountID: accountID),
-              lifetime.isCurrent(token),
-              isValid()
-        else { return false }
-        guard requireGrant else { return true }
-        guard await feature.isEnabled(accountID: accountID),
-              lifetime.isCurrent(token),
-              isValid()
-        else { return false }
-        return true
+        await lifetime.validate(
+            token, feature: feature, accountID: accountID, requireGrant: requireGrant,
+            isValid: isValid, onAccessLost: resetAfterAccessLoss
+        )
+    }
+
+    private func resetAfterAccessLoss(eligible: Bool) {
+        lifetime.cancel()
+        uploadActive = false
+        pickerAccessToken = nil
+        pickerOperationToken = nil
+        pendingFolderID = nil
+        conflict = nil
+        progress = nil
+        phase = eligible ? .optIn : .retry
+        errorMessage = eligible
+            ? GoogleDriveClient.DriveError.authenticationRequired.errorDescription
+            : GoogleDriveSaveError.serviceUnavailable.errorDescription
     }
 
     private func publish(_ error: Error, token: Int) {

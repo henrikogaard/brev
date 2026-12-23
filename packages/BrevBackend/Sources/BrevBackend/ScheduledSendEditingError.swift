@@ -13,7 +13,7 @@
 import Foundation
 
 enum ScheduledSendEditingError: Error, LocalizedError {
-    case busy, notFound, stagingUnavailable, invalidDate, sessionChanged
+    case busy, notFound, stagingUnavailable, invalidDate, sessionChanged, draftChanged
 
     var errorDescription: String? {
         switch self {
@@ -24,6 +24,10 @@ enum ScheduledSendEditingError: Error, LocalizedError {
         case .notFound: String(localized: "This scheduled message is no longer available.", bundle: .module)
         case .stagingUnavailable: String(
                 localized: "The draft could not be saved locally. Try again.",
+                bundle: .module
+            )
+        case .draftChanged: String(
+                localized: "The scheduled draft could not be verified. Cancel the schedule and review the draft before sending.",
                 bundle: .module
             )
         case .invalidDate: String(localized: "Choose a valid scheduled send date.", bundle: .module)

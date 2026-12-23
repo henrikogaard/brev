@@ -10,7 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
-import BrevBackend
+@testable import BrevBackend
 @testable import BrevGmail
 import Foundation
 import SQLite3
@@ -220,8 +220,8 @@ struct GmailAPIDraftBackendTests {
         await restored.disconnect()
     }
 
-    @Test("delivery uses submitted content and preserves later unscheduled edits")
-    func scheduledContentIsFrozen() async throws {
+    @Test("delivery uses submitted content and preserves later unscheduled edits", arguments: [false, true])
+    func scheduledContentIsFrozen(subjectOnly: Bool) async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-schedule-\(UUID().uuidString).sqlite")
         defer { try? FileManager.default.removeItem(at: url) }
         let transport = DraftBackendTransport()
@@ -229,11 +229,15 @@ struct GmailAPIDraftBackendTests {
         let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
         try await backend.connect()
         let draft = try await backend.save(draft: Draft(id: "frozen-local", to: [.init(email: "to@example.org")],
-                                                        subject: "Frozen", htmlBody: "<p>Submitted snapshot</p>",
+                                                        subject: "Café", htmlBody: "<p>Submitted snapshot</p>",
                                                         scheduledFor: Date().addingTimeInterval(3600)))
         _ = try await backend.send(draft: draft)
         var edited = draft
-        edited.htmlBody = "<p>Later unscheduled edits</p>"
+        if subjectOnly {
+            edited.subject = "Cafe\u{301}"
+        } else {
+            edited.htmlBody = "<p>Later unscheduled edits</p>"
+        }
         edited.scheduledFor = nil
         _ = try await backend.save(draft: edited)
         try await backend.rescheduleSend(id: draft.id, for: .distantPast)
@@ -241,7 +245,9 @@ struct GmailAPIDraftBackendTests {
         let sent = try #require(await transport.sentRawMIME())
         #expect(sent.contains("Submitted snapshot"))
         #expect(!sent.contains("Later unscheduled edits"))
-        #expect(try await store.draft(accountID: Self.account.id, draftID: draft.id)?.htmlBody == edited.htmlBody)
+        let recovered = try #require(try await store.draft(accountID: Self.account.id, draftID: draft.id))
+        #expect(recovered.htmlBody == edited.htmlBody)
+        #expect(recovered.subject.utf8.elementsEqual(edited.subject.utf8))
         #expect(await transport.deletedDraftIDs().isEmpty)
         await backend.disconnect()
     }
@@ -451,10 +457,114 @@ struct GmailAPIDraftBackendTests {
         let source = MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
         try await backend.discard(draftID: UUID().uuidString, confirmedRemoteID: nil, sourceID: source)
         #expect(await transport.deletedDraftIDs().isEmpty)
+        // A composer that opened a server draft and never saved it.
+        try await backend.discard(draftID: UUID().uuidString, confirmedRemoteID: "opened", sourceID: source)
+        #expect(await transport.deletedDraftIDs() == ["opened"])
         await staging.setDraft(Draft(id: "local"), accountID: backend.account.id)
         try await backend.discard(draftID: "local", confirmedRemoteID: "confirmed", sourceID: source)
-        #expect(await transport.deletedDraftIDs() == ["confirmed"])
+        #expect(await transport.deletedDraftIDs() == ["opened", "confirmed"])
         #expect(await staging.draft(accountID: backend.account.id, draftID: "local") == nil)
+    }
+
+    @Test("discard cannot delete a newer or reassigned Gmail draft", arguments: [false, true])
+    func staleDiscard(reassigned: Bool) async throws {
+        let transport = DraftBackendTransport()
+        let staging = InMemoryGmailDraftStagingStore()
+        let backend = Self.backend(transport: transport, staging: staging)
+        try await backend.connect()
+        let id = reassigned ? "other" : "local"
+        let remote = reassigned ? "confirmed" : "replacement"
+        let part = try await backend.uploadAttachment(
+            draftID: id, data: Data([7]), filename: "file.bin", mimeType: "application/octet-stream"
+        )
+        let draft = Draft(id: id, remoteID: remote, attachmentIDs: [part])
+        await staging.setDraft(draft, accountID: Self.account.id)
+        await #expect(throws: MailBackendError.self) {
+            try await backend.discard(draftID: "local", confirmedRemoteID: "confirmed", sourceID: nil)
+        }
+        await #expect(throws: MailBackendError.self) {
+            try await backend.discard(draftID: id, confirmedRemoteID: nil, sourceID: nil)
+        }
+        #expect(await transport.deletedDraftIDs().isEmpty)
+        #expect(try await backend.draft(for: id) == draft)
+        #expect(try await backend.localDraftAttachments(for: draft).first?.data == Data([7]))
+    }
+
+    @Test("files staged with the local or saved Gmail ID survive composer restart", arguments: [false, true])
+    func savedFileRecovery(useRemoteID: Bool) async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("gmail-file-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = DraftBackendTransport()
+        let remoteID: String
+        let bytes = Data([0, 255, 128, 1])
+        do {
+            let store = try SQLiteGmailAccountStore(databaseURL: url)
+            let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
+            try await backend.connect()
+            var saved = try await backend.save(draft: Draft(id: "local", subject: "Café", htmlBody: "<p>Café</p>"))
+            remoteID = try #require(saved.remoteID)
+            let file = try await backend.uploadAttachment(
+                draftID: useRemoteID ? remoteID : saved.id, data: bytes,
+                filename: "original.bin", mimeType: "application/octet-stream"
+            )
+            saved.attachmentIDs = [file]
+            _ = try await backend.save(draft: saved)
+            await backend.disconnect()
+        }
+        let store = try SQLiteGmailAccountStore(databaseURL: url)
+        let backend = GmailAPIBackend(account: Self.account, transport: transport, store: store)
+        try await backend.connect()
+        var saved = try #require(try await backend.draft(for: remoteID))
+        #expect(try await backend.localDraftAttachments(for: saved).first?.data == bytes)
+        saved.htmlBody = "<p>Cafe\u{301}</p>"
+        await #expect(throws: MailBackendError.self) { try await backend.localDraftAttachments(for: saved) }
+        await backend.disconnect()
+    }
+
+    @Test("an attachment from another draft cannot enter a save or send", arguments: [false, true], [false, true])
+    func rejectForeignFile(send: Bool, claimAlias: Bool) async throws {
+        let transport = DraftBackendTransport()
+        let staging = InMemoryGmailDraftStagingStore()
+        let backend = Self.backend(transport: transport, staging: staging)
+        try await backend.connect()
+        let part = try await backend.uploadAttachment(
+            draftID: "other", data: Data([1]), filename: "other.txt", mimeType: "text/plain"
+        )
+        let original = Draft(id: "mine", to: [.init(email: "to@example.org")], subject: "Keep")
+        await staging.setDraft(original, accountID: Self.account.id)
+        let other = Draft(id: "other-local", remoteID: "other", attachmentIDs: [part])
+        await staging.setDraft(other, accountID: Self.account.id)
+        var draft = original
+        if claimAlias { draft.remoteID = other.remoteID }
+        draft.attachmentIDs = [part]
+        await #expect(throws: MailBackendError.self) {
+            if send {
+                _ = try await backend.send(draft: draft)
+            } else {
+                _ = try await backend.save(draft: draft)
+            }
+        }
+        #expect(await transport.createdRawMIME() == nil)
+        #expect(await transport.sentRawMIME() == nil)
+        #expect(try await backend.draft(for: original.id) == original)
+        #expect(try await backend.draft(for: "other") == other)
+    }
+
+    @Test("a missing Gmail acknowledgement keeps the draft and its file", arguments: [false, true])
+    func incompleteSendResponse(saved: Bool) async throws {
+        let transport = DraftBackendTransport()
+        await transport.omitDeliveryID()
+        let backend = Self.backend(transport: transport)
+        try await backend.connect()
+        let file = try await backend.uploadAttachment(
+            draftID: "local", data: Data([42]), filename: "note", mimeType: "text/plain"
+        )
+        let draft = Draft(id: "local", remoteID: saved ? "remote" : nil, to: [.init(email: "to@example.org")],
+                          subject: "Retain", attachmentIDs: [file])
+        await #expect(throws: GmailAPIError.ambiguousSendOutcome) { try await backend.send(draft: draft) }
+        #expect(await transport.deletedDraftIDs().isEmpty)
+        #expect(try await backend.draft(for: draft.id) == draft)
+        #expect(try await backend.localDraftAttachments(for: draft).first?.data == Data([42]))
     }
 
     @Test("a staging failure prevents provider submission")
@@ -612,9 +722,10 @@ struct GmailAPIDraftBackendTests {
             htmlBody: "<p>Reply</p>"
         )
 
-        let saved = try await backend.save(draft: draft)
+        var saved = try await backend.save(draft: draft)
         #expect(await transport.createdThreadID() == "gmail-thread-42")
 
+        saved.htmlBody = "<p>Longer reply</p>"
         _ = try await backend.save(draft: saved)
         #expect(await transport.updatedThreadID() == "gmail-thread-42")
 
@@ -625,6 +736,38 @@ struct GmailAPIDraftBackendTests {
         let raw = try #require(await transport.sentRawMIME())
         #expect(raw.contains("In-Reply-To: <original@example.com>"))
         #expect(raw.contains("References: <original@example.com>"))
+    }
+
+    @Test("sending an edited Gmail draft uses final recipients, thread, text and attachments")
+    func sendsCurrentDraftMIME() async throws {
+        let transport = DraftBackendTransport()
+        let backend = Self.backend(transport: transport)
+        try await backend.connect()
+        let file = try await backend.uploadAttachment(
+            draftID: "edited", data: Data("attachment".utf8), filename: "note.txt", mimeType: "text/plain"
+        )
+        var draft = try await backend.save(draft: Draft(
+            id: "edited", threadID: "gmail-thread-42",
+            to: [.init(email: "old@example.org")], subject: "Old subject", htmlBody: "<p>Old body</p>",
+            attachmentIDs: [file]
+        ))
+        draft.to = [.init(email: "current@example.org")]
+        draft.bcc = [.init(email: "hidden@example.org")]
+        draft.subject = "Final subject"
+        draft.htmlBody = "<p>Final body</p>"
+        _ = try await backend.send(draft: draft)
+
+        #expect(await transport.sentDraftID() == draft.remoteID)
+        #expect(await transport.rawSendCount() == 0)
+        #expect(await transport.sentThreadID() == draft.threadID)
+        let mime = try #require(await transport.sentRawMIME())
+        #expect(mime.contains("current@example.org"))
+        #expect(mime.contains("Bcc: hidden@example.org"))
+        #expect(!mime.contains("old@example.org"))
+        #expect(mime.contains("Subject: Final subject"))
+        #expect(mime.contains("Final body"))
+        #expect(mime.contains("note.txt"))
+        await backend.disconnect()
     }
 
     @Test("sends through Gmail and preserves staged draft on ambiguous delivery")
@@ -646,12 +789,13 @@ struct GmailAPIDraftBackendTests {
         #expect(await transport.sentDraftID() == "remote-send")
 
         await transport.setSendDraftError(.ambiguousSendOutcome)
+        let uncertain = Draft(id: "local-uncertain", remoteID: "remote-uncertain", to: draft.to, subject: "Uncertain")
         do {
-            _ = try await backend.send(draft: draft)
+            _ = try await backend.send(draft: uncertain)
             Issue.record("Expected ambiguous delivery")
         } catch let error as GmailAPIError {
             #expect(error.isAmbiguousSend)
-            #expect(await staging.draft(accountID: Self.account.id, draftID: draft.id) != nil)
+            #expect(await staging.draft(accountID: Self.account.id, draftID: uncertain.id) != nil)
         } catch {
             Issue.record("Unexpected error: \(error)")
         }
@@ -689,6 +833,214 @@ struct GmailAPIDraftBackendTests {
         #expect(signatures.map(\.body) == ["<p>Primary</p>", "<p>Team</p>"])
         #expect(backend.extendedCapabilities.contains(.serverAliases))
         #expect(backend.extendedCapabilities.contains(.serverSignatures))
+    }
+
+    @Test("a draft written as an alias reaches Gmail with that address and display name")
+    func savesDraftFromChosenAlias() async throws {
+        let transport = DraftBackendTransport.withAlias()
+        let backend = Self.backend(transport: transport, grantedScopes: DraftBackendTransport.sendAsScope)
+        try await backend.connect()
+
+        let saved = try await backend.save(draft: Draft(
+            id: "from-alias",
+            identityID: "team@example.com",
+            to: [.init(email: "to@example.org")],
+            subject: "From the team"
+        ))
+
+        #expect(saved.identityID == "team@example.com")
+        #expect(try await fromHeader(transport.createdRawMIME()) == "Team Blå <team@example.com>")
+        await backend.disconnect()
+    }
+
+    @Test("choosing another sender alone updates the draft in Gmail")
+    func switchingSenderUpdatesSavedDraft() async throws {
+        let transport = DraftBackendTransport.withAlias()
+        let backend = Self.backend(transport: transport, grantedScopes: DraftBackendTransport.sendAsScope)
+        try await backend.connect()
+        var draft = try await backend.save(draft: Draft(
+            id: "switched",
+            to: [.init(email: "to@example.org")],
+            subject: "Same text"
+        ))
+        #expect(try await fromHeader(transport.createdRawMIME()) == "Primary <primary@example.com>")
+
+        draft.identityID = "team@example.com"
+        _ = try await backend.save(draft: draft)
+
+        #expect(await transport.updatedDraftID() == draft.remoteID)
+        #expect(try await fromHeader(transport.createdRawMIME()) == "Team Blå <team@example.com>")
+        await backend.disconnect()
+    }
+
+    @Test("mail is sent from the chosen alias, with and without a draft in Gmail", arguments: [true, false])
+    func sendsFromChosenAlias(isSaved: Bool) async throws {
+        let transport = DraftBackendTransport.withAlias()
+        let backend = Self.backend(transport: transport, grantedScopes: DraftBackendTransport.sendAsScope)
+        try await backend.connect()
+        var draft = Draft(
+            id: "from-alias",
+            identityID: "team@example.com",
+            to: [.init(email: "to@example.org")],
+            subject: "From the team"
+        )
+        if isSaved { draft = try await backend.save(draft: draft) }
+
+        _ = try await backend.send(draft: draft)
+
+        #expect(await transport.sentDraftID() == draft.remoteID)
+        #expect(await transport.rawSendCount() == (isSaved ? 0 : 1))
+        #expect(try await fromHeader(transport.sentRawMIME()) == "Team Blå <team@example.com>")
+        await backend.disconnect()
+    }
+
+    @Test("without a chosen sender, mail is saved and sent from the primary address")
+    func usesPrimaryAddressWithoutChoice() async throws {
+        let transport = DraftBackendTransport.withAlias()
+        let backend = Self.backend(transport: transport, grantedScopes: DraftBackendTransport.sendAsScope)
+        try await backend.connect()
+
+        let saved = try await backend.save(draft: Draft(
+            id: "no-choice",
+            to: [.init(email: "to@example.org")],
+            subject: "Usual sender"
+        ))
+        #expect(try await fromHeader(transport.createdRawMIME()) == "Primary <primary@example.com>")
+
+        _ = try await backend.send(draft: saved)
+        #expect(try await fromHeader(transport.sentRawMIME()) == "Primary <primary@example.com>")
+        await backend.disconnect()
+    }
+
+    @Test("Send Later keeps the chosen alias")
+    func scheduledSendKeepsChosenAlias() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-schedule-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = DraftBackendTransport.withAlias()
+        let backend = try GmailAPIBackend(
+            account: Self.account,
+            transport: transport,
+            store: SQLiteGmailAccountStore(databaseURL: url),
+            grantedScopes: DraftBackendTransport.sendAsScope
+        )
+        try await backend.connect()
+        _ = try await backend.send(draft: Draft(
+            id: "alias-later",
+            identityID: "team@example.com",
+            to: [.init(email: "to@example.org")],
+            subject: "Later",
+            scheduledFor: .distantPast
+        ))
+        #expect(await transport.rawSendCount() == 0)
+
+        await backend.deliverDueScheduledSends()
+
+        #expect(await transport.rawSendCount() == 1)
+        #expect(try await fromHeader(transport.sentRawMIME()) == "Team Blå <team@example.com>")
+        await backend.disconnect()
+    }
+
+    @Test("an alias that is gone keeps the text but never sends from the main address", arguments: [false, true])
+    func refusesMissingAlias(isScheduled: Bool) async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-sender-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = DraftBackendTransport.withAlias()
+        let backend = try GmailAPIBackend(
+            account: Self.account,
+            transport: transport,
+            store: SQLiteGmailAccountStore(databaseURL: url),
+            grantedScopes: DraftBackendTransport.sendAsScope
+        )
+        try await backend.connect()
+        await transport.removeAliases()
+        var draft = try await backend.save(draft: Draft(
+            id: "gone-alias",
+            identityID: "team@example.com",
+            to: [.init(email: "to@example.org")],
+            subject: "From the team"
+        ))
+        #expect(draft.remoteID != nil)
+        draft.scheduledFor = isScheduled ? .distantPast : nil
+
+        await #expect(throws: DraftValidationError.senderUnavailable) { _ = try await backend.send(draft: draft) }
+
+        #expect(backend.pendingScheduledSends().isEmpty)
+        #expect(await transport.sentRawMIME() == nil)
+        draft.subject = "Still being written"
+        draft = try await backend.save(draft: draft)
+        #expect(await transport.createdRawMIME()?.contains("Still being written") == true)
+        // Another sender is all it takes.
+        draft.identityID = nil
+        _ = try await backend.send(draft: draft)
+        await backend.deliverDueScheduledSends()
+        #expect(try await fromHeader(transport.sentRawMIME()) == "Primary <primary@example.com>")
+        await backend.disconnect()
+    }
+
+    @Test("a scheduled message stops when its alias has been removed since")
+    func scheduledSendStopsWithoutAlias() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-schedule-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = DraftBackendTransport.withAlias()
+        let backend = try GmailAPIBackend(
+            account: Self.account,
+            transport: transport,
+            store: SQLiteGmailAccountStore(databaseURL: url),
+            grantedScopes: DraftBackendTransport.sendAsScope
+        )
+        try await backend.connect()
+        _ = try await backend.send(draft: Draft(
+            id: "alias-later",
+            identityID: "team@example.com",
+            to: [.init(email: "to@example.org")],
+            subject: "Later",
+            scheduledFor: .distantPast
+        ))
+        await transport.removeAliases()
+
+        await backend.deliverDueScheduledSends()
+
+        #expect(await transport.rawSendCount() == 0)
+        let stopped = try #require(backend.pendingScheduledSends().first)
+        #expect(stopped.state == .needsReview)
+        #expect(stopped.lastError == DraftValidationError.senderUnavailable.errorDescription)
+        #expect(stopped.nextAttemptAt == nil)
+        await backend.disconnect()
+    }
+
+    @Test("while Gmail can't say which addresses exist, mail from an alias waits", arguments: [false, true])
+    func waitsForAliasList(isScheduled: Bool) async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-sender-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = DraftBackendTransport.withAlias()
+        let backend = try GmailAPIBackend(
+            account: Self.account,
+            transport: transport,
+            store: SQLiteGmailAccountStore(databaseURL: url),
+            grantedScopes: DraftBackendTransport.sendAsScope
+        )
+        try await backend.connect()
+        let draft = Draft(
+            id: "unknown-alias",
+            identityID: "team@example.com",
+            to: [.init(email: "to@example.org")],
+            subject: "Waiting",
+            scheduledFor: isScheduled ? .distantPast : nil
+        )
+        if isScheduled { _ = try await backend.send(draft: draft) }
+        await transport.failSendAs(.transportFailure)
+
+        if isScheduled {
+            await backend.deliverDueScheduledSends()
+            let waiting = try #require(backend.pendingScheduledSends().first)
+            #expect(waiting.state == .waiting)
+            #expect(waiting.nextAttemptAt != nil)
+        } else {
+            await #expect(throws: GmailAPIError.transportFailure) { _ = try await backend.send(draft: draft) }
+        }
+
+        #expect(await transport.rawSendCount() == 0)
+        await backend.disconnect()
     }
 
     @Test("does not advertise send-as capabilities without a granted settings scope")
@@ -853,10 +1205,14 @@ struct GmailLocalDraftLookupTests {
         #expect(try await backend.draft(for: "local") == draft)
         #expect(try await backend.draft(for: "r1") == draft)
         #expect(try await backend.draft(for: "other") == nil)
-        let source = MailSourceID(accountID: account.id, mailboxID: "mailbox")
+        let mailbox = try await backend.currentMailbox()
+        let source = backend.sourceID(for: mailbox)
         #expect(try await backend.draft(for: "r1", sourceID: source) == draft)
-        await #expect(throws: (any Error).self) {
-            _ = try await backend.draft(for: "r1", sourceID: MailSourceID(accountID: "foreign", mailboxID: "mailbox"))
+        for other in [MailSourceID(accountID: "foreign", mailboxID: source.mailboxID),
+                      MailSourceID(accountID: source.accountID, mailboxID: "foreign")] {
+            await #expect(throws: MailBackendError.self) {
+                _ = try await backend.draft(for: "r1", sourceID: other)
+            }
         }
     }
 
@@ -935,10 +1291,17 @@ struct GmailLocalDraftLookupTests {
 private actor FailingDraftStaging: GmailDraftStagingStore {
     let failRemoteAcknowledgement: Bool
     init(failRemoteAcknowledgement: Bool) { self.failRemoteAcknowledgement = failRemoteAcknowledgement }
-    func draft(accountID: String, draftID: String) -> Draft? { nil }
-    func setDraft(_ draft: Draft, accountID: String) throws {
-        if !failRemoteAcknowledgement || draft.remoteID != nil { throw GmailAccountStoreError.databaseFailure }
+    func stagedDraft(accountID: String, draftID: String) -> GmailStagedDraft? { nil }
+    func setStagedDraft(_ record: GmailStagedDraft, accountID: String) throws {
+        if !failRemoteAcknowledgement || record.draft.remoteID != nil { throw GmailAccountStoreError.databaseFailure }
     }
+
+    func setStagedDraft(_ record: GmailStagedDraft, files: [GmailStagedAttachment], accountID: String) throws {
+        throw GmailAccountStoreError.databaseFailure
+    }
+
+    func stagedDrafts(accountID: String) -> [GmailStagedDraft] { [] }
+    func unsyncedDraftIDs(accountID: String) -> Set<String> { [] }
 
     func attachment(accountID: String, attachmentID: String) -> GmailStagedAttachment? { nil }
     func setAttachment(_ attachment: GmailStagedAttachment, accountID: String) throws {
@@ -950,11 +1313,17 @@ private actor FailingDraftStaging: GmailDraftStagingStore {
 }
 
 actor DraftBackendTransport: GmailAPITransporting {
-    private let sendAs: [GmailSendAs]
-    private let sendAsError: GmailAPIError?
+    private var sendAs: [GmailSendAs]
+    private var sendAsError: GmailAPIError?
     private var createdMIME: String?
     private var sentMIME: String?
     private var rawSendAttempts = 0
+    private var sentID = "sent-message-1"
+
+    func omitDeliveryID() { sentID = " " }
+    func removeAliases() { sendAs.removeAll { $0.isPrimary != true } }
+    func failSendAs(_ error: GmailAPIError?) { sendAsError = error }
+
     private var updatedID: String?
     private var deletedIDs: [String] = []
     private var sentDraft: String?
@@ -1044,15 +1413,26 @@ actor DraftBackendTransport: GmailAPITransporting {
         return GmailDraft(id: id)
     }
 
+    func getDraft(id: String) async throws -> GmailDraft {
+        guard !deletedIDs.contains(id), sentDraft != id else { throw GmailAPIError.httpFailure(statusCode: 404) }
+        return GmailDraft(id: id)
+    }
+
     func deleteDraft(id: String) async throws {
         if let deleteError { throw deleteError }
         deletedIDs.append(id)
     }
 
+    func sendDraft(id: String, rawMIME: String, threadID: String?) async throws -> GmailMessage {
+        sentMIME = rawMIME
+        sentThread = threadID
+        return try await sendDraft(id: id)
+    }
+
     func sendDraft(id: String) async throws -> GmailMessage {
         if let sendDraftError { throw sendDraftError }
         sentDraft = id
-        return GmailMessage(id: "sent-message-1")
+        return GmailMessage(id: sentID)
     }
 
     func sendMessage(rawMIME: String, threadID: String?) async throws -> GmailMessage {
@@ -1066,7 +1446,7 @@ actor DraftBackendTransport: GmailAPITransporting {
         }
         sentMIME = rawMIME
         sentThread = threadID
-        return GmailMessage(id: "sent-message-1")
+        return GmailMessage(id: sentID)
     }
 
     func listSendAs() async throws -> [GmailSendAs] {
@@ -1123,6 +1503,35 @@ actor DraftBackendTransport: GmailAPITransporting {
     func createdThreadID() -> String? { createdThread }
     func updatedThreadID() -> String? { updatedThread }
     func sentThreadID() -> String? { sentThread }
+}
+
+private extension DraftBackendTransport {
+    static let sendAsScope: Set = ["https://www.googleapis.com/auth/gmail.settings.basic"]
+
+    /// A user with two addresses. The alias comes first, so that taking any address is not enough.
+    static func withAlias() -> DraftBackendTransport {
+        DraftBackendTransport(sendAs: [
+            GmailSendAs(
+                sendAsEmail: "team@example.com",
+                displayName: "Team Blå",
+                isPrimary: false,
+                isDefault: false,
+                verificationStatus: "accepted"
+            ),
+            GmailSendAs(
+                sendAsEmail: "primary@example.com",
+                displayName: "Primary",
+                isPrimary: true,
+                isDefault: true
+            )
+        ])
+    }
+}
+
+/// The sender as a mail app shows it.
+private func fromHeader(_ rawMIME: String?) throws -> String {
+    let raw = try #require(rawMIME)
+    return try RFC2047HeaderDecoder.decode(#require(IMAPDateParser.headerValue(named: "From", in: raw)))
 }
 
 // MARK: - S/MIME protected sends
@@ -1324,6 +1733,33 @@ struct GmailAPISMIMESendTests {
         _ = try await backend.send(draft: draft)
         await backend.deliverDueScheduledSends()
         #expect(try #require(await preparer.lastRequest()).senderEmail == "alias@custom.example")
+        await backend.disconnect()
+    }
+
+    @Test("protected mail is written and signed as the chosen alias, now and with Send Later", arguments: [false, true])
+    func protectedSendUsesChosenAlias(isScheduled: Bool) async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-smime-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let transport = DraftBackendTransport.withAlias()
+        let preparer = FakeOutboundPreparer()
+        let backend = try Self.backend(transport: transport, preparer: preparer,
+                                       store: SQLiteGmailAccountStore(databaseURL: url),
+                                       grantedScopes: DraftBackendTransport.sendAsScope)
+        try await backend.connect()
+        _ = try await backend.send(draft: Draft(
+            id: "signed-alias",
+            identityID: "team@example.com",
+            to: [.init(email: "to@example.org")],
+            subject: "Signed",
+            scheduledFor: isScheduled ? .distantPast : nil,
+            securityMode: .sign
+        ))
+        await backend.deliverDueScheduledSends()
+
+        #expect(await transport.rawSendCount() == 1)
+        #expect(try #require(await preparer.lastRequest()).senderEmail == "team@example.com")
+        let input = try String(decoding: #require(await preparer.lastInput()), as: UTF8.self)
+        #expect(try fromHeader(input) == "Team Blå <team@example.com>")
         await backend.disconnect()
     }
 

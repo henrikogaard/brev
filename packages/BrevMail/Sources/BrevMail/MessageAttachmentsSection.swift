@@ -131,10 +131,21 @@ final class MessageAttachmentController: ObservableObject {
     @Published var saveToast: String?
     @Published var quickLookURL: URL?
     @Published var pendingDriveSave: PendingDriveSave?
-    @Published var pendingShare: PendingAttachmentShare?
+    #if os(iOS)
+    /// The window that shows the attachments, where the system's sheets open.
+    weak var window: UIWindow?
+    /// The middle of the attachments, where an iPad points the share sheet.
+    weak var anchor: UIView?
+    #endif
 
     private var activeRequest: MessageAttachmentDownloadRequest?
     private var downloadedURLs: [String: URL] = [:]
+    #if canImport(AppKit)
+    /// Asks where to save a file with the suggested name; tests answer without a panel.
+    var chooseSaveDestination: @MainActor (String) -> URL? = MessageAttachmentController.runSavePanel
+    /// Opens a downloaded file in its default app; tests inject a fake.
+    var fileOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    #endif
 
     /// Whether any download or Save All is running.
     var isBusy: Bool { downloadingAttachmentID != nil || isSavingAll }
@@ -156,7 +167,11 @@ final class MessageAttachmentController: ObservableObject {
         case .preview:
             await preview(attachment, context: context)
         case .share:
-            await share(attachment, context: context)
+            #if os(iOS)
+            _ = await openSystemSheet(.share, for: attachment, context: context)
+            #else
+            break // Only iPhone and iPad offer it.
+            #endif
         case .save:
             await save(attachment, context: context)
         case .open:
@@ -192,17 +207,34 @@ final class MessageAttachmentController: ObservableObject {
 
     /// Save the attachment to a user-selected destination.
     private func save(_ attachment: Attachment, context: Context) async {
+        #if canImport(AppKit)
         do {
             let url = try await downloadFile(attachment, purpose: .savePanelStaging, context: context)
-            #if canImport(AppKit)
-            guard try Self.saveAs(url: url, suggestedName: attachment.name) != nil else {
+            do {
+                guard try saveAs(url: url, suggestedName: attachment.name) != nil else {
+                    return
+                }
+            } catch {
+                self.error = MessageDetailPresentation.attachmentDownloadErrorStatus(
+                    filename: attachment.name,
+                    error: error
+                )
                 return
             }
-            #endif
-            saveToast = "Saved \"\(MessageDetailPresentation.attachmentDisplayName(attachment.name))\""
+            reportSaved(attachment.name)
         } catch {
             // Error is already surfaced by the helper.
         }
+        #else
+        if let place = await openSystemSheet(.save, for: attachment, context: context) {
+            reportSaved(place.lastPathComponent)
+        }
+        #endif
+    }
+
+    private func reportSaved(_ filename: String) {
+        let name = MessageDetailPresentation.attachmentDisplayName(filename)
+        saveToast = String(localized: "Saved “\(name)”", bundle: .module)
     }
 
     /// Open the attachment inline using QuickLook / system preview.
@@ -214,16 +246,18 @@ final class MessageAttachmentController: ObservableObject {
         }
     }
 
-    /// Downloads the attachment bytes, stages them to a sanitized temporary file, and triggers the Share Sheet.
-    private func share(_ attachment: Attachment, context: Context) async {
+    #if os(iOS)
+    /// Downloads the attachment and shows the system's sheet for it. Returns where it was saved, once the user is done.
+    ///
+    /// The attachment counts as loading until the sheet is on screen, so another tap doesn't ask for a second one. The
+    /// temporary file stays until the sheet is gone.
+    private func openSystemSheet(
+        _ purpose: IOSAttachmentSheet.Purpose, for attachment: Attachment, context: Context
+    ) async -> URL? {
         guard MessageAttachmentDownloadStartPolicy.canStartDownload(
             activeRequest: activeRequest,
             isBlocked: context.isWorkBlocked
-        ),
-            attachment.resource != nil
-        else {
-            return
-        }
+        ), attachment.resource != nil else { return nil }
         let request = MessageAttachmentDownloadRequest(
             messageID: context.messageID,
             sourceID: context.sourceID,
@@ -232,52 +266,33 @@ final class MessageAttachmentController: ObservableObject {
         activeRequest = request
         downloadingAttachmentID = attachment.id
         error = nil
+        defer { finish(request) }
+        let file: URL
         do {
             let data = try await context.download(attachment)
-            guard canApply(request, context: context) else {
-                throw CancellationError()
-            }
-            let filename = attachment.name
-            let mimeType = attachment.mimeType
-            let stagedURL = try await Task.detached(priority: .userInitiated) {
+            guard canApply(request, context: context) else { return nil }
+            let (filename, mimeType) = (attachment.name, attachment.mimeType)
+            file = try await Task.detached(priority: .userInitiated) {
                 AttachmentShareStaging.pruneStaleStaging()
-                return try AttachmentShareStaging.stageForShare(
-                    data: data,
-                    filename: filename,
-                    mimeType: mimeType
-                )
+                return try AttachmentShareStaging.stageForShare(data: data, filename: filename, mimeType: mimeType)
             }.value
-            guard canApply(request, context: context) else {
-                AttachmentShareStaging.cleanupStagedFile(at: stagedURL)
-                throw CancellationError()
-            }
-            if let previous = pendingShare {
-                AttachmentShareStaging.cleanupStagedFile(at: previous.fileURL)
-            }
-            pendingShare = PendingAttachmentShare(fileURL: stagedURL)
-            finish(request)
-        } catch is CancellationError {
-            if canApply(request, context: context) {
-                finish(request)
-            }
         } catch {
-            if canApply(request, context: context) {
+            if !(error is CancellationError), canApply(request, context: context) {
                 self.error = MessageDetailPresentation.attachmentDownloadErrorStatus(
                     filename: attachment.name,
                     error: error
                 )
-                finish(request)
             }
+            return nil
         }
+        defer { AttachmentShareStaging.cleanupStagedFile(at: file) }
+        return await IOSAttachmentSheet.open(
+            purpose, file: file, over: self,
+            isWanted: { self.canApply(request, context: context) },
+            onOpen: { self.finish(request) }
+        )
     }
-
-    /// Cleans up the staged temporary file after the Share Sheet finishes or dismisses.
-    func finishShare(_ item: PendingAttachmentShare) {
-        AttachmentShareStaging.cleanupStagedFile(at: item.fileURL)
-        if pendingShare?.id == item.id {
-            pendingShare = nil
-        }
-    }
+    #endif
 
     /// Open the attachment with the system-default application.
     ///
@@ -288,7 +303,7 @@ final class MessageAttachmentController: ObservableObject {
         do {
             let url = try await downloadedURL(for: attachment, context: context)
             #if canImport(AppKit)
-            _ = NSWorkspace.shared.open(url)
+            _ = fileOpener(url)
             #else
             quickLookURL = url
             #endif
@@ -484,17 +499,20 @@ final class MessageAttachmentController: ObservableObject {
     #endif
 
     #if canImport(AppKit)
-    private static func saveAs(url: URL, suggestedName: String) throws -> URL? {
+    private static func runSavePanel(suggestedName: String) -> URL? {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = MessageAttachmentDownloadFilenamePolicy.safeFilename(
-            suggestedName: suggestedName
-        )
+        panel.nameFieldStringValue = suggestedName
         panel.canCreateDirectories = true
         panel.directoryURL = FileManager.default.urls(
             for: .downloadsDirectory,
             in: .userDomainMask
         ).first
-        guard panel.runModal() == .OK, let destination = panel.url else {
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    private func saveAs(url: URL, suggestedName: String) throws -> URL? {
+        let name = MessageAttachmentDownloadFilenamePolicy.safeFilename(suggestedName: suggestedName)
+        guard let destination = chooseSaveDestination(name) else {
             return nil
         }
         if FileManager.default.fileExists(atPath: destination.path) {
@@ -656,10 +674,8 @@ struct MessageAttachmentsSection: View {
         }
         #if os(iOS)
         .background(
-            IOSAttachmentSharePresenter(item: $controller.pendingShare) { item in
-                controller.finishShare(item)
-            }
-            .frame(width: 0, height: 0)
+            IOSAttachmentWindowReader(controller: controller)
+                .frame(width: 0, height: 0)
         )
         #endif
     }

@@ -14,10 +14,11 @@ import Foundation
 
 extension GmailAPIClient {
     /// Fetches many messages through Gmail's HTTP batch endpoint, 25 per request
-    /// and at most two requests at a time (further bounded by
-    /// `maxConcurrentRequests`). A 404 part becomes a `.httpFailure(404)`
-    /// result exactly like a single request; any other failed, missing or
-    /// undecodable part, or a failed batch request, is refetched through
+    /// and sequentially paced so multi-batch syncs stay below Gmail's per-user
+    /// quota ceiling. A 404 part becomes a `.httpFailure(404)` result exactly
+    /// like a single request; rate-limited parts retry serially after a short
+    /// backoff (or pause immediately on long `Retry-After` / daily quota), and
+    /// any other failed, missing, or undecodable part is refetched through
     /// `getMessage`, which owns retry deadlines and re-authentication.
     public func getMessages(
         ids: [String],
@@ -30,31 +31,34 @@ extension GmailAPIClient {
         guard !unique.isEmpty else { return [:] }
         let size = GmailBatchMultipart.maxPartsPerRequest
         let chunks = stride(from: 0, to: unique.count, by: size).map { Array(unique[$0 ..< min($0 + size, unique.count)]) }
-        let width = min(GmailBatchMultipart.maxConcurrentBatches, max(1, maxConcurrentRequests))
-        return try await withThrowingTaskGroup(of: [String: Result<GmailMessage, GmailAPIError>].self) { group in
-            var next = 0
-            var merged: [String: Result<GmailMessage, GmailAPIError>] = [:]
-            func enqueue() {
-                let chunk = chunks[next]
-                next += 1
-                group.addTask {
-                    try await fetchBatch(
-                        chunk,
-                        format: format,
-                        metadataHeaders: metadataHeaders,
-                        maxConcurrent: maxConcurrentRequests
-                    )
+        var merged: [String: Result<GmailMessage, GmailAPIError>] = [:]
+        for (index, chunk) in chunks.enumerated() {
+            try Task.checkCancellation()
+            if let pauseError = transport.activePauseError() {
+                for remainingChunk in chunks[index...] {
+                    for id in remainingChunk {
+                        merged[id] = .failure(pauseError)
+                    }
+                }
+                break
+            }
+            let startedAt = transport.currentDate()
+            let partial = try await fetchBatch(
+                chunk,
+                format: format,
+                metadataHeaders: metadataHeaders,
+                maxConcurrent: maxConcurrentRequests
+            )
+            merged.merge(partial) { current, _ in current }
+            if index + 1 < chunks.count, chunk.count > 1, transport.activePauseError() == nil {
+                let elapsed = transport.currentDate().timeIntervalSince(startedAt)
+                let remaining = transport.batchMinInterval - elapsed
+                if remaining > 0 {
+                    try await transport.sleepForBackoff(remaining)
                 }
             }
-            while next < min(width, chunks.count) {
-                enqueue()
-            }
-            while let partial = try await group.next() {
-                merged.merge(partial) { current, _ in current }
-                if next < chunks.count { enqueue() }
-            }
-            return merged
         }
+        return merged
     }
 
     private func fetchBatch(
@@ -67,27 +71,103 @@ extension GmailAPIClient {
             try await getMessage(id: id, format: format, metadataHeaders: metadataHeaders)
         }
         try Task.checkCancellation()
-        guard ids.count > 1, transport.retryAvailableAt == nil,
+        if let pauseError = transport.activePauseError() {
+            return Dictionary(uniqueKeysWithValues: ids.map { ($0, .failure(pauseError)) })
+        }
+        guard ids.count > 1,
               let parts = await sendBatch(ids, format: format, metadataHeaders: metadataHeaders)
         else {
             try Task.checkCancellation()
+            if let pauseError = transport.activePauseError() {
+                return Dictionary(uniqueKeysWithValues: ids.map { ($0, .failure(pauseError)) })
+            }
             return try await gmailFetchIndividually(ids: ids, maxConcurrent: maxConcurrent, fetch: single)
         }
         var results: [String: Result<GmailMessage, GmailAPIError>] = [:]
-        var pending: [String] = []
+        var rateLimitedPending: [(id: String, part: GmailBatchResponsePart)] = []
+        var otherPending: [String] = []
         for (index, id) in ids.enumerated() {
-            guard let part = parts[GmailBatchMultipart.contentID(at: index)] else { pending.append(id); continue }
+            guard let part = parts[GmailBatchMultipart.contentID(at: index)] else {
+                otherPending.append(id)
+                continue
+            }
             if part.statusCode == 200, let message = try? JSONDecoder().decode(GmailMessage.self, from: part.body) {
                 results[id] = .success(message)
             } else if part.statusCode == 404 {
                 results[id] = .failure(.httpFailure(statusCode: 404))
+            } else if GmailBatchMultipart.isRateLimited(part) {
+                rateLimitedPending.append((id: id, part: part))
             } else {
-                pending.append(id)
+                otherPending.append(id)
             }
         }
-        try await results
-            .merge(gmailFetchIndividually(ids: pending, maxConcurrent: maxConcurrent, fetch: single)) { current, _ in current }
+        if !rateLimitedPending.isEmpty {
+            if let immediatePause = Self.immediatePauseForRateLimitedParts(
+                rateLimitedPending.map(\.part),
+                maxInRequestWait: min(2, transport.batchRetryMaxDelay)
+            ) {
+                transport.recordRateLimitPause(delay: immediatePause.delay, error: immediatePause.error)
+                for item in rateLimitedPending {
+                    results[item.id] = .failure(immediatePause.error)
+                }
+            } else {
+                let inlineDelay = rateLimitedPending.compactMap(\.part.retryAfter).max() ?? 0
+                let backoff = max(inlineDelay, min(transport.batchRetryBaseDelay, 0.5))
+                if backoff > 0 {
+                    try await transport.sleepForBackoff(backoff)
+                }
+                for item in rateLimitedPending {
+                    try Task.checkCancellation()
+                    if let pauseError = transport.activePauseError() {
+                        results[item.id] = .failure(pauseError)
+                        continue
+                    }
+                    do {
+                        results[item.id] = try await .success(single(item.id))
+                    } catch let error as GmailAPIError {
+                        results[item.id] = .failure(error)
+                    }
+                }
+            }
+        }
+        if !otherPending.isEmpty {
+            if let pauseError = transport.activePauseError() {
+                for id in otherPending {
+                    results[id] = .failure(pauseError)
+                }
+            } else {
+                let fallbackConcurrency = rateLimitedPending.isEmpty ? maxConcurrent : 1
+                try await results.merge(
+                    gmailFetchIndividually(ids: otherPending, maxConcurrent: fallbackConcurrency, fetch: single)
+                ) { current, _ in current }
+            }
+        }
         return results
+    }
+
+    private static func immediatePauseForRateLimitedParts(
+        _ parts: [GmailBatchResponsePart],
+        maxInRequestWait: TimeInterval
+    ) -> (delay: TimeInterval, error: GmailAPIError)? {
+        for part in parts where part.statusCode == 403 {
+            if GmailBatchMultipart.quotaReason(in: part.body) == .dailyLimitExceeded {
+                let delay = part.retryAfter.flatMap { $0 > 0 ? $0 : nil } ?? 3600
+                return (delay, .quotaExceeded(reason: .dailyLimitExceeded, retryAfter: part.retryAfter))
+            }
+        }
+        guard let longestPart = parts.max(by: { ($0.retryAfter ?? 0) < ($1.retryAfter ?? 0) }),
+              let retryAfter = longestPart.retryAfter,
+              retryAfter > maxInRequestWait
+        else {
+            return nil
+        }
+        let error: GmailAPIError
+        if longestPart.statusCode == 403, let reason = GmailBatchMultipart.quotaReason(in: longestPart.body) {
+            error = .quotaExceeded(reason: reason, retryAfter: retryAfter)
+        } else {
+            error = .retryable(statusCode: longestPart.statusCode, retryAfter: retryAfter)
+        }
+        return (retryAfter, error)
     }
 
     /// Returns parsed batch parts, or `nil` when the batch request failed or could not be parsed.
@@ -112,7 +192,11 @@ extension GmailAPIClient {
                 body: GmailBatchMultipart.makeBody(boundary: boundary, requestTargets: targets),
                 boundary: boundary
             )
-            return GmailBatchMultipart.parseResponse(response.data, boundary: response.boundary)
+            return GmailBatchMultipart.parseResponse(
+                response.data,
+                boundary: response.boundary,
+                now: transport.currentDate()
+            )
         } catch {
             return nil
         }

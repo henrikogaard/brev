@@ -1421,7 +1421,7 @@ struct MailboxChatControllerTests {
         #expect(controller.turns == [MailboxChatTurnKind.user("What did Ada say?")])
     }
 
-    @Test("cancel stops an in-flight answer request", .timeLimit(.minutes(1)))
+    @Test("cancel stops an in-flight answer request", .timeLimit(.minutes(5)))
     @MainActor
     func cancelStopsAnInFlightAnswerRequest() async throws {
         let backend = SlowAIBackend()
@@ -1546,7 +1546,9 @@ private actor SlowAIBackend: AIBackend {
 
         do {
             started.continuation.yield(())
-            try await Task.sleep(for: .seconds(5))
+            // Only a cancel ends this wait. A few seconds can pass before the
+            // cancel arrives when the test machine is busy.
+            try await Task.sleep(for: .seconds(3600))
             return AIResponse(text: "Late reply")
         } catch is CancellationError {
             wasCancelled = true

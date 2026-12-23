@@ -139,6 +139,14 @@ struct CalDAVEventWriterTests {
         #expect(req.bodyString == sampleICS)
     }
 
+    @Test("a stored invitation has no METHOD")
+    func methodIsNotStored() async throws {
+        DAVStubURLProtocol.reset(statusCode: 201)
+        let invite = sampleICS.replacingOccurrences(of: "VERSION:2.0\r\n", with: "VERSION:2.0\r\nMETHOD:REQUEST\r\n")
+        _ = try await makeWriter().putEvent(sampleEvent, ics: invite)
+        #expect(DAVStubURLProtocol.captured.last?.bodyString == sampleICS)
+    }
+
     @Test("conditional create sends If-None-Match by default")
     func conditionalCreateHeader() async throws {
         DAVStubURLProtocol.reset(statusCode: 201)

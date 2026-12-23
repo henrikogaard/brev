@@ -148,12 +148,13 @@ struct PIMContactWriteTests {
 
     private static func collection(
         id: String = "book1",
+        sourceID: String = "pim-test",
         providerKey: String = "https://dav.example.com/contacts/henrik/book/",
         isReadOnly: Bool = false
     ) -> PIMCollection {
         PIMCollection(
             id: id,
-            sourceID: "pim-test",
+            sourceID: sourceID,
             kind: .contacts,
             displayName: id,
             colorHex: nil,
@@ -168,6 +169,7 @@ struct PIMContactWriteTests {
     }
 
     private static func contact(
+        sourceID: String = "pim-test",
         providerItemKey: String = "https://dav.example.com/contacts/henrik/book/c-1.vcf",
         etag: String? = "\"v1\"",
         uid: String? = "uid-c@brev",
@@ -175,10 +177,10 @@ struct PIMContactWriteTests {
     ) -> PIMContact {
         PIMContact(
             id: PIMContact.makeID(
-                sourceID: "pim-test",
+                sourceID: sourceID,
                 providerItemKey: providerItemKey
             ),
-            sourceID: "pim-test",
+            sourceID: sourceID,
             collectionID: "book1",
             providerItemKey: providerItemKey,
             providerVersion: etag,
@@ -196,7 +198,8 @@ struct PIMContactWriteTests {
         source: PIMSource,
         googleTransport: ScriptedTransport? = nil,
         davTransport: ScriptedTransport? = nil,
-        contactStore: InMemoryContactStore = InMemoryContactStore()
+        contactStore: InMemoryContactStore = InMemoryContactStore(),
+        offlineQueue: PIMOfflineWriteQueue? = nil
     ) async throws -> PIMContactWriteService {
         let sourceStore = InMemorySourceStore()
         try await sourceStore.save(source)
@@ -229,6 +232,7 @@ struct PIMContactWriteTests {
                 }
                 return try await davTransport.send(request)
             },
+            offlineQueue: offlineQueue,
             googleAccessToken: { _ in "token" },
             now: { Self.fixedNow }
         )
@@ -386,6 +390,30 @@ struct PIMContactWriteTests {
         )
     }
 
+    @Test("Google update sends the groups of an existing contact when one has changed")
+    func googleUpdateGroups() async throws {
+        let transport = ScriptedTransport(steps: [
+            .response(200, body: #"{"resourceName":"people/c1","etag":"\"e2\""}"#),
+        ])
+        let writer = GooglePeopleContactWriter(transport: { try await transport.send($0) })
+        var contact = Self.contact(
+            providerItemKey: "people/c1",
+            rawPayload: #"{"memberships":[{"contactGroupMembership":{"contactGroupResourceName":"contactGroups/myContacts"}},"#
+                + #"{"contactGroupMembership":{"contactGroupResourceName":"contactGroups/friends"}}]}"#
+        )
+        contact.groupKeys = ["contactGroups/myContacts", "contactGroups/family"]
+        _ = try await writer.update(contact, accessToken: "token")
+
+        let request = try #require(transport.requests.first)
+        #expect(request.url?.query()?.contains("memberships") == true)
+        let body = try #require(request.httpBody)
+        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(json["memberships"] as? [[String: [String: String]]] == [
+            ["contactGroupMembership": ["contactGroupResourceName": "contactGroups/myContacts"]],
+            ["contactGroupMembership": ["contactGroupResourceName": "contactGroups/family"]],
+        ])
+    }
+
     @Test("Google update maps a 400 FAILED_PRECONDITION to conflict")
     func googleUpdateConflict() async throws {
         let transport = ScriptedTransport(steps: [
@@ -402,7 +430,7 @@ struct PIMContactWriteTests {
             try await writer.update(contact, accessToken: "token")
         }
         await #expect(
-            throws: GooglePeopleContactWriter.WriteError.invalidResponse
+            throws: PIMWriteInterruption.rejected(reason: "INVALID_ARGUMENT")
         ) {
             try await writer.update(contact, accessToken: "token")
         }
@@ -575,6 +603,84 @@ struct PIMContactWriteTests {
         #expect(cached.first?.providerItemKey == "people/c9")
     }
 
+    @Test("a pending CardDAV creation cannot authorize removing the original")
+    func pendingContactCreation() async throws {
+        let transport = ScriptedTransport(steps: [.response(202)])
+        let writer = PIMDAVContactWriter(transport: { try await transport.send($0) })
+        await #expect(throws: PIMDAVContactWriter.WriteError.invalidResponse) {
+            try await writer.create(Self.contact(), vcard: "BEGIN:VCARD\r\nEND:VCARD\r\n", in: Self.collection(),
+                                    credential: .bearer(token: "pw"))
+        }
+        #expect(transport.requests.count == 1)
+    }
+
+    @Test("moving a contact requires a completed copy and a conditional delete", arguments: [0, 202, 204, 412])
+    func moveContact(status: Int) async throws {
+        let source = Self.source()
+        let store = InMemoryContactStore()
+        let queue = PIMOfflineWriteQueue.inMemory()
+        let original = Self.contact(rawPayload: "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:uid-c@brev\r\nX-KEEP:yes\r\nEND:VCARD\r\n")
+        try await store.saveContacts([original], for: source.id)
+        var edited = original
+        edited.displayName = "New Name"
+        let target = Self.collection(id: "book2", providerKey: "https://dav.example.com/contacts/henrik/other/")
+        let transport = ScriptedTransport(steps: status == 0 ? [] : [
+            .response(status == 202 ? 202 : 201, headers: ["ETag": "\"v2\""]), .response(status),
+        ])
+        let service = try await makeService(source: source, davTransport: transport, contactStore: store, offlineQueue: queue)
+        do {
+            let moved = try await service.move(edited, from: Self.collection(), to: target, source: source)
+            #expect(status == 204)
+            #expect(moved.collectionID == target.id)
+            #expect(moved.uid == original.uid)
+        } catch {
+            #expect(status != 204)
+        }
+        let cached = try await store.contacts(for: source.id)
+        #expect(cached.contains(original) == (status != 204))
+        #expect(cached.count == (status == 412 ? 2 : 1))
+        #expect(try await queue.pendingWriteCount(for: source.id) == 0)
+        let put = try #require(transport.requests.first)
+        #expect(put.httpMethod == "PUT")
+        #expect(put.value(forHTTPHeaderField: "If-None-Match") == "*")
+        let body = try String(decoding: #require(put.httpBody), as: UTF8.self)
+        #expect(body.contains("X-KEEP:yes"))
+        #expect(body.contains("FN:New Name"))
+        if status == 0 || status == 202 {
+            #expect(transport.requests.count == 1)
+        } else {
+            let delete = try #require(transport.requests.last)
+            #expect(delete.httpMethod == "DELETE")
+            #expect(delete.url?.absoluteString == original.providerItemKey)
+            #expect(delete.value(forHTTPHeaderField: "If-Match") == original.providerVersion)
+        }
+    }
+
+    @Test("contact moves stop before PUT for stale or queued changes", arguments: [false, true])
+    func rejectUnconfirmedMove(queued: Bool) async throws {
+        let source = Self.source()
+        let store = InMemoryContactStore()
+        let queue = PIMOfflineWriteQueue.inMemory()
+        let original = Self.contact()
+        let cached = queued ? original : Self.contact(etag: "new-version")
+        try await store.saveContacts([cached], for: source.id)
+        if queued {
+            try await queue.enqueue(PIMOfflineWriteOperation(
+                sourceID: source.id, payload: .updateContact(contact: cached),
+                localItemID: cached.id, itemTitle: cached.displayName
+            ))
+        }
+        let target = Self.collection(id: "book2", providerKey: "https://dav.example.com/contacts/henrik/other/")
+        let transport = ScriptedTransport(steps: [])
+        let service = try await makeService(source: source, davTransport: transport, contactStore: store, offlineQueue: queue)
+        await #expect(throws: PIMContactWriteService.WriteError.conflict) {
+            try await service.move(original, from: Self.collection(), to: target, source: source)
+        }
+        #expect(transport.requests.isEmpty)
+        #expect(try await store.contacts(for: source.id) == [cached])
+        #expect(try await queue.pendingWriteCount(for: source.id) == (queued ? 1 : 0))
+    }
+
     @Test("CardDAV create PUTs and caches the provider identity")
     func serviceDavCreate() async throws {
         let transport = ScriptedTransport(steps: [
@@ -673,14 +779,98 @@ struct PIMContactWriteTests {
         #expect(cached.isEmpty)
     }
 
+    @Test("a stale delete cannot follow a copied UID into another address book")
+    func deleteAfterAddressBookMove() async throws {
+        let original = Self.contact()
+        var copy = Self.contact(providerItemKey: "https://dav.example.com/contacts/henrik/other/c-1.vcf", etag: "\"copy\"")
+        copy.collectionID = "book2"
+        let transport = ScriptedTransport(steps: [.response(204)])
+        let store = InMemoryContactStore()
+        try await store.saveContacts([copy], for: original.sourceID)
+        let service = try await makeService(source: Self.source(), davTransport: transport, contactStore: store)
+
+        try await service.delete(original, source: Self.source())
+
+        let request = try #require(transport.requests.first)
+        #expect(request.url?.absoluteString == original.providerItemKey)
+        #expect(request.value(forHTTPHeaderField: "If-Match") == original.providerVersion)
+        #expect(try await store.contacts(for: original.sourceID) == [copy])
+    }
+
+    @Test("a reused CardDAV href cannot overwrite or delete a different person", arguments: [
+        ("old", "new"), ("old", nil), (nil, "new"), (nil, nil)
+    ] as [(String?, String?)])
+    func rejectReusedHref(uids: (String?, String?)) async throws {
+        let original = Self.contact(uid: uids.0)
+        let replacement = Self.contact(etag: "\"new\"", uid: uids.1)
+        let transport = ScriptedTransport(steps: [.response(204), .response(204)])
+        let store = InMemoryContactStore()
+        try await store.saveContacts([replacement], for: replacement.sourceID)
+        let service = try await makeService(source: Self.source(), davTransport: transport, contactStore: store)
+        await #expect(throws: PIMContactWriteService.WriteError.conflict) {
+            try await service.update(original, source: Self.source())
+        }
+        await #expect(throws: PIMContactWriteService.WriteError.conflict) {
+            try await service.delete(original, source: Self.source())
+        }
+        #expect(transport.requests.isEmpty)
+        #expect(try await store.contacts(for: replacement.sourceID) == [replacement])
+    }
+
+    @Test("contacts and address books must belong to the source doing the write")
+    func foreignContactAndBook() async throws {
+        let transport = ScriptedTransport(steps: [.response(201), .response(204), .response(204)])
+        let source = Self.source()
+        let service = try await makeService(source: source, davTransport: transport)
+        let other = Self.contact(sourceID: "other")
+        var calendar = Self.collection()
+        calendar.kind = .calendar
+        #expect(!service.canWrite(source: source, collection: Self.collection(sourceID: "other")))
+        #expect(!service.canWrite(source: source, collection: calendar))
+        await #expect(throws: PIMContactWriteService.WriteError.notWritable) {
+            try await service.create(other, in: Self.collection(), source: source)
+        }
+        await #expect(throws: PIMContactWriteService.WriteError.notWritable) {
+            try await service.update(other, source: source)
+        }
+        await #expect(throws: PIMContactWriteService.WriteError.notWritable) {
+            try await service.delete(other, source: source)
+        }
+        #expect(transport.requests.isEmpty)
+    }
+
+    @Test("offline writes reject foreign contacts and reused hrefs even on retry", arguments: [false, true])
+    func replayChecksIdentity(retry: Bool) async throws {
+        let source = Self.source()
+        let original = Self.contact()
+        let transport = ScriptedTransport(steps: [])
+        let store = InMemoryContactStore()
+        try await store.saveContacts([Self.contact(uid: "new-person")], for: source.id)
+        let service = try await makeService(source: source, davTransport: transport, contactStore: store)
+        let context = PIMOfflineWriteReplayContext(resolveLatestPrecondition: retry)
+        for item in [original, Self.contact(sourceID: "other")] {
+            let operation = PIMOfflineWriteOperation(
+                sourceID: source.id, payload: .deleteContact(contact: item), localItemID: item.id, itemTitle: item.displayName
+            )
+            let outcome = await service.replayOperation(operation, context: context)
+            guard case .conflicted(let reason, _) = outcome else {
+                Issue.record("Expected a conflict before contacting the provider")
+                continue
+            }
+            #expect(reason == (item.sourceID == source.id ? .preconditionFailed : .rejectedByServer))
+        }
+        #expect(transport.requests.isEmpty)
+    }
+
     @Test("update sends the synced etag when the caller's copy is stale")
     func serviceUpdateRebasesStaleEtag() async throws {
         let transport = ScriptedTransport(steps: [
             .response(204, headers: ["ETag": "\"dav-3\""]),
         ])
         let store = InMemoryContactStore()
+        let raw = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:uid-c@brev\r\nFN:Old\r\nX-OTHER:latest\r\nEND:VCARD\r\n"
         try await store.saveContacts(
-            [Self.contact(etag: "\"dav-2\"")],
+            [Self.contact(etag: "\"dav-2\"", rawPayload: raw)],
             for: "pim-test"
         )
         let service = try await makeService(
@@ -690,12 +880,15 @@ struct PIMContactWriteTests {
         )
         // The caller holds the pre-sync copy — like a draft captured
         // before a remote bump. The write must carry the synced etag.
-        let saved = try await service.update(
-            Self.contact(etag: "\"dav-1\""),
-            source: Self.source()
-        )
+        var edit = Self.contact(etag: "\"dav-1\"", rawPayload: raw.replacingOccurrences(of: "latest", with: "obsolete"))
+        edit.displayName = "Edited"
+        let saved = try await service.update(edit, source: Self.source())
         #expect(saved.providerVersion == "\"dav-3\"")
         let request = try #require(transport.requests.first)
+        let body = try String(decoding: #require(request.httpBody), as: UTF8.self)
+        #expect(body.contains("FN:Edited"))
+        #expect(body.contains("X-OTHER:latest"))
+        #expect(!body.contains("obsolete"))
         #expect(
             request.value(forHTTPHeaderField: "If-Match") == "\"dav-2\""
         )
@@ -922,11 +1115,13 @@ struct PIMContactWriteTests {
         let transport = ScriptedTransport(steps: [
             .response(
                 200,
-                body: #"{"person":{"resourceName":"people/c1","etag":"\"e2\"","photos":[{"url":"https://lh3.example.com/p.jpg"}]}}"#
+                body: Self.photoAnswer("people/c1", etag: "e2", photo: #"{"url":"https://lh3.example.com/p.jpg"}"#)
             ),
             .response(
                 200,
-                body: #"{"person":{"resourceName":"people/c1","etag":"\"e3\"","photos":[{"url":"https://www.gstatic.com/default.jpg","default":true}]}}"#
+                body: Self.photoAnswer(
+                    "people/c1", etag: "e3", photo: #"{"url":"https://www.gstatic.com/default.jpg","default":true}"#
+                )
             ),
         ])
         let writer = GooglePeopleContactWriter(
@@ -938,8 +1133,8 @@ struct PIMContactWriteTests {
             photoData: Self.jpegData,
             accessToken: "token"
         )
-        #expect(uploaded.etag == "\"e2\"")
-        #expect(uploaded.photoURL == "https://lh3.example.com/p.jpg")
+        #expect(uploaded?.providerVersion == "\"e2\"")
+        #expect(uploaded?.photoURL == "https://lh3.example.com/p.jpg")
         let upload = try #require(transport.requests.first)
         #expect(upload.httpMethod == "PATCH")
         #expect(
@@ -954,19 +1149,37 @@ struct PIMContactWriteTests {
             json["photoBytes"] as? String
                 == Self.jpegData.base64EncodedString()
         )
+        // Without this Google leaves the person out of the answer.
+        #expect((json["personFields"] as? String)?.contains("photos,memberships,metadata") == true)
         let removed = try await writer.deletePhoto(
             contact,
             accessToken: "token"
         )
-        #expect(removed.etag == "\"e3\"")
+        #expect(removed?.providerVersion == "\"e3\"")
         // A default-only photo list resolves to no photo.
-        #expect(removed.photoURL == nil)
+        #expect(removed?.photoURL == nil)
         let deletion = try #require(transport.requests.last)
         #expect(deletion.httpMethod == "DELETE")
-        #expect(
-            deletion.url?.absoluteString
-                == "https://people.googleapis.com/v1/people/c1:deleteContactPhoto"
-        )
+        #expect(deletion.httpBody == nil)
+        let address = try #require(deletion.url?.absoluteString)
+        #expect(address.hasPrefix("https://people.googleapis.com/v1/people/c1:deleteContactPhoto?personFields="))
+        #expect(address.contains("photos,memberships,metadata"))
+    }
+
+    @Test("A photo change that Google accepts without a person is a success", arguments: ["{}", ""])
+    func googlePhotoWithoutPerson(body: String) async throws {
+        let writer = GooglePeopleContactWriter(transport: { request in
+            (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        })
+        let contact = Self.contact(providerItemKey: "people/c1")
+        #expect(try await writer.updatePhoto(contact, photoData: Self.jpegData, accessToken: "token") == nil)
+        #expect(try await writer.deletePhoto(contact, accessToken: "token") == nil)
+    }
+
+    /// Google's answer to a photo change that asked for the person.
+    private static func photoAnswer(_ resourceName: String, etag: String, photo: String? = nil) -> String {
+        #"{"person":{"resourceName":"\#(resourceName)","etag":"\"\#(etag)\"","names":[{"displayName":"Henrik Ogard"}],"#
+            + #""photos":[\#(photo ?? "")]}}"#
     }
 
     @Test("Google updatePersonFields includes birthdays, events, urls")
@@ -1018,8 +1231,9 @@ struct PIMContactWriteTests {
         #expect(events.count == 2)
         let anniversary = events.first { $0["type"] as? String == "anniversary" }
         #expect(anniversary != nil)
-        let custom = events.first { $0["type"] as? String == "custom" }
-        #expect(custom?["customType"] as? String == "Nameday")
+        // An event has no other field for a label of the user's own.
+        #expect(events.contains { $0["type"] as? String == "Nameday" })
+        #expect(events.allSatisfy { Set($0.keys) == ["date", "type"] })
         let urls = try #require(json["urls"] as? [[String: Any]])
         #expect(urls.first?["value"] as? String == "https://h.example.com")
         #expect(urls.first?["type"] as? String == "home")
@@ -1031,7 +1245,7 @@ struct PIMContactWriteTests {
             .response(200, body: #"{"resourceName":"people/c9","etag":"\"e9\""}"#),
             .response(
                 200,
-                body: #"{"person":{"resourceName":"people/c9","etag":"\"e10\"","photos":[{"url":"https://lh3.example.com/p.jpg"}]}}"#
+                body: Self.photoAnswer("people/c9", etag: "e10", photo: #"{"url":"https://lh3.example.com/p.jpg"}"#)
             ),
         ])
         let store = InMemoryContactStore()
@@ -1068,12 +1282,12 @@ struct PIMContactWriteTests {
             .response(200, body: #"{"resourceName":"people/c1","etag":"\"e2\""}"#),
             .response(
                 200,
-                body: #"{"person":{"resourceName":"people/c1","etag":"\"e3\"","photos":[{"url":"https://lh3.example.com/new.jpg"}]}}"#
+                body: Self.photoAnswer("people/c1", etag: "e3", photo: #"{"url":"https://lh3.example.com/new.jpg"}"#)
             ),
             .response(200, body: #"{"resourceName":"people/c1","etag":"\"e4\""}"#),
             .response(
                 200,
-                body: #"{"person":{"resourceName":"people/c1","etag":"\"e5\""}}"#
+                body: Self.photoAnswer("people/c1", etag: "e5")
             ),
         ])
         let store = InMemoryContactStore()

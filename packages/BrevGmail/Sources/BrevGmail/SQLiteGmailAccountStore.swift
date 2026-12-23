@@ -17,7 +17,7 @@ import SQLite3
 /// SQLite-backed canonical Gmail account store.
 public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagingStore, GmailScheduledSendStore,
     GmailMessageSummaryScanning, GmailStoreAcceleratedRead, @unchecked Sendable {
-    private static let currentSchemaVersion = 8
+    private static let currentSchemaVersion = 9
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private static let sqlBatchSize = 200
     private static let parallelDecodeThreshold = 64
@@ -38,10 +38,12 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     ///   - maxStagedAttachmentBytes: Per-account attachment bound, default 25 MiB; values below one are clamped to one.
     ///   - cipher: Layer B AES-256-GCM payload cipher; defaults to `.defaultForDiskStore()` (persistent device-only Keychain
     /// outside test harnesses).
+    ///   - onKeyRecovery: Receives drafts and scheduled sends that were lost because their encryption key is gone.
     public init(
         databaseURL: URL,
         maxStagedAttachmentBytes: Int = 25 * 1024 * 1024,
-        cipher: LocalStoreCipher = .defaultForDiskStore()
+        cipher: LocalStoreCipher = .defaultForDiskStore(),
+        onKeyRecovery: ([LocalStoreRecoveryLoss]) -> Void = { LocalStoreRecoveryLog.record($0) }
     ) throws {
         self.maxStagedAttachmentBytes = max(1, maxStagedAttachmentBytes)
         self.cipher = cipher
@@ -61,7 +63,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         sqlite3_busy_timeout(pointer, 3000)
 
         do {
-            try configureAndMigrate()
+            try configureAndMigrate(onKeyRecovery: onKeyRecovery)
             // In WAL mode, a separate read-only connection allows search and
             // sender lookups to proceed without waiting behind sync writes.
             if databaseURL.path != ":memory:" {
@@ -76,11 +78,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                 }
             }
         } catch {
-            if let readDatabase {
-                sqlite3_close(readDatabase)
-                self.readDatabase = nil
-            }
-            sqlite3_close(pointer)
+            // deinit closes the connections. It also runs when this initializer throws.
             if error is LocalStoreCipherError {
                 throw error
             }
@@ -364,12 +362,12 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                 return try collectBlobRows(from: statement)
             }
             statement = try prepare("""
-            SELECT m.message_json FROM gmail_messages AS m
-            WHERE m.account_id = ? AND EXISTS (
-                SELECT 1 FROM gmail_message_labels AS l
-                WHERE l.account_id = m.account_id AND l.message_id = m.message_id AND l.label_id = ?
-            )
-            ORDER BY m.internal_date DESC, m.message_id
+            SELECT m.message_json
+            FROM gmail_message_labels AS l
+            JOIN gmail_messages AS m
+              ON m.account_id = l.account_id AND m.message_id = l.message_id
+            WHERE l.account_id = ? AND l.label_id = ?
+            ORDER BY l.internal_date DESC, l.message_id
             LIMIT ? OFFSET ?;
             """, on: connection)
             defer { sqlite3_finalize(statement) }
@@ -382,6 +380,30 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         return try decodeMessageBlobs(blobs)
     }
 
+    /// Returns SQLite `EXPLAIN QUERY PLAN` details for the per-label pagination query (verification hook).
+    public func explainLabelMessagesQueryPlan() throws -> [String] {
+        try withReadConnection { connection in
+            let statement = try prepare("""
+            EXPLAIN QUERY PLAN
+            SELECT m.message_json
+            FROM gmail_message_labels AS l
+            JOIN gmail_messages AS m
+              ON m.account_id = l.account_id AND m.message_id = l.message_id
+            WHERE l.account_id = ? AND l.label_id = ?
+            ORDER BY l.internal_date DESC, l.message_id
+            LIMIT ? OFFSET ?;
+            """, on: connection)
+            defer { sqlite3_finalize(statement) }
+            var details: [String] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                if let detail = string(statement, column: 3) {
+                    details.append(detail)
+                }
+            }
+            return details
+        }
+    }
+
     /// Reads bounded label messages ordered and filtered by projected header date (`header_date`), matching `MessageHeader.date`.
     public func boundedMessages(
         accountID: String,
@@ -392,26 +414,26 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         try validate(accountID: accountID)
         guard limit > 0 else { return [] }
         let blobs: [Data] = try withReadConnection { connection in
-            let sincePredicate = since == nil ? "" : " AND m.header_date >= ?"
+            let sincePredicate = since == nil ? "" : " AND l.header_date >= ?"
             let statement = try prepare("""
-            SELECT m.message_json FROM gmail_messages AS m
-            WHERE m.account_id = ?\(sincePredicate) AND EXISTS (
-                SELECT 1 FROM gmail_message_labels AS l
-                WHERE l.account_id = m.account_id AND l.message_id = m.message_id AND l.label_id = ?
-            )
-            ORDER BY m.header_date DESC, m.message_id
+            SELECT m.message_json
+            FROM gmail_message_labels AS l
+            JOIN gmail_messages AS m
+              ON m.account_id = l.account_id AND m.message_id = l.message_id
+            WHERE l.account_id = ? AND l.label_id = ?\(sincePredicate)
+            ORDER BY l.header_date DESC, l.message_id
             LIMIT ?;
             """, on: connection)
             defer { sqlite3_finalize(statement) }
             var parameterIndex: Int32 = 1
             bind(accountID, to: statement, at: parameterIndex)
             parameterIndex += 1
+            bind(labelID, to: statement, at: parameterIndex)
+            parameterIndex += 1
             if let since {
                 sqlite3_bind_double(statement, parameterIndex, since.timeIntervalSince1970)
                 parameterIndex += 1
             }
-            bind(labelID, to: statement, at: parameterIndex)
-            parameterIndex += 1
             sqlite3_bind_int64(statement, parameterIndex, Int64(limit))
             return try collectBlobRows(from: statement)
         }
@@ -779,7 +801,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         return String(remainder[..<separator])
     }
 
-    private func configureAndMigrate() throws {
+    private func configureAndMigrate(onKeyRecovery: ([LocalStoreRecoveryLoss]) -> Void) throws {
         try execute("PRAGMA foreign_keys = ON;")
         // `PRAGMA journal_mode = WAL` returns a result row, so run via sqlite3_exec.
         try executeScript("PRAGMA journal_mode = WAL;")
@@ -798,6 +820,8 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         guard version <= Self.currentSchemaVersion else {
             throw GmailAccountStoreError.migrationFailed
         }
+        // Before the migration, which reads encrypted rows. Payloads were first encrypted at version 7.
+        recoverFromReplacedKey(database: database, schemaVersion: version, onKeyRecovery: onKeyRecovery)
         guard version < Self.currentSchemaVersion else { return }
         try begin()
         do {
@@ -810,6 +834,78 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             try? rollback()
             throw error
         }
+    }
+
+    /// Drops the message cache and unreadable compose state when their encryption key is gone.
+    /// The account rows stay, so the next connect runs a full sync for the same accounts.
+    private func recoverFromReplacedKey(
+        database: OpaquePointer,
+        schemaVersion: Int,
+        onKeyRecovery: ([LocalStoreRecoveryLoss]) -> Void
+    ) {
+        let recovery = LocalStoreKeyRecovery(database: database, cipher: cipher)
+        var losses: [LocalStoreRecoveryLoss] = []
+        let recovered = recovery.recoverIfKeyWasReplaced(
+            mayContainEncryptedRows: schemaVersion >= 7,
+            columns: [
+                .init("gmail_labels", "name"),
+                .init("gmail_messages", "message_json"),
+                .init("gmail_staged_drafts", "draft_json"),
+                .init("gmail_scheduled_sends", "draft_json"),
+                .init("gmail_bodies", "body_json"),
+                .init("gmail_raw_sources", "raw_source"),
+                .init("gmail_staged_attachments", "attachment_json"),
+                .init("gmail_scheduled_sends", "mime"),
+                .init("gmail_attachments", "data")
+            ]
+        ) {
+            try executeScript("""
+            DELETE FROM gmail_message_labels;
+            DELETE FROM gmail_messages;
+            DELETE FROM gmail_labels;
+            DELETE FROM gmail_bodies;
+            DELETE FROM gmail_raw_sources;
+            DELETE FROM gmail_attachments;
+            UPDATE gmail_accounts SET history_id = NULL, last_full_sync_at = NULL, last_delta_sync_at = NULL;
+            """)
+            let drafts = try recovery.deleteUnreadableRows(
+                table: "gmail_staged_drafts", encryptedColumns: ["draft_json"],
+                returning: ["account_id", "draft_id", "remote_id"]
+            )
+            let attachments = try recovery.deleteUnreadableRows(
+                table: "gmail_staged_attachments", encryptedColumns: ["attachment_json"],
+                returning: ["account_id", "draft_id"]
+            )
+            let scheduled = try recovery.deleteUnreadableRows(
+                table: "gmail_scheduled_sends", encryptedColumns: ["draft_json", "mime"], returning: ["account_id"]
+            )
+            losses = try recoveryLosses(drafts: drafts, attachments: attachments, scheduled: scheduled)
+        }
+        if recovered { onKeyRecovery(losses) }
+    }
+
+    private func recoveryLosses(
+        drafts: [[String?]], attachments: [[String?]], scheduled: [[String?]]
+    ) throws -> [LocalStoreRecoveryLoss] {
+        var losses: [LocalStoreRecoveryLoss] = []
+        let accounts = try prepare("SELECT account_id, email_address FROM gmail_accounts ORDER BY account_id;")
+        defer { sqlite3_finalize(accounts) }
+        while sqlite3_step(accounts) == SQLITE_ROW {
+            guard let accountID = string(accounts, column: 0) else { continue }
+            let ownDrafts = drafts.filter { $0[0] == accountID }
+            let saved = ownDrafts.filter { $0[2] != nil }
+            let savedIDs = Set(saved.flatMap { [$0[1], $0[2]] })
+            let localIDs = Set(ownDrafts.filter { $0[2] == nil }.map { $0[1] })
+                .union(attachments.filter { $0[0] == accountID }.map { $0[1] })
+                .subtracting(savedIDs)
+            losses.append(LocalStoreRecoveryLoss(
+                accountName: string(accounts, column: 1) ?? accountID,
+                localDrafts: localIDs.count,
+                savedDrafts: saved.count,
+                scheduledSends: scheduled.count(where: { $0[0] == accountID })
+            ))
+        }
+        return losses
     }
 
     /// Adds the materialized `internal_date`/`content_hash` columns to
@@ -893,6 +989,33 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         if !attachmentColumns.contains("message_id") {
             try execute("ALTER TABLE gmail_attachments ADD COLUMN message_id TEXT;")
         }
+
+        var labelColumns = Set<String>()
+        let labelInfo = try prepare("PRAGMA table_info(gmail_message_labels);")
+        while sqlite3_step(labelInfo) == SQLITE_ROW {
+            if let name = string(labelInfo, column: 1) { labelColumns.insert(name) }
+        }
+        sqlite3_finalize(labelInfo)
+        if !labelColumns.contains("internal_date") {
+            try execute("ALTER TABLE gmail_message_labels ADD COLUMN internal_date INTEGER;")
+        }
+        if !labelColumns.contains("header_date") {
+            try execute("ALTER TABLE gmail_message_labels ADD COLUMN header_date REAL;")
+        }
+        try execute("""
+        UPDATE gmail_message_labels
+        SET internal_date = (
+                SELECT m.internal_date FROM gmail_messages AS m
+                WHERE m.account_id = gmail_message_labels.account_id
+                  AND m.message_id = gmail_message_labels.message_id
+            ),
+            header_date = (
+                SELECT m.header_date FROM gmail_messages AS m
+                WHERE m.account_id = gmail_message_labels.account_id
+                  AND m.message_id = gmail_message_labels.message_id
+            )
+        WHERE internal_date IS NULL OR header_date IS NULL;
+        """)
         let attachmentRows = try prepare("""
         SELECT account_id, attachment_id FROM gmail_attachments
         WHERE message_id IS NULL AND attachment_id LIKE 'gmail-attachment:%:%';
@@ -973,6 +1096,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
                         bindings: [.text(delta.accountID), .text(messageID)]
                     )
                 }
+                try removeStoredParts(accountID: delta.accountID, messageIDs: Set(delta.removedMessageIDs))
                 try updateState(
                     accountID: delta.accountID,
                     historyID: delta.historyID,
@@ -1177,6 +1301,8 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             ? try message.preservingCachedContent(from: storedMessage(accountID: accountID, messageID: message.id))
             : message
         let messageData = try sealPayload(JSONEncoder().encode(merged))
+        let internalDateValue = Self.internalDateMilliseconds(of: merged)
+        let headerDateValue = GmailMessageDateOrdering.projectedDate(of: merged)
         try execute("""
         INSERT INTO gmail_messages
             (account_id, message_id, thread_id, internal_date, header_date, content_hash, message_json)
@@ -1187,8 +1313,8 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
             message_json = excluded.message_json;
         """, bindings: [
             .text(accountID), .text(message.id), .optionalText(merged.threadID),
-            .optionalInt(Self.internalDateMilliseconds(of: merged)),
-            .optionalDate(GmailMessageDateOrdering.projectedDate(of: merged)),
+            .optionalInt(internalDateValue),
+            .optionalDate(headerDateValue),
             .optionalInt(Int(GmailMessageSummary.contentHash(for: merged))),
             .blob(messageData)
         ])
@@ -1198,9 +1324,15 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         )
         for labelID in merged.labelIDs {
             try execute("""
-            INSERT INTO gmail_message_labels (account_id, message_id, label_id)
-            VALUES (?, ?, ?);
-            """, bindings: [.text(accountID), .text(message.id), .text(labelID)])
+            INSERT INTO gmail_message_labels (account_id, message_id, label_id, internal_date, header_date)
+            VALUES (?, ?, ?, ?, ?);
+            """, bindings: [
+                .text(accountID),
+                .text(message.id),
+                .text(labelID),
+                .optionalInt(internalDateValue),
+                .optionalDate(headerDateValue)
+            ])
         }
     }
 
@@ -1377,37 +1509,42 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         )
     }
 
+    /// Runs inside the caller's transaction, alongside the message and cursor update.
+    private func removeStoredParts(accountID: String, messageIDs: Set<String>) throws {
+        let sortedIDs = messageIDs.sorted()
+        // Delete in bounded 200-ID batches inside one transaction so retention
+        // sweeps over 500+ messages stay constant-depth in SQLite's parser.
+        for start in stride(from: 0, to: sortedIDs.count, by: Self.sqlBatchSize) {
+            let slice = sortedIDs[start ..< min(start + Self.sqlBatchSize, sortedIDs.count)]
+            let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+            var bindings: [Binding] = [.text(accountID)]
+            bindings.append(contentsOf: slice.map { .text($0) })
+            try execute(
+                "DELETE FROM gmail_bodies WHERE account_id = ? AND message_id IN (\(placeholders));",
+                bindings: bindings
+            )
+            try execute(
+                "DELETE FROM gmail_raw_sources WHERE account_id = ? AND message_id IN (\(placeholders));",
+                bindings: bindings
+            )
+            var attachmentBindings: [Binding] = [.text(accountID)]
+            attachmentBindings.append(contentsOf: slice.map { .text($0) })
+            attachmentBindings.append(contentsOf: slice.map { .text($0) })
+            try execute("""
+            DELETE FROM gmail_attachments
+            WHERE account_id = ?
+              AND (attachment_id IN (\(placeholders)) OR message_id IN (\(placeholders)));
+            """, bindings: attachmentBindings)
+        }
+    }
+
     public func removeCachedContent(accountID: String, messageIDs: Set<String>) async throws {
         try validate(accountID: accountID)
         try lock.withLock {
             guard !messageIDs.isEmpty else { return }
-            let sortedIDs = messageIDs.sorted()
             try begin()
             do {
-                // Delete in bounded 200-ID batches inside one transaction so retention
-                // sweeps over 500+ messages stay constant-depth in SQLite's parser.
-                for start in stride(from: 0, to: sortedIDs.count, by: Self.sqlBatchSize) {
-                    let slice = sortedIDs[start ..< min(start + Self.sqlBatchSize, sortedIDs.count)]
-                    let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ", ")
-                    var bindings: [Binding] = [.text(accountID)]
-                    bindings.append(contentsOf: slice.map { .text($0) })
-                    try execute(
-                        "DELETE FROM gmail_bodies WHERE account_id = ? AND message_id IN (\(placeholders));",
-                        bindings: bindings
-                    )
-                    try execute(
-                        "DELETE FROM gmail_raw_sources WHERE account_id = ? AND message_id IN (\(placeholders));",
-                        bindings: bindings
-                    )
-                    var attachmentBindings: [Binding] = [.text(accountID)]
-                    attachmentBindings.append(contentsOf: slice.map { .text($0) })
-                    attachmentBindings.append(contentsOf: slice.map { .text($0) })
-                    try execute("""
-                    DELETE FROM gmail_attachments
-                    WHERE account_id = ?
-                      AND (attachment_id IN (\(placeholders)) OR message_id IN (\(placeholders)));
-                    """, bindings: attachmentBindings)
-                }
+                try removeStoredParts(accountID: accountID, messageIDs: messageIDs)
                 try scrubContentFromMessages(accountID: accountID, messageIDs: messageIDs)
                 try commit()
             } catch {
@@ -1609,6 +1746,8 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         account_id TEXT NOT NULL,
         message_id TEXT NOT NULL,
         label_id TEXT NOT NULL,
+        internal_date INTEGER,
+        header_date REAL,
         PRIMARY KEY (account_id, message_id, label_id),
         FOREIGN KEY (account_id, message_id)
             REFERENCES gmail_messages(account_id, message_id) ON DELETE CASCADE,
@@ -1677,7 +1816,7 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
     CREATE INDEX IF NOT EXISTS gmail_conversation_idx ON gmail_messages (
         account_id, COALESCE(NULLIF(thread_id, ''), message_id), message_id
     );
-    PRAGMA user_version = 8;
+    PRAGMA user_version = 9;
     """
 
     /// Indexes over the materialized columns run after migrateMaterializedColumns:
@@ -1690,6 +1829,10 @@ public final class SQLiteGmailAccountStore: GmailReadCacheStore, GmailDraftStagi
         ON gmail_messages(account_id, header_date DESC, message_id);
     CREATE INDEX IF NOT EXISTS gmail_message_labels_label_idx
         ON gmail_message_labels(account_id, label_id, message_id);
+    CREATE INDEX IF NOT EXISTS gmail_message_labels_received_idx
+        ON gmail_message_labels(account_id, label_id, internal_date DESC, message_id);
+    CREATE INDEX IF NOT EXISTS gmail_message_labels_header_date_idx
+        ON gmail_message_labels(account_id, label_id, header_date DESC, message_id);
     CREATE INDEX IF NOT EXISTS gmail_attachments_message_idx
         ON gmail_attachments(account_id, message_id);
     """
@@ -1816,22 +1959,79 @@ public extension SQLiteGmailAccountStore {
 // exist before the first draft save, but always belongs to an initialized account.
 public extension SQLiteGmailAccountStore {
     /// Reads local compose state by local or current provider draft identity.
-    func draft(accountID: String, draftID: String) async throws -> Draft? {
+    func stagedDraft(accountID: String, draftID: String) async throws -> GmailStagedDraft? {
         try validate(accountID: accountID)
-        return try lock.withLock { try stagedDraft(accountID: accountID, draftID: draftID) }
+        return try lock.withLock { try stagedDraftWithoutLock(accountID: accountID, draftID: draftID) }
     }
 
     /// Commits compose content before the caller reports that staging succeeded.
-    func setDraft(_ draft: Draft, accountID: String) async throws {
+    func setStagedDraft(_ record: GmailStagedDraft, accountID: String) async throws {
         try validate(accountID: accountID)
-        try validate(messageID: draft.id)
-        let bytes = try sealPayload(JSONEncoder().encode(draft))
-        try lock.withLock {
-            try execute("""
-            INSERT INTO gmail_staged_drafts(account_id, draft_id, remote_id, draft_json) VALUES (?, ?, ?, ?)
-            ON CONFLICT(account_id, draft_id) DO UPDATE SET remote_id = excluded.remote_id, draft_json = excluded.draft_json;
-            """, bindings: [.text(accountID), .text(draft.id), .optionalText(draft.remoteID), .blob(bytes)])
+        try validate(messageID: record.draft.id)
+        try lock.withLock { try setStagedDraftWithoutLock(record, accountID: accountID) }
+    }
+
+    /// Commits a draft with all its files in one transaction.
+    func setStagedDraft(_ record: GmailStagedDraft, files: [GmailStagedAttachment], accountID: String) async throws {
+        try validate(accountID: accountID)
+        try validate(messageID: record.draft.id)
+        guard files.allSatisfy({ !$0.id.isEmpty && !$0.draftID.isEmpty }) else {
+            throw GmailDraftStagingError.invalidIdentifier
         }
+        guard files.reduce(0, { $0 + $1.data.count }) <= maxStagedAttachmentBytes else {
+            throw GmailDraftStagingError.capacityExceeded(limit: maxStagedAttachmentBytes)
+        }
+        let payloads = try files.map { try sealPayload(JSONEncoder().encode($0)) }
+        try lock.withLock {
+            try begin()
+            do {
+                for (file, payload) in zip(files, payloads) {
+                    try setAttachmentWithoutLock(file, payload: payload, accountID: accountID)
+                }
+                try setStagedDraftWithoutLock(record, accountID: accountID)
+                try commit()
+            } catch { try? rollback(); throw error }
+        }
+    }
+
+    /// Reads every stored draft, leaving out a row that cannot be read.
+    func stagedDrafts(accountID: String) async throws -> [GmailStagedDraft] {
+        try stagedDraftRows(accountID: accountID).compactMap(\.record)
+    }
+
+    /// The local IDs of drafts that Gmail may lack. A row that cannot be read counts while it has no Gmail ID.
+    func unsyncedDraftIDs(accountID: String) async throws -> Set<String> {
+        try Set(stagedDraftRows(accountID: accountID)
+            .filter { $0.record?.isUnsynced ?? !$0.hasRemoteID }.map(\.draftID))
+    }
+
+    private func stagedDraftRows(
+        accountID: String
+    ) throws -> [(draftID: String, hasRemoteID: Bool, record: GmailStagedDraft?)] {
+        try validate(accountID: accountID)
+        return try lock.withLock { try stagedDraftRowsWithoutLock(accountID: accountID) }
+    }
+
+    private func stagedDraftRowsWithoutLock(
+        accountID: String
+    ) throws -> [(draftID: String, hasRemoteID: Bool, record: GmailStagedDraft?)] {
+        let statement = try prepare(
+            "SELECT draft_id, remote_id, draft_json FROM gmail_staged_drafts WHERE account_id = ? ORDER BY draft_id;"
+        )
+        defer { sqlite3_finalize(statement) }
+        bind(accountID, to: statement, at: 1)
+        var rows: [(draftID: String, hasRemoteID: Bool, record: GmailStagedDraft?)] = []
+        var status = sqlite3_step(statement)
+        while status == SQLITE_ROW {
+            guard let draftID = string(statement, column: 0) else { throw GmailAccountStoreError.databaseFailure }
+            let record = blob(statement, column: 2).flatMap { bytes in
+                try? JSONDecoder().decode(GmailStagedDraft.self, from: openPayload(bytes))
+            }
+            rows.append((draftID, string(statement, column: 1) != nil, record))
+            status = sqlite3_step(statement)
+        }
+        guard status == SQLITE_DONE else { throw GmailAccountStoreError.databaseFailure }
+        return rows
     }
 
     /// Reads original staged attachment content independently of the read cache.
@@ -1854,28 +2054,39 @@ public extension SQLiteGmailAccountStore {
         try lock.withLock {
             try begin()
             do {
-                let statement = try prepare("""
-                SELECT COALESCE(SUM(byte_count), 0) FROM gmail_staged_attachments
-                WHERE account_id = ? AND attachment_id <> ?;
-                """)
-                defer { sqlite3_finalize(statement) }
-                bind(accountID, to: statement, at: 1)
-                bind(attachment.id, to: statement, at: 2)
-                guard sqlite3_step(statement) == SQLITE_ROW else { throw GmailAccountStoreError.databaseFailure }
-                let used = sqlite3_column_int64(statement, 0)
-                guard used <= Int64(maxStagedAttachmentBytes - attachment.data.count) else {
-                    throw GmailDraftStagingError.capacityExceeded(limit: maxStagedAttachmentBytes)
-                }
-                try execute("""
-                INSERT INTO gmail_staged_attachments(account_id, attachment_id, draft_id, attachment_json, byte_count)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(account_id, attachment_id) DO UPDATE SET draft_id = excluded.draft_id,
-                    attachment_json = excluded.attachment_json, byte_count = excluded.byte_count;
-                """, bindings: [.text(accountID), .text(attachment.id), .text(attachment.draftID), .blob(bytes),
-                                .optionalInt(attachment.data.count)])
+                guard try GmailStagedDraft.hasRoom(
+                    for: attachment, among: attachmentSizesWithoutLock(accountID: accountID), limit: maxStagedAttachmentBytes,
+                    records: { try stagedDraftRowsWithoutLock(accountID: accountID).compactMap(\.record) }
+                ) else { throw GmailDraftStagingError.capacityExceeded(limit: maxStagedAttachmentBytes) }
+                try setAttachmentWithoutLock(attachment, payload: bytes, accountID: accountID)
                 try commit()
             } catch { try? rollback(); throw error }
         }
+    }
+
+    private func attachmentSizesWithoutLock(accountID: String) throws -> [String: Int] {
+        let statement = try prepare("SELECT attachment_id, byte_count FROM gmail_staged_attachments WHERE account_id = ?;")
+        defer { sqlite3_finalize(statement) }
+        bind(accountID, to: statement, at: 1)
+        var sizes: [String: Int] = [:]
+        var status = sqlite3_step(statement)
+        while status == SQLITE_ROW {
+            guard let id = string(statement, column: 0) else { throw GmailAccountStoreError.databaseFailure }
+            sizes[id] = Int(sqlite3_column_int64(statement, 1))
+            status = sqlite3_step(statement)
+        }
+        guard status == SQLITE_DONE else { throw GmailAccountStoreError.databaseFailure }
+        return sizes
+    }
+
+    private func setAttachmentWithoutLock(_ attachment: GmailStagedAttachment, payload: Data, accountID: String) throws {
+        try execute("""
+        INSERT INTO gmail_staged_attachments(account_id, attachment_id, draft_id, attachment_json, byte_count)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(account_id, attachment_id) DO UPDATE SET draft_id = excluded.draft_id,
+            attachment_json = excluded.attachment_json, byte_count = excluded.byte_count;
+        """, bindings: [.text(accountID), .text(attachment.id), .text(attachment.draftID), .blob(payload),
+                        .optionalInt(attachment.data.count)])
     }
 
     /// Removes a draft and its owned attachments in one transaction, including unattached staging.
@@ -1884,7 +2095,7 @@ public extension SQLiteGmailAccountStore {
         try lock.withLock {
             try begin()
             do {
-                let stored = try stagedDraft(accountID: accountID, draftID: draftID)
+                let stored = try stagedDraftWithoutLock(accountID: accountID, draftID: draftID)?.draft
                 let localID = stored?.id ?? draftID
                 let remoteID = stored?.remoteID ?? draftID
                 try execute("DELETE FROM gmail_staged_attachments WHERE account_id = ? AND draft_id IN (?, ?);",
@@ -1911,11 +2122,23 @@ public extension SQLiteGmailAccountStore {
         try execute("DELETE FROM gmail_staged_drafts WHERE account_id = ?;", bindings: [.text(accountID)])
     }
 
-    private func stagedDraft(accountID: String, draftID: String) throws -> Draft? {
+    private func stagedDraftWithoutLock(accountID: String, draftID: String) throws -> GmailStagedDraft? {
         try stagedValue("""
         SELECT draft_json FROM gmail_staged_drafts WHERE account_id = ? AND (draft_id = ? OR remote_id = ?)
         ORDER BY draft_id = ? DESC LIMIT 1;
-        """, values: [accountID, draftID, draftID, draftID], as: Draft.self)
+        """, values: [accountID, draftID, draftID, draftID], as: GmailStagedDraft.self)
+    }
+
+    private func setStagedDraftWithoutLock(_ record: GmailStagedDraft, accountID: String) throws {
+        try execute("""
+        INSERT INTO gmail_staged_drafts(account_id, draft_id, remote_id, draft_json) VALUES (?, ?, ?, ?)
+        ON CONFLICT(account_id, draft_id) DO UPDATE SET remote_id = excluded.remote_id, draft_json = excluded.draft_json;
+        """, bindings: [
+            .text(accountID),
+            .text(record.draft.id),
+            .optionalText(record.draft.remoteID),
+            .blob(sealPayload(JSONEncoder().encode(record)))
+        ])
     }
 
     private func stagedValue<Value: Decodable>(_ sql: String, values: [String], as type: Value.Type) throws -> Value? {
@@ -2054,14 +2277,13 @@ public extension SQLiteGmailAccountStore {
                 DELETE FROM gmail_scheduled_sends WHERE account_id = ? AND draft_id = ?
                     AND attempt_id = ? AND state = 'delivering';
                 """, bindings: [.text(accountID), .text(draftID), .text(attemptID)])
-                guard sqlite3_changes(database) == 1, var draft else { try commit(); return false }
-                var staged = try stagedDraft(accountID: accountID, draftID: draftID)
-                draft.scheduledFor = nil
-                staged?.scheduledFor = nil
-                let canCleanUp = staged == nil || staged == draft
+                guard sqlite3_changes(database) == 1, let draft else { try commit(); return false }
+                let staged = try stagedDraftWithoutLock(accountID: accountID, draftID: draftID)?.draft
+                let canCleanUp = staged?.hasSameContent(as: draft) ?? true
                 if canCleanUp {
+                    let remoteID = staged?.remoteID ?? draft.remoteID ?? draft.id
                     try execute("DELETE FROM gmail_staged_attachments WHERE account_id = ? AND draft_id IN (?, ?);",
-                                bindings: [.text(accountID), .text(draft.id), .text(draft.remoteID ?? draft.id)])
+                                bindings: [.text(accountID), .text(draft.id), .text(remoteID)])
                     try execute("DELETE FROM gmail_staged_drafts WHERE account_id = ? AND draft_id = ?;",
                                 bindings: [.text(accountID), .text(draft.id)])
                 }
@@ -2114,22 +2336,18 @@ public extension SQLiteGmailAccountStore {
                 guard let submitted = try scheduledDraftWithoutLock(accountID: accountID, draftID: draftID) else {
                     throw GmailScheduledSendError.notFound
                 }
-                var draft = try stagedDraft(accountID: accountID, draftID: draftID) ?? submitted
+                var record = try stagedDraftWithoutLock(accountID: accountID, draftID: draftID)
+                    ?? GmailStagedDraft(draft: submitted, isUnsynced: true)
                 try execute("DELETE FROM gmail_scheduled_sends WHERE account_id = ? AND draft_id = ? AND state <> 'delivering';",
                             bindings: [.text(accountID), .text(draftID)])
                 guard sqlite3_changes(database) == 1 else { throw GmailScheduledSendError.inFlight }
-                draft.scheduledFor = nil
-                try execute("""
-                INSERT INTO gmail_staged_drafts(account_id, draft_id, remote_id, draft_json) VALUES (?, ?, ?, ?)
-                ON CONFLICT(account_id, draft_id) DO UPDATE SET remote_id = excluded.remote_id, draft_json = excluded.draft_json;
-                """, bindings: [
-                    .text(accountID),
-                    .text(draftID),
-                    .optionalText(draft.remoteID),
-                    .blob(sealPayload(JSONEncoder().encode(draft)))
-                ])
+                record.draft.scheduledFor = nil
+                // While it was scheduled, its Gmail draft may have been removed or changed.
+                record.isUnsynced = true
+                record.savedAt = Date()
+                try setStagedDraftWithoutLock(record, accountID: accountID)
                 try commit()
-                return draft
+                return record.draft
             } catch { try? rollback(); throw error }
         }
     }

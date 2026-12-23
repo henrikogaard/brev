@@ -226,9 +226,8 @@ struct MailProfileManagementSheet: View {
                         .clipShape(RoundedRectangle(cornerRadius: BrevRadius.md))
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .brevPlainButtonStyle(disabledOpacity: 0.5)
                 .disabled(availableSources.isEmpty)
-                .opacity(availableSources.isEmpty ? 0.5 : 1)
                 .accessibilityLabel(String(localized: "Add profile", bundle: .module))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -513,9 +512,8 @@ struct MailProfileManagementSheet: View {
                 )
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .brevPlainButtonStyle(disabledOpacity: 0.5)
         .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.5)
         .help(label)
         .accessibilityLabel(label)
     }

@@ -142,19 +142,98 @@ enum AccountsSectionPresentation {
 
     /// Removal-dialog copy. Lists linked PIM sources so the user sees what
     /// is removed with the account; the empty case keeps the historical
-    /// single-line message (ADR-0072).
-    static func removalMessage(linkedSources: [PIMSource]) -> String {
+    /// single-line message (ADR-0072). Both end with what only this device has.
+    static func removalMessage(
+        linkedSources: [PIMSource],
+        unsyncedChanges: AccountUnsyncedChanges = AccountUnsyncedChanges()
+    ) -> String {
         guard !linkedSources.isEmpty else {
-            return String(
+            return unsyncedChanges.appended(to: String(
                 localized: "Brev removes this account from the local app. Server mail is not deleted.",
                 bundle: .module
-            )
+            ))
         }
         let names = linkedSources.map(\.displayName).joined(separator: ", ")
-        return String(
+        let message = String(
             localized: "Brev removes this account from the local app. Server mail is not deleted. Linked sources: \(names). They and their unsent drafts are removed too; provider data is never deleted.",
             bundle: .module
         )
+        return unsyncedChanges.appended(to: message)
+    }
+
+    /// Sign-out dialog copy. Signing out deletes the same local data as removing the account.
+    static func signOutMessage(unsyncedChanges: AccountUnsyncedChanges) -> String {
+        unsyncedChanges.appended(to: String(
+            localized: "You will need to sign in again to read this account's mail in Brev.",
+            bundle: .module
+        ))
+    }
+}
+
+/// What only this device has for an account. Removing the account or signing out deletes it.
+struct AccountUnsyncedChanges: Equatable, Sendable {
+    /// Drafts and queued mail changes. `nil` when the account is not running, so Brev
+    /// cannot count them.
+    var mail: Int? = 0
+    /// Queued calendar, contact and task changes in the sources linked to the account.
+    var linkedSources = 0
+
+    @MainActor
+    static func load(
+        backend: (any MailBackend)?,
+        linkedSources: [PIMSource],
+        linkedSourceCount: ([PIMSource.ID]) async -> Int
+    ) async -> AccountUnsyncedChanges {
+        await AccountUnsyncedChanges(
+            mail: backend?.unsyncedChangeCount(),
+            linkedSources: linkedSourceCount(linkedSources.map(\.id))
+        )
+    }
+
+    func appended(to message: String) -> String {
+        var sentences = [message]
+        if let mail {
+            if mail > 0 {
+                sentences.append(String(
+                    localized: "\(mail) mail drafts and changes exist only on this device and will be lost.",
+                    bundle: .module
+                ))
+            }
+        } else {
+            sentences.append(String(
+                localized: "Brev cannot count this account's unsynced mail right now. Drafts and changes that exist only on this device will be lost.",
+                bundle: .module
+            ))
+        }
+        if linkedSources > 0 {
+            sentences.append(String(
+                localized: "\(linkedSources) unsynced calendar, contact and task changes will be lost.",
+                bundle: .module
+            ))
+        }
+        return sentences.joined(separator: " ")
+    }
+}
+
+/// Asks before an account signs out and says what only this device has.
+private struct AccountSignOutConfirmation: ViewModifier {
+    @Binding var account: BrevAccount?
+    let unsyncedChanges: AccountUnsyncedChanges
+    let onConfirm: (BrevAccount) -> Void
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            String(localized: "Sign out of this account?", bundle: .module),
+            isPresented: Binding(get: { account != nil }, set: { if !$0 { account = nil } }),
+            presenting: account
+        ) { account in
+            Button(String(localized: "Sign out of \(account.emailAddress)", bundle: .module), role: .destructive) {
+                onConfirm(account)
+            }
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
+        } message: { _ in
+            Text(AccountsSectionPresentation.signOutMessage(unsyncedChanges: unsyncedChanges))
+        }
     }
 }
 
@@ -231,6 +310,8 @@ struct AccountsSection: View {
     /// Lists PIM sources linked to an account so the removal dialog can
     /// name them instead of silently orphaning them (ADR-0072).
     let linkedSourcesProvider: @MainActor (BrevAccount.ID) async -> [PIMSource]
+    /// Counts the offline changes that removing these sources would delete.
+    let unsyncedChangeCountProvider: @MainActor ([PIMSource.ID]) async -> Int
     /// Invoked when the user chooses Sign in on a restored account row; the
     /// app wires this to the add-account flow prefilled with the entry's
     /// email/server settings where a prefill seam exists.
@@ -248,13 +329,15 @@ struct AccountsSection: View {
     @State private var isAddingAccount = false
     @State private var signingOutAccountIDs: Set<BrevAccount.ID> = []
     @State private var accountPendingRemoval: BrevAccount?
-    #if os(iOS)
     @State private var accountPendingSignOut: BrevAccount?
+    #if os(iOS)
     @State private var restoredEntryPendingRemoval: AccountBackupEntry?
     #endif
     /// Sources linked to `accountPendingRemoval`, loaded before the
     /// removal dialog opens so the dialog can name them.
     @State private var linkedSourcesForRemoval: [PIMSource] = []
+    /// What the account in the open removal or sign-out dialog would lose.
+    @State private var unsyncedChanges = AccountUnsyncedChanges()
     /// Per-account undismissed replay conflicts. Keyed by `BrevAccount.ID`.
     @State private var conflictsByAccountID: [BrevAccount.ID: [ReplayConflict]] = [:]
     /// The account whose conflict review sheet is currently open.
@@ -271,6 +354,7 @@ struct AccountsSection: View {
         onSignOut: @escaping (BrevAccount) async -> Void,
         onRemoveAccount: @escaping (BrevAccount, Bool) async -> Void,
         linkedSourcesProvider: @MainActor @escaping (BrevAccount.ID) async -> [PIMSource] = { _ in [] },
+        unsyncedChangeCountProvider: @MainActor @escaping ([PIMSource.ID]) async -> Int = { _ in 0 },
         pendingRestoredStore: PendingRestoredAccountsStore = .init(),
         onSignInRestoredAccount: @escaping (AccountBackupEntry) -> Void = { _ in }
     ) {
@@ -284,6 +368,7 @@ struct AccountsSection: View {
         self.onSignOut = onSignOut
         self.onRemoveAccount = onRemoveAccount
         self.linkedSourcesProvider = linkedSourcesProvider
+        self.unsyncedChangeCountProvider = unsyncedChangeCountProvider
         self.pendingRestoredStore = pendingRestoredStore
         self.onSignInRestoredAccount = onSignInRestoredAccount
         _fetchSettings = State(initialValue: settingsStore.fetchScheduleSettings())
@@ -319,10 +404,16 @@ struct AccountsSection: View {
                 }
             }
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        } message: { account in
-            Text(AccountsSectionPresentation.removalMessage(linkedSources: linkedSourcesForRemoval))
-                .accessibilityLabel(String(localized: "Remove account \(account.emailAddress) from Brev", bundle: .module))
+        } message: { _ in
+            // No accessibility label: VoiceOver must read what will be lost.
+            Text(AccountsSectionPresentation.removalMessage(
+                linkedSources: linkedSourcesForRemoval,
+                unsyncedChanges: unsyncedChanges
+            ))
         }
+        #if os(macOS)
+        .modifier(signOutConfirmation)
+        #endif
         #if os(iOS)
         .confirmationDialog(
             String(localized: "Remove restored account?", bundle: .module),
@@ -448,7 +539,7 @@ struct AccountsSection: View {
                             signOutPresentation: signOutPresentation(for: account),
                             removePresentation: removePresentation,
                             onSetDefault: { startSetDefault(account) },
-                            onSignOut: { startSignOut(account) },
+                            onSignOut: { prepareSignOut(account) },
                             onRemove: { prepareRemoval(account) },
                             onReviewConflicts: { conflictReviewAccountID = account.id },
                             onToggleMailbox: { mailbox, isEnabled in
@@ -635,7 +726,7 @@ struct AccountsSection: View {
 
             Section {
                 let signOut = signOutPresentation(for: account)
-                Button(signOut.title) { accountPendingSignOut = account }
+                Button(signOut.title) { prepareSignOut(account) }
                     .foregroundStyle((signOut.isDisabled ? theme.textSecondary : theme.accent).color)
                     .disabled(signOut.isDisabled)
                 let remove = removePresentation
@@ -648,18 +739,7 @@ struct AccountsSection: View {
         .navigationTitle(AccountsSectionPresentation.title(for: account))
         .navigationBarTitleDisplayMode(.inline)
         .dismissesWhen(absent: accounts.contains { $0.id == account.id })
-        .confirmationDialog(
-            String(localized: "Sign out of this account?", bundle: .module),
-            isPresented: signOutConfirmationBinding,
-            presenting: accountPendingSignOut
-        ) { account in
-            Button(String(localized: "Sign out of \(account.emailAddress)", bundle: .module), role: .destructive) {
-                startSignOut(account)
-            }
-            Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        } message: { _ in
-            Text("You will need to sign in again to read this account's mail in Brev.", bundle: .module)
-        }
+        .modifier(signOutConfirmation)
     }
 
     @ViewBuilder
@@ -770,13 +850,6 @@ struct AccountsSection: View {
         }
     }
 
-    private var signOutConfirmationBinding: Binding<Bool> {
-        Binding(
-            get: { accountPendingSignOut != nil },
-            set: { if !$0 { accountPendingSignOut = nil } }
-        )
-    }
-
     private var restoredRemovalBinding: Binding<Bool> {
         Binding(
             get: { restoredEntryPendingRemoval != nil },
@@ -880,6 +953,12 @@ struct AccountsSection: View {
         )
     }
 
+    private var signOutConfirmation: AccountSignOutConfirmation {
+        AccountSignOutConfirmation(
+            account: $accountPendingSignOut, unsyncedChanges: unsyncedChanges, onConfirm: startSignOut
+        )
+    }
+
     private var removeConfirmationBinding: Binding<Bool> {
         Binding(
             get: { accountPendingRemoval != nil },
@@ -936,8 +1015,24 @@ struct AccountsSection: View {
     private func prepareRemoval(_ account: BrevAccount) {
         Task { @MainActor in
             linkedSourcesForRemoval = await linkedSourcesProvider(account.id)
+            unsyncedChanges = await loadUnsyncedChanges(of: account, linkedSources: linkedSourcesForRemoval)
             accountPendingRemoval = account
         }
+    }
+
+    /// Counts what only this device has, then asks before signing out.
+    private func prepareSignOut(_ account: BrevAccount) {
+        Task { @MainActor in
+            let linkedSources = await linkedSourcesProvider(account.id)
+            unsyncedChanges = await loadUnsyncedChanges(of: account, linkedSources: linkedSources)
+            accountPendingSignOut = account
+        }
+    }
+
+    private func loadUnsyncedChanges(of account: BrevAccount, linkedSources: [PIMSource]) async -> AccountUnsyncedChanges {
+        await AccountUnsyncedChanges.load(
+            backend: backendProvider(account.id), linkedSources: linkedSources, linkedSourceCount: unsyncedChangeCountProvider
+        )
     }
 
     private func startRemove(_ account: BrevAccount, deleteLinkedSourceCache: Bool) {
@@ -989,6 +1084,7 @@ struct AccountsSection: View {
         guard let primaryMailbox else { return }
         let sid = MailSourceID(accountID: account.id, mailboxID: primaryMailbox.id)
         await manager.dismissConflict(id: conflict.id, sourceID: sid)
+        await loadConflicts(for: account)
     }
 
     private func dismissAllConflicts(account: BrevAccount) async {
@@ -1000,7 +1096,7 @@ struct AccountsSection: View {
         guard let primaryMailbox else { return }
         let sid = MailSourceID(accountID: account.id, mailboxID: primaryMailbox.id)
         await manager.dismissAllConflicts(for: sid)
-        conflictsByAccountID[account.id] = []
+        await loadConflicts(for: account)
     }
 
     private func retryConflict(_ conflict: ReplayConflict, account: BrevAccount) async {
@@ -1011,7 +1107,11 @@ struct AccountsSection: View {
         let primaryMailbox = mailboxes.first(where: \.isPrimary) ?? mailboxes.first
         guard let primaryMailbox else { return }
         let sid = MailSourceID(accountID: account.id, mailboxID: primaryMailbox.id)
-        try? await repairer.retryConflict(id: conflict.id, sourceID: sid)
+        // A changed draft may no longer be eligible. Only the backend can confirm removal.
+        do {
+            try await repairer.retryConflict(id: conflict.id, sourceID: sid)
+            await loadConflicts(for: account)
+        } catch { return }
     }
 
     private func retrySync(account: BrevAccount) async {
@@ -1023,6 +1123,7 @@ struct AccountsSection: View {
         guard let primaryMailbox else { return }
         let sid = MailSourceID(accountID: account.id, mailboxID: primaryMailbox.id)
         try? await repairer.retrySync(for: sid)
+        await loadConflicts(for: account)
     }
 
     /// Binding used by the `.sheet(item:)` modifier. Maps `conflictReviewAccountID`

@@ -94,7 +94,7 @@ struct OfflineMutationQueueTests {
         #expect(try await queue.pending().count == 1)
     }
 
-    @Test("queued send metadata contains only the staged draft identifier")
+    @Test("queued sends bind the intended revision without storing message content")
     func queuedSendDoesNotPersistDraftContent() async throws {
         let (queue, defaults) = try makeQueue()
         let draft = Draft(
@@ -111,7 +111,9 @@ struct OfflineMutationQueueTests {
         #expect(!encoded.contains("Private subject"))
         #expect(!encoded.contains("Private body"))
         #expect(!encoded.contains("ada@example.org"))
-        #expect(try await queue.pending().first?.kind == .sendStagedDraft(stagedDraftID: "private-draft"))
+        let saved = try #require(await queue.pending().first)
+        #expect(saved.kind == .sendStagedDraft(stagedDraftID: "private-draft"))
+        #expect(try saved.stagedDraftRevision == PendingMutation.revision(of: draft))
     }
 
     @Test("legacy plaintext send entries migrate to staged references")
@@ -270,6 +272,29 @@ struct OfflineMutationQueueTests {
 
         #expect(conflicts.count == 1)
         #expect(conflicts.first?.reason == .rejectedByServer)
+    }
+
+    @Test("a later edit of the same draft cannot erase an unreviewed delivery warning")
+    func preserveUncertainSubmission() async throws {
+        let suite = "OfflineConflictTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = UserDefaultsMutationConflictStore(defaults: defaults, storageKey: "conflicts")
+        let kind = PendingMutation.Kind.sendStagedDraft(stagedDraftID: "reused")
+        let first = PendingMutation(kind: kind, messageIDs: [])
+        let later = PendingMutation(kind: kind, messageIDs: [])
+        let uncertain = MutationConflict(mutation: first, reason: .deliveryUncertain, message: "Check Sent")
+        let changed = MutationConflict(mutation: later, reason: .targetMissing, message: "Review draft")
+        try await store.append([uncertain])
+        try await store.append([uncertain])
+        try await store.append([changed])
+
+        let reopened = UserDefaultsMutationConflictStore(defaults: defaults, storageKey: "conflicts")
+        let warnings = try await reopened.conflicts()
+        #expect(warnings.count == 2)
+        #expect(Set(warnings.map(\.id)) == [uncertain.id, changed.id])
+        try await reopened.remove(id: changed.id)
+        #expect(try await reopened.conflicts().map(\.id) == [uncertain.id])
     }
 
     @Test("legacy conflict reads rewrite plaintext send drafts")

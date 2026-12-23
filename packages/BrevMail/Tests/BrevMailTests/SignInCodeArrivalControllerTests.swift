@@ -10,9 +10,13 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+#if os(macOS)
+import AppKit
+#endif
 import BrevBackend
 @testable import BrevMail
 import BrevSettings
+import BrevThemes
 import Foundation
 import Testing
 
@@ -33,7 +37,7 @@ struct SignInCodeArrivalControllerTests {
 
     /// Gmail-shaped stub: advertises the capability, answers the trust
     /// assessment from a table, and counts body reads.
-    private final class TrustedBackend: MailBackend, SignInTrustAssessing, @unchecked Sendable {
+    private final class TrustedBackend: MailBackend, SignInTrustAssessing, CachedMessageHeaderProviding, @unchecked Sendable {
         let account = BrevAccount(id: "acct", displayName: "QA", emailAddress: "qa@example.test")
         let capabilities: BackendCapabilities = []
         var extendedCapabilities: BackendExtendedCapabilities = [.trustedSignInAssessment]
@@ -53,6 +57,19 @@ struct SignInCodeArrivalControllerTests {
         /// Lets a test flip consent while the assessment is in flight.
         var onAssess: (@Sendable () -> Void)?
         var onHeaders: (@Sendable () -> Void)?
+        var beforeBody: (@Sendable (String) async -> Void)?
+
+        var cachedHeader: MessageHeader?
+
+        func extensionService<Service>(_ type: Service.Type) -> Service? {
+            guard ObjectIdentifier(type) == ObjectIdentifier(CachedMessageHeaderProviding.self) else { return nil }
+            return self as? Service
+        }
+
+        func cachedMessageHeader(messageID: MessageHeader.ID, folderID: Folder.ID) async -> MessageHeader? {
+            guard cachedHeader?.id == messageID, cachedHeader?.folderID == folderID else { return nil }
+            return cachedHeader
+        }
 
         func signInTrustAssessment(for messageID: String) async -> SignInTrustAssessment {
             onAssess?()
@@ -79,6 +96,7 @@ struct SignInCodeArrivalControllerTests {
         }
 
         func body(for messageID: String) async throws -> MessageBody {
+            await beforeBody?(messageID)
             bodyReadLock.withLock { recordedBodyReads.append(messageID) }
             return MessageBody(messageID: messageID, plainText: bodies[messageID])
         }
@@ -108,8 +126,6 @@ struct SignInCodeArrivalControllerTests {
         func sourceID(for mailbox: Mailbox) -> MailSourceID {
             MailSourceID(accountID: account.id, mailboxID: mailbox.id)
         }
-
-        func extensionService<Service>(_ type: Service.Type) -> Service? { nil }
     }
 
     /// Settings can be mutated from the stub's non-isolated assessment
@@ -136,7 +152,7 @@ struct SignInCodeArrivalControllerTests {
             MessageHeader(
                 id: "m1", threadID: "t1", folderID: "inbox",
                 from: Correspondent(name: "Example Login", email: "no-reply@example.test"),
-                subject: "Code", snippet: "", date: Date()
+                subject: "Code", snippet: "", date: Date(), internalDate: Date()
             ),
         ]
         let box = ConsentBox()
@@ -159,6 +175,95 @@ struct SignInCodeArrivalControllerTests {
         #expect(presenter.presented.first?.timeout == SignInCodeSettings.panelTimeout)
         #expect(backend.bodyReads == ["m1"])
         #expect(controller.pendingInspectionCount == 0)
+    }
+
+    @Test("a trusted notice retains the provider receipt time and cannot renew stale mail",
+          arguments: [480.0, 601.0, -3600.0, nil] as [TimeInterval?])
+    func receiptTime(age: TimeInterval?) async {
+        let (backend, box) = makeBackend()
+        let received = age.map { Date().addingTimeInterval(-$0) }
+        backend.headers[0].internalDate = received
+        let presenter = SpyPresenter()
+        let controller = SignInCodeArrivalController(settings: { box.settings }, presenter: presenter)
+        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: ["m1"]), from: backend)
+        await controller.settle()
+        if age == 480 {
+            #expect(presenter.presented.first?.receivedAt == received)
+        } else {
+            #expect(presenter.presented.isEmpty)
+        }
+    }
+
+    @Test("a trusted arrival beyond the first page uses the exact cached header")
+    func receiptOutsideFirstPage() async {
+        let (backend, box) = makeBackend()
+        backend.extendedCapabilities.insert(.cachedMessageHeaders)
+        backend.cachedHeader = backend.headers.removeFirst()
+        backend.onHeaders = { Issue.record("Should not request the first page for an exact cache hit") }
+        let presenter = SpyPresenter()
+        let controller = SignInCodeArrivalController(settings: { box.settings }, presenter: presenter)
+        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: ["m1"]), from: backend)
+        await controller.settle()
+        #expect(presenter.presented.first?.sender == "Example Login")
+        #expect(presenter.presented.first?.receivedAt == backend.cachedHeader?.internalDate)
+    }
+
+    @Test("only notices from the same name and domain replace each other", arguments: [false, true], [false, true])
+    func lateInspection(sameSender: Bool, sameDomain: Bool) async {
+        let (backend, box) = makeBackend()
+        let domain = sameDomain ? "example.test" : "other.test"
+        backend.assessments["m2"] = .pass(fromDomain: domain)
+        backend.bodies["m2"] = backend.bodies["m1"]
+        backend.headers.append(MessageHeader(
+            id: "m2", threadID: "t2", folderID: "inbox",
+            from: Correspondent(name: sameSender ? "example LOGIN" : "Other", email: "login@\(domain)"),
+            subject: "Code", snippet: "", date: .distantPast, internalDate: Date()
+        ))
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        backend.beforeBody = { id in
+            if id == "m1" { for await _ in gate {} }
+        }
+        let presenter = SpyPresenter()
+        let controller = SignInCodeArrivalController(settings: { box.settings }, presenter: presenter)
+        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: ["m1"]), from: backend)
+        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: ["m2"]), from: backend)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while presenter.presented.isEmpty, ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        release.finish()
+        await controller.settle()
+        #expect(presenter.presented.map(\.messageID) == (sameSender && sameDomain ? ["m2"] : ["m2", "m1"]))
+        #expect(controller.pendingInspectionCount == 0)
+    }
+
+    @Test("a single refresh keeps the newest eligible code by delivery date", arguments: [false, true], [false, true])
+    func simultaneousArrivals(newestFirst: Bool, newestTrusted: Bool) async {
+        let (backend, box) = makeBackend()
+        let now = Date()
+        backend.headers[0].internalDate = now.addingTimeInterval(-2)
+        backend.headers.append(MessageHeader(
+            id: "m2", threadID: "t2", folderID: "inbox",
+            from: backend.headers[0].from, subject: "Code", snippet: "", date: .distantPast,
+            internalDate: now.addingTimeInterval(-1)
+        ))
+        if newestTrusted { backend.assessments["m2"] = .pass(fromDomain: "example.test") }
+        backend.bodies["m2"] = backend.bodies["m1"]
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        backend.beforeBody = { id in
+            if id == "m1" { for await _ in gate {} }
+        }
+        let presenter = SpyPresenter()
+        let controller = SignInCodeArrivalController(settings: { box.settings }, presenter: presenter)
+        let ids = newestFirst ? ["m2", "m1"] : ["m1", "m2"]
+        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: ids), from: backend)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while controller.pendingInspectionCount > 1, ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        release.finish()
+        await controller.settle()
+        #expect(presenter.presented.map(\.messageID) == [newestTrusted ? "m2" : "m1"])
     }
 
     @Test("no consent means no assessment and no body read")
@@ -184,15 +289,22 @@ struct SignInCodeArrivalControllerTests {
         #expect(backend.bodyReads.isEmpty)
     }
 
-    @Test("spam, untrusted and stale messages never reach the body read")
+    @Test("Spam, Trash, backfill, stale and untrusted messages never reach the body read")
     func gatesFailClosed() async {
         let (backend, box) = makeBackend()
-        backend.assessments["m2"] = .unavailable(.stale)
-        backend.bodies["m2"] = backend.bodies["m1"]
+        backend.folderList.append(Folder(id: "trash", name: "Trash", role: .trash))
+        backend.assessments["old"] = .unavailable(.stale)
+        backend.assessments["backfill"] = .unavailable(.notFreshDelivery)
+        backend.assessments["failed"] = .unavailable(.dmarcNotPass)
+        let rejected = ["old", "backfill", "failed", "unverified"]
+        for id in rejected {
+            backend.bodies[id] = backend.bodies["m1"]
+        }
         let presenter = SpyPresenter()
         let controller = SignInCodeArrivalController(settings: { box.settings }, presenter: presenter)
         controller.handle(.messagesAdded(folderID: "spam", messageIDs: ["m1"]), from: backend)
-        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: ["m2", "m3"]), from: backend)
+        controller.handle(.messagesAdded(folderID: "trash", messageIDs: ["m1"]), from: backend)
+        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: rejected), from: backend)
         await controller.settle()
         #expect(presenter.presented.isEmpty)
         #expect(backend.bodyReads.isEmpty)
@@ -450,10 +562,258 @@ struct SignInCodeArrivalControllerTests {
         #expect(presenter.presented.first?.messageID == "INBOX:13")
         #expect(presenter.presented.first?.content == .code(Self.code))
         #expect(presenter.presented.first?.sender == "Bank Login")
+        #expect(presenter.presented.first?.receivedAt == now)
         #expect(stateBox.reads() == [13])
     }
 
     #if os(macOS)
+    @Test("a trusted arrival shows the sender and grouped code, confirms Copy once and hides the panel")
+    func hostedCodeArrival() async throws {
+        _ = NSApplication.shared
+        let (backend, box) = makeBackend()
+        let pasteboard = SignInCodePanelTests.MockConcealedPasteboard()
+        let state = SignInCodePanelStateController(pasteboard: pasteboard, clipboardClearDelay: nil)
+        let presenter = SignInCodePanelController(themeProvider: { .brevMonoLight }, stateController: state)
+        var used: [SignInCodeUsedMessage] = []
+        state.onUsed = { used.append($0) }
+        let controller = SignInCodeArrivalController(settings: { box.settings }, presenter: presenter)
+        defer { controller.cancel(accountID: backend.account.id) }
+
+        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: ["m1"]), from: backend)
+        await controller.settle()
+        let panel = try #require(presenter.panelForTesting)
+        try #require(panel.isVisible)
+        _ = try await MailHostedControl.element(in: panel, containing: "Example Login")
+        #expect(MailHostedControl.find(in: panel.contentView, containing: "482-913") != nil)
+        let copy = try await MailHostedControl.element(
+            in: panel, containing: String(localized: "Copy", bundle: .module), role: .button
+        )
+        let copied = String(localized: "Copied", bundle: .module)
+        #expect(MailHostedControl.find(in: panel.contentView, containing: copied, role: .button) == nil)
+        #expect(pasteboard.storedString == nil)
+        #expect(used.isEmpty)
+        try #require(copy.press())
+        let confirmation = try await MailHostedControl.element(in: panel, containing: copied, role: .button)
+        #expect(panel.isVisible)
+        #expect(pasteboard.storedString == Self.code)
+        #expect(pasteboard.wasConcealed)
+        _ = confirmation.press()
+        try await expectDismissal(of: panel, presenter: presenter)
+        #expect(used == [SignInCodeUsedMessage(accountID: "acct", messageID: "m1", folderID: "inbox")])
+    }
+
+    @Test("Open hands off the exact detected URL, dismisses and reports only a successful handoff", arguments: [true, false])
+    func hostedLinkArrival(opened: Bool) async throws {
+        _ = NSApplication.shared
+        let (backend, box) = makeBackend(consentedCode: false)
+        let destination = "https://login.example.test/session/Example%2FPath?name=A%2BB&mode=test#step"
+        backend.bodies["m1"] = "Sign in to login.example.test: \(destination)"
+        box.mutate { $0.setAccountOverride(accountID: "acct", codesEnabled: false, linksEnabled: true) }
+        let pasteboard = SignInCodePanelTests.MockConcealedPasteboard()
+        let presenter = SignInCodePanelController(pasteboard: pasteboard)
+        var requests: [String] = []
+        presenter.urlOpener = { url in
+            requests.append(url.absoluteString)
+            return opened
+        }
+        var used: [SignInCodeUsedMessage] = []
+        presenter.stateController.onUsed = { used.append($0) }
+        let controller = SignInCodeArrivalController(settings: { box.settings }, presenter: presenter)
+        defer { controller.cancel(accountID: backend.account.id) }
+
+        controller.handle(.messagesAdded(folderID: "inbox", messageIDs: ["m1"]), from: backend)
+        await controller.settle()
+        let panel = try #require(presenter.panelForTesting)
+        try #require(panel.isVisible)
+        _ = try await MailHostedControl.element(in: panel, containing: "login.example.test")
+        let open = try await MailHostedControl.element(
+            in: panel, containing: String(localized: "Open", bundle: .module), role: .button
+        )
+        #expect(requests.isEmpty)
+        #expect(used.isEmpty)
+        try #require(open.press())
+        try await expectDismissal(of: panel, presenter: presenter)
+        #expect(requests == [destination])
+        #expect(pasteboard.storedString == nil)
+        let message = SignInCodeUsedMessage(accountID: "acct", messageID: "m1", folderID: "inbox")
+        #expect(used == (opened ? [message] : []))
+    }
+
+    @Test("A pushed IMAP message reaches the session's own panel within 5 seconds, and Open uses exactly its link", arguments: [
+        false, true
+    ])
+    func sessionArrival(link: Bool) async throws {
+        // The same handoff as in the app. The panel is built but never put on screen.
+        try await expectSessionArrival(link: link, isShown: false)
+    }
+
+    @Test("A pushed IMAP message shows the session's own panel within 5 seconds, and Open uses exactly its link", arguments: [
+        false, true
+    ])
+    func hostedSessionArrival(link: Bool) async throws {
+        try await expectSessionArrival(link: link, isShown: true)
+    }
+
+    /// An IMAP server in memory that announces a new message over IDLE, as a real one does.
+    private final class PushingIMAPServer: @unchecked Sendable {
+        let account: BrevAccount
+        private let text: String
+        private let lock = NSLock()
+        private var uids = [10]
+        private var bodyReadUIDs: [Int] = []
+        private var idle: AsyncThrowingStream<IMAPIdleEvent, any Error>.Continuation?
+
+        init(text: String) {
+            self.text = text
+            let address = "qa-\(UUID().uuidString.lowercased())@example.test"
+            account = BrevAccount(
+                id: BrevAccount.imapSMTPAccountID(forEmailAddress: address), displayName: "QA", emailAddress: address
+            )
+        }
+
+        var bodyReads: [Int] { lock.withLock { bodyReadUIDs } }
+        var isWatched: Bool { lock.withLock { idle != nil } }
+
+        func push(uid: Int) {
+            let (continuation, count) = lock.withLock {
+                uids.insert(uid, at: 0)
+                return (idle, uids.count)
+            }
+            continuation?.yield(.exists(count: count))
+        }
+
+        private func listing() -> IMAPMessageListingPage {
+            IMAPMessageListingPage(messages: lock.withLock { uids }.map { uid in
+                let date = uid == 10 ? Date(timeIntervalSinceNow: -3600) : Date()
+                return IMAPMessageListing(
+                    uid: uid, messageID: "<m-\(uid)@bank.example>", subject: "Sign in",
+                    from: Correspondent(name: "Bank Login", email: "alerts@bank.example"),
+                    to: [Correspondent(email: account.emailAddress)], cc: [], bcc: [],
+                    date: date, internalDate: date, isRead: false, isFlagged: false, isAnswered: false
+                )
+            })
+        }
+
+        func backend() -> IMAPSMTPBackend {
+            IMAPSMTPBackend(
+                account: account,
+                configuration: IMAPAccountConfiguration(
+                    accountID: account.id, emailAddress: account.emailAddress, displayName: account.displayName,
+                    // The host decides whose authentication results are trusted. Nothing connects to it.
+                    incoming: MailServerSettings(
+                        kind: .imap, host: "imap.fastmail.com", port: 993, tlsMode: .implicit, authentication: .password
+                    ),
+                    outgoing: MailServerSettings(
+                        kind: .smtp, host: "smtp.fastmail.com", port: 465, tlsMode: .implicit, authentication: .password
+                    ),
+                    credentialID: account.id
+                ),
+                credential: MailAccountCredential(
+                    incomingUsername: account.emailAddress, outgoingUsername: account.emailAddress,
+                    secret: "unused", authentication: .password
+                ),
+                listFolders: { _, _ in
+                    [IMAPFolderListing(path: "INBOX", displayName: "Inbox", delimiter: "/", flags: [], role: .inbox)]
+                },
+                listMessages: { [self] _, _, _, _, _ in listing() },
+                fetchMessageBody: { [self] _, _, _, uid in
+                    lock.withLock { bodyReadUIDs.append(uid) }
+                    return MessageBody(messageID: "INBOX:\(uid)", plainText: text)
+                },
+                fetchMessagePart: { _, _, _, _, _, _ in
+                    Data("""
+                    Authentication-Results: mx2.messagingengine.com; dkim=pass header.d=bank.example; dmarc=pass header.from=bank.example\r
+                    From: Bank Login <alerts@bank.example>\r
+                    \r
+
+                    """.utf8)
+                },
+                idleEvents: { [self] _, _, _ in
+                    let (stream, continuation) = AsyncThrowingStream<IMAPIdleEvent, any Error>.makeStream()
+                    lock.withLock { idle = continuation }
+                    return stream
+                }
+            )
+        }
+    }
+
+    /// From a server push, through the session's own subscription, consent and wiring, to its panel.
+    private func expectSessionArrival(link: Bool, isShown: Bool) async throws {
+        _ = NSApplication.shared
+        let destination = "https://login.bank.example/session/Example%2FPath?name=A%2BB&mode=test#step"
+        let server = PushingIMAPServer(text: link
+            ? "Sign in to login.bank.example: \(destination)" : "Your verification code is \(Self.code)")
+        let accountID = server.account.id
+        let backend = server.backend()
+        let session = AppSession(
+            accountStore: InMemoryAccountStore(),
+            tokenStore: StubTokenStore(),
+            notificationCenter: NotificationCenter(),
+            loginCoordinator: {
+                try await backend.connect()
+                try await backend.refresh(folder: Folder(id: "INBOX", name: "Inbox", role: .inbox))
+                return AppSession.LoginResult(backend: backend, account: backend.account)
+            }
+        )
+        let presenter = session.signInCodePanelController
+        var requests: [String] = []
+        presenter.urlOpener = { url in
+            requests.append(url.absoluteString)
+            return true
+        }
+        if !isShown { presenter.orderFront = { _ in } }
+
+        var consent = SignInCodeSettings.load(from: .standard)
+        consent.setAccountOverride(accountID: accountID, codesEnabled: !link, linksEnabled: link)
+        consent.save(to: .standard)
+        // Also removes the stored consent, hides the panel and ends the subscription.
+        defer { session.cancelSignInCodeArrival(accountID: accountID, removeConsent: true) }
+        await session.signIn()
+        var notifications = NotificationSettings.defaults
+        notifications.backgroundMailEnabled = true
+        session.syncSignInCodeArrivalSubscriptions(notificationSettings: notifications, signInCodeSettings: consent)
+        for _ in 0 ..< 500 where !server.isWatched {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(server.isWatched)
+        #expect(presenter.panelForTesting == nil)
+
+        let pushed = ContinuousClock.now
+        server.push(uid: 11)
+        while presenter.panelForTesting?.isVisible != isShown, ContinuousClock.now < pushed + .seconds(5) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let panel = try #require(presenter.panelForTesting, "No panel within 5 seconds of the push")
+        #expect(panel.isVisible == isShown)
+        #expect(server.bodyReads == [11])
+        let presentation = try #require(presenter.stateController.activePresentation)
+        #expect(presentation.accountID == accountID)
+        #expect(presentation.sender == "Bank Login")
+        _ = try await MailHostedControl.element(in: panel, containing: "Bank Login")
+        guard link else {
+            #expect(presentation.content == .code(Self.code))
+            #expect(MailHostedControl.find(in: panel.contentView, containing: "482-913") != nil)
+            return
+        }
+        #expect(presentation.content == .link(destination: destination, host: "login.bank.example"))
+        #expect(MailHostedControl.find(in: panel.contentView, containing: "login.bank.example") != nil)
+        let open = try await MailHostedControl.element(
+            in: panel, containing: String(localized: "Open", bundle: .module), role: .button
+        )
+        #expect(requests.isEmpty)
+        try #require(open.press())
+        try await expectDismissal(of: panel, presenter: presenter)
+        #expect(requests == [destination])
+    }
+
+    private func expectDismissal(of panel: NSPanel, presenter: SignInCodePanelController) async throws {
+        for _ in 0 ..< 60 where panel.isVisible {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(presenter.stateController.activePresentation == nil)
+        #expect(!panel.isVisible)
+    }
+
     private actor StubTokenStore: TokenStore {
         private var tokens: [String: Token] = [:]
         func token(for accountID: String) -> Token? { tokens[accountID] }

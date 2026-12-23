@@ -324,6 +324,12 @@ public final class ICloudKeyValuePreferenceSyncStore: PreferenceSyncStore, @unch
             object: self,
             userInfo: [PreferenceSync.changedKeysUserInfoKey: keys]
         )
+        if keys.contains("message.workflowState.v1") {
+            NotificationCenter.default.post(
+                name: Notification.Name("eu.brevmail.mail.localMessageWorkflowState.changed"),
+                object: defaults
+            )
+        }
     }
 
     private static func serializedSize(of value: Any) -> Int {

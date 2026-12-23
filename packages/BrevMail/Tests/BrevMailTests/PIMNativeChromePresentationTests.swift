@@ -42,6 +42,14 @@ struct PIMNativeChromePresentationTests {
         #expect(placement(867, 350, division: .vertical) == .bottom)
         #expect(placement(1100, 250, pad: true) == .bottom)
     }
+
+    @Test("Every section button offers an enlarged label at large text sizes")
+    @MainActor
+    func sectionButtonsShowLargeContent() {
+        // Only a held finger opens the viewer, so check that the buttons carry the modifier.
+        let body = BrevSectionSwitcher(selection: .constant(.mail)).body
+        #expect(String(reflecting: type(of: body)).contains("LargeContentView"))
+    }
     #endif
 
     @Test("The main switcher includes Mail and every organizer in the same order")

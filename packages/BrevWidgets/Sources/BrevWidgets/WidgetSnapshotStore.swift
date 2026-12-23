@@ -66,6 +66,17 @@ public struct WidgetSnapshotStore: Sendable {
               let data = try? JSONEncoder.snapshot.encode(snapshot) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }
+
+    /// Removes the snapshot, so nothing from a removed account stays on
+    /// disk. A file that cannot be deleted is overwritten with an empty one.
+    public func clear() {
+        guard let fileURL, FileManager.default.fileExists(atPath: fileURL.path) else { return }
+        do {
+            try FileManager.default.removeItem(at: fileURL)
+        } catch {
+            save(WidgetSnapshot(totalUnread: 0, previews: []))
+        }
+    }
 }
 
 private extension JSONEncoder {

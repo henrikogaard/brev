@@ -616,8 +616,9 @@ struct OutboundPreparationSendTests {
         // separate in-flight ledger store so completed drafts consume only 1 slot.
         let storedLedger = try #require(defaults.data(forKey: "sentMessageLedger.\(Fixtures.account.id)"))
         let entries = try JSONDecoder().decode([String].self, from: storedLedger)
-        #expect(entries.contains("draft-bcc-remove-last"))
-        #expect(entries.contains("draft-bcc-read-receipt"))
+        #expect(entries.count == 3)
+        #expect(ledger.contains(draftID: "draft-bcc-remove-last", accountID: Fixtures.account.id))
+        #expect(ledger.contains(draftID: "draft-bcc-read-receipt", accountID: Fixtures.account.id))
         #expect(defaults.data(forKey: "sentMessageLedger.inFlight.\(Fixtures.account.id)") == nil)
     }
 

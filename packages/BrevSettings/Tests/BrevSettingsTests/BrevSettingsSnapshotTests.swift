@@ -403,6 +403,33 @@ struct AIWriterSectionMacSnapshotTests {
                 theme: theme, name: "mailbox-view-" + mode, size: CGSize(width: 700, height: 720))
     }
 
+    @Test("Third-party licenses stay readable", arguments: ["light", "dark"])
+    func thirdPartyLicenses(_ mode: String) {
+        guard #available(macOS 26.0, *) else { return }
+        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        capture(ThirdPartyLicensesSheet(), theme: theme, name: "third-party-licenses-" + mode,
+                size: CGSize(width: 560, height: 480))
+    }
+
+    @Test("Conflict review shows delivery uncertainty before retry", arguments: ["light", "dark"])
+    func conflictReview(_ mode: String) {
+        guard #available(macOS 26.0, *) else { return }
+        let warning = ReplayConflict(
+            id: UUID(),
+            folderName: "personal@example.org",
+            operationDescription: "Send draft",
+            failureReason: "The message may have been delivered. Check Sent before retrying.",
+            detectedAt: .distantPast
+        )
+        let sheet = ConflictReviewSheet(
+            conflicts: .constant([warning]),
+            onDismissConflict: { _ in }, onDismissAll: {},
+            onRetryConflict: { _ in }, onRetryAll: {}
+        )
+        capture(sheet, theme: mode == "dark" ? .brevMonoDark : .brevMonoLight,
+                name: "conflict-review-" + mode, size: CGSize(width: 460, height: 360))
+    }
+
     @Test("Accounts present fetch guidance once", arguments: ["light", "dark"])
     func accountsSurface(_ mode: String) {
         guard #available(macOS 26.0, *) else { return }

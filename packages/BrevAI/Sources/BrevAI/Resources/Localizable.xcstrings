@@ -353,6 +353,516 @@
         }
       }
     },
+    "Running tool…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running tool…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kjører verktøy …"
+          }
+        }
+      }
+    },
+    "Brev Agent Bridge is not connected. Install or start brev-agent-bridge in Settings to use local CLI agents.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev Agent Bridge is not connected. Install or start brev-agent-bridge in Settings to use local CLI agents."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev Agent Bridge er ikke tilkoblet. Installer eller start brev-agent-bridge i Innstillinger for å bruke lokale CLI-agenter."
+          }
+        }
+      }
+    },
+    "The local ACP agent process disconnected unexpectedly.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The local ACP agent process disconnected unexpectedly."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den lokale ACP-agentprosessen ble uventet koblet fra."
+          }
+        }
+      }
+    },
+    "Local ACP agent sent an invalid response: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local ACP agent sent an invalid response: %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den lokale ACP-agenten sendte et ugyldig svar: %@"
+          }
+        }
+      }
+    },
+    "Local ACP agent returned an error: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local ACP agent returned an error: %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den lokale ACP-agenten returnerte en feil: %@"
+          }
+        }
+      }
+    },
+    "ACP session must be initialized before sending prompts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACP session must be initialized before sending prompts."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACP-økten må startes før forespørsler kan sendes."
+          }
+        }
+      }
+    },
+    "Sign in to this local CLI agent before using it in Mailbox Chat.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to this local CLI agent before using it in Mailbox Chat."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg inn på denne lokale CLI-agenten før du bruker den i postkassechatten."
+          }
+        }
+      }
+    },
+    "Model discovery is not applicable for on-device providers.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model discovery is not applicable for on-device providers."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Henting av modelliste gjelder ikke leverandører på enheten."
+          }
+        }
+      }
+    },
+    "Enter a valid http or https endpoint URL before loading models.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a valid http or https endpoint URL before loading models."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriv inn en gyldig http- eller https-endepunkts-URL før du laster inn modeller."
+          }
+        }
+      }
+    },
+    "Remote model discovery requires an HTTPS endpoint. Plaintext HTTP is only allowed for localhost.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote model discovery requires an HTTPS endpoint. Plaintext HTTP is only allowed for localhost."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Henting av modelliste fra en ekstern server krever et HTTPS-endepunkt. Ukryptert HTTP er bare tillatt for localhost."
+          }
+        }
+      }
+    },
+    "Enter or save an API key first to load models from this provider.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter or save an API key first to load models from this provider."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skriv inn eller lagre en API-nøkkel først for å laste inn modeller fra denne leverandøren."
+          }
+        }
+      }
+    },
+    "The provider rejected the model list request (HTTP %lld).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The provider rejected the model list request (HTTP %lld)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leverandøren avviste forespørselen om modellisten (HTTP %lld)."
+          }
+        }
+      }
+    },
+    "The provider returned an unexpected model list format.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The provider returned an unexpected model list format."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leverandøren returnerte en modelliste i et uventet format."
+          }
+        }
+      }
+    },
+    "Server error (%lld): %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server error (%lld): %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serverfeil (%lld): %@"
+          }
+        }
+      }
+    },
+    "exit status %d": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "exit status %d"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "avslutningsstatus %d"
+          }
+        }
+      }
+    },
+    "Sign in with ChatGPT is not configured in this build. You can use an OpenAI API key, or connect your local Codex CLI once the local agent bridge is enabled.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with ChatGPT is not configured in this build. You can use an OpenAI API key, or connect your local Codex CLI once the local agent bridge is enabled."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innlogging med ChatGPT er ikke konfigurert i dette bygget. Du kan bruke en OpenAI-API-nøkkel, eller koble til det lokale Codex CLI-et når den lokale agentbroen er slått på."
+          }
+        }
+      }
+    },
+    "Sign in with ChatGPT is not configured in this build. You can use an OpenAI API key, OpenCode, or OpenRouter instead.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with ChatGPT is not configured in this build. You can use an OpenAI API key, OpenCode, or OpenRouter instead."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innlogging med ChatGPT er ikke konfigurert i dette bygget. Du kan bruke en OpenAI-API-nøkkel, OpenCode eller OpenRouter i stedet."
+          }
+        }
+      }
+    },
+    "ChatGPT sign-in was cancelled.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT sign-in was cancelled."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT-innloggingen ble avbrutt."
+          }
+        }
+      }
+    },
+    "ChatGPT sign-in returned an unexpected security state.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT sign-in returned an unexpected security state."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT-innloggingen returnerte en uventet sikkerhetstilstand."
+          }
+        }
+      }
+    },
+    "ChatGPT did not return an authorization code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT did not return an authorization code."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT returnerte ingen autorisasjonskode."
+          }
+        }
+      }
+    },
+    "ChatGPT rejected sign-in (%@).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT rejected sign-in (%@)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT avviste innloggingen (%@)."
+          }
+        }
+      }
+    },
+    "ChatGPT rejected the token exchange (HTTP %lld).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT rejected the token exchange (HTTP %lld)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT avviste tokenutvekslingen (HTTP %lld)."
+          }
+        }
+      }
+    },
+    "ChatGPT returned an unreadable token response.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT returned an unreadable token response."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ChatGPT returnerte et uleselig tokensvar."
+          }
+        }
+      }
+    },
+    "Brev could not open the ChatGPT sign-in sheet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev could not open the ChatGPT sign-in sheet."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke åpne innloggingsvinduet for ChatGPT."
+          }
+        }
+      }
+    },
+    "OpenRouter sign-in was cancelled.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter sign-in was cancelled."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter-innloggingen ble avbrutt."
+          }
+        }
+      }
+    },
+    "OpenRouter did not return an authorization code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter did not return an authorization code."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter returnerte ingen autorisasjonskode."
+          }
+        }
+      }
+    },
+    "OpenRouter rejected sign-in (%@).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter rejected sign-in (%@)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter avviste innloggingen (%@)."
+          }
+        }
+      }
+    },
+    "OpenRouter rejected the key exchange (HTTP %lld).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter rejected the key exchange (HTTP %lld)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter avviste nøkkelutvekslingen (HTTP %lld)."
+          }
+        }
+      }
+    },
+    "OpenRouter returned an unreadable API key response.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter returned an unreadable API key response."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenRouter returnerte et uleselig svar med API-nøkkelen."
+          }
+        }
+      }
+    },
+    "Brev could not open the OpenRouter sign-in sheet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev could not open the OpenRouter sign-in sheet."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brev kunne ikke åpne innloggingsvinduet for OpenRouter."
+          }
+        }
+      }
+    },
     "On this Mac (download a model)": {
       "extractionState": "manual",
       "localizations": {
@@ -503,17 +1013,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sendt til: Leverandørhostet AI"
-          }
-        }
-      }
-    },
-    "Server error (%@): %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Serverfeil (%@): %@"
           }
         }
       }
@@ -701,17 +1200,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "AI-forespørselen din behandles av kontoens leverandør og brukes som standard ikke til modelltrening."
-          }
-        }
-      }
-    },
-    "exit status %lld": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "avslutningsstatus %lld"
           }
         }
       }

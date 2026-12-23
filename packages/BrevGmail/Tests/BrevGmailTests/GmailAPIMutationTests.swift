@@ -22,7 +22,8 @@ struct GmailAPIMutationTests {
         let opt = ListUnsubscribeOptions.parse(listUnsubscribe: "<mailto:leave@example.org>", listUnsubscribePost: nil)
         let message = GmailMessage(id: "raw", threadID: "raw", labelIDs: ["INBOX"],
                                    payload: GmailMessagePart(headers: [
-                                       GmailMessageHeader(name: "List-Unsubscribe", value: "<mailto:leave@example.org>")
+                                       GmailMessageHeader(name: "List-Unsubscribe", value: "<mailto:leave@example.org>"),
+                                       GmailMessageHeader(name: "Precedence", value: "bulk")
                                    ]))
         let client = MutationClient(messages: [message])
         let store = CountingAcceleratedGmailStore(base: InMemoryGmailAccountStore())
@@ -38,6 +39,14 @@ struct GmailAPIMutationTests {
         let options = await backend.cachedListUnsubscribe(for: ids,
                                                           sourceID: .init(accountID: Self.account.id, mailboxID: Self.account.id))
         #expect(options == ["raw": opt, "parsed": opt])
+        let owner = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+        #expect(await backend.cachedIsBulkPrecedence(for: "raw", sourceID: owner))
+        for source in [MailSourceID(accountID: "other", mailboxID: owner.mailboxID),
+                       MailSourceID(accountID: owner.accountID, mailboxID: "other")] {
+            #expect(await backend.cachedListUnsubscribe(for: ids, sourceID: source).isEmpty)
+            #expect(await backend.cachedListUnsubscribe(for: "parsed", sourceID: source) == nil)
+            #expect(await backend.cachedIsBulkPrecedence(for: "raw", sourceID: source) == false)
+        }
         #expect(await store.cachedBodiesCallCount == 3)
     }
 
@@ -327,6 +336,122 @@ struct GmailAPIMutationTests {
         #expect(await client.modifiedMessageIDs() == ["m1", "m2", "m2"])
     }
 
+    @Test("live smoke operations leave older Trash, unrelated Spam and nested labels alone")
+    func smokeMutationsPreserveUnrelatedMail() async throws {
+        let sent = Self.message(labels: ["INBOX", "SENT", "label-keep"])
+        let olderTrash = (1 ... 5).map { GmailMessage(id: "old-\($0)", threadID: sent.threadID, labelIDs: ["TRASH"]) }
+        let unrelated = olderTrash + [GmailMessage(id: "spam", threadID: "other", labelIDs: ["SPAM", "UNREAD"])]
+        let client = MutationClient(
+            messages: [sent] + unrelated,
+            extraLabels: [GmailLabel(id: "label-keep", name: "Parent/Work/Other", type: "user")]
+        )
+        let backend = try await Self.backend(client: client, store: InMemoryGmailAccountStore())
+        let source = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+
+        _ = try await backend.renameLabel(id: "label-work", name: "Renamed", sourceID: source)
+        try await backend.deleteLabel(id: "label-work", sourceID: source)
+        try await backend.deleteLabel(id: "label-parent", sourceID: source)
+        #expect(await client.recordedPatches() == ["label-work": "Parent/Renamed"])
+        #expect(await client.recordedDeletedLabels() == ["label-work", "label-parent"])
+
+        try await backend.setJunk(true, for: [sent.id])
+        try await backend.setJunk(false, for: [sent.id])
+        try await backend.move(messageIDs: [sent.id], to: Folder(id: "TRASH", name: "Trash", role: .trash))
+        #expect(await client.messageMutationTargets() == [sent.id, sent.id, sent.id])
+        #expect(try await Set(client.message(id: sent.id).labelIDs) == ["SENT", "TRASH", "label-keep"])
+        for message in unrelated {
+            #expect(try await client.message(id: message.id) == message)
+        }
+        #expect(await client.recordedBatchDeleteChunks().isEmpty)
+        #expect(await client.deleteCount() == 0)
+    }
+
+    @Test("repeated Inbox IDs are trashed once and never permanently deleted")
+    func duplicateTrashTargets() async throws {
+        let client = MutationClient(messages: [Self.message(labels: ["INBOX"])])
+        let store = InMemoryGmailAccountStore()
+        let backend = try await Self.backend(client: client, store: store)
+        try await backend.delete(messageIDs: ["m1", "m1"])
+        #expect(await client.trashCount() == 1)
+        #expect(await client.deleteCount() == 0)
+        #expect(try await store.messageLabelIDs(accountID: Self.account.id, messageID: "m1") == ["TRASH"])
+    }
+
+    @Test("a complete trash acknowledgement needs no second network request")
+    func acknowledgedTrash() async throws {
+        let second = GmailMessage(id: "m2", labelIDs: ["INBOX"])
+        let client = MutationClient(messages: [Self.message(labels: ["INBOX"]), second])
+        let store = InMemoryGmailAccountStore()
+        let backend = try await Self.backend(client: client, store: store)
+        try await store.apply(GmailStoreDelta(accountID: Self.account.id, upsertedMessages: [second]))
+        await client.rejectReads()
+        try await backend.delete(messageIDs: ["m1", "m2"])
+        #expect(await client.trashCount() == 2)
+        for id in ["m1", "m2"] {
+            #expect(try await store.messageLabelIDs(accountID: Self.account.id, messageID: id) == ["TRASH"])
+        }
+    }
+
+    @Test("a labels-only Trash acknowledgement keeps warm cache searches accurate")
+    func trashPreservesIndexedHeaders() async throws {
+        let client = MutationClient(messages: [GmailMessage(id: "m1", labelIDs: ["INBOX"])])
+        let store = InMemoryGmailAccountStore()
+        let backend = try await Self.backend(client: client, store: store)
+        // The local cache knows more than the mutation response.
+        let cached = GmailMessage(
+            id: "m1", threadID: "t1", labelIDs: ["INBOX"], internalDate: "1700000000000",
+            payload: GmailMessagePart(headers: [
+                GmailMessageHeader(name: "From", value: "Alice <alice@example.com>"),
+                GmailMessageHeader(name: "To", value: "Bob <bob@example.com>"),
+                GmailMessageHeader(name: "Subject", value: "Quarterly review")
+            ])
+        )
+        try await store.apply(GmailStoreDelta(accountID: Self.account.id, upsertedMessages: [cached]))
+        await client.rejectReads()
+        var query = SearchQuery(
+            folderID: "INBOX", from: "alice@example.com", to: "bob@example.com",
+            subject: "Quarterly review", execution: .cacheOnly
+        )
+        let original = try #require(await backend.search(query).first)
+
+        try await backend.delete(messageIDs: [cached.id])
+
+        #expect(try await backend.search(query).isEmpty)
+        query.folderID = "TRASH"
+        let moved = try #require(await backend.search(query).first)
+        #expect(moved.id == original.id)
+        #expect(moved.threadID == original.threadID)
+        #expect(moved.date == original.date)
+    }
+
+    @Test("retrying a mixed selection only trashes the outstanding messages")
+    func partialTrashRetry() async throws {
+        let prior = Self.message(labels: ["TRASH"])
+        let inbox = GmailMessage(id: "m2", labelIDs: ["INBOX"])
+        let client = MutationClient(messages: [prior, inbox])
+        let store = InMemoryGmailAccountStore()
+        let backend = try await Self.backend(client: client, store: store)
+        try await store.apply(GmailStoreDelta(accountID: Self.account.id, upsertedMessages: [inbox]))
+        try await backend.delete(messageIDs: ["m1", "m2", "m1"])
+        #expect(await client.deleteCount() == 0)
+        #expect(await client.trashCount() == 1)
+        for id in ["m1", "m2"] {
+            #expect(try await store.messageLabelIDs(accountID: Self.account.id, messageID: id) == ["TRASH"])
+        }
+    }
+
+    @Test("a message restored on another device cannot be deleted from a stale Trash view")
+    func restoredBeforeDelete() async throws {
+        let client = MutationClient(messages: [Self.message(labels: ["TRASH"])])
+        let store = InMemoryGmailAccountStore()
+        let backend = try await Self.backend(client: client, store: store)
+        _ = try await client.untrashMessage(id: "m1")
+        await #expect(throws: MailBackendError.self) { try await backend.delete(messageIDs: ["m1"]) }
+        #expect(await client.deleteCount() == 0)
+        #expect(await client.trashCount() == 0)
+        #expect(try await store.messageLabelIDs(accountID: Self.account.id, messageID: "m1") == ["INBOX"])
+    }
+
     @Test("junk, trash, restore, and scope-gated permanent delete are native")
     func junkTrashRestoreAndPermanentDelete() async throws {
         let client = MutationClient(messages: [Self.message(labels: ["INBOX"])])
@@ -406,6 +531,32 @@ struct GmailAPIMutationTests {
         )
         try await labels.deleteLabel(id: "label-work", sourceID: source)
         #expect(await client.createdLabelNames() == ["Parent/Child"])
+    }
+
+    @Test("Gmail menu labels prefer full names to IDs and reject ambiguous short names")
+    func exactLabelSelection() async throws {
+        let client = MutationClient(messages: [Self.message(labels: ["INBOX"])], extraLabels: [
+            GmailLabel(id: "label-top", name: "Work", type: "user"),
+            GmailLabel(id: "WorkID", name: "Left/Project", type: "user"),
+            GmailLabel(id: "label-right", name: "Right/Project", type: "user"),
+            GmailLabel(id: "Label_101", name: "Label_102", type: "user"),
+            GmailLabel(id: "Label_102", name: "Different", type: "user")
+        ])
+        let store = InMemoryGmailAccountStore()
+        let backend = try await Self.backend(client: client, store: store)
+        let source = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+        try await backend.setLabels(
+            ["Work", "Label_102", "Right/Project", "label-parent"], isEnabled: true, for: ["m1"], sourceID: source
+        )
+        await #expect(throws: MailBackendError.self) {
+            try await backend.setLabels(["Project"], isEnabled: true, for: ["m1"], sourceID: source)
+        }
+        let foreign = MailSourceID(accountID: Self.account.id, mailboxID: "other")
+        await #expect(throws: MailBackendError.self) {
+            try await backend.setLabels(["Work"], isEnabled: false, for: ["m1"], sourceID: foreign)
+        }
+        let actual = try await store.messageLabelIDs(accountID: Self.account.id, messageID: "m1")
+        #expect(Set(actual) == ["INBOX", "label-top", "Label_101", "label-right", "label-parent"])
     }
 
     @Test("bulk label mutation commits every message in one store delta")
@@ -731,11 +882,13 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
     let labelCatalog: [GmailLabel]
     let messageSnapshot: GmailMessage?
     private let shouldFailWrites: Bool
+    private var readsRejected = false
     private var trashOperations = 0
     private var permanentDeletes = 0
     private var createdNames: [String] = []
     private var failedModifyID: String?
     private var modifiedIDs: [String] = []
+    private var mutatedIDs: [String] = []
     private var listLabelIDs: [String?] = []
     private var listRequests: [ListRequest] = []
     private var batchDeleteChunks: [[String]] = []
@@ -745,6 +898,7 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
 
     func failNextModify(id: String) { failedModifyID = id; modifiedIDs = [] }
     func modifiedMessageIDs() -> [String] { modifiedIDs }
+    func messageMutationTargets() -> [String] { mutatedIDs }
     func recordedListLabelIDs() -> [String?] { listLabelIDs }
 
     private var failingPatchIDs: Set<String> = []
@@ -817,8 +971,14 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
         return GmailMessagePage()
     }
 
+    func rejectReads() { readsRejected = true }
+
     func getMessage(id: String, format: GmailMessageFormat,
-                    metadataHeaders: [String]) async throws -> GmailMessage { try message(id: id) }
+                    metadataHeaders: [String]) async throws -> GmailMessage {
+        if readsRejected { throw URLError(.timedOut) }
+        return try message(id: id)
+    }
+
     func getMessage(messageID: String, format: GmailMessageFormat) async throws -> GmailMessage { try message(id: messageID) }
     func getAttachment(messageID: String, attachmentID: String) async throws -> GmailAttachment { GmailAttachment(
         id: attachmentID,
@@ -902,6 +1062,7 @@ private actor MutationClient: GmailAPIClientProtocol, GmailAPITransporting {
 
     func message(id: String) throws -> GmailMessage { try #require(messages[id]) }
     func mutate(id: String, add: [String], remove: [String]) throws -> GmailMessage {
+        mutatedIDs.append(id)
         if shouldFailWrites { throw GmailAPIError.httpFailure(statusCode: 500) }
         // Gmail answers 400 "Cannot both add and remove the same label".
         guard Set(add).isDisjoint(with: remove) else { throw GmailAPIError.httpFailure(statusCode: 400) }

@@ -39,16 +39,6 @@ enum MessageDetailLoadStartPolicy {
     }
 }
 
-enum MessageDetailWorkResumePolicy {
-    static func shouldReloadMessage(
-        wasBlocked: Bool,
-        isBlocked: Bool,
-        hasPendingReload: Bool
-    ) -> Bool {
-        wasBlocked && !isBlocked && hasPendingReload
-    }
-}
-
 enum MessageDetailLoadResponsePolicy {
     static func canApplyLoadResponse(
         request: MessageDetailLoadRequest,

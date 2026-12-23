@@ -47,9 +47,15 @@ public final class ContactsBrowsingModel {
     /// Discovered collections (address books / contact groups) per
     /// source; empty when discovery never ran.
     public private(set) var collectionsBySource:
-        [PIMSource.ID: [PIMCollection]] = [:]
+        [PIMSource.ID: [PIMCollection]] = [:] {
+        didSet { invalidateFilterMemo() }
+    }
+
     /// All cached contacts across contacts sources, name-sorted.
-    public private(set) var contacts: [PIMContact] = []
+    public private(set) var contacts: [PIMContact] = [] {
+        didSet { invalidateContactsMemo() }
+    }
+
     public private(set) var isLoading = false
     /// Inline error text for the last failed load or sync pass.
     public private(set) var lastError: String?
@@ -57,9 +63,15 @@ public final class ContactsBrowsingModel {
     public private(set) var syncingSourceIDs: Set<PIMSource.ID> = []
 
     /// Local-only query over the cached contact fields.
-    public var searchText = ""
+    public var searchText = "" {
+        didSet { invalidateFilterMemo() }
+    }
+
     /// Group/address-book filter — nil shows every visible collection.
-    public var selectedCollectionID: PIMCollection.ID?
+    public var selectedCollectionID: PIMCollection.ID? {
+        didSet { invalidateFilterMemo() }
+    }
+
     /// Selection shared between the list and the detail pane.
     public var selectedContactID: PIMContact.ID?
     /// One-line notice when a brev://contact deep link names a record
@@ -68,12 +80,28 @@ public final class ContactsBrowsingModel {
 
     private let coordinator: PIMSourceCoordinator?
     private let collectionService: PIMCollectionService?
-    private let contactSyncService: PIMContactSyncService?
+    let contactSyncService: PIMContactSyncService?
     private let now: () -> Date
     /// Whether load() finished at least once — deep links ensure the
     /// cache is loaded before they reveal so a cold window cannot
     /// report a miss on data it never read.
     private var didLoad = false
+
+    @ObservationIgnored private var memoizedVisibleContacts: [PIMContact]?
+    @ObservationIgnored private var memoizedSections: [LetterSection]?
+    @ObservationIgnored private var memoizedContactsByID: [PIMContact.ID: PIMContact]?
+    @ObservationIgnored private var memoizedLastSyncAt: Date??
+
+    private func invalidateFilterMemo() {
+        memoizedVisibleContacts = nil
+        memoizedSections = nil
+    }
+
+    private func invalidateContactsMemo() {
+        invalidateFilterMemo()
+        memoizedContactsByID = nil
+        memoizedLastSyncAt = nil
+    }
 
     /// - Parameters:
     ///   - coordinator: Source registry; nil in sessions without PIM.
@@ -100,12 +128,19 @@ public final class ContactsBrowsingModel {
     /// while visible. Google contacts are account-wide; their
     /// membership is carried by `groupKeys`.
     public var visibleContacts: [PIMContact] {
+        _ = contacts
+        _ = collectionsBySource
+        _ = selectedCollectionID
+        _ = searchText
+        if let cached = memoizedVisibleContacts {
+            return cached
+        }
         let collections = collectionsBySource.values.joined()
         let hidden = collections.filter { !$0.isVisible }
         let hiddenIDs = Set(hidden.map(\.id))
         let hiddenKeys = Dictionary(grouping: hidden, by: \.sourceID).mapValues { Set($0.map(\.providerKey)) }
         let selected = selectedCollectionID.flatMap { id in collections.first { $0.id == id } }
-        return contacts.filter { contact in
+        let computed = contacts.filter { contact in
             // CardDAV records bind to one collection; Google records
             // carry group memberships. A record is hidden only when
             // every group/collection it belongs to is hidden.
@@ -125,18 +160,24 @@ public final class ContactsBrowsingModel {
                 query: searchText
             )
         }
+        memoizedVisibleContacts = computed
+        return computed
     }
 
     /// Alphabetical sections for the list, "#" last.
     public var sections: [LetterSection] {
+        let visible = visibleContacts
+        if let cached = memoizedSections {
+            return cached
+        }
         var byLetter: [String: [PIMContact]] = [:]
-        for contact in visibleContacts {
+        for contact in visible {
             byLetter[
                 ContactPresentation.sectionKey(for: contact),
                 default: []
             ].append(contact)
         }
-        return byLetter.keys.sorted { lhs, rhs in
+        let computed = byLetter.keys.sorted { lhs, rhs in
             if lhs == "#" { return false }
             if rhs == "#" { return true }
             return lhs.localizedStandardCompare(rhs) == .orderedAscending
@@ -147,12 +188,20 @@ public final class ContactsBrowsingModel {
                 contacts: byLetter[letter] ?? []
             )
         }
+        memoizedSections = computed
+        return computed
     }
 
     /// The most recent cache write across loaded contacts — the
     /// "Updated" label's timestamp. Nil when the cache is empty.
     public var lastSyncAt: Date? {
-        contacts.map(\.syncedAt).max()
+        _ = contacts
+        if let cached = memoizedLastSyncAt {
+            return cached
+        }
+        let computed = contacts.map(\.syncedAt).max()
+        memoizedLastSyncAt = .some(computed)
+        return computed
     }
 
     /// Sources whose cached data may be stale — failed, needs
@@ -192,7 +241,13 @@ public final class ContactsBrowsingModel {
     /// The cached record behind a selection, if it still exists.
     public func contact(id: PIMContact.ID?) -> PIMContact? {
         guard let id else { return nil }
-        return contacts.first { $0.id == id }
+        _ = contacts
+        if let map = memoizedContactsByID {
+            return map[id]
+        }
+        let built = Dictionary(contacts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        memoizedContactsByID = built
+        return built[id]
     }
 
     /// The collection a contact belongs to, for provenance on detail.

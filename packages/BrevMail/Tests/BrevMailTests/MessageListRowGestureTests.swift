@@ -50,6 +50,21 @@ struct MessageListRowGestureTests {
         #expect(fixture.activations == 0)
     }
 
+    @Test("The accessible thread state follows disclosure without changing the reader", arguments: [false, true])
+    func accessibleDisclosure(compact: Bool) async throws {
+        let fixture = HostedGestureRow(selected: false, expanded: false, compact: compact)
+        defer { fixture.close() }
+        try await fixture.waitForChevron()
+        let collapsed = String(localized: "Collapsed", bundle: .module)
+        let expanded = String(localized: "Expanded", bundle: .module)
+        _ = try await MailHostedControl.element(in: fixture.window, containing: collapsed)
+        try fixture.click(fixture.chevronCenter())
+        _ = try await MailHostedControl.element(in: fixture.window, containing: expanded)
+        #expect(fixture.toggles == 1 && fixture.state.expanded)
+        #expect(fixture.state.selectedID == "child")
+        #expect(fixture.activations == 0)
+    }
+
     @Test("expanded thread keeps collapse disclosure visible when a child is selected")
     func expandedDisclosureRemainsVisibleWhenChildSelected() async throws {
         let fixture = HostedGestureRow(selected: false, expanded: true, width: 340)

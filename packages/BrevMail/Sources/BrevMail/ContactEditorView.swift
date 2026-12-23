@@ -176,7 +176,7 @@ public struct ContactEditorView: View {
         .frame(minWidth: 460, minHeight: 560)
         #endif
         .onAppear {
-            if draft.targetID == nil {
+            if !draft.isEditing, draft.targetID == nil {
                 draft.targetID = editing.defaultTarget?.id
             }
         }
@@ -513,12 +513,16 @@ public struct ContactEditorView: View {
     /// membership is edited below instead.
     @ViewBuilder
     private var targetSection: some View {
-        if editing.targets.count > 1 {
+        let targets = editing.targets(for: draft)
+        if targets.count > 1 {
             Picker(
                 String(localized: "Address book", bundle: .module),
-                selection: $draft.targetID
+                selection: Binding(
+                    get: { draft.targetID },
+                    set: { editing.selectTarget($0, for: &draft) }
+                )
             ) {
-                ForEach(editing.targets) { target in
+                ForEach(targets) { target in
                     Text(target.title)
                         .tag(Optional(target.id))
                 }
@@ -663,8 +667,9 @@ public struct ContactEditorView: View {
     /// source exposes no editable groups.
     @ViewBuilder
     private var groupsSection: some View {
-        if let source, source.provider == .google {
-            let groups = editing.editableGroups(for: source.id)
+        let groupSource = draft.targetID == nil ? source : editing.target(for: draft.targetID)?.source
+        if let groupSource, groupSource.provider == .google {
+            let groups = editing.editableGroups(for: groupSource.id)
             if !groups.isEmpty {
                 VStack(alignment: .leading, spacing: BrevSpacing.sm) {
                     Label(
@@ -682,7 +687,7 @@ public struct ContactEditorView: View {
                     }
                 }
             }
-        } else if let source, source.provider == .cardDAV {
+        } else if groupSource?.provider == .cardDAV {
             LabeledContent(
                 String(localized: "Groups", bundle: .module)
             ) {

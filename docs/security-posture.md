@@ -14,11 +14,19 @@ absence of bugs.
 `packages/BrevMail/Sources/BrevMail/HTMLBodyWebView.swift`
 
 - **Scripting disabled** — `prefs.allowsContentJavaScript = false`.
-- **Remote subresources blocked, fail-closed** — a `WKContentRuleList` blocks
-  every `^https?://` subresource. When the blocker can't be compiled and the
-  user hasn't allowed remote content, `HTMLBodyLoadPlan.resolve` renders a
-  "remote content blocked" placeholder instead of the original HTML, so trackers
-  can't leak (`HTMLBodyLoadPlan`).
+- **Non-persistent WebKit data store and `no-referrer`** — `HTMLBodyWebViewStore`
+  configures `WKWebsiteDataStore.nonPersistent()` and wraps rendered bodies with
+  `<meta name="referrer" content="no-referrer">`, so allowed remote assets
+  cannot persist or replay cookies across messages or leak a Referer header.
+- **Remote subresources blocked by default, HTTPS-only when allowed** — when
+  remote content is blocked, a `WKContentRuleList` (`brev.block-all-subresources`)
+  blocks every `^https?://` subresource; if the blocker can't be compiled,
+  `HTMLBodyLoadPlan.resolve` renders a fail-closed "remote content blocked"
+  placeholder instead of the original HTML (`HTMLBodyLoadPlan`). Even when the
+  user explicitly allows remote content, a second `WKContentRuleList`
+  (`brev.block-insecure-http-subresources`) keeps `^http://` subresources
+  blocked alongside Apple App Transport Security so remote images load over
+  HTTPS only.
 - **Navigation is locked down** — only the initial `loadHTMLString` and explicit
   user link taps are permitted; auto-redirects and form submissions are
   cancelled.
@@ -103,9 +111,12 @@ absence of bugs.
   errors are mapped to the neutral backend authentication state before they
   reach session restore.
 - Gmail account removal deletes canonical SQLite records and cached content
-  before clearing credentials. A cleanup failure leaves metadata and tokens in
-  place so the user can retry; pending-mutation cleanup failures are surfaced
-  rather than swallowed.
+  before clearing credentials, and then sends a best-effort RFC 7009 token
+  revocation request (`POST https://oauth2.googleapis.com/revoke`, form body
+  only, never in URLs) via `GoogleOAuthTokenRevoker` for both native Gmail API
+  and Google XOAUTH2 IMAP accounts. A local cleanup or Keychain deletion failure
+  leaves metadata and tokens in place without revoking so the user can retry;
+  pending-mutation cleanup failures are surfaced rather than swallowed.
 
 ## Denial-of-service bounds on untrusted streams
 
@@ -130,5 +141,8 @@ and enforced by `scripts/privacy-audit.sh`.
 
 ## Reporting a problem
 
-There is no published security contact yet. Until one exists, report suspected
-vulnerabilities to the maintainer privately rather than in a public issue.
+Report a suspected vulnerability through GitHub's private vulnerability
+reporting, as described in [SECURITY.md](../SECURITY.md). Expect an
+acknowledgement within seven days. Do not open a public issue. The public
+website also publishes `https://brevmail.eu/security` and
+`https://brevmail.eu/.well-known/security.txt`.

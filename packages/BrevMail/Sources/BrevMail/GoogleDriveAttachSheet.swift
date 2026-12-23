@@ -32,41 +32,52 @@ struct GoogleDriveAttachSheet: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
-    let account: BrevAccount
-    let feature: GoogleDriveFeature
+    private let account: BrevAccount
+    private let feature: GoogleDriveFeature
     /// Receives the user's choice; the caller performs the download,
     /// export, or link insert.
-    let onAttach: (GoogleDriveAttachResult) -> Void
+    private let onAttach: (GoogleDriveAttachResult) -> Void
+    @State private var model: GoogleDriveAttachModel
 
-    private enum Step {
-        case optIn
-        case picking
-        case chosen(GoogleDrivePick)
+    init(
+        account: BrevAccount,
+        feature: GoogleDriveFeature,
+        onAttach: @escaping (GoogleDriveAttachResult) -> Void
+    ) {
+        self.account = account
+        self.feature = feature
+        self.onAttach = onAttach
+        _model = State(initialValue: GoogleDriveAttachModel(accountID: account.id, feature: feature))
     }
-
-    @State private var step: Step = .optIn
-    @State private var accessToken: String?
-    @State private var pickerError: String?
 
     var body: some View {
         GoogleDriveSheetChrome(title: "Google Drive") {
-            content
+            VStack(spacing: 0) {
+                content
+                if let errorMessage = model.errorMessage {
+                    Text(errorMessage)
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.danger.color)
+                        .padding(BrevSpacing.sm)
+                }
+            }
         }
-        .task { await advanceIfEnabled() }
+        .task { await model.start() }
     }
 
     @ViewBuilder
     private var content: some View {
-        switch step {
+        switch model.step {
         case .optIn:
             GoogleDriveOptInPrompt(
                 account: account,
-                feature: feature
+                feature: feature,
+                operationOwned: true
             ) {
-                Task { await advanceIfEnabled() }
+                Task { await model.enable() }
             }
         case .picking:
-            if let accessToken {
+            if let accessToken = model.accessToken {
                 GoogleDrivePickerView(
                     configuration: .init(
                         accessToken: accessToken,
@@ -74,25 +85,10 @@ struct GoogleDriveAttachSheet: View {
                         appID: feature.pickerAppID,
                         mode: .files
                     ),
-                    onPicked: { picks in
-                        if let pick = picks.first {
-                            step = .chosen(pick)
-                        }
-                    },
+                    onPicked: { model.picked($0) },
                     onCancel: { dismiss() },
-                    onError: { message in pickerError = message }
+                    onError: { model.pickerFailed($0) }
                 )
-                .overlay(alignment: .bottom) {
-                    if let pickerError {
-                        Text(pickerError)
-                            .brevFont(.caption)
-                            .foregroundStyle(theme.danger.color)
-                            .padding(BrevSpacing.sm)
-                    }
-                }
-            } else {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         case .chosen(let pick):
             chosenStep(pick)
@@ -102,11 +98,7 @@ struct GoogleDriveAttachSheet: View {
     /// The explicit per-file choice the issue requires: download as a
     /// real attachment (with an export format for workspace files) or
     /// insert the Drive link.
-    @ViewBuilder
     private func chosenStep(_ pick: GoogleDrivePick) -> some View {
-        let exports = GoogleDriveExportFormats.options(
-            for: pick.mimeType
-        )
         VStack(alignment: .leading, spacing: BrevSpacing.md) {
             Label(pick.name, systemImage: "doc")
                 .brevFont(.body)
@@ -120,43 +112,17 @@ struct GoogleDriveAttachSheet: View {
                 .brevFont(.caption)
                 .foregroundStyle(theme.warning.color)
             }
-            if exports.isEmpty, !pick.isFolder {
+            ForEach(Array(GoogleDriveAttachModel.choices(for: pick).enumerated()), id: \.offset) { _, choice in
                 Button {
-                    onAttach(.attachFile(pick, export: nil))
+                    onAttach(choice)
                     dismiss()
                 } label: {
-                    Label(
-                        "Download and attach",
-                        systemImage: "arrow.down.doc"
-                    )
-                }
-            } else if !pick.isFolder {
-                ForEach(exports) { format in
-                    Button {
-                        onAttach(.attachFile(pick, export: format))
-                        dismiss()
-                    } label: {
-                        Label(
-                            format.label,
-                            systemImage: "arrow.down.doc"
-                        )
-                    }
-                }
-            }
-            if pick.url != nil {
-                Button {
-                    onAttach(.attachLink(pick))
-                    dismiss()
-                } label: {
-                    Label(
-                        "Insert link",
-                        systemImage: "link"
-                    )
+                    choiceLabel(choice)
                 }
             }
             Spacer()
             Button {
-                step = .picking
+                model.pickAgain()
             } label: {
                 Text("Pick a different file", bundle: .module)
             }
@@ -165,17 +131,15 @@ struct GoogleDriveAttachSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Advances past the opt-in step once the grant covers
-    /// `drive.file` and the picker credentials exist.
-    private func advanceIfEnabled() async {
-        guard await feature.isEnabled(accountID: account.id),
-              let provider = feature.accessToken
-        else { return }
-        do {
-            accessToken = try await provider(account.id)
-            step = .picking
-        } catch {
-            pickerError = error.localizedDescription
+    @ViewBuilder
+    private func choiceLabel(_ choice: GoogleDriveAttachResult) -> some View {
+        switch choice {
+        case .attachFile(_, let export?):
+            Label(export.label, systemImage: "arrow.down.doc")
+        case .attachFile(_, nil):
+            Label(String(localized: "Download and attach", bundle: .module), systemImage: "arrow.down.doc")
+        case .attachLink:
+            Label(String(localized: "Insert Link", bundle: .module), systemImage: "link")
         }
     }
 }

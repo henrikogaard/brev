@@ -113,10 +113,9 @@ public struct PIMDAVEventSync: Sendable {
             throw PIMEventSyncError.invalidResponse
         }
 
-        let report = PIMDAVSyncReportParser.parse(
-            data,
-            relativeTo: collectionURL
-        )
+        guard let report = PIMDAVSyncReportParser.parse(
+            data, relativeTo: collectionURL, kind: .calendar
+        ) else { throw PIMEventSyncError.invalidResponse }
         var result = PIMEventSyncResult(
             removedItemKeys: report.removedHrefs,
             nextCursorToken: report.syncToken ?? cursorToken,
@@ -125,8 +124,8 @@ public struct PIMDAVEventSync: Sendable {
 
         var needsFetch: [String] = []
         for member in report.members {
-            guard let href = member.href else { continue }
-            if let calendarData = member.calendarData {
+            let href = member.href
+            if let calendarData = member.payload {
                 result.events.append(
                     contentsOf: mapCalendarData(
                         calendarData,
@@ -189,13 +188,12 @@ public struct PIMDAVEventSync: Sendable {
             throw PIMEventSyncError.invalidResponse
         }
 
-        let report = PIMDAVSyncReportParser.parse(
-            data,
-            relativeTo: collectionURL
-        )
+        guard let report = PIMDAVSyncReportParser.parse(
+            data, relativeTo: collectionURL, kind: .calendar
+        ) else { throw PIMEventSyncError.invalidResponse }
         var listed: [String: String] = [:]
         for member in report.members {
-            guard let href = member.href else { continue }
+            let href = member.href
             listed[href] = member.etag ?? ""
         }
 
@@ -231,6 +229,44 @@ public struct PIMDAVEventSync: Sendable {
 
     // MARK: - calendar-multiget
 
+    /// Reads one calendar resource again. Returns nothing only when the
+    /// server reports the resource as gone.
+    func currentEvents(
+        itemKey: String,
+        collection: PIMCollection,
+        source: PIMSource,
+        credential: CalDAVCredential
+    ) async throws -> [PIMEvent] {
+        guard let collectionURL = URL(string: collection.providerKey) else {
+            throw PIMEventSyncError.invalidResponse
+        }
+        let (data, response) = try await send(
+            Self.multigetRequest(collectionURL, hrefs: [itemKey]),
+            credential: credential
+        )
+        switch response.statusCode {
+        case 207:
+            break
+        case 401, 403:
+            throw PIMEventSyncError.authenticationRequired
+        default:
+            throw PIMEventSyncError.invalidResponse
+        }
+        guard let report = PIMDAVSyncReportParser.parse(data, relativeTo: collectionURL, kind: .calendar)
+        else { throw PIMEventSyncError.invalidResponse }
+        if report.members.isEmpty, report.removedHrefs == [itemKey] { return [] }
+        guard report.members.count == 1, let member = report.members.first,
+              member.href == itemKey, let calendarData = member.payload
+        else { throw PIMEventSyncError.invalidResponse }
+        return mapCalendarData(
+            calendarData,
+            href: itemKey,
+            etag: member.etag,
+            collection: collection,
+            source: source
+        )
+    }
+
     private func multiget(
         hrefs: [String],
         collectionURL: URL,
@@ -248,13 +284,12 @@ public struct PIMDAVEventSync: Sendable {
             )
             switch response.statusCode {
             case 207:
-                let report = PIMDAVSyncReportParser.parse(
-                    data,
-                    relativeTo: collectionURL
-                )
+                guard let report = PIMDAVSyncReportParser.parse(
+                    data, relativeTo: collectionURL, kind: .calendar, requestedHrefs: chunk
+                ) else { throw PIMEventSyncError.invalidResponse }
                 for member in report.members {
-                    guard let href = member.href,
-                          let calendarData = member.calendarData
+                    let href = member.href
+                    guard let calendarData = member.payload
                     else { continue }
                     events.append(
                         contentsOf: mapCalendarData(
@@ -526,156 +561,6 @@ private extension Array {
     func chunked(into size: Int) -> [[Element]] {
         stride(from: 0, to: count, by: size).map {
             Array(self[$0 ..< Swift.min($0 + size, count)])
-        }
-    }
-}
-
-// MARK: - Sync report parsing
-
-/// One member row from a sync-collection, calendar-query or
-/// calendar-multiget multistatus response.
-struct PIMDAVSyncMember: Sendable, Hashable {
-    /// Absolute href of the member resource.
-    var href: String?
-    /// getetag value when the propstat succeeded.
-    var etag: String?
-    /// calendar-data payload when the response carried it inline.
-    var calendarData: String?
-}
-
-/// Extracts member rows, removed hrefs and the next sync-token from a
-/// REPORT multistatus body. Local-name matching keeps the parser immune
-/// to namespace prefix choices.
-enum PIMDAVSyncReportParser {
-    static func parse(
-        _ data: Data,
-        relativeTo base: URL
-    ) -> (members: [PIMDAVSyncMember], removedHrefs: [String], syncToken: String?) {
-        let delegate = ReportDelegate(base: base)
-        let parser = XMLParser(data: data)
-        parser.delegate = delegate
-        parser.shouldProcessNamespaces = false
-        parser.shouldReportNamespacePrefixes = false
-        parser.parse()
-        return (delegate.members, delegate.removedHrefs, delegate.syncToken)
-    }
-
-    private final class ReportDelegate: NSObject, XMLParserDelegate {
-        private let base: URL
-        private(set) var members: [PIMDAVSyncMember] = []
-        private(set) var removedHrefs: [String] = []
-        private(set) var syncToken: String?
-
-        private var current: PIMDAVSyncMember?
-        private var responseStatus = ""
-        private var capturing: Capture?
-        private var buffer = ""
-        /// Depth inside <response> so the top-level sync-token element
-        /// (a sibling of the responses) is not mistaken for a member.
-        private var responseDepth = 0
-        /// Inside <propstat> a 404 status means that property block
-        /// failed — the member itself is still listed. Only a
-        /// response-level 404 marks a removal.
-        private var inPropstat = false
-
-        init(base: URL) { self.base = base }
-
-        private enum Capture {
-            case href, etag, calendarData, status, syncToken
-        }
-
-        private static func localName(_ elementName: String) -> String {
-            elementName.components(separatedBy: ":").last ?? elementName
-        }
-
-        func parser(
-            _ parser: XMLParser,
-            didStartElement elementName: String,
-            namespaceURI: String?,
-            qualifiedName qName: String?,
-            attributes attributeDict: [String: String] = [:]
-        ) {
-            switch Self.localName(elementName) {
-            case "response":
-                responseDepth += 1
-                current = PIMDAVSyncMember()
-                responseStatus = ""
-            case "propstat":
-                inPropstat = true
-            case "href" where responseDepth > 0:
-                capturing = .href
-                buffer = ""
-            case "getetag" where inPropstat:
-                capturing = .etag
-                buffer = ""
-            case "calendar-data" where inPropstat:
-                capturing = .calendarData
-                buffer = ""
-            case "status":
-                capturing = .status
-                buffer = ""
-            case "sync-token" where responseDepth == 0:
-                capturing = .syncToken
-                buffer = ""
-            default:
-                break
-            }
-        }
-
-        func parser(_ parser: XMLParser, foundCharacters string: String) {
-            if capturing != nil { buffer += string }
-        }
-
-        func parser(
-            _ parser: XMLParser,
-            didEndElement elementName: String,
-            namespaceURI: String?,
-            qualifiedName qName: String?
-        ) {
-            let local = Self.localName(elementName)
-            let text = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
-            switch local {
-            case "response":
-                responseDepth = max(0, responseDepth - 1)
-                if let member = current {
-                    if responseStatus.contains("404") {
-                        if let href = member.href {
-                            removedHrefs.append(href)
-                        }
-                    } else {
-                        members.append(member)
-                    }
-                }
-                current = nil
-            case "propstat":
-                inPropstat = false
-            case "href" where capturing == .href:
-                // The first href in a response is the member's own;
-                // hrefs nested in prop values must not overwrite it.
-                if current?.href == nil {
-                    current?.href = URL(
-                        string: text,
-                        relativeTo: base
-                    )?.absoluteURL.absoluteString ?? text
-                }
-                capturing = nil
-            case "getetag" where capturing == .etag:
-                current?.etag = text.isEmpty ? nil : text
-                capturing = nil
-            case "calendar-data" where capturing == .calendarData:
-                current?.calendarData = buffer
-                capturing = nil
-            case "status" where capturing == .status:
-                if !inPropstat, responseDepth > 0 {
-                    responseStatus = text
-                }
-                capturing = nil
-            case "sync-token" where capturing == .syncToken:
-                if !text.isEmpty { syncToken = text }
-                capturing = nil
-            default:
-                break
-            }
         }
     }
 }

@@ -1,29 +1,23 @@
 #!/usr/bin/env bash
 # Opt-in live Gmail smoke runner for a disposable Gmail account.
-# No network calls are made unless BREV_LIVE_GMAIL_REFRESH_TOKEN and
-# BREV_LIVE_GMAIL_CLIENT_ID are set.
+# No network calls are made without --require-live and the credentials
+# BREV_LIVE_GMAIL_REFRESH_TOKEN and BREV_LIVE_GMAIL_CLIENT_ID.
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-if [[ -f "$ROOT/.env.local" ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "$ROOT/.env.local"
-  set +a
-fi
-
 usage() {
   cat <<'EOF'
-usage: scripts/gmail-live-smoke.sh [--require-live] [--require-settings] [--compile-only] [--token-file <path>]
-       scripts/gmail-live-smoke.sh --sign-in --token-file <path>
+usage: scripts/gmail-live-smoke.sh [--require-live] [--daily-driver] [--require-settings] [--compile-only] [--token-file <path>]
+       scripts/gmail-live-smoke.sh --sign-in [--with-pim] --token-file <path>
 
 Runs the native Gmail API backend against a disposable live Gmail account
 through the production wiring (GmailAccountConnector.standard + provision).
 Missing credentials produce a clean skip and exit 0; --require-live makes that
-exit 2. Each step prints PASS, FAIL or SKIP; any FAIL exits 1.
+exit 2. With credentials the run still refuses to start without --require-live.
+Each step prints PASS, FAIL or SKIP; any FAIL exits 1.
 
 Required:
   BREV_LIVE_GMAIL_REFRESH_TOKEN   refresh token (see --sign-in)
@@ -32,25 +26,45 @@ Required:
 Optional:
   BREV_LIVE_GMAIL_CLIENT_SECRET   client secret, when the OAuth client needs one
 
-Steps: folders and labels, send-as list, nested label create/rename/cascade
+Steps: folders and labels, send-as list, nested label create/rename/individual
 delete, send to self, draft save/delete, report junk and not junk, move to
-Trash, server rules (filters), Block Sender, and a read of the vacation
+Trash, server rules (including a sender filter), and a read of the vacation
 responder (never written). Server rules need the gmail.settings.basic scope;
 without it those steps print SKIP, or FAIL with --require-settings.
-Everything the run creates is named "Brev Smoke <8 hex>" and cleaned up, even
-after a failure, except the sent message, which ends in Trash.
+The run uses a unique "Brev Smoke" tag. Cleanup only targets confirmed IDs.
+Unverified objects are left alone. The sent message ends in Trash on success.
+Empty Trash, Empty Spam, Block Sender and cascading label deletion stay offline.
+
+--daily-driver adds a day of mail on the same account and reads every result
+back from Gmail with a separate client: new mail noticed without a refresh, a
+formatted message with a picture and a file, attachment download, reply, reply to
+all, forward, a draft edited on another device, Send Later and a cancelled one,
+search, read, flag and archive, offline changes, relaunch without network, older
+pages, a wrong and a revoked sign-in, and account removal next to a second local
+account. It prints FACT lines for two Gmail behaviours the code depends on: what
+messages.trash does to a draft, and how a draft shows an attached message.
+It files 53 small messages over IMAP without sending them, and at the end deletes
+every message it created for good, by ID. The account needs the
+https://mail.google.com/ scope, which --sign-in asks for.
+
+A run sends at most 1 message, or 6 with --daily-driver, always to the account
+itself, and prints the count.
 
 --sign-in runs a loopback OAuth flow (PKCE, offline access, consent prompt) in
 your browser and writes BREV_LIVE_GMAIL_REFRESH_TOKEN=... to --token-file with
 mode 600. It never prints the token. It reads BREV_LIVE_GMAIL_CLIENT_ID and
 BREV_LIVE_GMAIL_CLIENT_SECRET from the environment. Pass the same file with
---token-file in a later run, or source it into .env.local.
+--token-file in a later run. --with-pim also asks for Calendar, Contacts, Tasks
+and Drive (drive.file), so the same token works for google-pim-live-smoke.sh.
+
+.env.local is read only when no BREV_LIVE_* variable is set.
 
 --compile-only builds the generated runner and makes no network calls.
 
 Examples:
-  scripts/gmail-live-smoke.sh --sign-in --token-file ~/.brev-gmail-smoke.env
+  scripts/gmail-live-smoke.sh --sign-in --with-pim --token-file ~/.brev-gmail-smoke.env
   scripts/gmail-live-smoke.sh --require-live --token-file ~/.brev-gmail-smoke.env
+  scripts/gmail-live-smoke.sh --require-live --daily-driver --token-file ~/.brev-gmail-smoke.env
   scripts/gmail-live-smoke.sh --compile-only
 EOF
 }
@@ -58,13 +72,19 @@ EOF
 require_live=0
 require_settings=0
 compile_only=0
+daily_driver=0
 sign_in=0
+with_pim=0
 token_file=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --require-live)
       require_live=1
+      shift
+      ;;
+    --daily-driver)
+      daily_driver=1
       shift
       ;;
     --require-settings)
@@ -77,6 +97,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --sign-in)
       sign_in=1
+      shift
+      ;;
+    --with-pim)
+      with_pim=1
       shift
       ;;
     --token-file)
@@ -98,6 +122,23 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ $compile_only -eq 1 && $sign_in -eq 1 ]]; then
+  echo "gmail-live-smoke: --compile-only cannot be combined with --sign-in" >&2
+  exit 2
+fi
+if [[ $with_pim -eq 1 && $sign_in -eq 0 ]]; then
+  echo "gmail-live-smoke: --with-pim only works with --sign-in" >&2
+  exit 2
+fi
+
+# .env.local must not replace or complete the account chosen for this run.
+if [[ $compile_only -eq 0 && -z "$(compgen -v BREV_LIVE_)" && -f "$ROOT/.env.local" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$ROOT/.env.local"
+  set +a
+fi
 
 if [[ $sign_in -eq 1 ]]; then
   if [[ -z "$token_file" ]]; then
@@ -129,12 +170,14 @@ token_file = sys.argv[1]
 client_id = os.environ["BREV_LIVE_GMAIL_CLIENT_ID"].strip()
 client_secret = os.environ.get("BREV_LIVE_GMAIL_CLIENT_SECRET", "").strip()
 # Brev's normal Gmail grant (GoogleOAuthFlow baseline) plus the settings scope.
-scopes = " ".join([
-    "openid",
-    "email",
-    "https://mail.google.com/",
-    "https://www.googleapis.com/auth/gmail.settings.basic",
-])
+needed = ["https://mail.google.com/", "https://www.googleapis.com/auth/gmail.settings.basic"]
+if sys.argv[2] == "1":
+    # What Brev asks for when each feature is turned on with editing (GooglePIMScopes, GoogleDriveClient).
+    needed += ["https://www.googleapis.com/auth/" + name for name in (
+        "calendar.readonly", "calendar.events", "contacts.readonly", "contacts",
+        "tasks.readonly", "tasks", "drive.file",
+    )]
+scopes = " ".join(["openid", "email"] + needed)
 
 verifier = secrets.token_urlsafe(64)
 challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -208,9 +251,9 @@ if not refresh_token:
     print("gmail-live-smoke: Google returned no refresh token", file=sys.stderr)
     sys.exit(1)
 granted = set(token.get("scope", "").split())
-for needed in ("https://mail.google.com/", "https://www.googleapis.com/auth/gmail.settings.basic"):
-    if needed not in granted:
-        print("gmail-live-smoke: warning: scope not granted: " + needed, file=sys.stderr)
+for scope in needed:
+    if scope not in granted:
+        print("gmail-live-smoke: warning: scope not granted: " + scope, file=sys.stderr)
 
 descriptor = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 os.fchmod(descriptor, 0o600)
@@ -218,10 +261,10 @@ with os.fdopen(descriptor, "w") as handle:
     handle.write("BREV_LIVE_GMAIL_REFRESH_TOKEN=%s\n" % refresh_token)
 print("gmail-live-smoke: refresh token written to %s (mode 600)" % token_file)
 PY_EOF
-  exec python3 -I "$SIGN_IN_DIR/sign_in.py" "$token_file"
+  exec python3 -I "$SIGN_IN_DIR/sign_in.py" "$token_file" "$with_pim"
 fi
 
-if [[ -n "$token_file" && -f "$token_file" ]]; then
+if [[ $compile_only -eq 0 && -n "$token_file" && -f "$token_file" ]]; then
   set -a
   # shellcheck disable=SC1090
   source "$token_file"
@@ -240,6 +283,10 @@ if [[ $compile_only -eq 0 ]]; then
     fi
     exit 0
   fi
+  if [[ $require_live -eq 0 ]]; then
+    echo "gmail-live-smoke: credentials are set; pass --require-live to contact the live account" >&2
+    exit 2
+  fi
   # The production token refresher reads the client secret from this variable.
   if [[ -n "${BREV_LIVE_GMAIL_CLIENT_SECRET:-}" ]]; then
     export BREV_GOOGLE_OAUTH_CLIENT_SECRET="$BREV_LIVE_GMAIL_CLIENT_SECRET"
@@ -247,6 +294,7 @@ if [[ $compile_only -eq 0 ]]; then
   if [[ $require_settings -eq 1 ]]; then
     export BREV_LIVE_GMAIL_REQUIRE_SETTINGS=1
   fi
+  export BREV_LIVE_GMAIL_DAILY_DRIVER="$daily_driver"
 fi
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/brev-gmail-live-smoke.XXXXXX")"
@@ -254,6 +302,9 @@ CACHE_DIR="${TMPDIR:-/tmp}/brev-gmail-live-smoke-cache"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 mkdir -p "$WORK_DIR/Sources/BrevGmailLiveSmoke" "$CACHE_DIR"
+for source in LiveSmokeScope LiveSmokeSupport LiveGoogleSignIn LiveMailAccount LiveGmailAccount LiveGmailAcceptance; do
+  cp "$ROOT/scripts/$source.swift" "$WORK_DIR/Sources/BrevGmailLiveSmoke/"
+done
 
 cat >"$WORK_DIR/Package.swift" <<EOF
 // swift-tools-version: 5.10
@@ -288,94 +339,14 @@ import Foundation
 
 let settingsScope = "https://www.googleapis.com/auth/gmail.settings.basic"
 
-struct SmokeError: Error, LocalizedError {
-    let message: String
-    init(_ message: String) { self.message = message }
-    var errorDescription: String? { message }
-}
-
-/// Prints step results and keeps credentials and addresses out of the output.
-final class Reporter: @unchecked Sendable {
-    var failures = 0
-    var secrets: [String] = []
-
-    func sanitize(_ text: String) -> String {
-        var output = text
-        for secret in secrets where !secret.isEmpty {
-            output = output.replacingOccurrences(of: secret, with: "<redacted>")
-        }
-        return output.replacingOccurrences(
-            of: "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+",
-            with: "<email>",
-            options: .regularExpression
-        )
-    }
-
-    func pass(_ step: String) { print("PASS \(step)") }
-    func skip(_ step: String, _ reason: String) { print("SKIP \(step): \(reason)") }
-
-    func fail(_ step: String, _ message: String) {
-        failures += 1
-        print("FAIL \(step): \(sanitize(message))")
-    }
-
-    func fail(_ step: String, _ error: Error) {
-        let detail = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
-        fail(step, "\(type(of: error)): \(detail)")
-    }
-}
-
-actor MemoryTokenStore: TokenStore {
-    private var tokens: [String: Token] = [:]
-
-    func token(for accountID: String) async -> Token? { tokens[accountID] }
-    func setToken(_ token: Token, for accountID: String) async throws { tokens[accountID] = token }
-    func clearToken(for accountID: String) async { tokens[accountID] = nil }
-}
-
-struct HTTPResult {
-    let status: Int
-    let data: Data
-
-    var json: [String: Any] {
-        (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-    }
-}
-
-func http(_ request: URLRequest) async throws -> HTTPResult {
-    let (data, response) = try await URLSession.shared.data(for: request)
-    return HTTPResult(status: (response as? HTTPURLResponse)?.statusCode ?? -1, data: data)
-}
-
-func formEncode(_ items: [String: String]) -> Data {
-    let unreserved = CharacterSet(
-        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
-    )
-    let pairs = items.sorted { $0.key < $1.key }.map { key, value in
-        "\(key)=\(value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "")"
-    }
-    return Data(pairs.joined(separator: "&").utf8)
-}
-
-func poll(_ seconds: TimeInterval, every interval: TimeInterval = 3, _ check: () async throws -> Bool) async throws -> Bool {
-    let deadline = Date().addingTimeInterval(seconds)
-    while true {
-        if try await check() { return true }
-        if Date() >= deadline { return false }
-        try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
-    }
-}
-
 func run() async -> Int32 {
     let env = ProcessInfo.processInfo.environment
     let reporter = Reporter()
-    let clientID = env["BREV_LIVE_GMAIL_CLIENT_ID"] ?? ""
-    let clientSecret = env["BREV_LIVE_GMAIL_CLIENT_SECRET"] ?? ""
-    let refreshToken = env["BREV_LIVE_GMAIL_REFRESH_TOKEN"] ?? ""
     let requireSettings = env["BREV_LIVE_GMAIL_REQUIRE_SETTINGS"] == "1"
-    reporter.secrets = [refreshToken, clientSecret]
+    let isDailyDriver = env["BREV_LIVE_GMAIL_DAILY_DRIVER"] == "1"
+    let budget = SendBudget(limit: isDailyDriver ? 6 : 1)
 
-    let hex = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
+    let hex = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     let tag = "Brev Smoke \(hex)"
     let workDir = FileManager.default.temporaryDirectory.appendingPathComponent("brev-gmail-live-smoke-run-\(hex)")
     let processDomain = ProcessInfo.processInfo.processName
@@ -387,67 +358,19 @@ func run() async -> Int32 {
     }
     print("Run tag: \(tag)")
 
-    // Fresh access token, granted scopes and identity, as the sign-in flow would hand over.
-    var accessToken = ""
-    var email = ""
-    var subject = ""
-    var grantedScopes = Set<String>()
-    var expiresAt = Date()
+    let account: LiveGmailAccount
     do {
-        var form = [
-            "grant_type": "refresh_token",
-            "client_id": clientID,
-            "refresh_token": refreshToken
-        ]
-        if !clientSecret.isEmpty { form["client_secret"] = clientSecret }
-        var tokenRequest = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!)
-        tokenRequest.httpMethod = "POST"
-        tokenRequest.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        tokenRequest.httpBody = formEncode(form)
-        let refreshed = try await http(tokenRequest)
-        guard refreshed.status == 200, let token = refreshed.json["access_token"] as? String else {
-            let code = refreshed.json["error"] as? String ?? "unknown"
-            throw SmokeError("Google rejected the refresh token (HTTP \(refreshed.status), \(code))")
-        }
-        accessToken = token
-        reporter.secrets.append(token)
-        expiresAt = Date().addingTimeInterval(TimeInterval(refreshed.json["expires_in"] as? Int ?? 3000))
-        grantedScopes = Set((refreshed.json["scope"] as? String ?? "").split(separator: " ").map(String.init))
-
-        var infoRequest = URLRequest(url: URL(string: "https://openidconnect.googleapis.com/v1/userinfo")!)
-        infoRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let info = try await http(infoRequest)
-        guard info.status == 200, let sub = info.json["sub"] as? String, let address = info.json["email"] as? String else {
-            throw SmokeError("Google user info failed (HTTP \(info.status))")
-        }
-        subject = sub
-        email = address
-        reporter.secrets.append(address)
+        account = try await LiveGmailAccount.signIn(reporter: reporter, workDirectory: workDir)
         reporter.pass("refresh access token")
     } catch {
         reporter.fail("refresh access token", error)
         return 1
     }
+    let (accessToken, email, grantedScopes) = (account.accessToken, account.email, account.grantedScopes)
 
-    let connector = GmailAccountConnector.standard(
-        applicationSupportURL: workDir,
-        configurationStore: InMemoryGmailAccountConfigurationStore(),
-        tokenStore: MemoryTokenStore(),
-        googleClientID: clientID,
-        relatedConversationConsent: nil,
-        attachmentIndexConsent: nil,
-        storeCipher: .processEphemeral
-    )
     let connected: GmailConnectedAccount
     do {
-        connected = try await connector.provision(GoogleOAuthResult(
-            accessToken: accessToken,
-            refreshToken: refreshToken,
-            email: email,
-            expiresAt: expiresAt,
-            subject: subject,
-            grantedScopes: grantedScopes
-        ))
+        connected = try await account.connect()
         reporter.pass("connect through GmailAccountConnector.standard")
     } catch {
         reporter.fail("connect through GmailAccountConnector.standard", error)
@@ -479,18 +402,6 @@ func run() async -> Int32 {
         return Set(response.json["labelIds"] as? [String] ?? [])
     }
 
-    @discardableResult
-    func step(_ name: String, _ body: () async throws -> Void) async -> Bool {
-        do {
-            try await body()
-            reporter.pass(name)
-            return true
-        } catch {
-            reporter.fail(name, error)
-            return false
-        }
-    }
-
     var parentFolderID: String?
     var childFolderID: String?
     var draftLocalID: String?
@@ -502,7 +413,7 @@ func run() async -> Int32 {
     var folders: [Folder] = []
 
     // 1. Folders and labels load.
-    await step("folders and labels load") {
+    await reporter.step("folders and labels load") {
         folders = try await backend.folders()
         guard folders.contains(where: { $0.role == .inbox }) else { throw SmokeError("no Inbox folder") }
         let labels = try await backend.labelCatalog(for: source)
@@ -512,64 +423,66 @@ func run() async -> Int32 {
     let trash = folders.first { $0.role == .trash }
 
     // 2. Send-as list.
-    await step("send-as list is not empty") {
+    await reporter.step("send-as list is not empty") {
         guard try await !backend.listAliases().isEmpty else { throw SmokeError("no send-as aliases") }
     }
 
-    // 3. Labels: create, rename, cascade delete.
-    let created = await step("labels: create top-level and nested") {
+    // 3. Folder-level rename/delete can cascade to labels this run never created.
+    let created = await reporter.step("labels: create top-level and nested") {
         let parent = try await backend.createFolder(name: tag, parentID: nil)
         parentFolderID = parent.id
         let child = try await backend.createFolder(name: "Child", parentID: parent.id)
         childFolderID = child.id
-        let names = try await serverLabels().map(\.name)
-        guard names.contains(tag), names.contains("\(tag)/Child") else {
+        let labels = try await serverLabels()
+        guard labels.contains(where: { $0.id == parent.id && $0.name == tag }),
+              labels.contains(where: { $0.id == child.id && $0.name == "\(tag)/Child" }) else {
             throw SmokeError("Gmail does not list the created labels")
         }
     }
-    if created, let childFolderID, let parentFolderID {
-        await step("labels: rename nested") {
-            _ = try await backend.renameFolder(id: childFolderID, name: "Renamed")
-            let names = try await serverLabels().map(\.name)
-            guard names.contains("\(tag)/Renamed"), !names.contains("\(tag)/Child") else {
+    if created, let childID = childFolderID, let parentID = parentFolderID {
+        await reporter.step("labels: rename nested") {
+            _ = try await backend.renameLabel(id: childID, name: "Renamed", sourceID: source)
+            guard try await serverLabels().contains(where: { $0.id == childID && $0.name == "\(tag)/Renamed" }) else {
                 throw SmokeError("Gmail does not show the renamed label")
             }
         }
-        await step("labels: deleting the parent deletes the nested label") {
-            try await backend.deleteFolder(id: parentFolderID)
-            let names = try await serverLabels().map(\.name)
-            guard !names.contains(where: { $0 == tag || $0.hasPrefix(tag + "/") }) else {
+        await reporter.step("labels: delete nested and parent by ID") {
+            try await backend.deleteLabel(id: childID, sourceID: source)
+            childFolderID = nil
+            try await backend.deleteLabel(id: parentID, sourceID: source)
+            parentFolderID = nil
+            guard try await !serverLabels().contains(where: { $0.id == childID || $0.id == parentID }) else {
                 throw SmokeError("a label of this run is still on the server")
             }
         }
     } else {
-        reporter.skip("labels: rename and cascade delete", "labels were not created")
+        reporter.skip("labels: rename and delete", "labels were not created")
     }
 
     // 4. Send to the account's own address and wait for Inbox delivery.
     if let inbox {
-        await step("send to self arrives in Inbox") {
+        await reporter.step("send to self arrives in Inbox") {
             var draft = Draft(id: UUID().uuidString, to: [Correspondent(email: email)], subject: mailSubject)
             draft.htmlBody = "<p>Brev live smoke \(hex)</p>"
+            try budget.spend()
             let result = try await backend.send(draft: draft)
-            guard result.sentMessageID != nil else { throw SmokeError("send returned no message ID") }
+            guard let sentID = result.sentMessageID, !sentID.isEmpty else { throw SmokeError("send returned no message ID") }
             let arrived = try await poll(90) {
                 try await backend.refresh(folder: inbox)
                 let page = try await backend.messages(in: inbox, pageToken: nil)
-                if let header = page.headers.first(where: { $0.subject == mailSubject }) {
-                    messageID = header.id
-                    return true
+                return page.headers.contains {
+                    GmailSmokeScope.isDelivery(id: $0.id, subject: $0.subject, sentID: sentID, expectedSubject: mailSubject)
                 }
-                return false
             }
             guard arrived else { throw SmokeError("message not in Inbox after 90 s") }
+            messageID = sentID
         }
     } else {
         reporter.fail("send to self arrives in Inbox", "no Inbox folder")
     }
 
     // 5. Draft save and delete.
-    await step("draft: save then delete") {
+    await reporter.step("draft: save then delete") {
         var draft = Draft(id: UUID().uuidString, to: [Correspondent(email: email)], subject: "\(tag) draft")
         draft.htmlBody = "<p>Brev live smoke draft \(hex)</p>"
         let saved = try await backend.save(draft: draft)
@@ -589,7 +502,7 @@ func run() async -> Int32 {
 
     // 6 and 7. Junk, not junk, Trash.
     if let messageID {
-        await step("report junk moves the message to Spam") {
+        await reporter.step("report junk moves the message to Spam") {
             try await backend.setJunk(true, for: [messageID])
             let moved = try await poll(30, every: 2) {
                 let labels = try await serverMessageLabelIDs(messageID)
@@ -597,7 +510,7 @@ func run() async -> Int32 {
             }
             guard moved else { throw SmokeError("message is not in Spam") }
         }
-        await step("not junk returns the message to Inbox") {
+        await reporter.step("not junk returns the message to Inbox") {
             try await backend.setJunk(false, for: [messageID])
             let moved = try await poll(30, every: 2) {
                 let labels = try await serverMessageLabelIDs(messageID)
@@ -606,7 +519,7 @@ func run() async -> Int32 {
             guard moved else { throw SmokeError("message is not back in Inbox") }
         }
         if let trash {
-            await step("move to Trash") {
+            await reporter.step("move to Trash") {
                 try await backend.move(messageIDs: [messageID], to: trash)
                 let moved = try await poll(30, every: 2) { try await serverMessageLabelIDs(messageID).contains("TRASH") }
                 guard moved else { throw SmokeError("message is not in Trash") }
@@ -620,20 +533,12 @@ func run() async -> Int32 {
         }
     }
 
-    // 8 and 9. Server rules and Block Sender.
+    // 8 and 9. Exercise the sender filter without moving existing mail to Spam.
     let rules = backend.extensionService(ServerRuleManaging.self)
-    func senderRules(matching address: String) async throws -> [ServerRule] {
-        guard let rules else { return [] }
-        return try await rules.serverRules(for: source).filter { rule in
-            rule.conditions.contains { condition in
-                if case .senderContains(let value) = condition { return value == address }
-                return false
-            }
-        }
-    }
+    var pendingRuleIDs = Set<String>()
     let ruleStepNames = [
         "rules: list", "rules: create filter and list it", "rules: delete filter",
-        "block sender: filter is listed", "block sender: delete filter"
+        "sender filter: create and list", "sender filter: delete"
     ]
     if !grantedScopes.contains(settingsScope) {
         for name in ruleStepNames {
@@ -644,48 +549,64 @@ func run() async -> Int32 {
             }
         }
     } else if let rules {
-        await step("rules: list") { _ = try await rules.serverRules(for: source) }
+        func deleteRule(_ id: String) async throws {
+            try await rules.deleteServerRule(id: id, sourceID: source)
+            pendingRuleIDs.remove(id)
+            guard try await !rules.serverRules(for: source).contains(where: { $0.id == id }) else {
+                throw SmokeError("the filter is still listed")
+            }
+        }
+        var existingIDs: Set<String>?
+        await reporter.step("rules: list") { existingIDs = try await Set(rules.serverRules(for: source).map(\.id)) }
         var createdRuleID: String?
-        await step("rules: create filter and list it") {
+        await reporter.step("rules: create filter and list it") {
+            let newID = UUID().uuidString
+            guard let existingIDs, !existingIDs.contains(newID) else { throw SmokeScopeError.unverifiedTarget }
             let saved = try await rules.saveServerRule(
                 ServerRule(
-                    id: UUID().uuidString, name: tag, isEnabled: true,
+                    id: newID, name: tag, isEnabled: true,
                     conditions: [.senderContains(filterAddress)], actions: [.archive]
                 ),
                 sourceID: source
             )
+            guard !saved.id.isEmpty, !existingIDs.contains(saved.id) else { throw SmokeScopeError.unverifiedTarget }
+            pendingRuleIDs.insert(saved.id)
             createdRuleID = saved.id
-            guard try await !senderRules(matching: filterAddress).isEmpty else {
+            guard try await rules.serverRules(for: source).contains(where: {
+                $0.id == saved.id && $0.conditions == [.senderContains(filterAddress)] && $0.actions == [.archive]
+            }) else {
                 throw SmokeError("the created filter is not listed")
             }
         }
         if let createdRuleID {
-            await step("rules: delete filter") {
-                try await rules.deleteServerRule(id: createdRuleID, sourceID: source)
-                guard try await senderRules(matching: filterAddress).isEmpty else {
-                    throw SmokeError("the filter is still listed")
-                }
-            }
+            await reporter.step("rules: delete filter") { try await deleteRule(createdRuleID) }
         } else {
             reporter.skip("rules: delete filter", "no filter was created")
         }
         var blockRuleID: String?
-        await step("block sender: filter is listed") {
-            try await backend.blockSender(email: blockAddress)
-            guard let rule = try await senderRules(matching: blockAddress).first else {
-                throw SmokeError("the block filter is not listed")
-            }
-            blockRuleID = rule.id
+        await reporter.step("sender filter: create and list") {
+            let before = try await Set(rules.serverRules(for: source).map(\.id))
+            let newID = UUID().uuidString
+            guard !before.contains(newID) else { throw SmokeScopeError.unverifiedTarget }
+            let saved = try await rules.saveServerRule(
+                ServerRule(
+                    id: newID, name: tag, isEnabled: true,
+                    conditions: [.senderContains(blockAddress)], actions: [.archive, .delete]
+                ),
+                sourceID: source
+            )
+            guard !saved.id.isEmpty, !before.contains(saved.id) else { throw SmokeScopeError.unverifiedTarget }
+            pendingRuleIDs.insert(saved.id)
+            // Gmail leaves out the archive action when it lists a filter that moves mail to Trash.
+            let matching = try await rules.serverRules(for: source).filter {
+                $0.conditions == [.senderContains(blockAddress)] && $0.actions.contains(.delete)
+            }.map(\.id)
+            blockRuleID = try GmailSmokeScope.newBlockID(saved: saved.id, existing: before, matching: matching)
         }
         if let blockRuleID {
-            await step("block sender: delete filter") {
-                try await rules.deleteServerRule(id: blockRuleID, sourceID: source)
-                guard try await senderRules(matching: blockAddress).isEmpty else {
-                    throw SmokeError("the block filter is still listed")
-                }
-            }
+            await reporter.step("sender filter: delete") { try await deleteRule(blockRuleID) }
         } else {
-            reporter.skip("block sender: delete filter", "no block filter was created")
+            reporter.skip("sender filter: delete", "no sender filter was confirmed")
         }
     } else {
         reporter.fail("rules: list", "the backend offers no server rule service")
@@ -693,14 +614,14 @@ func run() async -> Int32 {
 
     // 10. Vacation responder: read only.
     if let autoReply = backend.extensionService(AutoReplyManaging.self) {
-        await step("vacation responder: read") {
+        await reporter.step("vacation responder: read") {
             _ = try await autoReply.vacationResponderSettings(for: source)
         }
     } else {
         reporter.fail("vacation responder: read", "the backend offers no auto-reply service")
     }
 
-    // Cleanup: everything this run created except the sent message, even after a failure.
+    // Cleanup only IDs captured by this run. Never rediscover targets by name or sender.
     var cleanupFailed = false
     func cleanup(_ name: String, _ body: () async throws -> Void) async {
         do { try await body() } catch {
@@ -713,27 +634,23 @@ func run() async -> Int32 {
     } else if let draftRemoteID {
         await cleanup("draft") { _ = try await gmailRaw("DELETE", "/drafts/\(draftRemoteID)") }
     }
-    if grantedScopes.contains(settingsScope), let rules {
-        await cleanup("filters") {
-            for address in [filterAddress, blockAddress] {
-                for rule in try await senderRules(matching: address) {
-                    try await rules.deleteServerRule(id: rule.id, sourceID: source)
-                }
-            }
+    if let rules {
+        for id in pendingRuleIDs {
+            await cleanup("filter") { try await rules.deleteServerRule(id: id, sourceID: source) }
         }
     }
-    await cleanup("labels") {
-        let leftovers = try await serverLabels().filter { $0.name == tag || $0.name.hasPrefix(tag + "/") }
-        if let parentID = leftovers.first(where: { $0.name == tag })?.id,
-           (try? await backend.deleteFolder(id: parentID)) != nil {
-            return
-        }
-        for label in leftovers.sorted(by: { $0.name.count > $1.name.count }) {
-            _ = try await gmailRaw("DELETE", "/labels/\(label.id)")
-        }
+    for id in [childFolderID, parentFolderID].compactMap({ $0 }) {
+        await cleanup("label") { try await backend.deleteLabel(id: id, sourceID: source) }
     }
     await backend.disconnect()
     if !cleanupFailed { reporter.pass("cleanup") }
+
+    if isDailyDriver {
+        await GmailAcceptance.run(
+            reporter: reporter, google: account.google, tag: tag, budget: budget, workDirectory: workDir
+        )
+    }
+    print(budget.summary)
 
     if reporter.failures == 0 {
         print("gmail-live-smoke: OK")

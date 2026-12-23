@@ -322,13 +322,68 @@ public final class MailNavigationState {
     public var currentFolderHeaders: [MessageHeader] {
         didSet {
             if !isUpdatingHeaderMetadata,
-               !currentFolderHeaders.sharesRetainedBuffer(with: oldValue) { headerIndexByIDCache = nil }
+               !currentFolderHeaders.sharesRetainedBuffer(with: oldValue) {
+                let prefixMatch = isAppendingCurrentFolderHeadersTail
+                    ? (matchesIDs: true, matchesThreads: true)
+                    : Self.prefixExtensionMatch(oldValue, in: currentFolderHeaders)
+                if var existingIndex = headerIndexByIDCache, prefixMatch.matchesIDs {
+                    for position in oldValue.count ..< currentFolderHeaders.count {
+                        let id = currentFolderHeaders[position].id
+                        if existingIndex[id] == nil {
+                            existingIndex[id] = position
+                        }
+                    }
+                    headerIndexByIDCache = existingIndex
+                } else {
+                    headerIndexByIDCache = nil
+                }
+                if var existingThreadIndex = threadIndicesByThreadIDCache,
+                   prefixMatch.matchesIDs,
+                   prefixMatch.matchesThreads {
+                    for position in oldValue.count ..< currentFolderHeaders.count {
+                        let threadID = currentFolderHeaders[position].threadID
+                        existingThreadIndex[threadID, default: []].append(position)
+                    }
+                    threadIndicesByThreadIDCache = existingThreadIndex
+                } else {
+                    threadIndicesByThreadIDCache = nil
+                }
+            } else if isUpdatingHeaderMetadata, !isUpdatingHeaderMetadataPreservingThreads {
+                threadIndicesByThreadIDCache = nil
+            }
             let nonEmpty = !currentFolderHeaders.isEmpty
             if nonEmpty != hasCurrentFolderHeaders {
                 hasCurrentFolderHeaders = nonEmpty
             }
             syncSelectedHeader()
         }
+    }
+
+    private static func prefixExtensionMatch(
+        _ prefix: [MessageHeader],
+        in candidate: [MessageHeader]
+    ) -> (matchesIDs: Bool, matchesThreads: Bool) {
+        guard !prefix.isEmpty, candidate.count > prefix.count else {
+            return (false, false)
+        }
+        var matchesThreads = true
+        for index in prefix.indices {
+            if prefix[index].id != candidate[index].id {
+                return (false, false)
+            }
+            if matchesThreads, prefix[index].threadID != candidate[index].threadID {
+                matchesThreads = false
+            }
+        }
+        return (true, matchesThreads)
+    }
+
+    /// Appends a tail page to `currentFolderHeaders` while extending `headerIndexByIDCache` in `O(tail.count)`.
+    public func appendCurrentFolderHeaders(_ tail: [MessageHeader]) {
+        guard !tail.isEmpty else { return }
+        isAppendingCurrentFolderHeadersTail = true
+        defer { isAppendingCurrentFolderHeadersTail = false }
+        currentFolderHeaders.append(contentsOf: tail)
     }
 
     /// Lightweight presence flag updated only when `currentFolderHeaders` transitions
@@ -340,9 +395,14 @@ public final class MailNavigationState {
     /// with `first(where:)`). The reader reads `selectedHeader` several times
     /// per render; a linear scan of a 10k-message folder each time added up.
     @ObservationIgnored private var headerIndexByIDCache: [MessageHeader.ID: Int]?
+    /// Lazily built positions of headers sharing each `threadID`, eliminating
+    /// the `O(N)` folder scan in `syncSelectedHeader()` on every `J`/`K` step.
+    @ObservationIgnored private var threadIndicesByThreadIDCache: [String: [Int]]?
 
     @ObservationIgnored private var isUpdatingHeaderMetadata = false
+    @ObservationIgnored private var isUpdatingHeaderMetadataPreservingThreads = false
     @ObservationIgnored private var isUpdatingUnrelatedThreadMetadata = false
+    @ObservationIgnored private var isAppendingCurrentFolderHeadersTail = false
 
     private func currentFolderIndex(of id: MessageHeader.ID) -> Int? {
         if headerIndexByIDCache == nil {
@@ -354,6 +414,26 @@ public final class MailNavigationState {
             headerIndexByIDCache = index
         }
         return headerIndexByIDCache?[id]
+    }
+
+    private func currentThreadHeaders(for threadID: String) -> [MessageHeader] {
+        if threadIndicesByThreadIDCache == nil {
+            var index: [String: [Int]] = [:]
+            index.reserveCapacity(min(currentFolderHeaders.count, 4096))
+            for (position, header) in currentFolderHeaders.enumerated() {
+                index[header.threadID, default: []].append(position)
+            }
+            threadIndicesByThreadIDCache = index
+        }
+        guard let positions = threadIndicesByThreadIDCache?[threadID], !positions.isEmpty else {
+            return []
+        }
+        if positions.count == 1 {
+            return [currentFolderHeaders[positions[0]]]
+        }
+        return positions
+            .map { currentFolderHeaders[$0] }
+            .sorted { $0.date < $1.date }
     }
 
     /// Monotonic token incremented whenever the UI asks to move keyboard
@@ -533,11 +613,14 @@ public final class MailNavigationState {
         public let folderID: Folder.ID
         public let isRead: Bool
         public let isFlagged: Bool
+        /// True for a draft without a server copy, which cannot be archived, moved or reported.
+        public let isOnlyOnThisDevice: Bool
 
-        public init(folderID: Folder.ID, isRead: Bool, isFlagged: Bool) {
+        public init(folderID: Folder.ID, isRead: Bool, isFlagged: Bool, isOnlyOnThisDevice: Bool = false) {
             self.folderID = folderID
             self.isRead = isRead
             self.isFlagged = isFlagged
+            self.isOnlyOnThisDevice = isOnlyOnThisDevice
         }
     }
 
@@ -577,7 +660,8 @@ public final class MailNavigationState {
             SelectedHeaderCommandSummary(
                 folderID: $0.folderID,
                 isRead: $0.isRead,
-                isFlagged: $0.isFlagged
+                isFlagged: $0.isFlagged,
+                isOnlyOnThisDevice: $0.isOnlyOnThisDevice
             )
         }
         if selectedHeaderCommandSummary != nextSummary {
@@ -585,10 +669,7 @@ public final class MailNavigationState {
         }
         if !isUpdatingUnrelatedThreadMetadata {
             let nextThread: [MessageHeader] = if let next {
-                ThreadMessageDerivation.threadHeaders(
-                    from: currentFolderHeaders,
-                    threadID: next.threadID
-                )
+                currentThreadHeaders(for: next.threadID)
             } else {
                 []
             }
@@ -694,6 +775,18 @@ public final class MailNavigationState {
             || isDoneSmartViewSelected
             || isVIPSmartViewSelected
             || isWaitingSmartViewSelected
+    }
+
+    /// Whether the selected destination does not belong to one mailbox.
+    /// Reloading mailboxes or switching profile must leave it open. The unified
+    /// inbox is separate, because a profile with one mailbox has none.
+    var isMailboxIndependentDestinationSelected: Bool {
+        isSmartViewSelected
+            || isHomeSelected
+            || isAllAttachmentsSelected
+            || isSubscriptionsSelected
+            || isAssistantSelected
+            || selectedSavedSearchID != nil
     }
 
     public func selectUnifiedInbox() {
@@ -1034,6 +1127,7 @@ public final class MailNavigationState {
         var updated = currentFolderHeaders
         var changed = false
         var preservesIDs = true
+        var preservesThreadIDs = true
         let activeThreadID = selectedHeader?.threadID
         var touchedActiveThread = false
         for id in ids {
@@ -1048,15 +1142,18 @@ public final class MailNavigationState {
             updated[index] = header
             changed = true
             if header.id != id { preservesIDs = false }
+            if header.threadID != previousThreadID { preservesThreadIDs = false }
             if let activeThreadID, previousThreadID == activeThreadID || header.threadID == activeThreadID {
                 touchedActiveThread = true
             }
         }
         guard changed else { return }
         isUpdatingHeaderMetadata = preservesIDs
+        isUpdatingHeaderMetadataPreservingThreads = preservesIDs && preservesThreadIDs
         isUpdatingUnrelatedThreadMetadata = preservesIDs && !touchedActiveThread
         defer {
             isUpdatingHeaderMetadata = false
+            isUpdatingHeaderMetadataPreservingThreads = false
             isUpdatingUnrelatedThreadMetadata = false
         }
         currentFolderHeaders = updated
@@ -1197,6 +1294,7 @@ public final class MailNavigationState {
             changedFolderID = folderID
         case .accountConnected,
              .accountDisconnected,
+             .draftKeptSeparately,
              .mailboxChanged,
              .syncProgress,
              .outboxChanged:

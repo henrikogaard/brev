@@ -784,7 +784,8 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
         let quoteChanged = coordinator.quoteProtection != quoteProtection
         if formatChanged { textView.isRichText = shouldUseRichText }
         applyTextChecking(to: textView)
-        let replaced = !(textView.string as NSString).isEqual(to: text)
+        let isSelfPublished = coordinator.consumeSelfPublishedTextMatch(text)
+        let replaced = !isSelfPublished && !(textView.string as NSString).isEqual(to: text)
         if replaced {
             let previousSelection = textView.selectedRange()
             if shouldUseRichText, let storage = textView.textStorage, storage.length > 0 {
@@ -839,7 +840,11 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
         if restyle || quoteChanged || replaced || needsColors {
             applyQuoteStyling(to: textView)
         } else if let quoteProtection, let storage = textView.textStorage {
-            let range = ComposeQuoteEditGuard.protectedRange(in: storage.mutableString, protection: quoteProtection)
+            let range = ComposeQuoteEditGuard.protectedRange(
+                in: storage.mutableString,
+                protection: quoteProtection,
+                expectedLengthHint: isSelfPublished ? textView.quoteBarRange?.length : nil
+            )
             if let previous = textView.quoteBarRange, previous.length == range?.length {
                 // TextKit moves the protected attributes with their text.
                 if previous != range { textView.quoteBarRange = range }
@@ -919,17 +924,21 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
         let surfaceSecondaryColor = NSColor(theme.bgSecondary.color)
         let borderColor = NSColor(theme.border.color)
         let previousTextColor = textView.lastAppliedTextColor
-        let typingFont = textView.typingAttributes[.font] as? NSFont
-        let usesDefaultTypingFont = textView.lastAppearanceFont == nil || typingFont == nil
-            || typingFont == textView.lastAppearanceFont
-        // Setting the font replaces attributed fonts; rich content owns its typography.
-        if !textView.isRichText || (textView.string.isEmpty && usesDefaultTypingFont) {
+        var typing = textView.typingAttributes
+        let updateRichFont = textView.isRichText && textView.lastAppearanceFont.map { $0 != font } == true
+        let usesDefault = textView.lastAppearanceFont == nil || typing[.font] == nil
+            || typing[.font] as? NSFont == textView.lastAppearanceFont
+        if !textView.isRichText || (textView.string.isEmpty && usesDefault) {
             textView.font = font
+            typing[.font] = font
         }
         if !textView.isRichText || textView.string.isEmpty {
             textView.textColor = textColor
         } else if let storage = textView.textStorage {
             let savedSelection = textView.selectedRange()
+            if updateRichFont {
+                ComposeEditorTypography.applyBaseFont(font, to: storage)
+            }
             ComposeRichHTMLAttributedBuilder.reapplyAppearanceColors(
                 to: storage,
                 theme: theme,
@@ -945,8 +954,9 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
         textView.insertionPointColor = NSColor(theme.accent.color)
         textView.codeBlockBackgroundColor = surfaceSecondaryColor
         textView.codeBlockBorderColor = borderColor
-        var typing = textView.typingAttributes
-        if typing[.font] == nil || !textView.isRichText {
+        if updateRichFont {
+            typing[.font] = ComposeEditorTypography.displayFont(font, attributes: typing)
+        } else if typing[.font] == nil {
             typing[.font] = font
         }
         let currentTypingColor = typing[.foregroundColor] as? NSColor
@@ -1026,7 +1036,12 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
         var quoteProtection: ComposeQuoteProtection?
         /// Last handled one-shot focus request id.
         var lastHandledFocusRequestID: Int?
+        private var lastSelfPublishedText: String?
         private lazy var htmlPublicationController = ComposeHTMLPublicationController<NSAttributedString>(
+            isCurrent: { [weak self] in
+                guard let self, let textView else { return true }
+                return (textView.string as NSString).isEqual(to: text)
+            },
             serialize: { ComposeRichTextHTMLSerializer.html(from: $0) },
             publish: { [weak self] html in self?.richHTML = html }
         )
@@ -1105,7 +1120,7 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
         // Publish now so a pending SwiftUI render cannot overwrite the undo.
         @objc private func historyChanged() {
             guard let textView, !isUpdatingFromSwiftUI, textView.undoManager === observedUndoManager,
-                  textView.string != text else { return }
+                  !textView.string.utf16.elementsEqual(text.utf16) else { return }
             publishEdit(from: textView)
         }
 
@@ -1119,9 +1134,20 @@ private struct PlatformComposeBodyEditor: NSViewRepresentable {
         }
 
         private func publishEdit(from textView: NSTextView) {
-            text = textView.string
+            let currentText = textView.string
+            lastSelfPublishedText = currentText
+            text = currentText
             publishRichHTML(from: textView)
             updateSelection(from: textView)
+        }
+
+        func consumeSelfPublishedTextMatch(_ incoming: String) -> Bool {
+            guard let published = lastSelfPublishedText else { return false }
+            if composeStringsShareStorage(published, incoming) {
+                return true
+            }
+            lastSelfPublishedText = nil
+            return false
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
@@ -2148,7 +2174,8 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             composeTextView.isRichTextMode = isRichText
         }
         textView.allowsEditingTextAttributes = isRichText
-        let replaced = !((textView.text ?? "") as NSString).isEqual(to: text)
+        let isSelfPublished = coordinator.consumeSelfPublishedTextMatch(text)
+        let replaced = !isSelfPublished && !((textView.text ?? "") as NSString).isEqual(to: text)
         if replaced {
             if isRichText, textView.textStorage.length > 0 {
                 updateAttributedEditorText(text, storage: textView.textStorage)
@@ -2172,7 +2199,8 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             coordinator.applyAppearance(to: composeTextView)
         }
         applyTextChecking(to: textView)
-        if restyle || replaced || needsColors || quoteChanged || coordinator.quoteLengthChanged(in: textView) {
+        if restyle || replaced || needsColors || quoteChanged ||
+            (!isSelfPublished && coordinator.quoteLengthChanged(in: textView)) {
             coordinator.applyQuoteStyling(to: textView)
         }
         context.coordinator.isUpdatingFromSwiftUI = false
@@ -2216,7 +2244,12 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
         var textSize: MailboxTextSize
         /// Read-only quoted-original region; edits inside it are refused.
         var quoteProtection: ComposeQuoteProtection?
+        private var lastSelfPublishedText: String?
         private lazy var htmlPublicationController = ComposeHTMLPublicationController<NSAttributedString>(
+            isCurrent: { [weak self] in
+                guard let self, let textView else { return true }
+                return ((textView.text ?? "") as NSString).isEqual(to: text)
+            },
             serialize: { ComposeRichTextHTMLSerializer.html(from: $0) },
             publish: { [weak self] html in self?.richHTML = html }
         )
@@ -2284,19 +2317,21 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             textView.tintColor = UIColor(theme.accent.color)
             textView.backgroundColor = .clear
 
-            let typingFont = textView.typingAttributes[.font] as? UIFont
-            let usesDefaultTypingFont = textView.lastAppearanceFont == nil
-                || typingFont == nil
-                || typingFont == textView.lastAppearanceFont
-            // Setting UITextView.font replaces fonts across attributed runs — only
-            // apply the mailbox chrome font in plain mode or an untouched empty editor.
-            if !isRichText || (textView.textStorage.length == 0 && usesDefaultTypingFont) {
+            var typing = textView.typingAttributes
+            let updateRichFont = isRichText && textView.lastAppearanceFont.map { $0 != font } == true
+            let usesDefault = textView.lastAppearanceFont == nil || typing[.font] == nil
+                || typing[.font] as? UIFont == textView.lastAppearanceFont
+            if !isRichText || (textView.textStorage.length == 0 && usesDefault) {
                 textView.font = font
+                typing[.font] = font
             }
             if !isRichText || textView.textStorage.length == 0 {
                 textView.textColor = textColor
             } else {
                 let savedSelection = textView.selectedRange
+                if updateRichFont {
+                    ComposeEditorTypography.applyBaseFont(font, to: textView.textStorage)
+                }
                 ComposeRichHTMLAttributedBuilder.reapplyAppearanceColors(
                     to: textView.textStorage,
                     theme: theme,
@@ -2311,8 +2346,9 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             textView.lastAppearanceFont = font
             textView.lastAppliedTextColor = textColor
 
-            var typing = textView.typingAttributes
-            if typing[.font] == nil || !isRichText {
+            if updateRichFont {
+                typing[.font] = ComposeEditorTypography.displayFont(font, attributes: typing)
+            } else if typing[.font] == nil {
                 typing[.font] = font
             }
             let currentTypingColor = typing[.foregroundColor] as? UIColor
@@ -2392,9 +2428,24 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
                 pendingList.apply(to: textView.textStorage)
                 self.pendingList = nil
             }
-            text = textView.text
+            publishEdit(from: textView)
+        }
+
+        private func publishEdit(from textView: UITextView) {
+            let currentText = textView.text ?? ""
+            lastSelfPublishedText = currentText
+            text = currentText
             publishRichHTML(from: textView)
             updateSelection(from: textView)
+        }
+
+        func consumeSelfPublishedTextMatch(_ incoming: String) -> Bool {
+            guard let published = lastSelfPublishedText else { return false }
+            if composeStringsShareStorage(published, incoming) {
+                return true
+            }
+            lastSelfPublishedText = nil
+            return false
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
@@ -2572,9 +2623,7 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
                 textStorage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: selectedRange)
             }
             textStorage.endEditing()
-            text = textView.text
-            publishRichHTML(from: textView)
-            updateSelection(from: textView)
+            publishEdit(from: textView)
         }
 
         func toggleHeading(_ level: Int) {
@@ -2644,9 +2693,7 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
                 }
             }
             textStorage.endEditing()
-            text = textView.text
-            publishRichHTML(from: textView)
-            updateSelection(from: textView)
+            publishEdit(from: textView)
         }
 
         func toggleInlineCode() {
@@ -2693,9 +2740,7 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
                 textStorage.addAttribute(.font, value: mono, range: range)
             }
             textStorage.endEditing()
-            text = textView.text
-            publishRichHTML(from: textView)
-            updateSelection(from: textView)
+            publishEdit(from: textView)
         }
 
         func toggleCodeBlock() {
@@ -2755,9 +2800,7 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
                 }
             }
             textStorage.endEditing()
-            text = textView.text
-            publishRichHTML(from: textView)
-            updateSelection(from: textView)
+            publishEdit(from: textView)
         }
 
         func insertTable() {
@@ -2790,9 +2833,7 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             textView.textStorage.replaceCharacters(in: selected, with: insertion)
             textView.textStorage.endEditing()
             textView.selectedRange = NSRange(location: selected.location + insertion.length, length: 0)
-            text = textView.text
-            publishRichHTML(from: textView)
-            updateSelection(from: textView)
+            publishEdit(from: textView)
         }
 
         @discardableResult
@@ -2843,9 +2884,7 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             textView.textStorage.replaceCharacters(in: selected, with: insertion)
             textView.textStorage.endEditing()
             textView.selectedRange = NSRange(location: selected.location + insertion.length, length: 0)
-            text = textView.text
-            publishRichHTML(from: textView)
-            updateSelection(from: textView)
+            publishEdit(from: textView)
             return true
         }
 
@@ -2885,9 +2924,7 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
                 )
             }
             textStorage.endEditing()
-            text = textView.text
-            publishRichHTML(from: textView)
-            updateSelection(from: textView)
+            publishEdit(from: textView)
         }
 
         /// Resets the selection (or the editable body when nothing is selected)
@@ -2928,9 +2965,7 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
                 textStorage.addAttribute(.paragraphStyle, value: mutable, range: paraRange)
             }
             textStorage.endEditing()
-            text = textView.text
-            publishRichHTML(from: textView)
-            updateSelection(from: textView)
+            publishEdit(from: textView)
         }
 
         func requestLinkSheet() {
@@ -2993,9 +3028,7 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
 
             let newLocation = selectedRange.location + (labelText as NSString).length
             textView.selectedRange = NSRange(location: newLocation, length: 0)
-            text = textView.text
-            publishRichHTML(from: textView)
-            updateSelection(from: textView)
+            publishEdit(from: textView)
         }
 
         func removeLink() {
@@ -3009,9 +3042,7 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             textStorage.beginEditing()
             textStorage.removeAttribute(.link, range: selectedRange)
             textStorage.endEditing()
-            text = textView.text
-            publishRichHTML(from: textView)
-            updateSelection(from: textView)
+            publishEdit(from: textView)
         }
 
         @discardableResult
@@ -3080,9 +3111,7 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
                 location: insertionRange.location + attachmentString.length,
                 length: 0
             )
-            text = textView.text
-            publishRichHTML(from: textView)
-            updateSelection(from: textView)
+            publishEdit(from: textView)
             return true
         }
 
@@ -3111,9 +3140,7 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
                 textStorage.addAttribute(.font, value: current.brevToggling(trait), range: range)
             }
             textStorage.endEditing()
-            text = textView.text
-            publishRichHTML(from: textView)
-            updateSelection(from: textView)
+            publishEdit(from: textView)
         }
 
         private func toggleList(_ markerFormat: NSTextList.MarkerFormat) {
@@ -3174,9 +3201,7 @@ private struct PlatformComposeBodyEditor: UIViewRepresentable {
             }
             textStorage.endEditing()
 
-            text = textView.text
-            publishRichHTML(from: textView)
-            updateSelection(from: textView)
+            publishEdit(from: textView)
         }
     }
 }
@@ -3190,10 +3215,7 @@ private extension UIFont {
         } else {
             traits.insert(trait)
         }
-        guard let descriptor = fontDescriptor.withSymbolicTraits(traits) else {
-            return self
-        }
-        return UIFont(descriptor: descriptor, size: pointSize)
+        return ComposeEditorTypography.font(self, emphasis: traits) ?? self
     }
 }
 

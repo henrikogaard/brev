@@ -7,8 +7,10 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 snapshot_root="$repo_root/packages/BrevMail/Tests/BrevMailTests/__Snapshots__"
 metadata="$repo_root/docs/qa/ios-snapshot-baselines.md"
 workflow="$repo_root/.github/workflows/build.yml"
+pixel_suites="$repo_root/.github/snapshots/ios.txt"
 
 required=(
+  "$snapshot_root/ComposeViewSnapshotTests/longRecipientAddress.long-recipient-compose.png"
   "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/BrevSettingsSnapshotTests/davConnectSheetRendersSubmissionError.submission-error.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/agenda-variant.agenda-light.png"
   "$snapshot_root/PIMNativeChromeSnapshotTests/agenda-variant.agenda-dark.png"
@@ -58,6 +60,8 @@ required=(
   "$snapshot_root/PhoneMailboxSnapshotTests/summaryRetry.summary-retry.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/inbox-dark.dark.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/inbox-dark.light.png"
+  "$snapshot_root/PhoneMailboxSnapshotTests/compactAccessibilityHeading-size.nb-ax3.png"
+  "$snapshot_root/PhoneMailboxSnapshotTests/compactAccessibilityHeading-size.nb-ax5.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/folderAppearance-accessibility.accessibility.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/folderAppearance-accessibility.dark.png"
   "$snapshot_root/PhoneMailboxSnapshotTests/mailboxes-dark.dark.png"
@@ -76,6 +80,12 @@ required=(
   "$snapshot_root/MailRootStatusRailSnapshotTests/downloadingRailStacksAboveWorkspace.downloading-rail.png"
   "$snapshot_root/MessageListRowSnapshotTests/readMessageSender.read-subject-emphasis.png"
   "$snapshot_root/ThreadInlineChildRowSnapshotTests/selectedChildRow.selected-child.png"
+  "$snapshot_root/MegaThreadConversationSnapshotTests/megaThreadPhoneStates-_.phone-folded-light.png"
+  "$snapshot_root/MegaThreadConversationSnapshotTests/megaThreadPhoneStates-_.phone-folded-dark.png"
+  "$snapshot_root/MegaThreadConversationSnapshotTests/megaThreadPhoneStates-_.phone-step-revealed-light.png"
+  "$snapshot_root/MegaThreadConversationSnapshotTests/megaThreadPhoneStates-_.phone-unfolded-light.png"
+  "$snapshot_root/MegaThreadConversationSnapshotTests/megaThreadPhoneStates-_.phone-narrow-ax3.png"
+  "$snapshot_root/MegaThreadConversationSnapshotTests/megaThreadPhoneStates-_.phone-folded-nb.png"
   "$snapshot_root/MailContextColumnSnapshotTests/senderPanelLoadedState.sender-panel-loaded.png"
   "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/CompactSettingsRowSnapshotTests/compactRows-width.compact-216.png"
   "$repo_root/packages/BrevSettings/Tests/BrevSettingsTests/__Snapshots__/CompactSettingsRowSnapshotTests/compactRows-width.compact-271.png"
@@ -117,8 +127,8 @@ fi
 # A removed/renamed suite must be accounted for in the metadata before it can
 # disappear from the required lane. This catches stale workflow selectors such
 # as the retired BrevMailV2SnapshotTests target.
-if grep -Fq 'BrevMailV2SnapshotTests' "$workflow"; then
-  echo "ios-snapshot-baselines: workflow still selects retired BrevMailV2SnapshotTests" >&2
+if grep -Fq 'BrevMailV2SnapshotTests' "$workflow" "$pixel_suites"; then
+  echo "ios-snapshot-baselines: build.yml or ios.txt still selects retired BrevMailV2SnapshotTests" >&2
   exit 1
 fi
 

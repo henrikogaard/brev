@@ -590,6 +590,11 @@ struct JMAPBackendTests {
             if firstMethod == "Mailbox/get" {
                 return try Self.jsonResponse(Self.initialBootstrapResponse())
             }
+            if firstMethod == "Email/get" {
+                return try Self.jsonResponse(
+                    Self.emailsResponse(to: decoded, mailboxID: "mb-drafts", keywords: ["$draft": .bool(true)])
+                )
+            }
             if decoded.methodCalls.count == 2, decoded.methodCalls[1].name == "EmailSubmission/set" {
                 return try Self.jsonResponse(
                     JMAPResponse(
@@ -1674,6 +1679,11 @@ struct JMAPBackendTests {
             if first == "Mailbox/get" {
                 return try Self.jsonResponse(Self.initialBootstrapResponse())
             }
+            if first == "Email/get" {
+                return try Self.jsonResponse(
+                    Self.emailsResponse(to: decoded, mailboxID: "mb-drafts", keywords: ["$draft": .bool(true)])
+                )
+            }
             let call = decoded.methodCalls[0]
             if case .array(let ids) = call.arguments["destroy"] {
                 for id in ids {
@@ -1767,7 +1777,8 @@ struct JMAPBackendTests {
             _ = try await backend.save(draft: edited)
         }
         #expect(await destroyedIDs.values.isEmpty)
-        #expect(try await backend.draft(for: "e-draft-1")?.subject == "v1")
+        // The editor recovers the attempted edit; the server still holds v1.
+        #expect(try await backend.draft(for: "e-draft-1")?.subject == "v2 too large")
 
         // Accepted v3 edit retains e-draft-2 even if old draft cleanup fails.
         await phase.set(2)
@@ -1789,6 +1800,11 @@ struct JMAPBackendTests {
             let first = decoded.methodCalls.first?.name ?? ""
             if first == "Mailbox/get" {
                 return try Self.jsonResponse(Self.initialBootstrapResponse())
+            }
+            if first == "Email/get" {
+                return try Self.jsonResponse(
+                    Self.emailsResponse(to: decoded, mailboxID: "mb-drafts", keywords: ["$draft": .bool(true)])
+                )
             }
             if decoded.methodCalls.count == 2, decoded.methodCalls[1].name == "EmailSubmission/set" {
                 let currentPhase = await phase.phase
@@ -2028,6 +2044,38 @@ struct JMAPBackendTests {
         #expect(results.last?.id == "e-search-119")
     }
 
+    /// `Email/get` answer where every requested email is filed in Trash only.
+    private static func trashedEmailsResponse(to request: JMAPRequest) -> JMAPResponse {
+        emailsResponse(to: request, mailboxID: "mb-trash")
+    }
+
+    /// Answers `Email/get` as if every requested email is filed in `mailboxID`.
+    private static func emailsResponse(
+        to request: JMAPRequest,
+        mailboxID: String,
+        keywords: [String: JMAPJSONValue] = [:]
+    ) -> JMAPResponse {
+        var ids: [JMAPJSONValue] = []
+        if case .array(let requested) = request.methodCalls.first?.arguments["ids"] { ids = requested }
+        let list: [JMAPJSONValue] = ids.map { id in
+            .object([
+                "id": id,
+                "mailboxIds": .object([mailboxID: .bool(true)]),
+                "keywords": .object(keywords)
+            ])
+        }
+        return JMAPResponse(
+            methodResponses: [
+                JMAPInvocation(
+                    name: "Email/get",
+                    arguments: ["accountId": .string("u123"), "state": .string("es-trash-1"), "list": .array(list)],
+                    callID: request.methodCalls.first?.callID ?? ""
+                )
+            ],
+            sessionState: "sess-1"
+        )
+    }
+
     @Test("flushFolder loops past server query caps and chunks Email/set destroy by maxObjectsInSet")
     func flushFolderRespectsServerQueryCapAndMaxObjectsInSet() async throws {
         let cappedSessionJSON = Data("""
@@ -2067,7 +2115,8 @@ struct JMAPBackendTests {
             }
             if first == "Email/query" {
                 // Server caps query to at most 2 IDs per call (far below 500).
-                let batch = await trashBox.peek(limit: 2)
+                let position = decoded.methodCalls.first?.arguments["position"]?.intValue ?? 0
+                let batch = await trashBox.page(at: position, limit: 2)
                 return try Self.jsonResponse(
                     JMAPResponse(
                         methodResponses: [
@@ -2075,7 +2124,7 @@ struct JMAPBackendTests {
                                 name: "Email/query",
                                 arguments: [
                                     "accountId": .string("u123"),
-                                    "position": .int(0),
+                                    "position": .int(position),
                                     "ids": .array(batch.map { .string($0) })
                                 ],
                                 callID: "q0"
@@ -2084,6 +2133,9 @@ struct JMAPBackendTests {
                         sessionState: "sess-1"
                     )
                 )
+            }
+            if first == "Email/get" {
+                return try Self.jsonResponse(Self.trashedEmailsResponse(to: decoded))
             }
             if first == "Email/set",
                case .array(let destroyVals) = decoded.methodCalls.first?.arguments["destroy"] {
@@ -2800,6 +2852,7 @@ struct JMAPBackendTests {
                 )
             }
             if first == "Email/query" {
+                let position = decoded.methodCalls.first?.arguments["position"]?.intValue ?? 0
                 return try Self.jsonResponse(
                     JMAPResponse(
                         methodResponses: [
@@ -2807,8 +2860,8 @@ struct JMAPBackendTests {
                                 name: "Email/query",
                                 arguments: [
                                     "accountId": .string("u123"),
-                                    "position": .int(0),
-                                    "ids": .array([.string("t1"), .string("t2"), .string("t3")])
+                                    "position": .int(position),
+                                    "ids": .array(["t1", "t2", "t3"].dropFirst(position).map { .string($0) })
                                 ],
                                 callID: "q0"
                             )
@@ -2816,6 +2869,9 @@ struct JMAPBackendTests {
                         sessionState: "sess-1"
                     )
                 )
+            }
+            if first == "Email/get" {
+                return try Self.jsonResponse(Self.trashedEmailsResponse(to: decoded))
             }
             // Partial success: t1 and t2 destroyed, t3 rejected.
             return try Self.jsonResponse(
@@ -3138,7 +3194,7 @@ private actor RecordedInts {
 private actor RemainingTrashBox {
     private(set) var remaining: [String]
     init(ids: [String]) { remaining = ids }
-    func peek(limit: Int) -> [String] { Array(remaining.prefix(limit)) }
+    func page(at position: Int, limit: Int) -> [String] { Array(remaining.dropFirst(position).prefix(limit)) }
     func remove(_ ids: [String]) {
         let set = Set(ids)
         remaining.removeAll { set.contains($0) }

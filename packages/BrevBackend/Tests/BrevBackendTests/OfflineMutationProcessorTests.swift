@@ -103,6 +103,19 @@ struct OfflineMutationProcessorTests {
         #expect(try await queue.pending().isEmpty)
     }
 
+    @Test("an unverifiable staged send directs the user back to Drafts without exposing its local ID")
+    func stagedDraftNeedsReview() async throws {
+        let queue = try makeQueue()
+        let key = "private-local-key"
+        try await queue.enqueue(PendingMutation(kind: .sendStagedDraft(stagedDraftID: key), messageIDs: []))
+        let applier = FakeApplier(outcomes: [.fail(.notFound(id: key))])
+        let result = try await OfflineMutationProcessor(queue: queue, applier: applier).process()
+        let conflict = try #require(result.conflicts.first)
+        #expect(conflict.reason == .targetMissing)
+        #expect(!conflict.message.contains(key))
+        #expect(try await queue.pending().isEmpty)
+    }
+
     @Test("permissionDenied becomes a rejectedByServer conflict")
     func rejectedConflict() async throws {
         let queue = try makeQueue()
@@ -112,7 +125,8 @@ struct OfflineMutationProcessorTests {
 
         let result = try await processor.process()
         #expect(result.conflicts.first?.reason == .rejectedByServer)
-        #expect(result.conflicts.first?.message == "no access")
+        // The server's text is a detail after a localized explanation.
+        #expect(result.conflicts.first?.message == "The mail server didn't allow this action. no access")
     }
 
     @Test("retries exhaust into a permanent conflict after maxAttempts")
@@ -131,6 +145,7 @@ struct OfflineMutationProcessorTests {
         let third = try await processor.process() // attempt -> 3 == max -> conflict
         #expect(third.conflicts.count == 1)
         #expect(third.conflicts.first?.reason == .retriesExhausted)
+        #expect(third.conflicts.first?.message == "Gave up after 3 attempts: Network error: x")
         #expect(try await queue.pending().isEmpty)
     }
 

@@ -97,7 +97,6 @@ check_required_docs() {
   require_file docs/release.md
   require_file docs/qa/desktop-smoke.md
   require_file docs/qa/ios-ipados-surface-matrix.md
-  require_file docs/releases/macos-beta-github-release-draft.md
 }
 
 check_worktree_hygiene() {
@@ -115,7 +114,6 @@ run_step "lint" scripts/lint.sh
 run_step "privacy audit" scripts/privacy-audit.sh
 run_step "release preflight" scripts/release-preflight.sh
 run_step "iOS extension plist/scheme validation" scripts/test-ios-extension-plists.sh
-run_step "GitHub release draft verification" scripts/release-draft-verify.sh
 
 case "$mode" in
   local)

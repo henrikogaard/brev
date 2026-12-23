@@ -15,6 +15,35 @@ import Foundation
 import Testing
 
 @Suite("MockBackend") struct MockBackendTests {
+    @Test("saving in place preserves the draft's conversation and refreshes the body")
+    func draftThreadSurvivesEdits() async throws {
+        let backend = MockBackend()
+        var draft = Draft(id: "local", threadID: "thread", htmlBody: "<strong>First</strong>")
+        draft = try await backend.save(draft: draft)
+        let id = try #require(draft.remoteID)
+        let folder = try #require(await backend.folders().first { $0.role == .drafts })
+        for body in ["<em>First</em>", "<strong>Second</strong>"] {
+            draft.htmlBody = body
+            let saved = try await backend.save(draft: draft)
+            #expect(saved == draft)
+            let rows = try await backend.messages(in: folder, pageToken: nil).headers.filter { $0.id == id }
+            #expect(rows.map(\.threadID) == ["thread"])
+            #expect(try await backend.body(for: id).html == body)
+        }
+    }
+
+    @Test("the draft that UI tests ask for sits in Drafts with its file")
+    func attachedDraft() async throws {
+        let backend = MockBackend()
+        let draft = try await backend.saveAttachedDraft()
+        let folder = try #require(await backend.folders().first { $0.role == .drafts })
+        let row = try #require(await backend.messages(in: folder, pageToken: nil).headers.first { $0.id == draft.remoteID })
+        #expect(row.subject == draft.subject)
+        #expect(row.hasAttachments)
+        #expect(try await backend.draft(for: row.id) == draft)
+        #expect(try await backend.localDraftAttachments(for: draft).map(\.filename) == ["Packing list.txt"])
+    }
+
     @Test("local draft staging IDs remain isolated across mailboxes")
     func localDraftSourceIsolation() async throws {
         let account = BrevAccount(id: "account", displayName: "Account", emailAddress: "me@example.test")
@@ -685,6 +714,27 @@ import Testing
 
         let (headers, _) = try await backend.messages(in: drafts, pageToken: nil)
         #expect(!headers.contains { $0.id == "draft-local-discard" })
+    }
+
+    @Test("an unsaved editor discards the server draft it opened, but never one another editor saved", arguments: [false, true])
+    func unsavedEditorDiscards(savedByOther: Bool) async throws {
+        let drafts = Folder(id: "drafts", name: "Drafts", role: .drafts)
+        let row = MessageHeader(
+            id: "server", threadID: "server", folderID: drafts.id,
+            from: Correspondent(email: "me@example.test"), subject: "Report", snippet: "", date: .distantPast
+        )
+        let backend = MockBackend(folders: [drafts], messagesByFolder: [drafts.id: [row]])
+        if savedByOther { _ = try await backend.save(draft: Draft(id: "other", remoteID: row.id, htmlBody: "New")) }
+
+        if savedByOther {
+            await #expect(throws: MailBackendError.self) {
+                try await backend.discard(draftID: "this", confirmedRemoteID: row.id, sourceID: nil)
+            }
+        } else {
+            try await backend.discard(draftID: "this", confirmedRemoteID: row.id, sourceID: nil)
+        }
+        let left = try await backend.messages(in: drafts, pageToken: nil).headers.map(\.id)
+        #expect(left == (savedByOther ? [row.id] : []))
     }
 
     @Test("send removes a saved draft from Drafts")

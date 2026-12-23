@@ -111,12 +111,13 @@ if ! grep -q 'NetworkIMAPSessionTransport' "$standard_connector_source" ||
 fi
 
 if ! grep -q 'IMAPAccountConnector(' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
-    ! grep -q 'provisionAndConnect' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
+    ! grep -q 'provisionAndConnect' "$ROOT/scripts/LiveMailAccount.swift" ||
     ! grep -q 'backend.messages(' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
     ! grep -q 'backend.search(' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
     ! grep -q 'allFoldersQuery' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
     ! grep -q 'backend.body(for:' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
-    ! grep -q 'backend.send(draft:' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
+    ! grep -q 'DeliverySmoke(' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
+    ! grep -q 'backend.send(draft:' "$ROOT/scripts/LiveDeliverySmoke.swift" ||
     ! grep -q 'backend.setRead' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
     ! grep -q 'backend.setFlagged' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
     ! grep -q 'backend.move' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
@@ -156,7 +157,11 @@ if ! grep -q 'IMAPAccountConnector(' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
   exit 1
 fi
 
-smoke_output="$("$ROOT/scripts/imap-smtp-live-smoke.sh" 2>&1)"
+# A developer's .env.local can repopulate the unset credentials. Exercise the
+# skip path in an isolated root with no account settings or provider packages.
+mkdir -p "$TMP_APP_BUNDLE/scripts"
+cp "$ROOT/scripts/imap-smtp-live-smoke.sh" "$TMP_APP_BUNDLE/scripts/"
+smoke_output="$("$TMP_APP_BUNDLE/scripts/imap-smtp-live-smoke.sh" 2>&1)"
 case "$smoke_output" in
   *"imap-smtp-live-smoke: skipped"* ) ;;
   * )

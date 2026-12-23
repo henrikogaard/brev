@@ -14,6 +14,8 @@ import BrevBackend
 
 public enum ComposeCompletion: Sendable, Hashable {
     case savedDraft(Draft)
+    /// The upload failed, but the account keeps this draft on this device and lists it in Drafts.
+    case keptDraftOnDevice(Draft)
     case sentMessage(draft: Draft, result: SendResult, relatedHeader: MessageHeader?)
 }
 
@@ -23,7 +25,7 @@ public enum ComposeCompletionRefreshPolicy {
         folders: [Folder]
     ) -> [MailEvent] {
         switch completion {
-        case .savedDraft:
+        case .savedDraft, .keptDraftOnDevice:
             return folderEvents(for: [.drafts], folders: folders)
         case .sentMessage(_, _, let relatedHeader):
             var events = folderEvents(for: [.drafts, .sent], folders: folders)

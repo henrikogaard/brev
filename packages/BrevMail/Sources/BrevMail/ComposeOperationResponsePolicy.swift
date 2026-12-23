@@ -91,6 +91,8 @@ enum ComposeOperationResponsePolicy {
         switch request.kind {
         case .autoSaveDraft:
             return currentSnapshot == request.snapshot
+                && currentSnapshot.subject.utf16.elementsEqual(request.snapshot.subject.utf16)
+                && currentSnapshot.bodyText.utf16.elementsEqual(request.snapshot.bodyText.utf16)
         case .send, .saveDraft:
             return true
         }

@@ -152,7 +152,7 @@ struct AIOnDeviceSettingsSnapshotTests {
     }
 
     @Test("AgentMemorySettingsGroup renders encrypted local memory list and controls", arguments: ["light", "dark"])
-    func agentMemorySettingsGroupRenders(_ mode: String) {
+    func agentMemorySettingsGroupRenders(_ mode: String) async throws {
         guard #available(macOS 26.0, *) else { return }
 
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
@@ -196,8 +196,13 @@ struct AIOnDeviceSettingsSnapshotTests {
 
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
+        let image = try await LoadedSettingsImage.capture(
+            host,
+            size: CGSize(width: 680, height: 520),
+            showing: "Avoid scheduling meetings before 09:30 CET"
+        )
         assertSnapshot(
-            of: Self.retinaImage(of: host, size: CGSize(width: 680, height: 520)),
+            of: image,
             as: .image(precision: 0.99),
             named: "agent-memory-settings-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
@@ -208,7 +213,7 @@ struct AIOnDeviceSettingsSnapshotTests {
         "LocalCLIAgentsSettingsGroup renders connected bridge with detected harnesses and Vibe toggle",
         arguments: ["light", "dark"]
     )
-    func localCLIAgentsSettingsGroupRenders(_ mode: String) {
+    func localCLIAgentsSettingsGroupRenders(_ mode: String) async throws {
         guard #available(macOS 26.0, *) else { return }
 
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
@@ -279,8 +284,13 @@ struct AIOnDeviceSettingsSnapshotTests {
 
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
+        let image = try await LoadedSettingsImage.capture(
+            host,
+            size: CGSize(width: 680, height: 760),
+            showing: "Bridge connected"
+        )
         assertSnapshot(
-            of: Self.retinaImage(of: host, size: CGSize(width: 680, height: 760)),
+            of: image,
             as: .image(precision: 0.99),
             named: "local-cli-agents-settings-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil

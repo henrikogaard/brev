@@ -107,6 +107,15 @@ struct ComposePresentationTests {
         #expect(ComposePresentation.saveDraftErrorMessage(for: error) == "Couldn't save your draft.")
     }
 
+    @Test("a refused discard shows the account's reason, never a raw draft ID")
+    func discardErrorMessage() {
+        let reason = "This draft was changed in another app."
+        #expect(ComposePresentation.discardErrorMessage(for: MailBackendError.backendSpecific(message: reason)) == reason)
+        for error in [MailBackendError.notFound(id: "AAMk-1"), .network(underlying: "timeout")] {
+            #expect(ComposePresentation.discardErrorMessage(for: error) == "Couldn't discard the draft.")
+        }
+    }
+
     @Test("AI shortcut errors keep readable backend messages")
     func aiShortcutErrorsKeepReadableBackendMessages() {
         #expect(ComposePresentation.aiShortcutErrorMessage(

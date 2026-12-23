@@ -39,6 +39,7 @@ struct PIMTaskWriteTests {
 
         private(set) var requests: [URLRequest] = []
         private var steps: [Step]
+        var duringDelete: (() async throws -> Void)?
 
         init(steps: [Step]) { self.steps = steps }
 
@@ -50,6 +51,7 @@ struct PIMTaskWriteTests {
                 throw URLError(.cannotConnectToHost)
             }
             let step = steps.removeFirst()
+            if request.httpMethod == "DELETE" { try await duringDelete?() }
             let response = HTTPURLResponse(
                 url: request.url!,
                 statusCode: step.status,
@@ -208,7 +210,7 @@ struct PIMTaskWriteTests {
         title: String? = "Buy milk",
         status: PIMTaskStatus = .needsAction
     ) -> PIMTask {
-        PIMTask(
+        var task = PIMTask(
             id: PIMTask.makeID(
                 collectionID: collectionID,
                 providerItemKey: providerItemKey
@@ -221,6 +223,9 @@ struct PIMTaskWriteTests {
             title: title,
             status: status
         )
+        // A cached CalDAV task always keeps the object it was read from.
+        if providerItemKey.hasPrefix("https://") { task.rawPayload = PIMTaskICSWriter.vcalendar(for: task) }
+        return task
     }
 
     private static func makeService(
@@ -335,6 +340,27 @@ struct PIMTaskWriteTests {
     }
 
     // MARK: - Google writer
+
+    @Test("a pending task creation cannot authorize removing the original")
+    func pendingTaskCreation() async throws {
+        let transport = ScriptedTransport(steps: [
+            .response(202),
+            .response(202, body: #"{"id":"pending"}"#),
+        ])
+        let collection = Self.collection()
+        let task = Self.task(collectionID: collection.id)
+        let dav = PIMDAVTaskWriter(transport: { try await transport.send($0) })
+        await #expect(throws: PIMDAVTaskWriter.WriteError.invalidResponse) {
+            try await dav.create(
+                task, ics: PIMTaskICSWriter.vcalendar(for: task), in: collection, credential: .bearer(token: "pw")
+            )
+        }
+        let google = GoogleTaskWriter(transport: { try await transport.send($0) })
+        await #expect(throws: GoogleTaskWriter.WriteError.invalidResponse) {
+            try await google.insert(task, into: Self.collection(providerKey: "list-1"), accessToken: "token")
+        }
+        #expect(transport.requests.count == 2)
+    }
 
     @Test("Google insert POSTs the mapped body to the list tasks URL")
     func googleInsert() async throws {
@@ -473,7 +499,7 @@ struct PIMTaskWriteTests {
             (401, GoogleTaskWriter.WriteError.authenticationRequired),
             (403, GoogleTaskWriter.WriteError.authenticationRequired),
             (412, GoogleTaskWriter.WriteError.conflict),
-            (500, GoogleTaskWriter.WriteError.invalidResponse),
+            (507, GoogleTaskWriter.WriteError.invalidResponse),
         ] {
             let transport = ScriptedTransport(steps: [.response(status)])
             let writer = GoogleTaskWriter(
@@ -963,8 +989,8 @@ struct PIMTaskWriteTests {
         #expect(cached.map(\.id) == [synced.id])
     }
 
-    @Test("delete re-targets a renamed href and clears the record")
-    func serviceDeleteRekeysRenamedHref() async throws {
+    @Test("CalDAV follows renamed tasks but rejects reused URLs", arguments: [false, true], [false, true])
+    func serviceDeleteRekeysRenamedHref(reusedURL: Bool, queued: Bool) async throws {
         let sourceStore = InMemorySourceStore()
         let collectionStore = InMemoryCollectionStore()
         let taskStore = InMemoryTaskStore()
@@ -1004,12 +1030,43 @@ struct PIMTaskWriteTests {
         )
         let stale = Self.task(
             collectionID: collection.id,
-            providerItemKey:
-            "https://dav.example.com/calendars/henrik/tasks/t1.ics",
+            providerItemKey: reusedURL ? liveHref : "https://dav.example.com/calendars/henrik/tasks/t1.ics",
             etag: "\"e1\"",
-            uid: "t1@brev"
+            uid: reusedURL ? "old@brev" : "t1@brev"
         )
-        try await service.delete(stale, in: collection, source: source)
+        func replayDelete(_ item: PIMTask) async -> PIMOfflineWriteReplayOutcome {
+            let operation = PIMOfflineWriteOperation(
+                sourceID: source.id, payload: .deleteTask(task: item, collection: collection),
+                localItemID: item.id, itemTitle: "Queued delete"
+            )
+            return await service.replayOperation(operation, context: .init())
+        }
+        if queued {
+            guard case .conflicted(.preconditionFailed, _) = await replayDelete(stale) else {
+                Issue.record("Expected a precondition conflict")
+                return
+            }
+            #expect(transport.requests.isEmpty)
+        }
+        if reusedURL {
+            await #expect(throws: PIMTaskWriteService.WriteError.conflict) {
+                try await service.delete(stale, in: collection, source: source)
+            }
+            await #expect(throws: PIMTaskWriteService.WriteError.conflict) {
+                try await service.update(stale, in: collection, source: source)
+            }
+            #expect(transport.requests.isEmpty)
+            let cached = try await taskStore.tasks(for: source.id, collectionID: collection.id)
+            #expect(cached == [synced])
+            return
+        }
+        if queued {
+            var sameVersion = stale
+            sameVersion.providerVersion = synced.providerVersion
+            #expect(await replayDelete(sameVersion) == .succeeded())
+        } else {
+            try await service.delete(stale, in: collection, source: source)
+        }
         let request = try #require(transport.requests.first)
         #expect(request.url?.absoluteString == liveHref)
         #expect(request.value(forHTTPHeaderField: "If-Match") == "\"e2\"")
@@ -1022,8 +1079,8 @@ struct PIMTaskWriteTests {
 
     // MARK: - Service: cross-collection move
 
-    @Test("Cross-collection move creates in the target then deletes the origin")
-    func serviceCrossCollectionMove() async throws {
+    @Test("Cross-collection move deletes only the copied version", arguments: [false, true])
+    func serviceCrossCollectionMove(replaced: Bool) async throws {
         let sourceStore = InMemorySourceStore()
         let collectionStore = InMemoryCollectionStore()
         let taskStore = InMemoryTaskStore()
@@ -1049,6 +1106,13 @@ struct PIMTaskWriteTests {
             .response(200, body: #"{"id":"g-2","etag":"\"v1\""}"#),
             .response(204),
         ])
+        if replaced {
+            transport.duringDelete = {
+                var replacement = task
+                replacement.providerVersion = "new"
+                try await taskStore.saveTasks([replacement], for: source.id, collectionID: origin.id)
+            }
+        }
         let service = Self.makeService(
             sourceStore: sourceStore,
             collectionStore: collectionStore,
@@ -1068,7 +1132,6 @@ struct PIMTaskWriteTests {
 
         #expect(moved.providerItemKey == "g-2")
         #expect(moved.collectionID == target.id)
-        // Create landed in the target list; the origin list is empty.
         let targetCached = try await taskStore.tasks(
             for: source.id,
             collectionID: target.id
@@ -1078,7 +1141,11 @@ struct PIMTaskWriteTests {
             collectionID: origin.id
         )
         #expect(targetCached.count == 1)
-        #expect(originCached.isEmpty)
+        #expect(originCached.compactMap(\.providerVersion) == (replaced ? ["new"] : []))
+        // A stale editor must not recreate the task after a successful move.
+        await #expect(throws: PIMTaskWriteService.WriteError.conflict) {
+            try await service.move(task, to: target, in: origin, source: source)
+        }
         // Insert then delete, in that order.
         #expect(transport.requests.count == 2)
         #expect(transport.requests[0].httpMethod == "POST")
@@ -1087,6 +1154,136 @@ struct PIMTaskWriteTests {
                 == "https://tasks.googleapis.com/tasks/v1/lists/list-b/tasks"
         )
         #expect(transport.requests[1].httpMethod == "DELETE")
+    }
+
+    @Test("moving a stale or unversioned task never submits a copy or deletes the source",
+          arguments: ["new", "", "*", nil] as [String?], [false, true])
+    func staleTaskMove(version: String?, replay: Bool) async throws {
+        let sourceStore = InMemorySourceStore()
+        let taskStore = InMemoryTaskStore()
+        let source = Self.source(provider: .google)
+        try await sourceStore.save(source)
+        let origin = Self.collection(providerKey: "list-a")
+        let target = Self.collection(providerKey: "list-b")
+        let task = Self.task(collectionID: origin.id, providerItemKey: "g-1",
+                             etag: version == "new" ? "old" : version, title: "Old title")
+        var synced = task
+        synced.title = "New title"
+        synced.providerVersion = version
+        try await taskStore.saveTasks([synced], for: source.id, collectionID: origin.id)
+        let transport = ScriptedTransport(steps: [
+            .response(200, body: #"{"id":"g-2","etag":"v1"}"#), .response(204),
+        ])
+        let service = Self.makeService(
+            sourceStore: sourceStore, collectionStore: InMemoryCollectionStore(), taskStore: taskStore,
+            credentials: InMemoryCredentialStore(), googleTransport: transport, davTransport: transport,
+            googleAccessToken: { _ in "token" }
+        )
+        if replay {
+            let operation = PIMOfflineWriteOperation(
+                sourceID: source.id, payload: .moveTaskCollection(task: task, to: target, from: origin),
+                localItemID: "pending", originLocalItemID: task.id, itemTitle: "Move task"
+            )
+            for retry in [false, true] {
+                let context = PIMOfflineWriteReplayContext(resolveLatestPrecondition: retry)
+                guard case .conflicted(.preconditionFailed, _) = await service.replayOperation(operation, context: context) else {
+                    Issue.record("Expected a conflict")
+                    return
+                }
+            }
+        } else {
+            await #expect(throws: PIMTaskWriteService.WriteError.conflict) {
+                try await service.move(task, to: target, in: origin, source: source)
+            }
+        }
+        #expect(transport.requests.isEmpty)
+        #expect(try await taskStore.tasks(for: source.id, collectionID: origin.id) == [synced])
+        #expect(try await taskStore.tasks(for: source.id, collectionID: target.id).isEmpty)
+    }
+
+    @Test("retrying a copied task after restart can only delete the original version", arguments: [false, true])
+    func resumeTaskMove(changed: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sourceStore = InMemorySourceStore()
+        let taskStore = InMemoryTaskStore()
+        let source = Self.source(provider: .google)
+        try await sourceStore.save(source)
+        let origin = Self.collection(providerKey: "list-a")
+        let target = Self.collection(providerKey: "list-b")
+        let task = Self.task(collectionID: origin.id, providerItemKey: "g-1", etag: "original")
+        let transport = ScriptedTransport(steps: [
+            .response(200, body: #"{"id":"g-2","etag":"copied"}"#), .response(412), .response(204),
+        ])
+        let service = Self.makeService(
+            sourceStore: sourceStore, collectionStore: InMemoryCollectionStore(), taskStore: taskStore,
+            credentials: InMemoryCredentialStore(), googleTransport: transport, davTransport: transport,
+            googleAccessToken: { _ in "token" }
+        )
+        let queue = PIMOfflineWriteQueue(rootURL: root)
+        try await queue.enqueue(PIMOfflineWriteOperation(
+            sourceID: source.id, payload: .moveTaskCollection(task: task, to: target, from: origin),
+            localItemID: "pending", originLocalItemID: task.id, itemTitle: "Move task"
+        ))
+        let first = await queue.replayPendingWrites(for: source.id) { op, context in
+            await service.replayOperation(op, context: context)
+        }
+        #expect(first.conflictCount == 1)
+        let reopened = PIMOfflineWriteQueue(rootURL: root)
+        let conflict = try #require(await reopened.conflicts(for: source.id).first)
+        if changed {
+            var newer = task
+            newer.providerVersion = "edited"
+            try await taskStore.saveTasks([newer], for: source.id, collectionID: origin.id)
+        }
+        try await reopened.requeueConflict(id: conflict.id, for: source.id)
+        let second = await reopened.replayPendingWrites(for: source.id) { op, context in
+            await service.replayOperation(op, context: context)
+        }
+        #expect(second.conflictCount == (changed ? 1 : 0))
+        #expect(transport.requests.map(\.httpMethod) == (changed ? ["POST", "DELETE"] : ["POST", "DELETE", "DELETE"]))
+        #expect(transport.requests.last?.value(forHTTPHeaderField: "If-Match") == "original")
+        #expect(try await taskStore.tasks(for: source.id, collectionID: target.id).count == 1)
+    }
+
+    @Test("A foreign task list is rejected before provider access, including during replay")
+    func rejectForeignTaskList() async throws {
+        let sourceStore = InMemorySourceStore()
+        let source = Self.source(provider: .google)
+        try await sourceStore.save(source)
+        let origin = Self.collection(providerKey: "list-a")
+        let foreign = Self.collection(sourceID: "foreign", providerKey: "list-b")
+        let task = Self.task(collectionID: origin.id)
+        let transport = ScriptedTransport(steps: [])
+        let service = Self.makeService(
+            sourceStore: sourceStore,
+            collectionStore: InMemoryCollectionStore(),
+            taskStore: InMemoryTaskStore(),
+            credentials: InMemoryCredentialStore(),
+            googleTransport: transport,
+            davTransport: transport,
+            googleAccessToken: { _ in "token" }
+        )
+        #expect(!service.canWrite(source: source, collection: foreign))
+        await #expect(throws: PIMTaskWriteService.WriteError.notWritable) {
+            try await service.move(task, to: foreign, in: origin, source: source)
+        }
+        await #expect(throws: PIMTaskWriteService.WriteError.notWritable) {
+            try await service.update(Self.task(collectionID: "wrong"), in: origin, source: source)
+        }
+        let operation = PIMOfflineWriteOperation(
+            sourceID: source.id,
+            payload: .moveTaskCollection(task: task, to: foreign, from: origin),
+            localItemID: "pending",
+            originLocalItemID: task.id,
+            itemTitle: "Synthetic"
+        )
+        let outcome = await service.replayOperation(operation, context: PIMOfflineWriteReplayContext())
+        guard case .conflicted(.rejectedByServer, _) = outcome else {
+            Issue.record("Expected rejected replay")
+            return
+        }
+        #expect(transport.requests.isEmpty)
     }
 
     @Test("Cross-collection move into a read-only list refuses")

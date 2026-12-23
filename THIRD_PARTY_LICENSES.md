@@ -7,11 +7,13 @@ Exact resolved revisions are recorded in `Package.resolved` files.
 
 | Dependency | Version | License | Use |
 |---|---:|---|---|
-| [Sparkle](https://github.com/sparkle-project/Sparkle) | 2.9.6 | MIT, with bundled BSD-licensed components documented in Sparkle's `LICENSE` | Direct-download macOS updates |
+| [Sparkle](https://github.com/sparkle-project/Sparkle) | 2.11.0 | MIT, with bundled BSD-licensed components documented in Sparkle's `LICENSE` | Direct-download macOS updates |
 
 Binary distributions must reproduce Sparkle's complete upstream license and
-its bundled component notices. Swift Package Manager retains that license in
-the resolved package source.
+its bundled component notices. Brev ships that text as `Sparkle-LICENSE.txt` and
+shows it in Settings → About & Updates → Third-Party Licenses on the Mac.
+`scripts/release-artifact-verify.sh` rejects a Mac build without it. When you
+update Sparkle, copy the `LICENSE` file from the same release.
 
 ## Test-only dependencies
 

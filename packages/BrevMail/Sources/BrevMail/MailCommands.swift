@@ -41,39 +41,11 @@ public struct MailCommands: Commands {
         // MARK: - File menu additions
 
         CommandGroup(after: .newItem) {
-            Button(String(localized: "New Message", bundle: .module)) {
-                composeActions?.newMessage()
-            }
-            .keyboardShortcut("n")
-            .disabled(!isComposePresentationAvailable)
-
-            Button(String(localized: "Get New Mail", bundle: .module)) {
-                guard isRefreshSelectedFolderAvailable else { return }
-                Task {
-                    await refreshSelectedFolder?()
-                }
-            }
-            .keyboardShortcut("r", modifiers: [.command, .option])
-            .disabled(
-                navigation?.selectedFolderID == nil
-                    || refreshSelectedFolder == nil
-                    || !isRefreshSelectedFolderAvailable
-                    || folders?.contains { $0.id == navigation?.selectedFolderID } != true
-            )
+            newItemItems
         }
 
         CommandGroup(replacing: .printItem) {
-            Button(String(localized: "Print…", bundle: .module)) {
-                printExportActions?.print()
-            }
-            .keyboardShortcut("p")
-            .disabled(printExportActions?.isAvailable != true)
-
-            Button(String(localized: "Export as PDF…", bundle: .module)) {
-                printExportActions?.exportPDF()
-            }
-            .keyboardShortcut("p", modifiers: [.command, .shift])
-            .disabled(printExportActions?.isAvailable != true)
+            printItems
         }
 
         // MARK: - Edit menu additions
@@ -84,57 +56,234 @@ public struct MailCommands: Commands {
         // disabled and ⌘A falls through to the standard Select All, so text
         // fields keep working.
         CommandGroup(after: .pasteboard) {
-            Button(String(localized: "Select All Messages", bundle: .module)) {
-                listSelectAll?.perform()
-            }
-            .keyboardShortcut("a")
-            .disabled(listSelectAll == nil)
+            pasteboardItems
         }
         #endif
 
         // MARK: - Message menu
 
         CommandMenu(String(localized: "message", bundle: .module).localizedCapitalized) {
-            Button(String(localized: "Previous Message", bundle: .module)) {
-                navigation?.selectPreviousHeader()
+            messageMenuItems
+        }
+
+        // MARK: - View menu
+
+        #if os(macOS)
+        SidebarCommands()
+        CommandGroup(after: .sidebar) {
+            viewMenuItems
+        }
+        #endif
+
+        #if os(iOS)
+        iOSHelpCommands
+        #endif
+    }
+
+    // MARK: - Menu items
+
+    // Views of their own, so `MailKeyboardShortcutInventoryTests` can build the real menu items without a window.
+
+    @ViewBuilder
+    var newItemItems: some View {
+        Button(String(localized: "New Message", bundle: .module)) {
+            composeActions?.newMessage()
+        }
+        .keyboardShortcut("n")
+        .disabled(!isComposePresentationAvailable)
+
+        Button(String(localized: "Get New Mail", bundle: .module)) {
+            guard isRefreshSelectedFolderAvailable else { return }
+            Task {
+                await refreshSelectedFolder?()
             }
-            .keyboardShortcut(.upArrow, modifiers: [.command])
-            .disabled(navigation?.hasCurrentFolderHeaders != true)
+        }
+        .keyboardShortcut("r", modifiers: [.command, .option])
+        .disabled(
+            navigation?.selectedFolderID == nil
+                || refreshSelectedFolder == nil
+                || !isRefreshSelectedFolderAvailable
+                || folders?.contains { $0.id == navigation?.selectedFolderID } != true
+        )
+    }
 
-            Button(String(localized: "Next Message", bundle: .module)) {
-                navigation?.selectNextHeader()
+    @ViewBuilder
+    var printItems: some View {
+        Button(String(localized: "Print…", bundle: .module)) {
+            printExportActions?.print()
+        }
+        .keyboardShortcut("p")
+        .disabled(printExportActions?.isAvailable != true)
+
+        Button(String(localized: "Export as PDF…", bundle: .module)) {
+            printExportActions?.exportPDF()
+        }
+        .keyboardShortcut("p", modifiers: [.command, .shift])
+        .disabled(printExportActions?.isAvailable != true)
+    }
+
+    #if os(macOS)
+    @ViewBuilder
+    var pasteboardItems: some View {
+        Button(String(localized: "Select All Messages", bundle: .module)) {
+            listSelectAll?.perform()
+        }
+        .keyboardShortcut("a")
+        .disabled(listSelectAll == nil)
+    }
+    #endif
+
+    @ViewBuilder
+    var messageMenuItems: some View {
+        Button(String(localized: "Previous Message", bundle: .module)) {
+            navigation?.selectPreviousHeader()
+        }
+        .keyboardShortcut(.upArrow, modifiers: [.command])
+        .disabled(navigation?.hasCurrentFolderHeaders != true)
+
+        Button(String(localized: "Next Message", bundle: .module)) {
+            navigation?.selectNextHeader()
+        }
+        .keyboardShortcut(.downArrow, modifiers: [.command])
+        .disabled(navigation?.hasCurrentFolderHeaders != true)
+
+        Divider()
+
+        Button(String(localized: "Reply", bundle: .module)) {
+            guard isComposePresentationAvailable,
+                  let header = navigation?.selectedHeader else { return }
+            composeActions?.reply(header, sourceID: navigation?.selectedSourceID)
+        }
+        .keyboardShortcut("r")
+        .disabled(!messageCommandState.canReply)
+
+        Button(String(localized: "Reply All", bundle: .module)) {
+            guard isComposePresentationAvailable,
+                  let header = navigation?.selectedHeader else { return }
+            composeActions?.replyAll(header, sourceID: navigation?.selectedSourceID)
+        }
+        .keyboardShortcut("r", modifiers: [.command, .shift])
+        .disabled(!messageCommandState.canReplyAll)
+
+        Button(String(localized: "Forward", bundle: .module)) {
+            guard isComposePresentationAvailable,
+                  let header = navigation?.selectedHeader else { return }
+            composeActions?.forward(header, sourceID: navigation?.selectedSourceID)
+        }
+        .keyboardShortcut("f", modifiers: [.command, .shift])
+        .disabled(!messageCommandState.canForward)
+
+        Divider()
+
+        Button(readToggleTitle) {
+            guard isMessageActionAvailable,
+                  let header = navigation?.selectedHeader else { return }
+            Task {
+                await messageActions?.toggleRead(header)
             }
-            .keyboardShortcut(.downArrow, modifiers: [.command])
-            .disabled(navigation?.hasCurrentFolderHeaders != true)
+        }
+        .keyboardShortcut("u", modifiers: [.command, .shift])
+        .disabled(!messageCommandState.canToggleRead)
 
-            Divider()
+        Button(flagToggleTitle) {
+            guard isMessageActionAvailable,
+                  let header = navigation?.selectedHeader else { return }
+            Task {
+                await messageActions?.toggleStar(header)
+            }
+        }
+        .keyboardShortcut("l", modifiers: [.command, .shift])
+        .disabled(!messageCommandState.canToggleFlag)
 
-            Button(String(localized: "Reply", bundle: .module)) {
-                guard isComposePresentationAvailable,
+        Divider()
+
+        Button(String(localized: "Archive", bundle: .module)) {
+            guard isMessageActionAvailable,
+                  let header = navigation?.selectedHeader else { return }
+            Task {
+                await messageActions?.archive(header)
+            }
+        }
+        .keyboardShortcut("e")
+        .disabled(!messageCommandState.canArchive)
+
+        let moveFolderCandidates = MessageCommandPresentation.moveFolderCandidates(
+            from: folders ?? [],
+            currentFolderID: navigation?.selectedHeaderCommandSummary?.folderID
+        )
+        if !moveFolderCandidates.isEmpty {
+            MailCommandsMoveSubmenu(
+                destinations: moveFolderCandidates,
+                sourceID: navigation?.selectedSourceID,
+                folderAliasData: folderAliasData,
+                capabilities: mailBackendCapabilities,
+                canMove: messageCommandState.canMove,
+                onMove: { destination in
+                    guard isMessageActionAvailable,
+                          let header = navigation?.selectedHeader else { return }
+                    Task {
+                        await messageActions?.move(header, to: destination)
+                    }
+                }
+            )
+        }
+
+        // Copy/Move to Local Folder (ADR-0077): offered when the session
+        // has a local backend and the selected message isn't already
+        // filed under the local account.
+        if messageActions?.canFileLocally == true,
+           navigation?.selectedSourceID?.accountID != LocalMailBackend.accountID {
+            Button(String(localized: "copyToLocalFolder.menu", bundle: .module)) {
+                guard isMessageActionAvailable,
                       let header = navigation?.selectedHeader else { return }
-                composeActions?.reply(header, sourceID: navigation?.selectedSourceID)
+                navigation?.presentedSheet = .copyToLocal(
+                    messageIDs: [header.id],
+                    sourceID: navigation?.selectedSourceID,
+                    fromFolderID: header.folderID
+                )
             }
-            .keyboardShortcut("r")
-            .disabled(!messageCommandState.canReply)
-
-            Button(String(localized: "Reply All", bundle: .module)) {
-                guard isComposePresentationAvailable,
+            .disabled(!messageCommandState.canMove)
+            Button(String(localized: "moveToLocalFolder.menu", bundle: .module)) {
+                guard isMessageActionAvailable,
                       let header = navigation?.selectedHeader else { return }
-                composeActions?.replyAll(header, sourceID: navigation?.selectedSourceID)
+                navigation?.presentedSheet = .moveToLocal(
+                    messageIDs: [header.id],
+                    sourceID: navigation?.selectedSourceID,
+                    fromFolderID: header.folderID
+                )
             }
-            .keyboardShortcut("r", modifiers: [.command, .shift])
-            .disabled(!messageCommandState.canReplyAll)
+            .disabled(!messageCommandState.canMove)
+        }
 
-            Button(String(localized: "Forward", bundle: .module)) {
-                guard isComposePresentationAvailable,
+        if let junkActionTitle = messageCommandState.junkActionTitle {
+            Button(junkActionTitle) {
+                guard isMessageActionAvailable,
                       let header = navigation?.selectedHeader else { return }
-                composeActions?.forward(header, sourceID: navigation?.selectedSourceID)
+                Task {
+                    await messageActions?.setJunk(currentFolder?.role != .spam, for: header)
+                }
             }
-            .keyboardShortcut("f", modifiers: [.command, .shift])
-            .disabled(!messageCommandState.canForward)
+            .keyboardShortcut("j", modifiers: [.command, .shift])
+            .disabled(!messageCommandState.canSetJunk)
+        }
 
-            Divider()
+        Button(String(localized: "Delete", bundle: .module)) {
+            guard isMessageActionAvailable,
+                  let header = navigation?.selectedHeader else { return }
+            Task {
+                await messageActions?.delete(header)
+            }
+        }
+        .keyboardShortcut(.delete)
+        .disabled(!messageCommandState.canDelete)
 
+        Divider()
+
+        // Additional / alternative shortcuts live in a submenu so the
+        // top-level Message menu lists each action once, while the
+        // bindings Apple Mail, Thunderbird, and Gmail users expect stay
+        // registered and active.
+        Menu(String(localized: "Alternate Shortcuts", bundle: .module)) {
             Button(readToggleTitle) {
                 guard isMessageActionAvailable,
                       let header = navigation?.selectedHeader else { return }
@@ -142,7 +291,8 @@ public struct MailCommands: Commands {
                     await messageActions?.toggleRead(header)
                 }
             }
-            .keyboardShortcut("u", modifiers: [.command, .shift])
+            // Cmd+U — alternate for toggle read (Apple Mail binding)
+            .keyboardShortcut("u")
             .disabled(!messageCommandState.canToggleRead)
 
             Button(flagToggleTitle) {
@@ -152,197 +302,80 @@ public struct MailCommands: Commands {
                     await messageActions?.toggleStar(header)
                 }
             }
-            .keyboardShortcut("l", modifiers: [.command, .shift])
+            // Cmd+S — alternate for toggle flag
+            .keyboardShortcut("s")
             .disabled(!messageCommandState.canToggleFlag)
 
-            Divider()
-
-            Button(String(localized: "Archive", bundle: .module)) {
-                guard isMessageActionAvailable,
+            Button(String(localized: "Forward", bundle: .module)) {
+                guard isComposePresentationAvailable,
                       let header = navigation?.selectedHeader else { return }
-                Task {
-                    await messageActions?.archive(header)
-                }
+                composeActions?.forward(header)
             }
-            .keyboardShortcut("e")
-            .disabled(!messageCommandState.canArchive)
+            // Cmd+F — alternate for forward (Apple Mail binding)
+            .keyboardShortcut("f")
+            .disabled(!messageCommandState.canForward)
 
-            let moveFolderCandidates = MessageCommandPresentation.moveFolderCandidates(
-                from: folders ?? [],
-                currentFolderID: navigation?.selectedHeaderCommandSummary?.folderID
-            )
-            if !moveFolderCandidates.isEmpty {
-                MailCommandsMoveSubmenu(
-                    destinations: moveFolderCandidates,
-                    sourceID: navigation?.selectedSourceID,
-                    folderAliasData: folderAliasData,
-                    capabilities: mailBackendCapabilities,
-                    canMove: messageCommandState.canMove,
-                    onMove: { destination in
-                        guard isMessageActionAvailable,
-                              let header = navigation?.selectedHeader else { return }
-                        Task {
-                            await messageActions?.move(header, to: destination)
-                        }
-                    }
-                )
+            Button(String(localized: "Previous Message", bundle: .module)) {
+                navigation?.selectPreviousHeader()
             }
+            // Cmd+[ — Gmail-style previous-message shortcut
+            .keyboardShortcut("[")
+            .disabled(navigation?.hasCurrentFolderHeaders != true)
 
-            // Copy/Move to Local Folder (ADR-0077): offered when the session
-            // has a local backend and the selected message isn't already
-            // filed under the local account.
-            if messageActions?.canFileLocally == true,
-               navigation?.selectedSourceID?.accountID != LocalMailBackend.accountID {
-                Button(String(localized: "copyToLocalFolder.menu", bundle: .module)) {
-                    guard isMessageActionAvailable,
-                          let header = navigation?.selectedHeader else { return }
-                    navigation?.presentedSheet = .copyToLocal(
-                        messageIDs: [header.id],
-                        sourceID: navigation?.selectedSourceID,
-                        fromFolderID: header.folderID
-                    )
-                }
-                .disabled(!messageCommandState.canMove)
-                Button(String(localized: "moveToLocalFolder.menu", bundle: .module)) {
-                    guard isMessageActionAvailable,
-                          let header = navigation?.selectedHeader else { return }
-                    navigation?.presentedSheet = .moveToLocal(
-                        messageIDs: [header.id],
-                        sourceID: navigation?.selectedSourceID,
-                        fromFolderID: header.folderID
-                    )
-                }
-                .disabled(!messageCommandState.canMove)
+            Button(String(localized: "Next Message", bundle: .module)) {
+                navigation?.selectNextHeader()
             }
-
-            if let junkActionTitle = messageCommandState.junkActionTitle {
-                Button(junkActionTitle) {
-                    guard isMessageActionAvailable,
-                          let header = navigation?.selectedHeader else { return }
-                    Task {
-                        await messageActions?.setJunk(currentFolder?.role != .spam, for: header)
-                    }
-                }
-                .keyboardShortcut("j", modifiers: [.command, .shift])
-                .disabled(!messageCommandState.canSetJunk)
-            }
-
-            Button(String(localized: "Delete", bundle: .module)) {
-                guard isMessageActionAvailable,
-                      let header = navigation?.selectedHeader else { return }
-                Task {
-                    await messageActions?.delete(header)
-                }
-            }
-            .keyboardShortcut(.delete)
-            .disabled(!messageCommandState.canDelete)
-
-            Divider()
-
-            // Additional / alternative shortcuts live in a submenu so the
-            // top-level Message menu lists each action once, while the
-            // bindings Apple Mail, Thunderbird, and Gmail users expect stay
-            // registered and active.
-            Menu(String(localized: "Alternate Shortcuts", bundle: .module)) {
-                Button(readToggleTitle) {
-                    guard isMessageActionAvailable,
-                          let header = navigation?.selectedHeader else { return }
-                    Task {
-                        await messageActions?.toggleRead(header)
-                    }
-                }
-                // Cmd+U — alternate for toggle read (Apple Mail binding)
-                .keyboardShortcut("u")
-                .disabled(!messageCommandState.canToggleRead)
-
-                Button(flagToggleTitle) {
-                    guard isMessageActionAvailable,
-                          let header = navigation?.selectedHeader else { return }
-                    Task {
-                        await messageActions?.toggleStar(header)
-                    }
-                }
-                // Cmd+S — alternate for toggle flag
-                .keyboardShortcut("s")
-                .disabled(!messageCommandState.canToggleFlag)
-
-                Button(String(localized: "Forward", bundle: .module)) {
-                    guard isComposePresentationAvailable,
-                          let header = navigation?.selectedHeader else { return }
-                    composeActions?.forward(header)
-                }
-                // Cmd+F — alternate for forward (Apple Mail binding)
-                .keyboardShortcut("f")
-                .disabled(!messageCommandState.canForward)
-
-                Button(String(localized: "Previous Message", bundle: .module)) {
-                    navigation?.selectPreviousHeader()
-                }
-                // Cmd+[ — Gmail-style previous-message shortcut
-                .keyboardShortcut("[")
-                .disabled(navigation?.hasCurrentFolderHeaders != true)
-
-                Button(String(localized: "Next Message", bundle: .module)) {
-                    navigation?.selectNextHeader()
-                }
-                // Cmd+] — Gmail-style next-message shortcut
-                .keyboardShortcut("]")
-                .disabled(navigation?.hasCurrentFolderHeaders != true)
-            }
-
-            Button(String(localized: "Focus Search", bundle: .module)) {
-                navigation?.requestSearchFocus()
-            }
-            .keyboardShortcut("/")
-
-            Divider()
-
-            Button(triageAction?.title ?? String(localized: "Start Triage", bundle: .module)) {
-                triageAction?.toggle()
-            }
-            .keyboardShortcut("t", modifiers: [.command, .shift])
-            .disabled(triageAction?.isAvailable != true)
+            // Cmd+] — Gmail-style next-message shortcut
+            .keyboardShortcut("]")
+            .disabled(navigation?.hasCurrentFolderHeaders != true)
         }
 
-        // MARK: - View menu
-
-        #if os(macOS)
-        SidebarCommands()
-        CommandGroup(after: .sidebar) {
-            Button(navigation?.isReadingFocused == true
-                ? String(localized: "Exit Focus Reading", bundle: .module)
-                : String(localized: "Focus Reading", bundle: .module)) {
-                    navigation?.isReadingFocused.toggle()
-                }
-                .keyboardShortcut("r", modifiers: [.command, .control])
-                .disabled(navigation?.hasSelectedMessage != true)
-
-            Button(String(localized: "Find in Message", bundle: .module)) {
-                navigation?.isFindingInMessage = true
-            }
-            .keyboardShortcut("f", modifiers: [.command, .option, .shift])
-            .disabled(navigation?.hasSelectedMessage != true)
-            Divider()
-
-            Toggle(String(localized: "Show Sidebar Icons", bundle: .module), isOn: $showSidebarIcons)
-
-            Divider()
-
-            Button(mailContextColumnAction?.label ?? MailContextColumnVisibility.toolbarLabel) {
-                mailContextColumnAction?.toggle()
-            }
-            .keyboardShortcut(
-                KeyEquivalent(MailContextColumnVisibility.keyboardShortcutKey),
-                modifiers: MailContextColumnVisibility.keyboardShortcutModifiers
-            )
-            .disabled(mailContextColumnAction?.isAvailable != true)
+        Button(String(localized: "Focus Search", bundle: .module)) {
+            navigation?.requestSearchFocus()
         }
-        #endif
+        .keyboardShortcut("/")
 
-        #if os(iOS)
-        iOSHelpCommands
-        #endif
+        Divider()
+
+        Button(triageAction?.title ?? String(localized: "Start Triage", bundle: .module)) {
+            triageAction?.toggle()
+        }
+        .keyboardShortcut("t", modifiers: [.command, .shift])
+        .disabled(triageAction?.isAvailable != true)
     }
+
+    #if os(macOS)
+    @ViewBuilder
+    var viewMenuItems: some View {
+        Button(navigation?.isReadingFocused == true
+            ? String(localized: "Exit Focus Reading", bundle: .module)
+            : String(localized: "Focus Reading", bundle: .module)) {
+                navigation?.isReadingFocused.toggle()
+            }
+            .keyboardShortcut("r", modifiers: [.command, .control])
+            .disabled(navigation?.hasSelectedMessage != true)
+
+        Button(String(localized: "Find in Message", bundle: .module)) {
+            navigation?.isFindingInMessage = true
+        }
+        .keyboardShortcut("f", modifiers: [.command, .option, .shift])
+        .disabled(navigation?.hasSelectedMessage != true)
+        Divider()
+
+        Toggle(String(localized: "Show Sidebar Icons", bundle: .module), isOn: $showSidebarIcons)
+
+        Divider()
+
+        Button(mailContextColumnAction?.label ?? MailContextColumnVisibility.toolbarLabel) {
+            mailContextColumnAction?.toggle()
+        }
+        .keyboardShortcut(
+            KeyEquivalent(MailContextColumnVisibility.keyboardShortcutKey),
+            modifiers: MailContextColumnVisibility.keyboardShortcutModifiers
+        )
+        .disabled(mailContextColumnAction?.isAvailable != true)
+    }
+    #endif
 
     // MARK: - Supporting computed properties
 

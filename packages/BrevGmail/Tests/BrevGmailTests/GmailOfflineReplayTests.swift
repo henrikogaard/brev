@@ -55,6 +55,36 @@ struct GmailOfflineReplayTests {
         #expect(await client.operationOrder() == ["UNREAD", "STARRED"])
     }
 
+    @Test("Offline replay never reinterprets a missing label ID as a name or crosses mailboxes")
+    func exactLabelReplay() async throws {
+        let client = OfflineClient()
+        let queue = InMemoryMutationQueue()
+        let store = InMemoryGmailAccountStore()
+        let conflicts = InMemoryConflictStore()
+        let backend = try await Self.backend(client: client, store: store, queue: queue, conflicts: conflicts)
+        let owner = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+        let other = MailSourceID(accountID: Self.account.id, mailboxID: "other")
+        let missing = PendingMutation(kind: .setLabels(["Label_123"], isEnabled: true), sourceID: owner, messageIDs: ["m1"])
+        let foreign = PendingMutation(kind: .setLabels(["STARRED"], isEnabled: true), sourceID: other, messageIDs: ["m1"])
+        try await queue.enqueue(missing)
+        try await queue.enqueue(foreign)
+        try await queue.enqueue(PendingMutation(
+            kind: .setLabels(["Label_456"], isEnabled: true), sourceID: owner, messageIDs: ["m1"]
+        ))
+
+        await backend.replayOfflineMutations()
+
+        #expect(try await queue.pending().isEmpty)
+        #expect(await client.operationOrder() == ["Label_456"])
+        #expect(try await Set(store.messageLabelIDs(accountID: Self.account.id, messageID: "m1")) == ["INBOX", "Label_456"])
+        let recorded = try await conflicts.conflicts()
+        #expect(Set(recorded.map { $0.mutation.id }) == [missing.id, foreign.id])
+        #expect(await backend.replayConflicts(for: other).isEmpty)
+        if let conflict = recorded.first { await backend.dismissConflict(id: conflict.id, sourceID: other) }
+        await backend.dismissAllConflicts(for: other)
+        #expect(await backend.replayConflicts(for: owner).count == 2)
+    }
+
     @Test("permanent authentication failure becomes a conflict and send is never queued")
     func recordsConflictAndExcludesSend() async throws {
         let client = OfflineClient(failure: .reauthenticationRequired)
@@ -135,6 +165,36 @@ struct GmailOfflineReplayTests {
         #expect(try await queue.pending().isEmpty)
     }
 
+    @Test("scheduled messages and queued changes count as only on this device")
+    func countsScheduledMessagesAndQueuedChanges() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("brev-unsynced-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = try SQLiteGmailAccountStore(databaseURL: url)
+        let queue = InMemoryMutationQueue()
+        let connected = try await Self.backend(client: OfflineClient(failure: .transportFailure), store: store, queue: queue)
+        // Settings asks through the protocol, where a missing implementation answers 0.
+        let backend: any MailBackend = connected
+        #expect(await backend.unsyncedChangeCount() == 0)
+
+        _ = try await backend.send(draft: Draft(
+            id: "later", to: [.init(email: "to@example.org")], subject: "Later",
+            scheduledFor: Date().addingTimeInterval(3600)
+        ))
+        #expect(await backend.unsyncedChangeCount() == 1)
+        try await backend.setRead(false, for: ["m1"])
+        #expect(await backend.unsyncedChangeCount() == 2)
+
+        // A backend that has not loaded its Outbox yet must not answer from an empty list.
+        let starting: any MailBackend = GmailAPIBackend(
+            account: Self.account, transport: OfflineClient(), store: store, offlineMutationQueue: queue
+        )
+        #expect(await starting.unsyncedChangeCount() == 2)
+
+        await connected.discardAllMutations()
+        #expect(await backend.unsyncedChangeCount() == 1)
+        await connected.disconnect()
+    }
+
     private static let account = BrevAccount(
         id: "gmail-api:offline-subject",
         displayName: "Offline User",
@@ -145,7 +205,7 @@ struct GmailOfflineReplayTests {
 
     private static func backend(
         client: OfflineClient,
-        store: InMemoryGmailAccountStore,
+        store: any GmailAccountStore,
         queue: InMemoryMutationQueue,
         conflicts: InMemoryConflictStore = InMemoryConflictStore(),
         messageLabels: [String] = ["INBOX"],
@@ -156,7 +216,9 @@ struct GmailOfflineReplayTests {
             state: GmailAccountState(accountID: account.id, emailAddress: account.emailAddress, historyID: "h1"),
             labels: [
                 GmailLabel(id: "INBOX", name: "Inbox", type: "system"),
-                GmailLabel(id: "STARRED", name: "Starred", type: "system")
+                GmailLabel(id: "STARRED", name: "Starred", type: "system"),
+                GmailLabel(id: "Label_456", name: "Renamed", type: "user"),
+                GmailLabel(id: "Label_999", name: "Label_123", type: "user")
             ],
             messages: [GmailMessage(id: "m1", threadID: "t1", labelIDs: messageLabels)]
         ))
@@ -228,7 +290,9 @@ private actor OfflineClient: GmailAPIClientProtocol, GmailAPITransporting {
     func getProfile() async throws -> GmailProfile { try await profile() }
     func listLabels() async throws -> [GmailLabel] { [
         GmailLabel(id: "INBOX", name: "Inbox", type: "system"),
-        GmailLabel(id: "STARRED", name: "Starred", type: "system")
+        GmailLabel(id: "STARRED", name: "Starred", type: "system"),
+        GmailLabel(id: "Label_456", name: "Renamed", type: "user"),
+        GmailLabel(id: "Label_999", name: "Label_123", type: "user")
     ] }
     func getLabel(id: String) async throws -> GmailLabel { GmailLabel(id: id, name: id, type: "system") }
     func listMessages(maxResults: Int, pageToken: String?, labelIDs: [String], query: String?,

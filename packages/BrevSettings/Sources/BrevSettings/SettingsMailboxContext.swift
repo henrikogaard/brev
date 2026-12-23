@@ -11,6 +11,23 @@
  */
 
 import BrevBackend
+import Observation
+
+/// Isolated observable holder for `SettingsMailboxContext` so workspace selection
+/// changes only invalidate an open `SettingsView` rather than the root app scene.
+@MainActor
+@Observable
+public final class SettingsMailboxContextStore {
+    public private(set) var context = SettingsMailboxContext()
+
+    public init() {}
+
+    /// Updates `context` only when the value actually changed.
+    public func update(_ next: SettingsMailboxContext) {
+        guard next != context else { return }
+        context = next
+    }
+}
 
 /// Mailbox identity and cached folders shared by Mail and Settings.
 public struct SettingsMailbox: Equatable, Sendable, Identifiable {

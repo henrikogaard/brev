@@ -18,12 +18,22 @@ import Foundation
 /// immediate non-retryable failures (auth, 400 validation, 412 conflict, read-only).
 public enum PIMOfflineWriteErrorClassifier {
     /// Returns `true` only when `error` represents an offline or unreachable
-    /// transport failure that should be queued for replay on reconnect.
+    /// transport failure, or a server that is busy or failing for now, so the
+    /// write should be queued for replay.
+    ///
+    /// This includes a lost answer and a 5xx: edits and deletes carry a precondition, so a repeat is safe.
+    /// A create must also check `mayHaveBeenSaved(_:)`.
     ///
     /// Authentication (401/403), validation/bad-request (400 / invalidResponse),
     /// conflict (409/412), missing-credential, unsupported-provider, and read-only
     /// errors always return `false` so they surface immediately and are never queued.
     public static func shouldQueueOffline(_ error: any Error) -> Bool {
+        if let interruption = error as? PIMWriteInterruption {
+            switch interruption {
+            case .outcomeUnknown, .serverError, .rateLimited: return true
+            case .notAllowed, .rejected: return false
+            }
+        }
         if let eventError = error as? PIMEventWriteService.WriteError {
             return eventError == .transportFailed
         }
@@ -57,20 +67,51 @@ public enum PIMOfflineWriteErrorClassifier {
         return false
     }
 
-    private static let offlineURLErrorCodes: Set<URLError.Code> = [
-        .notConnectedToInternet,
-        .networkConnectionLost,
-        .timedOut,
-        .cannotFindHost,
-        .cannotConnectToHost,
-        .dnsLookupFailed,
-        .internationalRoamingOff,
-        .dataNotAllowed,
-        .callIsActive,
-    ]
+    /// Whether the server may have carried out the request that failed with `error`.
+    static func mayHaveBeenSaved(_ error: any Error) -> Bool {
+        switch error as? PIMWriteInterruption {
+        case .outcomeUnknown, .serverError: true
+        case .rateLimited, .notAllowed, .rejected, nil: false
+        }
+    }
+
+    /// The outcome of a replay that failed with `error` for now, or `nil` when the error needs the user.
+    static func deferral(for error: any Error, of operation: PIMOfflineWriteOperation) -> PIMOfflineWriteReplayOutcome? {
+        guard shouldQueueOffline(error) else { return nil }
+        let interruption = error as? PIMWriteInterruption
+        // Some servers answer 500 to one object they cannot handle. It must not block the rest for good.
+        if case .serverError = interruption, operation.attemptCount >= 10 { return nil }
+        return .deferred(errorMessage: error.localizedDescription, retryAfter: interruption?.retryAfter)
+    }
+
+    private static let offlineURLErrorCodes = PIMWriteInterruption.neverSent.union([.networkConnectionLost, .timedOut])
 }
 
 // MARK: - Queued operation & conflict models
+
+/// What an edit does to the photo of a Google contact, which goes to Google in a request of its own.
+/// `replacing` is the address of the photo on the server that it replaces or removes: the one the user
+/// saw, or one that Brev has sent since.
+enum PIMContactPhotoChange: Codable, Sendable, Equatable {
+    case keep
+    case set(replacing: String?)
+    case remove(replacing: String?)
+
+    var replacedPhotoURL: String? {
+        switch self {
+        case .keep: nil
+        case .set(let url), .remove(let url): url
+        }
+    }
+
+    func replacing(_ url: String?) -> PIMContactPhotoChange {
+        switch self {
+        case .keep: .keep
+        case .set: .set(replacing: url)
+        case .remove: .remove(replacing: url)
+        }
+    }
+}
 
 /// One pending Calendar, Contacts, or Tasks write captured while offline.
 ///
@@ -130,6 +171,21 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
             }
         }
 
+        // Provider IDs can recur in different calendars, books, and task lists.
+        var targetCollectionID: PIMCollection.ID? {
+            switch self {
+            case .createEvent(_, let collection), .updateEvent(_, let collection), .deleteEvent(_, let collection),
+                 .updateEventOccurrence(_, _, _, let collection), .deleteEventOccurrence(_, _, let collection),
+                 .createTask(_, let collection), .updateTask(_, let collection), .deleteTask(_, let collection),
+                 .moveTask(_, _, _, let collection), .moveTaskCollection(_, _, let collection):
+                collection.id
+            case .createContact(let contact, let collection):
+                collection?.id ?? contact.collectionID
+            case .updateContact(let contact), .deleteContact(let contact):
+                contact.collectionID
+            }
+        }
+
         /// The provider item key targeted at enqueue time, when the operation
         /// mutates an existing record.
         public var targetProviderItemKey: String? {
@@ -148,6 +204,14 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
                  .moveTask(let task, _, _, _),
                  .moveTaskCollection(let task, _, _):
                 task.providerItemKey
+            }
+        }
+
+        /// True when sending the operation twice could leave two items on the server.
+        var createsItem: Bool {
+            switch self {
+            case .createEvent, .createContact, .createTask, .moveTaskCollection: true
+            default: false
             }
         }
 
@@ -174,6 +238,8 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
                 toKey key: inout String,
                 version currentVersion: inout String?
             ) {
+                // An event that was saved without an answer about its version has a new one that nobody knows.
+                if kind == .calendar, itemKey != nil { currentVersion = nil }
                 if let itemKey {
                     if key != itemKey {
                         key = itemKey
@@ -271,6 +337,19 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
     /// Set to `true` when the user explicitly retries a 412 conflict so replay
     /// re-resolves the freshest cached ETag precondition before sending.
     public var resolveLatestPrecondition: Bool
+    // After a cross-list copy only the original version may be deleted, even on explicit Retry.
+    var isMoveCleanup = false
+    /// Set on disk before a create is sent and cleared by its answer. After a crash it tells that
+    /// the server may already have the item.
+    var isSending = false
+    /// An `.updateContact` that changes only the photo. Its other fields can be older than later edits.
+    var isPhotoOnly = false
+    /// What an `.updateContact` does to the photo. The payload cannot tell, because a contact without a
+    /// photo may never have had one. `nil` in queue files from before Brev recorded it.
+    var photoChange: PIMContactPhotoChange?
+    /// Whether an earlier attempt may have put a photo on the server that Brev never heard about. Set on
+    /// disk before a waiting photo is sent, because Brev can quit before the answer.
+    var mayHaveSentPhoto = false
     /// Writable task content fields that this offline operation left unchanged
     /// relative to the cached record at enqueue time, so replay preserves any
     /// canonical updates produced by earlier queued operations on those fields.
@@ -325,6 +404,11 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         case attemptCount
         case lastError
         case resolveLatestPrecondition
+        case isMoveCleanup
+        case isSending
+        case isPhotoOnly
+        case photoChange
+        case mayHaveSentPhoto
         case preservedUnchangedTaskFields
         case preservesUnchangedDueOnReplay
     }
@@ -341,6 +425,11 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         attemptCount = try container.decode(Int.self, forKey: .attemptCount)
         lastError = try container.decodeIfPresent(String.self, forKey: .lastError)
+        isMoveCleanup = try container.decodeIfPresent(Bool.self, forKey: .isMoveCleanup) ?? false
+        isSending = try container.decodeIfPresent(Bool.self, forKey: .isSending) ?? false
+        isPhotoOnly = try container.decodeIfPresent(Bool.self, forKey: .isPhotoOnly) ?? false
+        photoChange = try container.decodeIfPresent(PIMContactPhotoChange.self, forKey: .photoChange)
+        mayHaveSentPhoto = try container.decodeIfPresent(Bool.self, forKey: .mayHaveSentPhoto) ?? false
         resolveLatestPrecondition = try container.decodeIfPresent(Bool.self, forKey: .resolveLatestPrecondition) ?? false
         var fields = try container.decodeIfPresent(
             Set<PIMOfflinePreservedTaskField>.self,
@@ -364,6 +453,11 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         try container.encode(createdAt, forKey: .createdAt)
         try container.encode(attemptCount, forKey: .attemptCount)
         try container.encodeIfPresent(lastError, forKey: .lastError)
+        if isMoveCleanup { try container.encode(true, forKey: .isMoveCleanup) }
+        if isSending { try container.encode(true, forKey: .isSending) }
+        if isPhotoOnly { try container.encode(true, forKey: .isPhotoOnly) }
+        try container.encodeIfPresent(photoChange, forKey: .photoChange)
+        if mayHaveSentPhoto { try container.encode(true, forKey: .mayHaveSentPhoto) }
         try container.encode(resolveLatestPrecondition, forKey: .resolveLatestPrecondition)
         try container.encode(preservedUnchangedTaskFields, forKey: .preservedUnchangedTaskFields)
         try container.encode(preservesUnchangedDueOnReplay, forKey: .preservesUnchangedDueOnReplay)
@@ -374,13 +468,14 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
         version: String?,
         canonicalTaskState: PIMOfflineChainedTaskState? = nil
     ) -> PIMOfflineWriteOperation {
+        guard !isMoveCleanup else { return self }
         let updatedTitle: String = if preservedUnchangedTaskFields.contains(.title),
                                       let canonicalTitle = canonicalTaskState?.title {
             canonicalTitle
         } else {
             itemTitle
         }
-        return PIMOfflineWriteOperation(
+        var updated = PIMOfflineWriteOperation(
             id: id,
             sourceID: sourceID,
             payload: payload.applying(
@@ -398,6 +493,15 @@ public struct PIMOfflineWriteOperation: Codable, Sendable, Identifiable, Equatab
             resolveLatestPrecondition: resolveLatestPrecondition,
             preservedUnchangedTaskFields: preservedUnchangedTaskFields
         )
+        updated.isPhotoOnly = isPhotoOnly
+        updated.photoChange = photoChange
+        updated.mayHaveSentPhoto = mayHaveSentPhoto
+        return updated
+    }
+
+    /// Whether the operation changes one of these local items, or moves it on.
+    func depends(on localItemIDs: Set<String>) -> Bool {
+        localItemIDs.contains(localItemID) || originLocalItemID.map(localItemIDs.contains) == true
     }
 
     /// Prefix used for temporary local provider keys assigned to offline creates
@@ -427,6 +531,11 @@ public struct PIMOfflineWriteConflict: Codable, Sendable, Identifiable, Equatabl
         case rejectedByServer
         /// Source credentials or scopes were rejected during replay.
         case authenticationRequired
+        /// The answer to a create was lost and the provider offers no way to look the item up.
+        /// It may already be saved, so only the user can decide to send it again. Also a photo that waits
+        /// for a contact whose photo on the server may come from an earlier attempt, and an event change that
+        /// met a server problem (5xx) on the last of many tries.
+        case outcomeUnknown
     }
 
     public let id: UUID
@@ -448,6 +557,17 @@ public struct PIMOfflineWriteConflict: Codable, Sendable, Identifiable, Equatabl
         self.reason = reason
         self.message = message
         self.detectedAt = detectedAt
+    }
+
+    /// Whether later changes to the same event wait until the user decides about this one.
+    ///
+    /// They go without it when the server has refused a Retry too, for another reason than a newer version. A
+    /// sync does not help then. A server problem is no refusal, so they still wait after one. The delete that ends a
+    /// move only applies to the version that was moved, so Retry never makes it overwrite anything.
+    var holdsLaterChanges: Bool {
+        // Without its create, the event has no address on the server.
+        if operation.payload.createsItem { return true }
+        return !operation.isMoveCleanup && !(operation.resolveLatestPrecondition && reason == .rejectedByServer)
     }
 }
 
@@ -561,9 +681,15 @@ public enum PIMOfflineWriteReplayOutcome: Sendable, Equatable {
         updatedVersion: String? = nil,
         canonicalTaskState: PIMOfflineChainedTaskState? = nil
     )
-    /// Still offline or transient transport error; keeps the op queued and
-    /// stops FIFO replay for this source until next reconnect.
-    case deferred(errorMessage: String)
+    /// The destination committed a task copy. Persist its identity and the remaining conditional delete together.
+    case taskCopied(original: PIMTask, created: PIMTask)
+    /// Still offline, transient transport error or busy server; keeps the op
+    /// queued and stops FIFO replay for this source until the next reconnect or
+    /// sync, and for at least `retryAfter` seconds.
+    case deferred(errorMessage: String, retryAfter: TimeInterval? = nil)
+    /// Not sent, because another request about the same item is still on its way. Keeps the op queued
+    /// and goes on with the next one.
+    case waiting
     /// Auth/credential failure; keeps the op queued and stops replay for this
     /// source until re-authenticated.
     case pausedForAuthentication(errorMessage: String)
@@ -612,12 +738,17 @@ public actor PIMOfflineWriteQueue {
 
     private let storage: Storage
     private let now: @Sendable () -> Date
+    /// Runs before a queue file changes on disk. Tests throw here to act as a full disk.
+    private let willChangeFile: @Sendable (URL) throws -> Void
     private let changeBroadcaster = PIMOfflineQueueChangeBroadcaster()
 
     private var pendingBySource: [PIMSource.ID: [PIMOfflineWriteOperation]] = [:]
     private var conflictsBySource: [PIMSource.ID: [PIMOfflineWriteConflict]] = [:]
-    private var loadedPendingSources: Set<PIMSource.ID> = []
-    private var loadedConflictSources: Set<PIMSource.ID> = []
+    private var loadedSources: Set<PIMSource.ID> = []
+    /// Sources whose pending list in memory is newer than `pending.json`.
+    private var unsavedPendingSources: Set<PIMSource.ID> = []
+    /// When each source may be contacted again after its server asked Brev to wait.
+    private var retryDates: [PIMSource.ID: Date] = [:]
     private var replayingSourceIDs: Set<PIMSource.ID> = []
 
     /// File-backed queue sharing the per-source directory layout owned by
@@ -632,6 +763,7 @@ public actor PIMOfflineWriteQueue {
             .deletingLastPathComponent()
         storage = .fileBacked(rootURL: sentinelRoot)
         self.now = now
+        willChangeFile = { _ in }
     }
 
     /// File-backed queue anchored at a custom root directory (ideal for
@@ -640,16 +772,21 @@ public actor PIMOfflineWriteQueue {
         rootURL: URL,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
-        storage = .fileBacked(rootURL: rootURL)
-        self.now = now
+        self.init(storage: .fileBacked(rootURL: rootURL), now: now)
+    }
+
+    init(rootURL: URL, willChangeFile: @escaping @Sendable (URL) throws -> Void) {
+        self.init(storage: .fileBacked(rootURL: rootURL), now: { Date() }, willChangeFile: willChangeFile)
     }
 
     private init(
         storage: Storage,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date,
+        willChangeFile: @escaping @Sendable (URL) throws -> Void = { _ in }
     ) {
         self.storage = storage
         self.now = now
+        self.willChangeFile = willChangeFile
     }
 
     /// Ephemeral in-memory queue for fast unit tests.
@@ -669,12 +806,186 @@ public actor PIMOfflineWriteQueue {
 
     // MARK: - Queue operations
 
-    /// Appends a pending write to the end of `operation.sourceID`'s FIFO queue.
+    /// Appends a pending write to the end of `operation.sourceID`'s FIFO queue, or in front of a
+    /// photo that waits for the same contact.
     public func enqueue(_ operation: PIMOfflineWriteOperation) async throws {
         var list = try loadPending(for: operation.sourceID)
-        list.append(operation)
+        list.insert(operation, at: Self.photoPosition(for: operation, in: list) ?? list.endIndex)
         try savePending(list, for: operation.sourceID)
         changeBroadcaster.emit()
+    }
+
+    /// Where a photo waits for the contact that `operation` changes. A photo is sent without an ETag
+    /// and gets a new one, which an edit from before it does not know. The edit would be refused.
+    private static func photoPosition(
+        for operation: PIMOfflineWriteOperation,
+        in list: [PIMOfflineWriteOperation]
+    ) -> Int? {
+        guard !operation.isPhotoOnly, let key = operation.payload.targetProviderItemKey else { return nil }
+        return list.firstIndex { $0.isPhotoOnly && $0.payload.targetProviderItemKey == key }
+    }
+
+    /// Whether `operation` holds a photo choice for the contact. `localItemID` finds the changes to a
+    /// contact that was created just now, which still have its temporary key.
+    private static func changesPhoto(
+        _ operation: PIMOfflineWriteOperation,
+        of contact: PIMContact,
+        localItemID: String? = nil
+    ) -> Bool {
+        guard case .updateContact(let target) = operation.payload, operation.photoChange != .keep else { return false }
+        return target.providerItemKey == contact.providerItemKey || operation.localItemID == localItemID
+    }
+
+    /// The photo choices that wait, oldest first. A contact that waits to be created can hold the first one.
+    private func photoChanges(of contact: PIMContact, localItemID: String? = nil) -> [PIMOfflineWriteOperation] {
+        let waiting = (try? loadPending(for: contact.sourceID)) ?? []
+        let refused = (try? loadConflicts(for: contact.sourceID)) ?? []
+        return (refused.map(\.operation) + waiting)
+            .filter { operation in
+                if case .createContact(let created, _) = operation.payload {
+                    return created.providerItemKey == contact.providerItemKey
+                }
+                return Self.changesPhoto(operation, of: contact, localItemID: localItemID)
+            }
+            .sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// The photo that the user chose last, when that was after `date` and it still waits. `nil` in `photo`
+    /// is a removal. `replacedURL` is the address of the photo that the user saw then.
+    func newestPhotoChoice(
+        for contact: PIMContact,
+        localItemID: String? = nil,
+        after date: Date
+    ) -> (photo: Data?, replacedURL: String?)? {
+        guard let newest = photoChanges(of: contact, localItemID: localItemID).last, newest.createdAt > date,
+              let change = newest.photoChange, case .updateContact(let choice) = newest.payload
+        else { return nil }
+        return (choice.photoData, change.replacedPhotoURL)
+    }
+
+    /// The time to record for a photo the user chooses now. It is later than that of every other choice
+    /// that waits, also when the clock was set back. The files hold whole seconds.
+    func photoChoiceDate(for contact: PIMContact, now: Date) -> Date {
+        max(now, photoChanges(of: contact).last?.createdAt.addingTimeInterval(1) ?? now)
+    }
+
+    /// `operation` with what the older changes to the contact know about the photo on the server. The
+    /// cache has no address for it while another photo waits.
+    func withKnownServerPhoto(
+        _ operation: PIMOfflineWriteOperation,
+        of contact: PIMContact
+    ) -> PIMOfflineWriteOperation {
+        guard let change = operation.photoChange, change != .keep else { return operation }
+        let older = photoChanges(of: contact).filter { $0.createdAt <= operation.createdAt }
+        var updated = operation
+        let address = change.replacedPhotoURL ?? older.compactMap { $0.photoChange?.replacedPhotoURL }.last
+        updated.photoChange = change.replacing(address)
+        updated.mayHaveSentPhoto = operation.mayHaveSentPhoto || older.contains(where: \.mayHaveSentPhoto)
+        return updated
+    }
+
+    /// Settles the other photo choices for a contact when the one the user made at `date` has reached
+    /// the server or waits as `waitingID`. Older ones are not sent any more, only the other fields of
+    /// their changes. Newer ones stay and replace the photo that is on the server now. The one that
+    /// waits is dropped if a newer one took its place while it was on its way.
+    func settlePhotoChoices(
+        of contact: PIMContact,
+        localItemID: String? = nil,
+        madeAt date: Date,
+        waitingID: UUID? = nil
+    ) {
+        let choices = photoChanges(of: contact, localItemID: localItemID)
+        let mayHaveSentOlder = choices.contains { $0.id == waitingID && $0.mayHaveSentPhoto }
+        let isReplaced = choices.contains { $0.isPhotoOnly && $0.createdAt > date }
+        func settled(_ operation: PIMOfflineWriteOperation) -> PIMOfflineWriteOperation? {
+            guard Self.changesPhoto(operation, of: contact, localItemID: localItemID) else { return operation }
+            if operation.id == waitingID { return isReplaced ? nil : operation }
+            var updated = operation
+            if operation.createdAt < date {
+                if operation.isPhotoOnly { return nil }
+                updated.photoChange = .keep
+                updated.mayHaveSentPhoto = false
+            } else if waitingID == nil, operation.createdAt > date {
+                updated.photoChange = operation.photoChange?.replacing(contact.photoURL)
+                // Without an address in the answer, the next sync shows a photo that Brev has sent.
+                updated.mayHaveSentPhoto = contact.photoURL == nil && contact.photoData != nil
+            } else if mayHaveSentOlder, operation.createdAt > date {
+                updated.mayHaveSentPhoto = true
+            }
+            return updated
+        }
+        guard let pending = try? loadPending(for: contact.sourceID),
+              let conflicts = try? loadConflicts(for: contact.sourceID)
+        else { return }
+        let newPending = pending.compactMap(settled)
+        let newConflicts = conflicts.compactMap { conflict in
+            settled(conflict.operation).map {
+                PIMOfflineWriteConflict(
+                    id: conflict.id, operation: $0, reason: conflict.reason, message: conflict.message,
+                    detectedAt: conflict.detectedAt
+                )
+            }
+        }
+        guard newPending != pending || newConflicts != conflicts else { return }
+        keepPending(newPending, for: contact.sourceID)
+        try? saveConflicts(newConflicts, for: contact.sourceID)
+        changeBroadcaster.emit()
+    }
+
+    /// Records whether a photo that is about to be sent, or has just failed, may be on the server.
+    func setMayHaveSentPhoto(_ value: Bool, for operation: PIMOfflineWriteOperation) {
+        guard var list = try? loadPending(for: operation.sourceID),
+              let index = list.firstIndex(where: { $0.id == operation.id }), list[index].mayHaveSentPhoto != value
+        else { return }
+        list[index].mayHaveSentPhoto = value
+        keepPending(list, for: operation.sourceID)
+    }
+
+    /// The changes to an event, or to any occurrence of it, that the server does not have. Both lists are in the
+    /// order the user made the changes, and the refused ones are older than those that wait.
+    func unsentChanges(
+        to event: PIMEvent, in collectionID: PIMCollection.ID, for sourceID: PIMSource.ID
+    ) throws -> (refused: [PIMOfflineWriteConflict], waiting: [PIMOfflineWriteOperation]) {
+        try (
+            refused: loadConflicts(for: sourceID).filter { $0.operation.payload.changes(event, in: collectionID) },
+            waiting: loadPending(for: sourceID).filter { $0.payload.changes(event, in: collectionID) }
+        )
+    }
+
+    /// The refused changes that are settled once the server has accepted `delete`, and those that wait behind them.
+    ///
+    /// Nothing is left of what they changed, so the delete does not wait until the user decides about them. Empty
+    /// when no change was refused, or when one of them concerns something that the delete leaves in place. The
+    /// delete then waits for its turn.
+    /// - Parameter id: The queued delete. The changes behind it came later.
+    func changesSettled(
+        by delete: PIMOfflineWriteOperation.Payload, before id: UUID? = nil, for sourceID: PIMSource.ID
+    ) throws -> [PIMOfflineWriteOperation] {
+        // The server does not have the event under a temporary key.
+        guard delete.targetProviderItemKey.map(PIMOfflineWriteOperation.isOfflinePendingKey) == false else { return [] }
+        let refused = try loadConflicts(for: sourceID).map(\.operation).filter { $0.payload.changesSameEvent(as: delete) }
+        let waiting = try loadPending(for: sourceID).prefix { $0.id != id }.filter { $0.payload.changesSameEvent(as: delete) }
+        let older = refused + waiting
+        return !refused.isEmpty && older.allSatisfy { delete.deletesTarget(of: $0.payload) } ? older : []
+    }
+
+    /// Drops the changes that a delete has settled.
+    func settle(_ changes: [PIMOfflineWriteOperation], for sourceID: PIMSource.ID) {
+        guard !changes.isEmpty else { return }
+        let ids = Set(changes.map(\.id))
+        dropConflicts(of: ids, for: sourceID)
+        keepPending((pendingBySource[sourceID] ?? []).filter { !ids.contains($0.id) }, for: sourceID)
+        changeBroadcaster.emit()
+    }
+
+    /// Goes first when a delete is done. If Brev stops before the rest is saved, the delete is sent again, which
+    /// does no harm. The other way round, a refused change to a deleted event would be left.
+    private func dropConflicts(of ids: Set<UUID>, for sourceID: PIMSource.ID) {
+        let conflicts = conflictsBySource[sourceID] ?? []
+        let left = conflicts.filter { !ids.contains($0.operation.id) }
+        guard left.count != conflicts.count else { return }
+        try? saveConflicts(left, for: sourceID)
+        conflictsBySource[sourceID] = left
     }
 
     /// Pending writes for one source, in strict FIFO order.
@@ -684,13 +995,14 @@ public actor PIMOfflineWriteQueue {
         try loadPending(for: sourceID)
     }
 
-    /// Pending writes across all known sources, optionally filtered by kind.
+    /// Pending writes across all known sources, optionally filtered by kind. A source whose queue
+    /// files cannot be read right now is left out.
     public func allPendingWrites(
         kind: PIMSourceKind? = nil
     ) async throws -> [PIMOfflineWriteOperation] {
         var result: [PIMOfflineWriteOperation] = []
         for sourceID in knownSourceIDs() {
-            let items = try loadPending(for: sourceID)
+            guard let items = try? loadPending(for: sourceID) else { continue }
             if let kind {
                 result.append(contentsOf: items.filter { $0.kind == kind })
             } else {
@@ -752,6 +1064,16 @@ public actor PIMOfflineWriteQueue {
         changeBroadcaster.emit()
     }
 
+    /// Holds a create that may already be saved until the user has checked. Replay never sends it.
+    func hold(_ operation: PIMOfflineWriteOperation, after error: any Error) async throws {
+        try await recordConflict(PIMOfflineWriteConflict(
+            operation: operation,
+            reason: .outcomeUnknown,
+            message: error.localizedDescription,
+            detectedAt: now()
+        ))
+    }
+
     /// Surfaced conflicts for one source, newest first.
     public func conflicts(
         for sourceID: PIMSource.ID
@@ -760,13 +1082,14 @@ public actor PIMOfflineWriteQueue {
             .sorted { $0.detectedAt > $1.detectedAt }
     }
 
-    /// Surfaced conflicts across all known sources, optionally filtered by kind.
+    /// Surfaced conflicts across all known sources, optionally filtered by kind. A source whose
+    /// queue files cannot be read right now is left out.
     public func allConflicts(
         kind: PIMSourceKind? = nil
     ) async throws -> [PIMOfflineWriteConflict] {
         var result: [PIMOfflineWriteConflict] = []
         for sourceID in knownSourceIDs() {
-            let items = try loadConflicts(for: sourceID)
+            guard let items = try? loadConflicts(for: sourceID) else { continue }
             if let kind {
                 result.append(contentsOf: items.filter { $0.operation.kind == kind })
             } else {
@@ -776,42 +1099,77 @@ public actor PIMOfflineWriteQueue {
         return result.sorted { $0.detectedAt > $1.detectedAt }
     }
 
-    /// Permanently discards a surfaced conflict (explicit user action).
+    /// The waiting changes to an item that exists only because of `operation`. Without it they
+    /// have nothing to change, so discarding its conflict drops them.
+    public func dependents(of operation: PIMOfflineWriteOperation) throws -> [PIMOfflineWriteOperation] {
+        guard operation.payload.createsItem else { return [] }
+        var items: Set<String> = [operation.localItemID]
+        return try loadPending(for: operation.sourceID).filter { candidate in
+            guard candidate.depends(on: items) else { return false }
+            items.insert(candidate.localItemID)
+            return true
+        }
+    }
+
+    /// Permanently discards a surfaced conflict (explicit user action). Discarding a create also
+    /// drops the queued changes to that item, which have nothing left to change.
     public func discardConflict(
         id: UUID,
         for sourceID: PIMSource.ID
     ) async throws {
         var list = try loadConflicts(for: sourceID)
-        let before = list.count
-        list.removeAll { $0.id == id }
-        guard list.count != before else { return }
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+        let operation = list.remove(at: index).operation
+        // Drop the dependents first. Without the create they would be sent with no server identity.
+        if operation.payload.createsItem {
+            let dropped = try Set(dependents(of: operation).map(\.id))
+            try savePending(loadPending(for: sourceID).filter { !dropped.contains($0.id) }, for: sourceID)
+        }
         try saveConflicts(list, for: sourceID)
         changeBroadcaster.emit()
     }
 
-    /// Moves a surfaced conflict back to the pending queue with
-    /// `resolveLatestPrecondition = true` so the next replay re-attempts it
-    /// against the latest synced ETag.
+    /// Retries against the latest synced ETag except for a cross-list task move.
+    /// Its copy and cleanup must both refer to the original version.
+    ///
+    /// Other refused changes to the same event come along, so that the server gets all of them in order.
     @discardableResult
     public func requeueConflict(
         id: UUID,
         for sourceID: PIMSource.ID
     ) async throws -> PIMOfflineWriteOperation? {
         var conflicts = try loadConflicts(for: sourceID)
-        guard let index = conflicts.firstIndex(where: { $0.id == id }) else {
+        guard let chosen = conflicts.first(where: { $0.id == id })?.operation else {
             return nil
         }
-        let conflict = conflicts.remove(at: index)
-        try saveConflicts(conflicts, for: sourceID)
-
-        var op = conflict.operation
-        op.resolveLatestPrecondition = true
-        op.lastError = nil
-        var pending = try loadPending(for: sourceID)
-        pending.append(op)
+        var retried: [PIMOfflineWriteOperation] = []
+        conflicts.removeAll { conflict in
+            guard conflict.id == id || conflict.operation.payload.changesSameEvent(as: chosen.payload) else { return false }
+            retried.append(conflict.operation)
+            return true
+        }
+        for index in retried.indices {
+            retried[index].resolveLatestPrecondition = !retried[index].isMoveCleanup && !retried[index].payload.isCrossItemMove
+            retried[index].lastError = nil
+            retried[index].attemptCount = 0
+            retried[index].isSending = false
+        }
+        let previous = try loadPending(for: sourceID)
+        var pending = previous
+        // Later changes to the same event, or to a new item, may already be waiting for it.
+        let position = pending.firstIndex { $0.payload.changesSameEvent(as: chosen.payload) } ?? (chosen.payload.createsItem
+            ? pending.firstIndex { $0.depends(on: [chosen.localItemID]) }
+            : Self.photoPosition(for: chosen, in: pending))
+        pending.insert(contentsOf: retried, at: position ?? pending.endIndex)
         try savePending(pending, for: sourceID)
+        do {
+            try saveConflicts(conflicts, for: sourceID)
+        } catch {
+            keepPending(previous, for: sourceID)
+            throw error
+        }
         changeBroadcaster.emit()
-        return op
+        return retried.first { $0.id == chosen.id }
     }
 
     // MARK: - Source removal purge
@@ -821,8 +1179,8 @@ public actor PIMOfflineWriteQueue {
     public func clearPendingWrites(for sourceID: PIMSource.ID) async throws {
         pendingBySource[sourceID] = []
         conflictsBySource[sourceID] = []
-        loadedPendingSources.insert(sourceID)
-        loadedConflictSources.insert(sourceID)
+        loadedSources.insert(sourceID)
+        unsavedPendingSources.remove(sourceID)
         if case .fileBacked = storage {
             let dir = queueDirectory(for: sourceID)
             if FileManager.default.fileExists(atPath: dir.path) {
@@ -850,7 +1208,12 @@ public actor PIMOfflineWriteQueue {
         }
         defer { replayingSourceIDs.remove(sourceID) }
 
-        guard let snapshot = try? loadPending(for: sourceID), !snapshot.isEmpty else {
+        // An answer from an earlier pass must reach the disk before anything else is sent.
+        guard retryDates[sourceID].map({ $0 <= now() }) ?? true,
+              let snapshot = try? loadPending(for: sourceID),
+              (try? savePendingIfNeeded(for: sourceID)) != nil,
+              !snapshot.isEmpty
+        else {
             return PIMOfflineWriteReplaySummary()
         }
 
@@ -862,37 +1225,63 @@ public actor PIMOfflineWriteQueue {
 
         var summary = PIMOfflineWriteReplaySummary()
         var chainedByLocalID: [String: ChainedState] = [:]
-        var chainedByItemKey: [String: ChainedState] = [:]
+        struct ScopedKey: Hashable {
+            let kind: PIMSourceKind
+            let collectionID: PIMCollection.ID?
+            let key: String
+
+            init(_ key: String, in payload: PIMOfflineWriteOperation.Payload) {
+                kind = payload.kind
+                collectionID = payload.targetCollectionID
+                self.key = key
+            }
+        }
+        var chainedByItemKey: [ScopedKey: ChainedState] = [:]
         var conflictedLocalIDs: Set<String> = []
         var mutated = false
 
-        let snapshotIDs = snapshot.map(\.id)
-        for opID in snapshotIDs {
+        var snapshotIDs = ArraySlice(snapshot.map(\.id))
+        replay: while let opID = snapshotIDs.popFirst() {
             // Reload the latest persisted copy so chained identity/ETag updates
             // from earlier operations are visible and concurrent source purges
             // stop replay immediately.
             let currentPending = (try? loadPending(for: sourceID)) ?? []
-            guard var op = currentPending.first(where: { $0.id == opID }) else {
-                break
+            guard let position = currentPending.firstIndex(where: { $0.id == opID }) else {
+                // Another photo has taken its place, or the source is gone with its whole queue.
+                continue
+            }
+            var op = currentPending[position]
+            if op.isPhotoOnly, currentPending[..<position].contains(where: { Self.photoPosition(for: $0, in: [op]) != nil }) {
+                // An edit to the contact came in during this pass. The photo follows it in the next one.
+                continue
             }
 
-            let hasConflictedDependency = conflictedLocalIDs.contains(op.localItemID)
-                || (op.originLocalItemID.map { conflictedLocalIDs.contains($0) } ?? false)
+            let settled = (try? changesSettled(by: op.payload, before: opID, for: sourceID)) ?? []
+            let holding = ((try? loadConflicts(for: sourceID)) ?? []).filter(\.holdsLaterChanges).map(\.operation)
+            if settled.isEmpty,
+               (holding + currentPending[..<position]).contains(where: { $0.payload.changesSameEvent(as: op.payload) }) {
+                // The user made this change on top of one that was refused, and decides about that one first. If
+                // they chose Retry during this pass, both go in the next one.
+                continue
+            }
+
+            let waitsForCreate = op.payload.targetProviderItemKey.map(PIMOfflineWriteOperation.isOfflinePendingKey) == true
+                && ((try? loadConflicts(for: sourceID)) ?? []).contains { conflict in
+                    ((try? dependents(of: conflict.operation)) ?? []).contains { $0.id == op.id }
+                }
+            if waitsForCreate {
+                // The item has no server identity until the user resolves its create.
+                continue
+            }
+
+            // A change to an event that has to wait was left out above.
+            let hasConflictedDependency = op.kind != .calendar && (conflictedLocalIDs.contains(op.localItemID)
+                || (op.originLocalItemID.map { conflictedLocalIDs.contains($0) } ?? false))
             if hasConflictedDependency {
-                let message = String(
-                    localized:
-                    "An earlier offline change to this item conflicted with the server. Resolve it before retrying.",
-                    bundle: .module
-                )
-                try? await removePendingWithoutBroadcast(id: op.id, for: sourceID)
-                try? await appendConflictWithoutBroadcast(
-                    PIMOfflineWriteConflict(
-                        operation: op,
-                        reason: .preconditionFailed,
-                        message: message,
-                        detectedAt: now()
-                    )
-                )
+                guard moveToConflicts(op, reason: .preconditionFailed, message: Self.earlierConflictMessage) else {
+                    summary.deferredCount += 1
+                    break replay
+                }
                 conflictedLocalIDs.insert(op.localItemID)
                 summary.conflictCount += 1
                 mutated = true
@@ -901,36 +1290,78 @@ public actor PIMOfflineWriteQueue {
 
             let byLocal = op.originLocalItemID.flatMap { chainedByLocalID[$0] }
                 ?? chainedByLocalID[op.localItemID]
-            let byKey = op.payload.targetProviderItemKey.flatMap { chainedByItemKey[$0] }
+            let byKey = op.payload.targetProviderItemKey.flatMap { chainedByItemKey[ScopedKey($0, in: op.payload)] }
             let context = PIMOfflineWriteReplayContext(
                 rekeyedItemKey: byLocal?.itemKey,
-                updatedVersion: byLocal?.version ?? byKey?.version,
+                // Every write to the item counts here, also one to an occurrence with a local ID of its own.
+                updatedVersion: op.kind == .calendar && byKey != nil ? byKey?.version : byKey?.version ?? byLocal?.version,
                 canonicalTaskState: byLocal?.canonicalTaskState ?? byKey?.canonicalTaskState,
                 resolveLatestPrecondition: op.resolveLatestPrecondition
             )
 
+            if op.payload.createsItem, !op.isSending {
+                // Without this mark on disk, a crash after the request would send a second copy.
+                var sending = op
+                sending.isSending = true
+                do {
+                    try savePending(currentPending.map { $0.id == op.id ? sending : $0 }, for: sourceID)
+                } catch {
+                    summary.deferredCount += 1
+                    break
+                }
+            }
+
             let outcome = await executor(op, context)
             // Re-check source purge after awaiting network.
             let afterPending = (try? loadPending(for: sourceID)) ?? []
-            guard afterPending.contains(where: { $0.id == op.id }) else {
-                break
+            guard let current = afterPending.first(where: { $0.id == op.id }) else {
+                // Another photo has taken its place meanwhile, or the source is gone with its whole queue.
+                continue
             }
+            // A photo choice can change while it is on its way.
+            op.photoChange = current.photoChange
+            op.mayHaveSentPhoto = current.mayHaveSentPhoto
 
             switch outcome {
+            case .taskCopied(let original, let created):
+                guard case .moveTaskCollection(_, _, let origin) = op.payload else { return summary }
+                // Checkpoint before DELETE so a lost response or a restart cannot repeat the POST.
+                var cleanup = PIMOfflineWriteOperation(
+                    id: op.id, sourceID: sourceID, payload: .deleteTask(task: original, collection: origin),
+                    localItemID: original.id, itemTitle: op.itemTitle, createdAt: op.createdAt
+                )
+                cleanup.isMoveCleanup = true
+                guard completePendingAndPropagateWithoutBroadcast(
+                    completed: op, newKey: created.providerItemKey, newVersion: created.providerVersion,
+                    canonicalTaskState: PIMOfflineChainedTaskState(task: created), replacingWith: cleanup
+                ) else {
+                    summary.deferredCount += 1
+                    return summary
+                }
+                snapshotIDs.insert(op.id, at: snapshotIDs.startIndex)
+                mutated = true
+
             case .succeeded(let newKey, let newVersion, let canonicalTaskState):
                 // Persist resolved server identities, ETags, and canonical task
                 // fields into remaining dependent operations atomically alongside
                 // removing `op`, so an interrupted replay pass, cache eviction, or
                 // app restart never reverts to stale state.
-                try? completePendingAndPropagateWithoutBroadcast(
+                guard completePendingAndPropagateWithoutBroadcast(
                     completed: op,
                     newKey: newKey,
                     newVersion: newVersion,
-                    canonicalTaskState: canonicalTaskState
-                )
+                    canonicalTaskState: canonicalTaskState,
+                    settling: settled
+                ) else {
+                    // Memory remembers the answer. The next pass writes it before it sends more.
+                    summary.succeededCount += 1
+                    mutated = true
+                    break replay
+                }
                 let existingLocal = chainedByLocalID[op.localItemID]
                 let resolvedKey = newKey ?? existingLocal?.itemKey
-                let resolvedVersion = newVersion ?? existingLocal?.version
+                let hasUnknownVersion = op.kind == .calendar && newKey != nil && newVersion == nil
+                let resolvedVersion = hasUnknownVersion ? nil : newVersion ?? existingLocal?.version
                 let resolvedTaskState = canonicalTaskState ?? existingLocal?.canonicalTaskState
                 if resolvedKey != nil || resolvedVersion != nil || resolvedTaskState != nil {
                     let state = ChainedState(
@@ -939,17 +1370,21 @@ public actor PIMOfflineWriteQueue {
                         canonicalTaskState: resolvedTaskState
                     )
                     chainedByLocalID[op.localItemID] = state
-                    if let keyForMap = resolvedKey ?? op.payload.targetProviderItemKey {
-                        chainedByItemKey[keyForMap] = state
+                    // A move connects its two identities through the explicit local ID chain.
+                    if !op.payload.isCrossItemMove, let keyForMap = resolvedKey ?? op.payload.targetProviderItemKey {
+                        chainedByItemKey[ScopedKey(keyForMap, in: op.payload)] = state
                     }
                 }
                 summary.succeededCount += 1
                 mutated = true
 
-            case .deferred(let errorMessage):
+            case .deferred(let errorMessage, let retryAfter):
+                // An hour at most, so that a strange answer cannot stop the queue.
+                if let retryAfter { retryDates[sourceID] = now().addingTimeInterval(min(retryAfter, 3600)) }
                 op.attemptCount += 1
                 op.lastError = errorMessage
-                try? await updatePendingWithoutBroadcast(op)
+                op.isSending = false
+                keepPending(afterPending.map { $0.id == op.id ? op : $0 }, for: sourceID)
                 summary.deferredCount += 1
                 mutated = true
                 // Preserve strict FIFO ordering: stop replaying this source
@@ -959,24 +1394,25 @@ public actor PIMOfflineWriteQueue {
 
             case .pausedForAuthentication(let errorMessage):
                 op.lastError = errorMessage
-                try? await updatePendingWithoutBroadcast(op)
+                op.isSending = false
+                keepPending(afterPending.map { $0.id == op.id ? op : $0 }, for: sourceID)
                 summary.deferredCount += 1
                 mutated = true
                 if mutated { changeBroadcaster.emit() }
                 return summary
 
+            case .waiting:
+                continue
+
             case .conflicted(let reason, let message):
-                try? await removePendingWithoutBroadcast(id: op.id, for: sourceID)
-                try? await appendConflictWithoutBroadcast(
-                    PIMOfflineWriteConflict(
-                        operation: op,
-                        reason: reason,
-                        message: message,
-                        detectedAt: now()
-                    )
-                )
+                // The changes that the delete passed keep their place in front of it.
+                let passed = settled.filter { change in afterPending.contains { $0.id == change.id } }
+                guard moveToConflicts(op, reason: reason, message: message, after: passed) else {
+                    summary.deferredCount += 1
+                    break replay
+                }
                 conflictedLocalIDs.insert(op.localItemID)
-                summary.conflictCount += 1
+                summary.conflictCount += passed.count + 1
                 mutated = true
             }
         }
@@ -1006,14 +1442,20 @@ public actor PIMOfflineWriteQueue {
 
     // MARK: - Persistence internals
 
+    /// Returns `false` when only memory has the result so far.
     private func completePendingAndPropagateWithoutBroadcast(
         completed: PIMOfflineWriteOperation,
         newKey: String?,
         newVersion: String?,
-        canonicalTaskState: PIMOfflineChainedTaskState?
-    ) throws {
-        var list = try loadPending(for: completed.sourceID)
-        list.removeAll { $0.id == completed.id }
+        canonicalTaskState: PIMOfflineChainedTaskState?,
+        replacingWith replacement: PIMOfflineWriteOperation? = nil,
+        settling settled: [PIMOfflineWriteOperation] = []
+    ) -> Bool {
+        let settledIDs = Set(settled.map(\.id))
+        dropConflicts(of: settledIDs, for: completed.sourceID)
+        var list = (pendingBySource[completed.sourceID] ?? []).filter { !settledIDs.contains($0.id) }
+        guard let position = list.firstIndex(where: { $0.id == completed.id }) else { return true }
+        list.remove(at: position)
         if newKey != nil || newVersion != nil || canonicalTaskState != nil {
             let previousKey = completed.payload.targetProviderItemKey
             let effectiveKey = newKey ?? previousKey
@@ -1025,6 +1467,8 @@ public actor PIMOfflineWriteQueue {
                 let matchesOriginID = candidate.originLocalItemID == completed.localItemID
                 let matchesProviderKey: Bool = {
                     guard !isCrossItemMove,
+                          candidate.payload.kind == completed.payload.kind,
+                          candidate.payload.targetCollectionID == completed.payload.targetCollectionID,
                           let candidateKey = candidate.payload.targetProviderItemKey
                     else { return false }
                     if let previousKey, candidateKey == previousKey {
@@ -1044,37 +1488,43 @@ public actor PIMOfflineWriteQueue {
                 }
             }
         }
-        try savePending(list, for: completed.sourceID)
+        if let replacement { list.insert(replacement, at: position) }
+        return keepPending(list, for: completed.sourceID)
     }
 
-    private func removePendingWithoutBroadcast(
-        id: UUID,
-        for sourceID: PIMSource.ID
-    ) async throws {
-        var list = try loadPending(for: sourceID)
-        list.removeAll { $0.id == id }
-        try savePending(list, for: sourceID)
+    private static var earlierConflictMessage: String {
+        String(
+            localized:
+            "An earlier offline change to this item conflicted with the server. Resolve it before retrying.",
+            bundle: .module
+        )
     }
 
-    private func updatePendingWithoutBroadcast(
-        _ operation: PIMOfflineWriteOperation
-    ) async throws {
-        var list = try loadPending(for: operation.sourceID)
-        guard let index = list.firstIndex(where: { $0.id == operation.id }) else {
-            return
+    /// Returns `false`, with the operation still pending, when the conflict could not be saved.
+    /// - Parameter earlier: Waiting changes from before the operation. They come along, in front of it.
+    private func moveToConflicts(
+        _ operation: PIMOfflineWriteOperation,
+        reason: PIMOfflineWriteConflict.Reason,
+        message: String,
+        after earlier: [PIMOfflineWriteOperation] = []
+    ) -> Bool {
+        let sourceID = operation.sourceID
+        guard let pending = try? loadPending(for: sourceID),
+              var conflicts = try? loadConflicts(for: sourceID)
+        else { return false }
+        let moved = Set(earlier.map(\.id)).union([operation.id])
+        conflicts.removeAll { moved.contains($0.operation.id) }
+        conflicts += earlier.map {
+            PIMOfflineWriteConflict(
+                operation: $0, reason: .preconditionFailed, message: Self.earlierConflictMessage, detectedAt: now()
+            )
         }
-        list[index] = operation
-        try savePending(list, for: operation.sourceID)
-    }
-
-    private func appendConflictWithoutBroadcast(
-        _ conflict: PIMOfflineWriteConflict
-    ) async throws {
-        let sourceID = conflict.operation.sourceID
-        var list = try loadConflicts(for: sourceID)
-        list.removeAll { $0.id == conflict.id || $0.operation.id == conflict.operation.id }
-        list.append(conflict)
-        try saveConflicts(list, for: sourceID)
+        conflicts.append(
+            PIMOfflineWriteConflict(operation: operation, reason: reason, message: message, detectedAt: now())
+        )
+        guard (try? saveConflicts(conflicts, for: sourceID)) != nil else { return false }
+        keepPending(pending.filter { !moved.contains($0.id) }, for: sourceID)
+        return true
     }
 
     private func knownSourceIDs() -> [PIMSource.ID] {
@@ -1123,68 +1573,68 @@ public actor PIMOfflineWriteQueue {
     private func loadPending(
         for sourceID: PIMSource.ID
     ) throws -> [PIMOfflineWriteOperation] {
-        if loadedPendingSources.contains(sourceID) {
-            return pendingBySource[sourceID] ?? []
-        }
-        let items: [PIMOfflineWriteOperation]
-        switch storage {
-        case .inMemory:
-            items = pendingBySource[sourceID] ?? []
-        case .fileBacked:
-            let url = pendingFileURL(for: sourceID)
-            items = Self.decodeLenient([PIMOfflineWriteOperation].self, from: url)
-        }
-        pendingBySource[sourceID] = items
-        loadedPendingSources.insert(sourceID)
-        return items
-    }
-
-    private func savePending(
-        _ items: [PIMOfflineWriteOperation],
-        for sourceID: PIMSource.ID
-    ) throws {
-        pendingBySource[sourceID] = items
-        loadedPendingSources.insert(sourceID)
-        guard case .fileBacked = storage else { return }
-        let url = pendingFileURL(for: sourceID)
-        if items.isEmpty {
-            if FileManager.default.fileExists(atPath: url.path) {
-                try FileManager.default.removeItem(at: url)
-            }
-            cleanupEmptyQueueDirectory(for: sourceID)
-            return
-        }
-        let data = try JSONEncoder.pimOfflineQueue.encode(items)
-        try Self.writeProtected(data, to: url)
+        try loadIfNeeded(sourceID)
+        return pendingBySource[sourceID] ?? []
     }
 
     private func loadConflicts(
         for sourceID: PIMSource.ID
     ) throws -> [PIMOfflineWriteConflict] {
-        if loadedConflictSources.contains(sourceID) {
-            return conflictsBySource[sourceID] ?? []
-        }
-        let items: [PIMOfflineWriteConflict]
-        switch storage {
-        case .inMemory:
-            items = conflictsBySource[sourceID] ?? []
-        case .fileBacked:
-            let url = conflictsFileURL(for: sourceID)
-            items = Self.decodeLenient([PIMOfflineWriteConflict].self, from: url)
-        }
-        conflictsBySource[sourceID] = items
-        loadedConflictSources.insert(sourceID)
-        return items
+        try loadIfNeeded(sourceID)
+        return conflictsBySource[sourceID] ?? []
+    }
+
+    /// Reads both files or throws. A list that was not read must never replace its file.
+    private func loadIfNeeded(_ sourceID: PIMSource.ID) throws {
+        guard case .fileBacked = storage, !loadedSources.contains(sourceID) else { return }
+        let saved = try Self.decodeLenient([PIMOfflineWriteOperation].self, from: pendingFileURL(for: sourceID))
+        let conflicts = try Self.decodeLenient([PIMOfflineWriteConflict].self, from: conflictsFileURL(for: sourceID))
+        // An interrupted move leaves the operation in both files. The conflict wins, since the
+        // user can still retry it.
+        var seen = Set(conflicts.map(\.operation.id))
+        let pending = saved.filter { seen.insert($0.id).inserted }
+        pendingBySource[sourceID] = pending
+        conflictsBySource[sourceID] = conflicts
+        loadedSources.insert(sourceID)
+        if pending.count != saved.count { unsavedPendingSources.insert(sourceID) }
+    }
+
+    /// Changes the list in memory only once it is on disk.
+    private func savePending(
+        _ items: [PIMOfflineWriteOperation],
+        for sourceID: PIMSource.ID
+    ) throws {
+        try write(items, to: pendingFileURL(for: sourceID), for: sourceID)
+        pendingBySource[sourceID] = items
+        unsavedPendingSources.remove(sourceID)
+    }
+
+    /// Keeps what has already happened on the server, even when the disk cannot record it yet.
+    @discardableResult
+    private func keepPending(_ items: [PIMOfflineWriteOperation], for sourceID: PIMSource.ID) -> Bool {
+        pendingBySource[sourceID] = items
+        unsavedPendingSources.insert(sourceID)
+        return (try? savePendingIfNeeded(for: sourceID)) != nil
+    }
+
+    private func savePendingIfNeeded(for sourceID: PIMSource.ID) throws {
+        guard unsavedPendingSources.contains(sourceID) else { return }
+        try savePending(pendingBySource[sourceID] ?? [], for: sourceID)
     }
 
     private func saveConflicts(
         _ items: [PIMOfflineWriteConflict],
         for sourceID: PIMSource.ID
     ) throws {
+        // Until the stale copy is gone from `pending.json`, only the conflict keeps it from being sent.
+        try savePendingIfNeeded(for: sourceID)
+        try write(items, to: conflictsFileURL(for: sourceID), for: sourceID)
         conflictsBySource[sourceID] = items
-        loadedConflictSources.insert(sourceID)
+    }
+
+    private func write(_ items: [some Encodable], to url: URL, for sourceID: PIMSource.ID) throws {
         guard case .fileBacked = storage else { return }
-        let url = conflictsFileURL(for: sourceID)
+        try willChangeFile(url)
         if items.isEmpty {
             if FileManager.default.fileExists(atPath: url.path) {
                 try FileManager.default.removeItem(at: url)
@@ -1204,22 +1654,41 @@ public actor PIMOfflineWriteQueue {
         }
     }
 
+    /// Throws when the file exists but cannot be read, such as before the first unlock.
     private static func decodeLenient<T: Decodable>(
         _ type: [T].Type,
         from url: URL
-    ) -> [T] {
-        guard FileManager.default.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url)
-        else { return [] }
+    ) throws -> [T] {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return []
+        }
         if let decoded = try? JSONDecoder.pimOfflineQueue.decode([T].self, from: data) {
             return decoded
         }
-        // One corrupt element must never brick the entire offline queue.
+        // One corrupt element must never brick the entire offline queue. The next save drops it, so
+        // keep the original.
+        try keepCopy(of: data, nextTo: url)
         let partial = (try? JSONDecoder.pimOfflineQueue.decode(
             [FailableQueueElement<T>].self,
             from: data
         )) ?? []
         return partial.compactMap(\.value)
+    }
+
+    private static func keepCopy(of data: Data, nextTo url: URL) throws {
+        let name = url.deletingPathExtension().lastPathComponent
+        var number = 1
+        while true {
+            let copy = url.deletingLastPathComponent().appendingPathComponent("\(name)-unreadable-\(number).json")
+            guard FileManager.default.fileExists(atPath: copy.path) else {
+                return try writeProtected(data, to: copy)
+            }
+            if (try? Data(contentsOf: copy)) == data { return }
+            number += 1
+        }
     }
 
     private static func writeProtected(_ data: Data, to url: URL) throws {

@@ -1,13 +1,13 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "1 queued mail change needs review: %@": {
+    "A draft that exists only on this device can't be moved or changed here. Open it and save it to the server first.": {
       "extractionState": "manual",
       "localizations": {
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "1 endring av e-post i kø må gjennomgås: %@"
+            "value": "Et utkast som bare finnes på denne enheten, kan ikke flyttes eller endres her. Åpne det og lagre det på serveren først."
           }
         }
       }
@@ -793,6 +793,74 @@
         }
       }
     },
+    "ManageSieve %@ was rejected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ManageSieve %@ was rejected."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ManageSieve-kommandoen %@ ble avvist."
+          }
+        }
+      }
+    },
+    "ManageSieve %@ was rejected: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ManageSieve %1$@ was rejected: %2$@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ManageSieve-kommandoen %1$@ ble avvist: %2$@"
+          }
+        }
+      }
+    },
+    "ManageSieve authentication failed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ManageSieve authentication failed."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ManageSieve-innloggingen mislyktes."
+          }
+        }
+      }
+    },
+    "ManageSieve authentication failed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ManageSieve authentication failed: %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ManageSieve-innloggingen mislyktes: %@"
+          }
+        }
+      }
+    },
     "ManageSieve connection error: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -976,17 +1044,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "På min iPhone"
-          }
-        }
-      }
-    },
-    "Rate limited. Try again in %@ seconds.": {
-      "extractionState": "manual",
-      "localizations": {
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Grensen for forespørsler er nådd. Prøv igjen om %@ sekunder."
           }
         }
       }
@@ -1178,6 +1235,17 @@
         }
       }
     },
+    "Send draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send utkast"
+          }
+        }
+      }
+    },
     "Sent": {
       "extractionState": "manual",
       "localizations": {
@@ -1251,6 +1319,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Den Drive-filen er ikke lenger tilgjengelig for Brev."
+          }
+        }
+      }
+    },
+    "The Drafts folder changed on the server, so Brev can't tell which message is this draft. Nothing was deleted. Close the draft and delete it from the refreshed list.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mappen med utkast er endret på serveren, så Brev kan ikke avgjøre hvilken melding som er dette utkastet. Ingenting er slettet. Lukk utkastet og slett det fra den oppdaterte listen."
           }
         }
       }
@@ -1354,6 +1433,39 @@
         }
       }
     },
+    "The messages may already have been copied. Check the destination folder before copying them again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingene kan allerede være kopiert. Sjekk målmappen før du kopierer dem på nytt."
+          }
+        }
+      }
+    },
+    "The queued draft could not be verified. Review it in Drafts before sending again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utkastet i køen kunne ikke bekreftes. Se gjennom det i Utkast før du sender på nytt."
+          }
+        }
+      }
+    },
+    "The scheduled draft could not be verified. Cancel the schedule and review the draft before sending.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Det planlagte utkastet kunne ikke bekreftes. Avbryt den planlagte sendingen og kontroller utkastet før du sender på nytt."
+          }
+        }
+      }
+    },
     "The server repeated an export page. Refresh the mailbox and try again.": {
       "extractionState": "manual",
       "localizations": {
@@ -1372,6 +1484,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Serveren returnerte en tom meldingskilde. Eksporten ble stoppet."
+          }
+        }
+      }
+    },
+    "This account can't send from the address the message had. Choose a sender under From and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontoen kan ikke sende fra adressen meldingen hadde. Velg en avsender under Fra og prøv igjen."
           }
         }
       }
@@ -1500,10 +1623,40 @@
     "%lld queued mail changes needs review: %@": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld queued mail change needs review: %2$@"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld queued mail changes need review: %2$@"
+                }
+              }
+            }
+          }
+        },
         "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld e-postendringer i kø må gjennomgås: %@"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld e-postendring i kø må gjennomgås: %2$@"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld e-postendringer i kø må gjennomgås: %2$@"
+                }
+              }
+            }
           }
         }
       }
@@ -1707,6 +1860,731 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gi tilgang"
+          }
+        }
+      }
+    },
+    "The mail server didn't allow this action.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The mail server didn't allow this action."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren tillot ikke denne handlingen."
+          }
+        }
+      }
+    },
+    "The mail server didn't allow this action. %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The mail server didn't allow this action. %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren tillot ikke denne handlingen. %@"
+          }
+        }
+      }
+    },
+    "The mail account couldn't complete this action.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The mail account couldn't complete this action."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postkontoen kunne ikke fullføre denne handlingen."
+          }
+        }
+      }
+    },
+    "Rate limited. Try again in %lld seconds.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Rate limited. Try again in %lld second."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Rate limited. Try again in %lld seconds."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Grensen for forespørsler er nådd. Prøv igjen om %lld sekund."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Grensen for forespørsler er nådd. Prøv igjen om %lld sekunder."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld message bodies couldn't be cached during the index rebuild.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld message body couldn't be cached during the index rebuild."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld message bodies couldn't be cached during the index rebuild."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld meldingstekst kunne ikke bufres da indeksen ble bygget på nytt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld meldingstekster kunne ikke bufres da indeksen ble bygget på nytt."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The mail server repeated a page of messages. Refresh the mailbox and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The mail server repeated a page of messages. Refresh the mailbox and try again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-postserveren gjentok en side med meldinger. Oppdater postkassen og prøv igjen."
+          }
+        }
+      }
+    },
+    "Local search index storage is unavailable.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local search index storage is unavailable."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lagringen for den lokale søkeindeksen er utilgjengelig."
+          }
+        }
+      }
+    },
+    "Mail download is already running.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mail download is already running."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nedlasting av e-post pågår allerede."
+          }
+        }
+      }
+    },
+    "Local search index rebuild did not persist all indexed messages.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local search index rebuild did not persist all indexed messages."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ikke alle indekserte meldinger ble lagret da den lokale søkeindeksen ble bygget på nytt."
+          }
+        }
+      }
+    },
+    "Local search index rebuild did not persist all cached message bodies.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local search index rebuild did not persist all cached message bodies."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ikke alle bufrede meldingstekster ble lagret da den lokale søkeindeksen ble bygget på nytt."
+          }
+        }
+      }
+    },
+    "Local search index rebuild did not make indexed messages searchable.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local search index rebuild did not make indexed messages searchable."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indekserte meldinger ble ikke søkbare da den lokale søkeindeksen ble bygget på nytt."
+          }
+        }
+      }
+    },
+    "“%@” could not be applied: the folder was resynced (its message IDs changed), so the original messages can no longer be located.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” could not be applied: the folder was resynced (its message IDs changed), so the original messages can no longer be located."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«%@» kunne ikke utføres: Mappen ble synkronisert på nytt (meldings-ID-ene ble endret), så de opprinnelige meldingene kan ikke lenger finnes."
+          }
+        }
+      }
+    },
+    "Gave up after %lld attempts: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Gave up after %1$lld attempt: %2$@"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Gave up after %1$lld attempts: %2$@"
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Ga opp etter %1$lld forsøk: %2$@"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Ga opp etter %1$lld forsøk: %2$@"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Gave up after %lld attempts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Gave up after %lld attempt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Gave up after %lld attempts."
+                }
+              }
+            }
+          }
+        },
+        "nb": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Ga opp etter %lld forsøk."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Ga opp etter %lld forsøk."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The item no longer exists on the server (%@).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The item no longer exists on the server (%@)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elementet finnes ikke lenger på serveren (%@)."
+          }
+        }
+      }
+    },
+    "The server rejected the change: quota exceeded.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server rejected the change: quota exceeded."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren avviste endringen: kvoten er overskredet."
+          }
+        }
+      }
+    },
+    "This account does not support the requested change.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This account does not support the requested change."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kontoen støtter ikke den ønskede endringen."
+          }
+        }
+      }
+    },
+    "Mark read": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark read"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merk som lest"
+          }
+        }
+      }
+    },
+    "Mark unread": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark unread"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merk som ulest"
+          }
+        }
+      }
+    },
+    "Flag": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flag"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flagg"
+          }
+        }
+      }
+    },
+    "Unflag": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unflag"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern flagg"
+          }
+        }
+      }
+    },
+    "Set flag color (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set flag color (%@)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angi flaggfarge (%@)"
+          }
+        }
+      }
+    },
+    "Clear flag color": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear flag color"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern flaggfarge"
+          }
+        }
+      }
+    },
+    "Move to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Flytt til %@"
+          }
+        }
+      }
+    },
+    "Copy to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy to %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopier til %@"
+          }
+        }
+      }
+    },
+    "Delete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slett"
+          }
+        }
+      }
+    },
+    "Mark as junk": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark as junk"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merk som søppelpost"
+          }
+        }
+      }
+    },
+    "Mark as not junk": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark as not junk"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merk som ikke søppelpost"
+          }
+        }
+      }
+    },
+    "Add label %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add label %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Legg til etiketten %@"
+          }
+        }
+      }
+    },
+    "Remove label %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove label %@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fjern etiketten %@"
+          }
+        }
+      }
+    },
+    "orange": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "orange"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "oransje"
+          }
+        }
+      }
+    },
+    "red": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "red"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "rød"
+          }
+        }
+      }
+    },
+    "purple": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "purple"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "lilla"
+          }
+        }
+      }
+    },
+    "blue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "blue"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "blå"
+          }
+        }
+      }
+    },
+    "yellow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "yellow"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "gul"
+          }
+        }
+      }
+    },
+    "green": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "green"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "grønn"
+          }
+        }
+      }
+    },
+    "gray": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "gray"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "grå"
           }
         }
       }

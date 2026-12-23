@@ -56,6 +56,12 @@ actor IMAPSMTPBackendState {
     private var draftSyncMetadataByID: [String: DraftSyncMetadata] = [:]
     private var stagedAttachmentsByID: [String: StagedAttachment] = [:]
     private var uidValidityByFolderID: [Folder.ID: Int] = [:]
+    /// The next three outlive a disconnect, because an editor can stay open across one.
+    private var renumberedFolderIDs: Set<Folder.ID> = []
+    /// Each UIDVALIDITY under which an editor got a UID.
+    private var openedUIDValidities: [OpenedUID: Set<Int>] = [:]
+    private var releasedUIDByDraftID: [Draft.ID: Draft.ID] = [:]
+    private var highestListedUID: [Folder.ID: Int] = [:]
     private var knownMessageIDsByFolderID: [Folder.ID: Set<MessageHeader.ID>] = [:]
     private var activeIdleFolderID: Folder.ID?
     private var cachedPartDataByKey: [String: Data] = [:]
@@ -119,6 +125,7 @@ actor IMAPSMTPBackendState {
         stagedAttachmentsByID = [:]
         uidValidityByFolderID = [:]
         knownMessageIDsByFolderID = [:]
+        highestListedUID = [:]
         activeIdleFolderID = nil
         clearCachedPartData()
     }
@@ -245,9 +252,10 @@ actor IMAPSMTPBackendState {
         indexStatus = .ready(messageCount: messageCount)
         searchIndexProgress = nil
         lastSuccessfulSyncAt = Date()
-        let noun = failureCount == 1 ? "message body" : "message bodies"
-        lastErrorDescription =
-            "\(failureCount) \(noun) couldn't be cached during the index rebuild."
+        lastErrorDescription = String(
+            localized: "\(failureCount) message bodies couldn't be cached during the index rebuild.",
+            bundle: .module
+        )
         lastErrorRequiresReauthentication = false
     }
 
@@ -289,11 +297,12 @@ actor IMAPSMTPBackendState {
             return
         }
 
-        let noun = result.conflicts.count == 1 ? "change" : "changes"
         let firstMessage = result.conflicts[0].message
         lastReplayConflictCount = result.conflicts.count
-        lastReplayConflictDescription =
-            "\(result.conflicts.count) queued mail \(noun) needs review: \(firstMessage)"
+        lastReplayConflictDescription = String(
+            localized: "\(result.conflicts.count) queued mail changes needs review: \(firstMessage)",
+            bundle: .module
+        )
     }
 
     func clearReplayConflictDescription() {
@@ -307,9 +316,10 @@ actor IMAPSMTPBackendState {
     func recordReplayConflictDescription(_ message: String, count: Int) {
         guard count > 0 else { return }
         lastReplayConflictCount += count
-        let noun = lastReplayConflictCount == 1 ? "change" : "changes"
-        lastReplayConflictDescription =
-            "\(lastReplayConflictCount) queued mail \(noun) needs review: \(message)"
+        lastReplayConflictDescription = String(
+            localized: "\(lastReplayConflictCount) queued mail changes needs review: \(message)",
+            bundle: .module
+        )
     }
 
     func syncHealthSnapshot() -> IMAPSyncHealthSnapshot {
@@ -397,20 +407,63 @@ actor IMAPSMTPBackendState {
         remoteAvailabilityBroadcaster.stream()
     }
 
-    func recordUIDValidity(_ uidValidity: Int?, folderID: Folder.ID) -> Bool {
+    func recordUIDValidity(_ uidValidity: Int?, folderID: Folder.ID, cachedUIDValidity: Int? = nil) -> Bool {
         guard let uidValidity else { return false }
         defer {
             uidValidityByFolderID[folderID] = uidValidity
         }
-        guard let previousUIDValidity = uidValidityByFolderID[folderID] else {
-            return false
-        }
-        guard previousUIDValidity != uidValidity else {
-            return false
-        }
+        // A restored header page can seed arrival tracking before the first
+        // connection establishes an in-memory UIDVALIDITY.
+        let recordedChanged = uidValidityByFolderID[folderID].map { $0 != uidValidity } ?? false
+        let cachedChanged = cachedUIDValidity.map { $0 != uidValidity } ?? false
+        guard recordedChanged || cachedChanged else { return false }
         knownMessageIDsByFolderID[folderID] = nil
+        highestListedUID[folderID] = nil
         clearCachedPartData()
+        renumberedFolderIDs.insert(folderID)
+        // The old UIDs can belong to other drafts now, so they no longer find these.
+        stagedDraftsByID = stagedDraftsByID.filter { key, draft in
+            key == draft.id || (try? IMAPSMTPBackend.messageReference(from: key))?.folderID != folderID
+        }
         return true
+    }
+
+    func uidValidity(folderID: Folder.ID) -> Int? {
+        uidValidityByFolderID[folderID]
+    }
+
+    /// A UID and the draft it was handed out for. The draft is nil when an editor opened the server's copy,
+    /// because the composer chooses the local ID.
+    private struct OpenedUID: Hashable {
+        let remoteID: Draft.ID
+        let draftID: Draft.ID?
+    }
+
+    func recordOpenedUID(_ remoteID: Draft.ID, draftID: Draft.ID?, uidValidity: Int) {
+        openedUIDValidities[OpenedUID(remoteID: remoteID, draftID: draftID), default: []].insert(uidValidity)
+    }
+
+    /// Whether the folder was renumbered after an editor got this UID.
+    /// A UID handed out under two numberings is ambiguous, so it counts too.
+    func namesOtherMessage(_ remoteID: Draft.ID, draftID: Draft.ID, folderID: Folder.ID, uidValidity: Int?) -> Bool {
+        let opened = openedUIDValidities[OpenedUID(remoteID: remoteID, draftID: draftID)]
+            ?? openedUIDValidities[OpenedUID(remoteID: remoteID, draftID: nil)]
+        if let uidValidity, let opened { return opened != [uidValidity] }
+        return renumberedFolderIDs.contains(folderID)
+    }
+
+    /// Remembers the UID that an editor or a failed send can still use for a draft stored without it.
+    func recordReleasedUID(_ uid: Draft.ID, draftID: Draft.ID) { releasedUIDByDraftID[draftID] = uid }
+
+    func releasedUID(draftID: Draft.ID) -> Draft.ID? { releasedUIDByDraftID[draftID] }
+
+    /// Matches `IMAPDraftStagingStore.releaseUID(of:accountID:unless:)` for the copy in memory.
+    /// A copy that has moved on to another UID stays as it is.
+    func releaseDraftUID(_ uid: Draft.ID?, draftID: Draft.ID) {
+        guard var draft = stagedDraftsByID[draftID], let uid, draft.remoteID == uid else { return }
+        draft.remoteID = nil
+        stagedDraftsByID[draftID] = draft
+        if stagedDraftsByID[uid]?.id == draftID { stagedDraftsByID.removeValue(forKey: uid) }
     }
 
     func recordListedMessageIDs(
@@ -420,23 +473,31 @@ actor IMAPSMTPBackendState {
         emitAddedEvents: Bool = true,
         onFreshlyAdded: (([MessageHeader.ID]) -> Void)? = nil
     ) {
+        let knownIDs = knownMessageIDsByFolderID[folderID]
         let currentIDs = Set(messageIDs)
-        guard let knownIDs = knownMessageIDsByFolderID[folderID] else {
-            knownMessageIDsByFolderID[folderID] = currentIDs
-            return
-        }
-        let addedIDs = messageIDs.filter { !knownIDs.contains($0) }
+        let addedIDs = messageIDs.filter { knownIDs?.contains($0) != true }
         knownMessageIDsByFolderID[folderID] = isCompleteFolderWindow
             ? currentIDs
-            : knownIDs.union(currentIDs)
-        guard emitAddedEvents, !addedIDs.isEmpty else { return }
-        onFreshlyAdded?(addedIDs)
+            : (knownIDs ?? []).union(currentIDs)
+
+        // Expunging a recent message can expose an older UID on the first page.
+        // Only UIDs above the prior maximum can be new deliveries, even after the folder shrinks.
+        let priorMaximum = highestListedUID[folderID] ?? 0
+        var maximum = priorMaximum
+        let arrivals = addedIDs.filter { id in
+            guard let ref = try? IMAPSMTPBackend.messageReference(from: id), ref.folderID == folderID else { return false }
+            maximum = max(maximum, ref.uid)
+            return ref.uid > priorMaximum
+        }
+        highestListedUID[folderID] = maximum
+        guard knownIDs != nil, emitAddedEvents, !addedIDs.isEmpty else { return }
+        if !arrivals.isEmpty { onFreshlyAdded?(arrivals) }
         emit(.messagesAdded(folderID: folderID, messageIDs: addedIDs))
     }
 
-    func stageDraft(_ draft: Draft) -> Draft {
+    func stageDraft(_ draft: Draft, assignLocalID: Bool = true) -> Draft {
         var saved = draft
-        if saved.remoteID == nil {
+        if assignLocalID, saved.remoteID == nil {
             saved.remoteID = "imap-local-draft-\(saved.id)"
         }
         stagedDraftsByID[saved.id] = saved
@@ -512,7 +573,8 @@ actor IMAPSMTPBackendState {
         isInline: Bool = false,
         contentID: String? = nil
     ) -> StagedAttachment {
-        let attachmentID = "imap-local-attachment-\(draftID)-\(stagedAttachmentsByID.count + 1)"
+        // Saved payloads outlive this actor and may still be referenced after a restart.
+        let attachmentID = "imap-local-attachment-\(UUID().uuidString)"
         let attachment = StagedAttachment(
             id: attachmentID,
             draftID: draftID,
@@ -530,19 +592,11 @@ actor IMAPSMTPBackendState {
         stagedAttachmentsByID[attachmentID]
     }
 
-    func discardDraft(draftID: String) {
-        let staged = stagedDraftsByID[draftID]
-        let idsToRemove = [draftID, staged?.id, staged?.remoteID].compactMap { $0 }
-        for id in idsToRemove {
-            stagedDraftsByID.removeValue(forKey: id)
-        }
-        stagedAttachmentsByID = stagedAttachmentsByID.filter { _, attachment in
-            !idsToRemove.contains(attachment.draftID)
-        }
-    }
-
-    func clearDraftAndAttachments(for draft: Draft) {
-        let idsToRemove = [draft.id, draft.remoteID].compactMap { $0 }
+    /// With `ownsUID` false the draft's UID belongs to another message now, so its local copy stays.
+    func discardDraft(draftID: String, ifMatching staged: Draft?, ownsUID: Bool = true) throws {
+        let uid = ownsUID ? staged?.remoteID : nil
+        try validateIMAPDraftRemoval(draftID: draftID, expected: staged, uid: uid) { stagedDraftsByID[$0] }
+        let idsToRemove = [draftID, staged?.id, uid].compactMap { $0 }
         for id in idsToRemove {
             stagedDraftsByID.removeValue(forKey: id)
         }
@@ -643,11 +697,13 @@ struct StagedAttachment: Sendable, Hashable {
 
 // MARK: - Scheduled send support
 
-enum IMAPScheduledReviewReason: String, Codable, Sendable { case draftUnavailable, retryLimit, deliveryUncertain }
+enum IMAPScheduledReviewReason: String, Codable, Sendable { case draftUnavailable, draftChanged, retryLimit, deliveryUncertain }
 
 struct ScheduledDraftEntry: Codable, Sendable, Hashable {
     let draftID: String
     let scheduledFor: Date
+    /// Bind delivery to the submitted draft even when a different editor reuses its ID.
+    let draftRevision: Data?
     /// A claimed entry never expires into automatic resend after interruption.
     var claimedAt: Date?
     /// Number of failed delivery attempts, used to compute `nextAttemptAt`.
@@ -660,6 +716,7 @@ struct ScheduledDraftEntry: Codable, Sendable, Hashable {
     init(
         draftID: String,
         scheduledFor: Date,
+        draftRevision: Data? = nil,
         claimedAt: Date? = nil,
         attemptCount: Int = 0,
         nextAttemptAt: Date? = nil,
@@ -667,6 +724,7 @@ struct ScheduledDraftEntry: Codable, Sendable, Hashable {
     ) {
         self.draftID = draftID
         self.scheduledFor = scheduledFor
+        self.draftRevision = draftRevision
         self.claimedAt = claimedAt
         self.attemptCount = attemptCount
         self.nextAttemptAt = nextAttemptAt
@@ -677,11 +735,17 @@ struct ScheduledDraftEntry: Codable, Sendable, Hashable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         draftID = try container.decode(String.self, forKey: .draftID)
         scheduledFor = try container.decode(Date.self, forKey: .scheduledFor)
+        draftRevision = try container.decodeIfPresent(Data.self, forKey: .draftRevision)
         // Tolerate entries persisted before the lease/backoff fields existed.
         claimedAt = try container.decodeIfPresent(Date.self, forKey: .claimedAt)
         attemptCount = try container.decodeIfPresent(Int.self, forKey: .attemptCount) ?? 0
         nextAttemptAt = try container.decodeIfPresent(Date.self, forKey: .nextAttemptAt)
         reviewReason = try container.decodeIfPresent(IMAPScheduledReviewReason.self, forKey: .reviewReason)
+    }
+
+    func matches(_ draft: Draft) -> Bool {
+        guard let draftRevision else { return false }
+        return (try? PendingMutation.revision(of: draft)) == draftRevision
     }
 }
 
@@ -819,7 +883,9 @@ final class ScheduledSendStore: @unchecked Sendable {
             guard (entries[index].claimedAt == nil && entries[index].reviewReason == nil) || allowClaimed
             else { throw ScheduledSendEditingError.busy }
             if let date {
-                entries[index] = ScheduledDraftEntry(draftID: draftID, scheduledFor: date)
+                entries[index] = ScheduledDraftEntry(
+                    draftID: draftID, scheduledFor: date, draftRevision: entries[index].draftRevision
+                )
             } else {
                 entries.remove(at: index)
             }
@@ -839,13 +905,8 @@ final class ScheduledSendStore: @unchecked Sendable {
     }
 }
 
-/// A small, persisted ledger of draft IDs whose SMTP send was confirmed
-/// (the server accepted DATA). It lets a replayed or relaunched send skip a
-/// draft that already went out — guarding the "delivered, but the queue or
-/// schedule entry wasn't cleared because of a crash/race between the send and
-/// the cleanup" duplicate. It only ever *skips* a confirmed-sent draft, so it
-/// can never drop a legitimate send. Capped to a recent window so it cannot
-/// grow without bound (#14).
+/// Bounded receipts for confirmed SMTP deliveries. A retry of an accepted
+/// IMAP revision must not redeliver it, even after restarting the app.
 public final class SentMessageLedger: @unchecked Sendable {
     private let lock = NSLock()
     private let defaults: UserDefaults
@@ -866,8 +927,21 @@ public final class SentMessageLedger: @unchecked Sendable {
         "sentMessageLedger.inFlight.\(accountID)"
     }
 
-    func contains(draftID: String, accountID: BrevAccount.ID) -> Bool {
-        lock.withLock { load(accountID: accountID).contains(draftID) }
+    // A local save can reuse a UID. Use the same revision as the send queue
+    // so a new submission is distinct from a retry of the original.
+    private static func receiptID(_ draftID: String, revision: Data?) -> String {
+        guard let revision else { return draftID }
+        return "\(draftID)#rev:\(revision.base64EncodedString())"
+    }
+
+    func contains(draftID: String, accountID: BrevAccount.ID, revision: Data? = nil) -> Bool {
+        lock.withLock {
+            let ids = load(accountID: accountID)
+            // Older receipts stored only the stable ID. Keep their duplicate protection.
+            if ids.contains(draftID) { return true }
+            guard let revision else { return ids.contains { $0.hasPrefix("\(draftID)#rev:") } }
+            return ids.contains(Self.receiptID(draftID, revision: revision))
+        }
     }
 
     func containsRecipient(
@@ -885,11 +959,12 @@ public final class SentMessageLedger: @unchecked Sendable {
         }
     }
 
-    func record(draftID: String, accountID: BrevAccount.ID) {
+    func record(draftID: String, accountID: BrevAccount.ID, revision: Data? = nil) {
+        let receipt = Self.receiptID(draftID, revision: revision)
         lock.withLock {
             var ids = load(accountID: accountID)
-            ids.removeAll { $0 == draftID }
-            ids.append(draftID)
+            ids.removeAll { $0 == receipt }
+            ids.append(receipt)
             if ids.count > maxEntries {
                 ids.removeFirst(ids.count - maxEntries)
             }

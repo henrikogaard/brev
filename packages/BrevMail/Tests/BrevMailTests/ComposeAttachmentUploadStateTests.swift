@@ -93,6 +93,13 @@ struct ComposeAttachmentUploadStateTests {
         ) == ["inline-1", "shared", "regular-1"])
     }
 
+    @Test("Surviving files and inline images keep draft order ahead of new attachments")
+    func preservesRestoredOrder() {
+        #expect(ComposeAttachmentUploadState.mergedAttachmentIDs(
+            inline: ["a", "z"], regular: ["file", "new", "a"], preserving: ["file", "z", "removed", "a"]
+        ) == ["file", "z", "a", "new"])
+    }
+
     @Test("staged inline attachment IDs stay scoped to their mailbox source")
     func stagedInlineAttachmentIDsStayScopedToSource() {
         let sourceA = MailSourceID(accountID: "account-a", mailboxID: "mailbox-a")

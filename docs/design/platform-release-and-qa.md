@@ -12,9 +12,31 @@ Brev enforces architectural and privacy invariants mechanically in CI and local 
 | **Strict Lint** | `scripts/lint.sh` / `swiftlint --strict` | No literal colors in views, no banned telemetry imports, SwiftLint self-tests |
 | **Privacy Audit** | `scripts/privacy-audit.sh` | Zero telemetry imports/artifacts, no Realm in views, no secret/body logging, defaults-off checks synced with [PRIVACY.md](../../PRIVACY.md) and [privacy-and-security.md](privacy-and-security.md) |
 | **OpenPGP Retirement** | `scripts/test-openpgp-retired.sh` | Ensures retired OpenPGP code/docs do not reappear |
-| **Build & Snapshot CI** | `.github/workflows/build.yml` | Reproducible Tuist projects, `BrevMacOS` + `BrevIOS` builds, all SPM test suites, macOS 26+ and iOS snapshot comparisons |
+| **Build CI** | `.github/workflows/build.yml` | Reproducible Tuist projects, `BrevMacOS` + `BrevIOS` builds with Xcode 16.4, all SPM test suites except pixel suites, iOS Simulator layout and behavior suites |
 
 *(The former `adr-required` protected-path CI gate is retired. Update the matching doc in `docs/design/` when architecture, privacy, or protocols actually change.)*
+
+### Snapshot and SDK review (non-blocking)
+
+`.github/workflows/snapshot-review.yml` reports on pull requests and does not
+gate them. A red job needs a look at its log and images, but it does not fail
+the workflow run, Nightly or a release. The jobs start when no Build job for the
+same commit is waiting for a runner, use at most two macOS runners at a time and
+stop when the pull request closes.
+
+| Job | Runner | What it reports |
+| --- | --- | --- |
+| macOS pixel comparison | `macos-26` | Every suite in `.github/snapshots/macos.txt` against its reference |
+| iOS pixel comparison | `xcode-27`, Xcode 27.2, iPhone 17 Pro on iOS 27.2 | Every suite in `.github/snapshots/ios.txt` against its reference |
+| Compile with the newest SDKs | `xcode-27` and `macos-26` | `BrevIOS` and `BrevMacOS` including `#if compiler(>=6.2)` branches, which Build skips |
+| iPhone UI walkthrough | `xcode-27` | `BrevIOSUITests` on synthetic mail, with screenshots, accessibility trees and audit findings |
+
+The pixel jobs never record. They upload expected, actual and difference images
+and fail when a listed suite runs no tests. `macos.txt` is also the list of
+suites that Build skips on hosts older than macOS 26, so a suite cannot be
+skipped there without being compared here. The comparisons become a gate after
+the maintainer has accepted or corrected each remaining mismatch. See
+[iOS snapshot baseline policy](../qa/ios-snapshot-baselines.md).
 
 ### BrevMail Release guard
 
@@ -27,8 +49,8 @@ The normal test target includes this directory recursively.
 
 Re-run the BrevMail job to compile the full Release test module. Pushes to
 `main`, unknown events, local builds and the separate navigation profile use
-the full target. The iOS Release launch and compose tests also keep the full
-target, including on hosts too old for the iOS 27 pixel baselines.
+the full target. The iOS Release launch, compose and reader layout tests also
+keep the full target.
 
 ## Distribution & Release Rings
 
@@ -53,4 +75,5 @@ target, including on hosts too old for the iOS 27 pixel baselines.
 
 - **Daily-driver protection (Hard Rule):** All local development and QA builds use `script/build_and_run.sh`'s dated Test identity (`Brev Test (YYYY-MM-DD).app`) and never replace or kill `/Applications/Brev.app`. Only an explicit `--release-main --live` run from clean `origin/main` updates `/Applications/Brev.app`.
 - **Strict isolated mock (`--isolated-mock`):** Runs under a fresh per-run UUID bundle ID, pure App Sandbox entitlement (zero network, zero App Group, zero Contacts/Calendar), in-memory mock stores, and a private container so automated/UI tests cannot touch real user data.
-- **Content-QA mock (`--isolated-mock-content-qa`):** Explicitly adds `network.client` and `files.user-selected.read-only` to the isolated UUID sandbox for native WebKit body and attachment-picker verification while still blocking App Groups, broad filesystem access, and live mail accounts.
+- **Content-QA mock (`--isolated-mock-content-qa`):** Adds `network.client`, `files.user-selected.read-only` and `print` to the isolated UUID sandbox for WebKit, attachment picker and print preview checks. App Groups, broad filesystem access and live accounts remain blocked. The normal macOS app also needs `com.apple.security.print` for the system print dialog.
+- **iPhone UI walkthrough:** `BrevIOSUITests` launches the app with `BREV_USE_MOCK=1`. With `BREV_MOCK_ATTACHED_DRAFT=1` the demo account also starts with one synthetic draft that has a file, because the system file picker is empty on a new simulator.

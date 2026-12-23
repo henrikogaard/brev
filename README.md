@@ -117,8 +117,8 @@ All screenshots use fictional data.
   and `NSToolbar`, keyboard shortcuts on every common action, hover
   states, translucent sidebar, drag-and-drop, Quick Look on
   attachments.
-- iOS app, modern SwiftUI: a dedicated reader on narrow screens, split
-  views on wider screens and alternate app icons.
+- iOS app, modern SwiftUI: a dedicated reader on narrow screens and split
+  views on wider screens.
 - Shared `BrevDesign` package (cards, toasts/snackbars, tooltips,
   skeletons, inline status banners) used by both targets.
 
@@ -338,13 +338,15 @@ All screenshots use fictional data.
   labels, history synchronization, search, drafts, send-as identities, and
   provider errors behind the same `MailBackend` interface.
 - Microsoft Graph supports Microsoft 365 and Exchange Online mail,
-  including server search, delta sync, attachments, drafts and sending.
+  including server search, delta sync, attachments, drafts and sending. It is
+  covered by automated tests but not yet tested against a live account.
 - `JMAPBackend` (`BrevJMAP`, macOS and iOS): native RFC 8620 / RFC 8621 JMAP
   adapter for Fastmail, Stalwart, Cyrus, and other standards-compliant JMAP
   servers, with HTTPS session discovery (`/.well-known/jmap` or explicit
   session URL), Keychain-backed Bearer/API token or OAuth 2.0 auth, batched
   queries and server search, delta sync (`Mailbox/changes` + `Email/changes`),
-  `EventSource` SSE updates, and drafts/attachments/sending.
+  `EventSource` SSE updates, and drafts/attachments/sending. It is covered by
+  automated tests but not yet tested against a live server.
 - `MockBackend`: two preview mailboxes with distinct folder/message
   stores, mailbox-change events, draft persistence with attachment
   bytes, demo calendar invite, useful Trash/Sent semantics. App demo and
@@ -526,12 +528,12 @@ embedded widgets and shared attachment handoff are disabled. Local environment
 files and OAuth build values are ignored. Ordinary `--mock` is **not** this
 isolation guarantee.
 
-Only with explicit approval for body/attachment QA, select
+Only with explicit approval for body, attachment or print preview QA, select
 `--isolated-mock-content-qa` instead (ADR-0092). It retains every UUID/mock/data
-guard, but adds network-client and user-selected-file read-only permissions.
+guard and adds outbound network access, read-only access to files you select, and printing.
 This profile no longer has an OS-level outbound-network block. Remote message
 content remains blocked by default; use generated picker fixtures only, never
-live accounts or personal files. The strict flag and release signing are unchanged.
+live accounts or personal files. Cancel the print dialog after inspecting the preview.
 
 Use `--build-only` to verify the generated bundle and empty sandbox location
 before launching it explicitly. The command prints that build's exact identity

@@ -39,7 +39,7 @@ public struct GooglePeopleContactSync: Sendable {
     )!
     /// Fields the shared contact model reads. Photos ship URL references
     /// only — image bytes are never fetched during sync.
-    private static let personFields =
+    static let personFields =
         "names,nicknames,emailAddresses,phoneNumbers,organizations,"
             + "addresses,biographies,photos,memberships,metadata,"
             + "birthdays,events,urls"
@@ -73,7 +73,7 @@ public struct GooglePeopleContactSync: Sendable {
             case 200:
                 let page = try parsePage(data)
                 for person in page.people {
-                    mapPerson(person, source: source, into: &result)
+                    Self.mapPerson(person, sourceID: source.id, into: &result)
                 }
                 if let next = page.nextPageToken, !next.isEmpty {
                     pageToken = next
@@ -161,12 +161,18 @@ public struct GooglePeopleContactSync: Sendable {
 
     private func parsePage(_ data: Data) throws -> Page {
         guard let object = try? JSONSerialization.jsonObject(with: data),
-              let page = object as? [String: Any]
+              let page = object as? [String: Any], page["error"] == nil,
+              page["connections"] != nil || page["nextSyncToken"] != nil || page["nextPageToken"] != nil,
+              let entries = (page["connections"] ?? []) as? [[String: Any]],
+              entries
+              .allSatisfy({ ($0["resourceName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }),
+              page["nextPageToken"] == nil || page["nextPageToken"] is String,
+              page["nextSyncToken"] == nil || page["nextSyncToken"] is String
         else {
             throw PIMContactSyncError.invalidResponse
         }
         return Page(
-            people: page["connections"] as? [[String: Any]] ?? [],
+            people: entries,
             nextPageToken: page["nextPageToken"] as? String,
             nextSyncToken: page["nextSyncToken"] as? String
         )
@@ -174,11 +180,19 @@ public struct GooglePeopleContactSync: Sendable {
 
     // MARK: - Person mapping
 
+    /// The contact in a person resource that was read with `personFields`,
+    /// or nil when a sync would leave it out.
+    static func contact(from person: [String: Any], sourceID: PIMSource.ID) -> PIMContact? {
+        var result = PIMContactSyncResult(isFullSnapshot: false)
+        mapPerson(person, sourceID: sourceID, into: &result)
+        return result.contacts.first
+    }
+
     /// Maps one People person resource into the shared model. Deleted
     /// entries carry only identity — they become tombstones.
-    private func mapPerson(
+    private static func mapPerson(
         _ person: [String: Any],
-        source: PIMSource,
+        sourceID: PIMSource.ID,
         into result: inout PIMContactSyncResult
     ) {
         guard let resourceName = person["resourceName"] as? String,
@@ -203,10 +217,10 @@ public struct GooglePeopleContactSync: Sendable {
         result.contacts.append(
             PIMContact(
                 id: PIMContact.makeID(
-                    sourceID: source.id,
+                    sourceID: sourceID,
                     providerItemKey: resourceName
                 ),
-                sourceID: source.id,
+                sourceID: sourceID,
                 collectionID: nil,
                 providerItemKey: resourceName,
                 providerVersion: person["etag"] as? String,
@@ -236,7 +250,7 @@ public struct GooglePeopleContactSync: Sendable {
                     person["urls"] as? [[String: Any]]
                 ),
                 photoURL: Self.mapPhoto(person),
-                groupKeys: Self.mapGroupKeys(person),
+                groupKeys: Self.groupKeys(in: person),
                 rawPayload: Self.rawPayload(for: person),
                 providerUpdatedAt: Self.mapUpdateTime(metadata)
             )
@@ -353,7 +367,8 @@ public struct GooglePeopleContactSync: Sendable {
         return nil
     }
 
-    private static func mapGroupKeys(_ person: [String: Any]) -> [String] {
+    /// The resource names of the contact groups in a person resource.
+    static func groupKeys(in person: [String: Any]) -> [String] {
         (person["memberships"] as? [[String: Any]] ?? [])
             .compactMap {
                 ($0["contactGroupMembership"] as? [String: Any])?[

@@ -17,6 +17,7 @@ import Foundation
 import Testing
 #if os(iOS)
 import QuickLook
+import SwiftUI
 import UIKit
 #endif
 
@@ -172,44 +173,245 @@ struct IOSAttachmentShareTests {
         controller.quickLookURL = nil
         await controller.run(.open, attachment: attachment, context: context)
         #expect(controller.quickLookURL == url)
-        await controller.run(.share, attachment: attachment, context: context)
-        let pending = try #require(controller.pendingShare)
-        defer { controller.finishShare(pending) }
-        #expect(try Data(contentsOf: pending.fileURL) == image)
         #expect(controller.error == nil)
+
+        let card = Card(filename: "PastedGraphic-2.png", type: "image/png", bytes: image)
+        let reader = Screen()
+        let window = card.show(on: reader)
+        defer { window.isHidden = true }
+        let share = card.run(.share)
+        try await waitUntil { reader.above != nil }
+        #expect(try card.stagedFiles().map { try Data(contentsOf: $0) } == [image])
+        #expect(try close(reader.above) == .share)
+        await share.value
+        #expect(card.controller.error == nil)
+    }
+
+    @Test("Share keeps the file while its sheet is open, also after the user backs out of an app", arguments: [true, false])
+    @MainActor
+    func share(isCompleted: Bool) async throws {
+        let card = Card(filename: "Shared \(isCompleted).pdf")
+        let reader = Screen()
+        let window = card.show(on: reader)
+        defer { window.isHidden = true }
+
+        let share = card.run(.share)
+        try await waitUntil { reader.above != nil }
+        let sheet = try #require(reader.above as? UIActivityViewController)
+        await card.run(.share).value
+        #expect(reader.requests == 1, "A second tap asks for another sheet")
+
+        card.selection.messageID = "msg-2"
+        card.controller.cancelActiveDownload()
+        sheet.completionWithItemsHandler?(.mail, false, nil, nil)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(try card.stagedFiles().map { try Data(contentsOf: $0) } == [card.bytes], "The open sheet still needs the file")
+
+        sheet.completionWithItemsHandler?(isCompleted ? .mail : nil, isCompleted, nil, nil)
+        await share.value
+        #expect(try card.stagedFiles().isEmpty)
+        #expect(card.controller.saveToast == nil)
+        #expect(card.controller.error == nil)
+    }
+
+    /// How the question where to save a file ends.
+    enum SaveEnding: CaseIterable, Sendable { case saved, savedAfterReaderChange, cancelled, swipedAway }
+
+    @Test("Save asks where to put the file, and says it is saved only when it is", arguments: SaveEnding.allCases)
+    @MainActor
+    func save(ending: SaveEnding) async throws {
+        let card = Card(filename: "Receipt \(ending).pdf")
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let root = UIHostingController(rootView: AnyView(MessageAttachmentsSection(
+            attachments: [card.attachment], controller: card.controller, context: card.context, driveAvailable: false
+        )))
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await waitUntil { card.controller.window === window }
+
+        let save = card.run(.save)
+        // The system opens the picker after a moment.
+        try await waitUntil { root.presentedViewController is UIDocumentPickerViewController }
+        let picker = try #require(
+            root.presentedViewController as? UIDocumentPickerViewController,
+            "The system does not ask where to save the file"
+        )
+        #expect(try card.stagedFiles().map { try Data(contentsOf: $0) } == [card.bytes])
+        #expect(card.controller.saveToast == nil)
+        try await waitUntil { !card.controller.isBusy }
+
+        let place = URL(fileURLWithPath: "/chosen/My receipt.pdf")
+        switch ending {
+        case .saved:
+            picker.delegate?.documentPicker?(picker, didPickDocumentsAt: [place])
+        case .savedAfterReaderChange:
+            card.selection.messageID = "msg-2"
+            card.controller.cancelActiveDownload()
+            root.rootView = AnyView(EmptyView())
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(try card.stagedFiles().count == 1, "The open picker still needs the file")
+            picker.delegate?.documentPicker?(picker, didPickDocumentsAt: [place])
+        case .cancelled:
+            picker.delegate?.documentPickerWasCancelled?(picker)
+        case .swipedAway:
+            let presentation = try #require(picker.presentationController)
+            try await waitUntil { presentation.delegate === picker.delegate }
+            presentation.delegate?.presentationControllerDidDismiss?(presentation)
+        }
+        await save.value
+        let isSaved = ending == .saved || ending == .savedAfterReaderChange
+        #expect(card.controller.saveToast?.contains("My receipt.pdf") == (isSaved ? true : nil))
+        #expect(card.controller.error == nil)
+        #expect(try card.stagedFiles().isEmpty)
+    }
+
+    @Test("Save and Share wait for a moving sheet, try again when iOS ignores them, and take turns", arguments: [
+        [.save, .share], [.share, .save]
+    ] as [[MessageAttachmentActionKind]])
+    @MainActor
+    func takeTurns(actions: [MessageAttachmentActionKind]) async throws {
+        let (first, second) = (Card(filename: "First \(actions[0]).pdf"), Card(filename: "Second \(actions[1]).pdf"))
+        let (reader, sheet) = (Screen(), Screen())
+        let window = first.show(on: reader)
+        defer { window.isHidden = true }
+        second.controller.window = window
+        reader.above = sheet
+        sheet.isMoving = true
+        sheet.requestsToIgnore = 1
+
+        let firstRun = first.run(actions[0])
+        try await waitUntil { try first.stagedFiles().count == 1 }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(sheet.requests == 0, "The sheet still moves")
+
+        sheet.isMoving = false
+        try await waitUntil { sheet.above != nil }
+        #expect(sheet.requests == 2)
+
+        let secondRun = second.run(actions[1])
+        try await waitUntil { try second.stagedFiles().count == 1 }
+        #expect(try close(sheet.above) == actions[0])
+        await firstRun.value
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(sheet.requests == 2, "The first one is still on screen")
+
+        sheet.above = nil
+        try await waitUntil { sheet.above != nil }
+        #expect(try close(sheet.above) == actions[1])
+        await secondRun.value
+        for card in [first, second] {
+            #expect(try card.stagedFiles().isEmpty)
+            #expect(card.controller.saveToast == nil)
+            #expect(card.controller.error == nil)
+        }
+        #expect(reader.requests == 0)
+    }
+
+    @Test("A sheet that could not open yet never shows up over another message", arguments: [
+        MessageAttachmentActionKind.save, .share
+    ])
+    @MainActor
+    func waitingEndsWithMessage(action: MessageAttachmentActionKind) async throws {
+        let card = Card(filename: "Waiting \(action).pdf")
+        let (reader, sheet) = (Screen(), Screen())
+        let window = card.show(on: reader)
+        defer { window.isHidden = true }
+        reader.above = sheet
+        sheet.isMoving = true
+
+        let run = card.run(action)
+        try await waitUntil { try card.stagedFiles().count == 1 }
+        #expect(card.controller.isBusy)
+        card.selection.messageID = "msg-2"
+        card.controller.cancelActiveDownload()
+        await run.value
+        sheet.isMoving = false
+        try await Task.sleep(for: .milliseconds(500))
+
+        #expect(sheet.requests == 0)
+        #expect(try card.stagedFiles().isEmpty)
+        #expect(card.controller.saveToast == nil)
+        #expect(!card.controller.isBusy)
+    }
+
+    /// One attachment and the reader that shows it.
+    @MainActor
+    private final class Card {
+        @MainActor
+        final class Selection { var messageID: MessageHeader.ID = "msg-1" }
+
+        let controller = MessageAttachmentController()
+        let selection = Selection()
+        let bytes: Data
+        let attachment: BrevBackend.Attachment
+        let context: MessageAttachmentController.Context
+
+        init(filename: String, type: String = "application/pdf", bytes: Data = Data("%PDF-1.4".utf8)) {
+            self.bytes = bytes
+            attachment = .init(id: "att-3", name: filename, mimeType: type,
+                               sizeBytes: bytes.count, resource: "res-3")
+            context = .init(messageID: "msg-1", sourceID: nil, isWorkBlocked: false,
+                            download: { [bytes] _ in bytes },
+                            currentSelection: { [selection] in (nil, selection.messageID) })
+        }
+
+        func run(_ action: MessageAttachmentActionKind) -> Task<Void, Never> {
+            Task { await controller.run(action, attachment: attachment, context: context) }
+        }
+
+        /// Puts the attachment in a window that shows `screen`.
+        func show(on screen: UIViewController) -> UIWindow {
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+            window.rootViewController = screen
+            controller.window = window
+            return window
+        }
+
+        /// The temporary copies of this attachment.
+        func stagedFiles() throws -> [URL] {
+            let root = AttachmentShareStaging.defaultShareStagingRoot
+            return try FileManager.default.subpathsOfDirectory(atPath: root.path)
+                .filter { ($0 as NSString).lastPathComponent == attachment.name }
+                .map { root.appendingPathComponent($0) }
+        }
+    }
+
+    /// Stands in for what is on screen, because UIKit doesn't open sheets all the way in a test without an app.
+    private final class Screen: UIViewController {
+        var above: UIViewController?
+        var isMoving = false
+        var requestsToIgnore = 0
+        private(set) var requests = 0
+
+        override var presentedViewController: UIViewController? { above }
+        override var isBeingPresented: Bool { isMoving }
+
+        override func present(_ controller: UIViewController, animated _: Bool, completion _: (() -> Void)? = nil) {
+            requests += 1
+            if requests > requestsToIgnore { above = controller }
+        }
+    }
+
+    /// Closes the system's sheet without choosing anything, and tells what it was for.
+    @MainActor
+    private func close(_ sheet: UIViewController?) throws -> MessageAttachmentActionKind {
+        if let share = sheet as? UIActivityViewController {
+            share.completionWithItemsHandler?(nil, false, nil, nil)
+            return .share
+        }
+        let picker = try #require(sheet as? UIDocumentPickerViewController, "The system's sheet is not open")
+        picker.delegate?.documentPickerWasCancelled?(picker)
+        return .save
+    }
+
+    @MainActor
+    private func waitUntil(_ isDone: () throws -> Bool) async throws {
+        for _ in 0 ..< 1800 {
+            if (try? isDone()) == true { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        Issue.record("Nothing happened for 90 seconds")
     }
     #endif
-
-    @Test("MessageAttachmentController stages attachment for Share and cleans up on finishShare")
-    @MainActor
-    func controllerShareLifecycle() async throws {
-        let controller = MessageAttachmentController()
-        let attachment = Attachment(
-            id: "att-1",
-            name: "receipt",
-            mimeType: "application/pdf",
-            sizeBytes: 12,
-            resource: "res-1"
-        )
-        let expectedData = Data("%PDF-1.4".utf8)
-        let context = MessageAttachmentController.Context(
-            messageID: "msg-1",
-            sourceID: nil,
-            isWorkBlocked: false,
-            download: { _ in expectedData },
-            currentSelection: { (nil, "msg-1") }
-        )
-
-        await controller.run(.share, attachment: attachment, context: context)
-
-        let pending = try #require(controller.pendingShare)
-        #expect(pending.fileURL.lastPathComponent == "receipt.pdf")
-        #expect(try Data(contentsOf: pending.fileURL) == expectedData)
-        #expect(!controller.isBusy)
-        #expect(controller.error == nil)
-
-        controller.finishShare(pending)
-        #expect(controller.pendingShare == nil)
-        #expect(!FileManager.default.fileExists(atPath: pending.fileURL.path))
-    }
 }

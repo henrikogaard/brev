@@ -49,7 +49,7 @@ struct BrevApp: App {
     @State private var sessionRestoreAttempted = false
     @State private var didStartWithoutAccounts = false
     @State private var isShowingPrivacyOnboardingSheet = false
-    @State private var settingsMailboxContext = SettingsMailboxContext()
+    @State private var settingsMailboxContextStore = SettingsMailboxContextStore()
     @State private var isShowingAddAccountSheet = false
     @State private var showRestoreErrorAlert = false
     /// Hoisted so brev://event deep links can reveal a record in the
@@ -61,6 +61,10 @@ struct BrevApp: App {
     /// Hoisted so brev://task deep links can reveal a record in the
     /// shared instance (#12); the Tasks view renders this model.
     @State private var tasksBrowsingModel: TasksBrowsingModel
+    @State private var calendarEditingModel: CalendarEditingModel
+    @State private var tasksEditingModel: TasksEditingModel
+    @State private var senderContactActions: MailSenderContactActions
+    @State private var inviteReconciler: CalendarInviteReconciler
     private let browserLinkOpener = BrowserLinkOpener()
 
     init() {
@@ -94,6 +98,41 @@ struct BrevApp: App {
                 taskSyncService: session.pimTaskSyncService
             )
         )
+        _calendarEditingModel = State(
+            initialValue: CalendarEditingModel(
+                writeService: session.pimEventWriteService,
+                coordinator: session.pimSourceCoordinator,
+                collectionService: session.pimCollectionService,
+                driveFeature: session.googleDriveFeature
+            )
+        )
+        _tasksEditingModel = State(
+            initialValue: TasksEditingModel(
+                writeService: session.pimTaskWriteService,
+                coordinator: session.pimSourceCoordinator,
+                collectionService: session.pimCollectionService
+            )
+        )
+        _senderContactActions = State(
+            initialValue: MailSenderContactActions(
+                coordinator: session.pimSourceCoordinator,
+                contactSyncService: session.pimContactSyncService,
+                collectionService: session.pimCollectionService,
+                editing: ContactsEditingModel(
+                    writeService: session.pimContactWriteService,
+                    coordinator: session.pimSourceCoordinator,
+                    collectionService: session.pimCollectionService
+                )
+            )
+        )
+        _inviteReconciler = State(
+            initialValue: CalendarInviteReconciler(
+                coordinator: session.pimSourceCoordinator,
+                eventSyncService: session.pimEventSyncService,
+                collectionService: session.pimCollectionService,
+                writeService: session.pimEventWriteService
+            )
+        )
     }
 
     private func openOrganizerSettings(_ section: SettingsSection) {
@@ -114,7 +153,7 @@ struct BrevApp: App {
             pushesInitialSection: settingsPushesInitialSection,
             initialAccounts: session.visibleBackends.map(\.account),
             initialCurrentAccountID: session.backend?.account.id,
-            mailboxContext: settingsMailboxContext,
+            mailboxContext: settingsMailboxContextStore.context,
             backendProvider: { accountID in session.backends[accountID] },
             pimSourceCoordinator: session.pimSourceCoordinator,
             pimCollectionService: session.pimCollectionService,
@@ -171,6 +210,8 @@ struct BrevApp: App {
 
     var body: some Scene {
         WindowGroup(for: ReaderCommandWindowPayload.self) { $readerCommandHandoff in
+            let linkPresenter = session.signInCodeNotificationPresenter
+            let pendingLink = linkPresenter.pendingLinkConfirmation
             Group {
                 if AppSessionRestorePresentationPolicy.shouldShowMailboxRoot(
                     visibleBackendCount: session.visibleBackends.count,
@@ -182,7 +223,6 @@ struct BrevApp: App {
                         aiBackends: session.aiBackends,
                         aiBackendsGeneration: session.aiBackendsGeneration,
                         onDeviceThreadTriageStore: session.onDeviceThreadTriageStore,
-                        onSignOut: { await session.signOut() },
                         onChangeTheme: { newTheme in
                             session.theme = newTheme
                         },
@@ -197,7 +237,7 @@ struct BrevApp: App {
                             }
                             isShowingAddAccountSheet = true
                         },
-                        onSettingsMailboxContextChange: { settingsMailboxContext = $0 },
+                        onSettingsMailboxContextChange: { settingsMailboxContextStore.update($0) },
                         signatureContextProvider: { account in
                             AppSessionFactory.composeSignatureContext(for: account)
                         },
@@ -220,33 +260,10 @@ struct BrevApp: App {
                         pimSyncScheduler: session.pimSyncScheduler,
                         localBackend: session.localBackend,
                         onLocalFoldersChanged: { session.refreshLocalFolders() },
-                        calendarEditing: CalendarEditingModel(
-                            writeService: session.pimEventWriteService,
-                            coordinator: session.pimSourceCoordinator,
-                            collectionService: session.pimCollectionService,
-                            driveFeature: session.googleDriveFeature
-                        ),
-                        taskEditing: TasksEditingModel(
-                            writeService: session.pimTaskWriteService,
-                            coordinator: session.pimSourceCoordinator,
-                            collectionService: session.pimCollectionService
-                        ),
-                        senderContactActions: MailSenderContactActions(
-                            coordinator: session.pimSourceCoordinator,
-                            contactSyncService: session.pimContactSyncService,
-                            collectionService: session.pimCollectionService,
-                            editing: ContactsEditingModel(
-                                writeService: session.pimContactWriteService,
-                                coordinator: session.pimSourceCoordinator,
-                                collectionService: session.pimCollectionService
-                            )
-                        ),
-                        inviteReconciler: CalendarInviteReconciler(
-                            coordinator: session.pimSourceCoordinator,
-                            eventSyncService: session.pimEventSyncService,
-                            collectionService: session.pimCollectionService,
-                            writeService: session.pimEventWriteService
-                        ),
+                        calendarEditing: calendarEditingModel,
+                        taskEditing: tasksEditingModel,
+                        senderContactActions: senderContactActions,
+                        inviteReconciler: inviteReconciler,
                         driveFeature: session.googleDriveFeature,
                         spotlightIndexer: session.spotlightIndexer,
                         agentMemoryStore: session.agentMemoryStore,
@@ -315,31 +332,26 @@ struct BrevApp: App {
                     "One or more accounts couldn't be restored. Open Settings → Accounts to update credentials or remove the affected account."
                 )
             }
-            .alert(
-                session.signInCodeNotificationPresenter.pendingLinkConfirmation?.alertTitle ?? "",
-                isPresented: Binding(
-                    get: { session.signInCodeNotificationPresenter.pendingLinkConfirmation != nil },
-                    set: { isPresented in
-                        if !isPresented {
-                            session.signInCodeNotificationPresenter.clearPendingLinkConfirmation()
+            .alert(item: Binding<SignInCodeLinkConfirmation?>(
+                get: { pendingLink },
+                set: { value in
+                    guard value == nil, let id = pendingLink?.id else { return }
+                    // SwiftUI can reset the binding before dispatching the button action.
+                    Task { @MainActor in linkPresenter.clearPendingLinkConfirmation(id: id) }
+                }
+            )) { confirmation in
+                Alert(
+                    title: Text(confirmation.alertTitle),
+                    message: Text(confirmation.alertMessage),
+                    primaryButton: .default(Text(confirmation.openButtonTitle)) {
+                        linkPresenter.openConfirmedLink(confirmation) { url in
+                            _ = browserLinkOpener.open(url)
                         }
+                    },
+                    secondaryButton: .cancel(Text(confirmation.cancelButtonTitle)) {
+                        linkPresenter.clearPendingLinkConfirmation(id: confirmation.id)
                     }
-                ),
-                presenting: session.signInCodeNotificationPresenter.pendingLinkConfirmation
-            ) { confirmation in
-                Button(confirmation.openButtonTitle) {
-                    if let url = confirmation.destinationURL {
-                        _ = browserLinkOpener.open(url)
-                        let presenter = session.signInCodeNotificationPresenter
-                        Task { await presenter.noteLinkOpened(confirmation) }
-                    }
-                    session.signInCodeNotificationPresenter.clearPendingLinkConfirmation()
-                }
-                Button(confirmation.cancelButtonTitle, role: .cancel) {
-                    session.signInCodeNotificationPresenter.clearPendingLinkConfirmation()
-                }
-            } message: { confirmation in
-                Text(confirmation.alertMessage)
+                )
             }
             // While Settings is open it presents the add-account sheet itself.
             .sheet(isPresented: Binding(
@@ -451,14 +463,17 @@ struct BrevApp: App {
             .onChange(of: scenePhase) { _, newPhase in
                 switch newPhase {
                 case .active:
-                    // Foreground: cancel any pending background-refresh request and
-                    // let the foreground MailFetchScheduler drive refreshes instead.
+                    // Foreground: cancel any pending background-refresh request,
+                    // resume PIM ticks, and let the foreground scheduler drive refreshes.
                     BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: BrevBackgroundRefreshCoordinator.taskIdentifier)
+                    session.pimSyncScheduler.resumeAfterWake()
                     session.signInCodeNotificationPresenter.pruneExpired()
                 case .background:
-                    // Background: flush deferred cache writes before suspension
-                    // (disconnect() never runs), keep the delegate's backend list
-                    // current, then schedule the next background refresh window.
+                    // Background: suspend periodic PIM ticks, flush deferred cache
+                    // writes before suspension (disconnect() never runs), keep the
+                    // delegate's backend list current, then schedule the next
+                    // background refresh window.
+                    session.pimSyncScheduler.suspendForSleep()
                     Task { await session.flushLocalCaches() }
                     BrevIOSAppDelegate.currentBackends = session.visibleBackends
                     BrevBackgroundRefreshCoordinator.scheduleNextRefresh()
@@ -847,11 +862,15 @@ extension AppSession {
                     makeLocalSearchIndex(accountID: accountID)
                 },
                 makeDemoBackend: {
-                    MockBackend(
+                    let mock = MockBackend(
                         capabilities: .full.union(.smtpOAuth),
                         persistenceDirectory: applicationSupportURL
                             .appendingPathComponent("Brev/MockScheduledSends/Demo", isDirectory: true)
                     )
+                    if MockBackend.isAttachedDraftRequested {
+                        Task { _ = try? await mock.saveAttachedDraft() }
+                    }
+                    return mock
                 },
                 googleOAuthAccountProvisioningCoordinator: { result in
                     let connected = try await gmailConnector.provision(result)

@@ -46,7 +46,8 @@ public enum IsolatedMockConfiguration {
         case "strict": break
         case "content-qa":
             expected.formUnion([
-                "com.apple.security.network.client", "com.apple.security.files.user-selected.read-only"
+                "com.apple.security.network.client", "com.apple.security.files.user-selected.read-only",
+                "com.apple.security.print"
             ])
         default: return false
         }

@@ -381,7 +381,7 @@ public struct MessageListView: View {
                 if !newValue { triageStore?.clearAll() }
                 rebuildProactiveTriageThreadIndex()
             }
-            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: .brevSignInCodeSettingsDidChange)) { _ in
                 let latest = SignInCodeSettings.load(from: .standard)
                 if latest != signInCodeSettings {
                     signInCodeSettings = latest
@@ -420,7 +420,10 @@ public struct MessageListView: View {
     private var workflowObservedContent: some View {
         let presentation = presentationSnapshot
         MailRenderStage { mailboxContent(presentation: presentation) }
-            .task(id: reloadKey) {
+            .task(id: reloadKey) { [reloadKey] in
+                // A superseded task must not claim the new generation and
+                // prevent its replacement from starting the same request.
+                guard !Task.isCancelled, reloadKey == self.reloadKey else { return }
                 // A reload that finds a selection means an action (or a refresh) consumed it,
                 // so selection mode ends with it; an empty selection means the user has only
                 // just entered the mode.
@@ -499,12 +502,10 @@ public struct MessageListView: View {
             .onChange(of: backend.capabilities) {
                 reconcileSearchExecutionWithBackendCapabilities()
             }
-            .onChange(of: isWorkBlocked) { oldValue, newValue in
-                guard MessageListWorkResumePolicy.shouldReloadVisibleMessages(
-                    wasBlocked: oldValue,
-                    isBlocked: newValue,
-                    hasPendingReload: needsReloadAfterWorkUnblocks
-                ) else { return }
+            .onChange(of: MessageReloadReadiness.canResume(
+                isBlocked: isWorkBlocked, hasPendingReload: needsReloadAfterWorkUnblocks
+            )) { _, ready in
+                guard ready else { return }
                 needsReloadAfterWorkUnblocks = false
                 Task { await reloadVisibleMessages() }
             }
@@ -519,7 +520,7 @@ public struct MessageListView: View {
                     workflowSourceID: workflowSourceID,
                     resolveHeader: { id in headers.first(where: { $0.id == id }) },
                     isPermanentDelete: { isPermanentDelete(for: $0) },
-                    bulkSelectionCount: { navigation.bulkSelection.count },
+                    bulkDeleteConfirmation: { MailDeleteConfirmation(headers: selectedBulkHeaders, folders: allFolders) },
                     onConfirmDelete: { header in
                         // Dismissal clears dialog state before an asynchronous action can read it.
                         performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .delete))
@@ -553,6 +554,7 @@ public struct MessageListView: View {
     @ViewBuilder
     private func mailboxContent(presentation: MessageListPresentationSnapshot) -> some View {
         VStack(spacing: 0) {
+            LocalStoreRecoveryNotice()
             LegacyPinNotice()
             #if os(macOS)
             if !navigation.bulkSelection.isEmpty {
@@ -1042,14 +1044,7 @@ public struct MessageListView: View {
                     }
                 },
                 onCancel: { navigation.endSelection() },
-                onMove: {
-                    performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .move))
-                    navigation.presentedSheet = .moveTo(
-                        messageIDs: Array(navigation.bulkSelection),
-                        sourceID: sourceID,
-                        currentFolderID: folder?.id
-                    )
-                },
+                onMove: presentBulkMove,
                 onArchive: {
                     performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .archive))
                     Task { await bulkArchive() }
@@ -1213,15 +1208,8 @@ public struct MessageListView: View {
                 }
                 .disabled(isMutationActionBlocked || selectedHeaders.isEmpty)
             if !moveFolderCandidates.isEmpty {
-                Button(String(localized: "move.menu", bundle: .module)) {
-                    performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .move))
-                    navigation.presentedSheet = .moveTo(
-                        messageIDs: Array(navigation.bulkSelection),
-                        sourceID: sourceID,
-                        currentFolderID: folder?.id
-                    )
-                }
-                .disabled(isMutationActionBlocked)
+                Button(String(localized: "move.menu", bundle: .module), action: presentBulkMove)
+                    .disabled(isMutationActionBlocked)
             }
         } label: {
             Image(systemName: "ellipsis.circle")
@@ -1650,10 +1638,7 @@ public struct MessageListView: View {
                 MessageCommandPresentation.trailingSwipeActions(
                     // A row already in Archive gets no Archive action;
                     // `archiveRow` would ignore it.
-                    hasArchive: MessageRowQuickActions.canArchive(
-                        folderID: header.folderID,
-                        archiveFolderID: archiveFolder?.id
-                    ),
+                    hasArchive: offersArchive(for: header),
                     isCompact: usesCompactMessageRows
                 ),
                 id: \.self
@@ -1684,7 +1669,12 @@ public struct MessageListView: View {
                 afterAppearingAt: visibleIndex,
                 totalCount: visibleCount
             ) else { return }
-            Task { await loadMore() }
+            // Several rows near the end appear at once. Only the page they asked for may load.
+            let token = nextPageToken
+            Task {
+                guard token == nextPageToken else { return }
+                await loadMore()
+            }
         }
         .onDisappear {
             triageViewportTracker.rowDisappeared(
@@ -1931,10 +1921,8 @@ public struct MessageListView: View {
     private func swipeMoreActionButtons(for header: MessageHeader) -> some View {
         let menu = contextMenuPresentation(for: header)
         ForEach(
-            MessageCommandPresentation.swipeMoreActions(
-                hasArchive: MessageRowQuickActions.canArchive(folderID: header.folderID, archiveFolderID: archiveFolder?.id)
-            )
-            .compactMap { menu.action($0) },
+            MessageCommandPresentation.swipeMoreActions(hasArchive: offersArchive(for: header))
+                .compactMap { menu.action($0) },
             id: \.action
         ) { action in
             messageContextMenuButton(action, for: header)
@@ -2033,9 +2021,7 @@ public struct MessageListView: View {
     private func rowQuickActions(for header: MessageHeader) -> MessageRowQuickActions? {
         #if os(macOS)
         MessageRowQuickActions(
-            actions: MessageRowQuickActions.available(
-                canArchive: MessageRowQuickActions.canArchive(folderID: header.folderID, archiveFolderID: archiveFolder?.id)
-            ),
+            actions: MessageRowQuickActions.available(canArchive: offersArchive(for: header)),
             isEnabled: !isMutationActionBlocked
         ) { action in
             performRowQuickAction(action, for: header)
@@ -2659,7 +2645,34 @@ public struct MessageListView: View {
         }
     }
 
-    // MARK: - Bulk archive
+    // MARK: - Filing
+
+    /// Swipe and hover leave Archive out for a draft that exists only on this device;
+    /// menus show it disabled.
+    private func offersArchive(for header: MessageHeader) -> Bool {
+        !header.isOnlyOnThisDevice
+            && MessageRowQuickActions.canArchive(folderID: header.folderID, archiveFolderID: archiveFolder?.id)
+    }
+
+    /// Says why `targets` cannot be filed. The whole selection stays put, because moving
+    /// only a part of it would look as if every message had moved.
+    private func blocksFiling(_ targets: [MessageHeader]) -> Bool {
+        guard let message = MailFilingPolicy.blockedMessage(for: targets) else { return false }
+        mutationErrorStatus = MessageListPresentation.mutationErrorStatus(
+            for: MailBackendError.backendSpecific(message: message)
+        )
+        return true
+    }
+
+    private func presentBulkMove() {
+        guard !blocksFiling(selectedBulkHeaders) else { return }
+        performDirectMessageActionFeedback(MessageCommandPresentation.feedback(for: .move))
+        navigation.presentedSheet = .moveTo(
+            messageIDs: Array(navigation.bulkSelection),
+            sourceID: sourceID,
+            currentFolderID: folder?.id
+        )
+    }
 
     private func bulkArchive() async {
         guard let archive = archiveFolder else { return }
@@ -2670,7 +2683,12 @@ public struct MessageListView: View {
 
     private func draggablePayload(for header: MessageHeader) -> DraggableMessageID {
         let originFolderID = folder?.id ?? header.folderID
-        if navigation.bulkSelection.contains(header.id), !navigation.bulkSelection.isEmpty {
+        let isBulk = navigation.bulkSelection.contains(header.id)
+        // Every drop target rejects a payload without IDs, also in another window.
+        guard !(isBulk ? selectedBulkHeaders : [header]).contains(where: \.isOnlyOnThisDevice) else {
+            return DraggableMessageID(ids: [])
+        }
+        if isBulk {
             return DraggableMessageID(
                 ids: Array(navigation.bulkSelection),
                 sourceID: sourceID,
@@ -3459,18 +3477,31 @@ public struct MessageListView: View {
             finishFolderLoad(request)
         } catch {
             guard canApplyFolderLoadResponse(request) else { return }
-            if isSameFolder, hasLoadedFirstPage, !loadedFolderHeaders.isEmpty {
+            let savedDrafts = await MessageListLoadFailurePolicy.savedDrafts(
+                in: folder, sourceID: request.sourceID ?? workflowSourceID, backend: backend
+            )
+            guard canApplyFolderLoadResponse(request) else { return }
+            let keepsLoadedRows = isSameFolder && hasLoadedFirstPage && !loadedFolderHeaders.isEmpty
+            let rows = MessageListLoadFailurePolicy.rows(
+                loaded: keepsLoadedRows ? loadedFolderHeaders : [], savedDrafts: savedDrafts
+            )
+            if rows.isEmpty {
+                errorMessage = MessageListPresentation.loadErrorMessage(for: error)
+            } else {
                 mutationErrorStatus = MessageListFooterStatus(
                     message: MessageListPresentation.loadErrorMessage(for: error),
                     actionTitle: String(localized: "Try Again", bundle: .module)
                 )
+            }
+            if !keepsLoadedRows || rows.count > loadedFolderHeaders.count {
+                loadedFolderHeaders = rows
+                headers = rows
+                navigation.replaceCurrentFolderHeaders(navigationHeaders(for: rows))
+            }
+            if keepsLoadedRows {
                 finishFolderLoad(request)
                 return
             }
-            errorMessage = MessageListPresentation.loadErrorMessage(for: error)
-            loadedFolderHeaders = []
-            headers = []
-            navigation.replaceCurrentFolderHeaders([])
             nextPageToken = nil
             hasMore = false
             hasPagedBeyondFirstPage = false
@@ -3559,19 +3590,30 @@ public struct MessageListView: View {
         let interval = MailUIPerformanceDiagnostics.beginInterval("Message List Load More")
         defer { MailUIPerformanceDiagnostics.endInterval(interval) }
         do {
+            let knownBeforeFetch = Set(headers.map(\.id))
             let result = try await MessageListRefreshMerge.olderPage(
-                start: token, knownIDs: Set(headers.map(\.id)), visited: visitedOlderPageTokens, fallbackStart: pageReplayFallback
+                start: token, knownIDs: knownBeforeFetch, visited: visitedOlderPageTokens, fallbackStart: pageReplayFallback
             ) { cursor in
                 let page = try await messages(in: folder, pageToken: cursor)
                 guard canApplyPageResponse(request) else { throw CancellationError() }
                 return page
             }
             guard canApplyPageResponse(request) else { return }
-            let currentIDs = Set(headers.map(\.id))
+            let previousHeaders = headers
+            let currentIDs = previousHeaders.count == knownBeforeFetch.count
+                ? knownBeforeFetch
+                : Set(previousHeaders.map(\.id))
             let new = result.headers.filter { !currentIDs.contains($0.id) }
             if !new.isEmpty {
                 loadedFolderHeaders.append(contentsOf: new)
                 headers.append(contentsOf: new)
+                presentationSnapshotCache.appendTailInPlace(
+                    previousHeaders: previousHeaders,
+                    appended: new,
+                    newHeaders: headers,
+                    calendar: calendar,
+                    now: Date()
+                )
                 recordRecentRecipients(from: new)
                 reconcileNavigationHeaders()
             }
@@ -4015,7 +4057,7 @@ public struct MessageListView: View {
     /// When marking as junk the message is removed from the current view
     /// (optimistically); not-junk moves the message back to the inbox.
     private func setJunk(_ isJunk: Bool, for header: MessageHeader) async {
-        guard canStartMutation() else { return }
+        guard canStartMutation(), !blocksFiling([header]) else { return }
         let request = startMutationRequest()
         let undoLease = undoQueue?.beginMutation(navigation: navigation)
         defer { if let undoLease { undoQueue?.endMutation(undoLease) } }
@@ -4088,11 +4130,10 @@ public struct MessageListView: View {
     }
 
     /// A delete is permanent when the source has no Trash (local folders,
-    /// ADR-0077) or the message is already inside Trash — confirm first.
+    /// ADR-0077), the message is already inside Trash or the draft exists only
+    /// on this device — confirm first.
     private func isPermanentDelete(for header: MessageHeader) -> Bool {
-        let origin = allFolders.first { $0.id == header.folderID }
-            ?? Folder(id: header.folderID, name: header.folderID, role: .custom)
-        return MailUndoableDelete.isPermanentDelete(from: origin, folders: allFolders)
+        MailUndoableDelete.isPermanentDelete(of: header, from: header.folderID, folders: allFolders)
     }
 
     private func deleteRow(header: MessageHeader) async {
@@ -4132,7 +4173,8 @@ public struct MessageListView: View {
 
     private func archiveRow(header: MessageHeader) async {
         guard canStartMutation(),
-              let archive = archiveFolder, header.folderID != archive.id
+              let archive = archiveFolder, header.folderID != archive.id,
+              !blocksFiling([header])
         else { return }
         let request = startMutationRequest()
         let undoLease = undoQueue?.beginMutation(navigation: navigation)
@@ -4321,6 +4363,7 @@ public struct MessageListView: View {
             ))
             return
         }
+        guard !blocksFiling(selectedHeaders) else { return }
         let originals = selectedHeaders.filter { $0.folderID != destination.id }
         let ids = originals.map(\.id)
         let idSet = Set(ids)
@@ -5452,12 +5495,12 @@ private extension View {
     }
 
     @ViewBuilder
-    func accessibilityCompactStatusValue(
+    func accessibilityRowStatusValue(
         _ enabled: Bool,
         value: @autoclosure () -> String
     ) -> some View {
         // Autoclosure keeps the localized status string from being built on
-        // every row render when compact mode is off.
+        // every full-width, single-message row render.
         if enabled {
             let resolved = value()
             if !resolved.isEmpty {
@@ -5984,15 +6027,17 @@ struct MessageListRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityAddTraits(isInSelectionMode && isChecked ? .isSelected : [])
-        .accessibilityCompactStatusValue(
-            isCompactWidth,
-            value: compactAccessibilityStatusValue
+        .accessibilityAddTraits(MessageListRowPresentationPolicy.isAccessibilitySelected(
+            isSelected: isSelected, isInSelectionMode: isInSelectionMode, isChecked: isChecked
+        ) ? .isSelected : [])
+        .accessibilityRowStatusValue(
+            isCompactWidth || showsThreadDisclosure,
+            value: rowAccessibilityStatusValue
         )
         #if os(iOS)
         .accessibilityAction { onActivate() }
         #else
-        .accessibilityAction(named: "Open", onActivate)
+        .accessibilityAction(named: Text("Open", bundle: .module), onActivate)
         #endif
         .accessibilityThreadToggleAction(
             isThreadExpanded: isThreadExpanded,
@@ -6029,8 +6074,16 @@ struct MessageListRow: View {
     private static let threadControlSide: CGFloat = 18
     #endif
 
-    private var compactAccessibilityStatusValue: String {
+    private var rowAccessibilityStatusValue: String {
         var values: [String] = []
+        if showsThreadDisclosure {
+            values.append(
+                isThreadExpanded
+                    ? String(localized: "Expanded", bundle: .module)
+                    : String(localized: "Collapsed", bundle: .module)
+            )
+        }
+        guard isCompactWidth else { return values.first ?? "" }
         // Compact rows hide the account name, so a row with an account dot
         // says which account it is here instead.
         if accountDotColor != nil, let sourceContext, !sourceContext.isEmpty {

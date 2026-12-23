@@ -502,6 +502,22 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
         )
     }
 
+    /// Looks up a draft and the message it holds, without the message's content.
+    public func getDraft(id: String) async throws -> GmailDraft {
+        try validateID(id)
+        let draft = try await transport.send(
+            GmailAPIRequest(
+                method: .get,
+                path: "/users/\(Self.pathComponent(userID))/drafts/\(Self.pathComponent(id))",
+                queryItems: [URLQueryItem(name: "format", value: GmailMessageFormat.minimal.rawValue)]
+            ),
+            decoding: GmailDraft.self
+        )
+        // Without the message ID nobody can tell which version Gmail has.
+        guard draft.message?.id.isEmpty == false else { throw GmailAPIError.malformedResponse }
+        return draft
+    }
+
     /// Permanently deletes a draft.
     public func deleteDraft(id: String) async throws {
         try validateID(id)
@@ -511,30 +527,47 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
         ))
     }
 
-    /// Sends an existing draft.
+    /// Sends the message already stored by Gmail.
     public func sendDraft(id: String) async throws -> GmailMessage {
+        try await sendDraft(id: id, message: nil)
+    }
+
+    /// Replaces the saved message and sends it in a single request.
+    public func sendDraft(id: String, rawMIME: String, threadID: String?) async throws -> GmailMessage {
+        try validateRawMIME(rawMIME)
+        return try await sendDraft(id: id, message: GmailRawMessage(rawMIME: rawMIME, threadID: threadID))
+    }
+
+    private func sendDraft(id: String, message: GmailRawMessage?) async throws -> GmailMessage {
         try validateID(id)
-        return try await transport.send(
+        return try await sendForAcknowledgement(
             GmailAPIRequest(
                 method: .post,
                 path: "/users/\(Self.pathComponent(userID))/drafts/send",
-                body: Self.encode(GmailDraftSendRequest(id: id))
-            ),
-            decoding: GmailMessage.self
+                body: Self.encode(GmailDraftSendRequest(id: id, message: message))
+            )
         )
     }
 
     /// Sends an RFC 2822 message and returns Gmail's created message.
     public func sendMessage(rawMIME: String, threadID: String? = nil) async throws -> GmailMessage {
         try validateRawMIME(rawMIME)
-        return try await transport.send(
+        return try await sendForAcknowledgement(
             GmailAPIRequest(
                 method: .post,
                 path: "/users/\(Self.pathComponent(userID))/messages/send",
                 body: Self.encode(GmailRawMessage(rawMIME: rawMIME, threadID: threadID))
-            ),
-            decoding: GmailMessage.self
+            )
         )
+    }
+
+    private func sendForAcknowledgement(_ request: GmailAPIRequest) async throws -> GmailMessage {
+        do {
+            return try await transport.send(request, decoding: GmailMessage.self).confirmedDelivery()
+        } catch GmailAPIError.malformedResponse {
+            // A successful HTTP submission can outlive its response. Retrying could send twice.
+            throw GmailAPIError.ambiguousSendOutcome
+        }
     }
 
     /// Lists configured send-as identities and signature/default metadata.
@@ -686,6 +719,7 @@ private struct GmailDraftRequest: Encodable {
 
 private struct GmailDraftSendRequest: Encodable {
     let id: String
+    let message: GmailRawMessage?
 }
 
 private struct GmailSendAsListResponse: Decodable {
@@ -792,5 +826,14 @@ extension GmailAPIClient: GmailAPITransporting {
     /// Loads one thread in metadata format through the wrapped transport.
     public func getThread(threadID: String, metadataHeaders: [String]) async throws -> GmailThread {
         try await transport.getThread(threadID: threadID, metadataHeaders: metadataHeaders)
+    }
+}
+
+extension GmailMessage {
+    func confirmedDelivery() throws -> GmailMessage {
+        guard !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw GmailAPIError.ambiguousSendOutcome
+        }
+        return self
     }
 }

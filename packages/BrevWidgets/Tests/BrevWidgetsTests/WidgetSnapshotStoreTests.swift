@@ -51,6 +51,18 @@ struct WidgetSnapshotStoreTests {
         #expect(WidgetSnapshotStore(directory: nil).load() == nil)
     }
 
+    @Test("clear removes the snapshot file and tolerates a missing one")
+    func clearRemovesFile() throws {
+        let (store, directory) = try temporaryStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        store.save(WidgetSnapshot(totalUnread: 3, previews: []))
+        store.clear()
+        #expect(store.load() == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+        store.clear()
+        WidgetSnapshotStore(directory: nil).clear()
+    }
+
     @Test("a newer major schema version falls back to the empty state")
     func futureVersionReadsNil() throws {
         let (store, directory) = try temporaryStore()

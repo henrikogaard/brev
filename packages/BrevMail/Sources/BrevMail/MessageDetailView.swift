@@ -151,7 +151,13 @@ public struct MessageDetailView: View {
     private let readReceiptNotificationStore = MessageReadReceiptNotificationStore.shared
     private let bodyRenderer = BodyRenderer()
 
-    @StateObject private var htmlWebViewStore = HTMLBodyWebViewStore()
+    @Environment(\.readerWebViewStoreRecycler) private var sharedWebViewStoreRecycler
+    @StateObject private var fallbackHtmlWebViewStore = HTMLBodyWebViewStore()
+    @State private var recycledHtmlWebViewStore: HTMLBodyWebViewStore?
+    private var activeHtmlWebViewStore: HTMLBodyWebViewStore {
+        recycledHtmlWebViewStore ?? fallbackHtmlWebViewStore
+    }
+
     @ScaledMetric(relativeTo: .body) private var scaledBodyMetric: CGFloat = 100
 
     // Refresh menu labels after an in-place retention toggle.
@@ -163,6 +169,7 @@ public struct MessageDetailView: View {
     @State private var messageBodyRevision = 0
     @State private var renderMemo = MessageDetailRenderMemo()
     @State private var messageBody: MessageBody?
+    @State private var messageBodySourceID: MailSourceID?
     /// Normalized `cid:` identifiers referenced by the pre-rewrite HTML so
     /// inline CID attachments remain filtered out after `cid:` rewrites to `data:`.
     @State private var inlineCIDReferencedContentIDs: Set<String> = []
@@ -195,10 +202,7 @@ public struct MessageDetailView: View {
     @State private var isRespondingToInvite = false
     @State private var pendingListUnsubscribeAction: MessageListUnsubscribeActionPresentation?
     @State private var isShowingListUnsubscribeConfirmation = false
-    @State private var handledReadReceiptMessageIDs: Set<MessageHeader.ID> = []
-    @State private var isSendingReadReceipt = false
-    @State private var readReceiptStatusMessage: String?
-    @State private var readReceiptErrorMessage: String?
+    @State private var receiptResponses = MessageReadReceiptResponses()
     @State private var pendingSuspiciousLink: MessageSecurityLinkWarning?
     @State private var htmlRenderingModeOverride: HTMLBodyRenderingMode?
     @State private var htmlRenderingModeOverrideMessageID: MessageHeader.ID?
@@ -289,6 +293,7 @@ public struct MessageDetailView: View {
         self.preloadedBody = preloadedBody
         if let preloadedBody, preloadedBody.html == nil, let header, preloadedBody.messageID == header.id {
             _messageBody = State(initialValue: preloadedBody)
+            _messageBodySourceID = State(initialValue: readerWorkflowSourceID)
             _inlineCIDReferencedContentIDs = State(
                 initialValue: MessageInlineCIDRenderPolicy.referencedContentIDs(in: preloadedBody.html)
             )
@@ -330,6 +335,7 @@ public struct MessageDetailView: View {
         self.preloadedBody = preloadedBody
         if let preloadedBody, preloadedBody.html == nil, let header, preloadedBody.messageID == header.id {
             _messageBody = State(initialValue: preloadedBody)
+            _messageBodySourceID = State(initialValue: readerWorkflowSourceID)
             _inlineCIDReferencedContentIDs = State(
                 initialValue: MessageInlineCIDRenderPolicy.referencedContentIDs(in: preloadedBody.html)
             )
@@ -364,7 +370,8 @@ public struct MessageDetailView: View {
                 }
             }
             .confirmationDialog(
-                pendingListUnsubscribeAction?.confirmationTitle ?? "Confirm unsubscribe",
+                pendingListUnsubscribeAction?.confirmationTitle
+                    ?? String(localized: "Confirm unsubscribe", bundle: .module),
                 isPresented: $isShowingListUnsubscribeConfirmation,
                 titleVisibility: .visible
             ) {
@@ -430,7 +437,10 @@ public struct MessageDetailView: View {
                 placeholder
             }
         }
-        .task(id: reloadKey) { await reload() }
+        .task(id: reloadKey) { [reloadKey] in
+            guard !Task.isCancelled, reloadKey == self.reloadKey else { return }
+            await reload()
+        }
         .onAppear {
             syncRemoteContentPolicyFromDefaults()
             followUpSettingsRevision &+= 1
@@ -445,7 +455,7 @@ public struct MessageDetailView: View {
             .receive(on: DispatchQueue.main)) { _ in
                 offlineRetentionRevision &+= 1
         }
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+        .onReceive(NotificationCenter.default.publisher(for: .brevSignInCodeSettingsDidChange)
             .receive(on: DispatchQueue.main)) { _ in
                 syncSignInCodeSettingsFromDefaults()
         }
@@ -468,12 +478,10 @@ public struct MessageDetailView: View {
         .onChange(of: trustedSenderEvaluator) { _, _ in
             refreshRenderedHTMLForCurrentTrackingPreference()
         }
-        .onChange(of: isWorkBlocked) { oldValue, newValue in
-            guard MessageDetailWorkResumePolicy.shouldReloadMessage(
-                wasBlocked: oldValue,
-                isBlocked: newValue,
-                hasPendingReload: needsReloadAfterWorkUnblocks
-            ) else { return }
+        .onChange(of: MessageReloadReadiness.canResume(
+            isBlocked: isWorkBlocked, hasPendingReload: needsReloadAfterWorkUnblocks
+        )) { _, ready in
+            guard ready else { return }
             needsReloadAfterWorkUnblocks = false
             reloadAttempt &+= 1
         }
@@ -490,13 +498,36 @@ public struct MessageDetailView: View {
             }
         })
         #endif
+        .onAppear {
+            if recycledHtmlWebViewStore == nil, let recycler = sharedWebViewStoreRecycler {
+                let store = recycler.checkout()
+                recycledHtmlWebViewStore = store
+                if usesRichHTMLBodyRenderer {
+                    store.prewarm()
+                    recycler.prewarmSpare(minimumDetachedCount: 1)
+                }
+            }
+        }
+        .onDisappear {
+            if let store = recycledHtmlWebViewStore {
+                recycledHtmlWebViewStore = nil
+                if let recycler = sharedWebViewStoreRecycler {
+                    DispatchQueue.main.async {
+                        recycler.returnDetachedStore(store)
+                    }
+                } else {
+                    store.releaseWebView()
+                }
+            }
+        }
         .task {
             // This view sits in the detail column from launch on macOS /
             // iPadOS, so its web view can warm before the first open rather
             // than at it — leaving only document load + paint on the
             // measured `ui.body.visible` path.
             if usesRichHTMLBodyRenderer {
-                htmlWebViewStore.prewarm()
+                activeHtmlWebViewStore.prewarm()
+                sharedWebViewStoreRecycler?.prewarmSpare(minimumDetachedCount: 1)
             }
         }
     }
@@ -706,13 +737,17 @@ public struct MessageDetailView: View {
         return fallback.components(separatedBy: invalid).joined(separator: "_")
     }
 
-    private var reloadKey: String {
-        "\(sourceKey):\(header?.id ?? "none"):\(reloadAttempt)"
+    var reloadKey: String {
+        let key = "\(sourceKey):\(header?.id ?? "none"):\(reloadAttempt)"
+        // Saving can replace a draft's body without changing its ID or snippet.
+        // Only the live Drafts reader needs to observe folder refreshes.
+        guard preloadedBody == nil, let navigation, let header, folder(for: header)?.role == .drafts else { return key }
+        return "\(key):draft:\(navigation.reloadRequestID)"
     }
 
     private var sourceKey: String {
-        guard let sourceID else { return "none" }
-        return "\(sourceID.accountID):\(sourceID.mailboxID)"
+        guard let sourceID else { return "account:\(backend.account.id)" }
+        return "mailbox:\(sourceID.accountID):\(sourceID.mailboxID)"
     }
 
     private var messageBodyStyle: MessageBodyStyle {
@@ -890,33 +925,7 @@ public struct MessageDetailView: View {
                         BrevDivider()
                     }
 
-                    if let readReceiptErrorMessage {
-                        BrevInlineStatus(message: readReceiptErrorMessage, tone: .danger, lineLimit: nil)
-                        BrevDivider()
-                    } else if let readReceiptStatusMessage {
-                        BrevInlineStatus(message: readReceiptStatusMessage, tone: .success, lineLimit: nil)
-                        BrevDivider()
-                    }
-
-                    if let readReceiptRequest = visibleReadReceiptRequest(for: header) {
-                        readReceiptSection(
-                            request: readReceiptRequest,
-                            header: header
-                        )
-                        BrevDivider()
-                    }
-
-                    if let readReceiptNotification = messageBody?.readReceiptNotification {
-                        readReceiptNotificationSection(readReceiptNotification)
-                        BrevDivider()
-                    }
-
-                    let sentReadReceiptNotifications = sentReadReceiptNotifications(for: header)
-                    if messageBody?.readReceiptNotification == nil,
-                       !sentReadReceiptNotifications.isEmpty {
-                        sentReadReceiptNotificationSection(sentReadReceiptNotifications)
-                        BrevDivider()
-                    }
+                    readReceiptSections(for: header)
 
                     if let listUnsubscribe = MessageListUnsubscribePresentation.resolve(
                         options: messageBody?.listUnsubscribe
@@ -1512,7 +1521,7 @@ public struct MessageDetailView: View {
         }
         let analysis = MessageSecurityWarningPolicy.analyze(
             header: header,
-            bodyHTML: messageBody?.html,
+            precomputedLinkWarnings: bodyHTMLAnalysis.linkWarnings,
             replyTo: header.replyTo
         ).withoutDisplayNameWarning
         renderMemo.security = (key, analysis)
@@ -1900,13 +1909,34 @@ public struct MessageDetailView: View {
         }
     }
 
-    private func visibleReadReceiptRequest(for header: MessageHeader) -> ReadReceiptRequest? {
-        guard !handledReadReceiptMessageIDs.contains(header.id) else { return nil }
-        return messageBody?.readReceiptRequest
+    @ViewBuilder
+    private func readReceiptSections(for header: MessageHeader) -> some View {
+        let body = activeMessageBody(for: header)
+        let id = SourceMessageID(sourceID: readerWorkflowSourceID, messageID: header.id)
+        let response = receiptResponses[id]
+        if let message = response.message {
+            BrevInlineStatus(message: message, tone: response == .failed ? .danger : .success, lineLimit: nil)
+            BrevDivider()
+        }
+        if response.canRespond || response == .sending, let request = body?.readReceiptRequest {
+            readReceiptSection(request: request, header: header, id: id)
+            BrevDivider()
+        }
+        if let notification = body?.readReceiptNotification {
+            readReceiptNotificationSection(notification)
+            BrevDivider()
+        } else {
+            let notifications = sentReadReceiptNotifications(for: header)
+            if !notifications.isEmpty {
+                sentReadReceiptNotificationSection(notifications)
+                BrevDivider()
+            }
+        }
     }
 
     @ViewBuilder
-    private func readReceiptSection(request: ReadReceiptRequest, header: MessageHeader) -> some View {
+    private func readReceiptSection(request: ReadReceiptRequest, header: MessageHeader, id: SourceMessageID) -> some View {
+        let isSendingReadReceipt = receiptResponses[id] == .sending
         let prompt = MessageDetailPresentation.readReceiptPrompt(for: request)
         VStack(alignment: .leading, spacing: BrevSpacing.sm) {
             HStack(spacing: BrevSpacing.xs) {
@@ -1922,15 +1952,16 @@ public struct MessageDetailView: View {
                 .foregroundStyle(theme.textSecondary.color)
             HStack(spacing: BrevSpacing.sm) {
                 BrevButton(
-                    isSendingReadReceipt ? "Sending..." : prompt.sendTitle,
+                    isSendingReadReceipt ? String(localized: "Sending", bundle: .module) : prompt.sendTitle,
                     style: .primary
                 ) {
-                    Task { await sendReadReceipt(request, for: header) }
+                    guard receiptResponses.beginSending(for: id) else { return }
+                    Task { await sendReadReceipt(request, for: header, id: id) }
                 }
                 .disabled(isSendingReadReceipt || areActionsBlocked)
 
                 BrevButton(prompt.declineTitle, style: .secondary) {
-                    declineReadReceipt(for: header)
+                    receiptResponses.decline(for: id)
                 }
                 .disabled(isSendingReadReceipt)
             }
@@ -2003,34 +2034,22 @@ public struct MessageDetailView: View {
         )
     }
 
-    private func declineReadReceipt(for header: MessageHeader) {
-        handledReadReceiptMessageIDs.insert(header.id)
-        readReceiptErrorMessage = nil
-        readReceiptStatusMessage = "Read receipt declined."
-    }
-
-    private func sendReadReceipt(_ request: ReadReceiptRequest, for header: MessageHeader) async {
-        guard !isSendingReadReceipt else { return }
-        isSendingReadReceipt = true
-        readReceiptErrorMessage = nil
-        readReceiptStatusMessage = nil
-        defer { isSendingReadReceipt = false }
-
+    private func sendReadReceipt(_ request: ReadReceiptRequest, for header: MessageHeader, id: SourceMessageID) async {
         do {
-            let draft = MessageReadReceiptDraftBuilder.draft(
+            var draft = MessageReadReceiptDraftBuilder.draft(
                 for: request,
                 header: header,
                 accountEmail: backend.account.emailAddress
             )
+            draft.identityID = await backend.fallbackIdentityID()
             if let sourceID {
                 _ = try await backend.send(draft: draft, sourceID: sourceID)
             } else {
                 _ = try await backend.send(draft: draft)
             }
-            handledReadReceiptMessageIDs.insert(header.id)
-            readReceiptStatusMessage = "Read receipt sent."
+            receiptResponses.finishSending(for: id, succeeded: true)
         } catch {
-            readReceiptErrorMessage = "Couldn't send read receipt: \(error.localizedDescription)"
+            receiptResponses.finishSending(for: id, succeeded: false)
         }
     }
 
@@ -2321,7 +2340,8 @@ public struct MessageDetailView: View {
     /// HTML into `HTMLBodyWebView` under the next message's identity before
     /// `reload()` runs.
     private func activeMessageBody(for header: MessageHeader) -> MessageBody? {
-        guard let messageBody, messageBody.messageID == header.id else { return nil }
+        guard let messageBody, messageBody.messageID == header.id,
+              messageBodySourceID == readerWorkflowSourceID else { return nil }
         return messageBody
     }
 
@@ -2478,14 +2498,15 @@ public struct MessageDetailView: View {
                 MessageTrackerNote(trackerCount: bodyHTMLAnalysis.trackerCount, strippingEnabled: stripTrackingPixels)
             }
             HTMLBodyWebView(
-                store: htmlWebViewStore,
+                store: activeHtmlWebViewStore,
                 html: html,
                 contentIdentity: HTMLBodyContentIdentity(
                     messageID: header.id,
                     revision: messageBodyRevision,
                     utf8Count: html.utf8.count
                 ),
-                allowRemoteContent: remoteContentState.allowsRemoteContent,
+                // Mail can hide a remote image from the detector, so the blocker stays on without consent.
+                allowRemoteContent: remoteContentState.hasConsent,
                 stripTrackingPixels: stripTrackingPixels,
                 fontFamily: mailboxFontFamily,
                 textSize: mailboxTextSize,
@@ -2802,7 +2823,7 @@ public struct MessageDetailView: View {
         beginMessageOpenTiming(messageID: header.id)
         let matchingPreload = preloadedBody?.messageID == header.id ? preloadedBody : nil
         // A preloaded HTML document still needs its own privacy analysis before display.
-        if matchingPreload == nil || matchingPreload?.html != nil || messageBody?.messageID != header.id {
+        if matchingPreload == nil || matchingPreload?.html != nil || activeMessageBody(for: header) == nil {
             let previewBody = MessageDetailPresentation.previewFallbackPlainText(header.snippet).map {
                 MessageBody(messageID: header.id, plainText: $0)
             }
@@ -3011,9 +3032,10 @@ public struct MessageDetailView: View {
         messageOpenMessageID = nil
     }
 
-    private func setMessageBody(_ body: MessageBody?, analysis: ReaderHTMLAnalysis = ReaderHTMLAnalysis(nil)) {
-        bodyHTMLAnalysis = analysis
+    private func setMessageBody(_ body: MessageBody?, analysis: ReaderHTMLAnalysis? = nil) {
+        bodyHTMLAnalysis = analysis ?? ReaderHTMLAnalysis(body?.html)
         messageBody = body
+        messageBodySourceID = body == nil ? nil : readerWorkflowSourceID
         messageBodyRevision &+= 1
     }
 
@@ -3306,7 +3328,9 @@ public struct MessageDetailView: View {
             return nil
         case .clientSideIMIP:
             guard let parsedInvite else {
-                throw MailBackendError.backendSpecific(message: "Calendar invite is not loaded.")
+                throw MailBackendError.backendSpecific(
+                    message: String(localized: "Calendar invite is not loaded.", bundle: .module)
+                )
             }
             let payload = try CalendarInviteClientReplyComposer.compose(
                 event: parsedInvite,
@@ -3333,6 +3357,7 @@ public struct MessageDetailView: View {
             }
             var draft = payload.draft
             draft.attachmentIDs = [attachmentID]
+            draft.identityID = await backend.fallbackIdentityID()
             if let sourceID {
                 return try await backend.send(draft: draft, sourceID: sourceID)
             } else {

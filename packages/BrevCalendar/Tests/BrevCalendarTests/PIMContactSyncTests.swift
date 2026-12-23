@@ -422,6 +422,26 @@ struct PIMContactSyncTests {
         #expect(ada?.rawPayload?.contains("BEGIN:VCARD") == true)
     }
 
+    @Test("CardDAV cannot advance its cursor past an incomplete multiget", arguments: [false, true])
+    func incompleteMultiget(wrongMember: Bool) async throws {
+        let collection = Self.collection()
+        let transport = ScriptedTransport(steps: [
+            .response(207, body: Self.davSyncBody(
+                members: [("/addressbooks/henrik/default/c2.vcf", "e2", nil)], syncToken: "s3"
+            )),
+            .response(207, body: Self.davSyncBody(
+                members: wrongMember ? [("/addressbooks/henrik/default/other.vcf", "e3", Self.sampleVCard)] : []
+            )),
+        ])
+        let (service, _, contactStore, cursorStore) = try await makeService(
+            source: Self.source(), collections: [collection], davTransport: transport
+        )
+        let summary = try await service.syncNow(sourceID: "pim-test")
+        #expect(summary.failures.count == 1)
+        #expect(try await contactStore.contacts(for: "pim-test").isEmpty)
+        #expect(try await cursorStore.cursor(for: "pim-test", scope: collection.id) == nil)
+    }
+
     @Test("CardDAV member without inline data is fetched by multiget")
     func davMultigetForMissingData() async throws {
         let collection = Self.collection()
@@ -675,6 +695,66 @@ struct PIMContactSyncTests {
         #expect(keys == ["people/c2", "people/c4"])
     }
 
+    @Test("A Google sync keeps a photo that has not been sent, until the contact has one", arguments: [
+        nil, "https://photos.example.com/1",
+    ])
+    func googleKeepsUnsentPhoto(serverPhoto: String?) async throws {
+        let person = Self.personJSON(
+            resourceName: "people/c1", displayName: "New",
+            extra: serverPhoto.map { #","photos":[{"url":"\#($0)"}]"# } ?? ""
+        )
+        let page = #"{"connections":[\#(person)],"nextSyncToken":"tok-10"}"#
+        let (service, _, contactStore, _) = try await makeService(
+            source: Self.source(provider: .google),
+            collections: [],
+            davTransport: ScriptedTransport(steps: []),
+            googleTransport: ScriptedTransport(steps: [.response(200, body: page)]),
+            googleAccessToken: { _ in "google-token" }
+        )
+        var cached = Self.contact(collectionID: nil, providerItemKey: "people/c1", displayName: "Old")
+        cached.photoData = Data([1])
+        try await contactStore.saveContacts([cached], for: "pim-test")
+
+        _ = try await service.syncNow(sourceID: "pim-test")
+
+        let contact = try #require(await contactStore.contacts(for: "pim-test").first)
+        #expect(contact.displayName == "New")
+        #expect(contact.photoData == (serverPhoto == nil ? Data([1]) : nil))
+        #expect(contact.photoURL == serverPhoto)
+    }
+
+    @Test("A malformed Google retry after 410 cannot replace the cursor", arguments: [
+        #"{"error":{"code":503}}"#,
+        #"{"connections":[null],"nextSyncToken":"tok-new"}"#, #"{"connections":[{}],"nextSyncToken":"tok-new"}"#,
+        #"{"connections":[],"nextPageToken":42,"nextSyncToken":"tok-new"}"#
+    ])
+    func malformedGoogleRetry(page: String) async throws {
+        let transport = ScriptedTransport(steps: [
+            .response(410),
+            .response(200, body: page)
+        ])
+        let (service, _, contactStore, cursorStore) = try await makeService(
+            source: Self.source(provider: .google),
+            collections: [],
+            davTransport: ScriptedTransport(steps: []),
+            googleTransport: transport,
+            googleAccessToken: { _ in "google-token" }
+        )
+        let prior = Self.contact(collectionID: nil, providerItemKey: "cached")
+        try await contactStore.saveContacts([prior], for: "pim-test")
+        try await cursorStore.saveCursor(
+            PIMContactSyncCursor(scope: "pim-test", token: "tok-stale"),
+            for: "pim-test"
+        )
+
+        let summary = try await service.syncNow(sourceID: "pim-test")
+
+        #expect(summary.failures.count == 1)
+        let saved = try await cursorStore.cursor(for: "pim-test", scope: "pim-test")
+        #expect(saved?.token == "tok-stale")
+        #expect(try await contactStore.contacts(for: "pim-test").map(\.id) == [prior.id])
+    }
+
     @Test("Google 410 retries once as a full sync")
     func googleCursorExpired() async throws {
         let page = """
@@ -740,14 +820,17 @@ struct PIMContactSyncTests {
         #expect(transport.requests.count == 1)
     }
 
-    @Test("One address book's failure keeps its snapshot and the others commit")
-    func failureIsolation() async throws {
+    @Test("A failed or incomplete DAV report preserves the snapshot and allows sibling sync", arguments: [
+        "", #"<d:multistatus xmlns:d="DAV:">"#, #"<d:error xmlns:d="DAV:"/>"#,
+        #"<multistatus xmlns="urn:other"/>"#, #"<d:multistatus xmlns:d="DAV:"><d:response/></d:multistatus>"#
+    ])
+    func failureIsolation(body: String) async throws {
         let failing = Self.collection()
         let healthy = Self.collection(
             providerKey: "https://dav.example.com/addressbooks/henrik/home/"
         )
         let transport = ScriptedTransport(steps: [
-            .response(500),
+            .response(body.isEmpty ? 500 : 207, body: body),
             .response(
                 207,
                 body: Self.davSyncBody(

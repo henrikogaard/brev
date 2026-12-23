@@ -495,7 +495,8 @@ enum MessageRemoteContentDetector {
         let attrScan = #"(?:[^>"']|"[^"]*"|'[^']*')"#
         return [
             #"<([a-z][a-z0-9:-]*)\b\#(attrScan)*?\b(?:src|srcset|poster|background)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^'">\s]+))\#(attrScan)*>"#,
-            #"<(link)\b\#(attrScan)*?\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^'">\s]+))\#(attrScan)*>"#,
+            #"<(link|base|image|feimage)\b\#(attrScan)*?\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^'">\s]+))\#(attrScan)*>"#,
+            #"<(object)\b\#(attrScan)*?\bdata\s*=\s*(?:"([^"]+)"|'([^']+)'|([^'">\s]+))\#(attrScan)*>"#,
         ].compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
     }()
 
@@ -521,12 +522,15 @@ enum MessageRemoteContentDetector {
                   let value = firstCapturedString(in: match, source: html, ranges: [2, 3, 4]) else {
                 continue
             }
-            collectAssets(
-                fromAttributeValue: value,
-                tagName: String(html[tagRange]),
-                elementHTML: String(html[elementRange]),
-                into: &assets
-            )
+            let tagName = String(html[tagRange])
+            let elementHTML = String(html[elementRange])
+            let countBefore = assets.count
+            collectAssets(fromAttributeValue: value, tagName: tagName, elementHTML: elementHTML, into: &assets)
+            guard assets.count == countBefore else { continue }
+            // A local placeholder in `src` can come before a remote `srcset`.
+            for value in imageSourceValues(in: elementHTML) {
+                collectAssets(fromAttributeValue: value, tagName: tagName, elementHTML: elementHTML, into: &assets)
+            }
         }
     }
 

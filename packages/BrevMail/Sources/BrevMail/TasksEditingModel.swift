@@ -139,7 +139,6 @@ public final class TasksEditingModel {
     private let collectionService: PIMCollectionService?
     private let offlineQueue: PIMOfflineWriteQueue?
     private let now: () -> Date
-    private var sourcesByID: [PIMSource.ID: PIMSource] = [:]
 
     public init(
         writeService: (any TaskWriting)? = nil,
@@ -216,12 +215,27 @@ public final class TasksEditingModel {
     }
 
     /// Permanently discards a surfaced offline conflict.
-    public func discardConflict(_ conflict: PIMOfflineWriteConflict) async {
+    public func discardConflict(
+        _ conflict: PIMOfflineWriteConflict,
+        restoringWith syncService: PIMTaskSyncService?
+    ) async {
         guard let offlineQueue else { return }
-        try? await offlineQueue.discardConflict(
-            id: conflict.id,
-            for: conflict.operation.sourceID
-        )
+        do {
+            try await syncService?.restoreServerCopy(
+                discarding: conflict.operation,
+                dependents: offlineQueue.dependents(of: conflict.operation)
+            )
+            try await offlineQueue.discardConflict(
+                id: conflict.id,
+                for: conflict.operation.sourceID
+            )
+            lastError = nil
+        } catch {
+            lastError = String(
+                localized: "The change could not be discarded. \(error.localizedDescription)",
+                bundle: .module
+            )
+        }
         await refreshOfflineQueueState()
     }
 
@@ -257,10 +271,8 @@ public final class TasksEditingModel {
                     try? collectionService?.collections(for: source.id)
                 ) ?? []
                 for collection in collections
-                    where writeService.canWrite(
-                        source: source,
-                        collection: collection
-                    ) {
+                    where collection.sourceID == source.id && collection.kind == .tasks
+                    && writeService.canWrite(source: source, collection: collection) {
                     resolved.append(
                         TaskWriteTarget(
                             source: source,
@@ -270,9 +282,6 @@ public final class TasksEditingModel {
                 }
             }
             targets = resolved
-            sourcesByID = Dictionary(
-                uniqueKeysWithValues: sources.map { ($0.id, $0) }
-            )
         } catch {
             lastError = error.localizedDescription
         }
@@ -294,16 +303,17 @@ public final class TasksEditingModel {
     /// Whether a cached task can be edited: its source is writable and
     /// its collection resolves to a writable list.
     public func canEdit(_ task: PIMTask) -> Bool {
-        guard let writeService,
-              let source = sourcesByID[task.sourceID]
-        else { return false }
-        let collections = targets
-            .filter { $0.source.id == task.sourceID }
-            .map(\.collection)
-        guard let collection = collections.first(where: {
-            $0.id == task.collectionID
-        }) else { return false }
-        return writeService.canWrite(source: source, collection: collection)
+        originalTarget(for: task) != nil
+    }
+
+    // The task move operation works between lists on the same source.
+    func availableTargets(for task: PIMTask?) -> [TaskWriteTarget] {
+        guard let task else { return targets }
+        return targets.filter { $0.source.id == task.sourceID }
+    }
+
+    private func originalTarget(for task: PIMTask) -> TaskWriteTarget? {
+        targets.first { $0.source.id == task.sourceID && $0.id == task.collectionID }
     }
 
     // MARK: - Mutations
@@ -362,27 +372,23 @@ public final class TasksEditingModel {
             guard let writeService else {
                 throw PIMTaskWriteService.WriteError.unsupportedProvider
             }
-            guard let source = sourcesByID[task.sourceID] else {
-                throw PIMTaskWriteService.WriteError.notWritable
-            }
-            guard let collection = targets
-                .first(where: { $0.id == task.collectionID })?.collection
-            else {
+            guard let origin = originalTarget(for: task),
+                  let target = target(for: targetID), target.source.id == origin.source.id else {
                 throw PIMTaskWriteService.WriteError.notWritable
             }
             let result: PIMTask
-            if targetID != task.collectionID, let target = target(for: targetID) {
+            if target.id != origin.id {
                 result = try await writeService.move(
                     task,
                     to: target.collection,
-                    in: collection,
-                    source: source
+                    in: origin.collection,
+                    source: origin.source
                 )
             } else {
                 result = try await writeService.update(
                     task,
-                    in: collection,
-                    source: source
+                    in: origin.collection,
+                    source: origin.source
                 )
             }
             lastError = nil
@@ -402,17 +408,13 @@ public final class TasksEditingModel {
         lastError = nil
         defer { isSaving = false }
         do {
-            guard let writeService,
-                  let source = sourcesByID[task.sourceID],
-                  let collection = targets
-                  .first(where: { $0.id == task.collectionID })?.collection
-            else {
+            guard let writeService, let origin = originalTarget(for: task) else {
                 throw PIMTaskWriteService.WriteError.notWritable
             }
             try await writeService.delete(
                 task,
-                in: collection,
-                source: source
+                in: origin.collection,
+                source: origin.source
             )
             lastError = nil
             await refreshOfflineQueueState()

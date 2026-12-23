@@ -472,6 +472,36 @@ struct TasksEditingModelTests {
         #expect(writer.calls.isEmpty)
     }
 
+    @Test("Task edits reject missing and foreign lists without updating the original")
+    func taskEditsStayOnOriginalSource() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1"), Self.source(id: "s2", provider: .google)],
+            collections: [
+                "s1": [Self.collection(id: "list1", sourceID: "s1")],
+                "s2": [Self.collection(id: "other", sourceID: "s2")],
+            ]
+        )
+        await model.load()
+        let task = Self.task()
+        #expect(model.availableTargets(for: nil).count == 2)
+        #expect(model.availableTargets(for: task).map(\.id) == ["list1"])
+        for id: String? in ["other", "missing", nil] {
+            var draft = TaskDraft(task: task)
+            draft.targetID = id
+            await #expect(throws: PIMTaskWriteService.WriteError.notWritable) {
+                try await model.update(draft, for: task)
+            }
+        }
+        let stale = Self.task(sourceID: "s2", collectionID: "list1")
+        await #expect(throws: PIMTaskWriteService.WriteError.notWritable) {
+            try await model.toggleCompleted(stale)
+        }
+        await #expect(throws: PIMTaskWriteService.WriteError.notWritable) {
+            try await model.delete(stale)
+        }
+        #expect(writer.calls.isEmpty)
+    }
+
     // MARK: - Errors
 
     @Test("create without a writable target surfaces notWritable")
@@ -567,7 +597,7 @@ struct TasksEditingModelTests {
         #expect(!model.isPendingSync("other"))
         #expect(model.conflicts.count == 1)
 
-        await model.discardConflict(model.conflicts[0])
+        await model.discardConflict(model.conflicts[0], restoringWith: nil)
         #expect(model.conflicts.isEmpty)
         #expect(!model.hasConflicts)
     }

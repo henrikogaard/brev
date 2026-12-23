@@ -326,11 +326,17 @@ public final class BrevLocalNotificationCenter {
     }
 
     /// Surface a notification-reply failure after the original action sheet
-    /// has gone away. Tapping it reopens the exact message; no sender, subject,
-    /// reply text, or raw error is exposed.
+    /// has gone away. Tapping it reopens the exact message; no sender, subject
+    /// or reply text is exposed.
+    /// - Parameters:
+    ///   - route: The message that was replied to.
+    ///   - draftWasSaved: Whether the reply is kept in Drafts.
+    ///   - reason: The account's own explanation, shown instead of the general
+    ///     text when the user must act on it.
     public func postReplyFailureNotification(
         route: NotificationMailRoute,
-        draftWasSaved: Bool
+        draftWasSaved: Bool,
+        reason: String? = nil
     ) async {
         guard let center else { return }
         if authorizationStatus != .authorized,
@@ -345,7 +351,8 @@ public final class BrevLocalNotificationCenter {
 
         let payload = NotificationReplyFailurePolicy.payload(
             route: route,
-            draftWasSaved: draftWasSaved
+            draftWasSaved: draftWasSaved,
+            reason: reason
         )
         let content = UNMutableNotificationContent()
         content.title = payload.title

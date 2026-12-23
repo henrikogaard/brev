@@ -105,10 +105,9 @@ public struct PIMDAVContactSync: Sendable {
             throw PIMContactSyncError.invalidResponse
         }
 
-        let report = PIMDAVAddressReportParser.parse(
-            data,
-            relativeTo: collectionURL
-        )
+        guard let report = PIMDAVSyncReportParser.parse(
+            data, relativeTo: collectionURL, kind: .address
+        ) else { throw PIMContactSyncError.invalidResponse }
         var result = PIMContactSyncResult(
             removedItemKeys: report.removedHrefs,
             nextCursorToken: report.syncToken ?? cursorToken,
@@ -117,17 +116,16 @@ public struct PIMDAVContactSync: Sendable {
 
         var needsFetch: [String] = []
         for member in report.members {
-            guard let href = member.href else { continue }
-            if let addressData = member.addressData {
-                if let contact = mapAddressData(
-                    addressData,
+            let href = member.href
+            if let addressData = member.payload {
+                guard let contact = Self.record(
+                    from: addressData,
                     href: href,
                     etag: member.etag,
                     collection: collection,
                     source: source
-                ) {
-                    result.contacts.append(contact)
-                }
+                ) else { throw PIMContactSyncError.invalidResponse }
+                result.contacts.append(contact)
             } else {
                 needsFetch.append(href)
             }
@@ -172,13 +170,12 @@ public struct PIMDAVContactSync: Sendable {
             throw PIMContactSyncError.invalidResponse
         }
 
-        let report = PIMDAVAddressReportParser.parse(
-            data,
-            relativeTo: collectionURL
-        )
+        guard let report = PIMDAVSyncReportParser.parse(
+            data, relativeTo: collectionURL, kind: .address
+        ) else { throw PIMContactSyncError.invalidResponse }
         var listed: [String: String] = [:]
         for member in report.members {
-            guard let href = member.href else { continue }
+            let href = member.href
             listed[href] = member.etag ?? ""
         }
 
@@ -229,21 +226,20 @@ public struct PIMDAVContactSync: Sendable {
             )
             switch response.statusCode {
             case 207:
-                let report = PIMDAVAddressReportParser.parse(
-                    data,
-                    relativeTo: collectionURL
-                )
+                guard let report = PIMDAVSyncReportParser.parse(
+                    data, relativeTo: collectionURL, kind: .address, requestedHrefs: chunk
+                ) else { throw PIMContactSyncError.invalidResponse }
                 for member in report.members {
-                    guard let href = member.href,
-                          let addressData = member.addressData,
-                          let contact = mapAddressData(
-                              addressData,
+                    let href = member.href
+                    guard let addressData = member.payload,
+                          let contact = Self.record(
+                              from: addressData,
                               href: href,
                               etag: member.etag,
                               collection: collection,
                               source: source
                           )
-                    else { continue }
+                    else { throw PIMContactSyncError.invalidResponse }
                     contacts.append(contact)
                 }
             case 401, 403:
@@ -257,10 +253,9 @@ public struct PIMDAVContactSync: Sendable {
 
     // MARK: - Mapping
 
-    /// Parses one address-data vCard payload. Malformed cards are
-    /// skipped — one bad record never fails the collection.
-    private func mapAddressData(
-        _ addressData: String,
+    /// A malformed card prevents the calling collection from advancing its cursor.
+    static func record(
+        from addressData: String,
         href: String,
         etag: String?,
         collection: PIMCollection,
@@ -443,160 +438,6 @@ private extension Array {
     func chunked(into size: Int) -> [[Element]] {
         stride(from: 0, to: count, by: size).map {
             Array(self[$0 ..< Swift.min($0 + size, count)])
-        }
-    }
-}
-
-// MARK: - Address report parsing
-
-/// One member row from a sync-collection, addressbook-query or
-/// addressbook-multiget multistatus response.
-struct PIMDAVAddressMember: Sendable, Hashable {
-    /// Absolute href of the member resource.
-    var href: String?
-    /// getetag value when the propstat succeeded.
-    var etag: String?
-    /// address-data payload when the response carried it inline.
-    var addressData: String?
-}
-
-/// Extracts member rows, removed hrefs and the next sync-token from a
-/// CardDAV REPORT multistatus body. Local-name matching keeps the parser
-/// immune to namespace prefix choices.
-enum PIMDAVAddressReportParser {
-    static func parse(
-        _ data: Data,
-        relativeTo base: URL
-    ) -> (
-        members: [PIMDAVAddressMember],
-        removedHrefs: [String],
-        syncToken: String?
-    ) {
-        let delegate = ReportDelegate(base: base)
-        let parser = XMLParser(data: data)
-        parser.delegate = delegate
-        parser.shouldProcessNamespaces = false
-        parser.shouldReportNamespacePrefixes = false
-        parser.parse()
-        return (delegate.members, delegate.removedHrefs, delegate.syncToken)
-    }
-
-    private final class ReportDelegate: NSObject, XMLParserDelegate {
-        private let base: URL
-        private(set) var members: [PIMDAVAddressMember] = []
-        private(set) var removedHrefs: [String] = []
-        private(set) var syncToken: String?
-
-        private var current: PIMDAVAddressMember?
-        private var responseStatus = ""
-        private var capturing: Capture?
-        private var buffer = ""
-        /// Depth inside <response> so the top-level sync-token element
-        /// (a sibling of the responses) is not mistaken for a member.
-        private var responseDepth = 0
-        /// Inside <propstat> a 404 status means that property block
-        /// failed — the member itself is still listed. Only a
-        /// response-level 404 marks a removal.
-        private var inPropstat = false
-
-        init(base: URL) { self.base = base }
-
-        private enum Capture {
-            case href, etag, addressData, status, syncToken
-        }
-
-        private static func localName(_ elementName: String) -> String {
-            elementName.components(separatedBy: ":").last ?? elementName
-        }
-
-        func parser(
-            _ parser: XMLParser,
-            didStartElement elementName: String,
-            namespaceURI: String?,
-            qualifiedName qName: String?,
-            attributes attributeDict: [String: String] = [:]
-        ) {
-            switch Self.localName(elementName) {
-            case "response":
-                responseDepth += 1
-                current = PIMDAVAddressMember()
-                responseStatus = ""
-            case "propstat":
-                inPropstat = true
-            case "href" where responseDepth > 0:
-                capturing = .href
-                buffer = ""
-            case "getetag" where inPropstat:
-                capturing = .etag
-                buffer = ""
-            case "address-data" where inPropstat:
-                capturing = .addressData
-                buffer = ""
-            case "status":
-                capturing = .status
-                buffer = ""
-            case "sync-token" where responseDepth == 0:
-                capturing = .syncToken
-                buffer = ""
-            default:
-                break
-            }
-        }
-
-        func parser(_ parser: XMLParser, foundCharacters string: String) {
-            if capturing != nil { buffer += string }
-        }
-
-        func parser(
-            _ parser: XMLParser,
-            didEndElement elementName: String,
-            namespaceURI: String?,
-            qualifiedName qName: String?
-        ) {
-            let local = Self.localName(elementName)
-            let text = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
-            switch local {
-            case "response":
-                responseDepth = max(0, responseDepth - 1)
-                if let member = current {
-                    if responseStatus.contains("404") {
-                        if let href = member.href {
-                            removedHrefs.append(href)
-                        }
-                    } else {
-                        members.append(member)
-                    }
-                }
-                current = nil
-            case "propstat":
-                inPropstat = false
-            case "href" where capturing == .href:
-                // The first href in a response is the member's own;
-                // hrefs nested in prop values must not overwrite it.
-                if current?.href == nil {
-                    current?.href = URL(
-                        string: text,
-                        relativeTo: base
-                    )?.absoluteURL.absoluteString ?? text
-                }
-                capturing = nil
-            case "getetag" where capturing == .etag:
-                current?.etag = text.isEmpty ? nil : text
-                capturing = nil
-            case "address-data" where capturing == .addressData:
-                current?.addressData = buffer
-                capturing = nil
-            case "status" where capturing == .status:
-                if !inPropstat, responseDepth > 0 {
-                    responseStatus = text
-                }
-                capturing = nil
-            case "sync-token" where capturing == .syncToken:
-                if !text.isEmpty { syncToken = text }
-                capturing = nil
-            default:
-                break
-            }
         }
     }
 }

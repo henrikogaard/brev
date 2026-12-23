@@ -72,6 +72,26 @@ final class ThreadWebViewStoreRecycler {
             store.releaseWebView()
         }
     }
+
+    /// Prewarms at least `minimumDetachedCount` detached `HTMLBodyWebViewStore`
+    /// instances so switching between single-message (`MessageDetailView`) and
+    /// thread (`ThreadConversationView`) readers always hits an already-warm
+    /// `WKWebView` even while the outgoing reader's store finishes dismantling.
+    func prewarmSpare(minimumDetachedCount: Int = 1) {
+        let target = min(capacity, max(0, minimumDetachedCount))
+        var detachedCount = reusableStores.reduce(0) { $0 + ($1.isDetached ? 1 : 0) }
+        while detachedCount < target, reusableStores.count < capacity {
+            let store = HTMLBodyWebViewStore()
+            store.prewarm()
+            reusableStores.append(store)
+            detachedCount += 1
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Scene-wide `WKWebView` recycler shared across single-message and thread readers.
+    @Entry var readerWebViewStoreRecycler: ThreadWebViewStoreRecycler?
 }
 
 /// Defers per-card context menu construction until the user opens the menu (#269).
@@ -88,6 +108,12 @@ private struct DeferredThreadCardContextMenu<MenuContent: View>: View {
 @MainActor
 private final class ThreadConversationMenuMemo {
     var workflowState: (data: Data, value: LocalMessageWorkflowState)?
+    var workflowProjection: (
+        sourceID: MailSourceID,
+        headers: [MessageHeader],
+        state: LocalMessageWorkflowState,
+        value: LocalMessageWorkflowConversationProjection
+    )?
     var followUpIndex: (revision: Int, value: FollowUpReminderIndex)?
     var offlineRetentionRevision = -1
     var offlineRetentionByID: [SourceMessageID: Bool] = [:]
@@ -100,6 +126,7 @@ public struct ThreadConversationView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.mailPaneReaderHingeInsets) private var readerHingeInsets
+    @Environment(\.readerWebViewStoreRecycler) private var sharedWebViewStoreRecycler
     #if os(iOS)
     @Environment(\.relatedConversationController) private var relatedConversation
     @Environment(\.readerAskAIAction) private var askAIAction
@@ -142,11 +169,17 @@ public struct ThreadConversationView: View {
     /// permit budget while `webViewStoreRecycler` keeps warm `WKWebView`s alive.
     @State private var renderPool = ThreadConversationRenderPool()
     @State private var webViewStoreRecycler = ThreadWebViewStoreRecycler()
+    private var activeWebViewStoreRecycler: ThreadWebViewStoreRecycler {
+        sharedWebViewStoreRecycler ?? webViewStoreRecycler
+    }
+
     @State private var menuMemo = ThreadConversationMenuMemo()
     @State private var followUpSettingsRevision = 0
     @State private var offlineRetentionRevision = 0
     @State private var headerCache = ThreadHeaderProjectionCache()
     @State private var showUnreadOnly = false
+    @State private var revealedMegaThreadExtraCount = 0
+    @State private var unfoldAllMegaThreadCards = false
     @State private var printExportErrorMessage: String?
     #if os(iOS)
     /// iOS share-sheet target for exported files — PDF export and .eml
@@ -243,7 +276,9 @@ public struct ThreadConversationView: View {
         autoScrollsToExpandedMessage: Bool = true,
         dateTextProvider: ((MessageHeader) -> String)? = nil,
         inviteReconciler: CalendarInviteReconciler? = nil,
-        quickReplyFooter: ReaderQuickReplyFooter?
+        quickReplyFooter: ReaderQuickReplyFooter?,
+        initialRevealedMegaThreadExtraCount: Int = 0,
+        initialUnfoldAllMegaThreadCards: Bool = false
     ) {
         self.threadHeaders = threadHeaders
         self.backend = backend
@@ -264,6 +299,8 @@ public struct ThreadConversationView: View {
         self.inviteReconciler = inviteReconciler
         readerFooter = nil
         self.quickReplyFooter = quickReplyFooter
+        _revealedMegaThreadExtraCount = State(initialValue: max(0, initialRevealedMegaThreadExtraCount))
+        _unfoldAllMegaThreadCards = State(initialValue: initialUnfoldAllMegaThreadCards)
         _aiSummarySession = State(
             initialValue: ThreadAISummarySessionState(
                 conversationIdentity: ThreadAISummarySessionState.conversationIdentity(
@@ -276,6 +313,15 @@ public struct ThreadConversationView: View {
     }
 
     // MARK: - Derived state
+
+    /// Whether the reader still shows this conversation. Any of its messages can be the selected one, also one that
+    /// arrived after this view was drawn.
+    func isInReader() -> Bool {
+        guard (navigation.selectedSourceID ?? sourceID) == sourceID else { return false }
+        guard let selected = navigation.selectedMessageID else { return true }
+        let shown = Set(navigation.selectedThreadHeaders.map(\.id)).union([selected])
+        return threadHeaders.contains { shown.contains($0.id) }
+    }
 
     private var threadMessageOrder: MailboxThreadOrder {
         MailboxThreadOrder(rawValue: threadMessageOrderRaw) ?? .oldestFirst
@@ -290,7 +336,18 @@ public struct ThreadConversationView: View {
     private var uniqueParticipants: [Correspondent] { projection.participants }
 
     private var areAllExpanded: Bool {
-        visibleHeaders.allSatisfy { expandedMessageIDs.contains($0.id) }
+        !visibleHeaders.isEmpty && visibleHeaders.allSatisfy { expandedMessageIDs.contains($0.id) }
+    }
+
+    private var windowedItems: [ThreadConversationWindowPolicy.Item] {
+        ThreadConversationWindowPolicy.windowItems(
+            visibleHeaders: visibleHeaders,
+            order: threadMessageOrder,
+            expandedMessageIDs: expandedMessageIDs,
+            selectedMessageID: navigation.selectedMessageID,
+            revealedExtraCount: revealedMegaThreadExtraCount,
+            unfoldAll: unfoldAllMegaThreadCards
+        )
     }
 
     private var shouldAutoScrollToExpandedMessage: Bool {
@@ -362,44 +419,66 @@ public struct ThreadConversationView: View {
                     }
 
                     LazyVStack(spacing: 0) {
-                        ForEach(visibleHeaders) { header in
-                            ThreadMessageCard(
-                                header: header,
-                                isExpanded: expandedMessageIDs.contains(header.id),
-                                isSelected: navigation.selectedMessageID == header.id,
-                                backend: backend,
-                                sourceID: sourceID,
-                                showsAvatar: showsAvatars,
-                                showsPerCardDisplayMenu: showsPerCardDisplayMenu,
-                                isWorkBlocked: isWorkBlocked,
-                                dateTextOverride: dateTextProvider?(header),
-                                initialRenderedBody: preloadedBodies[header.id],
-                                renderPool: renderPool,
-                                webViewStoreRecycler: webViewStoreRecycler,
-                                inviteReconciler: inviteReconciler,
-                                onBodyLoaded: { messageID, rendered in
-                                    if let plain = rendered.plainText?.trimmingCharacters(in: .whitespacesAndNewlines),
-                                       !plain.isEmpty {
-                                        loadedPlainTextByMessageID[messageID] = plain
+                        ForEach(windowedItems, id: \.windowIdentity) { item in
+                            switch item {
+                            case .foldedRange(_, let count):
+                                ThreadFoldedMessagesBanner(
+                                    count: count,
+                                    onRevealMore: {
+                                        animate(.easeInOut(duration: 0.2)) {
+                                            if count <= ThreadConversationWindowPolicy.revealStepCount {
+                                                unfoldAllMegaThreadCards = true
+                                            } else {
+                                                revealedMegaThreadExtraCount += ThreadConversationWindowPolicy.revealStepCount
+                                            }
+                                        }
+                                    },
+                                    onRevealAll: {
+                                        animate(.easeInOut(duration: 0.2)) {
+                                            unfoldAllMegaThreadCards = true
+                                        }
                                     }
-                                    cachedBodyRevision &+= 1
-                                }
-                            ) {
-                                animate(.easeInOut(duration: 0.2)) {
-                                    if expandedMessageIDs.contains(header.id) {
-                                        expandedMessageIDs.remove(header.id)
-                                    } else {
-                                        expandedMessageIDs.insert(header.id)
+                                )
+                            case .card(let header):
+                                ThreadMessageCard(
+                                    header: header,
+                                    isExpanded: expandedMessageIDs.contains(header.id),
+                                    isSelected: navigation.selectedMessageID == header.id,
+                                    backend: backend,
+                                    sourceID: sourceID,
+                                    showsAvatar: showsAvatars,
+                                    showsPerCardDisplayMenu: showsPerCardDisplayMenu,
+                                    isWorkBlocked: isWorkBlocked,
+                                    dateTextOverride: dateTextProvider?(header),
+                                    initialRenderedBody: preloadedBodies[header.id],
+                                    renderPool: renderPool,
+                                    webViewStoreRecycler: activeWebViewStoreRecycler,
+                                    inviteReconciler: inviteReconciler,
+                                    isInReader: isInReader,
+                                    onBodyLoaded: { messageID, rendered in
+                                        if let plain = rendered.plainText?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                           !plain.isEmpty {
+                                            loadedPlainTextByMessageID[messageID] = plain
+                                        }
+                                        cachedBodyRevision &+= 1
+                                    }
+                                ) {
+                                    animate(.easeInOut(duration: 0.2)) {
+                                        if expandedMessageIDs.contains(header.id) {
+                                            expandedMessageIDs.remove(header.id)
+                                        } else {
+                                            expandedMessageIDs.insert(header.id)
+                                        }
                                     }
                                 }
-                            }
-                            .id(header.id)
-                            // Per-card parity with the single-message reader:
-                            // deferred in a leaf view so each card's consolidated
-                            // menu is only built when opened (#269).
-                            .contextMenu {
-                                DeferredThreadCardContextMenu {
-                                    cardMenuButtons(for: header)
+                                .id(cardID(for: header))
+                                // Per-card parity with the single-message reader:
+                                // deferred in a leaf view so each card's consolidated
+                                // menu is only built when opened (#269).
+                                .contextMenu {
+                                    DeferredThreadCardContextMenu {
+                                        cardMenuButtons(for: header)
+                                    }
                                 }
                             }
                         }
@@ -463,7 +542,7 @@ public struct ThreadConversationView: View {
                     if shouldAutoScrollToExpandedMessage, let defaultID {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                             animate {
-                                proxy.scrollTo(defaultID, anchor: .top)
+                                scrollToMessage(defaultID, in: proxy)
                             }
                         }
                     }
@@ -485,6 +564,9 @@ public struct ThreadConversationView: View {
                     }
                     loadedPlainTextByMessageID.removeAll()
                     cachedBodyRevision = 0
+                    revealedMegaThreadExtraCount = 0
+                    unfoldAllMegaThreadCards = false
+                    renderPool.clearConversationCaches()
                 }
                 .onDisappear {
                     manualAISummaryTask?.cancel()
@@ -502,7 +584,7 @@ public struct ThreadConversationView: View {
                     }
                     if shouldAutoScrollToExpandedMessage, let defaultID {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                            animate { proxy.scrollTo(defaultID, anchor: .top) }
+                            animate { scrollToMessage(defaultID, in: proxy) }
                         }
                     }
                 }
@@ -530,7 +612,7 @@ public struct ThreadConversationView: View {
                             expandedMessageIDs.insert(expandedID)
                         }
                         if shouldAutoScrollToExpandedMessage {
-                            proxy.scrollTo(expandedID, anchor: .top)
+                            scrollToMessage(expandedID, in: proxy)
                         }
                     }
                 }
@@ -628,11 +710,10 @@ public struct ThreadConversationView: View {
         let workflowID = SourceMessageID(sourceID: workflowSourceID, messageID: header.id)
         let state = injectedWorkflowState ?? memoizedLocalWorkflowState()
         let lookup = LocalMessageWorkflowLookup(state: state)
-        let projection = LocalMessageWorkflowConversationProjection(
-            candidates: (threadHeaders + [header]).map {
-                LocalMessageWorkflowCandidate(sourceID: workflowSourceID, header: $0)
-            },
-            state: state
+        let projection = memoizedWorkflowProjection(
+            sourceID: workflowSourceID,
+            state: state,
+            including: header
         )
         let moveCandidates = MessageCommandPresentation.moveFolderCandidates(
             from: allFolders,
@@ -685,6 +766,32 @@ public struct ThreadConversationView: View {
         let decoded = LocalMessageWorkflowStateStorage.decode(localWorkflowStateData) ?? .defaults
         menuMemo.workflowState = (localWorkflowStateData, decoded)
         return decoded
+    }
+
+    private func memoizedWorkflowProjection(
+        sourceID: MailSourceID,
+        state: LocalMessageWorkflowState,
+        including header: MessageHeader
+    ) -> LocalMessageWorkflowConversationProjection {
+        let headerInThread = threadHeaders.contains { $0.id == header.id }
+        if headerInThread,
+           let cached = menuMemo.workflowProjection,
+           cached.sourceID == sourceID,
+           cached.state == state,
+           cached.headers.sharesRetainedBuffer(with: threadHeaders) {
+            return cached.value
+        }
+        let candidateHeaders = headerInThread ? threadHeaders : (threadHeaders + [header])
+        let built = LocalMessageWorkflowConversationProjection(
+            candidates: candidateHeaders.map {
+                LocalMessageWorkflowCandidate(sourceID: sourceID, header: $0)
+            },
+            state: state
+        )
+        if headerInThread {
+            menuMemo.workflowProjection = (sourceID, threadHeaders, state, built)
+        }
+        return built
     }
 
     private func memoizedFollowUpReminderIndex() -> FollowUpReminderIndex {
@@ -1188,7 +1295,10 @@ public struct ThreadConversationView: View {
                 animate(.easeInOut(duration: 0.2)) {
                     if areAllExpanded {
                         expandedMessageIDs.removeAll()
+                        unfoldAllMegaThreadCards = false
+                        revealedMegaThreadExtraCount = 0
                     } else {
+                        unfoldAllMegaThreadCards = true
                         expandedMessageIDs = Set(projection.ids)
                     }
                 }
@@ -1342,6 +1452,24 @@ public struct ThreadConversationView: View {
         )
     }
 
+    // A saved draft can change in place. Always include the message ID so
+    // siblings in the lazy stack never share a cached body or scroll target.
+    struct CardID: Hashable {
+        let messageID: MessageHeader.ID
+        let draftRevision: Int?
+    }
+
+    func cardID(for header: MessageHeader) -> CardID {
+        let isLiveDraft = preloadedBodies[header.id] == nil
+            && allFolders.first(where: { $0.id == header.folderID })?.role == .drafts
+        return CardID(messageID: header.id, draftRevision: isLiveDraft ? navigation.reloadRequestID : nil)
+    }
+
+    private func scrollToMessage(_ id: MessageHeader.ID, in proxy: ScrollViewProxy) {
+        guard let header = visibleHeaders.first(where: { $0.id == id }) else { return }
+        proxy.scrollTo(cardID(for: header), anchor: .top)
+    }
+
     private var proactiveThreadTriageTaskID: String {
         let fingerprint = OnDeviceThreadTriageStore.headerFingerprint(for: eligibleProactiveHeaders)
         return "\(backend.account.id)|\(aiEnabled)|\(aiConsentGiven)|\(proactiveOnDeviceTriageEnabled)|\(aiBackend?.identifier ?? "")|\(fingerprint)|\(cachedBodyRevision)"
@@ -1458,7 +1586,7 @@ public struct ThreadConversationView: View {
             Image(systemName: "envelope.open")
                 .foregroundStyle(theme.textTertiary.color)
                 .font(.system(size: 12))
-            Text("\(hiddenReadCount) hidden read message\(hiddenReadCount == 1 ? "" : "s")", bundle: .module)
+            Text("\(hiddenReadCount) hidden read messages", bundle: .module)
                 .brevFont(.footnote)
                 .foregroundStyle(theme.textTertiary.color)
         }

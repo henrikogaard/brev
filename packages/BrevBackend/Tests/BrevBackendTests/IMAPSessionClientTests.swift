@@ -184,6 +184,75 @@ struct IMAPSessionClientTests {
         #expect(folders.map(\.totalCount) == [0, 47])
     }
 
+    @Test("guarded folder operations verify the exact mailbox, generation and zero count before each change")
+    func guardedFolderLifecycle() async throws {
+        let transport = ScriptedIMAPTransport(lines: [
+            "* OK ready", "A0001 OK LOGIN completed", "A0002 OK CREATE completed",
+            "* STATUS Run (UIDVALIDITY 91 MESSAGES 0)", "A0003 OK STATUS completed",
+            "* STATUS \"Run\" (MESSAGES 0 UIDVALIDITY 91)", "A0004 OK STATUS completed",
+            "A0005 OK RENAME completed",
+            "* STATUS \"Run renamed\" (MESSAGES 0 UIDVALIDITY 91)", "A0006 OK STATUS completed",
+            "A0007 OK DELETE completed"
+        ])
+        let client = IMAPSessionClient(transport: transport, reusesAuthenticatedSession: true)
+        let validity = try await client.loginAndCreateEmptyFolder(
+            configuration: Self.configuration(), credential: Self.credential(), folderPath: "Run"
+        )
+        #expect(validity == 91)
+        try await client.loginAndRenameFolder(
+            configuration: Self.configuration(), credential: Self.credential(), folderPath: "Run",
+            newFolderPath: "Run renamed", expectedEmptyUIDValidity: validity
+        )
+        try await client.loginAndDeleteFolder(
+            configuration: Self.configuration(), credential: Self.credential(), folderPath: "Run renamed",
+            expectedEmptyUIDValidity: validity
+        )
+        let commands = await transport.sentLines
+        #expect(Array(commands.dropFirst()) == [
+            "A0002 CREATE \"Run\"",
+            "A0003 STATUS \"Run\" (MESSAGES UIDVALIDITY)",
+            "A0004 STATUS \"Run\" (MESSAGES UIDVALIDITY)",
+            "A0005 RENAME \"Run\" \"Run renamed\"",
+            "A0006 STATUS \"Run renamed\" (MESSAGES UIDVALIDITY)",
+            "A0007 DELETE \"Run renamed\""
+        ])
+    }
+
+    @Test("guarded rename and delete never infer emptiness from missing, malformed or failed responses", arguments: [
+        ["A0002 OK STATUS completed"],
+        ["* 1 FETCH (UID 4)", "A0002 OK STATUS completed"],
+        ["* STATUS Run (MESSAGES 1 UIDVALIDITY 91)", "A0002 OK STATUS completed"],
+        ["* STATUS Run (UIDVALIDITY 91)", "A0002 OK STATUS completed"],
+        ["* STATUS Run (MESSAGES invalid UIDVALIDITY 91)", "A0002 OK STATUS completed"],
+        ["* STATUS Run (MESSAGES 1 MESSAGES 0 UIDVALIDITY 91)", "A0002 OK STATUS completed"],
+        ["* STATUS Other (MESSAGES 0 UIDVALIDITY 91)", "A0002 OK STATUS completed"],
+        ["* STATUS Run (MESSAGES 0)", "A0002 OK STATUS completed"],
+        ["* STATUS Run (MESSAGES 0 UIDVALIDITY 92)", "A0002 OK STATUS completed"],
+        ["* STATUS Run (MESSAGES 0 UIDVALIDITY 91)", "A0002 NO STATUS failed"],
+        ["* NO incomplete", "* STATUS Run (MESSAGES 0 UIDVALIDITY 91)", "A0002 OK STATUS completed"]
+    ])
+    func unverifiableFolderIsPreserved(_ responses: [String]) async {
+        for rename in [false, true] {
+            let transport = ScriptedIMAPTransport(lines: ["* OK ready", "A0001 OK LOGIN completed"] + responses)
+            let client = IMAPSessionClient(transport: transport)
+            await #expect(throws: IMAPClientError.self) {
+                if rename {
+                    try await client.loginAndRenameFolder(
+                        configuration: Self.configuration(), credential: Self.credential(), folderPath: "Run",
+                        newFolderPath: "New", expectedEmptyUIDValidity: 91
+                    )
+                } else {
+                    try await client.loginAndDeleteFolder(
+                        configuration: Self.configuration(), credential: Self.credential(), folderPath: "Run",
+                        expectedEmptyUIDValidity: 91
+                    )
+                }
+            }
+            #expect(await transport.sentLines.count == 2)
+            #expect(await transport.sentLines.last == "A0002 STATUS \"Run\" (MESSAGES UIDVALIDITY)")
+        }
+    }
+
     @Test("client creates renames and deletes folders")
     func clientCreatesRenamesAndDeletesFolders() async throws {
         let createTransport = ScriptedIMAPTransport(lines: [
@@ -761,6 +830,7 @@ struct IMAPSessionClientTests {
         let transport = ScriptedIMAPTransport(lines: [
             "* OK [CAPABILITY IMAP4rev1 CONDSTORE] IMAP4rev1 ready",
             "A0001 OK LOGIN completed",
+            "* OK [UIDVALIDITY 91] valid",
             "A0002 OK [READ-WRITE] SELECT completed",
             "* SEARCH 10 20",
             "A0003 OK SEARCH completed",
@@ -790,8 +860,10 @@ struct IMAPSessionClientTests {
         )
 
         #expect(firstPage.messages.map(\.uid) == [20])
+        #expect(firstPage.uidValidity == 91)
         #expect(firstPage.nextPageToken == "before:20")
         #expect(secondPage.messages.map(\.uid) == [10])
+        #expect(secondPage.uidValidity == 91)
         #expect(secondPage.nextPageToken == nil)
         #expect(await transport.sentLines == [
             "A0001 LOGIN \"person@example.org\" \"secret\"",
@@ -1799,6 +1871,69 @@ struct IMAPSessionClientTests {
         #expect(source.rawMessage.contains("Привет"))
     }
 
+    @Test("guarded UID mutations stop at SELECT when the mailbox was replaced or UIDVALIDITY is absent", arguments: [
+        "* OK [UIDVALIDITY 92] replaced", "* 1 EXISTS", "* OK [UIDVALIDITY 0] invalid"
+    ])
+    func rejectsUnverifiedMessageGeneration(_ selection: String) async {
+        for delete in [false, true] {
+            let transport = ScriptedIMAPTransport(lines: [
+                "* OK [CAPABILITY IMAP4rev1 UIDPLUS] ready", "A0001 OK LOGIN completed",
+                selection, "A0002 OK SELECT completed"
+            ])
+            let client = IMAPSessionClient(transport: transport)
+            await #expect(throws: IMAPClientError.self) {
+                if delete {
+                    try await client.loginAndPermanentlyDeleteMessages(
+                        configuration: Self.configuration(), credential: Self.credential(), folderPath: "Run",
+                        uids: [5], expectedUIDValidity: 91
+                    )
+                } else {
+                    try await client.loginAndSetMessageFlag(
+                        configuration: Self.configuration(), credential: Self.credential(), folderPath: "Run",
+                        uids: [5], flag: .seen, isEnabled: true, expectedUIDValidity: 91
+                    )
+                }
+            }
+            #expect(await transport.sentLines.count == 2)
+            #expect(await transport.sentLines.last == "A0002 SELECT \"Run\"")
+        }
+    }
+
+    @Test("guarded UID mutations reselect even when the same mailbox is already selected")
+    func reselectsForGuardedMessageMutations() async throws {
+        let transport = ScriptedIMAPTransport(lines: [
+            "* OK [CAPABILITY IMAP4rev1 UIDPLUS] ready", "A0001 OK LOGIN completed",
+            "* OK [UIDVALIDITY 91] valid", "A0002 OK SELECT completed", "A0003 OK STORE completed",
+            "* OK [UIDVALIDITY 91] valid", "A0004 OK SELECT completed", "A0005 OK STORE completed",
+            "A0006 OK UID EXPUNGE completed",
+            "* OK [UIDVALIDITY 92] replaced", "A0007 OK SELECT completed"
+        ])
+        let client = IMAPSessionClient(transport: transport, reusesAuthenticatedSession: true)
+        try await client.loginAndSetMessageFlag(
+            configuration: Self.configuration(), credential: Self.credential(), folderPath: "Run",
+            uids: [5], flag: .seen, isEnabled: true, expectedUIDValidity: 91
+        )
+        try await client.loginAndPermanentlyDeleteMessages(
+            configuration: Self.configuration(), credential: Self.credential(), folderPath: "Run",
+            uids: [5], expectedUIDValidity: 91
+        )
+        await #expect(throws: IMAPClientError.self) {
+            try await client.loginAndSetMessageFlag(
+                configuration: Self.configuration(), credential: Self.credential(), folderPath: "Run",
+                uids: [6], flag: .flagged, isEnabled: true, expectedUIDValidity: 91
+            )
+        }
+        let commands = await transport.sentLines
+        #expect(Array(commands.dropFirst()) == [
+            "A0002 SELECT \"Run\"",
+            "A0003 UID STORE 5 +FLAGS.SILENT (\\Seen)",
+            "A0004 SELECT \"Run\"",
+            "A0005 UID STORE 5 +FLAGS.SILENT (\\Deleted)",
+            "A0006 UID EXPUNGE 5",
+            "A0007 SELECT \"Run\""
+        ])
+    }
+
     @Test("client logs in selects folder and stores message flags")
     func clientLogsInSelectsFolderAndStoresMessageFlags() async throws {
         let transport = ScriptedIMAPTransport(lines: [
@@ -2117,6 +2252,8 @@ struct IMAPSessionClientTests {
             "* OK [CAPABILITY IMAP4rev1 CONDSTORE] IMAP4rev1 ready",
             "A0001 OK LOGIN completed",
             "A0002 OK [READ-WRITE] SELECT completed",
+            "* CAPABILITY IMAP4rev1 CONDSTORE",
+            "A0003 OK CAPABILITY completed",
         ])
         let client = IMAPSessionClient(transport: transport)
 
@@ -2135,8 +2272,66 @@ struct IMAPSessionClientTests {
         #expect(await transport.sentLines == [
             "A0001 LOGIN \"person@example.org\" \"secret\"",
             "A0002 SELECT \"Trash\" (CONDSTORE)",
+            "A0003 CAPABILITY",
         ])
         #expect(await transport.sentLines.contains { $0 == "EXPUNGE" } == false)
+    }
+
+    @Test("permanent delete uses what the server offers only after sign-in", arguments: [
+        MailServerAuthentication.xoauth2, .appPassword
+    ])
+    func permanentDeleteUsesCapabilitiesSentDuringSignIn(authentication: MailServerAuthentication) async throws {
+        // Gmail's own order: the greeting leaves out UIDPLUS, and the full list precedes the tagged OK.
+        let transport = ScriptedIMAPTransport(lines: [
+            "* OK Gimap ready for requests",
+            "* CAPABILITY IMAP4rev1 UNSELECT IDLE X-GM-EXT-1 UIDPLUS ENABLE MOVE CONDSTORE",
+            "A0001 OK person@example.org authenticated (Success)",
+            "A0002 OK [READ-WRITE] SELECT completed",
+            "A0003 OK STORE completed",
+            "A0004 OK UID EXPUNGE completed",
+        ])
+        let client = IMAPSessionClient(transport: transport)
+
+        try await client.loginAndPermanentlyDeleteMessages(
+            configuration: Self.configuration(),
+            credential: Self.credential(authentication: authentication),
+            folderPath: "Trash",
+            uids: [5]
+        )
+
+        #expect(await transport.sentLines.dropFirst() == [
+            "A0002 SELECT \"Trash\" (CONDSTORE)",
+            "A0003 UID STORE 5 +FLAGS.SILENT (\\Deleted)",
+            "A0004 UID EXPUNGE 5",
+        ])
+    }
+
+    @Test("permanent delete asks a server that never listed what it offers")
+    func permanentDeleteAsksForMissingCapabilities() async throws {
+        let transport = ScriptedIMAPTransport(lines: [
+            "* OK The Microsoft Exchange IMAP4 service is ready.",
+            "A0001 OK LOGIN completed.",
+            "A0002 OK [READ-WRITE] SELECT completed",
+            "* CAPABILITY IMAP4 IMAP4rev1 UIDPLUS MOVE IDLE",
+            "A0003 OK CAPABILITY completed.",
+            "A0004 OK STORE completed",
+            "A0005 OK UID EXPUNGE completed",
+        ])
+        let client = IMAPSessionClient(transport: transport)
+
+        try await client.loginAndPermanentlyDeleteMessages(
+            configuration: Self.configuration(),
+            credential: Self.credential(),
+            folderPath: "Trash",
+            uids: [5]
+        )
+
+        #expect(await transport.sentLines.dropFirst() == [
+            "A0002 SELECT \"Trash\"",
+            "A0003 CAPABILITY",
+            "A0004 UID STORE 5 +FLAGS.SILENT (\\Deleted)",
+            "A0005 UID EXPUNGE 5",
+        ])
     }
 
     @Test("UID EXPUNGE failures never fall back to unscoped EXPUNGE")
@@ -2398,7 +2593,9 @@ struct IMAPSessionClientTests {
             reusesAuthenticatedSession: true
         )
 
-        await #expect(throws: IMAPClientError.transport("Connection reset after COPY.")) {
+        // The raw transport error looked like an offline failure and put the copy
+        // in the replay queue. The caller must be able to tell them apart.
+        await #expect(throws: IMAPCopyOutcomeUnknownError()) {
             try await client.loginAndCopyMessages(
                 configuration: Self.configuration(),
                 credential: Self.credential(),
@@ -2690,12 +2887,12 @@ struct IMAPSessionClientTests {
         )
     }
 
-    private static func credential() -> MailAccountCredential {
+    private static func credential(authentication: MailServerAuthentication = .password) -> MailAccountCredential {
         MailAccountCredential(
             incomingUsername: "person@example.org",
             outgoingUsername: "person@example.org",
             secret: "secret",
-            authentication: .password
+            authentication: authentication
         )
     }
 }

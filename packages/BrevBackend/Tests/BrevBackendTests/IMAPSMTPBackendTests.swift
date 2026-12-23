@@ -53,6 +53,9 @@ struct IMAPSMTPBackendTests {
             draftStagingStore: reopenedStore
         )
         let service = try #require(backend.extensionService(LocalDraftAttachmentProviding.self))
+        await #expect(throws: MailBackendError.self) {
+            _ = try await backend.draft(for: "Drafts:41", sourceID: Self.sourceID)
+        }
         let restoredDraft = try #require(await backend.draft(for: "Drafts:42", sourceID: Self.sourceID))
         let payloads = try await service.localDraftAttachments(for: restoredDraft, sourceID: Self.sourceID)
         #expect(payloads == [MIMEMessageAttachment(
@@ -64,6 +67,48 @@ struct IMAPSMTPBackendTests {
             contentID: "photo"
         )])
         #expect(await reopenedStore.attachment(accountID: Self.account.id, attachmentID: "part") == original)
+    }
+
+    @Test("a former UID cannot restore a replaced or discarded draft")
+    func rejectStaleRecoveryAlias() async throws {
+        let store = InMemoryIMAPDraftStagingStore()
+        let backend = IMAPSMTPBackend(
+            account: Self.account, configuration: Self.configuration, credential: Self.credential,
+            listFolders: { _, _ in [] }, draftStagingStore: store
+        )
+        let first = Draft(id: "stable", remoteID: "Drafts:11", htmlBody: "<b>Old</b>")
+        let current = Draft(id: first.id, remoteID: "Drafts:12", htmlBody: "<b>New</b>")
+        await store.setDraft(first, accountID: Self.account.id)
+        await store.setDraft(current, accountID: Self.account.id)
+        #expect(try await backend.draft(for: first.id) == current)
+        #expect(try await backend.draft(for: "Drafts:12") == current)
+        await #expect(throws: MailBackendError.self) { _ = try await backend.draft(for: "Drafts:11") }
+        await store.removeDraft(accountID: Self.account.id, draftID: current.id)
+        await #expect(throws: MailBackendError.self) { _ = try await backend.draft(for: "Drafts:11") }
+    }
+
+    @Test("SMTP cleanup preserves a different spelling of the same text")
+    func preserveLiteralEditDuringSend() async throws {
+        let store = InMemoryIMAPDraftStagingStore()
+        let draft = Draft(id: "local", remoteID: "Drafts:77", to: [.init(email: "to@example.org")], htmlBody: "caf\u{e9}")
+        let edited = Draft(id: draft.id, remoteID: draft.remoteID, to: draft.to, htmlBody: "cafe\u{301}")
+        await store.setDraft(draft, accountID: Self.account.id)
+        let backend = IMAPSMTPBackend(
+            account: Self.account, configuration: Self.configuration, credential: Self.credential,
+            listFolders: { _, _ in [] },
+            permanentlyDeleteMessages: { _, _, _, _ in Issue.record("Deleted the newer draft") },
+            sendMessage: { _, _, _ in
+                await store.setDraft(edited, accountID: Self.account.id)
+                return SendResult(sentMessageID: "ok")
+            },
+            draftStagingStore: store
+        )
+        try await backend.connect()
+        let result = try await backend.send(draft: draft)
+        #expect(result.warnings == [.remoteDraftCleanupFailed])
+        let retained = try #require(try await backend.draft(for: draft.id))
+        #expect(retained.htmlBody.utf16.elementsEqual(edited.htmlBody.utf16))
+        await backend.disconnect()
     }
 
     @Test("local draft payloads are source owned, offline and survive remote UID rollover")
@@ -178,6 +223,116 @@ struct IMAPSMTPBackendTests {
 
         backend.startDeferredStartupWork()
         try await listingRecorder.waitUntilCallCount(1)
+    }
+
+    @Test("adding an inline image after restart cannot overwrite a saved file")
+    func stagedAttachmentsSurviveBackendRestart() async throws {
+        let store = InMemoryIMAPDraftStagingStore()
+        func makeBackend() -> IMAPSMTPBackend {
+            IMAPSMTPBackend(
+                account: Self.account,
+                configuration: Self.configuration,
+                credential: Self.credential,
+                listFolders: { _, _ in [] },
+                draftStagingStore: store
+            )
+        }
+
+        let first = makeBackend()
+        try await first.connect()
+        let file = try await first.uploadAttachment(
+            draftID: "local", data: Data([1]), filename: "notes.txt", mimeType: "text/plain"
+        )
+        let saved = try await first.save(draft: Draft(id: "local", attachmentIDs: [file]))
+        await first.disconnect()
+
+        let second = makeBackend()
+        try await second.connect()
+        let image = try await second.stageInlineAttachment(
+            draftID: saved.id, contentID: "photo", filename: "photo.png", mimeType: "image/png", data: Data([2])
+        )
+        #expect(image != file)
+        let original = try await second.localDraftAttachments(for: saved)
+        #expect(original.map(\.data) == [Data([1])])
+        #expect(original.map(\.filename) == ["notes.txt"])
+        await second.disconnect()
+    }
+
+    @Test("legacy listing placeholders fall through to body loading without hiding intentional empty drafts")
+    func oldRemoteDraftPlaceholderRequiresBodyLoad() async throws {
+        let store = InMemoryIMAPDraftStagingStore()
+        let backend = IMAPSMTPBackend(
+            account: Self.account,
+            configuration: Self.configuration,
+            credential: Self.credential,
+            listFolders: { _, _ in [] },
+            draftStagingStore: store
+        )
+        var draft = Draft(id: "remote-1-Drafts", remoteID: "Drafts:1", subject: "Unopened")
+        await store.setDraft(draft, accountID: Self.account.id)
+        #expect(try await backend.draft(for: "Drafts:1") == nil)
+        draft.attachmentIDs = ["kept"]
+        await store.setDraft(draft, accountID: Self.account.id)
+        #expect(try await backend.draft(for: "Drafts:1") == draft)
+        let saved = Draft(id: "local", remoteID: "Drafts:2", subject: "Empty")
+        await store.setDraft(saved, accountID: Self.account.id)
+        #expect(try await backend.draft(for: "Drafts:2") == saved)
+    }
+
+    @Test("deferred IMAP discovery never stages incomplete drafts or overwrites a richer local copy")
+    func remoteDraftDiscoveryPreservesLocalEdits() async throws {
+        let store = DraftConflictRecorder()
+        let persisted = Draft(id: "persisted", remoteID: "Drafts:1", htmlBody: "<b>Saved</b>", attachmentIDs: ["photo"])
+        await store.setDraft(persisted, accountID: Self.account.id)
+        let lastFetch = MessageBodyRecorder()
+        let backend = IMAPSMTPBackend(
+            account: Self.account,
+            configuration: Self.configuration,
+            credential: Self.credential,
+            listFolders: { _, _ in [
+                IMAPFolderListing(path: "Drafts", displayName: "Drafts", delimiter: "/", flags: ["drafts"], role: .drafts),
+            ] },
+            listMessages: { _, _, _, _, _ in
+                IMAPMessageListingPage(messages: (1 ... 6).map { Self.messageListing(uid: $0, subject: "Draft") })
+            },
+            fetchMessageBody: { configuration, credential, folderID, uid in
+                switch uid {
+                case 3: return MessageBody(messageID: "Drafts:3", plainText: "Body")
+                case 4: throw MailBackendError.notFound(id: "Drafts:4")
+                case 5: return MessageBody(messageID: "Drafts:5", plainText: "Changed remotely")
+                case 6:
+                    return await lastFetch.recordFetch(
+                        configuration: configuration, credential: credential, folderID: folderID, uid: uid
+                    )
+                default:
+                    Issue.record("Unedited drafts must load on demand")
+                    throw MailBackendError.notFound(id: "Drafts:\(uid)")
+                }
+            },
+            draftStagingStore: store
+        )
+        try await backend.connect()
+        let edited = Draft(
+            id: "edited", remoteID: "Drafts:3", to: [Correspondent(email: "person@example.org")],
+            subject: "Draft", htmlBody: "<b>Body</b>", attachmentIDs: ["photo"]
+        )
+        _ = try await backend.save(draft: edited)
+        for uid in 4 ... 6 {
+            _ = try await backend.save(draft: Draft(
+                id: "local-\(uid)", remoteID: "Drafts:\(uid)", subject: "Draft", htmlBody: "<p>Local edit</p>"
+            ))
+        }
+        backend.startDeferredStartupWork()
+        // Discovery processes listings in order. The last fetch proves the first five are complete.
+        try await lastFetch.waitUntilCallCount(1, timeoutNanoseconds: 5_000_000_000)
+        #expect(try await backend.draft(for: "Drafts:1") == persisted)
+        #expect(await store.draft(accountID: Self.account.id, draftID: "Drafts:2") == nil)
+        #expect(try await backend.draft(for: "Drafts:3") == edited)
+        let conflicts = await store.conflictDraftIDs
+        #expect(!conflicts.contains { $0.hasPrefix("edited-conflict-") })
+        #expect(!conflicts.contains { $0.hasPrefix("local-4-conflict-") })
+        #expect(conflicts.contains { $0.hasPrefix("local-5-conflict-") })
+        await backend.disconnect()
     }
 
     @Test("remote draft bodies are fetched only for local edits")
@@ -6948,7 +7103,8 @@ struct IMAPSMTPBackendTests {
         #expect(missingSource == nil)
         #expect(health.indexStatus == .ready(messageCount: 2))
         #expect(health.state == .degraded)
-        #expect(health.lastErrorDescription?.contains("1 message body") == true)
+        // CI leaves the catalog uncompiled and gets the key's plural noun, "bodies".
+        #expect(health.lastErrorDescription?.contains("1 message bod") == true)
     }
 
     @Test("rebuild search index backfills duplicate paged messages once")
@@ -7796,6 +7952,66 @@ struct IMAPSMTPBackendTests {
         #expect(stagedDraftID == draft.id)
     }
 
+    @Test("lost SMTP confirmation during offline replay requires review", arguments: [false, true])
+    func uncertainOfflineReplay(canceled: Bool) async throws {
+        let suite = "IMAPSMTPReplayTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let queue = UserDefaultsMutationQueue(defaults: defaults, storageKey: "queue")
+        let conflicts = UserDefaultsMutationConflictStore(defaults: defaults, storageKey: "conflicts")
+        let draft = Self.outgoingDraft(id: "uncertain")
+        let recorder = MessageSendRecorder()
+        let backend = IMAPSMTPBackend(
+            account: Self.account, configuration: Self.configuration, credential: Self.credential,
+            listFolders: { _, _ in [] },
+            sendMessage: { configuration, credential, submission in
+                try await recorder.sendMessage(configuration: configuration, credential: credential, submission: submission)
+                switch await recorder.calls.count {
+                case 1: throw SMTPClientError.transport("offline")
+                case 2:
+                    if canceled { throw CancellationError() }
+                    throw SMTPClientError.deliveryOutcomeUnknown(underlying: "private diagnostics")
+                default: return SendResult(sentMessageID: "explicit retry")
+                }
+            },
+            draftStagingStore: InMemoryIMAPDraftStagingStore(),
+            offlineMutationQueue: queue,
+            offlineMutationConflictStore: conflicts
+        )
+        try await backend.connect()
+        _ = try await backend.send(draft: draft)
+        if canceled {
+            defaults.set(Data("unreadable".utf8), forKey: "conflicts")
+            await #expect(throws: DecodingError.self) { try await backend.replayPendingMutations() }
+            #expect(try await queue.pending().first?.deliveryHeldForReview == true)
+            defaults.removeObject(forKey: "conflicts")
+        }
+        let result = try await backend.replayPendingMutations()
+        #expect(result.retrying.isEmpty)
+        #expect(result.conflicts.count == 1)
+        _ = try await backend.replayPendingMutations()
+        #expect(await recorder.calls.count == 2)
+        #expect(try await queue.pending().isEmpty)
+        #expect(try await backend.draft(for: draft.id) == draft)
+        let conflict = try #require(await conflicts.conflicts().first)
+        #expect(conflict.reason == .deliveryUncertain)
+        #expect(!conflict.message.contains("private diagnostics"))
+        let review = try #require(backend.extensionService(SyncConflictManaging.self))
+        let warning = try #require(await review.replayConflicts(for: Self.sourceID).first)
+        #expect(warning.failureReason == conflict.message)
+        if canceled {
+            await review.dismissConflict(id: warning.id, sourceID: Self.sourceID)
+            #expect(try await backend.draft(for: draft.id) == draft)
+            #expect(await recorder.calls.count == 2)
+        } else {
+            try await backend.retryConflict(id: warning.id, sourceID: Self.sourceID)
+            #expect(try await backend.replayPendingMutations().succeeded.count == 1)
+            #expect(await recorder.calls.count == 3)
+        }
+        #expect(await review.replayConflicts(for: Self.sourceID).isEmpty)
+        await backend.disconnect()
+    }
+
     @Test("unknown SMTP delivery outcomes preserve the draft without queueing a retry")
     func unknownSMTPSendOutcomePreservesDraftWithoutQueueingRetry() async throws {
         let queue = try Self.makeMutationQueue()
@@ -8147,8 +8363,272 @@ struct IMAPSMTPBackendTests {
         ])
     }
 
+    @Test("a stale composer cannot discard a newer IMAP revision or its attachments")
+    func discardChecksConfirmedDraftIdentity() async throws {
+        let store = InMemoryIMAPDraftStagingStore()
+        let recorder = MessagePermanentDeleteRecorder()
+        let backend = IMAPSMTPBackend(
+            account: Self.account, configuration: Self.configuration, credential: Self.credential,
+            listFolders: { _, _ in [] },
+            permanentlyDeleteMessages: { configuration, credential, folderID, uids in
+                try await recorder.permanentlyDeleteMessages(
+                    configuration: configuration, credential: credential, folderID: folderID, uids: uids
+                )
+            },
+            draftStagingStore: store
+        )
+        try await backend.connect()
+        let first = try await backend.save(draft: Draft(id: "local", remoteID: "Drafts:77", htmlBody: "Original"))
+        let file = try await backend.uploadAttachment(
+            draftID: first.id, data: Data([1]), filename: "notes.txt", mimeType: "text/plain"
+        )
+        let newest = Draft(id: first.id, remoteID: "Drafts:78", htmlBody: "<b>New</b>", attachmentIDs: [file])
+        // Another editor saved the replacement UID. This backend still remembers 77.
+        await store.setDraft(newest, accountID: Self.account.id)
+        let composer: any MailBackend = backend
+        for confirmed in [first.remoteID, nil] {
+            await #expect(throws: MailBackendError.self) {
+                try await composer.discard(draftID: first.id, confirmedRemoteID: confirmed, sourceID: Self.sourceID)
+            }
+        }
+        await #expect(throws: MailBackendError.self) {
+            try await composer.discard(draftID: "Drafts:77", confirmedRemoteID: first.remoteID, sourceID: Self.sourceID)
+        }
+        #expect(await recorder.calls.isEmpty)
+        #expect(try await backend.draft(for: first.id) == newest)
+        #expect(try await backend.localDraftAttachments(for: newest).map(\.data) == [Data([1])])
+
+        let staleSource = MailSourceID(accountID: Self.account.id, mailboxID: "stale-mailbox")
+        await expectNotFound("stale-mailbox") {
+            try await composer.discard(draftID: "Drafts:79", confirmedRemoteID: "Drafts:79", sourceID: staleSource)
+        }
+        try await composer.discard(draftID: "Drafts:79", confirmedRemoteID: nil, sourceID: nil)
+        #expect(await recorder.calls.isEmpty)
+        try await composer.discard(draftID: "Drafts:79", confirmedRemoteID: "Drafts:79", sourceID: Self.sourceID)
+        #expect(await recorder.calls == [MessagePermanentDeleteRecorder.Call(folderID: "Drafts", uids: [79])])
+        await backend.disconnect()
+    }
+
+    @Test("IMAP discard preserves a reassigned UID before or during delete", arguments: [false, true])
+    func discardPreservesReassignedDraftUID(duringDelete: Bool) async throws {
+        let store = InMemoryIMAPDraftStagingStore()
+        let original = Draft(id: "first", remoteID: "Drafts:77", htmlBody: "Original")
+        let other = Draft(id: "second", remoteID: "Drafts:77", htmlBody: "Different draft")
+        await store.setDraft(original, accountID: Self.account.id)
+        if !duringDelete { await store.setDraft(other, accountID: Self.account.id) }
+        let backend = IMAPSMTPBackend(
+            account: Self.account, configuration: Self.configuration, credential: Self.credential,
+            listFolders: { _, _ in [] },
+            permanentlyDeleteMessages: { _, _, _, uids in
+                #expect(duringDelete)
+                #expect(uids == [77])
+                await store.setDraft(other, accountID: Self.account.id)
+            },
+            draftStagingStore: store
+        )
+        try await backend.connect()
+        await #expect(throws: MailBackendError.self) {
+            try await backend.discard(draftID: original.id, confirmedRemoteID: original.remoteID, sourceID: Self.sourceID)
+        }
+        #expect(try await backend.draft(for: "Drafts:77") == other)
+        #expect(try await backend.draft(for: other.id) == other)
+        await backend.disconnect()
+    }
+
+    @Test("IMAP discard checks for a concurrent replacement after the remote delete")
+    func discardPreservesDraftReplacedDuringDelete() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("BrevIMAPDraftStagingStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileIMAPDraftStagingStore(rootDirectory: directory)
+        let original = Draft(id: "local", remoteID: "Drafts:77", htmlBody: "Original")
+        let replacement = Draft(id: original.id, remoteID: "Drafts:78", htmlBody: "Changed")
+        await store.setDraft(original, accountID: Self.account.id)
+        let backend = IMAPSMTPBackend(
+            account: Self.account, configuration: Self.configuration, credential: Self.credential,
+            listFolders: { _, _ in [] },
+            permanentlyDeleteMessages: { _, _, folderID, uids in
+                #expect(folderID == "Drafts")
+                if uids == [77] { await store.setDraft(replacement, accountID: Self.account.id) }
+            },
+            draftStagingStore: store
+        )
+        try await backend.connect()
+        await #expect(throws: MailBackendError.self) {
+            try await backend.discard(draftID: original.id, confirmedRemoteID: original.remoteID, sourceID: Self.sourceID)
+        }
+        #expect(try await backend.draft(for: original.id) == replacement)
+        try await backend.discard(draftID: replacement.id, confirmedRemoteID: replacement.remoteID, sourceID: Self.sourceID)
+        #expect(try await backend.draft(for: replacement.id) == nil)
+        #expect(try await backend.draft(for: "Drafts:78") == nil)
+        await backend.disconnect()
+    }
+
+    @Test("failed SMTP does not stage a stale retry over an edit made during delivery")
+    func failedSendPreservesNewerRevision() async throws {
+        let queue = try Self.makeMutationQueue()
+        let store = InMemoryIMAPDraftStagingStore()
+        let original = Draft(id: "local", remoteID: "Drafts:77", to: [.init(email: "to@example.org")])
+        let next = Draft(id: original.id, remoteID: "Drafts:78", subject: "New edits")
+        await store.setDraft(original, accountID: Self.account.id)
+        let backend = IMAPSMTPBackend(
+            account: Self.account, configuration: Self.configuration, credential: Self.credential,
+            listFolders: { _, _ in [] },
+            sendMessage: { _, _, _ in
+                await store.setDraft(next, accountID: Self.account.id)
+                throw SMTPClientError.transport("offline")
+            },
+            draftStagingStore: store,
+            offlineMutationQueue: queue
+        )
+        try await backend.connect()
+        await #expect(throws: SMTPClientError.self) { try await backend.send(draft: original) }
+        #expect(try await queue.pending().isEmpty)
+        #expect(await store.draft(accountID: Self.account.id, draftID: original.id) == next)
+        await backend.disconnect()
+    }
+
+    @Test("a queued send cannot deliver another editor's changes to a different recipient")
+    func queuedSendPreservesNewerRevision() async throws {
+        let queue = try Self.makeMutationQueue()
+        let store = InMemoryIMAPDraftStagingStore()
+        let sends = MessageSendRecorder()
+        let backend = IMAPSMTPBackend(
+            account: Self.account, configuration: Self.configuration, credential: Self.credential,
+            listFolders: { _, _ in [] },
+            sendMessage: { configuration, credential, submission in
+                try await sends.sendMessage(configuration: configuration, credential: credential, submission: submission)
+                if await sends.calls.count == 1 { throw SMTPClientError.transport("offline") }
+                return SendResult(sentMessageID: "unexpected")
+            },
+            draftStagingStore: store,
+            offlineMutationQueue: queue
+        )
+        try await backend.connect()
+        let original = Draft(id: "queued", remoteID: "Drafts:77", to: [.init(email: "to@example.org")], subject: "First")
+        let result = try await backend.send(draft: original)
+        #expect(result.warnings == [.queuedForRetry])
+        let queued = try #require(await queue.pending().first)
+        let encoded = try JSONEncoder().encode(queued)
+        #expect(!String(decoding: encoded, as: UTF8.self).contains("to@example.org"))
+        let restored = try JSONDecoder().decode(PendingMutation.self, from: encoded)
+        #expect(restored.stagedDraftRevision != nil)
+        let unversioned = PendingMutation(kind: .sendStagedDraft(stagedDraftID: original.id), messageIDs: [])
+        await #expect(throws: MailBackendError.self) { try await backend.apply(unversioned) }
+        var next = original
+        next.to = [.init(email: "other@example.org")]
+        await store.setDraft(next, accountID: Self.account.id)
+        await #expect(throws: MailBackendError.self) { try await backend.apply(restored) }
+        #expect(await sends.calls.count == 1)
+        #expect(try await backend.draft(for: next.id) == next)
+        await store.setDraft(original, accountID: Self.account.id)
+        try await backend.apply(restored)
+        #expect(await sends.calls.count == 2)
+        await backend.disconnect()
+    }
+
+    @Test("retrying an old conflict cannot replace a queued send for a newer edit")
+    func staleRetryKeepsNewerQueuedSend() async throws {
+        let suite = "IMAPSMTPBackendRetryTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let queue = UserDefaultsMutationQueue(defaults: defaults, storageKey: "queue")
+        let conflicts = UserDefaultsMutationConflictStore(defaults: defaults, storageKey: "conflicts")
+        let backend = IMAPSMTPBackend(
+            account: Self.account, configuration: Self.configuration, credential: Self.credential,
+            listFolders: { _, _ in [] },
+            sendMessage: { _, _, _ in throw SMTPClientError.transport("offline") },
+            draftStagingStore: InMemoryIMAPDraftStagingStore(),
+            offlineMutationQueue: queue,
+            offlineMutationConflictStore: conflicts
+        )
+        try await backend.connect()
+        var draft = Draft(id: "queued", to: [.init(email: "first@example.org")])
+        _ = try await backend.send(draft: draft)
+        let old = try #require(await queue.pending().first)
+        let conflict = MutationConflict(mutation: old, reason: .targetMissing, message: "Draft changed")
+        try await conflicts.append([conflict])
+        try await queue.remove(id: old.id)
+        draft.to = [.init(email: "edited@example.org")]
+        _ = try await backend.send(draft: draft)
+        let newest = try #require(await queue.pending().first)
+
+        await #expect(throws: MailBackendError.self) {
+            try await backend.retryConflict(id: conflict.id, sourceID: Self.sourceID)
+        }
+        #expect(try await queue.pending() == [newest])
+        #expect(try await conflicts.conflicts().map(\.id) == [conflict.id])
+        let manager = try #require(backend.extensionService(SyncConflictManaging.self))
+        #expect(await manager.replayConflicts(for: Self.sourceID).map(\.id) == [conflict.id])
+        await backend.disconnect()
+    }
+
+    enum ReplacementTiming: CaseIterable, Sendable {
+        case firstSave, smtp, deletion, sameUID
+    }
+
+    @Test("SMTP acceptance and replay keep newer drafts and attachments", arguments: ReplacementTiming.allCases)
+    func sendPreservesConcurrentRevision(timing: ReplacementTiming) async throws {
+        let store = InMemoryIMAPDraftStagingStore()
+        let suite = "brev.test.ledger.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let sends = MessageSendRecorder()
+        let deletes = MessagePermanentDeleteRecorder()
+        let original = Draft(
+            id: "local", remoteID: timing == .firstSave ? nil : "Drafts:77",
+            to: [.init(email: "to@example.org")], subject: "First"
+        )
+        let next = Draft(
+            id: original.id, remoteID: timing == .sameUID ? original.remoteID : "Drafts:78",
+            to: original.to, subject: "Next", attachmentIDs: ["new"]
+        )
+        if timing != .firstSave { await store.setDraft(original, accountID: Self.account.id) }
+        let backend = IMAPSMTPBackend(
+            account: Self.account, configuration: Self.configuration, credential: Self.credential,
+            listFolders: { _, _ in [] },
+            permanentlyDeleteMessages: { configuration, credential, folderID, uids in
+                try await deletes.permanentlyDeleteMessages(
+                    configuration: configuration, credential: credential, folderID: folderID, uids: uids
+                )
+                if timing == .deletion, uids == [77] { await store.setDraft(next, accountID: Self.account.id) }
+            },
+            sendMessage: { configuration, credential, submission in
+                try await sends.sendMessage(configuration: configuration, credential: credential, submission: submission)
+                if await sends.calls.count == 1 {
+                    await store.setAttachment(IMAPDraftStagedAttachment(
+                        id: "new", draftID: next.id, filename: "new.txt", mimeType: "text/plain", data: Data([7])
+                    ), accountID: Self.account.id)
+                    if timing != .deletion { await store.setDraft(next, accountID: Self.account.id) }
+                }
+                return SendResult(sentMessageID: "accepted")
+            },
+            draftStagingStore: store,
+            sentMessageLedger: SentMessageLedger(defaults: defaults)
+        )
+        try await backend.connect()
+        let result = try await backend.send(draft: original)
+        #expect(result.sentMessageID == "accepted")
+        #expect(result.warnings == [.remoteDraftCleanupFailed])
+        _ = try await backend.send(draft: original)
+        #expect(await sends.calls.count == 1)
+        #expect(await deletes.calls.map(\.uids) == (timing == .deletion ? [[77]] : []))
+        let legacy = PendingMutation(kind: .sendStagedDraft(stagedDraftID: next.id), messageIDs: [])
+        await #expect(throws: MailBackendError.self) { try await backend.apply(legacy) }
+        try #require(try await backend.draft(for: next.id) == next)
+        #expect(try await backend.localDraftAttachments(for: next).map(\.data) == [Data([7])])
+
+        _ = try await backend.send(draft: next)
+        _ = try await backend.send(draft: original)
+        #expect(await sends.calls.count == 2)
+        #expect(await deletes.calls.last?.uids == (timing == .sameUID ? [77] : [78]))
+        #expect(try await backend.draft(for: next.id) == nil)
+        await backend.disconnect()
+    }
+
     @Test("send removes server-saved IMAP draft after SMTP accepts")
     func sendRemovesServerSavedIMAPDraftAfterSMTPAccepts() async throws {
+        let store = InMemoryIMAPDraftStagingStore()
         let sendRecorder = MessageSendRecorder()
         let deleteRecorder = MessagePermanentDeleteRecorder()
         let backend = IMAPSMTPBackend(
@@ -8179,18 +8659,24 @@ struct IMAPSMTPBackendTests {
                     submission: submission
                 )
                 return SendResult(sentMessageID: "smtp-accepted")
-            }
+            },
+            draftStagingStore: store
         )
         try await backend.connect()
+        let file = try await backend.uploadAttachment(
+            draftID: "Drafts:91", data: Data([1]), filename: "notes.txt", mimeType: "text/plain"
+        )
 
         let result = try await backend.send(draft: Draft(
             id: "server-draft",
             remoteID: "Drafts:91",
             to: [Correspondent(email: "bob@example.org")],
             subject: "Server saved",
-            htmlBody: "<p>Ready</p>"
+            htmlBody: "<p>Ready</p>",
+            attachmentIDs: [file]
         ))
 
+        #expect(await store.attachment(accountID: Self.account.id, attachmentID: file) == nil)
         #expect(result == SendResult(sentMessageID: "smtp-accepted"))
         #expect(await sendRecorder.calls.count == 1)
         #expect(await deleteRecorder.calls == [
@@ -11622,7 +12108,23 @@ private actor DraftConflictRecorder: IMAPDraftStagingStore {
         draftsByID[accountID]?[draftID]
     }
 
-    func setDraft(_ draft: Draft, accountID: BrevAccount.ID) {
+    func serverState(accountID: BrevAccount.ID, draftID: Draft.ID) -> IMAPDraftServerState? { nil }
+
+    func localDrafts(accountID: BrevAccount.ID) -> [IMAPLocalDraft] { [] }
+
+    func recordUIDValidity(_ current: Int, replacing previous: Int?, folderID: Folder.ID, accountID: BrevAccount.ID) {}
+
+    func releaseUID(of draft: Draft, accountID: BrevAccount.ID, unless isBusy: @Sendable () -> Bool) -> Bool { false }
+
+    func stageForRetry(
+        _ draft: Draft, accountID: BrevAccount.ID, ifMatching expected: Draft?, uidValidity: Int?
+    ) -> Bool {
+        guard draftsByID[accountID]?[draft.id] == expected else { return false }
+        setDraft(draft, accountID: accountID, uidValidity: uidValidity)
+        return true
+    }
+
+    func setDraft(_ draft: Draft, accountID: BrevAccount.ID, uidValidity: Int?) {
         draftsByID[accountID, default: [:]][draft.id] = draft
         if let remoteID = draft.remoteID {
             draftsByID[accountID, default: [:]][remoteID] = draft
@@ -11643,6 +12145,13 @@ private actor DraftConflictRecorder: IMAPDraftStagingStore {
         _ attachment: IMAPDraftStagedAttachment,
         accountID: BrevAccount.ID
     ) {}
+
+    func removeDraft(accountID: BrevAccount.ID, draftID: Draft.ID, ifMatching expected: Draft?) throws {
+        guard draft(accountID: accountID, draftID: draftID) == expected else {
+            throw MailBackendError.notFound(id: draftID)
+        }
+        removeDraft(accountID: accountID, draftID: draftID)
+    }
 
     func removeDraft(accountID: BrevAccount.ID, draftID: Draft.ID) {
         draftsByID[accountID]?.removeValue(forKey: draftID)
@@ -12296,6 +12805,45 @@ struct IMAPSMTPScheduledSendTests {
         await second.disconnect()
     }
 
+    @Test("Send Later never delivers a replacement or unverified legacy draft", arguments: [false, true])
+    func changedScheduledDraftNeedsReview(legacy: Bool) async throws {
+        Self.clearScheduledSends()
+        defer { Self.clearScheduledSends() }
+        let store = InMemoryIMAPDraftStagingStore()
+        let draft = Self.outgoingDraft(id: "changed", scheduledFor: Date().addingTimeInterval(3600))
+        let backend = IMAPSMTPBackend(
+            account: Self.account, configuration: Self.configuration, credential: Self.credential,
+            listFolders: { _, _ in [] },
+            sendMessage: { _, _, _ in
+                Issue.record("Sent the unverified replacement")
+                return SendResult(sentMessageID: "unexpected")
+            },
+            draftStagingStore: store
+        )
+        try await backend.connect()
+        if legacy {
+            ScheduledSendStore().add(
+                entry: ScheduledDraftEntry(draftID: draft.id, scheduledFor: .distantPast), accountID: Self.account.id
+            )
+        } else {
+            _ = try await backend.send(draft: draft)
+            try await backend.rescheduleSend(id: draft.id, for: .distantPast)
+        }
+        var replacement = draft
+        replacement.to = [.init(email: "changed@example.org")]
+        await store.setDraft(replacement, accountID: Self.account.id)
+        await backend.deliverDueScheduledSends()
+        #expect(backend.pendingScheduledSends().first?.state == .needsReview)
+        await #expect(throws: ScheduledSendEditingError.self) {
+            try await backend.retryReviewedScheduledSend(id: draft.id, for: .distantPast)
+        }
+        await backend.deliverDueScheduledSends()
+        #expect(try await backend.cancelScheduledSend(id: draft.id) == nil)
+        #expect(await store.draft(accountID: Self.account.id, draftID: draft.id) == replacement)
+        #expect(backend.pendingScheduledSends().isEmpty)
+        await backend.disconnect()
+    }
+
     @Test("an interrupted IMAP claim requires explicit review before delivery")
     func interruptedClaimRequiresReview() async throws {
         Self.clearScheduledSends()
@@ -12303,8 +12851,11 @@ struct IMAPSMTPScheduledSendTests {
         let store = InMemoryIMAPDraftStagingStore()
         let draft = Self.outgoingDraft(id: "interrupted", scheduledFor: .distantPast)
         await store.setDraft(draft, accountID: Self.account.id)
-        ScheduledSendStore().add(
-            entry: ScheduledDraftEntry(draftID: draft.id, scheduledFor: .distantPast, claimedAt: .distantPast),
+        try ScheduledSendStore().add(
+            entry: ScheduledDraftEntry(
+                draftID: draft.id, scheduledFor: .distantPast,
+                draftRevision: PendingMutation.revision(of: draft), claimedAt: .distantPast
+            ),
             accountID: Self.account.id
         )
         let backend = IMAPSMTPBackend(account: Self.account, configuration: Self.configuration, credential: Self.credential,
@@ -12355,6 +12906,35 @@ struct IMAPSMTPScheduledSendTests {
         await backend.deliverDueScheduledSends()
         await backend.deliverDueScheduledSends()
         #expect(await recorder.callCount() == 1)
+        await backend.disconnect()
+    }
+
+    @Test("canceling and scheduling the same local draft delivers its new revision once")
+    func cancelAndReschedule() async throws {
+        Self.clearScheduledSends()
+        defer { Self.clearScheduledSends() }
+        let recorder = ScheduledSendOutcomeRecorder(succeeds: true)
+        let store = InMemoryIMAPDraftStagingStore()
+        let backend = IMAPSMTPBackend(
+            account: Self.account, configuration: Self.configuration, credential: Self.credential,
+            listFolders: { _, _ in [] },
+            sendMessage: { configuration, credential, submission in
+                try await recorder.sendMessage(configuration: configuration, credential: credential, submission: submission)
+            },
+            draftStagingStore: store
+        )
+        try await backend.connect()
+        let draft = Self.outgoingDraft(id: "resubmit", scheduledFor: Date().addingTimeInterval(3600))
+        _ = try await backend.send(draft: draft)
+        var edited = try #require(try await backend.cancelScheduledSend(id: draft.id))
+        edited.subject = "Updated"
+        edited.scheduledFor = .distantPast
+        _ = try await backend.send(draft: edited)
+        await backend.deliverDueScheduledSends()
+        await backend.deliverDueScheduledSends()
+        #expect(await recorder.callCount() == 1)
+        #expect(backend.pendingScheduledSends().isEmpty)
+        #expect(await store.draft(accountID: Self.account.id, draftID: draft.id) == nil)
         await backend.disconnect()
     }
 

@@ -315,6 +315,38 @@ struct GoogleDriveEventSaveTests {
         #expect(counts.export == 0)
     }
 
+    @Test("A revoked grant during event metadata lookup drops the old picker and prevents download")
+    func revokedDuringMetadata() async throws {
+        let grant = GoogleDriveSaveTestGrant()
+        await grant.enable()
+        let gate = GoogleDriveSaveTestGate()
+        let files = RecordingDriveFiles(
+            metadata: GoogleDriveClient.File(id: "file_1", name: "Agenda.pdf", mimeType: "application/pdf"),
+            metadataGate: gate
+        )
+        let model = GoogleDriveEventSaveModel(
+            attachment: PIMEventAttachment(url: "https://drive.google.com/file/d/file_1"),
+            accountID: "acct1",
+            feature: GoogleDriveFeature(
+                configuration: { _ in await grant.configuration() },
+                accessToken: { _ in "token" }, pickerDeveloperKey: "key", pickerAppID: "app"
+            ),
+            files: files
+        )
+        model.start()
+        await waitUntil { model.pickerOperationToken != nil }
+        let token = try #require(model.pickerOperationToken)
+        model.picked([GoogleDrivePick(id: "file_1", name: "Agenda.pdf", mimeType: "application/pdf")], pickerToken: token)
+        await gate.waitUntilEntered()
+        await grant.revoke()
+        await gate.release()
+        await waitUntil { model.phase == .optIn }
+        #expect(model.errorMessage == GoogleDriveClient.DriveError.authenticationRequired.errorDescription)
+        #expect(model.authorizedFileID == nil && model.pickerOperationToken == nil)
+        #expect(!model.payload.isStaged)
+        #expect(await files.counts().download == 0)
+    }
+
     @Test("provider error details are replaced with a generic message")
     func unknownProviderFailureUsesGenericFallback() async {
         let files = RecordingDriveFiles(
@@ -887,6 +919,8 @@ actor RecordingDriveFiles: DriveFileServing {
     private let conflictResponse: GoogleDriveClient.File?
     private var count = Counts()
     private var createFailuresRemaining: Int
+    private let lookupGate: GoogleDriveSaveTestGate?
+    private let uploadError: GoogleDriveClient.DriveError?
 
     init(
         metadata: GoogleDriveClient.File,
@@ -894,7 +928,9 @@ actor RecordingDriveFiles: DriveFileServing {
         metadataGate: GoogleDriveSaveTestGate? = nil,
         metadataFailure: GoogleDriveSaveTestFailure? = nil,
         conflict: GoogleDriveClient.File? = nil,
-        createFailures: Int = 0
+        createFailures: Int = 0,
+        lookupGate: GoogleDriveSaveTestGate? = nil,
+        uploadError: GoogleDriveClient.DriveError? = nil
     ) {
         response = metadata
         self.createGate = createGate
@@ -902,6 +938,8 @@ actor RecordingDriveFiles: DriveFileServing {
         self.metadataFailure = metadataFailure
         conflictResponse = conflict
         createFailuresRemaining = createFailures
+        self.lookupGate = lookupGate
+        self.uploadError = uploadError
     }
 
     func counts() -> Counts { count }
@@ -954,6 +992,7 @@ actor RecordingDriveFiles: DriveFileServing {
             await createGate.pause()
         }
         onProgress?(1, 1)
+        if let uploadError { throw uploadError }
         if createFailuresRemaining > 0 {
             createFailuresRemaining -= 1
             throw GoogleDriveSaveTestFailure.failed
@@ -968,6 +1007,7 @@ actor RecordingDriveFiles: DriveFileServing {
     ) async throws -> GoogleDriveClient.File? {
         count.existingFile += 1
         count.lastAccountID = accountID
+        await lookupGate?.pause()
         return conflictResponse
     }
 

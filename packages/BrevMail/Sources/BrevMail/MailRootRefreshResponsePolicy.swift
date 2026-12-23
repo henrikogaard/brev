@@ -11,6 +11,7 @@
  */
 
 import BrevBackend
+import Foundation
 
 struct MailRootRefreshRequest: Equatable, Sendable {
     let id: Int
@@ -52,11 +53,29 @@ enum MailRootRefreshResponsePolicy {
 }
 
 enum MailRootForegroundRefreshPolicy {
+    /// Minimum spacing between automatic scene-activation refreshes so brief
+    /// `.active -> .inactive -> .active` interruptions on iOS (Control Center,
+    /// Notification Center, Face ID) do not repeatedly trigger full mailbox
+    /// refreshes against provider rate limits.
+    static let minimumAutomaticInterval: TimeInterval = 15
+
     static func shouldRefresh(
         wasActive: Bool,
         isActive: Bool
     ) -> Bool {
         !wasActive && isActive
+    }
+
+    static func shouldRefresh(
+        wasActive: Bool,
+        isActive: Bool,
+        lastRefreshAt: Date?,
+        now: Date,
+        minimumInterval: TimeInterval = minimumAutomaticInterval
+    ) -> Bool {
+        guard shouldRefresh(wasActive: wasActive, isActive: isActive) else { return false }
+        guard let lastRefreshAt, minimumInterval > 0 else { return true }
+        return now.timeIntervalSince(lastRefreshAt) >= minimumInterval
     }
 }
 

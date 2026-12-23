@@ -29,7 +29,7 @@ struct MailBackendErrorTests {
         #expect(MailBackendError.notFound(id: "m1").localizedDescription == "Couldn't find m1.")
         #expect(
             MailBackendError.permissionDenied(message: "Provider permission denied.").localizedDescription
-                == "Provider permission denied."
+                == "The mail server didn't allow this action. Provider permission denied."
         )
         #expect(MailBackendError.quotaExceeded.localizedDescription == "Mailbox quota exceeded.")
         #expect(MailBackendError.network(underlying: "offline").localizedDescription == "Network error: offline")

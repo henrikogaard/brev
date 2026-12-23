@@ -86,7 +86,7 @@ verify_test_dmg "$WORK/build/release/Brev-Nightly-20261008.dmg"
 mkdir -p "$WORK/bad/Brev.app/Contents"
 printf '<plist version="1.0"><dict><key>DTSDKName</key><string>macosx26.6</string></dict></plist>\n' \
   > "$WORK/bad/Brev.app/Contents/Info.plist"
-for defect in missing-shortcut wrong-shortcut export-log old-sdk; do
+for defect in missing-shortcut wrong-shortcut export-log old-sdk missing-licence; do
   expected_error=""
   case "$defect" in
     missing-shortcut)
@@ -109,6 +109,12 @@ for defect in missing-shortcut wrong-shortcut export-log old-sdk; do
         > "$WORK/bad/Brev.app/Contents/Info.plist"
       expected_error="built with the macosx15.5 SDK"
       ;;
+    missing-licence)
+      printf '<plist version="1.0"><dict><key>DTSDKName</key><string>macosx26.6</string></dict></plist>\n' \
+        > "$WORK/bad/Brev.app/Contents/Info.plist"
+      mkdir -p "$WORK/bad/Brev.app/Contents/Frameworks/Sparkle.framework"
+      expected_error="does not include Sparkle-LICENSE.txt"
+      ;;
   esac
   if python3 "$WORK/scripts/verify-dmg-contents.py" "$WORK/bad" > "$WORK/$defect.log" 2>&1; then
     echo "ERROR: accepted $defect layout" >&2
@@ -120,4 +126,8 @@ for defect in missing-shortcut wrong-shortcut export-log old-sdk; do
     exit 1
   fi
 done
+# The same app passes once the licence is in a package resource bundle.
+mkdir -p "$WORK/bad/Brev.app/Contents/Resources/BrevSettings_BrevSettings.bundle/Contents/Resources"
+touch "$WORK/bad/Brev.app/Contents/Resources/BrevSettings_BrevSettings.bundle/Contents/Resources/Sparkle-LICENSE.txt"
+python3 "$WORK/scripts/verify-dmg-contents.py" "$WORK/bad"
 echo "test-release-dmg.sh: OK"

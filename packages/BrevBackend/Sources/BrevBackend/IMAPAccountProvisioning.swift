@@ -768,6 +768,8 @@ public struct IMAPAccountConnector: Sendable {
     private let sendMessage: IMAPSMTPBackend.MessageSendOperation?
     private let appendSentMessage: IMAPSMTPBackend.MessageAppendOperation?
     private let appendDraftMessage: IMAPSMTPBackend.DraftAppendOperation?
+    private let appendDraftMessageWithResult: IMAPSMTPBackend.DraftAppendWithResultOperation?
+    private let deleteDraft: IMAPSMTPBackend.DraftDeleteOperation?
     private let idleEvents: IMAPSMTPBackend.IdleEventOperation?
     private let condstoreSync: IMAPSMTPBackend.CONDSTORESyncOperation?
     private let manageSieveRuleSync: IMAPSMTPBackend.ManageSieveRuleSyncOperation?
@@ -792,6 +794,8 @@ public struct IMAPAccountConnector: Sendable {
     /// Outbound signing/encryption engine (ADR-0021). Nil disables E2EE send,
     /// in which case a draft requesting security fails closed in the backend.
     private let outboundMessagePreparer: (any OutboundMessagePreparing)?
+    /// Best-effort remote token revoker called when removing a Google XOAUTH2 IMAP account.
+    private let googleTokenRevoker: GoogleOAuthTokenRevocationOperation?
 
     public init(
         accountStore: any AccountStore,
@@ -818,6 +822,8 @@ public struct IMAPAccountConnector: Sendable {
         sendMessage: IMAPSMTPBackend.MessageSendOperation? = nil,
         appendSentMessage: IMAPSMTPBackend.MessageAppendOperation? = nil,
         appendDraftMessage: IMAPSMTPBackend.DraftAppendOperation? = nil,
+        appendDraftMessageWithResult: IMAPSMTPBackend.DraftAppendWithResultOperation? = nil,
+        deleteDraft: IMAPSMTPBackend.DraftDeleteOperation? = nil,
         idleEvents: IMAPSMTPBackend.IdleEventOperation? = nil,
         condstoreSync: IMAPSMTPBackend.CONDSTORESyncOperation? = nil,
         manageSieveRuleSync: IMAPSMTPBackend.ManageSieveRuleSyncOperation? = nil,
@@ -836,7 +842,8 @@ public struct IMAPAccountConnector: Sendable {
         tokenStore: (any TokenStore)? = nil,
         refreshOAuthToken: OAuthRefreshOperation? = nil,
         oauthRefreshCoordinator: OAuthRefreshCoordinator = OAuthRefreshCoordinator(),
-        outboundMessagePreparer: (any OutboundMessagePreparing)? = nil
+        outboundMessagePreparer: (any OutboundMessagePreparing)? = nil,
+        googleTokenRevoker: GoogleOAuthTokenRevocationOperation? = nil
     ) {
         provisioner = IMAPAccountProvisioner(
             accountStore: accountStore,
@@ -867,6 +874,8 @@ public struct IMAPAccountConnector: Sendable {
         self.sendMessage = sendMessage
         self.appendSentMessage = appendSentMessage
         self.appendDraftMessage = appendDraftMessage
+        self.appendDraftMessageWithResult = appendDraftMessageWithResult
+        self.deleteDraft = deleteDraft
         self.idleEvents = idleEvents
         self.condstoreSync = condstoreSync
         self.manageSieveRuleSync = manageSieveRuleSync
@@ -886,6 +895,7 @@ public struct IMAPAccountConnector: Sendable {
         self.refreshOAuthToken = refreshOAuthToken
         self.oauthRefreshCoordinator = oauthRefreshCoordinator
         self.outboundMessagePreparer = outboundMessagePreparer
+        self.googleTokenRevoker = googleTokenRevoker
     }
 
     public func provisionAndConnect(
@@ -1134,6 +1144,8 @@ public struct IMAPAccountConnector: Sendable {
             refreshOAuthCredential: refreshOAuthCredential,
             appendSentMessage: appendSentMessage,
             appendDraftMessage: appendDraftMessage,
+            appendDraftMessageWithResult: appendDraftMessageWithResult,
+            deleteDraft: deleteDraft,
             idleEvents: idleEvents,
             condstoreSync: condstoreSync,
             manageSieveRuleSync: manageSieveRuleSync,
@@ -1170,7 +1182,34 @@ public struct IMAPAccountConnector: Sendable {
         return OAuthTokenRefresher(tokenStore: tokenStore, coordinator: coordinator)
     }
 
+    private static func isGoogleIMAPHost(_ host: String) -> Bool {
+        let lowercased = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lowercased == "imap.gmail.com" || lowercased == "imap.googlemail.com"
+    }
+
     public func removeAccount(_ accountID: String) async {
+        let configuration = await configurationStore.configuration(for: accountID)
+        let credential: MailAccountCredential?
+        if let configuration {
+            credential = await credentialStore.credential(for: configuration.credentialID)
+        } else {
+            credential = nil
+        }
+        let googleTokenToRevoke: Token?
+        if let configuration,
+           credential?.authentication == .xoauth2,
+           Self.isGoogleIMAPHost(configuration.incoming.host) {
+            googleTokenToRevoke = await tokenStore?.token(for: accountID)
+        } else {
+            googleTokenToRevoke = nil
+        }
+        await removeAccountLocally(accountID)
+        if let googleTokenToRevoke {
+            await googleTokenRevoker?(googleTokenToRevoke)
+        }
+    }
+
+    private func removeAccountLocally(_ accountID: String) async {
         let account = await accountStore.accounts.first { $0.id == accountID }
         await provisioner.removeAccount(accountID)
         await clearLocalStores(accountID: accountID)
@@ -1275,7 +1314,9 @@ public struct IMAPAccountConnector: Sendable {
                 await accountStore.setCurrent(previousCurrentAccountID)
             }
         } else {
-            await removeAccount(snapshot.accountID)
+            // Keep failed-setup rollback strictly local: never revoke a Google
+            // OAuth grant remotely unless the user explicitly removes an account.
+            await removeAccountLocally(snapshot.accountID)
         }
     }
 }

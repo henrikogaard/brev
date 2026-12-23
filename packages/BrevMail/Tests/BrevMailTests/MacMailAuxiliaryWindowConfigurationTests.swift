@@ -12,6 +12,7 @@
 
 #if os(macOS)
 import AppKit
+import BrevBackend
 @testable import BrevMail
 import BrevThemes
 import SwiftUI
@@ -405,6 +406,110 @@ struct MacMailAuxiliaryWindowConfigurationTests {
     }
 }
 
+@Suite("MacComposeWindowKeyboard")
+@MainActor
+struct MacComposeWindowKeyboardTests {
+    @MainActor
+    private final class Compose {
+        var sheet: MailNavigationState.Sheet? = .compose
+        var mounted: ComposeView?
+    }
+
+    /// Uses the app's own window, close routing and compose view. Command-W comes from the File menu in the app,
+    /// so the test brings a menu with that item.
+    @Test("Escape dismisses an error, and Command-W then saves the draft and closes the compose window")
+    func dismissErrorAndClose() async throws {
+        let backend = MockBackend()
+        let defaultsName = "MacComposeWindowKeyboardTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defaults.set("plainText", forKey: "compose.messageFormat")
+        let compose = Compose()
+        let sheet = Binding(get: { compose.sheet }, set: { compose.sheet = $0 })
+        let content: (MailNavigationState.Sheet, @escaping () -> Void) -> AnyView = { _, close in
+            var view = ComposeView(
+                backend: backend,
+                from: Correspondent(email: "sender@example.invalid"),
+                senderOptions: [],
+                prefill: ComposePrefill(to: ["recipient@example.invalid"], subject: "Offer"),
+                recoveryDefaults: defaults,
+                openDrafts: ComposeOpenDrafts(),
+                onClose: close
+            )
+            view.inspection = { compose.mounted = $0 }
+            return AnyView(view.defaultAppStorage(defaults))
+        }
+        let coordinator = MacMailAuxiliaryWindowPresenter.Coordinator(sheet: sheet, makeContent: content)
+        coordinator.update(sheet: sheet, makeContent: content, ownerView: NSView())
+        defer {
+            coordinator.closeWindow(updateBinding: false)
+            defaults.removePersistentDomain(forName: defaultsName)
+        }
+        let window = try #require(NSApplication.shared.windows.first { $0.delegate === coordinator })
+        await wait(in: window) { Self.editor(in: window.contentView) != nil }
+        let editor = try #require(Self.editor(in: window.contentView))
+        #expect(window.makeFirstResponder(editor))
+        for letter in ["H", "i"] {
+            try window.sendEvent(Self.key(letter, code: letter == "H" ? 4 : 34, in: window))
+        }
+        #expect(editor.string.hasPrefix("Hi"))
+        let mounted = try #require(compose.mounted)
+        await wait(in: window) { mounted.currentDraft().htmlBody.contains("Hi") }
+
+        await mounted.importAttachments(from: [URL(fileURLWithPath: "/missing/\(UUID().uuidString).pdf")])
+        #expect(mounted.currentErrorMessage != nil)
+        await settle(window)
+        #expect(window.makeFirstResponder(editor))
+        try window.sendEvent(Self.key("\u{1B}", code: 53, in: window))
+        await wait(in: window) { mounted.currentErrorMessage == nil }
+        #expect(mounted.currentErrorMessage == nil)
+        #expect(compose.sheet == .compose)
+        let id = mounted.currentDraft().id
+        #expect(try await backend.draft(for: id) == nil)
+
+        let fileMenu = NSMenu()
+        fileMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w").target = window
+        #expect(try fileMenu.performKeyEquivalent(with: Self.key("w", code: 13, modifiers: .command, in: window)))
+        await wait(in: window) { compose.sheet == nil }
+
+        #expect(compose.sheet == nil)
+        #expect(!window.isVisible)
+        let draft = try #require(await backend.draft(for: id))
+        #expect(draft.htmlBody.contains("Hi"))
+        #expect(draft.subject == "Offer")
+    }
+
+    private static func key(
+        _ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = [], in window: NSWindow
+    ) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
+        ))
+    }
+
+    private static func editor(in view: NSView?) -> ComposeRichTextView? {
+        guard let view else { return nil }
+        return view as? ComposeRichTextView ?? view.subviews.lazy.compactMap { editor(in: $0) }.first
+    }
+
+    private func wait(in window: NSWindow, until condition: () -> Bool) async {
+        for _ in 0 ..< 200 {
+            window.layoutIfNeeded()
+            if condition() { return }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+    }
+
+    /// Lets SwiftUI put the banner on screen.
+    private func settle(_ window: NSWindow) async {
+        for _ in 0 ..< 10 {
+            window.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+    }
+}
+
 @Suite("MacMailAuxiliaryWindowCloseRouting")
 struct MacMailAuxiliaryWindowCloseRoutingTests {
     @Test("a window without a content close handler closes at once")
@@ -433,6 +538,34 @@ struct MacMailAuxiliaryWindowCloseRoutingTests {
             return false
         }))
         #expect(requests == 1)
+    }
+
+    @Test("closing a compose window asks its delegate once and closes only when it agrees")
+    @MainActor
+    func composePerformCloseFollowsTheDelegate() {
+        final class Delegate: NSObject, NSWindowDelegate {
+            var allowsClose = false
+            var requests = 0
+            var closes = 0
+            func windowShouldClose(_: NSWindow) -> Bool {
+                requests += 1
+                return allowsClose
+            }
+
+            func windowWillClose(_: Notification) { closes += 1 }
+        }
+        let fixture = ComposeAcceleratorFixture {}
+        defer { fixture.window.close() }
+        let delegate = Delegate()
+        fixture.window.delegate = delegate
+        fixture.window.performClose(nil)
+        #expect(delegate.requests == 1)
+        #expect(delegate.closes == 0)
+        delegate.allowsClose = true
+        fixture.window.performClose(nil)
+        #expect(delegate.requests == 2)
+        #expect(delegate.closes == 1)
+        fixture.window.delegate = nil
     }
 
     @Test("quit and main-window teardown reach the content as a teardown close")

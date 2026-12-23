@@ -10,6 +10,7 @@
  furnished to do so, subject to the conditions in the LICENSE file.
  */
 
+import CryptoKit
 import Foundation
 
 // MARK: - Pending mutation
@@ -42,24 +43,38 @@ public struct PendingMutation: Codable, Sendable, Identifiable, Equatable {
         /// in a conflict review UI.
         public var operationDescription: String {
             switch self {
-            case .setRead(true): return "Mark read"
-            case .setRead(false): return "Mark unread"
-            case .setFlagged(true): return "Flag"
-            case .setFlagged(false): return "Unflag"
+            case .setRead(true): return String(localized: "Mark read", bundle: .module)
+            case .setRead(false): return String(localized: "Mark unread", bundle: .module)
+            case .setFlagged(true): return String(localized: "Flag", bundle: .module)
+            case .setFlagged(false): return String(localized: "Unflag", bundle: .module)
             case .setFlagColor(let color):
                 if let color {
-                    return "Set flag color (\(color))"
+                    return String(localized: "Set flag color (\(Self.name(of: color)))", bundle: .module)
                 }
-                return "Clear flag color"
-            case .move(let folderID): return "Move to \(folderID)"
-            case .copy(let folderID): return "Copy to \(folderID)"
-            case .delete: return "Delete"
-            case .setJunk(true): return "Mark as junk"
-            case .setJunk(false): return "Mark as not junk"
+                return String(localized: "Clear flag color", bundle: .module)
+            case .move(let folderID): return String(localized: "Move to \(folderID)", bundle: .module)
+            case .copy(let folderID): return String(localized: "Copy to \(folderID)", bundle: .module)
+            case .delete: return String(localized: "Delete", bundle: .module)
+            case .setJunk(true): return String(localized: "Mark as junk", bundle: .module)
+            case .setJunk(false): return String(localized: "Mark as not junk", bundle: .module)
             case .setLabels(let labels, let isEnabled):
                 let joined = labels.joined(separator: ", ")
-                return isEnabled ? "Add label \(joined)" : "Remove label \(joined)"
-            case .send(draft:), .sendStagedDraft: return "Send draft"
+                return isEnabled
+                    ? String(localized: "Add label \(joined)", bundle: .module)
+                    : String(localized: "Remove label \(joined)", bundle: .module)
+            case .send(draft:), .sendStagedDraft: return String(localized: "Send draft", bundle: .module)
+            }
+        }
+
+        private static func name(of color: FlagColor) -> String {
+            switch color {
+            case .orange: String(localized: "orange", bundle: .module)
+            case .red: String(localized: "red", bundle: .module)
+            case .purple: String(localized: "purple", bundle: .module)
+            case .blue: String(localized: "blue", bundle: .module)
+            case .yellow: String(localized: "yellow", bundle: .module)
+            case .green: String(localized: "green", bundle: .module)
+            case .gray: String(localized: "gray", bundle: .module)
             }
         }
 
@@ -75,7 +90,7 @@ public struct PendingMutation: Codable, Sendable, Identifiable, Equatable {
             case .delete: return "delete"
             case .setJunk: return "setJunk"
             case .setLabels(let labels, _): return "setLabels:\(labels.sorted().joined(separator: ","))"
-            case .send(draft: let draft): return "send:\(draft.remoteID ?? draft.id)"
+            case .send(draft: let draft): return "send:\(draft.id)"
             case .sendStagedDraft(let stagedDraftID): return "send:\(stagedDraftID)"
             }
         }
@@ -219,10 +234,14 @@ public struct PendingMutation: Codable, Sendable, Identifiable, Equatable {
     /// duplicate suppression and replay are isolated per account/mailbox.
     public let sourceID: MailSourceID?
     /// Message IDs the mutation applies to. Empty for `send`.
-    public let messageIDs: [String]
+    public internal(set) var messageIDs: [String]
     public let createdAt: Date
     /// Number of delivery attempts so far.
     public var attempt: Int
+    /// Exact staged send revision. Absent on older queues and non-send operations.
+    var stagedDraftRevision: Data?
+    /// A lost delivery acknowledgement must survive a failed conflict-store write.
+    var deliveryHeldForReview: Bool?
 
     public init(
         id: UUID = UUID(),
@@ -238,6 +257,17 @@ public struct PendingMutation: Codable, Sendable, Identifiable, Equatable {
         self.messageIDs = messageIDs
         self.createdAt = createdAt
         self.attempt = attempt
+        if case .send(draft: let draft) = kind {
+            stagedDraftRevision = try? Self.revision(of: draft)
+        }
+    }
+
+    // A later save can reuse the same ID, including for new recipients.
+    // Pin the send to its exact content without storing that content in the queue.
+    static func revision(of draft: Draft) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try Data(SHA256.hash(data: encoder.encode(draft)))
     }
 
     /// Key identifying mutations that target the same logical change.
@@ -271,6 +301,8 @@ public struct MutationConflict: Codable, Sendable, Equatable, Identifiable {
         case rejectedByServer
         /// Retries were exhausted without success.
         case retriesExhausted
+        /// Delivery may have succeeded. Only a reviewed retry may submit again.
+        case deliveryUncertain
     }
 
     public let id: UUID
@@ -431,9 +463,11 @@ public actor UserDefaultsMutationConflictStore: OfflineMutationConflictStore {
             newIDs.contains($0.id)
                 || newMutationIDs.contains($0.mutation.id)
                 || {
-                    guard case .sendStagedDraft(let stagedDraftID) = $0.mutation.kind else {
-                        return false
-                    }
+                    // A later edit can reuse the local ID, but it cannot establish
+                    // whether an earlier submission reached the recipient.
+                    guard $0.reason != .deliveryUncertain,
+                          case .sendStagedDraft(let stagedDraftID) = $0.mutation.kind
+                    else { return false }
                     return newStagedDraftIDs.contains(stagedDraftID)
                 }($0)
         }

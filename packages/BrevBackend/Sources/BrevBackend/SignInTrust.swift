@@ -138,6 +138,13 @@ final class SignInFreshDeliveryRegistry: @unchecked Sendable {
         }
     }
 
+    /// UIDVALIDITY changed, so this folder's previous IDs no longer identify the same messages.
+    func removeAll(in folderID: Folder.ID) {
+        lock.withLock {
+            entries.removeAll { (try? IMAPSMTPBackend.messageReference(from: $0.id))?.folderID == folderID }
+        }
+    }
+
     /// Clears all fresh-delivery provenance when a connection ends.
     func removeAll() {
         lock.withLock { entries.removeAll() }

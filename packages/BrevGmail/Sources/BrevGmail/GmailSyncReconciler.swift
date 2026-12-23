@@ -111,8 +111,8 @@ public final class GmailSyncReconciler: @unchecked Sendable {
         self.configuration = configuration
     }
 
-    /// Performs an initial full synchronization and atomically replaces the
-    /// account snapshot only after all pages and detail requests succeed.
+    /// Reconciles the initial listing atomically. A capped refresh of the same
+    /// mailbox retains cached messages beyond the fetched window.
     @discardableResult
     public func fullSync() async throws -> GmailAccountState {
         try await fullSyncWithCoverage().state
@@ -136,10 +136,35 @@ public final class GmailSyncReconciler: @unchecked Sendable {
             lastFullSyncAt: Date()
         )
         do {
+            if !complete,
+               let previous = try await store.accountState(accountID: accountID),
+               previous.accountID == accountID,
+               previous.emailAddress.caseInsensitiveCompare(profile.emailAddress) == .orderedSame {
+                // An expired history cursor does not make an omitted message a
+                // deletion. Only the label catalog and explicit 404s are authoritative.
+                let priorLabels = try await store.labels(accountID: accountID)
+                let removed = Set(priorLabels.map(\.id)).subtracting(labels.map(\.id))
+                try Task.checkCancellation()
+                try await store.apply(GmailStoreDelta(
+                    accountID: accountID,
+                    upsertedLabels: labels,
+                    removedLabelIDs: labels.isEmpty ? [] : removed.sorted(),
+                    upsertedMessages: details.messages,
+                    removedMessageIDs: details.missingIDs,
+                    historyID: profile.historyID,
+                    lastDeltaSyncAt: state.lastFullSyncAt
+                ))
+                guard let updated = try await store.accountState(accountID: accountID) else {
+                    throw GmailAccountStoreError.accountMismatch
+                }
+                return (updated, false)
+            }
             try await store.replaceSnapshot(
                 GmailAccountSnapshot(accountID: accountID, state: state, labels: labels, messages: details.messages)
             )
             return (state, complete)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch let error as GmailAccountStoreError {
             throw GmailSyncError.store(error)
         } catch {
@@ -306,17 +331,12 @@ public final class GmailSyncReconciler: @unchecked Sendable {
             return Self.preservingCachedCounts(labels, existing: existing)
         }
         var hydratedByID: [String: GmailLabel] = [:]
-        await withTaskGroup(of: (String, GmailLabel?).self) { group in
-            for id in missingIDs {
-                group.addTask { [client] in
-                    let fetched = try? await client.getLabel(id: id)
-                    return (id, fetched)
-                }
-            }
-            for await (id, fetched) in group {
-                if let fetched {
-                    hydratedByID[id] = fetched
-                }
+        // Hydrate sequentially and stop immediately if the account enters a
+        // rate-limit pause rather than launching a 4-way burst right after sync.
+        for id in missingIDs {
+            guard !Task.isCancelled, (client as? any GmailAPITransporting)?.retryAvailableAt == nil else { break }
+            if let fetched = try? await client.getLabel(id: id) {
+                hydratedByID[id] = fetched
             }
         }
         return labels.map { label in

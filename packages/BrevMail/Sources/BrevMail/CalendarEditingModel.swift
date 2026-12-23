@@ -32,6 +32,13 @@ public protocol CalendarEventWriting: Sendable {
         source: PIMSource
     ) async throws -> PIMEvent
 
+    /// Creates a replacement on the provider before changing the original.
+    func createConfirmed(
+        _ event: PIMEvent,
+        in collection: PIMCollection,
+        source: PIMSource
+    ) async throws -> PIMEvent
+
     /// Replaces the writable fields of a cached event.
     @discardableResult
     func update(
@@ -46,6 +53,17 @@ public protocol CalendarEventWriting: Sendable {
         in collection: PIMCollection,
         source: PIMSource
     ) async throws
+
+    /// Moves an event, or a whole repeating event, to another calendar. Throws and keeps the
+    /// original when a part of it would be lost.
+    @discardableResult
+    func move(
+        _ event: PIMEvent,
+        from origin: PIMCollection,
+        source: PIMSource,
+        to target: PIMCollection,
+        targetSource: PIMSource
+    ) async throws -> PIMEvent
 
     /// Edits a single occurrence of a recurring series (`RECURRENCE-ID`
     /// exception on CalDAV, concrete instance PATCH on Google Calendar).
@@ -67,6 +85,12 @@ public protocol CalendarEventWriting: Sendable {
         source: PIMSource
     ) async throws
 
+    /// Whether saving the edited series `event` puts changed dates back to match it, or brings back deleted ones.
+    /// `split` is the date from which a new series takes over, or `nil` when the series stays one.
+    func undoesSingleDates(
+        saving event: PIMEvent, from split: Date?, in collection: PIMCollection, source: PIMSource
+    ) async -> Bool
+
     /// Optional persistent offline write queue backing this writer.
     var offlineWriteQueue: PIMOfflineWriteQueue? { get }
 
@@ -83,6 +107,38 @@ public protocol CalendarEventWriting: Sendable {
 
 public extension CalendarEventWriting {
     var offlineWriteQueue: PIMOfflineWriteQueue? { nil }
+
+    func undoesSingleDates(
+        saving _: PIMEvent, from _: Date?, in _: PIMCollection, source _: PIMSource
+    ) async -> Bool {
+        false
+    }
+
+    /// Writers with an offline queue must explicitly support confirmed creates.
+    func createConfirmed(
+        _ event: PIMEvent,
+        in collection: PIMCollection,
+        source: PIMSource
+    ) async throws -> PIMEvent {
+        guard offlineWriteQueue == nil else { throw PIMEventWriteService.WriteError.unsupportedProvider }
+        let saved = try await create(event, in: collection, source: source)
+        guard !PIMOfflineWriteOperation.isOfflinePendingKey(saved.providerItemKey) else {
+            throw PIMEventWriteService.WriteError.transportFailed
+        }
+        return saved
+    }
+
+    /// A writer that does not copy the whole event cannot move it.
+    @discardableResult
+    func move(
+        _: PIMEvent,
+        from _: PIMCollection,
+        source _: PIMSource,
+        to _: PIMCollection,
+        targetSource _: PIMSource
+    ) async throws -> PIMEvent {
+        throw PIMEventWriteService.WriteError.unsupportedProvider
+    }
 
     @discardableResult
     func updateOccurrence(
@@ -283,12 +339,24 @@ public final class CalendarEditingModel {
     }
 
     /// Permanently discards a surfaced offline conflict.
-    public func discardConflict(_ conflict: PIMOfflineWriteConflict) async {
+    public func discardConflict(
+        _ conflict: PIMOfflineWriteConflict,
+        restoringWith syncService: PIMEventSyncService?
+    ) async {
         guard let offlineQueue else { return }
-        try? await offlineQueue.discardConflict(
-            id: conflict.id,
-            for: conflict.operation.sourceID
-        )
+        do {
+            try await syncService?.restoreServerCopy(discarding: conflict.operation)
+            try await offlineQueue.discardConflict(
+                id: conflict.id,
+                for: conflict.operation.sourceID
+            )
+            lastError = nil
+        } catch {
+            lastError = String(
+                localized: "The change could not be discarded. \(error.localizedDescription)",
+                bundle: .module
+            )
+        }
         await refreshOfflineQueueState()
     }
 
@@ -322,10 +390,8 @@ public final class CalendarEditingModel {
                     try? collectionService?.collections(for: source.id)
                 ) ?? []
                 for collection in collections
-                    where writeService.canWrite(
-                        source: source,
-                        collection: collection
-                    ) {
+                    where collection.sourceID == source.id && collection.kind == .calendar
+                    && writeService.canWrite(source: source, collection: collection) {
                     resolved.append(
                         CalendarWriteTarget(
                             collection: collection,
@@ -371,7 +437,14 @@ public final class CalendarEditingModel {
     /// Whether a cached event can be edited: its source+collection pair
     /// is writable right now.
     public func canEdit(_ event: PIMEvent) -> Bool {
-        target(for: event.collectionID) != nil
+        originalTarget(for: event) != nil
+    }
+
+    private func originalTarget(for event: PIMEvent) -> CalendarWriteTarget? {
+        guard let target = target(for: event.collectionID),
+              target.source.id == event.sourceID,
+              target.collection.sourceID == event.sourceID else { return nil }
+        return target
     }
 
     /// Whether the event is part of a repeating series — master or
@@ -442,12 +515,31 @@ public final class CalendarEditingModel {
         }
     }
 
+    /// Whether a save puts changed dates of a series back to match it, or brings back deleted ones, so the user can
+    /// decide first. A move to another account refuses to lose dates, so that needs no question.
+    public func undoesSingleDates(
+        saving draft: CalendarEventDraft, scope: CalendarRecurringEditScope?
+    ) async -> Bool {
+        guard let writeService, scope == .series || scope == .future, let original = draft.originalEvent,
+              let origin = originalTarget(for: original), let target = target(for: draft.targetCollectionID)
+        else { return false }
+        let split = scope == .future ? Self.split(by: draft, in: original) : nil
+        guard split != nil || origin.source.id == target.source.id else { return false }
+        isSaving = true
+        defer { isSaving = false }
+        return await writeService.undoesSingleDates(
+            saving: Self.wholeSeries(draft).makeEvent(sourceID: origin.source.id, collectionID: origin.collection.id),
+            from: split, in: origin.collection, source: origin.source
+        )
+    }
+
     /// Deletes a cached event under the requested scope.
     ///
     /// - `.thisOccurrence`: excludes this single occurrence (`EXDATE` on
     ///   CalDAV, instance delete + cancelled marker on Google Calendar).
     /// - `.future`: truncates the master RRULE so the series ends before the
-    ///   occurrence the user deleted from.
+    ///   occurrence the user deleted from. Deletes the series when no earlier
+    ///   occurrence is left.
     /// - `.series` (or `nil` for non-recurring events): deletes the record
     ///   outright.
     public func delete(
@@ -462,7 +554,7 @@ public final class CalendarEditingModel {
             guard let writeService else {
                 throw PIMEventWriteService.WriteError.unsupportedProvider
             }
-            guard let target = target(for: event.collectionID) else {
+            guard let target = originalTarget(for: event) else {
                 throw PIMEventWriteService.WriteError.notWritable
             }
             if scope == .thisOccurrence {
@@ -476,25 +568,10 @@ public final class CalendarEditingModel {
                     in: target.collection,
                     source: target.source
                 )
-            } else if scope == .future, event.recurrenceRule != nil {
-                var truncated = event
-                if let rule = truncated.recurrenceRule {
-                    // UNTIL is inclusive — the series ends the day
-                    // before the occurrence the user deleted from.
-                    let anchor = occurrence?.originalStart ?? event.start ?? now()
-                    let boundary = Calendar.current.date(
-                        byAdding: .day,
-                        value: -1,
-                        to: anchor
-                    ) ?? now()
-                    truncated.recurrenceRule = ICSParser.RecurrenceRule(
-                        frequency: rule.frequency,
-                        interval: rule.interval,
-                        count: nil,
-                        until: boundary,
-                        byDay: rule.byDay
-                    )
-                }
+            } else if scope == .future, let truncated = Self.truncated(
+                event,
+                before: occurrence?.originalStart ?? event.start ?? now()
+            ) {
                 _ = try await writeService.update(
                     truncated,
                     in: target.collection,
@@ -536,40 +613,30 @@ public final class CalendarEditingModel {
                 source: target.source
             )
         }
+        // Validate the origin before any create, update or series split.
+        guard let original = draft.originalEvent, let origin = originalTarget(for: original) else {
+            throw PIMEventWriteService.WriteError.notWritable
+        }
         if scope == .thisOccurrence {
-            return try await saveSingleOccurrence(draft, target: target)
+            return try await saveSingleOccurrence(draft, master: original, from: origin, target: target)
         }
         if scope == .future {
-            return try await saveFutureScope(draft, target: target)
+            return try await saveFutureScope(draft, from: origin, target: target)
         }
-        var effectiveDraft = draft
-        // When editing a later projected occurrence with `.series` ("All
-        // Events"), preserve the series' original DTSTART anchor and apply any
-        // wall-clock/duration shift made in the editor.
-        if scope == .series,
-           let originalMaster = draft.originalEvent,
-           let masterStart = originalMaster.start,
-           let occStart = draft.occurrenceOriginalStart,
-           occStart != masterStart {
-            let delta = draft.start.timeIntervalSince(occStart)
-            let duration = draft.end.timeIntervalSince(draft.start)
-            effectiveDraft.start = masterStart.addingTimeInterval(delta)
-            effectiveDraft.end = effectiveDraft.start.addingTimeInterval(max(0, duration))
-        }
-        // A moved event (target differs from the original collection)
-        // is a portable create+delete: providers share no move
-        // primitive, and an update addressed to the old provider key
-        // inside the new collection would miss. The new record lands
-        // first — carrying the same UID so the event keeps its
-        // identity — and the old one is removed only after the create
-        // succeeds.
-        let moved = effectiveDraft.originalCollectionID != nil
-            && effectiveDraft.originalCollectionID != target.collection.id
-        if moved {
-            return try await move(
-                effectiveDraft,
-                to: target,
-                writeService: writeService
+        let effectiveDraft = scope == .series ? Self.wholeSeries(draft) : draft
+        // The event goes to the writer with the identity and the stored
+        // object it has in its own calendar, so the move can carry over
+        // what the draft does not show.
+        if origin.id != target.id {
+            return try await writeService.move(
+                effectiveDraft.makeEvent(
+                    sourceID: origin.source.id,
+                    collectionID: origin.collection.id
+                ),
+                from: origin.collection,
+                source: origin.source,
+                to: target.collection,
+                targetSource: target.source
             )
         }
         return try await writeService.update(
@@ -585,6 +652,8 @@ public final class CalendarEditingModel {
     /// Saves edits to a single occurrence of a repeating series.
     private func saveSingleOccurrence(
         _ draft: CalendarEventDraft,
+        master: PIMEvent,
+        from originalTarget: CalendarWriteTarget,
         target: CalendarWriteTarget
     ) async throws -> PIMEvent {
         guard let writeService else {
@@ -592,19 +661,12 @@ public final class CalendarEditingModel {
         }
         let originalStart = draft.occurrenceOriginalStart
             ?? draft.recurrenceID
-            ?? draft.originalEvent?.start
+            ?? master.start
             ?? draft.start
-        let master = draft.originalEvent
-            ?? draft.makeEvent(
-                sourceID: target.source.id,
-                collectionID: target.collection.id
-            )
         // Moving a single occurrence to another calendar becomes a standalone
         // create in the target followed by deleting this occurrence from the
         // original series.
-        if let originalID = draft.originalCollectionID,
-           originalID != target.collection.id,
-           let originalTarget = self.target(for: originalID) {
+        if originalTarget.id != target.id {
             var standalone = draft
             standalone.uid = nil
             standalone.providerItemKey = nil
@@ -614,7 +676,7 @@ public final class CalendarEditingModel {
             standalone.repeatFrequency = .never
             standalone.recurrenceDescriptor = nil
             standalone.seriesMasterItemKey = nil
-            let created = try await writeService.create(
+            let created = try await writeService.createConfirmed(
                 standalone.makeEvent(
                     sourceID: target.source.id,
                     collectionID: target.collection.id
@@ -647,103 +709,22 @@ public final class CalendarEditingModel {
         )
     }
 
-    /// Moves an event between writable collections: create in the
-    /// target (same UID, fresh provider key), then delete the original
-    /// record. A delete failure after a successful create surfaces as
-    /// an error — the event exists in both places until the next sync
-    /// reconciles, which is safer than losing it.
-    private func move(
-        _ draft: CalendarEventDraft,
-        to target: CalendarWriteTarget,
-        writeService: any CalendarEventWriting
-    ) async throws -> PIMEvent {
-        guard let originalID = draft.originalCollectionID,
-              let originalTarget = self.target(for: originalID)
-        else {
-            throw PIMEventWriteService.WriteError.notWritable
-        }
-        var moved = draft
-        // Fresh provider identity in the new collection; the UID stays
-        // so the event remains the same logical event.
-        moved.providerItemKey = nil
-        moved.providerVersion = nil
-        moved.rawPayload = nil
-        // A synced conference cannot be carried into a Google create —
-        // conferenceData is provider-assigned — so a moved event with
-        // one asks the target for a fresh conference instead of
-        // silently losing the video call (#13). CalDAV targets keep
-        // the conference: it round-trips through the ICS payload.
-        if moved.conference != nil,
-           moved.conference?.isCreationRequest == false,
-           target.source.provider == .google {
-            moved.conference = PIMConference(
-                kind: .meet,
-                status: .pending,
-                isCreationRequest: true
-            )
-        }
-        let created = try await writeService.create(
-            moved.makeEvent(
-                sourceID: target.source.id,
-                collectionID: target.collection.id
-            ),
-            in: target.collection,
-            source: target.source
-        )
-        try await writeService.delete(
-            draft.makeEvent(
-                sourceID: originalTarget.source.id,
-                collectionID: originalTarget.collection.id
-            ),
-            in: originalTarget.collection,
-            source: originalTarget.source
-        )
-        return created
-    }
-
-    /// The future scope: truncate the original series at the edited
-    /// start, then create a new series with the edited fields. The new
-    /// UID keeps the two series distinct on every provider.
+    /// Confirm the new series before shortening the original. A failed
+    /// destination write must leave all future occurrences intact.
     private func saveFutureScope(
         _ draft: CalendarEventDraft,
+        from originalTarget: CalendarWriteTarget,
         target: CalendarWriteTarget
     ) async throws -> PIMEvent {
         guard let writeService else {
             throw PIMEventWriteService.WriteError.unsupportedProvider
         }
-        guard let originalID = draft.originalCollectionID,
-              let originalTarget = self.target(for: originalID)
-        else {
-            throw PIMEventWriteService.WriteError.notWritable
-        }
-        guard var master = draft.originalEvent,
-              let originalStart = master.start,
-              let rule = master.recurrenceRule
-        else {
+        guard let master = draft.originalEvent, master.start != nil, let rule = master.recurrenceRule else {
             throw PIMEventWriteService.WriteError.invalidResponse
         }
-        let splitAnchor = draft.occurrenceOriginalStart ?? draft.start
-        let boundary = Calendar.current.date(
-            byAdding: .day,
-            value: -1,
-            to: splitAnchor
-        ) ?? splitAnchor
-        // No original occurrence survives this boundary; retain the series identity.
-        guard boundary >= originalStart else {
+        guard let splitAnchor = Self.split(by: draft, in: master) else {
             return try await performSave(draft, target: target, scope: .series)
         }
-        master.recurrenceRule = ICSParser.RecurrenceRule(
-            frequency: rule.frequency,
-            interval: rule.interval,
-            count: nil,
-            until: boundary,
-            byDay: rule.byDay
-        )
-        _ = try await writeService.update(
-            master,
-            in: originalTarget.collection,
-            source: originalTarget.source
-        )
         // New series: same fields, fresh identity — uid and
         // providerItemKey reset so the provider assigns both.
         var newSeries = draft
@@ -752,7 +733,15 @@ public final class CalendarEditingModel {
         newSeries.providerVersion = nil
         newSeries.recurrenceID = nil
         newSeries.rawPayload = nil
-        return try await writeService.create(
+        // COUNT covers the whole series, so the new one gets the repeats that
+        // are left. A count changed in the editor applies as entered.
+        if let count = rule.count, draft.recurrenceRule?.count == count {
+            guard let used = Self.repeatsUsed(before: splitAnchor, in: master) else {
+                throw PIMEventWriteService.WriteError.invalidResponse
+            }
+            newSeries.repeatCount = count - used
+        }
+        let created = try await writeService.createConfirmed(
             newSeries.makeEvent(
                 sourceID: target.source.id,
                 collectionID: target.collection.id
@@ -760,5 +749,90 @@ public final class CalendarEditingModel {
             in: target.collection,
             source: target.source
         )
+        if let truncated = Self.truncated(master, before: splitAnchor) {
+            _ = try await writeService.update(
+                truncated,
+                in: originalTarget.collection,
+                source: originalTarget.source
+            )
+        } else {
+            try await writeService.delete(
+                master,
+                in: originalTarget.collection,
+                source: originalTarget.source
+            )
+        }
+        return created
+    }
+
+    // MARK: - Series boundaries
+
+    /// The draft for All Events. An edit of a later occurrence keeps the first date of the series and changes its time
+    /// and length by as much.
+    private static func wholeSeries(_ draft: CalendarEventDraft) -> CalendarEventDraft {
+        guard let start = draft.originalEvent?.start, let edited = draft.occurrenceOriginalStart, edited != start
+        else { return draft }
+        var series = draft
+        series.start = start.addingTimeInterval(draft.start.timeIntervalSince(edited))
+        series.end = series.start.addingTimeInterval(max(0, draft.end.timeIntervalSince(draft.start)))
+        return series
+    }
+
+    /// The date where This and Future starts a new series. When no earlier date is left, it is `nil` and the
+    /// original series changes instead.
+    private static func split(by draft: CalendarEventDraft, in master: PIMEvent) -> Date? {
+        let anchor = draft.occurrenceOriginalStart ?? draft.start
+        guard let start = master.start, lastDay(before: anchor, in: master) >= start else { return nil }
+        return anchor
+    }
+
+    /// The series ending before `anchor`, or nil when none of its earlier
+    /// occurrences is left.
+    private static func truncated(_ master: PIMEvent, before anchor: Date) -> PIMEvent? {
+        guard let rule = master.recurrenceRule else { return nil }
+        let boundary = lastDay(before: anchor, in: master)
+        guard hasOccurrences(in: master, through: boundary) else { return nil }
+        var truncated = master
+        truncated.recurrenceRule = ICSParser.RecurrenceRule(
+            frequency: rule.frequency,
+            interval: rule.interval,
+            count: nil,
+            until: boundary,
+            byDay: rule.byDay
+        )
+        return truncated
+    }
+
+    /// The inclusive UNTIL that ends a series before `anchor`. Uses the
+    /// series' own clock because all-day dates are midnight UTC and this
+    /// device can change its clocks on another day.
+    private static func lastDay(before anchor: Date, in master: PIMEvent) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        let zone = master.isAllDay ? nil : master.timeZoneIdentifier.flatMap(TimeZone.init(identifier:))
+        calendar.timeZone = zone ?? .gmt
+        return calendar.date(byAdding: .day, value: -1, to: anchor) ?? anchor
+    }
+
+    /// Whether an occurrence up to and including `boundary` is still on the
+    /// calendar. An excluded slot is gone, whereas an edited one remains.
+    private static func hasOccurrences(in master: PIMEvent, through boundary: Date) -> Bool {
+        guard var start = master.start else { return true }
+        let end = boundary.addingTimeInterval(1)
+        while start < end {
+            let next = min(end, start.addingTimeInterval(TimeInterval(PIMOccurrenceProjector.maxIntervalDays) * 86400))
+            let projection = PIMOccurrenceProjector.project([master], in: DateInterval(start: start, end: next))
+            // Keep a series Brev cannot expand.
+            if !projection.occurrences.isEmpty || !projection.incompleteSeries.isEmpty { return true }
+            start = next
+        }
+        return false
+    }
+
+    /// How much of COUNT the slots before `anchor` use, excluded and edited
+    /// ones included. Nil when `anchor` is not a slot in the series.
+    private static func repeatsUsed(before anchor: Date, in master: PIMEvent) -> Int? {
+        PIMOccurrenceProjector
+            .project([master], in: DateInterval(start: anchor, duration: 1))
+            .occurrences.first { $0.originalStart == anchor }?.occurrenceIndex
     }
 }

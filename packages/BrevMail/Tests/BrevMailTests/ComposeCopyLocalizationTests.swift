@@ -19,6 +19,11 @@ import Testing
 @Suite("Compose copy localization")
 struct ComposeCopyLocalizationTests {
     private static let keys = [
+        "Send without attachment?",
+        "Send to external recipients?",
+        "Send to external recipients without an attachment?",
+        "This draft mentions an attachment, but no file is attached.",
+        "Some recipients are outside this account's email domain.",
         "Display text",
         "Cc/Bcc",
         "Save the current message as a template\nto reuse it in future conversations.",
@@ -45,11 +50,15 @@ struct ComposeCopyLocalizationTests {
         // Draft restoration refusals and status (#278).
         "Restoring draft…",
         "Draft recovered from a previous session.",
+        "Not sent. You left Brev before Undo Send ended, so this is now a draft.",
         "This draft cannot be restored safely from local storage. Close this window to leave the original unchanged.",
         "This draft's formatting cannot be restored safely in the current editor mode. "
             + "Close this window to leave the original unchanged.",
         "This draft contains inline images that cannot be restored safely yet. The draft was left unchanged.",
-        "Attachments for this draft are not available locally. The draft was left unchanged."
+        "Attachments for this draft are not available locally. The draft was left unchanged.",
+        // Accessibility labels and row actions audited in Norwegian UI (#281).
+        "Message body",
+        "Open"
     ]
 
     @Test("compose copy has a Norwegian translation", arguments: keys)

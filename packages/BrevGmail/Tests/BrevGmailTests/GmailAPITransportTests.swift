@@ -76,6 +76,7 @@ struct GmailAPITransportTests {
                 { _ = try await transport.updateDraft(id: "r1", rawMIME: raw, threadID: nil) }
             ),
             ("GET", "/gmail/v1/users/me/drafts", { _ = try await transport.listDrafts(maxResults: 10, pageToken: nil) }),
+            ("GET", "/gmail/v1/users/me/drafts/r1", { _ = try await transport.getDraft(id: "r1") }),
             ("POST", "/gmail/v1/users/me/drafts/send", { _ = try await transport.sendDraft(id: "r1") }),
             ("DELETE", "/gmail/v1/users/me/drafts/r1", { try await transport.deleteDraft(id: "r1") }),
             ("POST", "/gmail/v1/users/me/messages/send", { _ = try await transport.sendMessage(rawMIME: raw, threadID: nil) }),
@@ -88,6 +89,25 @@ struct GmailAPITransportTests {
             #expect(request.httpMethod == method, "\(path)")
             #expect(request.url?.path == path)
         }
+    }
+
+    @Test("drafts.send includes the final base64url MIME and thread with the existing draft ID")
+    func sendsEditedDraftInOneRequest() async throws {
+        let executor = RecordingHTTPExecutor(response: .json(#"{"id":"sent","labelIds":[]}"#))
+        let transport: any GmailAPITransporting = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"), httpExecutor: executor
+        )
+        let raw = "To: current@example.org\r\nSubject: Edited\r\n\r\nFinal body"
+        _ = try await transport.sendDraft(id: "r1", rawMIME: raw, threadID: "thread")
+        let request = try #require(await executor.lastRequest())
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.path == "/gmail/v1/users/me/drafts/send")
+        let data = try #require(request.httpBody)
+        let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(body["id"] as? String == "r1")
+        let message = try #require(body["message"] as? [String: String])
+        #expect(message["raw"] == GmailRawMessage(rawMIME: raw).raw)
+        #expect(message["threadId"] == "thread")
     }
 
     @Test("classifies 401 as reauthentication and redacts the provider body")
@@ -211,6 +231,105 @@ struct GmailAPITransportTests {
             #expect(profile.emailAddress == "a@example.com")
             #expect(await executor.requestCount == 2)
         }
+    }
+
+    @Test("retries transient headerless 429 and clears its short intra-request pause on recovery")
+    func retriesTransientHeaderless429WithBoundedBackoff() async throws {
+        let clock = RetryClock()
+        let sleepRecorder = SleepRecorder()
+        let executor = SequenceHTTPExecutor(responses: [
+            .response(statusCode: 429, body: Data()),
+            .response(statusCode: 200, body: Data(#"{"emailAddress":"recovered@example.com"}"#.utf8))
+        ])
+        let transport = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: executor,
+            configuration: GmailAPITransportConfiguration(
+                maxRetryAttempts: 3,
+                retryBaseDelay: 0.5,
+                retryMaxDelay: 30
+            ),
+            now: { clock.now },
+            sleep: { nanoseconds in
+                await sleepRecorder.record(nanoseconds)
+            },
+            jitter: { upperBound in upperBound }
+        )
+
+        let profile = try await transport.profile()
+
+        #expect(profile.emailAddress == "recovered@example.com")
+        #expect(await executor.requestCount == 2)
+        let sleeps = await sleepRecorder.recorded()
+        #expect(sleeps.count == 1)
+        #expect(sleeps[0] == 500_000_000)
+        #expect(transport.retryAvailableAt == nil)
+    }
+
+    @Test("sets a 30-second account cooldown only after bounded headerless 429 retries exhaust")
+    func setsCooldownAfterHeaderless429RetriesExhaust() async throws {
+        let clock = RetryClock()
+        let sleepRecorder = SleepRecorder()
+        let executor = SequenceHTTPExecutor(responses: [
+            .response(statusCode: 429, body: Data()),
+            .response(statusCode: 429, body: Data()),
+            .response(statusCode: 429, body: Data())
+        ])
+        let transport = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: executor,
+            configuration: GmailAPITransportConfiguration(
+                maxRetryAttempts: 3,
+                retryBaseDelay: 0.5,
+                retryMaxDelay: 30
+            ),
+            now: { clock.now },
+            sleep: { nanoseconds in
+                await sleepRecorder.record(nanoseconds)
+                clock.advance(seconds: Double(nanoseconds) / 1_000_000_000)
+            },
+            jitter: { upperBound in upperBound }
+        )
+
+        await #expect(throws: GmailAPIError.retryable(statusCode: 429, retryAfter: nil)) {
+            _ = try await transport.profile()
+        }
+
+        #expect(await executor.requestCount == 3)
+        #expect(await sleepRecorder.recorded() == [500_000_000, 1_000_000_000])
+        #expect(transport.retryAvailableAt == clock.now.addingTimeInterval(30))
+    }
+
+    @Test("GmailAPITransport.getMessages delegates through Gmail's HTTP batch endpoint")
+    func transportGetMessagesUsesBatchEndpoint() async throws {
+        let batchBody = "--batch_R\r\nContent-Type: application/http\r\nContent-ID: <response-item-0>\r\n\r\n"
+            + "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"id\":\"m1\",\"threadId\":\"t1\"}\r\n"
+            + "--batch_R\r\nContent-Type: application/http\r\nContent-ID: <response-item-1>\r\n\r\n"
+            + "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"id\":\"m2\",\"threadId\":\"t2\"}\r\n"
+            + "--batch_R--\r\n"
+        let executor = RecordingHTTPExecutor(
+            response: .init(
+                statusCode: 200,
+                body: Data(batchBody.utf8),
+                contentType: "multipart/mixed; boundary=batch_R"
+            )
+        )
+        let transport: any GmailAPITransporting = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: executor
+        )
+
+        let result = try await transport.getMessages(
+            messageIDs: ["m1", "m2"],
+            format: .metadata,
+            metadataHeaders: ["From"],
+            maxConcurrentRequests: 4
+        )
+
+        #expect(try result["m1"]?.get().id == "m1")
+        #expect(try result["m2"]?.get().id == "m2")
+        let request = try #require(await executor.lastRequest())
+        #expect(request.url?.path == "/batch/gmail/v1")
     }
 
     @Test("a long Retry-After pauses only this account, including requests to other endpoints")
@@ -472,6 +591,13 @@ struct GmailAPITransportTests {
         #expect(await executor.lastPath == "/gmail/v1/users/me/messages/m1/attachments/provider-id")
         let cached = try #require(await backend.cachedBody(for: message.id, sourceID: source)?.attachments.first)
         #expect(await backend.cachedAttachmentData(cached, sourceID: source) == expected)
+        #expect(await backend.cachedBody(for: message.id, sourceID: nil)?.messageID == message.id)
+        #expect(await backend.cachedAttachmentData(cached, sourceID: nil) == expected)
+        for other in [MailSourceID(accountID: "other", mailboxID: account.id),
+                      MailSourceID(accountID: account.id, mailboxID: "other")] {
+            #expect(await backend.cachedBody(for: message.id, sourceID: other) == nil)
+            #expect(await backend.cachedAttachmentData(cached, sourceID: other) == nil)
+        }
         #expect(try await backend.downloadAttachment(cached, sourceID: source) == expected)
         #expect(await executor.requestCount == 5)
     }
@@ -529,10 +655,14 @@ struct GmailAPITransportTests {
         #expect(await executor.requestCount == 2)
     }
 
-    @Test("does not retry non-idempotent sends after a transient response")
-    func doesNotRetryNonIdempotentSends() async {
+    @Test(
+        "a server error leaves a send unconfirmed, and it is never repeated",
+        arguments: ["messages", "drafts"],
+        [500, 502, 503]
+    )
+    func serverErrorLeavesSendUnconfirmed(resource: String, statusCode: Int) async {
         let executor = SequenceHTTPExecutor(responses: [
-            .response(statusCode: 503, body: Data("{}".utf8)),
+            .init(statusCode: statusCode, body: Data("{}".utf8), retryAfter: "60"),
             .response(statusCode: 200, body: Data("{\"id\":\"sent\"}".utf8))
         ])
         let transport = GmailAPITransport(
@@ -541,65 +671,142 @@ struct GmailAPITransportTests {
             configuration: GmailAPITransportConfiguration(maxRetryAttempts: 3, retryBaseDelay: 0, retryMaxDelay: 0)
         )
 
-        do {
+        await #expect(throws: GmailAPIError.ambiguousSendOutcome) {
             _ = try await transport.send(
-                GmailAPIRequest(method: .post, path: "/users/me/messages/send"),
+                GmailAPIRequest(method: .post, path: "/users/me/\(resource)/send"),
                 decoding: GmailMessage.self
             )
-            Issue.record("Expected the transient send failure")
-        } catch let error as GmailAPIError {
-            #expect(error == .retryable(statusCode: 503, retryAfter: nil))
-            #expect(await executor.requestCount == 1)
-        } catch {
-            Issue.record("Unexpected error: \(error)")
         }
+        #expect(await executor.requestCount == 1)
+        // The pause Gmail asked for still counts. A send that it stops never leaves.
+        await #expect(throws: GmailAPIError.retryable(statusCode: statusCode, retryAfter: 60)) {
+            _ = try await transport.sendMessage(rawMIME: "Subject: Next\r\n\r\nHello", threadID: nil)
+        }
+        #expect(await executor.requestCount == 1)
     }
 
-    @Test("only post-dispatch evidence makes a send ambiguous")
-    func classifiesSendPhaseEvidence() async {
-        for phase in [GmailAPIRequestFailurePhase.preDispatch, .postDispatch] {
-            let transport = GmailAPITransport(
-                accessTokenProvider: StaticAccessTokenProvider(token: "token"),
-                httpExecutor: ThrowingHTTPExecutor(error: phase)
-            )
-            do {
-                _ = try await transport.send(
-                    GmailAPIRequest(method: .post, path: "/users/me/messages/send"),
-                    decoding: GmailMessage.self
-                )
-                Issue.record("Expected the send failure")
-            } catch let error as GmailAPIError {
-                if phase == .preDispatch {
-                    #expect(error == .transportFailure)
-                    #expect(error.isRetryable)
-                } else {
-                    #expect(error == .ambiguousSendOutcome)
-                }
-            } catch {
-                Issue.record("Unexpected error: \(error)")
-            }
-        }
-    }
-
-    @Test("preserves draft-write ambiguity after dispatch")
-    func classifiesDraftWritePhaseEvidence() async {
+    @Test("an answer that is too long to read leaves a send unconfirmed, unless Gmail refused it", arguments: [
+        (200, GmailAPIError.ambiguousSendOutcome),
+        (502, .ambiguousSendOutcome),
+        (400, .responseTooLarge(limit: 4))
+    ])
+    func longAnswerToSend(statusCode: Int, expected: GmailAPIError) async {
         let transport = GmailAPITransport(
             accessTokenProvider: StaticAccessTokenProvider(token: "token"),
-            httpExecutor: ThrowingHTTPExecutor(error: .postDispatch)
+            httpExecutor: SequenceHTTPExecutor(responses: [.response(statusCode: statusCode, body: Data("{long}".utf8))]),
+            configuration: GmailAPITransportConfiguration(maxResponseBytes: 4)
+        )
+        await #expect(throws: expected) {
+            _ = try await transport.sendMessage(rawMIME: "Subject: Hello\r\n\r\nHello", threadID: nil)
+        }
+    }
+
+    @Test("a refused send is certain", arguments: [
+        (400, GmailAPIError.httpFailure(statusCode: 400)),
+        (401, .reauthenticationRequired),
+        (404, .httpFailure(statusCode: 404)),
+        (429, .retryable(statusCode: 429, retryAfter: nil))
+    ])
+    func refusedSendIsCertain(statusCode: Int, expected: GmailAPIError) async {
+        let executor = SequenceHTTPExecutor(responses: [.response(statusCode: statusCode, body: Data("{}".utf8))])
+        let transport = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"), httpExecutor: executor
+        )
+        await #expect(throws: expected) {
+            _ = try await transport.send(
+                GmailAPIRequest(method: .post, path: "/users/me/messages/send"), decoding: GmailMessage.self
+            )
+        }
+    }
+
+    @Test("only a send that never left can be repeated", arguments: [
+        (GmailAPIRequestFailurePhase.preDispatch, true),
+        (GmailAPIRequestFailurePhase.postDispatch, false),
+        (URLError(.notConnectedToInternet), true),
+        (URLError(.cannotFindHost), true),
+        (URLError(.cannotConnectToHost), true),
+        (URLError(.secureConnectionFailed), true),
+        (URLError(.networkConnectionLost), false),
+        (URLError(.timedOut), false),
+        (URLError(.cancelled), false),
+        (URLError(.badServerResponse), false),
+        (CancellationError(), false)
+    ] as [(any Error, Bool)])
+    func classifiesSendPhaseEvidence(failure: any Error, neverLeft: Bool) async {
+        let transport = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: ThrowingHTTPExecutor(error: failure)
+        )
+        for path in ["/users/me/messages/send", "/users/me/drafts/send"] {
+            let error = await #expect(throws: GmailAPIError.self) {
+                _ = try await transport.send(GmailAPIRequest(method: .post, path: path), decoding: GmailMessage.self)
+            }
+            #expect(error == (neverLeft ? .transportFailure : .ambiguousSendOutcome))
+            #expect(error?.isRetryable == neverLeft)
+        }
+    }
+
+    @Test("a send is unconfirmed when the connection goes away after the whole message left", arguments: [false, true])
+    func offlineAfterSending(isWholeMessageSent: Bool) async {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [isWholeMessageSent ? OfflineAfterSendingURLProtocol.self : OfflineURLProtocol.self]
+        let transport = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: URLSessionGmailAPIHTTPExecutor(session: URLSession(configuration: configuration))
+        )
+        await #expect(throws: isWholeMessageSent ? GmailAPIError.ambiguousSendOutcome : .transportFailure) {
+            _ = try await transport.sendMessage(rawMIME: "Subject: Hello\r\n\r\nHello", threadID: nil)
+        }
+    }
+
+    @Test("preserves draft-write ambiguity after dispatch", arguments: [
+        (GmailAPIRequestFailurePhase.postDispatch, .ambiguousDraftWriteOutcome),
+        (URLError(.timedOut), .ambiguousDraftWriteOutcome),
+        (URLError(.notConnectedToInternet), .transportFailure)
+    ] as [(any Error, GmailAPIError)])
+    func classifiesDraftWritePhaseEvidence(failure: any Error, expected: GmailAPIError) async {
+        let transport = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: ThrowingHTTPExecutor(error: failure)
         )
 
-        do {
+        let error = await #expect(throws: GmailAPIError.self) {
             _ = try await transport.send(
                 GmailAPIRequest(method: .post, path: "/users/me/drafts"),
                 decoding: GmailDraft.self
             )
-            Issue.record("Expected ambiguous draft write")
-        } catch let error as GmailAPIError {
-            #expect(error.isAmbiguousDraftWrite)
-            #expect(error.isRetryable == false)
-        } catch {
-            Issue.record("Unexpected error: \(error)")
         }
+        #expect(error == expected)
+        #expect(error?.isRetryable == (expected == .transportFailure))
+    }
+
+    @Test("a lost answer to a request that changes nothing means that Gmail was not reached")
+    func lostReadIsATransportFailure() async {
+        let transport = GmailAPITransport(
+            accessTokenProvider: StaticAccessTokenProvider(token: "token"),
+            httpExecutor: ThrowingHTTPExecutor(error: URLError(.timedOut))
+        )
+        await #expect(throws: GmailAPIError.transportFailure) { _ = try await transport.profile() }
+    }
+}
+
+/// Fails every request as if this device were offline.
+private class OfflineURLProtocol: URLProtocol {
+    override class func canInit(with _: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)) }
+    override func stopLoading() {}
+}
+
+/// Reports the whole body as sent before the connection goes away.
+private final class OfflineAfterSendingURLProtocol: OfflineURLProtocol {
+    override func startLoading() {
+        if let task {
+            task.delegate?.urlSession?(
+                .shared, task: task, didSendBodyData: 9, totalBytesSent: 9, totalBytesExpectedToSend: 9
+            )
+        }
+        super.startLoading()
     }
 }
 
@@ -613,10 +820,12 @@ private actor RecordingHTTPExecutor: GmailAPIHTTPExecutor {
     struct Response: Sendable {
         let statusCode: Int
         let body: Data
+        let contentType: String
 
-        init(statusCode: Int = 200, body: Data) {
+        init(statusCode: Int = 200, body: Data, contentType: String = "application/json") {
             self.statusCode = statusCode
             self.body = body
+            self.contentType = contentType
         }
 
         static func json(_ string: String) -> Response {
@@ -638,7 +847,7 @@ private actor RecordingHTTPExecutor: GmailAPIHTTPExecutor {
                   url: url,
                   statusCode: response.statusCode,
                   httpVersion: nil,
-                  headerFields: ["Content-Type": "application/json"]
+                  headerFields: ["Content-Type": response.contentType]
               )
         else {
             throw TestSupportError.invalidRequest
@@ -647,6 +856,16 @@ private actor RecordingHTTPExecutor: GmailAPIHTTPExecutor {
     }
 
     func lastRequest() -> URLRequest? { request }
+}
+
+private actor SleepRecorder {
+    private var delays: [UInt64] = []
+
+    func record(_ nanoseconds: UInt64) {
+        delays.append(nanoseconds)
+    }
+
+    func recorded() -> [UInt64] { delays }
 }
 
 private enum TestSupportError: Error {
@@ -693,7 +912,7 @@ private actor SequenceHTTPExecutor: GmailAPIHTTPExecutor {
 }
 
 private struct ThrowingHTTPExecutor: GmailAPIHTTPExecutor {
-    let error: GmailAPIRequestFailurePhase
+    let error: any Error
 
     func data(for _: URLRequest) async throws -> (Data, URLResponse) {
         throw error

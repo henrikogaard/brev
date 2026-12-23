@@ -45,6 +45,17 @@ enum ComposeAttachmentUploadState {
         )
     }
 
+    /// The file again as it was before its upload, for a draft that does not own that upload.
+    static func markNotUploaded(_ attachment: PendingAttachment) -> PendingAttachment {
+        PendingAttachment(
+            id: attachment.id,
+            filename: attachment.filename,
+            mimeType: attachment.mimeType,
+            data: attachment.data,
+            uploadErrorMessage: attachment.uploadErrorMessage
+        )
+    }
+
     static func markFailed(
         _ attachment: PendingAttachment,
         message: String
@@ -82,9 +93,15 @@ enum ComposeAttachmentUploadState {
 
     /// Keeps staged CID parts alongside ordinary uploaded files without
     /// duplicating an ID if a backend happens to reuse one.
-    static func mergedAttachmentIDs(inline: [String], regular: [String]) -> [String] {
-        var seen = Set<String>()
-        return (inline + regular).filter { seen.insert($0).inserted }
+    static func mergedAttachmentIDs(
+        inline: [String],
+        regular: [String],
+        preserving originalOrder: [String] = []
+    ) -> [String] {
+        // Staging splits inline and regular parts. Retain the original order for surviving IDs.
+        let active = inline + regular
+        var remaining = Set(active)
+        return (originalOrder + active).filter { remaining.remove($0) != nil }
     }
 
     static func inlineAttachmentIDs(

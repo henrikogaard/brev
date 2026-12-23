@@ -14,7 +14,7 @@
 import SwiftUI
 import UIKit
 
-/// Reports a swipe-down that `interactiveDismissDisabled` refused.
+/// Rechecks pending editor changes at swipe time and reports a refused dismissal.
 ///
 /// SwiftUI blocks the swipe but has no callback for it. UIKit does:
 /// `presentationControllerDidAttemptToDismiss`. SwiftUI owns the sheet's
@@ -22,15 +22,18 @@ import UIKit
 /// front of it: every delegate message still reaches SwiftUI's delegate, and
 /// the attempt callback is added on top.
 struct ComposeDismissAttemptObserver: UIViewControllerRepresentable {
+    let shouldDismiss: () -> Bool
     let onAttempt: () -> Void
 
     func makeUIViewController(context: Context) -> ObserverController {
         let controller = ObserverController()
+        controller.shouldDismiss = shouldDismiss
         controller.onAttempt = onAttempt
         return controller
     }
 
     func updateUIViewController(_ controller: ObserverController, context: Context) {
+        controller.shouldDismiss = shouldDismiss
         controller.onAttempt = onAttempt
         // SwiftUI may reinstall its own delegate when the sheet's dismissal
         // flag changes; put the proxy back in front of it.
@@ -40,6 +43,7 @@ struct ComposeDismissAttemptObserver: UIViewControllerRepresentable {
     }
 
     final class ObserverController: UIViewController {
+        var shouldDismiss: (() -> Bool)?
         var onAttempt: (() -> Void)?
         private var proxy: DelegateProxy?
 
@@ -72,9 +76,11 @@ struct ComposeDismissAttemptObserver: UIViewControllerRepresentable {
             guard root.presentingViewController != nil,
                   let presentation = root.presentationController else { return }
             if let proxy, presentation.delegate === proxy { return }
-            let proxy = DelegateProxy(original: presentation.delegate) { [weak self] in
-                self?.onAttempt?()
-            }
+            let proxy = DelegateProxy(
+                original: presentation.delegate,
+                shouldDismiss: { [weak self] in self?.shouldDismiss?() ?? true },
+                onAttempt: { [weak self] in self?.onAttempt?() }
+            )
             self.proxy = proxy
             presentation.delegate = proxy
         }
@@ -84,11 +90,22 @@ struct ComposeDismissAttemptObserver: UIViewControllerRepresentable {
     /// "attempted to dismiss" callback.
     final class DelegateProxy: NSObject, UIAdaptivePresentationControllerDelegate {
         private weak var original: UIAdaptivePresentationControllerDelegate?
+        private let shouldDismiss: () -> Bool
         private let onAttempt: () -> Void
 
-        init(original: UIAdaptivePresentationControllerDelegate?, onAttempt: @escaping () -> Void) {
+        init(
+            original: UIAdaptivePresentationControllerDelegate?,
+            shouldDismiss: @escaping () -> Bool,
+            onAttempt: @escaping () -> Void
+        ) {
             self.original = original
+            self.shouldDismiss = shouldDismiss
             self.onAttempt = onAttempt
+        }
+
+        func presentationControllerShouldDismiss(_ presentationController: UIPresentationController) -> Bool {
+            guard original?.presentationControllerShouldDismiss?(presentationController) ?? true else { return false }
+            return shouldDismiss()
         }
 
         func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) {

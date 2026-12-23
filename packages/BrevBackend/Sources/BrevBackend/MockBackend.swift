@@ -555,6 +555,9 @@ public final class MockBackend: MailBackend, AutoReplyManaging, ServerRuleManagi
         scheduledSendSnapshot.read()
     }
 
+    /// The scheduled messages in this fixture's journal. Everything else is seeded content.
+    public func unsyncedChangeCount() async -> Int { pendingScheduledSends().count }
+
     public func scheduledDraft(id: String) async throws -> Draft {
         guard let draft = try await store.scheduledDraft(id: id) else { throw ScheduledSendEditingError.notFound }
         return draft
@@ -3662,7 +3665,7 @@ private actor Store {
                 guard let index = records.firstIndex(where: { $0.recordID == canceled.recordID }) else {
                     throw ScheduledSendEditingError.notFound
                 }
-                if records[index].draft != saved || records[index].draftProjectionDate == nil {
+                if !records[index].matchesDraft(saved) || records[index].draftProjectionDate == nil {
                     records[index].draftProjectionDate = now()
                 }
                 records[index].draft = saved
@@ -3678,32 +3681,7 @@ private actor Store {
             let existed = data.messagesByFolder[draftsFolderID, default: []].contains {
                 $0.id == draftID
             }
-            saved.remoteID = draftID
-            data.savedDrafts[saved.id] = saved
-
-            data.messagesByFolder[draftsFolderID, default: []].removeAll { $0.id == draftID }
-            data.messagesByFolder[draftsFolderID, default: []].append(
-                MessageHeader(
-                    id: draftID,
-                    threadID: Self.threadID(for: draft, in: data) ?? draftID,
-                    folderID: draftsFolderID,
-                    from: sender,
-                    to: draft.to,
-                    cc: draft.cc,
-                    bcc: draft.bcc,
-                    subject: draft.subject,
-                    snippet: Self.snippet(from: draft.htmlBody),
-                    date: projectionDate,
-                    isRead: true,
-                    hasAttachments: !draft.attachmentIDs.isEmpty
-                )
-            )
-            data.messageBodies[draftID] = MessageBody(
-                messageID: draftID,
-                html: draft.htmlBody,
-                plainText: HTMLTextStripper.plainText(from: draft.htmlBody),
-                attachments: Self.attachments(for: draft.attachmentIDs, in: data)
-            )
+            Self.projectDraft(saved, folderID: draftsFolderID, sender: sender, at: projectionDate, in: &data)
 
             return existed
                 ? .messagesUpdated(folderID: draftsFolderID, messageIDs: [draftID])

@@ -40,6 +40,15 @@ public protocol ContactWriting: Sendable {
         source: PIMSource
     ) async throws -> PIMContact
 
+    /// Copies a CardDAV contact into another book before conditionally removing the original.
+    @discardableResult
+    func move(
+        _ contact: PIMContact,
+        from origin: PIMCollection,
+        to destination: PIMCollection,
+        source: PIMSource
+    ) async throws -> PIMContact
+
     /// Deletes the contact remotely and from the cache.
     func delete(
         _ contact: PIMContact,
@@ -225,12 +234,24 @@ public final class ContactsEditingModel {
     }
 
     /// Permanently discards a surfaced offline conflict.
-    public func discardConflict(_ conflict: PIMOfflineWriteConflict) async {
+    public func discardConflict(
+        _ conflict: PIMOfflineWriteConflict,
+        restoringWith syncService: PIMContactSyncService?
+    ) async {
         guard let offlineQueue else { return }
-        try? await offlineQueue.discardConflict(
-            id: conflict.id,
-            for: conflict.operation.sourceID
-        )
+        do {
+            try await syncService?.restoreServerCopy(discarding: conflict.operation)
+            try await offlineQueue.discardConflict(
+                id: conflict.id,
+                for: conflict.operation.sourceID
+            )
+            lastError = nil
+        } catch {
+            lastError = String(
+                localized: "The change could not be discarded. \(error.localizedDescription)",
+                bundle: .module
+            )
+        }
         await refreshOfflineQueueState()
     }
 
@@ -312,6 +333,22 @@ public final class ContactsEditingModel {
         targets.first { $0.id == targetID }
     }
 
+    /// New contacts can use any writable source. An edit can change
+    /// address books only within the source that owns the provider key.
+    func targets(for draft: ContactDraft) -> [ContactWriteTarget] {
+        guard let sourceID = draft.originalSourceID else { return targets }
+        return targets.filter { $0.source.id == sourceID }
+    }
+
+    /// Group identifiers and DAV categories belong to a single account.
+    func selectTarget(_ id: String?, for draft: inout ContactDraft) {
+        guard let next = targets(for: draft).first(where: { $0.id == id }) else { return }
+        if target(for: draft.targetID)?.source.id != next.source.id {
+            draft.groupKeys = []
+        }
+        draft.targetID = next.id
+    }
+
     /// The default target for a new contact — the primary collection on
     /// the first writable DAV source, else the first writable target.
     public var defaultTarget: ContactWriteTarget? {
@@ -366,7 +403,7 @@ public final class ContactsEditingModel {
             guard let writeService else {
                 throw PIMContactWriteService.WriteError.unsupportedProvider
             }
-            guard let target = target(for: draft.targetID) else {
+            guard let target = targets(for: draft).first(where: { $0.id == draft.targetID }) else {
                 throw PIMContactWriteService.WriteError.notWritable
             }
             let saved = try await performSave(
@@ -447,45 +484,27 @@ public final class ContactsEditingModel {
         )
     }
 
-    /// Moves a CardDAV contact between address books: create in the
-    /// target (same UID, fresh href), then delete the original record.
-    /// A delete failure after a successful create surfaces as an
-    /// error — the contact exists in both books until the next sync
-    /// reconciles, which is safer than losing it.
+    /// A failed source deletion can leave both copies in their respective books.
     private func move(
         _ draft: ContactDraft,
         to target: ContactWriteTarget,
         writeService: any ContactWriting
     ) async throws -> PIMContact {
         guard let originalID = draft.originalCollectionID,
-              let originalTarget = targets.first(where: {
+              let originalTarget = targets(for: draft).first(where: {
                   $0.collection?.id == originalID
               }),
+              originalTarget.source.id == target.source.id,
+              let destination = target.collection,
               let originalCollection = originalTarget.collection
         else {
             throw PIMContactWriteService.WriteError.notWritable
         }
-        var moved = draft
-        // Fresh provider identity in the new book; the UID stays so
-        // the contact remains the same logical record.
-        moved.providerItemKey = nil
-        moved.providerVersion = nil
-        moved.rawPayload = nil
-        let created = try await writeService.create(
-            moved.makeContact(
-                sourceID: target.source.id,
-                collectionID: target.collection?.id
-            ),
-            in: target.collection,
+        return try await writeService.move(
+            draft.makeContact(sourceID: target.source.id, collectionID: originalCollection.id),
+            from: originalCollection,
+            to: destination,
             source: target.source
         )
-        try await writeService.delete(
-            draft.makeContact(
-                sourceID: originalTarget.source.id,
-                collectionID: originalCollection.id
-            ),
-            source: originalTarget.source
-        )
-        return created
     }
 }

@@ -44,14 +44,14 @@ public protocol DriveFileServing: Sendable {
         accountID: BrevAccount.ID,
         onProgress: (@Sendable (Int64, Int64) -> Void)?
     ) async throws -> GoogleDriveClient.File
-    /// Whether a Brev-created file with this name already exists in the
-    /// folder — the save flow's conflict check.
+    /// Looks for a visible file with this name in the selected folder.
+    /// A name match does not identify the creator.
     func existingFile(
         named name: String,
         inFolderID folderID: String?,
         accountID: BrevAccount.ID
     ) async throws -> GoogleDriveClient.File?
-    /// Overwrites the bytes of a file Brev owns — the save flow's
+    /// Overwrites the chosen file's bytes through the save flow's
     /// "Replace existing" path.
     @discardableResult
     func update(

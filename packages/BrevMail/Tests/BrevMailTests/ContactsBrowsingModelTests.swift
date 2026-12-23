@@ -177,6 +177,25 @@ struct ContactsBrowsingModelTests {
         ) async throws {}
     }
 
+    /// Answers every write, and records the requests.
+    private actor WriteServer {
+        private(set) var requests: [URLRequest] = []
+
+        func send(_ request: URLRequest) -> (Data, HTTPURLResponse) {
+            requests.append(request)
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["ETag": "2"]
+            )!
+            return (Data(#"{"resourceName":"people/z","etag":"2"}"#.utf8), response)
+        }
+
+        func summary() -> [String] {
+            requests.map {
+                "\($0.httpMethod ?? "") \($0.url?.path ?? "") \($0.value(forHTTPHeaderField: "Authorization") ?? "")"
+            }
+        }
+    }
+
     // MARK: - Fixtures
 
     private nonisolated static let fixedNow = Date(
@@ -249,9 +268,11 @@ struct ContactsBrowsingModelTests {
         collections: [PIMSource.ID: [PIMCollection]] = [:],
         contacts: [PIMSource.ID: [PIMContact]] = [:],
         failingSourceIDs: Set<PIMSource.ID> = [],
-        retainedSourceIDs: [PIMSource.ID] = []
+        retainedSourceIDs: [PIMSource.ID] = [],
+        sourceStore: SourceStore = SourceStore(),
+        collectionStore: CollectionStore = CollectionStore(),
+        contactStore: ContactStore = ContactStore()
     ) async throws -> ContactsBrowsingModel {
-        let sourceStore = SourceStore()
         for source in sources {
             try await sourceStore.save(source)
         }
@@ -261,11 +282,9 @@ struct ContactsBrowsingModelTests {
             localData: LocalDataStore(retainedIDs: retainedSourceIDs),
             now: { Self.fixedNow }
         )
-        let collectionStore = CollectionStore()
         for (sourceID, list) in collections {
             try await collectionStore.saveCollections(list, for: sourceID)
         }
-        let contactStore = ContactStore()
         for sourceID in failingSourceIDs {
             await contactStore.failReads(for: sourceID)
         }
@@ -309,33 +328,79 @@ struct ContactsBrowsingModelTests {
 
     // MARK: - Loading
 
-    @Test("load merges cached contacts across sources, name-sorted")
+    @Test("load merges cached Google and CardDAV contacts, and an edit goes only to the source that owns the contact")
     func loadMergesSources() async throws {
+        var google = Self.source(id: "s1", provider: .google)
+        google.linkedAccountID = "google-account"
+        google.enabledCapabilities = [.read, .write]
+        var dav = Self.source(id: "s2", provider: .cardDAV)
+        dav.credentialAccount = "dav-account"
+        dav.enabledCapabilities = [.read, .write]
+        // A saved contact replaces the cached one by the ID that a sync gives it.
+        let zaraKey = "people/z"
+        let adaKey = "https://dav.example.org/c2/a.vcf"
+        var zara = Self.contact(
+            id: PIMContact.makeID(sourceID: "s1", providerItemKey: zaraKey), sourceID: "s1",
+            displayName: "Zara"
+        )
+        var ada = Self.contact(
+            id: PIMContact.makeID(sourceID: "s2", providerItemKey: adaKey), sourceID: "s2", collectionID: "c2",
+            displayName: "Ada"
+        )
+        // The same card can be in both address books.
+        zara.uid = "shared"
+        ada.uid = "shared"
+        zara.providerItemKey = zaraKey
+        ada.providerItemKey = adaKey
+        let sourceStore = SourceStore()
+        let collectionStore = CollectionStore()
+        let contactStore = ContactStore()
         let model = try await makeModel(
-            sources: [
-                Self.source(id: "s1"), Self.source(id: "s2"),
-            ],
-            contacts: [
-                "s1": [
-                    Self.contact(
-                        id: "z", sourceID: "s1", collectionID: "c1",
-                        displayName: "Zara"
-                    ),
-                ],
-                "s2": [
-                    Self.contact(
-                        id: "a", sourceID: "s2", collectionID: "c2",
-                        displayName: "Ada"
-                    ),
-                ],
-            ]
+            sources: [google, dav],
+            collections: ["s2": [Self.collection(id: "c2", sourceID: "s2")]],
+            contacts: ["s1": [zara], "s2": [ada]],
+            sourceStore: sourceStore, collectionStore: collectionStore, contactStore: contactStore
         )
 
         await model.load()
 
-        #expect(model.visibleContacts.map(\.id) == ["a", "z"])
+        #expect(model.visibleContacts.map(\.id) == [ada.id, zara.id])
         #expect(model.lastError == nil)
         #expect(model.hasSources)
+
+        let googleServer = WriteServer()
+        let davServer = WriteServer()
+        let credentials = InMemoryCalDAVCredentialStore()
+        try await credentials.setCredential(.bearer(token: "dav"), for: "dav-account")
+        let coordinator = PIMSourceCoordinator(store: sourceStore, credentials: credentials, localData: LocalDataStore())
+        let editing = ContactsEditingModel(
+            writeService: PIMContactWriteService(
+                coordinator: coordinator, contactStore: contactStore, credentials: credentials,
+                googleWriter: GooglePeopleContactWriter(transport: { await googleServer.send($0) }),
+                davWriter: PIMDAVContactWriter(transport: { await davServer.send($0) }),
+                googleAccessToken: { $0 }
+            ),
+            coordinator: coordinator,
+            collectionService: PIMCollectionService(coordinator: coordinator, store: collectionStore, credentials: credentials)
+        )
+        await editing.load()
+        var draft = ContactDraft(contact: zara)
+        draft.givenName = "Zoe"
+        _ = try await editing.save(draft)
+        let googleWrites = await googleServer.summary()
+        #expect(googleWrites == ["PATCH /v1/people/z:updateContact Bearer google-account"])
+        #expect(await davServer.summary().isEmpty)
+        #expect(try await contactStore.contacts(for: "s2") == [ada])
+
+        draft = ContactDraft(contact: ada)
+        draft.givenName = "Anna"
+        _ = try await editing.save(draft)
+        #expect(await davServer.summary() == ["PUT /c2/a.vcf Bearer dav"])
+        #expect(await googleServer.summary() == googleWrites)
+
+        await model.load()
+        #expect(model.visibleContacts.map(\.displayName) == ["Anna", "Zoe"])
+        #expect(model.visibleContacts.map(\.sourceID) == ["s2", "s1"])
     }
 
     @Test("retained contacts load and reveal without an active source")

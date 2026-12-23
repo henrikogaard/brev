@@ -123,8 +123,12 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
     case serverError(statusCode: Int)
     /// Server returned an unexpected HTTP status code.
     case httpError(statusCode: Int)
-    /// Underlying network transport failure.
+    /// The request could not reach the server.
     case networkFailure
+    /// The connection failed after the server may have received the request.
+    case responseLost
+    /// A message was handed over for submission, but the server did not confirm the outcome.
+    case deliveryOutcomeUnknown
     /// Server returned malformed or unreadable JMAP JSON.
     case invalidResponse
     /// Session resource did not advertise a primary JMAP mail account.
@@ -133,6 +137,18 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
     case methodError(type: String, description: String?)
     /// Server returned `cannotCalculateChanges`, requiring a full state refresh.
     case cannotCalculateChanges
+    /// A message to delete permanently had been moved out of Trash on the server.
+    case noLongerInTrash
+    /// A message to delete permanently, on an account without Trash, is filed in more than one mailbox.
+    case filedElsewhere
+    /// Other changes kept arriving on the server, so a permanent delete was never safe to make.
+    case accountKeptChanging
+    /// A draft to open, move or delete turned out to be changed, sent or deleted by another app.
+    case draftChangedElsewhere
+    /// A draft was not sent, because another app or window may have sent it already.
+    case draftMayBeSent
+    /// The person tried to move or mark a draft that the server does not have.
+    case draftOnlyOnThisDevice
     /// Referenced mailbox, message, or blob could not be found.
     case notFound(id: String)
     /// Attachment or blob exceeded the server's advertised `maxSizeUpload`.
@@ -197,8 +213,13 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
             String(localized: "The JMAP server is temporarily unavailable (HTTP \(statusCode)).", bundle: .module)
         case .httpError(let statusCode):
             String(localized: "The JMAP server rejected the request (HTTP \(statusCode)).", bundle: .module)
-        case .networkFailure:
+        case .networkFailure, .responseLost:
             String(localized: "Brev could not reach the JMAP server.", bundle: .module)
+        case .deliveryOutcomeUnknown:
+            String(
+                localized: "The message may have been delivered, but the JMAP server did not confirm it. Check Sent before trying again.",
+                bundle: .module
+            )
         case .invalidResponse:
             String(localized: "The JMAP server returned a response Brev could not read.", bundle: .module)
         case .missingPrimaryMailAccount:
@@ -207,6 +228,33 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
             String(localized: "The JMAP server reported an error (\(type)).", bundle: .module)
         case .cannotCalculateChanges:
             String(localized: "The JMAP mailbox needs a full refresh.", bundle: .module)
+        case .noLongerInTrash:
+            String(localized: "At least one message was no longer in Trash, so Brev did not delete it.", bundle: .module)
+        case .filedElsewhere:
+            String(
+                localized: "At least one message is also in another folder, so Brev did not delete it. To delete it everywhere, move it to one folder first.",
+                bundle: .module
+            )
+        case .accountKeptChanging:
+            String(
+                localized: "New changes kept arriving while Brev was deleting, so at least one message was not deleted. Try again.",
+                bundle: .module
+            )
+        case .draftChangedElsewhere:
+            String(
+                localized: "This draft was changed, sent or deleted somewhere else, so Brev left it alone. Look for the newer version in Drafts or Sent.",
+                bundle: .module
+            )
+        case .draftMayBeSent:
+            String(
+                localized: "The message was not sent, because this draft may already have been sent, changed or deleted in another window or app. Check Drafts and Sent, then send the message again if you still want to.",
+                bundle: .module
+            )
+        case .draftOnlyOnThisDevice:
+            String(
+                localized: "A draft that exists only on this device can't be moved or changed here. Open it and save it to the server first.",
+                bundle: .module
+            )
         case .notFound:
             String(localized: "The requested JMAP item could not be found.", bundle: .module)
         case .uploadTooLarge(let limit):
@@ -248,7 +296,7 @@ public enum JMAPError: Error, LocalizedError, Sendable, Equatable {
             .rateLimited(retryAfter: retryAfter)
         case .notFound(let id):
             .notFound(id: id)
-        case .networkFailure, .serverError:
+        case .networkFailure, .responseLost, .serverError:
             .network(underlying: localizedDescription)
         case .uploadTooLarge:
             .quotaExceeded
@@ -935,7 +983,7 @@ public struct JMAPEmail: Codable, Equatable, Sendable {
     public let id: String
     public let blobId: String?
     public let threadId: String?
-    public let mailboxIds: [String: Bool]
+    public internal(set) var mailboxIds: [String: Bool]
     public let keywords: [String: Bool]
     public let size: Int
     public let receivedAt: String?
@@ -1214,6 +1262,15 @@ public struct JMAPIdentity: Codable, Equatable, Sendable {
         textSignature = try container.decodeIfPresent(String.self, forKey: .textSignature) ?? ""
         htmlSignature = try container.decodeIfPresent(String.self, forKey: .htmlSignature) ?? ""
         mayDelete = try container.decodeIfPresent(Bool.self, forKey: .mayDelete) ?? true
+    }
+
+    /// Whether this identity is for every address in a domain (`*@example.org`) instead of one address.
+    var isForDomain: Bool { email.hasPrefix("*@") }
+
+    /// Whether the server accepts `address` as the sender of mail with this identity.
+    func canSend(from address: String) -> Bool {
+        guard isForDomain else { return email.caseInsensitiveCompare(address) == .orderedSame }
+        return address.lowercased().hasSuffix(email.dropFirst().lowercased())
     }
 }
 

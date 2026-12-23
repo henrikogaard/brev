@@ -14,6 +14,9 @@ import BrevBackend
 @testable import BrevMail
 import Foundation
 import Testing
+#if os(macOS)
+import AppKit
+#endif
 
 @Suite("MailPrintDocument")
 struct MailPrintDocumentTests {
@@ -33,6 +36,26 @@ struct MailPrintDocumentTests {
     }
 
     // MARK: - Tests
+
+    #if os(macOS)
+    @Test("short messages and threads fit A4 and Letter with print margins", arguments: [1, 2])
+    @MainActor
+    func shortPrintLayout(count: Int) {
+        let message = (header(subject: "Short note"), MessageBody(messageID: "m-test", plainText: "One line."))
+        let view = MessagePrintExportRenderer.printableView(messages: Array(repeating: message, count: count))
+        for paperHeight: CGFloat in [842, 792] {
+            #expect(view.bounds.height <= paperHeight - 2 * 36)
+        }
+    }
+
+    @Test("long messages keep their full layout for vertical pagination")
+    @MainActor
+    func longPrintLayout() {
+        let body = MessageBody(messageID: "m-test", plainText: String(repeating: "Another line.\n", count: 120))
+        let view = MessagePrintExportRenderer.printableView(messages: [(header(subject: "Long note"), body)])
+        #expect(view.bounds.height > 2 * 792)
+    }
+    #endif
 
     @Test("plain-text entry includes subject, from, date, and body")
     func plainTextEntry() {

@@ -234,6 +234,68 @@ struct JMAPCacheAndSendAtTests {
         return JMAPHTTPResponse(statusCode: 200, body: data, finalURL: url)
     }
 
+    @Test("a JMAP account connects and syncs again when its local encryption key is gone")
+    func replacedEncryptionKeyConnectsAndSyncs() async throws {
+        let (dir, dbURL) = Self.makeTempDatabaseURL()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let keyA = try LocalStoreCipher(rawKeyData: Data(repeating: 0xA1, count: 32))
+        let keyB = try LocalStoreCipher(rawKeyData: Data(repeating: 0xB2, count: 32))
+        let account = Self.makeAccount()
+        let log = RequestLog()
+        let transport = MockJMAPHTTPTransport { request in
+            if request.url == Self.sessionURL {
+                return JMAPHTTPResponse(statusCode: 200, body: Self.makeSessionJSON(), finalURL: request.url)
+            }
+            let decoded = try JSONDecoder().decode(JMAPRequest.self, from: request.body ?? Data())
+            await log.record(url: request.url, request: decoded)
+            switch decoded.methodCalls.first?.name {
+            case "Mailbox/get":
+                return try Self.jsonResponse(Self.bootstrapResponse())
+            case "Email/query":
+                let list = [Self.emailJSON(
+                    id: "e-1", mailboxIDs: ["mb-inbox": true], subject: "Rent for January", receivedAt: "2026-12-01T12:00:00Z"
+                )]
+                return try Self.jsonResponse(JMAPResponse(methodResponses: [
+                    JMAPInvocation(name: "Email/query", arguments: [
+                        "accountId": .string("u123"), "position": .int(0), "ids": .array([.string("e-1")]), "total": .int(1)
+                    ], callID: "q0"),
+                    JMAPInvocation(name: "Email/get", arguments: [
+                        "accountId": .string("u123"), "state": .string("em-state-1"), "list": .array(list)
+                    ], callID: "g0")
+                ], sessionState: "sess-1"))
+            default:
+                throw JMAPError.invalidResponse
+            }
+        }
+        func open(_ cipher: LocalStoreCipher) throws -> (JMAPBackend, SQLiteJMAPAccountStore) {
+            let store = try SQLiteJMAPAccountStore(databaseURL: dbURL, cipher: cipher)
+            return (JMAPBackend(account: account, sessionURL: Self.sessionURL,
+                                tokenProvider: StaticJMAPAccessTokenProvider(token: "tok-1"),
+                                transport: transport, store: store), store)
+        }
+        do {
+            let (backend, _) = try open(keyA)
+            try await backend.connect()
+            let inbox = try #require(try await backend.folders().first(where: { $0.role == .inbox }))
+            _ = try await backend.messages(in: inbox, pageToken: nil)
+            let sent = try #require(try await backend.folders().first(where: { $0.role == .sent }))
+            _ = try await backend.messages(in: sent, pageToken: nil)
+            await backend.disconnect()
+        }
+        let (backend, store) = try open(keyB)
+        try await backend.connect()
+        let inbox = try #require(try await backend.folders().first(where: { $0.role == .inbox }))
+        let page = try await backend.messages(in: inbox, pageToken: nil)
+        #expect(page.headers.map(\.subject) == ["Rent for January"])
+        #expect(try await store.headers(accountID: account.id, folderID: inbox.id).map(\.subject) == ["Rent for January"])
+        #expect(try await store.accountState(accountID: account.id)?.mailboxState == "mb-state-1")
+        // Rows no page load has replaced yet must not block offline reads.
+        let sent = try #require(try await backend.folders().first(where: { $0.role == .sent }))
+        #expect(try await backend.cachedMessageHeaders(in: sent, sourceID: .init(accountID: account.id, mailboxID: account.id))
+            .isEmpty)
+        await backend.disconnect()
+    }
+
     // MARK: - Cold-Start Hydration, Offline Search, Conversations & BoundedCachedHeaderProviding
 
     @Test(

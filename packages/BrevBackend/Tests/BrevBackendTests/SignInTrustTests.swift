@@ -232,6 +232,68 @@ struct SignInTrustTests {
         #expect(Int(internalDate.timeIntervalSince(listing.date)) == 660)
     }
 
+    @Test("first remote UIDVALIDITY after cache restore starts a new delivery baseline")
+    func restoredInboxWindow() async {
+        let state = IMAPSMTPBackendState()
+        await state.recordListedMessageIDs(["INBOX:200"], folderID: "INBOX", emitAddedEvents: false)
+        #expect(await state.recordUIDValidity(2, folderID: "INBOX", cachedUIDValidity: 1))
+        await state.recordListedMessageIDs(["INBOX:7"], folderID: "INBOX") { _ in
+            Issue.record("Baseline was marked as fresh")
+        }
+        var delivered: [String] = []
+        await state.recordListedMessageIDs(["INBOX:8", "INBOX:7"], folderID: "INBOX") { delivered = $0 }
+        #expect(delivered == ["INBOX:8"])
+    }
+
+    @Test("an older Inbox UID exposed by a shifted page cannot trigger a sign-in notice")
+    func shiftedInboxWindow() async throws {
+        let clock = MutableClock()
+        let listings = ListingBox()
+        let log = CallLog()
+        let headers = """
+        Authentication-Results: mx2.messagingengine.com;\r
+            dkim=pass header.d=bank.example;\r
+            dmarc=pass header.from=bank.example\r
+        From: Bank <alerts@bank.example>\r
+        \r
+        """
+        let backend = IMAPSMTPBackend(
+            account: Self.testAccount,
+            configuration: Self.makeConfig(imapHost: "imap.fastmail.com"),
+            credential: Self.testCredential,
+            listFolders: { _, _ in [Self.inboxListing] },
+            listMessages: { _, _, folderID, _, _ in
+                let page = listings.listings(for: folderID)
+                return IMAPMessageListingPage(
+                    messages: page, uidValidity: (page.first?.uid ?? 0) < 100 ? 2 : 1,
+                    nextPageToken: page.last.map { "before:\($0.uid)" }
+                )
+            },
+            fetchMessagePart: { _, _, _, _, section, _ in
+                log.recordSection(section)
+                return Data(headers.utf8)
+            },
+            signInTrustNow: { clock.now }
+        )
+        func refresh(_ ids: [Int]) async throws {
+            listings.set(ids.map { Self.makeListing(uid: $0, date: clock.now, internalDate: clock.now) }, for: "INBOX")
+            try await backend.refresh(folder: Self.inboxFolder)
+        }
+        try await backend.connect()
+        try await refresh([201, 200])
+        try await refresh([200, 199])
+        #expect(await backend.signInTrustAssessment(for: "INBOX:199") == .unavailable(.notFreshDelivery))
+        #expect(log.fetchedSections.isEmpty)
+        try await refresh([202, 200])
+        #expect(await backend.signInTrustAssessment(for: "INBOX:202") == .pass(fromDomain: "bank.example"))
+        try await refresh([7, 6])
+        #expect(await backend.signInTrustAssessment(for: "INBOX:202") == .unavailable(.notFreshDelivery))
+        #expect(log.fetchedSections == ["HEADER"])
+        try await refresh([8, 7])
+        #expect(await backend.signInTrustAssessment(for: "INBOX:8") == .pass(fromDomain: "bank.example"))
+        await backend.disconnect()
+    }
+
     @Test("IMAPSMTPBackend uses INTERNALDATE for 10-minute freshness window and never falls back to BODY.PEEK[]")
     func imapFreshnessUsesInternalDateAndFailsClosedOnHeaderFetchFailure() async throws {
         let clock = MutableClock()

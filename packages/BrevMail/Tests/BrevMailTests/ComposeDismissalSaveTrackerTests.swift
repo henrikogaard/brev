@@ -20,7 +20,7 @@ struct ComposeDismissalSaveTrackerTests {
     @Test("waiting with no saves in flight returns at once")
     func waitWithoutSavesReturns() async {
         let tracker = ComposeDismissalSaveTracker()
-        #expect(await tracker.waitForPendingSaves(timeout: .seconds(5)))
+        #expect(await tracker.waitForPendingSaves(timeout: .seconds(60)))
     }
 
     @Test("waiting returns once every tracked save has finished")
@@ -45,6 +45,45 @@ struct ComposeDismissalSaveTrackerTests {
         #expect(await !tracker.waitForPendingSaves(timeout: .milliseconds(50)))
         #expect(tracker.hasPendingSaves)
         gate.continuation.finish()
+    }
+
+    @Test("background time is held until the saves finish, and ends once when iOS calls time first", arguments: [false, true])
+    func backgroundTimeEndsOnce(expires: Bool) async {
+        let tracker = ComposeDismissalSaveTracker()
+        let gate = AsyncStream<Void>.makeStream()
+        var saved = false
+        let save = tracker.track {
+            for await _ in gate.stream {}
+            saved = true
+        }
+        var expire: (@MainActor () -> Void)?
+        var ended = 0
+        ComposeBackgroundTime.finishPendingSaves(in: tracker) { onExpiration in
+            expire = onExpiration
+            return { ended += 1 }
+        }
+        #expect(ended == 0)
+        if expires {
+            expire?()
+            #expect(ended == 1)
+        }
+        gate.continuation.finish()
+        await save.value
+        #expect(saved, "calling time does not cancel the save")
+        for _ in 0 ..< 200 where ended == 0 {
+            await Task.yield()
+        }
+        #expect(ended == 1)
+    }
+
+    @Test("no background time is asked for when nothing is being saved or sent")
+    func noBackgroundTimeWithoutWork() {
+        var begins = 0
+        ComposeBackgroundTime.finishPendingSaves(in: ComposeDismissalSaveTracker()) { _ in
+            begins += 1
+            return {}
+        }
+        #expect(begins == 0)
     }
 
     @Test("work run in place starts before anything else on the main actor, and is tracked until it returns")

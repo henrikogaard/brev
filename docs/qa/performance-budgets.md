@@ -25,6 +25,16 @@ rules.
 | `list_scroll_frame_p95_ms` | 16 | 32 | ms | 95th percentile frame time while scrolling a warm list |
 | `idle_resident_memory_mb` | 600 | 900 | MB | Resident memory after 60s idle with warm 10k-header mailbox |
 
+Optional extended responsiveness & scale budgets (validated by `scripts/performance-budget-gate.sh` whenever included in the results JSON, and exercised on every PR via Swift package budget suites in `BrevBackend`, `BrevSyncEngine`, `BrevGmail`, and `BrevMail`):
+
+| Metric | Target | Hard limit | Unit | Notes |
+| --- | ---: | ---: | --- | --- |
+| `fts5_100k_search_p95_ms` | 15 | 50 | ms | In-memory / WAL FTS5 local search across 100k cached headers |
+| `compose_quote_guard_edit_p95_ms` | 1 | 5 | ms | Per-keystroke quote-boundary check on long quoted replies |
+| `mega_thread_window_open_ms` | 15 | 50 | ms | Initial window projection for 100+ message conversations |
+| `mega_thread_active_webviews_max` | 16 | 16 | count | Maximum concurrent live `WKWebView` cards in an expanded mega-thread |
+| `warm_selection_lookup_10k_p95_ms` | 1 | 5 | ms | `J`/`K` message selection lookup & tail-page append on 10k headers |
+
 The hard limits are enforced by `scripts/performance-budget-gate.sh`.
 
 ### Sign-off

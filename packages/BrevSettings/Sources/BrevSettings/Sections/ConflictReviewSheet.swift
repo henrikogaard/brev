@@ -94,7 +94,7 @@ struct ConflictReviewSheet: View {
                 SettingsInfoCallout(
                     symbolName: "exclamationmark.triangle",
                     message: String(
-                        localized: "These changes couldn't be applied to the server. Dismiss individual conflicts once you've reviewed them, or dismiss all to clear the list.",
+                        localized: "Review each change before retrying. If a message may have been sent, check Sent first. Dismissing a warning clears it from this list.",
                         bundle: .module
                     ),
                     tone: .warning
@@ -167,12 +167,10 @@ struct ConflictReviewSheet: View {
     // MARK: - Actions
 
     private func dismissSingle(_ conflict: ReplayConflict) async {
-        conflicts.removeAll { $0.id == conflict.id }
         await onDismissConflict(conflict)
     }
 
     private func dismissAll() async {
-        conflicts.removeAll()
         await onDismissAll()
     }
 
@@ -180,7 +178,6 @@ struct ConflictReviewSheet: View {
         retryingIDs.insert(conflict.id)
         defer { retryingIDs.remove(conflict.id) }
         await onRetryConflict(conflict)
-        conflicts.removeAll { $0.id == conflict.id }
     }
 
     private func retryAll() async {

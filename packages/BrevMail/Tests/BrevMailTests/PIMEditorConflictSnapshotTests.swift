@@ -146,6 +146,15 @@ struct PIMEditorConflictSnapshotTests {
             throw PIMContactWriteService.WriteError.conflict
         }
 
+        func move(
+            _ contact: PIMContact,
+            from origin: PIMCollection,
+            to destination: PIMCollection,
+            source: PIMSource
+        ) async throws -> PIMContact {
+            throw PIMContactWriteService.WriteError.conflict
+        }
+
         func delete(
             _ contact: PIMContact,
             source: PIMSource
@@ -232,7 +241,7 @@ struct PIMEditorConflictSnapshotTests {
     }
 
     /// Stores plus the coordinator/collectionService built over them,
-    /// seeded with one source and one collection of the given kind.
+    /// seeded with a writable DAV collection and, for contacts, a second account.
     private nonisolated static func seeded(
         kind: PIMSourceKind
     ) async throws -> (
@@ -241,6 +250,22 @@ struct PIMEditorConflictSnapshotTests {
     ) {
         let sourceStore = SourceStore()
         try await sourceStore.save(Self.source(kind: kind))
+        if kind == .contacts {
+            // Another writable account must not add a destination picker
+            // to an existing contact's single-book editor.
+            try await sourceStore.save(
+                PIMSource(
+                    id: "google",
+                    kind: .contacts,
+                    provider: .google,
+                    displayName: "Other account",
+                    enabledCapabilities: [.read, .write],
+                    status: .ready,
+                    createdAt: fixedNow,
+                    updatedAt: fixedNow
+                )
+            )
+        }
         let credentials = CredentialStore()
         let coordinator = PIMSourceCoordinator(
             store: sourceStore,
@@ -276,6 +301,7 @@ struct PIMEditorConflictSnapshotTests {
             now: { Self.fixedNow }
         )
         await model.load()
+        #expect(model.targets.count == 2)
 
         var draft = ContactDraft(contact: Self.contact())
         draft.givenName = "Alice-2"
