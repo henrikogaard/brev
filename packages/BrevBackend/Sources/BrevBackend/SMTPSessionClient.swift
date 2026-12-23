@@ -134,7 +134,9 @@ public struct SMTPSessionClient: Sendable {
                 credential: credential
             )
             try await submitEnvelopeAndData(submission, envelope: envelope)
-            try await quit()
+            // The server has accepted the message. If it hangs up instead of answering QUIT,
+            // reporting a failure would queue the message and send it again.
+            try? await quit()
             await transport.disconnect()
         } catch {
             if !Self.isResponseTimeout(error) {

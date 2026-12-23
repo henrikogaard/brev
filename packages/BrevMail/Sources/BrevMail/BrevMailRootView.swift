@@ -252,7 +252,7 @@ public struct BrevMailRootView: View {
     @State private var navigation = MailNavigationState()
     @State private var relatedConversation = RelatedConversationController()
     @State private var readerThreadMemo = ReaderThreadHeadersMemo()
-    @State private var quickReplyDraftWasSaved = false
+    @State private var quickReplyFailureMessage: String?
     @State private var quickReplyDraft = ReaderReplyDraft()
     /// The reading-pane layout held while a reply is docked (#302).
     @State private var dockedReadingPanePresentation: MailRootReadingPanePresentation?
@@ -490,7 +490,6 @@ public struct BrevMailRootView: View {
     @State private var notificationCenter = BrevLocalNotificationCenter()
     @State private var hasPromptedNotificationAuthorization = false
     @State private var badgeUpdater = UnreadBadgeUpdater()
-    @State private var widgetSnapshotPublisher = WidgetSnapshotPublisher()
     @State private var widgetSnapshotPublishTask: Task<Void, Never>?
     private static let widgetSnapshotPublishDelay: Duration = .milliseconds(1500)
     private static let todayDigestHeaderLimit = 500
@@ -548,7 +547,6 @@ public struct BrevMailRootView: View {
     private let aiBackendsGeneration: Int
     @State private var onDeviceThreadTriageStore: OnDeviceThreadTriageStore
     private let settingsStore: SettingsPersistenceStore
-    private let onSignOut: (() async -> Void)?
     private let onChangeTheme: (BrevTheme) -> Void
     private let onOpenSettings: (() -> Void)?
     private let onOpenAISettings: (() -> Void)?
@@ -708,7 +706,6 @@ public struct BrevMailRootView: View {
         backend: any MailBackend,
         aiBackend: (any AIBackend)? = nil,
         settingsStore: SettingsPersistenceStore = .standard,
-        onSignOut: (() async -> Void)? = nil,
         onChangeTheme: @escaping (BrevTheme) -> Void = { _ in },
         onOpenSettings: (() -> Void)? = nil,
         onOpenAISettings: (() -> Void)? = nil,
@@ -752,7 +749,6 @@ public struct BrevMailRootView: View {
             backends: [backend],
             aiBackend: aiBackend,
             settingsStore: settingsStore,
-            onSignOut: onSignOut,
             onChangeTheme: onChangeTheme,
             onOpenSettings: onOpenSettings,
             onOpenAISettings: onOpenAISettings,
@@ -807,7 +803,6 @@ public struct BrevMailRootView: View {
         aiBackendsGeneration: Int = 0,
         onDeviceThreadTriageStore: OnDeviceThreadTriageStore? = nil,
         settingsStore: SettingsPersistenceStore = .standard,
-        onSignOut: (() async -> Void)? = nil,
         onChangeTheme: @escaping (BrevTheme) -> Void = { _ in },
         onOpenSettings: (() -> Void)? = nil,
         onOpenAISettings: (() -> Void)? = nil,
@@ -866,7 +861,6 @@ public struct BrevMailRootView: View {
         _cachedLocalMessageWorkflowState = State(
             initialValue: LocalMessageWorkflowStateStorage.decode(workflowStateData) ?? .defaults
         )
-        self.onSignOut = onSignOut
         self.onChangeTheme = onChangeTheme
         self.onOpenSettings = onOpenSettings
         self.onOpenAISettings = onOpenAISettings
@@ -963,6 +957,7 @@ public struct BrevMailRootView: View {
         MailRenderStage { mailRootPresentationContent }
             .task(id: ObjectIdentifier(selectedBackend)) {
                 outboxPendingCount = 0
+                statusBannerState.setHeldSends(nil)
                 await refreshOutboxCount()
             }
         #if os(iOS)
@@ -1033,6 +1028,9 @@ public struct BrevMailRootView: View {
             },
             onRetryOffline: {
                 Task { await refreshVisibleMail() }
+            },
+            onReviewHeldSends: {
+                navigation.presentedSheet = .outbox
             },
             onImportBannerAction: { action in
                 Task { await runImportBannerAction(action) }
@@ -1394,10 +1392,10 @@ public struct BrevMailRootView: View {
             }
             .alert(
                 String(localized: "Permanently Delete?", bundle: .module),
-                isPresented: isPermanentDeleteAlertPresented
-            ) {
+                isPresented: isPermanentDeleteAlertPresented,
+                presenting: pendingPermanentDeleteTarget
+            ) { target in
                 Button(String(localized: "Delete", bundle: .module), role: .destructive) {
-                    guard let target = pendingPermanentDeleteTarget else { return }
                     pendingPermanentDeleteTarget = nil
                     Task {
                         guard canStartCommandMutation() else {
@@ -1417,10 +1415,10 @@ public struct BrevMailRootView: View {
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
                     pendingPermanentDeleteTarget = nil
                 }
-            } message: {
-                Text(MailUndoableDelete.permanentDeleteMessage(
-                    count: 1, folders: moveFolders(for: pendingPermanentDeleteTarget?.sourceID ?? navigation.selectedSourceID)
-                ))
+            } message: { target in
+                Text(MailDeleteConfirmation(
+                    headers: [target.header], folders: moveFolders(for: target.sourceID ?? navigation.selectedSourceID)
+                ).message)
             }
             .sheet(item: $pendingReaderSnoozeTarget) { target in
                 // Snooze-time picker for detached-window / consolidated-reader
@@ -1858,7 +1856,8 @@ public struct BrevMailRootView: View {
         }
         let currentUnfilteredFolders = currentUnfilteredSection?.folders ?? folders
         let canArchive = current.map { item in
-            guard let archive = triageArchiveFolder(for: item) else { return false }
+            guard let archive = triageArchiveFolder(for: item),
+                  !item.threadHeaders.contains(where: \.isOnlyOnThisDevice) else { return false }
             return item.header.folderID != archive.id
         } ?? false
         let canReply = current != nil && currentOwner.capabilities.contains(.smtpOAuth)
@@ -2189,6 +2188,13 @@ public struct BrevMailRootView: View {
     }
 
     private func handleScenePhaseChange(previousPhase: ScenePhase, newPhase: ScenePhase) {
+        #if os(iOS)
+        if newPhase == .background {
+            // Quick replies live in memory, and iOS may end Brev any time now.
+            saveQuickReplies(isTeardown: false)
+            ComposeBackgroundTime.finishPendingSaves()
+        }
+        #endif
         guard MailRootForegroundRefreshPolicy.shouldRefresh(
             wasActive: previousPhase == .active,
             isActive: newPhase == .active
@@ -2834,21 +2840,20 @@ public struct BrevMailRootView: View {
                         onSend: { text in
                             guard quickReplyDraft.beginDelivery(of: reply.draftID) else { return false }
                             defer { quickReplyDraft.endDelivery() }
-                            var result = (sent: false, draftWasSaved: false)
+                            var outcome = NotificationInlineReplyOutcome.failed(draftWasSaved: false)
                             // Tracked so quitting Brev waits for a send under way.
                             await ComposeDismissalSaveTracker.shared.perform {
-                                result = await sendQuickReply(
+                                outcome = await sendQuickReply(
                                     text,
                                     reply: reply,
                                     backend: quickReplyBackend
                                 )
                             }
-                            quickReplyDraftWasSaved = result.draftWasSaved
-                            return result.sent
+                            quickReplyFailureMessage = outcome.quickReplyFailureMessage
+                            return outcome == .sent
                         },
                         onExpand: { text in
                             guard canPresentCompose() else { return }
-                            draft.wrappedValue = ""
                             #if os(macOS)
                             // macOS grows the bar into the full composer in
                             // place (#302); iOS keeps the compose sheet.
@@ -2863,9 +2868,13 @@ public struct BrevMailRootView: View {
                             #else
                             presentResolvedReply(reply, mode: .sender, prefillBodyText: text)
                             #endif
+                            quickReplyDraft.moveSavedDraft(
+                                for: reply.draftID, text: text, toComposer: navigation.composePresentationID
+                            )
+                            draft.wrappedValue = ""
                         },
                         isDisabled: isCommandMutationBlocked || isComposePresentationBlocked || quickReplyDraft.isDelivering,
-                        draftWasSaved: $quickReplyDraftWasSaved,
+                        failureMessage: $quickReplyFailureMessage,
                         draft: draft
                     )
                 )
@@ -5324,8 +5333,8 @@ public struct BrevMailRootView: View {
             ToolbarItemGroup(placement: placement) {
                 ForEach(
                     CompactReaderChromePolicy.bottomBarActions(
-                        hasArchiveFolder: folder(role: .archive) != nil,
-                        hasMoveTargets: !MessageCommandPresentation.moveFolderCandidates(
+                        hasArchiveFolder: folder(role: .archive) != nil && !header.isOnlyOnThisDevice,
+                        hasMoveTargets: !header.isOnlyOnThisDevice && !MessageCommandPresentation.moveFolderCandidates(
                             from: folders,
                             currentFolderID: header.folderID
                         ).isEmpty
@@ -6190,7 +6199,7 @@ public struct BrevMailRootView: View {
     }
 
     private func presentMoveToFolder(for header: MessageHeader) {
-        guard !isMessageWorkBlocked, navigation.presentedSheet == nil else { return }
+        guard !isMessageWorkBlocked, navigation.presentedSheet == nil, !blocksFiling(header) else { return }
         navigation.presentedSheet = .moveTo(
             messageIDs: [header.id],
             sourceID: navigation.selectedSourceID,
@@ -6208,8 +6217,11 @@ public struct BrevMailRootView: View {
         // Carry text into Reply only when the full recipient identity matches.
         // Reply All must never inherit a private note intended for one person.
         let draft = mode == .sender ? reply.map { quickReplyDraft.binding(to: $0, isConversation: false) } : nil
-        presentResolvedReply(reply, mode: mode, prefillBodyText: draft?.wrappedValue)
-        draft?.wrappedValue = ""
+        let text = draft?.wrappedValue
+        presentResolvedReply(reply, mode: mode, prefillBodyText: text)
+        guard let reply, let draft, let text else { return }
+        quickReplyDraft.moveSavedDraft(for: reply.draftID, text: text, toComposer: navigation.composePresentationID)
+        draft.wrappedValue = ""
     }
 
     private func presentReply(to header: MessageHeader, sourceID: MailSourceID? = nil) {
@@ -6281,6 +6293,17 @@ public struct BrevMailRootView: View {
                 )
                 guard canPresentCompose(), presentationID == navigation.composePresentationID,
                       selectedSourceID == navigation.selectedSourceID else { return }
+                let serverID = restored.draft.remoteID.map {
+                    ComposeOpenDrafts.ServerID(
+                        sourceID: resolvedSourceID
+                            ?? MailSourceID(accountID: draftBackend.account.id, mailboxID: draftBackend.account.id),
+                        remoteID: $0
+                    )
+                }
+                if let inUse = ComposeOpenDrafts.shared.showHolder(of: restored.draft.id, serverID: serverID) {
+                    presentEphemeralToast(MailRootEphemeralToast(message: inUse.localizedDescription, tone: .warning))
+                    return
+                }
                 navigation.presentDraft(
                     restored.draft,
                     sourceID: resolvedSourceID,
@@ -6746,13 +6769,11 @@ public struct BrevMailRootView: View {
         destinationName: String,
         parseErrorCount: Int
     ) -> String {
-        let noun = count == 1 ? "message" : "messages"
         guard parseErrorCount > 0 else {
-            return String(localized: "Imported \(count) \(noun) into \(destinationName).", bundle: .module)
+            return String(localized: "Imported \(count) messages into \(destinationName).", bundle: .module)
         }
-        let errorNoun = parseErrorCount == 1 ? "parse warning" : "parse warnings"
         return String(
-            localized: "Imported \(count) \(noun) into \(destinationName) with \(parseErrorCount) \(errorNoun).",
+            localized: "Imported \(count) messages into \(destinationName) with \(parseErrorCount) parse warnings.",
             bundle: .module
         )
     }
@@ -6945,6 +6966,7 @@ public struct BrevMailRootView: View {
             hostStyle: hostStyle,
             onClose: onClose,
             onDiscard: {
+                discardMovedQuickReply(ofComposer: composePresentationID)
                 guard navigation.composePresentationID == composePresentationID,
                       toastState.ephemeralToast?.message == ComposeCompletionPresentation.draftSavedMessage else { return }
                 clearEphemeralToast()
@@ -6958,6 +6980,11 @@ public struct BrevMailRootView: View {
                 )
             },
             onCompletion: { completion, sourceID in
+                switch completion {
+                case .savedDraft, .sentMessage: discardMovedQuickReply(ofComposer: composePresentationID)
+                // The server has no copy of the composer's text yet.
+                case .keptDraftOnDevice: break
+                }
                 if hostStyle == .inline {
                     handleDockedReplyCompletion(
                         completion,
@@ -7115,7 +7142,10 @@ public struct BrevMailRootView: View {
                 }
             )
             .brevSheetAppearance(theme)
-            .task { await refreshOutboxCount() }
+            .task {
+                await refreshOutboxCount()
+                statusBannerState.acknowledgeHeldSends()
+            }
         case .keyboardShortcuts:
             // iPadOS Help menu surface (#79); the view has no dismiss
             // affordance of its own, so the sheet wraps it in a stack.
@@ -8112,12 +8142,11 @@ public struct BrevMailRootView: View {
         let snapshotFolders = folders
         let snapshotSections = visibleSourceSections
         let snapshotBackends = backends
-        let publisher = widgetSnapshotPublisher
         widgetSnapshotPublishTask?.cancel()
         widgetSnapshotPublishTask = Task { @MainActor in
             try? await Task.sleep(for: Self.widgetSnapshotPublishDelay)
             guard !Task.isCancelled else { return }
-            await publisher.publish(
+            await WidgetSnapshotPublisher.shared.publish(
                 folders: snapshotFolders,
                 sourceSections: snapshotSections,
                 backends: snapshotBackends,
@@ -8277,6 +8306,7 @@ public struct BrevMailRootView: View {
         header: MessageHeader,
         sourceID: MailSourceID?
     ) {
+        if command.needsServerCopy, blocksFiling(header) { return }
         switch command {
         case .reply:
             presentReply(to: header, sourceID: sourceID)
@@ -9037,6 +9067,12 @@ public struct BrevMailRootView: View {
         case .topStatus(let status):
             clearEphemeralToast()
             rootStatus = status
+        case .toastAndTopStatus(let status):
+            rootStatus = status
+            toastState.show(
+                MailRootEphemeralToast(message: status.message, tone: status.tone),
+                for: MailRootToastState.warningDismissDelay
+            )
         case .toast(let message, let tone):
             presentEphemeralToast(MailRootEphemeralToast(message: message, tone: tone))
         case nil:
@@ -9171,35 +9207,37 @@ public struct BrevMailRootView: View {
         _ userText: String,
         reply: MailRootReplyTarget,
         backend replyBackend: any MailBackend
-    ) async -> (sent: Bool, draftWasSaved: Bool) {
+    ) async -> NotificationInlineReplyOutcome {
         let sourceID = reply.routing.sendingSourceID
         guard replyBackend.capabilities.contains(.smtpOAuth) else {
-            return (false, false)
+            return .failed(draftWasSaved: false)
         }
 
-        let identity = quickReplyDraft.draftIdentityForSend(of: reply.draftID)
+        // A draft save still running for this reply makes the server copy that
+        // the send must replace.
+        await quickReplyDraft.waitForDraftSave(of: reply.draftID)
+        guard let store = try? quickReplyDraftStore(for: reply, accountID: replyBackend.account.id) else {
+            return .failed(draftWasSaved: false)
+        }
+        let identity = await quickReplyDraft.draftIdentityForSend(of: reply.draftID, in: store)
         guard var draft = quickReplyDraftValue(
             id: identity.id, userText: userText, reply: reply, backend: replyBackend
         ) else {
-            return (false, false)
+            return .failed(draftWasSaved: false)
         }
         // A resend replaces the draft a failed send left, through its server copy.
         draft.remoteID = identity.remoteID
 
         let outcome = await NotificationInlineReplyPipeline.deliver(
             draft: draft, accountID: replyBackend.account.id,
+            // A failed send leaves this draft; closing the window then updates
+            // it instead of saving the text a second time.
             save: { draft in
-                let saved = if let sourceID {
-                    try await replyBackend.save(draft: draft, sourceID: sourceID)
-                } else {
-                    try await replyBackend.save(draft: draft)
+                try await quickReplyDraft.saveForSend(draft, text: userText, for: reply.draftID, in: store) { id in
+                    guard let draft = quickReplyDraftValue(id: id, userText: userText, reply: reply, backend: replyBackend)
+                    else { throw MailBackendError.notConnected }
+                    return draft
                 }
-                // A failed send leaves this draft; closing the window then
-                // updates it instead of saving the text a second time.
-                quickReplyDraft.recordSavedDraft(
-                    id: saved.id, remoteID: saved.remoteID, text: userText, for: reply.draftID
-                )
-                return saved
             },
             send: { draft in
                 if let sourceID {
@@ -9209,13 +9247,8 @@ public struct BrevMailRootView: View {
                 }
             }
         )
-        switch outcome {
-        case .sent:
-            quickReplyDraft.forgetSavedDraft(for: reply.draftID)
-            return (true, false)
-        case .failed(let draftWasSaved):
-            return (false, draftWasSaved)
-        }
+        if outcome == .sent { quickReplyDraft.forgetSavedDraft(for: reply.draftID) }
+        return outcome
     }
 
     /// The plain-text reply draft the quick-reply bar sends or saves.
@@ -9246,30 +9279,51 @@ public struct BrevMailRootView: View {
     /// Saves text typed in the quick-reply bar as drafts when the main window
     /// closes or Brev quits; the bar keeps it only in memory. A pending undo-send
     /// countdown is stopped and its text saved instead of sent.
+    /// - Returns: `false`, so quitting after the window closed asks again and
+    ///   retries a reply whose save failed. Saved replies are not saved twice.
     private func saveQuickRepliesForTeardown() -> Bool {
-        for pending in quickReplyDraft.takeRepliesForTeardown() {
-            let accountID = pending.accountID
-                ?? pending.target.routing.sendingSourceID?.accountID
-                ?? selectedBackend.account.id
-            guard let replyBackend = connectedBackend(forAccountID: accountID),
-                  var draft = quickReplyDraftValue(
-                      id: pending.draftID, userText: pending.text, reply: pending.target, backend: replyBackend
-                  ) else { continue }
+        saveQuickReplies(isTeardown: true)
+        return false
+    }
+    #endif
+
+    /// The composer that got a quick reply's text saved its own copy, sent it
+    /// or deleted it, so the draft saved for that quick reply can go.
+    private func discardMovedQuickReply(ofComposer presentationID: Int) {
+        quickReplyDraft.discardMovedDraft(
+            ofComposer: presentationID, tracker: .shared, store: quickReplyDraftStore(for:accountID:)
+        )
+    }
+
+    /// Saves every quick reply not yet in Drafts under its own draft ID.
+    private func saveQuickReplies(isTeardown: Bool) {
+        quickReplyDraft.saveUnsavedReplies(
+            isTeardown: isTeardown, tracker: .shared, store: quickReplyDraftStore(for:accountID:)
+        ) { pending in
+            guard var draft = try quickReplyDraftValue(
+                id: pending.draftID, userText: pending.text, reply: pending.target,
+                backend: quickReplyBackend(for: pending.target, accountID: pending.accountID)
+            ) else { throw MailBackendError.notConnected }
             // IMAP and Gmail replace a draft through its server copy; without
             // it the save adds a second draft next to the failed send's one.
             draft.remoteID = pending.remoteID
-            let sourceID = pending.target.routing.sendingSourceID
-            ComposeDismissalSaveTracker.shared.track {
-                if let sourceID {
-                    _ = try? await replyBackend.save(draft: draft, sourceID: sourceID)
-                } else {
-                    _ = try? await replyBackend.save(draft: draft)
-                }
-            }
+            return draft
         }
-        return true
     }
-    #endif
+
+    /// The connected account a quick reply is sent from and saved in.
+    private func quickReplyBackend(for reply: MailRootReplyTarget, accountID: String?) throws -> any MailBackend {
+        let accountID = accountID ?? reply.routing.sendingSourceID?.accountID ?? selectedBackend.account.id
+        guard let backend = connectedBackend(forAccountID: accountID) else { throw MailBackendError.notConnected }
+        return backend
+    }
+
+    private func quickReplyDraftStore(for reply: MailRootReplyTarget, accountID: String?) throws -> QuickReplyDraftStore {
+        try QuickReplyDraftStore(
+            backend: quickReplyBackend(for: reply, accountID: accountID),
+            sourceID: reply.routing.sendingSourceID
+        )
+    }
 
     /// Persist and send the text entered directly in a new-mail notification.
     ///
@@ -9360,10 +9414,11 @@ public struct BrevMailRootView: View {
                 }
             }
         )
-        if case .failed(let draftWasSaved) = outcome {
+        if case .failed(let draftWasSaved, let reason) = outcome {
             await notificationCenter.postReplyFailureNotification(
                 route: route,
-                draftWasSaved: draftWasSaved
+                draftWasSaved: draftWasSaved,
+                reason: reason
             )
         }
     }
@@ -9547,8 +9602,15 @@ public struct BrevMailRootView: View {
         navigation.requestReloadIfVisibleFolderChanged(MessageCommandRefreshPolicy.removed(header))
     }
 
+    /// Says why a draft that exists only on this device cannot be moved, archived or reported.
+    private func blocksFiling(_ header: MessageHeader) -> Bool {
+        guard let message = MailFilingPolicy.blockedMessage(for: [header]) else { return false }
+        rootStatus = MailRootStatus(message: message)
+        return true
+    }
+
     private func archive(header: MessageHeader) async {
-        guard canStartCommandMutation(),
+        guard canStartCommandMutation(), !blocksFiling(header),
               let archive = folder(role: .archive), header.folderID != archive.id else { return }
         let request = startCommandMutationRequest(sourceFolderID: header.folderID)
         let undoLease = undoQueue.beginMutation(navigation: navigation)
@@ -9583,7 +9645,7 @@ public struct BrevMailRootView: View {
     }
 
     private func move(header: MessageHeader, to destination: Folder) async {
-        guard header.folderID != destination.id, canStartCommandMutation() else { return }
+        guard header.folderID != destination.id, canStartCommandMutation(), !blocksFiling(header) else { return }
         let request = startCommandMutationRequest(sourceFolderID: header.folderID)
         let undoLease = undoQueue.beginMutation(navigation: navigation)
         defer { undoQueue.endMutation(undoLease) }
@@ -9627,7 +9689,7 @@ public struct BrevMailRootView: View {
     }
 
     private func setJunk(_ isJunk: Bool, for header: MessageHeader) async {
-        guard canStartCommandMutation() else { return }
+        guard canStartCommandMutation(), !blocksFiling(header) else { return }
         let request = startCommandMutationRequest(sourceFolderID: header.folderID)
         let undoLease = undoQueue.beginMutation(navigation: navigation)
         defer { undoQueue.endMutation(undoLease) }
@@ -9695,10 +9757,10 @@ public struct BrevMailRootView: View {
         guard canStartCommandMutation() else { return }
         let originalFolder = folders.first { $0.id == header.folderID }
             ?? Folder(id: header.folderID, name: header.folderID, role: .custom)
-        // Permanent deletes (no Trash on the source, or already inside Trash)
-        // require prior confirmation — there is no undo.
+        // Permanent deletes (no Trash on the source, already inside Trash, or a
+        // draft that exists only on this device) require prior confirmation.
         if !confirmedPermanent,
-           MailUndoableDelete.isPermanentDelete(from: originalFolder, folders: folders) {
+           MailUndoableDelete.isPermanentDelete(of: header, from: originalFolder.id, folders: folders) {
             pendingPermanentDeleteTarget = DetachedReaderActionTarget(header: header, sourceID: navigation.selectedSourceID)
             return
         }
@@ -9896,6 +9958,7 @@ public struct BrevMailRootView: View {
                   ?? activeMailboxID.map { MailSourceID(accountID: selectedBackend.account.id, mailboxID: $0) }),
               sourceID?.accountID == nil || sourceID?.accountID == owner.account.id else { return }
         outboxPendingCount = mutations.count + scheduled.count
+        statusBannerState.setHeldSends(.current(entries: scheduled, accountID: owner.account.id))
     }
 
     private func switchMailbox(to id: Mailbox.ID) async {
@@ -10268,7 +10331,10 @@ public struct BrevMailRootView: View {
     /// their benign feedback so the user sees "Draft saved." Send results
     /// stay request-gated: they must not disturb a newer presentation.
     private func applyOrphanedDraftSaveFeedbackIfNeeded(_ completion: ComposeCompletion) {
-        guard case .savedDraft = completion else { return }
+        switch completion {
+        case .savedDraft, .keptDraftOnDevice: break
+        case .sentMessage: return
+        }
         applyComposeCompletionFeedback(ComposeCompletionPresentation.feedback(for: completion))
     }
 
@@ -10544,19 +10610,17 @@ public struct BrevMailRootView: View {
                 ),
                 tone: .warning
             )
-            let failedNoun = result.failures.count == 1 ? "message" : "messages"
             throw MailBackendError.backendSpecific(
                 message: String(
-                    localized: "\(result.failures.count) \(failedNoun) could not be filed locally.",
+                    localized: "\(result.failures.count) messages could not be filed locally.",
                     bundle: .module
                 )
             )
         }
-        let succeededNoun = result.succeeded == 1 ? "message" : "messages"
         rootStatus = MailRootStatus(
             message: isMove
-                ? String(localized: "Moved \(result.succeeded) \(succeededNoun) to \(destination.name).", bundle: .module)
-                : String(localized: "Copied \(result.succeeded) \(succeededNoun) to \(destination.name).", bundle: .module),
+                ? String(localized: "Moved \(result.succeeded) messages to \(destination.name).", bundle: .module)
+                : String(localized: "Copied \(result.succeeded) messages to \(destination.name).", bundle: .module),
             tone: .success
         )
         navigation.presentedSheet = nil
@@ -10633,6 +10697,10 @@ public struct BrevMailRootView: View {
 
         guard !plan.matchingMessageIDs.isEmpty else {
             return MailboxActionAgentCompletionPresentation.message(for: plan)
+        }
+        // Checked before the first folder moves, so the action never stops halfway.
+        if let message = plan.filingBlockedMessage {
+            throw MailBackendError.backendSpecific(message: message)
         }
 
         let sourceID = plan.sourceID
@@ -11444,14 +11512,11 @@ public struct BrevMailRootView: View {
             activeMailboxSwitchRequest = nil
             await loadFolders()
         case .accountConnected, .accountDisconnected:
-            guard MailRootAccountEventPolicy.action(
-                for: event,
-                currentAccountID: backend.account.id,
-                hasSignOutHandler: onSignOut != nil
-            ) == .signOut else {
-                break
-            }
-            await onSignOut?()
+            // `AppSession` starts every disconnect, also when the user signs in again, and has already
+            // handled it. A mail window must never sign an account out.
+            break
+        case .draftKeptSeparately:
+            applyComposeCompletionFeedback(.topStatus(ComposeCompletionPresentation.draftKeptSeparatelyStatus))
         case .syncProgress(let completed, let total):
             // Only reflect progress for the account whose list is on screen,
             // so a background sync of another account doesn't show a bar over
@@ -11598,7 +11663,7 @@ enum QuickSweepOutcomeToastPolicy {
                         bundle: .module
                     ),
                     providerFailureCount,
-                    firstProviderError ?? String(localized: "Unknown error", bundle: .module)
+                    firstProviderError ?? String(localized: "Unknown error.", bundle: .module)
                 )
             } else if missingDestinationCount > 0, providerFailureCount == 0 {
                 message = String(

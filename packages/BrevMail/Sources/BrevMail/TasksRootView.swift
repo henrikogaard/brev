@@ -61,7 +61,7 @@ public struct TasksRootView: View {
         var id: String {
             switch self {
             case .create: "create"
-            case .edit(let task): "edit-\(task.id)"
+            case .edit(let task): "edit-\(task.rowID)"
             }
         }
     }
@@ -150,6 +150,10 @@ public struct TasksRootView: View {
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {
                 taskPendingDeletion = nil
             }
+        } message: {
+            if let message = taskPendingDeletion.flatMap(TaskRowPresentation.deletionMessage) {
+                Text(message)
+            }
         }
     }
 
@@ -178,7 +182,7 @@ public struct TasksRootView: View {
                     },
                     onDiscardConflict: { conflict in
                         Task {
-                            await editing.discardConflict(conflict)
+                            await editing.discardConflict(conflict, restoringWith: model.taskSyncService)
                             await model.load()
                         }
                     }
@@ -258,7 +262,7 @@ public struct TasksRootView: View {
     @ViewBuilder
     private func completionUndo(fromDetail: Bool) -> some View {
         if let change = lastCompletion, change.fromDetail == fromDetail,
-           model.task(id: change.after.id) == change.after, editing?.canEdit(change.after) == true {
+           model.task(id: change.after.rowID) == change.after, editing?.canEdit(change.after) == true {
             let title = change.after.title ?? String(localized: "Untitled task", bundle: .module)
             BrevToast(
                 message: change.after.isCompleted
@@ -275,7 +279,7 @@ public struct TasksRootView: View {
 
     private func changeCompletion(_ task: PIMTask, restoring previous: PIMTask? = nil, fromDetail: Bool = false) async {
         guard let editing, !editing.isSaving, !changingCompletion,
-              editing.canEdit(task), model.task(id: task.id) == task else { return }
+              editing.canEdit(task), model.task(id: task.rowID) == task else { return }
         changingCompletion = true
         defer { changingCompletion = false }
         do {
@@ -286,7 +290,7 @@ public struct TasksRootView: View {
                 _ = try await editing.toggleCompleted(task)
             }
             await model.load()
-            if previous == nil, let updated = model.task(id: task.id), updated.isCompleted != task.isCompleted {
+            if previous == nil, let updated = model.task(id: task.rowID), updated.isCompleted != task.isCompleted {
                 lastCompletion = (task, updated, fromDetail)
             }
         } catch {
@@ -321,7 +325,7 @@ public struct TasksRootView: View {
                 )
                 .safeAreaInset(edge: .bottom) { completionUndo(fromDetail: true) }
             }
-            .id(task.id)
+            .id(task.rowID)
         } else {
             ContentUnavailableView(
                 String(localized: "No task selected", bundle: .module),
@@ -350,7 +354,7 @@ public struct TasksRootView: View {
     private func presentEditor(for task: PIMTask) async {
         await editing?.load()
         guard !Task.isCancelled, let current = model.task(id: model.selectedTaskID),
-              current.id == task.id, editing?.canEdit(current) == true else { return }
+              current.rowID == task.rowID, editing?.canEdit(current) == true else { return }
         editorRequest = .edit(current)
     }
 

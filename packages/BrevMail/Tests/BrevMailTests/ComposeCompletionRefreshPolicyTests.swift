@@ -37,6 +37,21 @@ struct ComposeCompletionRefreshPolicyTests {
         #expect(events == [.folderRefreshed(folderID: "drafts")])
     }
 
+    @Test("a draft kept only on this device says so and refreshes the Drafts folder")
+    func draftKeptOnDeviceWarns() throws {
+        let completion = ComposeCompletion.keptDraftOnDevice(Self.makeDraft(id: "d1"))
+        let feedback = try #require(ComposeCompletionPresentation.feedback(for: completion))
+        guard case .toastAndTopStatus(let status) = feedback else {
+            Issue.record("Expected a toast and a top status")
+            return
+        }
+        #expect(status.message
+            == "The draft is stored on this device and not uploaded yet. Open it from Drafts and save it again to upload it.")
+        #expect(status.tone == .warning)
+        #expect(ComposeCompletionRefreshPolicy.events(for: completion, folders: Self.folders)
+            == [.folderRefreshed(folderID: "drafts")])
+    }
+
     @Test("sending a new message refreshes Drafts and Sent")
     func sendingNewMessageRefreshesDraftsAndSent() {
         let events = ComposeCompletionRefreshPolicy.events(
@@ -172,6 +187,15 @@ struct ComposeCompletionRefreshPolicyTests {
         #expect(message.contains("scheduled"))
         #expect(tone == .success)
         #expect(ComposeCompletionPresentation.status(for: completion) == nil)
+    }
+
+    @Test("a draft that was kept apart from another app's version is told in a status that stays")
+    func separateDraftIsTold() {
+        let status = ComposeCompletionPresentation.draftKeptSeparatelyStatus
+        #expect(status.tone == .warning)
+        // Brev does not always know who wrote the other version.
+        #expect(status.message.contains("another version on the server, probably from another app"))
+        #expect(status.message.contains("separate draft"))
     }
 
     private static func makeHeader(

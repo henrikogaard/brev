@@ -35,7 +35,10 @@ struct UnifiedInboxItem: Identifiable, Equatable, Sendable {
     }
 
     var dragRepresentation: String {
-        SourceMessageDragPayload(
+        // Every drop target rejects a payload without IDs. A draft that exists only on
+        // this device cannot be moved.
+        guard !header.isOnlyOnThisDevice else { return DraggableMessageID(ids: []).encodedRepresentation }
+        return SourceMessageDragPayload(
             sourceID: sourceID,
             messageID: header.id,
             folderID: folder.id

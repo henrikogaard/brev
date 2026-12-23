@@ -20,6 +20,77 @@ import UIKit
 @Suite("Compose draft preservation on iOS", .serialized)
 @MainActor
 struct ComposeDraftPreservationIOSTests {
+    @Test("leaving Brev saves edits once as one draft, and an untouched compose not at all")
+    func backgroundSavesEditsOnce() async throws {
+        let backend = MockBackend()
+        let original = try await backend.save(draft: Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Background",
+            htmlBody: "<strong>Hello</strong>"
+        ))
+        let harness = try Harness(backend: backend, original: original)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        await harness.render { harness.editor != nil }
+        let editor = try #require(harness.editor)
+
+        await harness.visitBackground()
+        #expect(harness.completions.isEmpty)
+        #expect(harness.backgroundTasks.begun == 0)
+
+        for (count, text) in ["typed before Home", "typed on return"].enumerated() {
+            editor.selectedRange = NSRange(location: (editor.text as NSString).length, length: 0)
+            editor.insertText(" \(text)")
+            await harness.render { harness.mounted?.flushedDismissalState().isDirty == true }
+            await harness.visitBackground()
+            #expect(harness.completions.count == count + 1)
+            // Leaving again without edits writes nothing.
+            await harness.visitBackground()
+            #expect(harness.completions.count == count + 1)
+            let saved = try #require(await backend.draft(for: original.remoteID ?? original.id))
+            #expect(saved.id == original.id)
+            #expect(saved.htmlBody.contains(text))
+        }
+        #expect(harness.backgroundTasks.begun == 2)
+        #expect(harness.backgroundTasks.ended == 2)
+        #expect(harness.closeCount == 0)
+        let drafts = try #require(await backend.folders().first { $0.role == .drafts })
+        #expect(try await backend.messages(in: drafts, pageToken: nil).0.filter { $0.subject == "Background" }.count == 1)
+    }
+
+    @Test("leaving Brev during the undo-send countdown keeps one draft, sends nothing and says so")
+    func backgroundStopsUndoSendCountdown() async throws {
+        let backend = MockBackend()
+        let original = try await backend.save(draft: Draft(
+            id: UUID().uuidString,
+            to: [Correspondent(email: "recipient@example.invalid")],
+            subject: "Countdown \(UUID().uuidString)",
+            htmlBody: "<strong>Hello</strong>"
+        ))
+        let harness = try Harness(backend: backend, original: original)
+        defer { harness.dispose() }
+        try await harness.prepare()
+        await harness.render { harness.editor != nil }
+        let editor = try #require(harness.editor)
+        editor.selectedRange = NSRange(location: (editor.text as NSString).length, length: 0)
+        editor.insertText(" sent then Home")
+        await harness.render { harness.mounted?.flushedDismissalState().isDirty == true }
+        let mounted = try #require(harness.mounted)
+        mounted.performSendButtonAction()
+        await harness.render { mounted.flushedDismissalState().isUndoSendPending }
+        #expect(mounted.flushedDismissalState().isUndoSendPending)
+
+        await harness.visitBackground()
+        #expect(!mounted.flushedDismissalState().isUndoSendPending)
+        #expect(mounted.currentRecoveryNotice == .sendStoppedInBackground)
+        #expect(harness.closeCount == 0)
+        let saved = try #require(await backend.draft(for: original.remoteID ?? original.id))
+        #expect(saved.htmlBody.contains("sent then Home"))
+        let sent = try #require(await backend.folders().first { $0.role == .sent })
+        #expect(try await !backend.messages(in: sent, pageToken: nil).0.contains { $0.subject == original.subject })
+    }
+
     @Test("clearing Send Later alone blocks a swipe and saves the rest of the rich draft intact")
     func clearScheduleBeforeClosing() async throws {
         let backend = MockBackend()
@@ -527,6 +598,8 @@ struct ComposeDraftPreservationIOSTests {
         private var host: UIHostingController<AnyView>?
         var closeCount = 0
         var completions: [ComposeCompletion] = []
+        private(set) var backgroundTasks = (begun: 0, ended: 0)
+        private var makeRoot: (ScenePhase) -> AnyView = { _ in AnyView(EmptyView()) }
         private let defaultsName: String
         private let defaults: UserDefaults
         private let accountID: String
@@ -579,7 +652,9 @@ struct ComposeDraftPreservationIOSTests {
             )
             view.inspection = { [weak self] in self?.mounted = $0 }
             let size = CGSize(width: 390, height: 740)
-            let controller = UIHostingController(rootView: AnyView(view.defaultAppStorage(defaults)))
+            let root = view.defaultAppStorage(defaults)
+            makeRoot = { AnyView(root.environment(\.scenePhase, $0)) }
+            let controller = UIHostingController(rootView: makeRoot(.active))
             let uiWindow = UIWindow(frame: CGRect(origin: .zero, size: size))
             uiWindow.rootViewController = controller
             uiWindow.makeKeyAndVisible()
@@ -594,6 +669,23 @@ struct ComposeDraftPreservationIOSTests {
             host?.view.setNeedsLayout()
             host?.view.layoutIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+
+        /// Sends the compose to the background, waits for what it saves there
+        /// and returns to the foreground.
+        func visitBackground() async {
+            let beginTask = ComposeBackgroundTime.beginTask
+            defer { ComposeBackgroundTime.beginTask = beginTask }
+            ComposeBackgroundTime.beginTask = { [weak self] _ in
+                self?.backgroundTasks.begun += 1
+                return { self?.backgroundTasks.ended += 1 }
+            }
+            host?.rootView = makeRoot(.background)
+            layout()
+            _ = await ComposeDismissalSaveTracker.shared.waitForPendingSaves(timeout: .seconds(30))
+            await render { backgroundTasks.begun == backgroundTasks.ended }
+            host?.rootView = makeRoot(.active)
+            layout()
         }
 
         func prepare() async throws {

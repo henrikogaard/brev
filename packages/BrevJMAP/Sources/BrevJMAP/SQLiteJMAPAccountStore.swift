@@ -159,8 +159,6 @@ public protocol JMAPAccountStore: Sendable {
     /// returning removed message IDs grouped by the folder IDs they belonged to.
     @discardableResult
     func removeMessages(accountID: String, messageIDs: [String]) async throws -> [String: [String]]
-    /// Atomically removes all cached headers for `folderID` under `accountID`.
-    func removeFolderHeaders(accountID: String, folderID: String) async throws
     /// Atomically removes all cached headers across every folder for `accountID` (used on `cannotCalculateChanges`).
     func clearAllHeaders(accountID: String) async throws
     /// Transactionally mutates cached headers for `messageIDs` across all folders and returns affected folder IDs.
@@ -175,10 +173,10 @@ public protocol JMAPAccountStore: Sendable {
     func moveHeaders(accountID: String, messageIDs: [String], toFolderID: String) async throws -> [String: [String]]
     /// Transactionally copies cached headers for `messageIDs` into `toFolderID` while retaining existing memberships.
     func copyHeaders(accountID: String, messageIDs: [String], toFolderID: String) async throws
-    /// Atomically applies incremental `Email/changes` upserts, deletions, and `newEmailState`.
+    /// Atomically applies email upserts and deletions, advancing the delta cursor when `newEmailState` is set.
     func applyEmailChanges(
         accountID: String,
-        newEmailState: String,
+        newEmailState: String?,
         upsertedEmails: [JMAPEmailCacheUpsert],
         destroyedIDs: [String]
     ) async throws
@@ -269,13 +267,9 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         database = pointer
         sqlite3_busy_timeout(pointer, 3000)
 
-        do {
-            try configureAndMigrate(isDiskBacked: true)
-            Self.applyDatabaseFileProtection(databaseURL: databaseURL)
-        } catch {
-            sqlite3_close(pointer)
-            throw error
-        }
+        // deinit closes the connection. It also runs when this initializer throws from here on.
+        try configureAndMigrate(isDiskBacked: true)
+        Self.applyDatabaseFileProtection(databaseURL: databaseURL)
     }
 
     /// Creates an isolated in-memory (`:memory:`) SQLite JMAP cache for unit tests.
@@ -296,12 +290,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         database = pointer
         sqlite3_busy_timeout(pointer, 3000)
 
-        do {
-            try configureAndMigrate(isDiskBacked: false)
-        } catch {
-            sqlite3_close(pointer)
-            throw error
-        }
+        try configureAndMigrate(isDiskBacked: false)
     }
 
     deinit {
@@ -787,20 +776,6 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         }
     }
 
-    /// Atomically removes all cached headers for `folderID` under `accountID`.
-    public func removeFolderHeaders(accountID: String, folderID: String) async throws {
-        try validateIdentifier(accountID)
-        try validateIdentifier(folderID)
-        try lock.withLock {
-            try inTransaction {
-                try execute(
-                    "DELETE FROM jmap_headers WHERE account_id = ? AND folder_id = ?;",
-                    bindings: [.text(accountID), .text(folderID)]
-                )
-            }
-        }
-    }
-
     /// Atomically removes all cached headers across every folder for `accountID`.
     public func clearAllHeaders(accountID: String) async throws {
         try validateIdentifier(accountID)
@@ -923,7 +898,7 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
     /// Atomically applies incremental `Email/changes` upserts, deletions, and `newEmailState`.
     public func applyEmailChanges(
         accountID: String,
-        newEmailState: String,
+        newEmailState: String?,
         upsertedEmails: [JMAPEmailCacheUpsert],
         destroyedIDs: [String]
     ) async throws {
@@ -940,10 +915,12 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
         try lock.withLock {
             try inTransaction {
                 try ensureAccountRowUnlocked(accountID: accountID)
-                try execute(
-                    "UPDATE jmap_accounts SET email_state = ? WHERE account_id = ?;",
-                    bindings: [.text(newEmailState), .text(accountID)]
-                )
+                if let newEmailState {
+                    try execute(
+                        "UPDATE jmap_accounts SET email_state = ? WHERE account_id = ?;",
+                        bindings: [.text(newEmailState), .text(accountID)]
+                    )
+                }
                 for chunk in Self.chunked(destroyedIDs, maxSize: Self.sqlChunkSize) {
                     let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
                     let bindings: [Binding] = [.text(accountID)] + chunk.map { .text($0) }
@@ -1143,13 +1120,33 @@ public final class SQLiteJMAPAccountStore: JMAPAccountStore, @unchecked Sendable
                 try execRaw("PRAGMA user_version = \(Self.currentSchemaVersion);")
             }
         case Self.currentSchemaVersion:
-            break
+            if isDiskBacked { recoverFromReplacedKey() }
         default:
             // Refuse to open any newer schema version without modifying or wiping data.
             throw JMAPAccountStoreError.unknownSchemaVersion(
                 found: version,
                 supported: Self.currentSchemaVersion
             )
+        }
+    }
+
+    /// Empties the cache when its encryption key is gone. Everything in it comes back from the server.
+    private func recoverFromReplacedKey() {
+        guard let database else { return }
+        LocalStoreKeyRecovery(database: database, cipher: cipher).recoverIfKeyWasReplaced(
+            mayContainEncryptedRows: true,
+            columns: [
+                .init("jmap_accounts", "identities_json"),
+                .init("jmap_accounts", "capabilities_json"),
+                .init("jmap_mailboxes", "folder_json"),
+                .init("jmap_headers", "header_json"),
+                .init("jmap_bodies", "body_json"),
+                .init("jmap_raw_sources", "raw_data")
+            ]
+        ) {
+            for table in ["jmap_raw_sources", "jmap_bodies", "jmap_headers", "jmap_mailboxes", "jmap_accounts"] {
+                try execRaw("DELETE FROM \(table);")
+            }
         }
     }
 

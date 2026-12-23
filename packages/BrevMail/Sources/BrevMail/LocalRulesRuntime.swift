@@ -56,11 +56,23 @@ enum LocalRulesRuntime {
             destructiveActionPolicy: destructivePolicy(for: mode, trashFolderID: trashFolderID),
             archiveFolderID: archiveFolderID
         )
-        let executionResult = LocalRulesEngine.execute(
+        // A draft that exists only on this device has no server copy to change, and a rule
+        // that moved it to Trash would erase it. It passes through untouched.
+        let localOnlyDrafts = headers.filter(\.isOnlyOnThisDevice)
+        var executionResult = LocalRulesEngine.execute(
             rules: rules,
-            on: headers,
+            on: headers.filter { !$0.isOnlyOnThisDevice },
             context: context
         )
+        if !localOnlyDrafts.isEmpty {
+            executionResult = LocalRulesExecutionResult(
+                appliedActions: executionResult.appliedActions,
+                skippedActions: executionResult.skippedActions,
+                headers: (executionResult.headers + localOnlyDrafts).sorted {
+                    $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date
+                }
+            )
+        }
         // Failable-merge, not Dictionary(uniqueKeysWithValues:): a buggy/hostile
         // server can return two messages with the same UID (duplicate header id)
         // or two folders with the same path, which would otherwise trap here.

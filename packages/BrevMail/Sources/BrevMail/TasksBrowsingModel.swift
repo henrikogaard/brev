@@ -60,7 +60,8 @@ public final class TasksBrowsingModel {
     public var searchText = ""
     /// Task-list filter — nil shows every visible collection.
     public var selectedCollectionID: PIMCollection.ID?
-    /// Selection shared between the list and the detail pane.
+    /// Selection shared between the list and the detail pane. A changed occurrence of a
+    /// repeating task has an identity of its own here, see `task(id:)`.
     public var selectedTaskID: PIMTask.ID?
     /// Whether completed/cancelled tasks render in the list.
     public var showsCompleted = true
@@ -72,7 +73,7 @@ public final class TasksBrowsingModel {
 
     private let coordinator: PIMSourceCoordinator?
     private let collectionService: PIMCollectionService?
-    private let taskSyncService: PIMTaskSyncService?
+    let taskSyncService: PIMTaskSyncService?
     private let now: () -> Date
     /// Whether load() finished at least once — deep links ensure the
     /// cache is loaded before they reveal so a cold window cannot
@@ -197,10 +198,11 @@ public final class TasksBrowsingModel {
             ].contains(source.status)
     }
 
-    /// The cached record behind a selection, if it still exists.
+    /// The cached record behind a selection or a link, if it still exists. A link names
+    /// the whole repeating task, while the list can also select one changed occurrence.
     public func task(id: PIMTask.ID?) -> PIMTask? {
         guard let id else { return nil }
-        return tasks.first { $0.id == id }
+        return tasks.first { $0.rowID == id } ?? tasks.first { $0.id == id }
     }
 
     /// The collection a task belongs to, for provenance on detail.
@@ -276,7 +278,7 @@ public final class TasksBrowsingModel {
     /// and an inline notice explains the miss.
     public func revealTask(id: PIMTask.ID) async {
         if !didLoad { await load() }
-        guard let task = tasks.first(where: { $0.id == id }) else {
+        guard let task = task(id: id) else {
             selectedTaskID = nil
             deepLinkNotice = String(
                 localized:
@@ -289,7 +291,7 @@ public final class TasksBrowsingModel {
         searchText = ""
         selectedCollectionID = nil
         showsCompleted = true
-        selectedTaskID = task.id
+        selectedTaskID = task.rowID
     }
 
     private func loadCollections() async {
@@ -410,9 +412,8 @@ public final class TasksBrowsingModel {
     /// Drops a stale selection after reloads; never auto-selects — the
     /// detail pane shows a placeholder until the user picks a task.
     private func reconcileSelection() {
-        guard let selectedTaskID else { return }
-        if !tasks.contains(where: { $0.id == selectedTaskID }) {
-            self.selectedTaskID = nil
+        if task(id: selectedTaskID) == nil {
+            selectedTaskID = nil
         }
     }
 }

@@ -73,14 +73,17 @@ public final class AppSession {
     /// The optional source step must finish before the privacy walkthrough starts.
     public var pendingSourceSetupAccountID: BrevAccount.ID? { pendingSourceSetup?.id }
 
-    /// Set to the email address of an IMAP/SMTP account that failed to restore
+    /// The account whose latest sign-in was rejected. Forgotten when that account is removed, signed out
+    /// or signed in again.
+    private var authFailedAccount: BrevAccount?
+    /// The email address of an account of any kind that failed to restore
     /// due to an authentication error. Used by `LoginView` to surface an
     /// "Update password" affordance pre-filled with the account's email.
-    public private(set) var authFailedIMAPAccountEmail: String?
+    public var authFailedIMAPAccountEmail: String? { authFailedAccount?.emailAddress }
     /// Backend identifier of the account recorded in
     /// `authFailedIMAPAccountEmail`. Lets the recovery UI offer Google sign-in
     /// for native Gmail accounts instead of the IMAP password sheet.
-    public private(set) var authFailedAccountBackendIdentifier: String?
+    public var authFailedAccountBackendIdentifier: String? { authFailedAccount?.backendIdentifier }
     /// Per-account restore error messages for accounts that failed to restore
     /// while at least one other account connected successfully.
     public private(set) var accountRestoreErrors: [BrevAccount.ID: String] = [:]
@@ -296,6 +299,7 @@ public final class AppSession {
     private let aiProviderAssignmentCleanup: AIProviderAssignmentCleanup
     private let aiProviderBackendResolver: AIProviderBackendResolver
     private let pendingMutationCleanup: PendingMutationCleanup
+    private let widgetSnapshotPublisher: WidgetSnapshotPublisher?
     private var builtInAIBackends: [BrevAccount.ID: any AIBackend] = [:]
     private var nextSignInRequestID = 0
     private var activeSignInRequest: AppSessionSignInRequest?
@@ -551,9 +555,11 @@ public final class AppSession {
         backgroundIndexing backgroundIndexingCoordinator: BackgroundRecentIndexingCoordinator? = nil,
         spotlightIndexer: CoreSpotlightIndexer = CoreSpotlightIndexer(),
         agentMemoryStore: AgentMemoryStore? = nil,
-        aiSettingsDefaults: UserDefaults = .standard
+        aiSettingsDefaults: UserDefaults = .standard,
+        widgetSnapshotPublisher: WidgetSnapshotPublisher? = nil
     ) {
         self.aiSettingsDefaults = aiSettingsDefaults
+        self.widgetSnapshotPublisher = widgetSnapshotPublisher
         let useIsolatedMemory = ProcessInfo.processInfo.environment["BREV_USE_MOCK"] == "1"
         self.agentMemoryStore = agentMemoryStore ?? (
             useIsolatedMemory
@@ -1843,7 +1849,7 @@ public final class AppSession {
                 // so a future provider cannot accidentally invoke another
                 // provider's native connector.
                 throw MailBackendError.backendSpecific(
-                    message: "OAuth sign-in is not available in this build."
+                    message: String(localized: "OAuth sign-in is not available in this build.", bundle: .module)
                 )
             }
             let isNewAccount = !existingAccountIDs.contains(result.account.id)
@@ -1985,12 +1991,14 @@ public final class AppSession {
         isRestoringSession = true
 
         guard let account = await accountStore.current else {
+            // Earlier versions left the last removed account's mail in the widget.
+            if await accountStore.accounts.isEmpty { widgetSnapshotPublisher?.clear() }
             canRetrySessionRestore = false
             isRestoringSession = false
             return
         }
         if account.backendIdentifier == BrevAccount.demoBackendIdentifier {
-            await purgeStoredAccount(account)
+            await purgeStoredDemoAccount(account)
             canRetrySessionRestore = false
             isRestoringSession = false
             return
@@ -2027,17 +2035,9 @@ public final class AppSession {
         } catch {
             guard canApplyRestoreResponse(request) else { return }
             if Self.isAuthenticationRequired(error) {
-                if shouldPurgeStoredAccountAfterAuthenticationFailure(account) {
-                    await purgeStoredAccount(account)
-                    canRetrySessionRestore = false
-                } else {
-                    canRetrySessionRestore = true
-                    authFailedIMAPAccountEmail = account.emailAddress
-                    authFailedAccountBackendIdentifier = account.backendIdentifier
-                }
-            } else {
-                canRetrySessionRestore = true
+                authFailedAccount = account
             }
+            canRetrySessionRestore = true
             signInError = AppSessionPresentation.restoreErrorMessage(for: error)
             finishRestore(request)
         }
@@ -2076,7 +2076,7 @@ public final class AppSession {
                 // Stale preview record (e.g. written by an older build or
                 // left over from a demo-session removal) — purge instead
                 // of surfacing a permanent restore error.
-                await purgeStoredAccount(account)
+                await purgeStoredDemoAccount(account)
             } else {
                 restorableCount += 1
                 if backends[account.id] == nil && !signingOutAccountIDs.contains(account.id) {
@@ -2168,18 +2168,10 @@ public final class AppSession {
             guard canApplyRestoreResponse(request) else { return }
             let message = AppSessionPresentation.restoreErrorMessage(for: error)
             if Self.isAuthenticationRequired(error) {
-                if shouldPurgeStoredAccountAfterAuthenticationFailure(account) {
-                    await purgeStoredAccount(account)
-                } else {
-                    authFailedIMAPAccountEmail = account.emailAddress
-                    authFailedAccountBackendIdentifier = account.backendIdentifier
-                    accountRestoreErrors[account.id] = message
-                    canRetrySessionRestore = true
-                }
-            } else {
-                accountRestoreErrors[account.id] = message
-                canRetrySessionRestore = true
+                authFailedAccount = account
             }
+            accountRestoreErrors[account.id] = message
+            canRetrySessionRestore = true
             signInError = message
         }
     }
@@ -2207,17 +2199,10 @@ public final class AppSession {
         return false
     }
 
-    private func shouldPurgeStoredAccountAfterAuthenticationFailure(_ account: BrevAccount) -> Bool {
-        // Preserve IMAP/SMTP accounts when authentication fails so the user can
-        // fix credentials and retry without losing configuration. Legacy/remote
-        // OAuth accounts are not preserved here because they usually require a
-        // fresh sign-in flow.
-        account.backendIdentifier != BrevAccount.imapSMTPBackendIdentifier
-            && account.backendIdentifier != BrevAccount.gmailAPIBackendIdentifier
-            && account.backendIdentifier != BrevAccount.jmapBackendIdentifier
-    }
-
-    private func purgeStoredAccount(_ account: BrevAccount) async {
+    /// Drops the stored record of a demo mailbox. Every other account stays until the user signs out of it or
+    /// removes it, because its sign-in can expire while drafts and settings exist only on this device.
+    private func purgeStoredDemoAccount(_ account: BrevAccount) async {
+        await widgetSnapshotPublisher?.accountRemoved(account.id)
         await accountDataCleanup(account.id)
         await tokenStore.clearToken(for: account.id)
         await accountStore.remove(account.id)
@@ -2238,20 +2223,8 @@ public final class AppSession {
         #endif
     }
 
-    public func signOut() async {
-        guard let account = backend?.account else {
-            invalidateSignIn()
-            invalidateRestore()
-            signInError = nil
-            canRetrySessionRestore = false
-            aiBackends.removeAll()
-            builtInAIBackends.removeAll()
-            onDeviceThreadTriageStore.clearAll()
-            return
-        }
-        await signOut(account: account)
-    }
-
+    /// Signs out of the account the user chose and deletes its local data. Never call this for a backend
+    /// event or an authentication error. There is no variant for "the current account" for the same reason.
     public func signOut(account: BrevAccount) async {
         cancelSignInCodeArrival(accountID: account.id, removeConsent: false)
         backgroundIndexing.cancelAccount(account.id, clearProgress: false)
@@ -2628,8 +2601,7 @@ public final class AppSession {
     /// - Returns: the repair surface the caller must present.
     @discardableResult
     public func reauthenticate(account: BrevAccount) -> ReauthenticationRecovery {
-        authFailedIMAPAccountEmail = account.emailAddress
-        authFailedAccountBackendIdentifier = account.backendIdentifier
+        authFailedAccount = account
         if canStartGoogleReauthentication {
             Task { await signInWithIMAPOAuthProvider(.google) }
             return .googleSignInStarted
@@ -2672,10 +2644,13 @@ public final class AppSession {
         signInError = nil
         canRetrySessionRestore = false
         accountRestoreErrors[account.id] = nil
+        if authFailedAccount?.id == account.id { authFailedAccount = nil }
         let shouldRestoreNextAccount = backend?.account.id == account.id
         if let existing = backends.removeValue(forKey: account.id) {
             await existing.disconnect()
         }
+        // Before provider cleanup, which can fail and end the sign-out early.
+        await widgetSnapshotPublisher?.accountRemoved(account.id)
         aiBackends[account.id] = nil
         builtInAIBackends[account.id] = nil
         onDeviceThreadTriageStore.clearAll()
@@ -2771,7 +2746,12 @@ public final class AppSession {
         if result.account.backendIdentifier != BrevAccount.demoBackendIdentifier {
             await accountStore.add(result.account)
         }
+        // Last before the swap, so a save that fails until then is not missed.
+        if let existing = backends[result.account.id] {
+            result.backend.extensionService(StagedDraftAdopting.self)?.adoptStagedDrafts(from: existing)
+        }
         backends[result.account.id] = result.backend
+        widgetSnapshotPublisher?.accountAdded(result.account.id)
         #if os(macOS)
         syncBackgroundPanelSubscriptions()
         #endif
@@ -2792,10 +2772,7 @@ public final class AppSession {
         }
         canRetrySessionRestore = false
         accountRestoreErrors[result.account.id] = nil
-        if authFailedIMAPAccountEmail == result.account.emailAddress {
-            authFailedIMAPAccountEmail = nil
-            authFailedAccountBackendIdentifier = nil
-        }
+        if authFailedAccount?.id == result.account.id { authFailedAccount = nil }
         injectCardDAVContactSync(result.backend)
         #if os(macOS)
         syncSignInCodeArrivalSubscriptions()

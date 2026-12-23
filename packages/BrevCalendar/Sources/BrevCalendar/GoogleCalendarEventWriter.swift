@@ -32,7 +32,7 @@ public struct GoogleCalendarEventWriter: Sendable {
         case conflict
         /// The provider answered with a status or body Brev cannot use.
         case invalidResponse
-        /// Connectivity or an unspecified transport failure.
+        /// The server could not be reached, so nothing was sent.
         case transportFailed
 
         public var errorDescription: String? {
@@ -73,6 +73,8 @@ public struct GoogleCalendarEventWriter: Sendable {
         /// conferenceData mapped through the shared sync mapper, so a
         /// create response renders identically to a synced record.
         public let conference: PIMConference?
+        /// Whether the event is deleted. Google remembers it for a while.
+        var isCancelled = false
 
         public init(
             eventID: String,
@@ -158,11 +160,14 @@ public struct GoogleCalendarEventWriter: Sendable {
         if let etag = event.providerVersion {
             request.setValue(etag, forHTTPHeaderField: "If-Match")
         }
-        request.httpBody = try body(for: event)
+        request.httpBody = try patchBody(for: event)
         let (data, response) = try await send(request)
         try requireSuccess(response, allowed: 200 ..< 300)
         return try parseResult(data)
     }
+
+    /// The answers to a delete that leave nothing to do. A 410 means that an earlier attempt got through.
+    private static let deleted = [200, 204, 404, 410]
 
     /// Deletes an event. The cached etag rides as `If-Match` when
     /// present — a 412 means the remote changed first.
@@ -186,7 +191,27 @@ public struct GoogleCalendarEventWriter: Sendable {
             request.setValue(etag, forHTTPHeaderField: "If-Match")
         }
         let (_, response) = try await send(request)
-        try requireSuccess(response, allowed: [200, 204, 404])
+        try requireSuccess(response, allowed: Self.deleted)
+    }
+
+    /// Moves an event to another calendar of the same account. A repeating event moves with all its
+    /// occurrences, and every ID stays the same.
+    func move(
+        eventID: String,
+        from origin: PIMCollection,
+        to target: PIMCollection,
+        accessToken: String
+    ) async throws -> WriteResult {
+        let event = try eventURL(collection: origin, eventID: eventID, notifyGuests: true)
+        var components = URLComponents(url: event, resolvingAgainstBaseURL: false)
+        components?.percentEncodedPath += "/move"
+        components?.queryItems?.append(URLQueryItem(name: "destination", value: target.providerKey))
+        components?.encodePlusSigns()
+        guard let url = components?.url else { throw WriteError.invalidResponse }
+        let request = try jsonRequest(url: url, method: "POST", accessToken: accessToken)
+        let (data, response) = try await send(request)
+        try requireSuccess(response, allowed: [200])
+        return try parseResult(data)
     }
 
     // MARK: - Single-occurrence instance writes
@@ -215,6 +240,60 @@ public struct GoogleCalendarEventWriter: Sendable {
         }
         try requireSuccess(response, allowed: 200 ..< 300)
         return try parseResult(data)
+    }
+
+    /// Finds an event by its iCalendar UID, to learn whether an earlier insert got through.
+    func findEvent(
+        uid: String,
+        in collection: PIMCollection,
+        accessToken: String
+    ) async throws -> WriteResult? {
+        // Changed occurrences share the UID of their series.
+        let event = try await listing(uid: uid, in: collection, accessToken: accessToken).items.first {
+            $0["iCalUID"] as? String == uid && $0["recurringEventId"] == nil && $0["status"] as? String != "cancelled"
+        }
+        return try event.map { try parseResult(JSONSerialization.data(withJSONObject: $0)) }
+    }
+
+    /// What a repeating event would lose if Brev rebuilt it elsewhere, or `nil` for nothing. Asks Google,
+    /// since the cache leaves out changed occurrences far from today.
+    func seriesLoss(
+        of event: PIMEvent,
+        in collection: PIMCollection,
+        accessToken: String
+    ) async throws -> PIMSeriesLoss? {
+        guard let uid = event.uid else { return .details }
+        let (items, isComplete) = try await listing(
+            uid: uid, in: collection, accessToken: accessToken, showsDeleted: true
+        )
+        let key = event.providerItemKey
+        guard isComplete, !items.contains(where: { $0["recurringEventId"] as? String == key }) else { return .occurrences }
+        guard let series = items.first(where: { $0["id"] as? String == key }),
+              series["etag"] as? String == event.providerVersion else { throw WriteError.conflict }
+        return Self.hasOnlyPlainFields(series) ? nil : .details
+    }
+
+    /// The events with an iCalendar UID, and whether all of them fit in one answer.
+    private func listing(
+        uid: String,
+        in collection: PIMCollection,
+        accessToken: String,
+        showsDeleted: Bool = false
+    ) async throws -> (items: [[String: Any]], isComplete: Bool) {
+        let events = try eventsURL(collection: collection, notifyGuests: false)
+        var components = URLComponents(url: events, resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "iCalUID", value: uid)]
+            + (showsDeleted ? [URLQueryItem(name: "showDeleted", value: "true")] : [])
+        components?.encodePlusSigns()
+        guard let url = components?.url else { throw WriteError.invalidResponse }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await send(request)
+        try requireSuccess(response, allowed: [200])
+        guard let page = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw WriteError.invalidResponse
+        }
+        return (page["items"] as? [[String: Any]] ?? [], page["nextPageToken"] == nil)
     }
 
     /// Computes Google Calendar's deterministic recurring instance ID for an
@@ -268,7 +347,7 @@ public struct GoogleCalendarEventWriter: Sendable {
     /// Deletes a single recurring event instance via Google Calendar's
     /// concrete instance ID endpoint with an `If-Match` ETag precondition.
     /// Google records the deletion as a cancelled instance marker on the
-    /// series; a 404 counts as already deleted.
+    /// series; a 404 or 410 counts as already deleted.
     public func deleteInstance(
         instanceID: String,
         etag: String?,
@@ -290,7 +369,7 @@ public struct GoogleCalendarEventWriter: Sendable {
             request.setValue(etag, forHTTPHeaderField: "If-Match")
         }
         let (_, response) = try await send(request)
-        try requireSuccess(response, allowed: [200, 204, 404])
+        try requireSuccess(response, allowed: Self.deleted)
     }
 
     // MARK: - Body mapping
@@ -325,9 +404,8 @@ public struct GoogleCalendarEventWriter: Sendable {
             isAllDay: event.isAllDay,
             timeZoneIdentifier: timeZoneIdentifier
         )
-        if let rule = event.recurrenceRule {
-            dict["recurrence"] = ["RRULE:" + recurrenceText(rule)]
-        }
+        let recurrence = recurrenceEntries(for: event)
+        if !recurrence.isEmpty { dict["recurrence"] = recurrence }
         if !event.attendees.isEmpty {
             dict["attendees"] = event.attendees.map { person in
                 var entry: [String: Any] = ["email": person.email]
@@ -385,6 +463,22 @@ public struct GoogleCalendarEventWriter: Sendable {
                 ],
             ]
         }
+        do {
+            return try JSONSerialization.data(withJSONObject: dict)
+        } catch {
+            throw WriteError.invalidResponse
+        }
+    }
+
+    /// The body for changing an existing event. An unchanged repeat rule is left out, so Google
+    /// keeps its own copy. An empty list turns repeat off.
+    private func patchBody(for event: PIMEvent) throws -> Data {
+        let baseData = try body(for: event)
+        guard var dict = (try? JSONSerialization.jsonObject(with: baseData)) as? [String: Any] else {
+            throw WriteError.invalidResponse
+        }
+        dict["recurrence"] = event.rruleValues == (event.recurrenceDescriptor?.rrules ?? [])
+            ? nil : recurrenceEntries(for: event)
         do {
             return try JSONSerialization.data(withJSONObject: dict)
         } catch {
@@ -507,13 +601,17 @@ public struct GoogleCalendarEventWriter: Sendable {
     private func send(
         _ request: URLRequest
     ) async throws -> (Data, HTTPURLResponse) {
+        let (data, response): (Data, HTTPURLResponse)
         do {
-            return try await transport(request)
+            (data, response) = try await transport(request)
         } catch let error as WriteError {
             throw error
         } catch {
+            if let interruption = PIMWriteInterruption(transportError: error) { throw interruption }
             throw WriteError.transportFailed
         }
+        if let interruption = PIMWriteInterruption(googleResponse: response, body: data) { throw interruption }
+        return (data, response)
     }
 
     private func requireSuccess(
@@ -538,11 +636,13 @@ public struct GoogleCalendarEventWriter: Sendable {
         else {
             throw WriteError.invalidResponse
         }
-        return WriteResult(
+        var result = WriteResult(
             eventID: id,
             etag: dict["etag"] as? String,
             conference: GoogleConferenceMapping.conference(from: dict)
         )
+        result.isCancelled = dict["status"] as? String == "cancelled"
+        return result
     }
 
     // MARK: - Field mapping
@@ -597,28 +697,16 @@ public struct GoogleCalendarEventWriter: Sendable {
         }
     }
 
-    private func recurrenceText(
-        _ rule: ICSParser.RecurrenceRule
-    ) -> String {
-        var parts = ["FREQ=" + rule.frequency.rawValue]
-        if rule.interval > 1 {
-            parts.append("INTERVAL=\(rule.interval)")
+    /// The `recurrence` list to store: the rules, then the added and removed dates, which Brev
+    /// does not edit. Dates it cannot show come from the provider's own record.
+    private func recurrenceEntries(for event: PIMEvent) -> [String] {
+        let rules = event.rruleValues.map { "RRULE:" + $0 }
+        guard !rules.isEmpty else { return [] }
+        let stored = event.rawPayload.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) }
+        if let entries = (stored as? [String: Any])?["recurrence"] as? [String] {
+            return rules + entries.filter { !$0.uppercased().hasPrefix("RRULE") }
         }
-        if let count = rule.count {
-            parts.append("COUNT=\(count)")
-        }
-        if let until = rule.until {
-            let formatter = Self.rfc3339
-            parts.append("UNTIL=" + formatter.string(from: until)
-                .replacingOccurrences(of: "-", with: "")
-                .replacingOccurrences(of: ":", with: ""))
-        }
-        if let byDay = rule.byDay, !byDay.isEmpty {
-            parts.append(
-                "BYDAY=" + byDay.map(\.rawValue).joined(separator: ",")
-            )
-        }
-        return parts.joined(separator: ";")
+        return rules + (event.recurrenceDescriptor?.exdates ?? []).map { ($0.hasPrefix(":") ? "EXDATE" : "EXDATE;") + $0 }
     }
 
     private static let rfc3339: ISO8601DateFormatter = {
@@ -654,5 +742,12 @@ public struct GoogleCalendarEventWriter: Sendable {
             format: "%04d%02d%02d",
             c.year ?? 0, c.month ?? 0, c.day ?? 0
         )
+    }
+}
+
+extension URLComponents {
+    /// Encodes "+" in the query. `queryItems` leaves it alone, and Google would read it as a space.
+    mutating func encodePlusSigns() {
+        percentEncodedQuery = percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     }
 }

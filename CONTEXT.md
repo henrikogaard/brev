@@ -7,5 +7,6 @@
 - **Live sync**: IMAP IDLE or provider history polling while Brev is running.
 - **Background refresh**: a best-effort mailbox refresh during an operating
   system-granted background execution window.
-- **Remote push**: an APNS alert initiated by a mail provider or Brev-operated
-  server while Brev is not running. Brev `0.1.0` does not provide remote push.
+- **Remote push**: an APNS alert that a mail provider or relay starts while Brev
+  is not running. Brev does not provide it. There is no Brev-operated server,
+  and the optional self-hosted relay was removed in #428.

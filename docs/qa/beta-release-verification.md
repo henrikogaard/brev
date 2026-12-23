@@ -1,38 +1,38 @@
-# Beta Release Verification Checklist
+# Release verification checklist
 
-Umbrella checklist for maintainer-only open issues that require signed builds,
-clean install environments, or live provider accounts. Code paths are already on
-`main`; these items close only after supervised QA.
+What must be checked by a person before a macOS release or an iOS beta goes
+out. Automated tests cover the code paths. These steps need signed builds, a
+clean Mac, live accounts or a physical iPhone.
 
-## Issues covered
+## Gates
 
-| Issue | Runbook | Owner |
+| Gate | How | Issue |
 | --- | --- | --- |
-| #6 macOS beta packaging | `docs/release.md` | Release machine |
-| #98 Clean install verification | `docs/qa/desktop-smoke.md` | Maintainer QA |
-| #256 Server search | `docs/qa/live-issue-256-server-search.md` | Maintainer QA |
-| #257 Settings storage | `docs/qa/live-issue-257-settings-storage.md` | Maintainer QA |
-| #282 Provider onboarding | `docs/qa/live-issue-282-provider-onboarding.md` | Maintainer QA |
+| Live mail: Gmail and a generic IMAP/SMTP server | [live-mail-acceptance.md](live-mail-acceptance.md) | [#284](https://github.com/henrikogaard/brev/issues/284) |
+| Calendar, Contacts, Tasks and Drive | [pim-parity-matrix.md](pim-parity-matrix.md) | [#3](https://github.com/henrikogaard/brev/issues/3) |
+| Sign-in codes and links | Current builds on a Mac and an iPhone | [#239](https://github.com/henrikogaard/brev/issues/239) |
+| Rendered drafts, printing and dark mode | [results](results/) | [#278](https://github.com/henrikogaard/brev/issues/278) |
+| VoiceOver, keyboard and Dynamic Type | [desktop-smoke.md](desktop-smoke.md), [ios-ipados-surface-matrix.md](ios-ipados-surface-matrix.md) | [#281](https://github.com/henrikogaard/brev/issues/281) |
+| Upgrade from the last stable version | Install the last stable DMG with test accounts, then update | [Release runbook](../release.md) |
+| Clean install | New macOS user account, [desktop-smoke.md](desktop-smoke.md) | [Release runbook](../release.md) |
 
-## Recommended order
+Microsoft Graph and JMAP have not been tested against a live server. Say so in
+the release notes until they have.
 
-1. **#6** — produce signed/notarized DMG from a clean checkout (`docs/release.md`).
-2. **#98** — install DMG in a clean macOS user account; run `docs/qa/desktop-smoke.md`.
-3. **Parallel QA afternoon** — execute #282, #256, and #257 runbooks against
-   redacted disposable accounts.
-4. Record results under `docs/qa/results/` and move issues to `In review` only after
-   evidence is attached.
+## Order
 
-## Automated preflight before live QA
+1. Freeze the version. Test the build that will ship, not a later one.
+2. Run the automated checks below.
+3. Run the live accounts, then the Mac session, then the iPhone session.
+4. Test the upgrade from the last stable version and a clean install.
+5. Record results under `docs/qa/results/` with the commit and build number.
+
+## Automated checks first
 
 ```sh
 scripts/beta-readiness.sh --full
 scripts/performance-budget-gate.sh --self-test
-swift test --package-path packages/BrevMail --filter 'MailboxStorageInfo|MessageListSearch'
 ```
 
-## Cannot be closed by code-only PRs
-
-These issues need human verification with signing credentials and real mail
-accounts. Implementation PRs should link here instead of claiming
-closure without maintainer acceptance.
+A pull request cannot close these gates by itself. Link the recorded result and
+wait for maintainer acceptance.

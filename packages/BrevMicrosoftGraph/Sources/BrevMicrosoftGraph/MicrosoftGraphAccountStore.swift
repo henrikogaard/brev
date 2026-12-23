@@ -66,9 +66,9 @@ public struct MicrosoftGraphStagedAttachment: Codable, Sendable, Equatable {
     /// Raw attachment payload bytes.
     public let data: Data
     /// Whether this attachment is an inline `cid:` image.
-    public let isInline: Bool
+    public var isInline: Bool
     /// Content-ID for inline attachments, if present.
-    public let contentID: String?
+    public var contentID: String?
 
     /// Creates a staged draft attachment record.
     public init(
@@ -92,6 +92,114 @@ public struct MicrosoftGraphStagedAttachment: Codable, Sendable, Equatable {
     }
 }
 
+/// A draft stored on this device, with what Brev knows about its server copy.
+///
+/// The extra values sit beside the draft's own keys in the same JSON object. Builds without them still read the
+/// draft, and drop them when they save it.
+public struct MicrosoftGraphStagedDraft: Codable, Sendable, Equatable {
+    /// The newest text saved in Brev. Its `remoteID` is `nil` while the draft exists only on this device.
+    public var draft: Draft
+    /// Version of the server copy that Brev last wrote or read, or `nil` when Brev does not know it.
+    public var changeKey: String?
+    /// Digest of the text the server copy has, followed by the one Brev tried to give it without hearing whether
+    /// that arrived. `nil` when Brev does not know the text. See `MicrosoftGraphDraftText`.
+    public var serverTexts: [String]?
+    /// Whether the server copy may still have the images that Graph put in a new reply, which Brev has not
+    /// removed yet.
+    var hasCopiedImages = false
+    /// Server IDs of inline files that the text does not show, which Brev lists as attachments. Mail apps may not
+    /// list such a file, so the first edited save replaces it with an ordinary one.
+    var hiddenFileIDs: [String]?
+    /// Whether the server may lack this text or one of its files. Always `true` without a server copy.
+    public var isUnsynced: Bool
+    /// The ID of a server copy that is gone and may have been sent, until the user has been told.
+    public var lostRemoteID: String?
+    /// When the draft was stored, or `nil` for a draft stored by an earlier build.
+    public var savedAt: Date?
+
+    /// Creates a staged draft record.
+    public init(
+        draft: Draft,
+        changeKey: String? = nil,
+        serverTexts: [String]? = nil,
+        isUnsynced: Bool = false,
+        lostRemoteID: String? = nil,
+        savedAt: Date? = nil
+    ) {
+        self.draft = draft
+        self.changeKey = changeKey
+        self.serverTexts = serverTexts
+        self.isUnsynced = isUnsynced || draft.remoteID == nil
+        self.lostRemoteID = lostRemoteID
+        self.savedAt = savedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case changeKey = "graphChangeKey"
+        case serverTexts = "graphServerTexts"
+        case hasCopiedImages = "graphHasCopiedImages"
+        case hiddenFileIDs = "graphHiddenFileIDs"
+        case isUnsynced = "graphIsUnsynced"
+        case lostRemoteID = "graphLostRemoteID"
+        case savedAt = "graphSavedAt"
+    }
+
+    /// Reads the draft and the values stored beside it.
+    public init(from decoder: any Decoder) throws {
+        draft = try Draft(from: decoder)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        changeKey = try container.decodeIfPresent(String.self, forKey: .changeKey)
+        serverTexts = try container.decodeIfPresent([String].self, forKey: .serverTexts)
+        hasCopiedImages = try container.decodeIfPresent(Bool.self, forKey: .hasCopiedImages) ?? false
+        hiddenFileIDs = try container.decodeIfPresent([String].self, forKey: .hiddenFileIDs)
+        // Builds without this value stored a server draft only after the server had it.
+        isUnsynced = try container.decodeIfPresent(Bool.self, forKey: .isUnsynced) ?? (draft.remoteID == nil)
+        lostRemoteID = try container.decodeIfPresent(String.self, forKey: .lostRemoteID)
+        savedAt = try container.decodeIfPresent(Date.self, forKey: .savedAt)
+    }
+
+    /// Writes the draft and the values stored beside it.
+    public func encode(to encoder: any Encoder) throws {
+        try draft.encode(to: encoder)
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(changeKey, forKey: .changeKey)
+        try container.encodeIfPresent(serverTexts, forKey: .serverTexts)
+        if hasCopiedImages { try container.encode(true, forKey: .hasCopiedImages) }
+        try container.encodeIfPresent(hiddenFileIDs, forKey: .hiddenFileIDs)
+        try container.encode(isUnsynced, forKey: .isUnsynced)
+        try container.encodeIfPresent(lostRemoteID, forKey: .lostRemoteID)
+        try container.encodeIfPresent(savedAt, forKey: .savedAt)
+    }
+
+    /// Digests of the texts that the server copy may have from Brev, or `nil` when Brev cannot tell.
+    var knownServerTexts: [String]? {
+        serverTexts ?? (isUnsynced ? nil : [MicrosoftGraphDraftText.digest(of: draft)])
+    }
+
+    /// The same text as a draft that exists only on this device.
+    func withoutServerCopy(lost lostID: String? = nil) -> Self {
+        var record = self
+        record.draft.remoteID = nil
+        record.changeKey = nil
+        record.serverTexts = nil
+        record.hasCopiedImages = false
+        record.isUnsynced = true
+        record.lostRemoteID = lostID ?? lostRemoteID
+        return record
+    }
+}
+
+extension Draft {
+    /// Whether two drafts hold exactly the same content, whatever server draft each belongs to. Swift alone
+    /// treats different Unicode spellings as equal.
+    func hasSameContent(as other: Draft) -> Bool {
+        var other = other
+        other.remoteID = remoteID
+        return self == other && subject.utf8.elementsEqual(other.subject.utf8)
+            && htmlBody.utf8.elementsEqual(other.htmlBody.utf8)
+    }
+}
+
 /// Persistent local cache contract for Microsoft Graph accounts (primary and shared mailboxes).
 ///
 /// Stores mail folders, message headers, parsed bodies, original RFC 822 MIME bytes, downloaded
@@ -111,6 +219,12 @@ public protocol MicrosoftGraphAccountStore: Sendable {
 
     /// Removes deleted folders (and their cached message delta links) for one account and mailbox scope.
     func removeFolders(ids: [String], accountID: String, mailboxKey: String) async throws
+
+    /// Reads the resolved folder IDs, keyed by Exchange well-known folder name.
+    func wellKnownFolderIDs(accountID: String, mailboxKey: String) async throws -> [String: String]
+
+    /// Persists the folder ID that Graph resolved for one Exchange well-known folder name.
+    func setWellKnownFolderID(_ folderID: String, name: String, accountID: String, mailboxKey: String) async throws
 
     // MARK: Messages
 
@@ -237,11 +351,23 @@ public protocol MicrosoftGraphAccountStore: Sendable {
     /// Persists or clears (`nil`) the `mailFolders/delta` link for one mailbox scope.
     func setFolderDeltaLink(_ deltaLink: String?, accountID: String, mailboxKey: String) async throws
 
-    /// Reads the persisted `messages/delta` link for one folder.
+    /// Reads the persisted `messages/delta` link for one folder. During an unfinished run this is the next page.
     func messageDeltaLink(accountID: String, mailboxKey: String, folderID: String) async throws -> String?
 
     /// Persists or clears (`nil`) the `messages/delta` link for one folder.
     func setMessageDeltaLink(_ deltaLink: String?, accountID: String, mailboxKey: String, folderID: String) async throws
+
+    /// Reads the messages that were cached before an unfinished full sync of `folderID` and that Graph has not
+    /// listed yet, or `nil` when no full sync is unfinished.
+    func unlistedMessageIDs(accountID: String, mailboxKey: String, folderID: String) async throws -> Set<String>?
+
+    /// Persists the messages an unfinished full sync has not listed yet, or clears them (`nil`) when it finishes.
+    func setUnlistedMessageIDs(
+        _ messageIDs: Set<String>?,
+        accountID: String,
+        mailboxKey: String,
+        folderID: String
+    ) async throws
 
     // MARK: Exchange categories
 
@@ -267,14 +393,38 @@ public protocol MicrosoftGraphAccountStore: Sendable {
 
     // MARK: Staged drafts & attachments (for local restoration across restarts)
 
-    /// Persists a canonical staged draft keyed by its remote draft ID and local ID.
-    func upsertStagedDraft(_ draft: Draft, remoteID: String, accountID: String, mailboxKey: String) async throws
+    /// Persists a canonical staged draft keyed by its remote draft ID and local ID. Before Graph assigns a
+    /// remote ID the local ID is used for both. When another draft with unsynced text already uses the same
+    /// remote ID, that text is kept as a draft on this device.
+    func upsertStagedDraft(_ record: MicrosoftGraphStagedDraft, accountID: String, mailboxKey: String) async throws
+
+    /// Changes one staged draft, found by its remote or local draft ID, in a single step, so text that another
+    /// window stores at the same time is never lost. `change` gets the stored record and returns what to keep,
+    /// or `nil` to remove the record. Returns the record before and after the change.
+    @discardableResult
+    func changeStagedDraft(
+        idOrRemoteID: String,
+        accountID: String,
+        mailboxKey: String,
+        _ change: @Sendable (MicrosoftGraphStagedDraft) -> MicrosoftGraphStagedDraft?
+    ) async throws -> (before: MicrosoftGraphStagedDraft?, after: MicrosoftGraphStagedDraft?)
 
     /// Looks up a persisted staged draft by either its remote draft ID or local draft ID.
-    func stagedDraft(idOrRemoteID: String, accountID: String, mailboxKey: String) async throws -> Draft?
+    func stagedDraftRecord(
+        idOrRemoteID: String,
+        accountID: String,
+        mailboxKey: String
+    ) async throws -> MicrosoftGraphStagedDraft?
 
-    /// Removes a persisted staged draft matching either its remote draft ID or local draft ID.
-    func removeStagedDraft(idOrRemoteID: String, accountID: String, mailboxKey: String) async throws
+    /// Lists the staged drafts of one mailbox that have no server copy, newest first. Unreadable rows are left out.
+    func localOnlyDrafts(accountID: String, mailboxKey: String) async throws -> [MicrosoftGraphStagedDraft]
+
+    /// Lists the staged drafts of one mailbox that have a server copy but hold text or files it may lack.
+    /// Unreadable rows are left out.
+    func unsyncedServerDrafts(accountID: String, mailboxKey: String) async throws -> [MicrosoftGraphStagedDraft]
+
+    /// Counts the staged drafts in every mailbox of `accountID` with text or files that the server may lack.
+    func unsyncedDraftCount(accountID: String) async throws -> Int
 
     /// Persists or updates one locally staged draft attachment payload.
     func upsertStagedAttachment(
@@ -323,6 +473,11 @@ public protocol MicrosoftGraphAccountStore: Sendable {
 }
 
 public extension MicrosoftGraphAccountStore {
+    /// Looks up the draft of a staged record by either its remote draft ID or local draft ID.
+    func stagedDraft(idOrRemoteID: String, accountID: String, mailboxKey: String) async throws -> Draft? {
+        try await stagedDraftRecord(idOrRemoteID: idOrRemoteID, accountID: accountID, mailboxKey: mailboxKey)?.draft
+    }
+
     /// Provides individual indexed reads for stores without a bulk lookup.
     func messages(accountID: String, mailboxKey: String, ids: Set<String>) async throws -> [MessageHeader] {
         var headers: [MessageHeader] = []

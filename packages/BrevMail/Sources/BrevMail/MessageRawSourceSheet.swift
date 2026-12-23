@@ -148,10 +148,10 @@ struct MessageRawSourceSheet: View {
             Image(systemName: mode.symbolName)
                 .foregroundStyle(theme.accent.color)
             VStack(alignment: .leading, spacing: BrevSpacing.xxs) {
-                Text(mode.title)
+                Text(LocalizedStringKey(mode.title), bundle: .module)
                     .brevFont(.headline)
                     .foregroundStyle(theme.textPrimary.color)
-                Text(header.subject.isEmpty ? "(No subject)" : header.subject)
+                Text(header.subject.isEmpty ? String(localized: "(No subject)", bundle: .module) : header.subject)
                     .brevFont(.caption)
                     .foregroundStyle(theme.textSecondary.color)
                     .lineLimit(1)
@@ -176,12 +176,12 @@ struct MessageRawSourceSheet: View {
     private var content: some View {
         switch loadState {
         case .loading:
-            statusView(symbol: "hourglass", message: "Loading message source…")
+            statusView(symbol: "hourglass", message: String(localized: "Loading message source…", bundle: .module))
         case .failed(let message):
             statusView(symbol: "exclamationmark.triangle", message: message)
         case .loaded(let text):
             ScrollView([.vertical, .horizontal]) {
-                Text(text.isEmpty ? "(Empty source)" : text)
+                Text(text.isEmpty ? String(localized: "(Empty source)", bundle: .module) : text)
                     .font(.system(.footnote, design: .monospaced))
                     .foregroundStyle(theme.textPrimary.color)
                     .textSelection(.enabled)

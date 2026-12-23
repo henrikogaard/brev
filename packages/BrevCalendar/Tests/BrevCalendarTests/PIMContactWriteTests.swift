@@ -406,7 +406,7 @@ struct PIMContactWriteTests {
             try await writer.update(contact, accessToken: "token")
         }
         await #expect(
-            throws: GooglePeopleContactWriter.WriteError.invalidResponse
+            throws: PIMWriteInterruption.rejected(reason: "INVALID_ARGUMENT")
         ) {
             try await writer.update(contact, accessToken: "token")
         }
@@ -1091,11 +1091,13 @@ struct PIMContactWriteTests {
         let transport = ScriptedTransport(steps: [
             .response(
                 200,
-                body: #"{"person":{"resourceName":"people/c1","etag":"\"e2\"","photos":[{"url":"https://lh3.example.com/p.jpg"}]}}"#
+                body: Self.photoAnswer("people/c1", etag: "e2", photo: #"{"url":"https://lh3.example.com/p.jpg"}"#)
             ),
             .response(
                 200,
-                body: #"{"person":{"resourceName":"people/c1","etag":"\"e3\"","photos":[{"url":"https://www.gstatic.com/default.jpg","default":true}]}}"#
+                body: Self.photoAnswer(
+                    "people/c1", etag: "e3", photo: #"{"url":"https://www.gstatic.com/default.jpg","default":true}"#
+                )
             ),
         ])
         let writer = GooglePeopleContactWriter(
@@ -1107,8 +1109,8 @@ struct PIMContactWriteTests {
             photoData: Self.jpegData,
             accessToken: "token"
         )
-        #expect(uploaded.etag == "\"e2\"")
-        #expect(uploaded.photoURL == "https://lh3.example.com/p.jpg")
+        #expect(uploaded?.providerVersion == "\"e2\"")
+        #expect(uploaded?.photoURL == "https://lh3.example.com/p.jpg")
         let upload = try #require(transport.requests.first)
         #expect(upload.httpMethod == "PATCH")
         #expect(
@@ -1123,19 +1125,37 @@ struct PIMContactWriteTests {
             json["photoBytes"] as? String
                 == Self.jpegData.base64EncodedString()
         )
+        // Without this Google leaves the person out of the answer.
+        #expect((json["personFields"] as? String)?.contains("photos,memberships,metadata") == true)
         let removed = try await writer.deletePhoto(
             contact,
             accessToken: "token"
         )
-        #expect(removed.etag == "\"e3\"")
+        #expect(removed?.providerVersion == "\"e3\"")
         // A default-only photo list resolves to no photo.
-        #expect(removed.photoURL == nil)
+        #expect(removed?.photoURL == nil)
         let deletion = try #require(transport.requests.last)
         #expect(deletion.httpMethod == "DELETE")
-        #expect(
-            deletion.url?.absoluteString
-                == "https://people.googleapis.com/v1/people/c1:deleteContactPhoto"
-        )
+        #expect(deletion.httpBody == nil)
+        let address = try #require(deletion.url?.absoluteString)
+        #expect(address.hasPrefix("https://people.googleapis.com/v1/people/c1:deleteContactPhoto?personFields="))
+        #expect(address.contains("photos,memberships,metadata"))
+    }
+
+    @Test("A photo change that Google accepts without a person is a success", arguments: ["{}", ""])
+    func googlePhotoWithoutPerson(body: String) async throws {
+        let writer = GooglePeopleContactWriter(transport: { request in
+            (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        })
+        let contact = Self.contact(providerItemKey: "people/c1")
+        #expect(try await writer.updatePhoto(contact, photoData: Self.jpegData, accessToken: "token") == nil)
+        #expect(try await writer.deletePhoto(contact, accessToken: "token") == nil)
+    }
+
+    /// Google's answer to a photo change that asked for the person.
+    private static func photoAnswer(_ resourceName: String, etag: String, photo: String? = nil) -> String {
+        #"{"person":{"resourceName":"\#(resourceName)","etag":"\"\#(etag)\"","names":[{"displayName":"Henrik Ogard"}],"#
+            + #""photos":[\#(photo ?? "")]}}"#
     }
 
     @Test("Google updatePersonFields includes birthdays, events, urls")
@@ -1200,7 +1220,7 @@ struct PIMContactWriteTests {
             .response(200, body: #"{"resourceName":"people/c9","etag":"\"e9\""}"#),
             .response(
                 200,
-                body: #"{"person":{"resourceName":"people/c9","etag":"\"e10\"","photos":[{"url":"https://lh3.example.com/p.jpg"}]}}"#
+                body: Self.photoAnswer("people/c9", etag: "e10", photo: #"{"url":"https://lh3.example.com/p.jpg"}"#)
             ),
         ])
         let store = InMemoryContactStore()
@@ -1237,12 +1257,12 @@ struct PIMContactWriteTests {
             .response(200, body: #"{"resourceName":"people/c1","etag":"\"e2\""}"#),
             .response(
                 200,
-                body: #"{"person":{"resourceName":"people/c1","etag":"\"e3\"","photos":[{"url":"https://lh3.example.com/new.jpg"}]}}"#
+                body: Self.photoAnswer("people/c1", etag: "e3", photo: #"{"url":"https://lh3.example.com/new.jpg"}"#)
             ),
             .response(200, body: #"{"resourceName":"people/c1","etag":"\"e4\""}"#),
             .response(
                 200,
-                body: #"{"person":{"resourceName":"people/c1","etag":"\"e5\""}}"#
+                body: Self.photoAnswer("people/c1", etag: "e5")
             ),
         ])
         let store = InMemoryContactStore()

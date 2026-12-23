@@ -137,6 +137,38 @@ struct GmailRuntimeSyncTests {
         await backend.disconnect()
     }
 
+    @Test("a Gmail account connects and syncs again when its local encryption key is gone")
+    func replacedEncryptionKeyConnectsAndSyncs() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("brev-gmail-new-key-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("gmail.sqlite")
+        let keyA = try LocalStoreCipher(rawKeyData: Data(repeating: 0xA1, count: 32))
+        let keyB = try LocalStoreCipher(rawKeyData: Data(repeating: 0xB2, count: 32))
+        do {
+            let store = try SQLiteGmailAccountStore(databaseURL: url, cipher: keyA)
+            try await store.replaceSnapshot(GmailAccountSnapshot(
+                accountID: Self.account.id,
+                state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress, historyID: "h0"),
+                labels: Self.labels,
+                messages: [Self.message(labels: ["INBOX"])]
+            ))
+        }
+        let client = RuntimeClient()
+        let store = try SQLiteGmailAccountStore(databaseURL: url, cipher: keyB)
+        let backend = Self.backend(client: client, store: store)
+
+        try await backend.connect()
+        await backend.initialSyncSettled()
+
+        #expect(try await store.messages(accountID: Self.account.id).map(\.snippet) == ["Runtime"])
+        #expect(try await store.accountState(accountID: Self.account.id)?.historyID == "h1")
+        #expect(try await backend.folders().contains { $0.role == .inbox })
+        #expect(await client.fullListCalls() == 1)
+        #expect(await client.historyCalls() == 0)
+        await backend.disconnect()
+    }
+
     @Test("archiving via another client publishes both the updated label and the Inbox removal")
     func archiveDeltaRemovesInboxRow() async throws {
         let client = RuntimeClient()

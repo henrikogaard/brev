@@ -81,17 +81,17 @@ struct ReaderQuickReplyBottomFade: View {
 @MainActor
 @Observable
 final class ReaderReplyDraft {
-    /// Typed quick-reply text to save as a draft because the main window is
-    /// closing or Brev is quitting.
-    struct TeardownReply {
+    /// Typed quick-reply text to save as a draft, for example because the main
+    /// window is closing or Brev is quitting.
+    struct UnsavedReply {
         let target: MailRootReplyTarget
         /// The account the bar would have sent from, when the bar knew it.
         let accountID: String?
         let text: String
-        /// The draft to write: a draft a failed send already saved, or a new one.
-        let draftID: String
+        /// The draft to write: the one this reply saved before, or a new one.
+        var draftID: String
         /// The server copy of that saved draft, which the save must replace.
-        let remoteID: String?
+        var remoteID: String?
     }
 
     /// The reply whose send is under way, if any.
@@ -108,7 +108,22 @@ final class ReaderReplyDraft {
     private var drafts: [String: String] = [:]
     /// Written while the bar renders, so not observed.
     @ObservationIgnored private var targets: [String: (reply: MailRootReplyTarget, accountID: String?)] = [:]
-    @ObservationIgnored private var savedDrafts: [String: (id: String, remoteID: String?, text: String)] = [:]
+    @ObservationIgnored private var savedDrafts: [String: QuickReplySavedDraft] = [:]
+    /// Saved drafts whose text moved to the full composer, by the
+    /// `composePresentationID` of that composer.
+    @ObservationIgnored private var movedDrafts: [Int: MovedDraft] = [:]
+    /// The latest draft save per reply, so the next save or send waits for it.
+    @ObservationIgnored private var draftSaves: [String: Task<Void, Never>] = [:]
+
+    private struct MovedDraft {
+        let draft: QuickReplySavedDraft
+        let target: MailRootReplyTarget
+        let accountID: String?
+        /// The text the composer got.
+        let text: String
+        /// A save of the draft that was still running when its text moved.
+        let save: Task<Void, Never>?
+    }
 
     private struct Conversation: Hashable {
         let owner: MailSourceID?
@@ -141,6 +156,8 @@ final class ReaderReplyDraft {
             get: { self.drafts[key] ?? "" },
             set: { value in
                 self.drafts[key] = value.isEmpty ? nil : value
+                // Text typed after this is a new reply. The cleared one stays in Drafts.
+                if Self.isBlank(value) { self.savedDrafts[key] = nil }
                 if !value.isEmpty, isConversation {
                     self.threadDrafts[conversation] = reply
                 } else if value.isEmpty, self.threadDrafts[conversation]?.draftID == key {
@@ -163,12 +180,54 @@ final class ReaderReplyDraft {
         deliveringDraftID = nil
     }
 
-    /// Records the draft a send saved before it failed, so a later teardown
-    /// updates that draft instead of adding a second one.
-    /// - Parameter remoteID: The saved draft's server copy, so the update
-    ///   replaces it on IMAP and Gmail instead of leaving it behind.
-    func recordSavedDraft(id: String, remoteID: String?, text: String, for key: String) {
-        savedDrafts[key] = (id, remoteID, text)
+    /// Call when `key`'s reply opens in the full composer. That composer saves
+    /// a draft of its own, and the reply's saved draft stays in Drafts until
+    /// then, see `discardMovedDraft`. Without text nothing replaces the saved
+    /// draft, so the reply just lets go of it.
+    /// - Parameters:
+    ///   - text: The text the composer got.
+    ///   - presentationID: The composer's `composePresentationID`.
+    func moveSavedDraft(for key: String, text: String, toComposer presentationID: Int) {
+        guard let draft = savedDrafts.removeValue(forKey: key), let target = targets[key], !Self.isBlank(text) else { return }
+        movedDrafts[presentationID] = MovedDraft(
+            draft: draft, target: target.reply, accountID: target.accountID, text: text, save: draftSaves[key]
+        )
+    }
+
+    /// Deletes the saved draft whose text moved to a composer, now that the
+    /// composer saved its own copy, sent it or deleted it. The draft stays when
+    /// it was edited elsewhere, waits to be sent, is open in another composer or
+    /// holds more text than the composer got. If deleting it fails, the
+    /// composer's next save tries again.
+    /// - Parameters:
+    ///   - presentationID: The composer's `composePresentationID`.
+    ///   - tracker: Tracks the deletion, so leaving Brev waits for it (bounded).
+    ///   - store: Where a reply's draft is kept.
+    func discardMovedDraft(
+        ofComposer presentationID: Int,
+        tracker: ComposeDismissalSaveTracker,
+        store: @escaping @MainActor (MailRootReplyTarget, String?) throws -> QuickReplyDraftStore
+    ) {
+        guard let moved = movedDrafts.removeValue(forKey: presentationID) else { return }
+        tracker.track { [self] in
+            await moved.save?.value
+            do {
+                let store = try store(moved.target, moved.accountID)
+                guard let copy = try await moved.draft.unchangedCopy(in: store),
+                      Self.trimmed(copy.text).count <= Self.trimmed(moved.text).count else { return }
+                try await store.discard(copy.draft)
+            } catch {
+                movedDrafts[presentationID] = moved
+            }
+        }
+    }
+
+    private static func trimmed(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func isBlank(_ text: String) -> Bool {
+        trimmed(text).isEmpty
     }
 
     /// Forgets the draft recorded for `key`, after its send succeeded.
@@ -176,38 +235,108 @@ final class ReaderReplyDraft {
         savedDrafts[key] = nil
     }
 
-    /// The draft identity a send of `key` saves under. A resend after a failed
-    /// send reuses the draft that send saved, so the save replaces it and the
-    /// successful send removes it instead of leaving it in Drafts.
-    /// - Parameter newDraftID: Makes the ID for a reply not saved before.
+    /// The draft identity a send of `key` saves under. A reply already in
+    /// Drafts reuses that draft, so the save replaces it and the successful send
+    /// removes it. A draft edited elsewhere is left alone and gets no new text.
+    /// - Parameters:
+    ///   - store: Where the reply's draft is kept.
+    ///   - newDraftID: Makes the ID for a reply that needs a new draft.
     func draftIdentityForSend(
         of key: String,
-        newDraftID: () -> String = { UUID().uuidString }
-    ) -> (id: String, remoteID: String?) {
-        guard let saved = savedDrafts[key] else { return (newDraftID(), nil) }
-        return (saved.id, saved.remoteID)
+        in store: QuickReplyDraftStore,
+        newDraftID: @MainActor () -> String = { UUID().uuidString }
+    ) async -> (id: String, remoteID: String?) {
+        let saved = savedDrafts[key] ?? QuickReplySavedDraft(id: newDraftID())
+        savedDrafts[key] = saved
+        return await saved.identityForSave(in: store, newDraftID: newDraftID)
+    }
+
+    /// Saves the draft a send of `key` starts from, so a send that fails leaves
+    /// one draft that the next save or send updates.
+    /// - Parameters:
+    ///   - draft: The draft, under the identity from `draftIdentityForSend`.
+    ///   - text: The reply text in `draft`.
+    ///   - store: Where the reply's draft is kept.
+    ///   - newDraftID: Makes the ID for a draft the server no longer has.
+    ///   - renamed: The same reply under another draft ID, without a server copy.
+    /// - Returns: The draft to send. Its ID differs from `draft` when the server no longer had that one.
+    func saveForSend(
+        _ draft: Draft, text: String, for key: String, in store: QuickReplyDraftStore,
+        newDraftID: @MainActor () -> String = { UUID().uuidString },
+        renamed: @MainActor (String) throws -> Draft
+    ) async throws -> Draft {
+        let saved = savedDrafts[key] ?? QuickReplySavedDraft(id: draft.id)
+        savedDrafts[key] = saved
+        return try await saved.save(draft, text: text, in: store, newDraftID: newDraftID, renamed: renamed)
     }
 
     /// Hands out every typed reply not yet in Drafts, once, and stops any
     /// later send. A reply whose send is under way is left to that send.
     /// - Parameter newDraftID: Makes the ID for a reply not saved before.
-    func takeRepliesForTeardown(newDraftID: () -> String = { UUID().uuidString }) -> [TeardownReply] {
+    func takeRepliesForTeardown(newDraftID: () -> String = { UUID().uuidString }) -> [UnsavedReply] {
         isTornDown = true
-        var replies: [TeardownReply] = []
+        return takeUnsavedReplies(newDraftID: newDraftID)
+    }
+
+    /// Saves every typed reply not yet in Drafts. A reply whose save fails
+    /// counts as unsaved again, so the next call writes it once more. Saves of
+    /// the same reply run one after another and share one draft, unless the user
+    /// edited that draft elsewhere: the reply then gets a new one.
+    /// - Parameters:
+    ///   - isTeardown: The window is closing or Brev is quitting, so no reply
+    ///     may send after this.
+    ///   - tracker: Tracks the saves, so quitting waits for them (bounded).
+    ///   - newDraftID: Makes the ID for a reply that needs a new draft.
+    ///   - store: Where a reply's draft is kept.
+    ///   - makeDraft: Makes the draft to write for a reply.
+    func saveUnsavedReplies(
+        isTeardown: Bool,
+        tracker: ComposeDismissalSaveTracker,
+        newDraftID: @escaping @MainActor () -> String = { UUID().uuidString },
+        store: @escaping @MainActor (MailRootReplyTarget, String?) throws -> QuickReplyDraftStore,
+        makeDraft: @escaping @MainActor (UnsavedReply) throws -> Draft
+    ) {
+        let replies = isTeardown
+            ? takeRepliesForTeardown(newDraftID: newDraftID)
+            : takeUnsavedReplies(newDraftID: newDraftID)
+        for reply in replies {
+            let key = reply.target.draftID
+            guard let saved = savedDrafts[key] else { continue }
+            let earlierSave = draftSaves[key]
+            draftSaves[key] = tracker.track {
+                await earlierSave?.value
+                var reply = reply
+                do {
+                    let store = try store(reply.target, reply.accountID)
+                    (reply.draftID, reply.remoteID) = await saved.identityForSave(in: store, newDraftID: newDraftID)
+                    _ = try await saved.save(makeDraft(reply), text: reply.text, in: store, newDraftID: newDraftID) { id in
+                        (reply.draftID, reply.remoteID) = (id, nil)
+                        return try makeDraft(reply)
+                    }
+                } catch {
+                    saved.text = nil
+                }
+            }
+        }
+    }
+
+    /// Waits for `key`'s draft save, so a send reuses the server copy it made.
+    func waitForDraftSave(of key: String) async {
+        await draftSaves[key]?.value
+    }
+
+    private func takeUnsavedReplies(newDraftID: () -> String) -> [UnsavedReply] {
+        var replies: [UnsavedReply] = []
         for (key, text) in drafts.sorted(by: { $0.key < $1.key }) {
             guard key != deliveringDraftID,
                   let target = targets[key],
-                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !Self.isBlank(text),
                   savedDrafts[key]?.text != text else { continue }
-            let saved = savedDrafts[key]
-            let draftID = saved?.id ?? newDraftID()
-            savedDrafts[key] = (draftID, saved?.remoteID, text)
-            replies.append(TeardownReply(
-                target: target.reply,
-                accountID: target.accountID,
-                text: text,
-                draftID: draftID,
-                remoteID: saved?.remoteID
+            let saved = savedDrafts[key] ?? QuickReplySavedDraft(id: newDraftID())
+            saved.text = text
+            savedDrafts[key] = saved
+            replies.append(UnsavedReply(
+                target: target.reply, accountID: target.accountID, text: text, draftID: saved.id
             ))
         }
         return replies
@@ -238,6 +367,8 @@ struct ReaderQuickReplyBar: View {
     private enum Status: Equatable {
         case sent
         case failed
+        /// Leaving Brev stopped the undo-send countdown.
+        case stoppedInBackground
     }
 
     let targetID: MessageHeader.ID?
@@ -254,10 +385,12 @@ struct ReaderQuickReplyBar: View {
     @Environment(\.isStackedMailReader) private var isStackedMailReader
     @Environment(\.isBehindWorkspaceDrawer) private var hiddenByDrawer
     @FocusState private var isReplyFocused: Bool
+    @Environment(\.scenePhase) private var scenePhase
     #else
     @ScaledMetric(relativeTo: .body) private var sendGlyphSize: CGFloat = 14
     #endif
-    @Binding private var draftWasSaved: Bool
+    /// What the last failed send said; nil shows the general text.
+    @Binding private var failureMessage: String?
     @Binding private var draftText: String
     @State private var isSending = false
     @Environment(\.brevWorkspace) private var workspace
@@ -273,7 +406,7 @@ struct ReaderQuickReplyBar: View {
         onSend: @escaping (String) async -> Bool,
         onExpand: @escaping (String) -> Void,
         isDisabled: Bool,
-        draftWasSaved: Binding<Bool> = .constant(false),
+        failureMessage: Binding<String?> = .constant(nil),
         draft: Binding<String> = .constant("")
     ) {
         self.targetID = targetID
@@ -281,8 +414,12 @@ struct ReaderQuickReplyBar: View {
         self.onSend = onSend
         self.onExpand = onExpand
         self.isDisabled = isDisabled
-        _draftWasSaved = draftWasSaved
+        _failureMessage = failureMessage
         _draftText = draft
+    }
+
+    private var failureText: String {
+        failureMessage ?? String(localized: "Couldn't send reply.", bundle: .module)
     }
 
     private static var isTouchPlatform: Bool {
@@ -417,15 +554,23 @@ struct ReaderQuickReplyBar: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(theme.danger.color)
                     .accessibilityHidden(true)
-                Text(draftWasSaved
-                    ? String(localized: "Couldn't send. Your reply was saved as a draft.", bundle: .module)
-                    : String(localized: "Couldn't send reply.", bundle: .module))
+                Text(failureText)
                     .brevFont(.caption)
                     .foregroundStyle(theme.danger.color)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, BrevSpacing.md)
             .padding(.vertical, BrevSpacing.xs)
-            .brevGlassCapsule()
+            // The account's explanation can take several lines.
+            .brevGlassSurface(cornerRadius: ReaderQuickReplyLayoutPolicy.inputCornerRadius)
+            .padding(.horizontal, BrevSpacing.md)
+        } else if status == .stoppedInBackground {
+            Text(ComposeDraftRecoveryNotice.sendStoppedInBackground.message)
+                .brevFont(.caption)
+                .foregroundStyle(theme.textPrimary.color)
+                .padding(.horizontal, BrevSpacing.md)
+                .padding(.vertical, BrevSpacing.xs)
+                .brevGlassCapsule()
         }
     }
 
@@ -525,12 +670,19 @@ struct ReaderQuickReplyBar: View {
             case .sent:
                 announce(String(localized: "Sent", bundle: .module))
             case .failed:
-                announce(draftWasSaved
-                    ? String(localized: "Couldn't send. Your reply was saved as a draft.", bundle: .module)
-                    : String(localized: "Couldn't send reply.", bundle: .module))
+                announce(failureText)
+            case .stoppedInBackground:
+                announce(ComposeDraftRecoveryNotice.sendStoppedInBackground.message)
             case nil:
                 break
             }
+        }
+        // iOS may end Brev in the background, so a countdown never sends there.
+        // The reply stays in the field, and the mail root saves it as a draft.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .background, remainingSeconds != nil else { return }
+            cancelSend()
+            status = .stoppedInBackground
         }
         .onChange(of: remainingSeconds != nil) { _, isCountingDown in
             if isCountingDown { announce(String(localized: "Sending", bundle: .module)) }
@@ -582,7 +734,7 @@ struct ReaderQuickReplyBar: View {
         let draft = $draftText
         let generation = deliveryTracker.advance()
         status = nil
-        draftWasSaved = false
+        failureMessage = nil
         pendingSendText = text
         isSending = true
 
@@ -637,7 +789,7 @@ struct ReaderQuickReplyBar: View {
         isSending = false
         pendingSendText = nil
         if sent {
-            draftWasSaved = false
+            failureMessage = nil
             status = .sent
             Task {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)

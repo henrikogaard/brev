@@ -25,6 +25,8 @@ struct PIMOfflineWriteQueueTests {
         enum Step {
             case response(Int, headers: [String: String] = [:], body: String = "")
             case error(any Error)
+            /// Answers a GET with what an earlier request stored there.
+            case stored(byRequest: Int, etag: String)
         }
 
         private(set) var requests: [URLRequest] = []
@@ -52,6 +54,11 @@ struct PIMOfflineWriteQueueTests {
                 return (Data(body.utf8), response)
             case .error(let err):
                 throw err
+            case .stored(let index, let etag):
+                #expect(request.httpMethod == "GET" && request.url == requests[index].url)
+                return (requests[index].httpBody ?? Data(), HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["ETag": etag]
+                )!)
             }
         }
     }
@@ -375,6 +382,7 @@ struct PIMOfflineWriteQueueTests {
         let transport = ScriptedTransport(steps: [
             .error(URLError(.notConnectedToInternet)),
             .response(201, headers: ["ETag": "\"etag-1\""]),
+            .stored(byRequest: 1, etag: "\"etag-1\""),
             .response(204, headers: ["ETag": "\"etag-2\""]),
         ])
         let service = PIMEventWriteService(
@@ -429,7 +437,7 @@ struct PIMOfflineWriteQueueTests {
         #expect(try await queue.pendingWriteCount(for: source.id) == 0)
 
         let replayCreate = transport.requests[1]
-        let replayUpdate = transport.requests[2]
+        let replayUpdate = transport.requests[3]
         #expect(replayCreate.value(forHTTPHeaderField: "If-None-Match") == "*")
         #expect(replayUpdate.url == replayCreate.url)
         #expect(replayUpdate.value(forHTTPHeaderField: "If-Match") == "\"etag-1\"")
@@ -513,7 +521,7 @@ struct PIMOfflineWriteQueueTests {
         try await collectionStore.saveCollections([collection], for: source.id)
         let eventStore = InMemoryEventStore()
 
-        let existing = PIMEvent(
+        var existing = PIMEvent(
             id: PIMEvent.makeID(collectionID: collection.id, providerItemKey: href),
             sourceID: source.id,
             collectionID: collection.id,
@@ -524,11 +532,17 @@ struct PIMOfflineWriteQueueTests {
             start: Self.fixedNow,
             end: Self.fixedNow.addingTimeInterval(3600)
         )
+        existing.rawPayload = PIMEventICSWriter.vcalendar(for: existing)
         try await eventStore.saveEvents([existing], for: source.id, collectionID: collection.id)
 
+        let onServer = ScriptedTransport.Step.response(
+            200, headers: ["ETag": "\"etag-9\""], body: existing.rawPayload ?? ""
+        )
         let transport = ScriptedTransport(steps: [
             .error(URLError(.notConnectedToInternet)), // offline edit
+            onServer,
             .response(412), // replay hits remote change
+            onServer,
             .response(204, headers: ["ETag": "\"etag-10\""]), // retry with refreshed ETag
         ])
         let service = PIMEventWriteService(
@@ -567,7 +581,7 @@ struct PIMOfflineWriteQueueTests {
         let retrySummary = await replayer.retryConflict(id: conflicts[0].id, for: source.id)
         if reusedURL {
             #expect(retrySummary.conflictCount == 1)
-            #expect(transport.requests.count == 2)
+            #expect(transport.requests.count == 3)
             let unresolved = try await queue.conflicts(for: source.id)
             #expect(unresolved.first?.operation.itemTitle == "My Important Local Edit")
             #expect(try await eventStore.events(for: source.id, collectionID: collection.id) == [syncedRemote])
@@ -575,7 +589,8 @@ struct PIMOfflineWriteQueueTests {
         }
         #expect(retrySummary == PIMOfflineWriteReplaySummary(succeededCount: 1, deferredCount: 0, conflictCount: 0))
         #expect(try await queue.conflicts(for: source.id).isEmpty)
-        #expect(transport.requests[2].value(forHTTPHeaderField: "If-Match") == "\"etag-9\"")
+        #expect(transport.requests[2].value(forHTTPHeaderField: "If-Match") == "\"etag-1\"")
+        #expect(transport.requests[4].value(forHTTPHeaderField: "If-Match") == "\"etag-9\"")
         let finalStored = try await eventStore.events(for: source.id, collectionID: collection.id)
         #expect(finalStored.first?.summary == "My Important Local Edit")
         #expect(finalStored.first?.providerVersion == "\"etag-10\"")
@@ -780,12 +795,13 @@ struct PIMOfflineWriteQueueTests {
         // Step 1: initial create fails offline.
         // Step 2: replay pass 1 create succeeds (201 + etag-1).
         // Step 3: replay pass 1 update defers offline -> pass 1 stops.
-        // Step 4: after restart, pass 2 update succeeds (204 + etag-2).
-        // Step 5: pass 2 delete succeeds (204).
+        // Steps 4-5: after restart, pass 2 reads the event and the update succeeds (204 + etag-2).
+        // Step 6: pass 2 delete succeeds (204).
         let transport = ScriptedTransport(steps: [
             .error(URLError(.notConnectedToInternet)),
             .response(201, headers: ["ETag": "\"etag-1\""]),
             .error(URLError(.networkConnectionLost)),
+            .stored(byRequest: 1, etag: "\"etag-1\""),
             .response(204, headers: ["ETag": "\"etag-2\""]),
             .response(204),
         ])
@@ -869,8 +885,8 @@ struct PIMOfflineWriteQueueTests {
         #expect(pass2 == PIMOfflineWriteReplaySummary(succeededCount: 2, deferredCount: 0, conflictCount: 0))
         #expect(try await queue2.pendingWriteCount(for: source.id) == 0)
 
-        let updateReq = transport.requests[3]
-        let deleteReq = transport.requests[4]
+        let updateReq = transport.requests[4]
+        let deleteReq = transport.requests[5]
         #expect(updateReq.httpMethod == "PUT")
         #expect(updateReq.url?.absoluteString == serverHref)
         #expect(updateReq.value(forHTTPHeaderField: "If-Match") == "\"etag-1\"")
@@ -925,7 +941,8 @@ struct PIMOfflineWriteQueueTests {
                 200,
                 body: #"{"id":"srv-origin-42","etag":"\"t-1\"","title":"Buy milk","status":"needsAction","due":"2026-12-12T00:00:00.000Z"}"#
             ),
-            .error(URLError(.timedOut)),
+            // A timed-out create would wait for the user instead (PIMLostResponseTests).
+            .error(URLError(.notConnectedToInternet)),
             .response(
                 200,
                 body: #"{"id":"srv-dest-99","etag":"\"t-2\"","title":"Buy milk","status":"needsAction"}"#
@@ -1367,7 +1384,7 @@ struct PIMOfflineWriteQueueTests {
             for: source.credentialAccount ?? source.id
         )
 
-        let existing = PIMTask(
+        var existing = PIMTask(
             id: PIMTask.makeID(collectionID: listA.id, providerItemKey: "https://dav.example.com/tasks/a/orig.ics"),
             sourceID: source.id,
             collectionID: listA.id,
@@ -1376,6 +1393,7 @@ struct PIMOfflineWriteQueueTests {
             uid: "orig@brev",
             title: "Ship report"
         )
+        existing.rawPayload = PIMTaskICSWriter.vcalendar(for: existing)
         try await taskStore.saveTasks([existing], for: source.id, collectionID: listA.id)
 
         let transport = ScriptedTransport(steps: [
@@ -1384,6 +1402,7 @@ struct PIMOfflineWriteQueueTests {
             .response(204), // Pass 1 A->B DELETE in A
             .error(URLError(.timedOut)), // Pass 1 rename in B defers
             .error(URLError(.notConnectedToInternet)), // Offline B->C evicts B
+            .stored(byRequest: 1, etag: "\"b-etag-1\""), // Pass 2 rename reads the task in B
             .response(204, headers: ["ETag": "\"b-etag-2\""]), // Pass 2 rename PUT in B
             .response(201, headers: ["ETag": "\"c-etag-1\""]), // Pass 2 B->C PUT in C
             .response(204), // Pass 2 B->C DELETE in B
@@ -1432,14 +1451,14 @@ struct PIMOfflineWriteQueueTests {
         let pass2 = await replayer.replayPendingWrites(for: source.id)
         #expect(pass2 == PIMOfflineWriteReplaySummary(succeededCount: 2, deferredCount: 0, conflictCount: 0))
 
-        let renamePUT = transport.requests[5]
+        let renamePUT = transport.requests[6]
         #expect(renamePUT.httpMethod == "PUT")
         let renameICS = try #require(renamePUT.httpBody.flatMap { String(data: $0, encoding: .utf8) })
         #expect(renameICS.contains("UID:\(canonicalBUID)"))
         #expect(!renameICS.contains("UID:\(optimisticUID)"))
         #expect(renameICS.contains("SUMMARY:Ship final report"))
 
-        let createCPUT = transport.requests[6]
+        let createCPUT = transport.requests[7]
         #expect(createCPUT.httpMethod == "PUT")
         let createCICS = try #require(createCPUT.httpBody.flatMap { String(data: $0, encoding: .utf8) })
         #expect(createCICS.contains("SUMMARY:Ship final report"))
@@ -1592,7 +1611,7 @@ struct PIMOfflineWriteQueueTests {
             for: source.credentialAccount ?? source.id
         )
 
-        let existing = PIMTask(
+        var existing = PIMTask(
             id: PIMTask.makeID(collectionID: listA.id, providerItemKey: "https://dav.example.com/tasks/a/orig.ics"),
             sourceID: source.id,
             collectionID: listA.id,
@@ -1602,6 +1621,7 @@ struct PIMOfflineWriteQueueTests {
             title: "File taxes",
             status: .needsAction
         )
+        existing.rawPayload = PIMTaskICSWriter.vcalendar(for: existing)
         try await taskStore.saveTasks([existing], for: source.id, collectionID: listA.id)
 
         // 1. Explicit status change to `.inProcess` on B->C after deferred completion in B.
@@ -1611,6 +1631,7 @@ struct PIMOfflineWriteQueueTests {
             .response(204), // Pass 1 A->B DELETE in A
             .error(URLError(.timedOut)), // Pass 1 deferred completion in B
             .error(URLError(.notConnectedToInternet)), // Offline explicit `.inProcess` B->C move queues
+            .stored(byRequest: 1, etag: "\"b-1\""),
             .response(204, headers: ["ETag": "\"b-2\""]), // Pass 2 completion PUT in B
             .response(201, headers: ["ETag": "\"c-1\""]), // Pass 2 B->C PUT in C
             .response(204), // Pass 2 B->C DELETE in B
@@ -1656,7 +1677,7 @@ struct PIMOfflineWriteQueueTests {
         #expect(pass2 == PIMOfflineWriteReplaySummary(succeededCount: 2, deferredCount: 0, conflictCount: 0))
 
         let createCICS = try #require(
-            transport1.requests[6].httpBody.flatMap { String(data: $0, encoding: .utf8) }
+            transport1.requests[7].httpBody.flatMap { String(data: $0, encoding: .utf8) }
         )
         #expect(createCICS.contains("STATUS:IN-PROCESS"))
         #expect(!createCICS.contains("COMPLETED:"))
@@ -1678,6 +1699,7 @@ struct PIMOfflineWriteQueueTests {
             .response(204),
             .error(URLError(.timedOut)),
             .error(URLError(.notConnectedToInternet)),
+            .stored(byRequest: 1, etag: "\"b-1\""),
             .response(204, headers: ["ETag": "\"b-2\""]),
             .response(201, headers: ["ETag": "\"c-1\""]),
             .response(204),
@@ -1719,7 +1741,7 @@ struct PIMOfflineWriteQueueTests {
         #expect(purePass2 == PIMOfflineWriteReplaySummary(succeededCount: 2, deferredCount: 0, conflictCount: 0))
 
         let pureCICS = try #require(
-            transport2.requests[6].httpBody.flatMap { String(data: $0, encoding: .utf8) }
+            transport2.requests[7].httpBody.flatMap { String(data: $0, encoding: .utf8) }
         )
         #expect(pureCICS.contains("STATUS:COMPLETED"))
         #expect(pureCICS.contains("COMPLETED:"))

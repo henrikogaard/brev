@@ -91,10 +91,12 @@ struct CalendarEditingModelTests {
             case delete(PIMEvent, PIMCollection.ID)
             case updateOccurrence(PIMEvent, Date, PIMEvent, PIMCollection.ID)
             case deleteOccurrence(Date, PIMEvent, PIMCollection.ID)
+            case move(PIMEvent, from: PIMCollection.ID, to: PIMCollection.ID)
         }
 
         private(set) var calls: [Call] = []
         var rejectCreate = false
+        var moveError: PIMEventWriteService.WriteError?
         var offlineWriteQueue: PIMOfflineWriteQueue?
         var onReplay: (@Sendable (PIMSource.ID) async -> PIMOfflineWriteReplaySummary)?
 
@@ -131,6 +133,18 @@ struct CalendarEditingModelTests {
             source: PIMSource
         ) async throws {
             calls.append(.delete(event, collection.id))
+        }
+
+        func move(
+            _ event: PIMEvent,
+            from origin: PIMCollection,
+            source: PIMSource,
+            to target: PIMCollection,
+            targetSource: PIMSource
+        ) async throws -> PIMEvent {
+            calls.append(.move(event, from: origin.id, to: target.id))
+            if let moveError { throw moveError }
+            return event
         }
 
         func updateOccurrence(
@@ -405,107 +419,60 @@ struct CalendarEditingModelTests {
         #expect(writer.calls.count == 1)
     }
 
-    @Test("a moved event is created in the target then deleted from the source")
-    func saveMoves() async throws {
+    @Test("another calendar moves the event as it is stored, with the edit", arguments: [nil, CalendarRecurringEditScope.series])
+    func saveMoves(scope: CalendarRecurringEditScope?) async throws {
         let (model, writer) = try await makeModel(
-            sources: [Self.source(id: "s1")],
-            collections: [
-                "s1": [
-                    Self.collection(id: "c1", sourceID: "s1"),
-                    Self.collection(id: "c2", sourceID: "s1"),
-                ],
-            ]
-        )
-        await model.load()
-        var draft = CalendarEventDraft(
-            event: Self.event(collectionID: "c1")
-        )
-        draft.targetCollectionID = "c2"
-
-        _ = try await model.save(draft)
-
-        #expect(writer.calls.count == 2)
-        guard case .create(let created, let createCollection) =
-            writer.calls[0],
-            case .delete(let deleted, let deleteCollection) =
-            writer.calls[1]
-        else {
-            Issue.record("expected create(c2) then delete(c1)")
-            return
-        }
-        #expect(createCollection == "c2")
-        #expect(deleteCollection == "c1")
-        // The UID survives the move; the provider key does not.
-        #expect(created.uid == "uid-e1@brev")
-        #expect(deleted.providerItemKey == "e1")
-    }
-
-    @Test("a move to Google re-requests the conference instead of losing it")
-    func moveToGoogleReRequestsConference() async throws {
-        let (model, writer) = try await makeModel(
-            sources: [
-                Self.source(id: "s1", provider: .calDAV),
-                Self.source(id: "g1", provider: .google),
-            ],
+            sources: [Self.source(id: "s1"), Self.source(id: "g1", provider: .google)],
             collections: [
                 "s1": [Self.collection(id: "c1", sourceID: "s1")],
                 "g1": [Self.collection(id: "gc1", sourceID: "g1")],
             ]
         )
         await model.load()
-        var event = Self.event(collectionID: "c1")
-        event.conference = PIMConference(
-            kind: .meet,
-            providerKey: "hangoutsMeet",
-            joinURL: "https://meet.google.com/old",
-            status: .success
-        )
+        var event = Self.event(collectionID: "c1", recurrenceRule: scope == nil ? nil : Self.dailyRule())
+        event.providerVersion = "version-1"
+        event.rawPayload = "BEGIN:VCALENDAR"
+        event.conference = PIMConference(kind: .other, name: "Zoom", joinURL: "https://zoom.us/j/9", status: .success)
         var draft = CalendarEventDraft(event: event)
         draft.targetCollectionID = "gc1"
+        draft.summary = "Renamed"
 
-        _ = try await model.save(draft)
+        _ = try await model.save(draft, scope: scope)
 
-        guard case .create(let created, _) = writer.calls.first else {
-            Issue.record("expected a create into the Google target")
+        guard case .move(let moved, let origin, let target) = writer.calls.first, writer.calls.count == 1 else {
+            Issue.record("expected one move, and no create or delete of its own")
             return
         }
-        // The old Meet link cannot ride along on a Google create —
-        // the record asks for a fresh conference instead.
-        #expect(created.conference?.isCreationRequest == true)
-        #expect(created.conference?.status == .pending)
-        #expect(created.conference?.joinURL == nil)
+        #expect(origin == "c1")
+        #expect(target == "gc1")
+        // The writer needs all of this to carry over what the draft does not show.
+        #expect(moved.sourceID == "s1")
+        #expect(moved.collectionID == "c1")
+        #expect(moved.providerItemKey == "e1")
+        #expect(moved.providerVersion == "version-1")
+        #expect(moved.uid == "uid-e1@brev")
+        #expect(moved.rawPayload == "BEGIN:VCALENDAR")
+        #expect(moved.conference == event.conference)
+        #expect(moved.summary == "Renamed")
     }
 
-    @Test("a move between CalDAV calendars keeps the synced conference")
-    func moveToDAVKeepsConference() async throws {
+    @Test("a refused move changes nothing and says why")
+    func refusedMove() async throws {
         let (model, writer) = try await makeModel(
-            sources: [Self.source(id: "s1", provider: .calDAV)],
-            collections: [
-                "s1": [
-                    Self.collection(id: "c1", sourceID: "s1"),
-                    Self.collection(id: "c2", sourceID: "s1"),
-                ],
-            ]
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [
+                Self.collection(id: "c1", sourceID: "s1"), Self.collection(id: "c2", sourceID: "s1"),
+            ]]
         )
         await model.load()
-        var event = Self.event(collectionID: "c1")
-        event.conference = PIMConference(
-            kind: .other,
-            name: "Zoom",
-            joinURL: "https://zoom.us/j/9",
-            status: .success
-        )
-        var draft = CalendarEventDraft(event: event)
+        writer.moveError = .moveLosesOccurrences
+        var draft = CalendarEventDraft(event: Self.event(collectionID: "c1", recurrenceRule: Self.dailyRule()))
         draft.targetCollectionID = "c2"
-
-        _ = try await model.save(draft)
-
-        guard case .create(let created, _) = writer.calls.first else {
-            Issue.record("expected a create into the DAV target")
-            return
+        await #expect(throws: PIMEventWriteService.WriteError.moveLosesOccurrences) {
+            try await model.save(draft, scope: .series)
         }
-        #expect(created.conference?.joinURL == "https://zoom.us/j/9")
-        #expect(created.conference?.isCreationRequest == false)
+        #expect(writer.calls.count == 1)
+        #expect(model.lastError?.contains("changed or deleted") == true)
     }
 
     @Test("future scope at the first occurrence updates the original series")
@@ -631,12 +598,11 @@ struct CalendarEditingModelTests {
             ]
         )
         await model.load()
+        let master = Self.series(start: Self.fixedNow, rule: "FREQ=DAILY")
 
         try await model.delete(
-            Self.event(
-                collectionID: "c1",
-                recurrenceRule: Self.dailyRule()
-            ),
+            master,
+            occurrence: Self.occurrence(2, of: master),
             scope: .future
         )
 
@@ -645,13 +611,196 @@ struct CalendarEditingModelTests {
             Issue.record("expected a truncating update call")
             return
         }
-        let expectedUntil = Calendar.current.date(
-            byAdding: .day,
-            value: -1,
-            to: Self.fixedNow
-        )
-        #expect(truncated.recurrenceRule?.until == expectedUntil)
+        #expect(Self.starts(of: truncated) == [0, 1].map { Self.day($0) })
         #expect(writer.calls.count == 1)
+    }
+
+    @Test("future delete at the first occurrence deletes the series", arguments: [false, true])
+    func deleteFutureFromFirst(earlierSlotExcluded: Bool) async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]]
+        )
+        await model.load()
+        // Deleting the first occurrence on its own leaves only an EXDATE
+        // before the second, so nothing survives from there either.
+        let master = Self.series(
+            start: Self.fixedNow,
+            rule: "FREQ=DAILY;COUNT=5",
+            excluding: earlierSlotExcluded ? [0] : []
+        )
+        let first = try #require(Self.project(master).first)
+
+        try await model.delete(master, occurrence: first, scope: .future)
+
+        #expect(first.start == Self.day(earlierSlotExcluded ? 1 : 0))
+        #expect(writer.calls == [.delete(master, "c1")])
+    }
+
+    @Test("splitting a counted series keeps its total", arguments: [
+        (split: 2, excluded: [Int](), kept: [0, 1], added: [2, 3, 4]),
+        // An EXDATE slot still uses one of the five repeats.
+        (split: 2, excluded: [1], kept: [0], added: [2, 3, 4]),
+        (split: 4, excluded: [], kept: [0, 1, 2, 3], added: [4]),
+    ])
+    func splitCountedSeries(split: Int, excluded: [Int], kept: [Int], added: [Int]) async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]]
+        )
+        await model.load()
+        let master = Self.series(
+            start: Self.fixedNow,
+            rule: "FREQ=DAILY;COUNT=5",
+            excluding: excluded
+        )
+        var draft = try CalendarEventDraft(occurrence: Self.occurrence(split, of: master))
+        draft.summary = "Renamed"
+
+        _ = try await model.save(draft, scope: .future)
+
+        try #require(writer.calls.count == 2)
+        guard case .create(let newSeries, _) = writer.calls[0],
+              case .update(let truncated, _) = writer.calls[1]
+        else {
+            Issue.record("expected create(series) then update(master)")
+            return
+        }
+        #expect(Self.starts(of: truncated) == kept.map { Self.day($0) })
+        #expect(Self.starts(of: newSeries) == added.map { Self.day($0) })
+    }
+
+    @Test("a repeat count changed in the editor applies to the new series as entered")
+    func splitWithEditedCount() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]]
+        )
+        await model.load()
+        let master = Self.series(start: Self.fixedNow, rule: "FREQ=DAILY;COUNT=5")
+        var draft = try CalendarEventDraft(occurrence: Self.occurrence(2, of: master))
+        draft.repeatCount = 8
+
+        _ = try await model.save(draft, scope: .future)
+
+        guard case .create(let newSeries, _) = writer.calls.first else {
+            Issue.record("expected the new series first")
+            return
+        }
+        #expect(newSeries.recurrenceRule?.count == 8)
+    }
+
+    @Test("splitting after only excluded slots removes the empty original")
+    func splitWithNothingBefore() async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]]
+        )
+        await model.load()
+        let master = Self.series(
+            start: Self.fixedNow,
+            rule: "FREQ=DAILY;COUNT=5",
+            excluding: [0]
+        )
+        let draft = try CalendarEventDraft(occurrence: Self.occurrence(1, of: master))
+
+        let created = try await model.save(draft, scope: .future)
+
+        #expect(created.recurrenceRule?.count == 4)
+        #expect(writer.calls == [.create(created, "c1"), .delete(master, "c1")])
+    }
+
+    /// The day before each split has 25 hours, first in the US and then in
+    /// Europe. Local arithmetic on a UTC-midnight date lands a day early.
+    @Test("all-day series keep the day before the split across a clock change", arguments: [
+        "2026-10-31T00:00:00Z",
+        "2026-10-24T00:00:00Z",
+    ])
+    func splitAllDaySeries(start: String) async throws {
+        let (model, writer) = try await makeModel(
+            sources: [Self.source(id: "s1")],
+            collections: ["s1": [Self.collection(id: "c1", sourceID: "s1")]]
+        )
+        await model.load()
+        let firstDay = try Date(start, strategy: .iso8601)
+        let master = Self.series(start: firstDay, rule: "FREQ=DAILY;COUNT=5", isAllDay: true)
+        let third = try Self.occurrence(2, of: master)
+
+        _ = try await model.save(CalendarEventDraft(occurrence: third), scope: .future)
+        try await model.delete(master, occurrence: third, scope: .future)
+
+        try #require(writer.calls.count == 3)
+        guard case .create(let newSeries, _) = writer.calls[0],
+              case .update(let split, _) = writer.calls[1],
+              case .update(let truncated, _) = writer.calls[2]
+        else {
+            Issue.record("expected create, update, then a truncating update")
+            return
+        }
+        #expect(Self.starts(of: newSeries) == [2, 3, 4].map { Self.day($0, from: firstDay) })
+        #expect(Self.starts(of: split) == [0, 1].map { Self.day($0, from: firstDay) })
+        #expect(Self.starts(of: truncated) == [0, 1].map { Self.day($0, from: firstDay) })
+    }
+
+    // MARK: - Series fixtures
+
+    private static func day(_ offset: Int, from start: Date = fixedNow) -> Date {
+        start.addingTimeInterval(TimeInterval(offset) * 86400)
+    }
+
+    /// A synced daily series carrying the lossless metadata a provider sends.
+    private static func series(
+        start: Date,
+        rule: String,
+        excluding excluded: [Int] = [],
+        isAllDay: Bool = false
+    ) -> PIMEvent {
+        let basis: PIMRecurrenceDescriptor.StartBasis = isAllDay ? .dateOnly : .utc
+        return PIMEvent(
+            id: "series",
+            sourceID: "s1",
+            collectionID: "c1",
+            providerItemKey: "https://dav.example.com/calendars/work/series.ics",
+            providerVersion: "\"etag-1\"",
+            uid: "series@example.com",
+            summary: "Standup",
+            start: start,
+            end: start.addingTimeInterval(isAllDay ? 86400 : 1800),
+            isAllDay: isAllDay,
+            recurrenceRule: ICSParser.parseRecurrenceRule(rule),
+            syncedAt: fixedNow,
+            recurrenceDescriptor: PIMRecurrenceDescriptor(
+                rrules: [rule],
+                hasExDate: !excluded.isEmpty,
+                exdates: excluded.map {
+                    PIMEventICSWriter.exdateDescriptorBody(for: day($0, from: start), basis: basis)
+                },
+                startBasis: basis
+            )
+        )
+    }
+
+    /// Projects the series as stored after the write service rebuilds its RRULE.
+    private static func project(_ event: PIMEvent) -> [PIMEventOccurrence] {
+        var stored = event
+        if let rule = event.recurrenceRule {
+            stored.recurrenceDescriptor?.rrules = [
+                PIMEventICSWriter.rruleValue(for: rule, isAllDay: event.isAllDay),
+            ]
+        }
+        return PIMOccurrenceProjector.project(
+            [stored],
+            in: DateInterval(start: day(-10, from: event.start ?? fixedNow), duration: 60 * 86400)
+        ).occurrences
+    }
+
+    private static func starts(of event: PIMEvent) -> [Date] {
+        project(event).compactMap(\.start)
+    }
+
+    /// The projected row for one daily slot, as the calendar presents it.
+    private static func occurrence(_ slot: Int, of event: PIMEvent) throws -> PIMEventOccurrence {
+        try #require(project(event).first { $0.start == day(slot, from: event.start ?? fixedNow) })
     }
 
     @Test("Moving one occurrence requires its original calendar to remain writable")
@@ -940,7 +1089,7 @@ struct CalendarEditingModelTests {
         #expect(model.conflicts.count == 1)
         #expect(model.hasConflicts)
 
-        await model.discardConflict(model.conflicts[0])
+        await model.discardConflict(model.conflicts[0], restoringWith: nil)
         #expect(model.conflicts.isEmpty)
         #expect(!model.hasConflicts)
     }

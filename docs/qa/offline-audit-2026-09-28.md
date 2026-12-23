@@ -4,6 +4,10 @@
 Evidence is code paths, not device runs; the device legs live in the
 QA matrix.
 
+**Superseded in part:** Calendar, Contacts and Tasks gained an offline write
+queue after this audit. See [the calendar and contacts design](../design/calendar-contacts-tasks.md)
+for current behavior.
+
 ## What works offline today
 
 | Capability | Mechanism | Where |

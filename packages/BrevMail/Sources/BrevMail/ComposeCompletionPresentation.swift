@@ -18,16 +18,38 @@ enum ComposeCompletionFeedback: Equatable, Sendable {
     case topStatus(MailRootStatus)
     /// Ephemeral bottom toast (benign success).
     case toast(message: String, tone: MailRootStatus.Tone)
+    /// A toast now and the top rail after it: while offline the rail shows only
+    /// the offline status, and a failed refresh can replace what it shows.
+    case toastAndTopStatus(MailRootStatus)
 }
 
 enum ComposeCompletionPresentation {
     static var draftSavedMessage: String { String(localized: "Draft saved.", bundle: .module) }
+
+    /// Told in the top rail, where it stays: the save itself succeeded and shows its own toast.
+    static var draftKeptSeparatelyStatus: MailRootStatus {
+        MailRootStatus(
+            message: String(
+                localized: "A draft has another version on the server, probably from another app. Brev saved your text as a separate draft and left the other version unchanged.",
+                bundle: .module
+            ),
+            tone: .warning
+        )
+    }
 
     /// Maps a compose completion to rail or toast feedback.
     static func feedback(for completion: ComposeCompletion) -> ComposeCompletionFeedback? {
         switch completion {
         case .savedDraft:
             return .toast(message: draftSavedMessage, tone: .success)
+        case .keptDraftOnDevice:
+            return .toastAndTopStatus(MailRootStatus(
+                message: String(
+                    localized: "The draft is stored on this device and not uploaded yet. Open it from Drafts and save it again to upload it.",
+                    bundle: .module
+                ),
+                tone: .warning
+            ))
         case .sentMessage(_, let result, _):
             if result.warnings.contains(.sentCopyAppendFailed) {
                 return .topStatus(MailRootStatus(

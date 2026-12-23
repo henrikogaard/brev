@@ -387,6 +387,16 @@ final class MacComposeToolbarDelegate: NSObject, NSToolbarDelegate {
 
 @MainActor
 final class MacMailAuxiliaryWindow: NSWindow {
+    /// A compose with edits answers "not yet" and closes itself once its draft
+    /// is saved. `NSWindow` would beep at that answer as if closing had failed.
+    override func performClose(_ sender: Any?) {
+        guard attachedSheet == nil, toolbar?.delegate is MacComposeToolbarDelegate, let delegate else {
+            super.performClose(sender)
+            return
+        }
+        if delegate.windowShouldClose?(self) ?? true { close() }
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard event.type == .keyDown,
               event.keyCode == 36,
@@ -410,7 +420,7 @@ final class MacMailAuxiliaryWindow: NSWindow {
 enum MacMailAuxiliaryWindowCloseRouting {
     /// Returns `true` when the window may close now. When the content
     /// registered a close action, that action runs first and its answer
-    /// decides; a refusal keeps the window open, and AppKit beeps.
+    /// decides; a refusal keeps the window open.
     /// - Parameter reason: Passed on to the content's close action.
     @MainActor
     static func shouldCloseWindow(
@@ -589,15 +599,15 @@ struct MacMailAuxiliaryWindowPresenter: NSViewRepresentable {
             closeWindow(updateBinding: false)
         }
 
-        /// A compose window asks the compose to close itself, so a dirty draft
-        /// is saved before the window and its editor are torn down.
+        /// A compose window asks the compose to close itself. A dirty draft is
+        /// saved first: the window stays open meanwhile, and closes through
+        /// `onClose` only when that save succeeds.
         func windowShouldClose(_ sender: NSWindow) -> Bool {
             guard sender === window else { return true }
             // When the compose agrees, it has already closed this window through
             // `onClose` → `closeWindow`, which clears the delegate. Returning
             // `true` then lets `performClose:` call `close()` a second time on
-            // the closed window; that is a harmless no-op. Returning `false`
-            // instead would make AppKit beep on every close.
+            // the closed window; that is a harmless no-op.
             return MacMailAuxiliaryWindowCloseRouting.shouldCloseWindow(
                 routingTo: composeToolbarDelegate?.windowCloseAction
             )

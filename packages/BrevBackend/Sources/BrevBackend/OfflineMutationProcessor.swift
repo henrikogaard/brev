@@ -25,9 +25,11 @@ public protocol MutationApplying: Sendable {
     func apply(_ mutation: PendingMutation) async throws
 }
 
-/// The provider cannot establish whether an outbound message was delivered.
 enum MutationReplayError: Error {
+    /// The provider cannot establish whether a message was delivered or copied.
     case deliveryUncertain
+    /// The other messages are done. Repeating them would create duplicates.
+    case partiallyApplied(remainingMessageIDs: [String], underlying: any Error)
 }
 
 // MARK: - Result
@@ -120,7 +122,18 @@ public actor OfflineMutationProcessor {
 
             do {
                 if mutation.deliveryHeldForReview == true { throw MutationReplayError.deliveryUncertain }
-                try await applier.apply(mutation)
+                if case .copy = mutation.kind {
+                    // Quitting during a copy leaves its outcome unknown too.
+                    var held = mutation
+                    held.deliveryHeldForReview = true
+                    try await queue.update(held)
+                }
+                do {
+                    try await applier.apply(mutation)
+                } catch MutationReplayError.partiallyApplied(let remaining, let underlying) {
+                    mutation.messageIDs = remaining
+                    throw underlying
+                }
                 try await queue.remove(id: mutation.id)
                 result.succeeded.append(mutation)
             } catch MutationReplayError.deliveryUncertain {
@@ -131,9 +144,7 @@ public actor OfflineMutationProcessor {
                 let conflict = MutationConflict(
                     mutation: mutation,
                     reason: .deliveryUncertain,
-                    message: String(
-                        localized: "The message may have been delivered. Check Sent before retrying.", bundle: .module
-                    )
+                    message: uncertainOutcomeMessage(for: mutation)
                 )
                 try await record(conflict)
                 result.conflicts.append(conflict)
@@ -149,8 +160,10 @@ public actor OfflineMutationProcessor {
                     let conflict = MutationConflict(
                         mutation: mutation,
                         reason: .retriesExhausted,
-                        message: "Gave up after \(mutation.attempt) attempts: "
-                            + error.userFacingMessage
+                        message: String(
+                            localized: "Gave up after \(mutation.attempt) attempts: \(error.localizedDescription)",
+                            bundle: .module
+                        )
                     )
                     try await record(conflict)
                     result.conflicts.append(conflict)
@@ -165,7 +178,10 @@ public actor OfflineMutationProcessor {
                     let conflict = MutationConflict(
                         mutation: mutation,
                         reason: .retriesExhausted,
-                        message: "Gave up after \(mutation.attempt) attempts."
+                        message: String(
+                            localized: "Gave up after \(mutation.attempt) attempts.",
+                            bundle: .module
+                        )
                     )
                     try await record(conflict)
                     result.conflicts.append(conflict)
@@ -176,6 +192,11 @@ public actor OfflineMutationProcessor {
             }
         }
         return result
+    }
+
+    private func uncertainOutcomeMessage(for mutation: PendingMutation) -> String {
+        if case .copy = mutation.kind { return IMAPCopyOutcomeUnknownError().localizedDescription }
+        return String(localized: "The message may have been delivered. Check Sent before retrying.", bundle: .module)
     }
 
     private func record(_ conflict: MutationConflict) async throws {
@@ -204,48 +225,30 @@ public actor OfflineMutationProcessor {
             return MutationConflict(
                 mutation: mutation,
                 reason: .targetMissing,
-                message: "The item no longer exists on the server (\(id))."
+                message: String(localized: "The item no longer exists on the server (\(id)).", bundle: .module)
             )
-        case .permissionDenied(let message):
+        case .permissionDenied:
             return MutationConflict(
                 mutation: mutation,
                 reason: .rejectedByServer,
-                message: message
+                message: error.localizedDescription
             )
         case .quotaExceeded:
             return MutationConflict(
                 mutation: mutation,
                 reason: .rejectedByServer,
-                message: "The server rejected the change: quota exceeded."
+                message: String(localized: "The server rejected the change: quota exceeded.", bundle: .module)
             )
         case .notSupported:
             return MutationConflict(
                 mutation: mutation,
                 reason: .rejectedByServer,
-                message: "This backend does not support the requested change."
+                message: String(localized: "This account does not support the requested change.", bundle: .module)
             )
         case .notConnected, .authenticationRequired, .rateLimited, .network,
              .credentialStoreUnavailable, .backendSpecific:
             // Transient — worth retrying when connectivity/auth/Keychain recovers.
             return nil
-        }
-    }
-}
-
-private extension MailBackendError {
-    /// A short, user-safe description for conflict messages.
-    var userFacingMessage: String {
-        switch self {
-        case .notConnected: return "not connected"
-        case .authenticationRequired: return "authentication required"
-        case .notSupported: return "not supported"
-        case .notFound(let id): return "not found (\(id))"
-        case .permissionDenied(let message): return message
-        case .quotaExceeded: return "quota exceeded"
-        case .rateLimited: return "rate limited"
-        case .network(let underlying): return underlying
-        case .credentialStoreUnavailable: return "credential store unavailable"
-        case .backendSpecific(let message): return message
         }
     }
 }

@@ -29,6 +29,14 @@ struct AboutSectionPresentationTests {
         #expect(AboutSectionPresentation.repositoryURL.absoluteString == "https://github.com/henrikogaard/brev")
     }
 
+    @Test("The Mac app carries Sparkle's licence and its bundled notices")
+    func sparkleLicenseIsBundled() throws {
+        let license = try #require(AboutSectionPresentation.sparkleLicense)
+        for notice in ["Andy Matuschak", "bsdiff 4.3", "sais-lite", "Orson Peters", "Mark Hamlin"] {
+            #expect(license.contains(notice), "Missing notice: \(notice)")
+        }
+    }
+
     @Test("About version ignores Xcode xctest runner bundle metadata")
     func aboutVersionIgnoresXCTestRunnerMetadata() {
         let xctestVersion = AboutSectionPresentation.displayVersion(

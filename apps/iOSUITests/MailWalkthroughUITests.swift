@@ -312,15 +312,25 @@ final class MailWalkthroughUITests: XCTestCase {
 
         let nameless: XCUIAccessibilityAuditType = [.elementDetection, .sufficientElementDescription, .trait]
         var findings: [String] = []
-        try app.performAccessibilityAudit(for: .all) { issue in
-            let element = issue.element.map { "'\($0.label)' \($0.frame)" } ?? "no element"
-            let finding = "\(issue.compactDescription) | \(issue.detailedDescription) | \(element)"
-            findings.append(finding)
-            if nameless.contains(issue.auditType), !Self.isFalseAlarm(issue) {
-                self.unnamedElements.append("\(name): \(finding)")
+        var unnamed: [String] = []
+        func audit() throws {
+            findings = []
+            unnamed = []
+            try app.performAccessibilityAudit(for: .all) { issue in
+                let element = issue.element.map { "'\($0.label)' \($0.frame)" } ?? "no element"
+                let finding = "\(issue.compactDescription) | \(issue.detailedDescription) | \(element)"
+                findings.append(finding)
+                if nameless.contains(issue.auditType), !Self.isFalseAlarm(issue) { unnamed.append("\(name): \(finding)") }
+                return true
             }
-            return true
         }
+        do {
+            try audit()
+        } catch {
+            // On a busy runner the audit can hit its own time limit.
+            try audit()
+        }
+        unnamedElements += unnamed
         attach(XCTAttachment(string: findings.joined(separator: "\n")), name: "\(name).audit")
     }
 

@@ -227,10 +227,13 @@ public enum ICSParser {
         // ── Step 2: collect each VEVENT block's properties ───────────────────
         var blocks: [[Property]] = []
         var inEvent = false
+        // An alarm has its own DESCRIPTION, ATTACH and DURATION. Only its TRIGGER describes the event.
+        var nestedDepth = 0
         var props: [Property] = []
         for line in lines {
             if line == "BEGIN:VEVENT" {
                 inEvent = true
+                nestedDepth = 0
                 props.removeAll()
                 continue
             }
@@ -242,7 +245,8 @@ public enum ICSParser {
                 continue
             }
             if inEvent, let parsed = parseProperty(line) {
-                props.append(parsed)
+                nestedDepth += parsed.nestingChange
+                if parsed.nestingChange == 0, nestedDepth == 0 || parsed.name == "TRIGGER" { props.append(parsed) }
             }
         }
 
@@ -268,6 +272,10 @@ public enum ICSParser {
         let isAllDay = dtstart?.params["VALUE"]?.uppercased() == "DATE"
         let start = dtstart.flatMap { parseDate($0.value, isAllDay: isAllDay, tzid: $0.params["TZID"], tzOffsets: tzOffsets) }
         let end = dtend.flatMap { parseDate($0.value, isAllDay: isAllDay, tzid: $0.params["TZID"], tzOffsets: tzOffsets) }
+            ?? first("DURATION").flatMap { parseTriggerMinutes($0.value) }.flatMap { minutes in
+                // A trigger counts minutes before the start, so a duration comes back negated.
+                start?.addingTimeInterval(TimeInterval(-minutes * 60))
+            }
 
         let organizer = first("ORGANIZER").flatMap { parsePerson(params: $0.params, value: $0.value) }
         let attendees = props
@@ -467,16 +475,22 @@ public enum ICSParser {
 
     /// Parse every `VTODO` in the payload, in file order (#12).
     public static func parseTasks(from raw: String) -> [ParsedTask] {
+        parseTasks(from: raw, localTimeZone: localTimeZone)
+    }
+
+    static func parseTasks(from raw: String, localTimeZone: TimeZone) -> [ParsedTask] {
         let unfolded = unfold(raw)
         let lines = unfolded.components(separatedBy: .newlines).filter { !$0.isEmpty }
         let tzOffsets = parseTimezoneOffsets(from: lines)
 
         var blocks: [[Property]] = []
         var inTask = false
+        var nestedDepth = 0
         var props: [Property] = []
         for line in lines {
             if line == "BEGIN:VTODO" {
                 inTask = true
+                nestedDepth = 0
                 props.removeAll()
                 continue
             }
@@ -488,16 +502,18 @@ public enum ICSParser {
                 continue
             }
             if inTask, let parsed = parseProperty(line) {
-                props.append(parsed)
+                nestedDepth += parsed.nestingChange
+                if parsed.nestingChange == 0, nestedDepth == 0 || parsed.name == "TRIGGER" { props.append(parsed) }
             }
         }
-        return blocks.map { makeTask(from: $0, tzOffsets: tzOffsets) }
+        return blocks.map { makeTask(from: $0, tzOffsets: tzOffsets, localTimeZone: localTimeZone) }
     }
 
     /// Builds one `ParsedTask` from a single VTODO's property list.
     private static func makeTask(
         from props: [Property],
-        tzOffsets: [String: Int]
+        tzOffsets: [String: Int],
+        localTimeZone: TimeZone
     ) -> ParsedTask {
         func first(_ name: String) -> Property? {
             props.first { $0.name == name }
@@ -508,21 +524,15 @@ public enum ICSParser {
                     $0.value,
                     isAllDay: $0.params["VALUE"]?.uppercased() == "DATE",
                     tzid: $0.params["TZID"],
-                    tzOffsets: tzOffsets
+                    tzOffsets: tzOffsets,
+                    localTimeZone: localTimeZone
                 )
             }
         }
 
         let due = first("DUE")
         let dueIsDateOnly = due?.params["VALUE"]?.uppercased() == "DATE"
-        let parsedDue = due.flatMap {
-            parseDate(
-                $0.value,
-                isAllDay: dueIsDateOnly,
-                tzid: $0.params["TZID"],
-                tzOffsets: tzOffsets
-            )
-        }
+        let parsedDue = date("DUE")
         let parent = props.first {
             $0.name == "RELATED-TO"
                 && $0.params["RELTYPE"]?.uppercased() == "PARENT"
@@ -552,14 +562,7 @@ public enum ICSParser {
                 .filter { $0.name == "TRIGGER" }
                 .compactMap { parseTriggerMinutes($0.value) },
             recurrenceRule: first("RRULE").flatMap { parseRRule($0.value) },
-            recurrenceID: first("RECURRENCE-ID").flatMap {
-                parseDate(
-                    $0.value,
-                    isAllDay: $0.params["VALUE"]?.uppercased() == "DATE",
-                    tzid: $0.params["TZID"],
-                    tzOffsets: tzOffsets
-                )
-            },
+            recurrenceID: date("RECURRENCE-ID"),
             timeZoneIdentifier: due?.params["TZID"]
                 ?? first("DTSTART")?.params["TZID"]
         )
@@ -571,6 +574,14 @@ public enum ICSParser {
         let name: String
         let params: [String: String]
         let value: String
+
+        var nestingChange: Int {
+            switch name {
+            case "BEGIN": 1
+            case "END": -1
+            default: 0
+            }
+        }
     }
 
     private static func unfold(_ raw: String) -> String {
@@ -640,7 +651,7 @@ public enum ICSParser {
     /// minutes before the event. Returns `nil` for absolute-time triggers
     /// and unparseable values; positive (after-start) triggers keep their
     /// sign by returning a negative minute count.
-    private static func parseTriggerMinutes(_ raw: String) -> Int? {
+    static func parseTriggerMinutes(_ raw: String) -> Int? {
         var value = raw.trimmingCharacters(in: .whitespaces)
         var sign = 1
         if value.hasPrefix("-") {
@@ -763,11 +774,15 @@ public enum ICSParser {
 
     // MARK: - Date parsing
 
+    /// The zone of a time that names none. It stays the same while Brev runs, also when the device travels.
+    static let localTimeZone = TimeZone.current
+
     private static func parseDate(
         _ raw: String,
         isAllDay: Bool,
         tzid: String?,
-        tzOffsets: [String: Int]
+        tzOffsets: [String: Int],
+        localTimeZone: TimeZone = ICSParser.localTimeZone
     ) -> Date? {
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
 
@@ -783,7 +798,7 @@ public enum ICSParser {
         // TZID present → look it up in the parsed VTIMEZONE map, then
         // fall back to the named TimeZone identifier (covers IANA names
         // that appear in the file but were not accompanied by a
-        // VTIMEZONE block), and finally fall back to TimeZone.current.
+        // VTIMEZONE block), and finally fall back to the local time zone.
         if let tzid {
             // Interpret in the named IANA zone when possible so the offset is
             // correct for the event's own date (DST). Using a single fixed
@@ -798,11 +813,11 @@ public enum ICSParser {
                let zone = TimeZone(secondsFromGMT: offsetSeconds) {
                 return makeZoneFormatter(zone).date(from: trimmed)
             }
-            return floatingFormatter.date(from: trimmed)
+            return makeZoneFormatter(localTimeZone).date(from: trimmed)
         }
 
         // Floating time — treat as local.
-        return floatingFormatter.date(from: trimmed)
+        return makeZoneFormatter(localTimeZone).date(from: trimmed)
     }
 
     /// A `yyyyMMdd'T'HHmmss` formatter that interprets the value in `zone`,
@@ -831,14 +846,6 @@ public enum ICSParser {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
-        return formatter
-    }()
-
-    private static let floatingFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone.current
-        formatter.dateFormat = "yyyyMMdd'T'HHmmss"
         return formatter
     }()
 
@@ -881,7 +888,7 @@ public enum ICSParser {
                 if val.hasSuffix("Z") {
                     until = utcFormatter.date(from: val)
                 } else if val.contains("T") {
-                    until = floatingFormatter.date(from: val)
+                    until = makeZoneFormatter(localTimeZone).date(from: val)
                 } else {
                     until = dateOnlyFormatter.date(from: val)
                 }
