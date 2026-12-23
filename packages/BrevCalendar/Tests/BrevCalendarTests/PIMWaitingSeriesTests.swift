@@ -568,7 +568,8 @@ struct PIMWaitingSeriesTests {
         if !isMoved {
             // The user cannot change a date that the calendar has hidden. Google does not name it in the sync.
             let left = Self.titles(
-                after: decision == .retry ? first : nil, later, hidesDate: provider == .google && first == .delete
+                after: decision == .retry ? first : nil, later, provider: provider,
+                hidesDate: provider == .google && first == .delete
             )
             #expect(try await fixture.serverTitles() == left, name)
         }
@@ -583,7 +584,9 @@ struct PIMWaitingSeriesTests {
     }
 
     /// The titles of the dates that are left when every change reached the server.
-    private static func titles(after first: Change?, _ later: [Change], hidesDate: Bool) -> [String] {
+    private static func titles(
+        after first: Change?, _ later: [Change], provider: PIMSourceProvider, hidesDate: Bool
+    ) -> [String] {
         var changes = first.map { [(0, $0)] } ?? []
         var isShown = !hidesDate
         for (index, change) in later.enumerated() where isShown || ![.edit, .delete].contains(change) {
@@ -595,7 +598,10 @@ struct PIMWaitingSeriesTests {
         var isDeleted = false
         for (number, change) in changes {
             switch change {
-            case .rename: series = "Title \(number)"
+            case .rename:
+                series = "Title \(number)"
+                // Google gives a new title to a changed date too.
+                if provider == .google { date = nil }
             case .edit: (date, isDeleted) = ("Title \(number)", false)
             case .delete: (date, isDeleted) = (nil, true)
             case .remove: return []
@@ -987,10 +993,10 @@ struct PIMWaitingSeriesTests {
         try await fixture.apply(.edit, number: 0)
         await fixture.goOffline(offline)
         try await fixture.apply(.moveHour, number: 1)
-        let titles = try await fixture.shown()
-        // CalDAV objects are rewritten so that the change follows its date. Google keeps the time it had.
-        #expect(titles.count == (provider == .google ? 5 : 4))
-        #expect(titles.filter { $0 == "Title 0" }.count == 1)
+        // CalDAV objects are rewritten so that the change follows its date. Google drops the change, and Brev shows
+        // that once Google has the new time.
+        let titles = ["Standup", provider == .google ? "Standup" : "Title 0", "Standup", "Standup"]
+        if provider == .calDAV || !offline { #expect(try await fixture.shown() == titles) }
         await fixture.goOffline(false)
         _ = await fixture.events.replayPendingWrites(for: fixture.source.id)
         try await fixture.sync()
@@ -1133,6 +1139,21 @@ struct PIMWaitingSeriesTests {
             }
         }
 
+        /// What Google does with the changed and deleted dates of a series when the whole series changes. A new time
+        /// drops them all, so a deleted date comes back. Any other field reaches the changed dates too.
+        private func passOn(_ body: [String: Any], of id: String, before old: [String: Any]) {
+            func time(_ event: [String: Any]) -> NSDictionary? { event["start"] as? NSDictionary }
+            let hasNewTime = time(body) != nil && time(body) != time(old)
+            let fields = body.filter { !["start", "end", "recurrence"].contains($0.key) }
+            for (key, item) in items where item["recurringEventId"] as? String == id {
+                if hasNewTime {
+                    save(["status": "cancelled"], as: key)
+                } else if !isCancelled(key), !fields.isEmpty {
+                    save(item.merging(fields) { $1 }, as: key)
+                }
+            }
+        }
+
         /// An occurrence as its series gives it. An instance ID is the ID of the series and the start, in UTC.
         private func occurrence(_ id: String) -> [String: Any]? {
             func date(_ time: Any?) -> Date? {
@@ -1193,6 +1214,7 @@ struct PIMWaitingSeriesTests {
             switch request.httpMethod {
             case "PATCH":
                 save(item.merging(body) { $1 }, as: id)
+                passOn(body, of: id, before: item)
                 writes += 1
                 return try answer(200, items[id] ?? [:])
             case "DELETE":

@@ -784,7 +784,8 @@ struct PIMOccurrenceProjectionTests {
         #expect(projection.occurrences.map(\.id).sorted() == ["m1", "stray"])
     }
 
-    /// Google keeps the original start of a changed or deleted date when the whole series gets another time.
+    /// Google drops the changed and deleted dates when the whole series gets another time. The cache can still have
+    /// them, for example while the new time waits to be sent.
     @Test("a Google series with a new time shows its dates and the ones changed before")
     func googleSeriesWithNewTime() {
         let event = Self.master(
