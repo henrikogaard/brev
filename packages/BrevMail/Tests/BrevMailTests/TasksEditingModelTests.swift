@@ -597,7 +597,7 @@ struct TasksEditingModelTests {
         #expect(!model.isPendingSync("other"))
         #expect(model.conflicts.count == 1)
 
-        await model.discardConflict(model.conflicts[0])
+        await model.discardConflict(model.conflicts[0], restoringWith: nil)
         #expect(model.conflicts.isEmpty)
         #expect(!model.hasConflicts)
     }

@@ -279,11 +279,36 @@ public struct MIMEMessageBuilder: Sendable {
         // Sanitize the address too — a CR/LF in an email value would otherwise
         // break out of the To/Cc/From line and inject a header.
         let email = Self.headerSafe(correspondent.email)
-        if let name = correspondent.name, !name.isEmpty {
-            return "\(encodeHeader(name)) <\(email)>"
+        if let name = correspondent.name.map(Self.headerSafe), !name.isEmpty {
+            return "\(phrase(name)) <\(email)>"
         }
         return email
     }
+
+    /// A display name in the form an address header allows (RFC 5322 §3.2.5): plain words, a quoted
+    /// string, or encoded words. A comma or any other special character left bare ends the name, and the
+    /// receiver then reads the rest as another address.
+    private func phrase(_ name: String) -> String {
+        let isPrintable = name.unicodeScalars.allSatisfy { (32 ... 126).contains($0.value) }
+        // Text that looks like an encoded word would be decoded by the receiver, also inside quotes.
+        guard isPrintable, !name.contains("=?") else {
+            return encodedWords(name, literalBytes: Self.phraseLiteralBytes)
+        }
+        let isPlain = !name.contains("  ") && name.utf8.allSatisfy { $0 == 32 || Self.atomBytes.contains($0) }
+        return isPlain ? name : "\"\(quoteParameter(name))\""
+    }
+
+    private static let alphanumericBytes = Set(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789".utf8
+    )
+    /// `atext` in RFC 5322 §3.2.3.
+    private static let atomBytes = alphanumericBytes.union("!#$%&'*+-/=?^_`{|}~".utf8)
+    /// What an encoded word may hold unescaped inside a display name (RFC 2047 §5).
+    private static let phraseLiteralBytes = alphanumericBytes.union("!*+-/".utf8)
+    /// RFC 2047 §4.2: only printable ASCII may stay literal. Space, controls, 8-bit bytes, and the special
+    /// characters "=", "?", and "_" must be hex-escaped — a literal "_" in an encoded word otherwise decodes
+    /// back to a space on the receiver, and a literal "=" or "?" corrupts the word.
+    private static let textLiteralBytes = Set(UInt8(33) ... 126).subtracting("=?_".utf8)
 
     private func appendReadReceiptResponse(_ response: ReadReceiptResponse, to lines: inout [String]) {
         lines.append("Content-Type: multipart/report; report-type=disposition-notification; boundary=\"\(boundary)\"")
@@ -343,7 +368,10 @@ public struct MIMEMessageBuilder: Sendable {
         let value = Self.headerSafe(value)
         let ascii = value.unicodeScalars.allSatisfy { $0.value < 128 }
         if ascii { return value }
+        return encodedWords(value, literalBytes: Self.textLiteralBytes)
+    }
 
+    private func encodedWords(_ value: String, literalBytes: Set<UInt8>) -> String {
         let prefix = "=?UTF-8?Q?"
         let suffix = "?="
         let maxEncoded = 75 - prefix.count - suffix.count
@@ -351,7 +379,7 @@ public struct MIMEMessageBuilder: Sendable {
         var words: [String] = []
         var current = ""
         for character in value {
-            let chunk = qEncodedChunk(character)
+            let chunk = qEncodedChunk(character, literalBytes: literalBytes)
             if !current.isEmpty, current.count + chunk.count > maxEncoded {
                 words.append(prefix + current + suffix)
                 current = ""
@@ -366,19 +394,9 @@ public struct MIMEMessageBuilder: Sendable {
 
     /// Q-encodes a single character, keeping its UTF-8 bytes together so a
     /// multi-byte sequence is never split across two encoded-words.
-    private func qEncodedChunk(_ character: Character) -> String {
+    private func qEncodedChunk(_ character: Character, literalBytes: Set<UInt8>) -> String {
         Data(String(character).utf8)
-            .map { byte -> String in
-                // RFC 2047 §4.2: only printable ASCII may stay literal. Space,
-                // controls, 8-bit bytes, and the special characters "=", "?",
-                // and "_" must be hex-escaped — a literal "_" in an encoded
-                // word otherwise decodes back to a space on the receiver, and a
-                // literal "=" or "?" corrupts the word.
-                if byte < 33 || byte > 126 || byte == 61 || byte == 63 || byte == 95 {
-                    return String(format: "=%02X", byte)
-                }
-                return String(UnicodeScalar(byte))
-            }
+            .map { literalBytes.contains($0) ? String(UnicodeScalar($0)) : String(format: "=%02X", $0) }
             .joined()
     }
 

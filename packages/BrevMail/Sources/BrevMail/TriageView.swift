@@ -257,9 +257,8 @@ struct TriageView<ReaderContent: View>: View {
             .padding(.vertical, BrevSpacing.xs)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .brevPlainButtonStyle()
         .disabled(isDisabled)
-        .opacity(isDisabled ? 0.45 : 1)
         .accessibilityIdentifier(identifier)
     }
 

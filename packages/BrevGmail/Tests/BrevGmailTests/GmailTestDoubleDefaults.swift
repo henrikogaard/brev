@@ -35,6 +35,7 @@ extension GmailAPITransporting {
         throw GmailAPIError.invalidRequest
     }
 
+    func getDraft(id: String) async throws -> GmailDraft { throw GmailAPIError.invalidRequest }
     func deleteDraft(id: String) async throws { throw GmailAPIError.invalidRequest }
     func sendDraft(id: String) async throws -> GmailMessage { throw GmailAPIError.invalidRequest }
 

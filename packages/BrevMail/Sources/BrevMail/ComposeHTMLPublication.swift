@@ -81,17 +81,23 @@ final class ComposeHTMLPublicationController<Value> {
     private var state = ComposeDebouncedPublicationState<() -> Value>()
     private var publicationTask: Task<Void, Never>?
     private var lastPublished: String?
+    private let isCurrent: () -> Bool
     private let serialize: (Value) -> String
     private let publish: (String) -> Void
     private let delayNanoseconds: UInt64
 
     /// Creates a debounced publication controller.
+    /// - Parameter isCurrent: Whether the editor shows the text SwiftUI holds. Right after Brev replaces the
+    ///   body itself it still shows the old one. Its HTML would then pass for the HTML of the new text, so it is
+    ///   dropped: the replacement schedules its own publication.
     init(
         delayNanoseconds: UInt64 = ComposeHTMLPublicationPolicy.debounceNanoseconds,
+        isCurrent: @escaping () -> Bool = { true },
         serialize: @escaping (Value) -> String,
         publish: @escaping (String) -> Void
     ) {
         self.delayNanoseconds = delayNanoseconds
+        self.isCurrent = isCurrent
         self.serialize = serialize
         self.publish = publish
     }
@@ -109,7 +115,8 @@ final class ComposeHTMLPublicationController<Value> {
             }
             guard let self,
                   !Task.isCancelled,
-                  let pending = state.takePending(for: generation) else {
+                  let pending = state.takePending(for: generation),
+                  isCurrent() else {
                 return
             }
             let serialized = serialize(pending())

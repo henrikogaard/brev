@@ -45,6 +45,17 @@ enum ComposeAttachmentUploadState {
         )
     }
 
+    /// The file again as it was before its upload, for a draft that does not own that upload.
+    static func markNotUploaded(_ attachment: PendingAttachment) -> PendingAttachment {
+        PendingAttachment(
+            id: attachment.id,
+            filename: attachment.filename,
+            mimeType: attachment.mimeType,
+            data: attachment.data,
+            uploadErrorMessage: attachment.uploadErrorMessage
+        )
+    }
+
     static func markFailed(
         _ attachment: PendingAttachment,
         message: String

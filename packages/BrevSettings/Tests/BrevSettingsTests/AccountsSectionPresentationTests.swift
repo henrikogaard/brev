@@ -131,6 +131,7 @@ struct AccountsSectionPresentationTests {
         #expect(message.contains("Calendar (Google), Contacts (Google)"))
         #expect(message.contains("unsent drafts"))
         #expect(message.contains("provider data is never deleted"))
+        #expect(!message.contains("unsynced"))
     }
 }
 

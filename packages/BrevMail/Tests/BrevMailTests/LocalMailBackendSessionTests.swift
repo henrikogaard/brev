@@ -211,12 +211,10 @@ struct MailUndoableDeletePermanenceTests {
 
     @Test("copy explains the no-Trash permanence and pluralizes")
     func permanentCopy() {
-        let single = MailUndoableDelete.permanentDeleteMessage(count: 1, folders: [Self.local])
+        let single = MailUndoableDelete.permanentDeleteMessage(count: 1, hasTrash: false)
         #expect(single.contains("1 message"))
         #expect(single.contains("no Trash"))
-        let many = MailUndoableDelete.permanentDeleteMessage(
-            count: 3, folders: [Self.inbox, Self.trash]
-        )
+        let many = MailUndoableDelete.permanentDeleteMessage(count: 3, hasTrash: true)
         #expect(many.contains("3 messages"))
         #expect(many.contains("already in Trash"))
     }

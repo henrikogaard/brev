@@ -1476,7 +1476,7 @@ public struct ThreadConversationView: View {
             Image(systemName: "envelope.open")
                 .foregroundStyle(theme.textTertiary.color)
                 .font(.system(size: 12))
-            Text("\(hiddenReadCount) hidden read message\(hiddenReadCount == 1 ? "" : "s")", bundle: .module)
+            Text("\(hiddenReadCount) hidden read messages", bundle: .module)
                 .brevFont(.footnote)
                 .foregroundStyle(theme.textTertiary.color)
         }

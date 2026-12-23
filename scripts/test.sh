@@ -63,6 +63,9 @@ echo "── isolated macOS mock profile ──"
 echo "── BrevMail Release guard scope ──"
 python3 scripts/test-mail-release-guard.py
 
+echo "── localization coverage ──"
+python3 scripts/test-localization-coverage.py
+
 echo "── local build versioning ──"
 scripts/test-local-build-version.sh
 
@@ -83,6 +86,9 @@ scripts/test-live-smoke-provider-flag.sh
 
 echo "── Gmail live smoke opt-in ──"
 scripts/test-gmail-live-smoke.sh
+
+echo "── Google Calendar, Contacts, Tasks and Drive live smoke opt-in ──"
+scripts/test-google-pim-live-smoke.sh
 
 echo "── JMAP live smoke opt-in ──"
 scripts/test-jmap-live-smoke.sh

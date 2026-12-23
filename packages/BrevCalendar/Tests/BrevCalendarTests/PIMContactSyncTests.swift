@@ -695,6 +695,34 @@ struct PIMContactSyncTests {
         #expect(keys == ["people/c2", "people/c4"])
     }
 
+    @Test("A Google sync keeps a photo that has not been sent, until the contact has one", arguments: [
+        nil, "https://photos.example.com/1",
+    ])
+    func googleKeepsUnsentPhoto(serverPhoto: String?) async throws {
+        let person = Self.personJSON(
+            resourceName: "people/c1", displayName: "New",
+            extra: serverPhoto.map { #","photos":[{"url":"\#($0)"}]"# } ?? ""
+        )
+        let page = #"{"connections":[\#(person)],"nextSyncToken":"tok-10"}"#
+        let (service, _, contactStore, _) = try await makeService(
+            source: Self.source(provider: .google),
+            collections: [],
+            davTransport: ScriptedTransport(steps: []),
+            googleTransport: ScriptedTransport(steps: [.response(200, body: page)]),
+            googleAccessToken: { _ in "google-token" }
+        )
+        var cached = Self.contact(collectionID: nil, providerItemKey: "people/c1", displayName: "Old")
+        cached.photoData = Data([1])
+        try await contactStore.saveContacts([cached], for: "pim-test")
+
+        _ = try await service.syncNow(sourceID: "pim-test")
+
+        let contact = try #require(await contactStore.contacts(for: "pim-test").first)
+        #expect(contact.displayName == "New")
+        #expect(contact.photoData == (serverPhoto == nil ? Data([1]) : nil))
+        #expect(contact.photoURL == serverPhoto)
+    }
+
     @Test("A malformed Google retry after 410 cannot replace the cursor", arguments: [
         #"{"error":{"code":503}}"#,
         #"{"connections":[null],"nextSyncToken":"tok-new"}"#, #"{"connections":[{}],"nextSyncToken":"tok-new"}"#,

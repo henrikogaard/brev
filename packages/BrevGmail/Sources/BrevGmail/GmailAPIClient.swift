@@ -502,6 +502,22 @@ public struct GmailAPIClient: GmailAPIClientProtocol, Sendable {
         )
     }
 
+    /// Looks up a draft and the message it holds, without the message's content.
+    public func getDraft(id: String) async throws -> GmailDraft {
+        try validateID(id)
+        let draft = try await transport.send(
+            GmailAPIRequest(
+                method: .get,
+                path: "/users/\(Self.pathComponent(userID))/drafts/\(Self.pathComponent(id))",
+                queryItems: [URLQueryItem(name: "format", value: GmailMessageFormat.minimal.rawValue)]
+            ),
+            decoding: GmailDraft.self
+        )
+        // Without the message ID nobody can tell which version Gmail has.
+        guard draft.message?.id.isEmpty == false else { throw GmailAPIError.malformedResponse }
+        return draft
+    }
+
     /// Permanently deletes a draft.
     public func deleteDraft(id: String) async throws {
         try validateID(id)

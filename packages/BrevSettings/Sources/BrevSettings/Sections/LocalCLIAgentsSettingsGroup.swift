@@ -270,7 +270,10 @@ struct LocalCLIAgentsSettingsGroup: View {
                         Spacer(minLength: BrevSpacing.sm)
                         if agent.isInstalled {
                             HStack(spacing: BrevSpacing.xs) {
-                                SettingsButton(String(localized: "Sign in…", bundle: .module), style: .secondary) {
+                                SettingsButton(
+                                    String(localized: "signInToCLI.action", defaultValue: "Sign in…", bundle: .module),
+                                    style: .secondary
+                                ) {
                                     Task { await performAuthenticate(agent.id) }
                                 }
                                 .disabled(isWorking)

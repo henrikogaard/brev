@@ -183,6 +183,33 @@ struct SMTPSessionClientTests {
         ])
     }
 
+    @Test("an accepted message is sent even when the server does not answer QUIT", arguments: [false, true])
+    func acceptedMessageSurvivesLostQuit(serverHangs: Bool) async throws {
+        let transport = ScriptedSMTPTransport(lines: [
+            "220 smtp.example.org ESMTP ready",
+            "250 AUTH PLAIN",
+            "235 2.7.0 Authentication successful",
+            "250 2.1.0 Sender OK",
+            "250 2.1.5 Recipient OK",
+            "354 End data with <CR><LF>.<CR><LF>",
+            "250 2.0.0 Queued",
+        ], suspendsWhenOutOfLines: serverHangs)
+        let client = SMTPSessionClient(transport: transport, responseTimeoutNanoseconds: 50_000_000)
+
+        try await client.loginAndSubmitMessage(
+            configuration: Self.configuration(),
+            credential: Self.credential(),
+            submission: SMTPMessageSubmission(
+                messageData: Data("Subject: Test\r\n\r\nHello".utf8),
+                senderEmail: "person@example.org",
+                recipientEmails: ["bob@example.com"]
+            )
+        )
+
+        #expect(await transport.sentLines.last == "QUIT")
+        #expect(await transport.disconnectCount > 0)
+    }
+
     @Test("client classifies XOAUTH2 authentication rejection as an auth failure")
     func clientClassifiesXOAUTH2AuthenticationRejectionAsAuthFailure() async {
         let transport = ScriptedSMTPTransport(lines: [

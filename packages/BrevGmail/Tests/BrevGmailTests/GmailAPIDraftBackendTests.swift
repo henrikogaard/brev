@@ -457,9 +457,12 @@ struct GmailAPIDraftBackendTests {
         let source = MailSourceID(accountID: backend.account.id, mailboxID: backend.account.id)
         try await backend.discard(draftID: UUID().uuidString, confirmedRemoteID: nil, sourceID: source)
         #expect(await transport.deletedDraftIDs().isEmpty)
+        // A composer that opened a server draft and never saved it.
+        try await backend.discard(draftID: UUID().uuidString, confirmedRemoteID: "opened", sourceID: source)
+        #expect(await transport.deletedDraftIDs() == ["opened"])
         await staging.setDraft(Draft(id: "local"), accountID: backend.account.id)
         try await backend.discard(draftID: "local", confirmedRemoteID: "confirmed", sourceID: source)
-        #expect(await transport.deletedDraftIDs() == ["confirmed"])
+        #expect(await transport.deletedDraftIDs() == ["opened", "confirmed"])
         #expect(await staging.draft(accountID: backend.account.id, draftID: "local") == nil)
     }
 
@@ -719,9 +722,10 @@ struct GmailAPIDraftBackendTests {
             htmlBody: "<p>Reply</p>"
         )
 
-        let saved = try await backend.save(draft: draft)
+        var saved = try await backend.save(draft: draft)
         #expect(await transport.createdThreadID() == "gmail-thread-42")
 
+        saved.htmlBody = "<p>Longer reply</p>"
         _ = try await backend.save(draft: saved)
         #expect(await transport.updatedThreadID() == "gmail-thread-42")
 
@@ -785,12 +789,13 @@ struct GmailAPIDraftBackendTests {
         #expect(await transport.sentDraftID() == "remote-send")
 
         await transport.setSendDraftError(.ambiguousSendOutcome)
+        let uncertain = Draft(id: "local-uncertain", remoteID: "remote-uncertain", to: draft.to, subject: "Uncertain")
         do {
-            _ = try await backend.send(draft: draft)
+            _ = try await backend.send(draft: uncertain)
             Issue.record("Expected ambiguous delivery")
         } catch let error as GmailAPIError {
             #expect(error.isAmbiguousSend)
-            #expect(await staging.draft(accountID: Self.account.id, draftID: draft.id) != nil)
+            #expect(await staging.draft(accountID: Self.account.id, draftID: uncertain.id) != nil)
         } catch {
             Issue.record("Unexpected error: \(error)")
         }
@@ -1078,10 +1083,17 @@ struct GmailLocalDraftLookupTests {
 private actor FailingDraftStaging: GmailDraftStagingStore {
     let failRemoteAcknowledgement: Bool
     init(failRemoteAcknowledgement: Bool) { self.failRemoteAcknowledgement = failRemoteAcknowledgement }
-    func draft(accountID: String, draftID: String) -> Draft? { nil }
-    func setDraft(_ draft: Draft, accountID: String) throws {
-        if !failRemoteAcknowledgement || draft.remoteID != nil { throw GmailAccountStoreError.databaseFailure }
+    func stagedDraft(accountID: String, draftID: String) -> GmailStagedDraft? { nil }
+    func setStagedDraft(_ record: GmailStagedDraft, accountID: String) throws {
+        if !failRemoteAcknowledgement || record.draft.remoteID != nil { throw GmailAccountStoreError.databaseFailure }
     }
+
+    func setStagedDraft(_ record: GmailStagedDraft, files: [GmailStagedAttachment], accountID: String) throws {
+        throw GmailAccountStoreError.databaseFailure
+    }
+
+    func stagedDrafts(accountID: String) -> [GmailStagedDraft] { [] }
+    func unsyncedDraftIDs(accountID: String) -> Set<String> { [] }
 
     func attachment(accountID: String, attachmentID: String) -> GmailStagedAttachment? { nil }
     func setAttachment(_ attachment: GmailStagedAttachment, accountID: String) throws {
@@ -1188,6 +1200,11 @@ actor DraftBackendTransport: GmailAPITransporting {
         createdMIME = rawMIME
         updatedID = id
         updatedThread = threadID
+        return GmailDraft(id: id)
+    }
+
+    func getDraft(id: String) async throws -> GmailDraft {
+        guard !deletedIDs.contains(id), sentDraft != id else { throw GmailAPIError.httpFailure(statusCode: 404) }
         return GmailDraft(id: id)
     }
 

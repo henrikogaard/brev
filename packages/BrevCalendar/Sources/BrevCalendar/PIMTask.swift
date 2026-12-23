@@ -57,6 +57,9 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
     public var providerVersion: String?
     /// iCalendar UID / Google task identity across providers.
     public var uid: String?
+    /// The occurrence this record replaces in a repeating CalDAV task (`RECURRENCE-ID`).
+    /// The series and its changed occurrences share one resource, and so one `id` and `uid`.
+    public var recurrenceID: Date?
     public var title: String?
     public var notes: String?
     /// Due date. Google reports a date-only value; VTODO DUE may carry
@@ -101,6 +104,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         providerItemKey: String,
         providerVersion: String? = nil,
         uid: String? = nil,
+        recurrenceID: Date? = nil,
         title: String? = nil,
         notes: String? = nil,
         due: Date? = nil,
@@ -120,6 +124,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         self.providerItemKey = providerItemKey
         self.providerVersion = providerVersion
         self.uid = uid
+        self.recurrenceID = recurrenceID
         self.title = title
         self.notes = notes
         self.due = due
@@ -145,6 +150,14 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
     /// True when the task is done: completed or cancelled.
     public var isCompleted: Bool {
         status == .completed || status == .cancelled || completedAt != nil
+    }
+
+    /// Whether the task stands for a whole repeating task, so that deleting it deletes every
+    /// occurrence, also those with changes of their own.
+    public var isRepeatingSeries: Bool {
+        guard recurrenceID == nil, let rawPayload, let object = PIMICSComponent(calendar: rawPayload) else { return false }
+        let tasks = object.indices(of: "VTODO").compactMap { object[$0] }
+        return tasks.count > 1 || tasks.contains { !$0.lines("RRULE").isEmpty || !$0.lines("RDATE").isEmpty }
     }
 
     /// True when `due` should be interpreted as a floating UTC calendar date
@@ -187,6 +200,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         case providerItemKey
         case providerVersion
         case uid
+        case recurrenceID
         case title
         case notes
         case due
@@ -199,6 +213,8 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         case rawPayload
         case providerUpdatedAt
         case syncedAt
+        /// The zone that times without one were read in.
+        case localTimeZone
     }
 
     public init(from decoder: Decoder) throws {
@@ -223,6 +239,38 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         rawPayload = try container.decodeIfPresent(String.self, forKey: .rawPayload)
         providerUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .providerUpdatedAt)
         syncedAt = try container.decode(Date.self, forKey: .syncedAt)
+        recurrenceID = try container.decodeIfPresent(Date.self, forKey: .recurrenceID)
+        if !container.contains(.recurrenceID) { recurrenceID = recurrenceIDFromPayload }
+        if let name = try container.decodeIfPresent(String.self, forKey: .localTimeZone),
+           name != ICSParser.localTimeZone.identifier, let zone = TimeZone(identifier: name) {
+            moveLocalTimes(from: zone)
+        }
+    }
+
+    /// A time without a zone follows the device. A record from before the device moved would otherwise name
+    /// an occurrence that its payload no longer has, and a due time that looks edited.
+    private mutating func moveLocalTimes(from zone: TimeZone) {
+        guard let rawPayload, rawPayload.contains("BEGIN:VTODO") else { return }
+        let before = ICSParser.parseTasks(from: rawPayload, localTimeZone: zone)
+        guard let index = PIMTaskICSWriter.editedComponent(for: self, in: before) else { return }
+        let now = ICSParser.parseTasks(from: rawPayload)[index]
+        recurrenceID = now.recurrenceID ?? recurrenceID
+        guard let due, !isDueDateOnly, now.due != before[index].due else { return }
+        // The due time may be an edit that waits in the queue. It keeps its time of day too.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let clock = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: due)
+        calendar.timeZone = ICSParser.localTimeZone
+        self.due = calendar.date(from: clock) ?? due
+    }
+
+    /// Records cached before `recurrenceID` was stored still have the values they were read with,
+    /// so those identify the occurrence.
+    private var recurrenceIDFromPayload: Date? {
+        guard let rawPayload, rawPayload.contains("RECURRENCE-ID") else { return nil }
+        let components = ICSParser.parseTasks(from: rawPayload)
+        return PIMTaskICSWriter.closestComponent(to: self, in: components, among: components.indices)
+            .flatMap { components[$0].recurrenceID }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -233,6 +281,8 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         try container.encode(providerItemKey, forKey: .providerItemKey)
         try container.encodeIfPresent(providerVersion, forKey: .providerVersion)
         try container.encodeIfPresent(uid, forKey: .uid)
+        // Written even when empty, which sets a series apart from a record without this key.
+        try container.encode(recurrenceID, forKey: .recurrenceID)
         try container.encodeIfPresent(title, forKey: .title)
         try container.encodeIfPresent(notes, forKey: .notes)
         try container.encodeIfPresent(due, forKey: .due)
@@ -245,6 +295,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         try container.encodeIfPresent(rawPayload, forKey: .rawPayload)
         try container.encodeIfPresent(providerUpdatedAt, forKey: .providerUpdatedAt)
         try container.encode(syncedAt, forKey: .syncedAt)
+        try container.encode(ICSParser.localTimeZone.identifier, forKey: .localTimeZone)
     }
 
     public static func == (lhs: PIMTask, rhs: PIMTask) -> Bool {
@@ -254,6 +305,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
             && lhs.providerItemKey == rhs.providerItemKey
             && lhs.providerVersion == rhs.providerVersion
             && lhs.uid == rhs.uid
+            && lhs.recurrenceID == rhs.recurrenceID
             && lhs.title == rhs.title
             && lhs.notes == rhs.notes
             && lhs.due == rhs.due
@@ -275,6 +327,7 @@ public struct PIMTask: Sendable, Hashable, Codable, Identifiable {
         hasher.combine(providerItemKey)
         hasher.combine(providerVersion)
         hasher.combine(uid)
+        hasher.combine(recurrenceID)
         hasher.combine(title)
         hasher.combine(notes)
         hasher.combine(due)

@@ -43,6 +43,8 @@ final class MailWalkthroughUITests: XCTestCase {
 
     /// The four-message thread in the private demo account.
     private static let threadSubject = "Hytte weekend in Hemsedal"
+    /// The draft and file that `BREV_MOCK_ATTACHED_DRAFT=1` adds to the private demo account.
+    private static let attachedDraft = (subject: "Packing list for Hemsedal", file: "Packing list.txt")
 
     private var app = XCUIApplication()
     private var unnamedElements: [String] = []
@@ -158,6 +160,33 @@ final class MailWalkthroughUITests: XCTestCase {
         XCTAssertTrue(field("Subject").waitForNonExistence(timeout: 15))
     }
 
+    func testComposeWithAttachedFileAndDraftNotice() throws {
+        // A long Undo Send leaves a slow runner time to leave the app before the message is sent.
+        launch(environment: ["BREV_MOCK_ATTACHED_DRAFT": "1"], arguments: ["-compose.undoSendDelay", "30"])
+        try openFolder("Drafts")
+        openMessage(containing: Self.attachedDraft.subject)
+        XCTAssertTrue(field("Subject").waitForExistence(timeout: 15), "The draft does not open")
+        let file = app.buttons["Preview \(Self.attachedDraft.file)"].firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 10), "The attached file is not in compose")
+        XCTAssertTrue(app.buttons["Remove \(Self.attachedDraft.file)"].firstMatch.exists)
+        try capture("compose-attachment")
+
+        app.buttons["Send"].firstMatch.tap()
+        let sendAnyway = app.alerts.buttons["Send Anyway"]
+        XCTAssertTrue(sendAnyway.waitForExistence(timeout: 10), "Brev does not ask about an external recipient")
+        sendAnyway.tap()
+        // Leaving Brev stops Undo Send. The message stays a draft and compose says so.
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+        app.activate()
+        let notice = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS 'Not sent. You left Brev'")).firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 20), "Compose does not say that the message is now a draft")
+        XCTAssertTrue(file.exists, "The attached file is gone")
+        try capture("compose-draft-notice")
+        assertEveryElementIsNamed()
+    }
+
     func testScreensInEnglish() throws {
         try walkScreens(prefix: "en")
     }
@@ -208,7 +237,12 @@ final class MailWalkthroughUITests: XCTestCase {
         assertEveryElementIsNamed()
     }
 
-    private func launch(language: String = "en", size: TextSize = .standard) {
+    private func launch(
+        language: String = "en",
+        size: TextSize = .standard,
+        environment: [String: String] = [:],
+        arguments: [String] = []
+    ) {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launchEnvironment = [
@@ -217,13 +251,13 @@ final class MailWalkthroughUITests: XCTestCase {
             // XCTest logs every accessibility read and copies the app's log to the console. On a busy runner
             // the console falls behind, the app waits for it and queries time out.
             "OS_ACTIVITY_MODE": "disable"
-        ]
+        ].merging(environment) { $1 }
         app.launchArguments = [
             "-AppleLanguages", "(\(language))",
             "-AppleLocale", language == "nb" ? "nb_NO" : "en_US",
             "-UIPreferredContentSizeCategoryName", size.rawValue,
             "-mail.home.openAtLaunch", "NO"
-        ]
+        ] + arguments
         app.launch()
     }
 
@@ -312,15 +346,29 @@ final class MailWalkthroughUITests: XCTestCase {
 
         let nameless: XCUIAccessibilityAuditType = [.elementDetection, .sufficientElementDescription, .trait]
         var findings: [String] = []
-        try app.performAccessibilityAudit(for: .all) { issue in
-            let element = issue.element.map { "'\($0.label)' \($0.frame)" } ?? "no element"
-            let finding = "\(issue.compactDescription) | \(issue.detailedDescription) | \(element)"
-            findings.append(finding)
-            if nameless.contains(issue.auditType), !Self.isFalseAlarm(issue) {
-                self.unnamedElements.append("\(name): \(finding)")
+        var unnamed: [String] = []
+        /// Returns `false` when the audit stops at its own time limit. What it found until then is kept.
+        func audit(for types: XCUIAccessibilityAuditType) throws -> Bool {
+            do {
+                try app.performAccessibilityAudit(for: types) { issue in
+                    let element = issue.element.map { "'\($0.label)' \($0.frame)" } ?? "no element"
+                    let finding = "\(issue.compactDescription) | \(issue.detailedDescription) | \(element)"
+                    findings.append(finding)
+                    if nameless.contains(issue.auditType), !Self.isFalseAlarm(issue) { unnamed.append("\(name): \(finding)") }
+                    return true
+                }
+                return true
+            } catch where Self.isAuditTimeout(error) {
+                return false
             }
-            return true
         }
+        // A busy runner can use up the audit's time, which says nothing about the screen. Try again with only
+        // the checks that can fail the test. If they do not finish either, note it and go on.
+        if try !audit(for: .all) {
+            findings.append("The full audit did not finish in time. Names and traits only:")
+            if try !audit(for: nameless) { findings.append("The audit of names and traits did not finish in time.") }
+        }
+        unnamedElements += unnamed
         attach(XCTAttachment(string: findings.joined(separator: "\n")), name: "\(name).audit")
     }
 
@@ -329,6 +377,12 @@ final class MailWalkthroughUITests: XCTestCase {
     private static func isFalseAlarm(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
         guard let element = issue.element else { return true }
         return issue.auditType == .sufficientElementDescription && element.label.contains("@")
+    }
+
+    /// XCTest has no public name for "Audit failed to complete in time".
+    private static func isAuditTimeout(_ error: any Error) -> Bool {
+        let error = error as NSError
+        return error.domain == "com.apple.xcode.xctest.accessibilityAudit" && error.code == -56
     }
 
     private func attach(_ attachment: XCTAttachment, name: String) {

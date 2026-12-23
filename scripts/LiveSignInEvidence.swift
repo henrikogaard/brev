@@ -440,11 +440,11 @@ func run() async -> Int32 {
     let imap: IMAPReceiver
     let failingSender: LiveMailAccount?
     do {
-        let imapAccount = try LiveMailAccount.load(identity: "BREV_LIVE_MAIL_", servers: "BREV_LIVE_")
+        let imapAccount = try await LiveMailAccount.load(identity: "BREV_LIVE_MAIL_", servers: "BREV_LIVE_")
         reporter.protect(imapAccount.secrets)
         failingSender = LiveMailAccount.optional("BREV_LIVE_E4_EMAIL") == nil
             ? nil
-            : try LiveMailAccount.load(identity: "BREV_LIVE_E4_", servers: "BREV_LIVE_E4_", incoming: false)
+            : try await LiveMailAccount.load(identity: "BREV_LIVE_E4_", servers: "BREV_LIVE_E4_", incoming: false)
         reporter.protect(failingSender?.secrets ?? [])
         if let failingSender {
             try await failingSender.checkOutgoingLogin()

@@ -221,16 +221,42 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
 
     func clearIMAPCache(accountID: String) throws {
         try lock.withLock {
-            try inTransaction {
-                try deleteSearchRowsForAccount(accountID: accountID)
-                for table in ["attachment_search", "message_bodies", "message_headers", "folder_sync_state"] {
-                    try execStmt("DELETE FROM \(table) WHERE account_id = ?;", bindings: [.text(accountID)])
-                }
-                try execStmt("""
-                    UPDATE imap_legacy_recovery SET header_json = NULL, uid_validity = NULL, header_confirmed = 0, source_confirmed = 0
-                    WHERE account_id = ?;
-                """, bindings: [.text(accountID)])
+            try inTransaction { try deleteIMAPCacheRows(accountID: accountID) }
+        }
+    }
+
+    private func deleteIMAPCacheRows(accountID: String) throws {
+        try deleteSearchRowsForAccount(accountID: accountID)
+        for table in ["attachment_search", "message_bodies", "message_headers", "folder_sync_state"] {
+            try execStmt("DELETE FROM \(table) WHERE account_id = ?;", bindings: [.text(accountID)])
+        }
+        try execStmt("""
+            UPDATE imap_legacy_recovery SET header_json = NULL, uid_validity = NULL, header_confirmed = 0, source_confirmed = 0
+            WHERE account_id = ?;
+        """, bindings: [.text(accountID)])
+    }
+
+    /// Clears the rebuildable IMAP cache when its encryption key is gone. Payloads were first encrypted at version 12.
+    private func recoverFromReplacedKey(schemaVersion: Int) {
+        guard let db else { return }
+        LocalStoreKeyRecovery(database: db, cipher: cipher).recoverIfKeyWasReplaced(
+            mayContainEncryptedRows: schemaVersion >= 12,
+            columns: [
+                .init("message_headers", "header_json"),
+                .init("imap_legacy_recovery", "header_json"),
+                .init("message_bodies", "raw_source")
+            ]
+        ) {
+            var accountIDs: [String] = []
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT id FROM accounts;", -1, &statement, nil) == SQLITE_OK else {
+                throw SyncStoreError.prepareFailed(errMsg())
             }
+            while sqlite3_step(statement) == SQLITE_ROW {
+                if let id = sqlite3_column_text(statement, 0) { accountIDs.append(String(cString: id)) }
+            }
+            sqlite3_finalize(statement)
+            try accountIDs.forEach(deleteIMAPCacheRows(accountID:))
         }
     }
 
@@ -2157,6 +2183,7 @@ final class SQLiteSyncStore: SyncStoreProtocol, @unchecked Sendable {
     /// - newer: refuse to open so we never write with an outdated layout.
     private func migrateIfNeeded() throws {
         let version = userVersion()
+        if version <= currentSchemaVersion { recoverFromReplacedKey(schemaVersion: version) }
         switch version {
         case 0:
             // Fresh database: create everything and record the schema version.

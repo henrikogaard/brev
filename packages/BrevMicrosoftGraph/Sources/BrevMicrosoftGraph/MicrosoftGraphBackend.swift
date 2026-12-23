@@ -86,6 +86,8 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     SyncHealthReporting, @unchecked Sendable {
     private static let defaultPageSize = 50
     private static let maxFreshDeliveryWindow: TimeInterval = 15 * 60
+    /// How long opening a draft waits for the server's version before it shows the copy on this device.
+    private static let draftVersionCheckTimeout: Duration = .seconds(5)
 
     /// The primary Microsoft 365 account bound to this backend.
     public let account: BrevAccount
@@ -104,10 +106,21 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     private var activeMailboxID: String
     private var profile: MicrosoftGraphUserProfile?
     private var cachedSharedMailboxes: [MicrosoftGraphSharedMailboxRecord] = []
+    /// The files of the drafts used this session. They outlive the stored ones, because a draft can be removed
+    /// from the list while a window still has it open.
     private var stagedAttachmentsByID: [String: MicrosoftGraphStagedAttachment] = [:]
-    private var draftRemoteIDByLocalID: [String: String] = [:]
-    private var stagedDraftsByRemoteID: [String: Draft] = [:]
+    /// Server drafts that no caller knows the ID of, because the save or send that created them failed.
+    private var unreportedServerDraftIDs: Set<String> = []
+    /// Server drafts whose IDs no longer work. The value tells whether the draft may have been sent without the
+    /// user knowing it, so that sending the same text again needs a warning first.
+    private var goneServerDrafts: [String: Bool] = [:]
+    /// Drafts that another app split from their server draft, by local ID.
+    private var separatedDrafts: [String: SeparatedDraft] = [:]
     private var freshDeliveries: [String: Date] = [:]
+    /// Messages already handled by a move or delete batch that then failed, until a retry finishes the batch.
+    private var completedMoves: [CompletedMoveKey: CompletedMove] = [:]
+    /// Well-known folders Graph reported as missing this session, keyed by mailbox.
+    private var absentWellKnownFolders: [String: Set<String>] = [:]
     private var subscribers: [UUID: AsyncStream<MailEvent>.Continuation] = [:]
     private var lastSyncError: String?
     private var lastSyncRequiresReauthentication = false
@@ -250,6 +263,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             let existingLiveTask = liveSyncTask
             liveSyncTask = nil
             freshDeliveries.removeAll()
+            completedMoves.removeAll()
             let continuations = Array(subscribers.values)
             subscribers.removeAll()
             return (continuations, existingLiveTask)
@@ -464,7 +478,9 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             let existingIDs = try await Set(
                 (store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)).map(\.id)
             )
-            let domain = created.toDomainFolder(knownFolderIDs: existingIDs)
+            let domain = try await created.toDomainFolder(knownFolderIDs: existingIDs).applyingWellKnownFolderIDs(
+                store.wellKnownFolderIDs(accountID: account.id, mailboxKey: scope.mailboxKey)
+            )
             try await store.upsertFolders([domain], accountID: account.id, mailboxKey: scope.mailboxKey)
             emit(.folderRefreshed(folderID: domain.id))
             return domain
@@ -489,7 +505,9 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             let existingIDs = try await Set(
                 (store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)).map(\.id)
             )
-            let domain = renamed.toDomainFolder(knownFolderIDs: existingIDs)
+            let domain = try await renamed.toDomainFolder(knownFolderIDs: existingIDs).applyingWellKnownFolderIDs(
+                store.wellKnownFolderIDs(accountID: account.id, mailboxKey: scope.mailboxKey)
+            )
             try await store.upsertFolders([domain], accountID: account.id, mailboxKey: scope.mailboxKey)
             emit(.folderRefreshed(folderID: domain.id))
             return domain
@@ -534,6 +552,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                 for message in page.messages {
                     try await client.deleteMessage(id: message.id, scope: scope)
                     deletedIDs.append(message.id)
+                    await serverDraftIsGone(message.id, scope: scope) { $0.isUnsynced }
                 }
                 nextLink = page.nextLink
             } while nextLink != nil
@@ -646,21 +665,30 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             )
             let headers = page.messages.map { $0.toMessageHeader(fallbackFolderID: folder.id) }
             try await store.upsertMessages(headers, accountID: account.id, mailboxKey: scope.mailboxKey)
-            return (headers, page.nextLink)
-        } catch let error as MicrosoftGraphError where error == .networkFailure && pageToken == nil {
+            guard pageToken == nil else { return (headers, page.nextLink) }
+            await findMissingServerDrafts(in: folder, listed: Set(headers.map(\.id)), scope: scope)
+            return await (localDraftHeaders(in: folder, scope: scope) + headers, page.nextLink)
+        } catch {
+            // Any other error must reach the user, also when this device has something to list.
+            let isDisconnected = if case MailBackendError.notConnected = error { true } else { false }
+            guard pageToken == nil, isDisconnected || error as? MicrosoftGraphError == .networkFailure else {
+                if Self.requiresReauthentication(error) { recordFailure(error) }
+                throw Self.mapError(error)
+            }
+            let localDrafts = await localDraftHeaders(in: folder, scope: scope)
+            guard !isDisconnected || !localDrafts.isEmpty else { throw Self.mapError(error) }
             let cached = try await store.messagesPage(
                 accountID: account.id,
                 mailboxKey: scope.mailboxKey,
                 folderID: folder.id,
                 offset: 0,
-                limit: Self.defaultPageSize
+                // No page follows, so Drafts would lose the rows left out here.
+                limit: localDrafts.isEmpty ? Self.defaultPageSize : Int.max
             )
-            guard !cached.isEmpty else {
+            guard !cached.isEmpty || !localDrafts.isEmpty else {
                 throw Self.mapError(error)
             }
-            return (cached, nil)
-        } catch {
-            throw Self.mapError(error)
+            return (localDrafts + cached, nil)
         }
     }
 
@@ -705,6 +733,9 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             messageID: messageID
         ) {
             return cached
+        }
+        if let local = await localDraftBody(for: messageID, scope: scope) {
+            return local
         }
         try requireConnected()
         do {
@@ -820,11 +851,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         let scope = try await resolveScope(for: sourceID)
         do {
             for id in messageIDs {
-                try await client.updateMessage(
-                    id: id,
-                    patch: MicrosoftGraphMessagePatch(isRead: isRead),
-                    scope: scope
-                )
+                try await update(id, with: MicrosoftGraphMessagePatch(isRead: isRead), scope: scope)
             }
             try await store.updateMessageRead(
                 accountID: account.id,
@@ -849,11 +876,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         let flag = MicrosoftGraphFollowupFlag(flagStatus: isFlagged ? "flagged" : "notFlagged")
         do {
             for id in messageIDs {
-                try await client.updateMessage(
-                    id: id,
-                    patch: MicrosoftGraphMessagePatch(flag: flag),
-                    scope: scope
-                )
+                try await update(id, with: MicrosoftGraphMessagePatch(flag: flag), scope: scope)
             }
             try await store.updateMessageFlagged(
                 accountID: account.id,
@@ -864,6 +887,30 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             await emitUpdatesByFolder(messageIDs: messageIDs, scope: scope)
         } catch {
             throw Self.mapError(error)
+        }
+    }
+
+    /// Updates a message. When it is a draft in the version Brev last saved, the new version is Brev's as well,
+    /// so a later discard does not take it for a change made in another app.
+    private func update(
+        _ id: String,
+        with patch: MicrosoftGraphMessagePatch,
+        current: MicrosoftGraphMessage? = nil,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws {
+        let savedVersion = try? await stagedRecord(id, scope: scope)?.changeKey
+        var version = current?.changeKey
+        if savedVersion != nil, current == nil {
+            version = try? await client.fetchMessage(id: id, scope: scope, includeBody: false).changeKey
+        }
+        let updated = try await client.updateMessage(id: id, patch: patch, scope: scope)
+        guard let savedVersion, savedVersion == version, let newVersion = updated.changeKey else { return }
+        _ = try? await store.changeStagedDraft(
+            idOrRemoteID: id, accountID: account.id, mailboxKey: scope.mailboxKey
+        ) { stored in
+            var stored = stored
+            if stored.changeKey == savedVersion { stored.changeKey = newVersion }
+            return stored
         }
     }
 
@@ -881,6 +928,21 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         to destination: Folder,
         sourceID: MailSourceID
     ) async throws -> MailMoveUndo? {
+        let localIDs = try await localOnlyDraftIDs(in: messageIDs, sourceID: sourceID)
+        if destination.role == .trash, !localIDs.isEmpty {
+            // A draft without a server copy has nothing to move. Handle the server's messages first, so a
+            // failure there leaves the drafts alone.
+            let serverUndo = try await moveWithUndo(
+                messageIDs: messageIDs.filter { !localIDs.contains($0) }, from: sourceFolder, to: destination, sourceID: sourceID
+            )
+            let restoreDrafts = try await removeLocalOnlyDrafts(localIDs, sourceID: sourceID)
+            return MailMoveUndo(sourceID: sourceID, originalFolder: sourceFolder) {
+                // The drafts come back first, so a failure on the server cannot cost their text.
+                try await restoreDrafts()
+                let restored = try await serverUndo?.restore() ?? [:]
+                return localIDs.reduce(into: restored) { $0[$1] = $1 }
+            }
+        }
         let movedMap = try await moveMessagesInternal(
             messageIDs: messageIDs,
             to: destination,
@@ -889,26 +951,12 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         guard !movedMap.isEmpty else { return nil }
         return MailMoveUndo(sourceID: sourceID, originalFolder: sourceFolder) { [weak self] in
             guard let self else { return [:] }
-            var restored: [MessageHeader.ID: MessageHeader.ID] = [:]
-            let scope = try await resolveScope(for: sourceID)
-            for (originalID, movedID) in movedMap {
-                let returned = try await client.moveMessage(
-                    id: movedID,
-                    destinationFolderID: sourceFolder.id,
-                    scope: scope
-                )
-                let header = returned.toMessageHeader(fallbackFolderID: sourceFolder.id)
-                try await store.moveMessageLocally(
-                    accountID: account.id,
-                    mailboxKey: scope.mailboxKey,
-                    oldMessageID: movedID,
-                    newHeader: header
-                )
-                restored[originalID] = returned.id
-            }
-            emit(.messagesRemoved(folderID: destination.id, messageIDs: Array(movedMap.values)))
-            emit(.messagesAdded(folderID: sourceFolder.id, messageIDs: Array(restored.values)))
-            return restored
+            let returned = try await moveMessagesInternal(
+                messageIDs: Array(movedMap.values),
+                to: sourceFolder,
+                sourceID: sourceID
+            )
+            return movedMap.compactMapValues { returned[$0] }
         }
     }
 
@@ -943,13 +991,34 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
 
     public func delete(messageIDs: [String], sourceID: MailSourceID) async throws {
         guard !messageIDs.isEmpty else { return }
+        let localIDs = try await localOnlyDraftIDs(in: messageIDs, sourceID: sourceID)
+        if !localIDs.isEmpty {
+            // The server's messages go first, so a failure there leaves the drafts that exist only here alone.
+            try await delete(messageIDs: messageIDs.filter { !localIDs.contains($0) }, sourceID: sourceID)
+            _ = try await removeLocalOnlyDrafts(localIDs, sourceID: sourceID)
+            return
+        }
         try requireConnected()
         let scope = try await resolveScope(for: sourceID)
-        let folders = try await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)
-        let trashFolder = folders.first(where: { $0.role == .trash })
+        let trashFolderID: String
+        do {
+            trashFolderID = try await resolveTrashFolderID(scope: scope)
+        } catch {
+            throw Self.mapError(error)
+        }
 
         var removedByFolder: [String: [String]] = [:]
         var movedToTrashIDs: [String] = []
+        let messageIDs = Self.withoutDuplicates(messageIDs)
+        // Messages handled before a failure have really moved, so report them even when the batch throws.
+        defer {
+            for (folderID, ids) in removedByFolder {
+                emit(.messagesRemoved(folderID: folderID, messageIDs: ids))
+            }
+            if !movedToTrashIDs.isEmpty {
+                emit(.messagesAdded(folderID: trashFolderID, messageIDs: movedToTrashIDs))
+            }
+        }
         do {
             for id in messageIDs {
                 let cached = try await store.message(
@@ -958,22 +1027,21 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                     messageID: id
                 )
                 let sourceFolderID = cached?.folderID ?? ""
-                if let trashFolder, sourceFolderID != trashFolder.id {
-                    let moved = try await client.moveMessage(
-                        id: id,
-                        destinationFolderID: trashFolder.id,
-                        scope: scope
-                    )
-                    let header = moved.toMessageHeader(fallbackFolderID: trashFolder.id)
-                    try await store.moveMessageLocally(
-                        accountID: account.id,
-                        mailboxKey: scope.mailboxKey,
-                        oldMessageID: id,
-                        newHeader: header
-                    )
-                    movedToTrashIDs.append(moved.id)
+                if sourceFolderID != trashFolderID {
+                    if let movedID = try await moveMessage(id, to: trashFolderID, scope: scope) {
+                        movedToTrashIDs.append(movedID)
+                    }
                 } else {
-                    try await client.deleteMessage(id: id, scope: scope)
+                    do {
+                        try await client.deleteMessage(id: id, scope: scope)
+                    } catch MicrosoftGraphError.notFound {
+                        // Already gone, which is what the user asked for.
+                    }
+                    lock.withLock {
+                        completedMoves[CompletedMoveKey(mailboxKey: scope.mailboxKey, messageID: id)] =
+                            CompletedMove(destinationFolderID: trashFolderID, header: nil)
+                    }
+                    await serverDraftIsGone(id, scope: scope) { $0.isUnsynced }
                     try await store.removeMessages(
                         ids: [id],
                         accountID: account.id,
@@ -984,12 +1052,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                     removedByFolder[sourceFolderID, default: []].append(id)
                 }
             }
-            for (folderID, ids) in removedByFolder {
-                emit(.messagesRemoved(folderID: folderID, messageIDs: ids))
-            }
-            if let trashFolder, !movedToTrashIDs.isEmpty {
-                emit(.messagesAdded(folderID: trashFolder.id, messageIDs: movedToTrashIDs))
-            }
+            forgetCompletedMoves(messageIDs, scope: scope)
         } catch {
             throw Self.mapError(error)
         }
@@ -1015,185 +1078,381 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     }
 
     public func save(draft: Draft, sourceID: MailSourceID) async throws -> Draft {
-        try requireConnected()
         let scope = try await resolveScope(for: sourceID)
-        let payload = buildDraftPayload(from: draft, stagedUploads: [])
-
         do {
-            let existingRemoteID: String? = if let explicit = draft.remoteID {
-                explicit
-            } else if let inMemory = lock.withLock({ draftRemoteIDByLocalID[draft.id] }) {
-                inMemory
-            } else {
-                try await store.stagedDraft(
-                    idOrRemoteID: draft.id,
-                    accountID: account.id,
-                    mailboxKey: scope.mailboxKey
-                )?.remoteID
+            let saved = try await upload(draft, isForSending: false, scope: scope)
+            _ = lock.withLock { saved.remoteID.map { unreportedServerDraftIDs.remove($0) } }
+            return saved
+        } catch let error as MicrosoftGraphError {
+            await refreshDraftsList(scope: scope)
+            // The text is stored here, so "not found" would be wrong. A composer would save it as another draft.
+            if case .notFound = error { throw MailBackendError.backendSpecific(message: error.localizedDescription) }
+            throw Self.mapError(error)
+        } catch {
+            await refreshDraftsList(scope: scope)
+            throw Self.mapError(error)
+        }
+    }
+
+    /// Stores a draft on this device first, so that a failure never loses it, and then makes its server draft
+    /// match it. The local copy counts as unsynced until the server has both the text and the files.
+    ///
+    /// When the server draft turns out to be gone or changed in another app, a save creates a new one and leaves
+    /// the other version alone. A send stops instead, because the user should look first.
+    ///
+    /// The text of a draft that has not been edited since the last save is never written again, because the server
+    /// may have it in another app's HTML while this device only has it in the composer's.
+    private func upload(
+        _ draft: Draft,
+        isForSending: Bool,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws -> Draft {
+        let payload = buildDraftPayload(from: draft, stagedUploads: [])
+        var text = MicrosoftGraphDraftText.digest(of: draft)
+        let state = try await draftState(of: draft, scope: scope)
+        let existingRemoteID = state.remoteID
+        let previous = state.record?.draft.remoteID == existingRemoteID ? state.record : nil
+        let isOnServer = previous?.isUnsynced == false && previous?.draft.hasSameContent(as: draft) == true
+        // What the server draft held when Brev last wrote or read it.
+        var known = previous
+        if known == nil, let existingRemoteID { known = await cachedServerDraft(existingRemoteID, scope: scope) }
+        var updatedDraft = draft
+        updatedDraft.remoteID = existingRemoteID
+        var record = MicrosoftGraphStagedDraft(
+            draft: updatedDraft,
+            changeKey: known?.changeKey,
+            serverTexts: known?.knownServerTexts,
+            isUnsynced: !isOnServer,
+            lostRemoteID: state.lostRemoteID,
+            savedAt: now()
+        )
+        record.hasCopiedImages = known?.hasCopiedImages == true
+        record.hiddenFileIDs = known?.hiddenFileIDs
+        try await store.upsertStagedDraft(record, accountID: account.id, mailboxKey: scope.mailboxKey)
+        let draftIDs = Set([draft.id, draft.remoteID, existingRemoteID, state.record?.draft.remoteID].compactMap { $0 })
+        var (files, removedFileIDs) = try await stagedFiles(of: draft, draftIDs: draftIDs, storesThem: true, scope: scope)
+        if !isForSending, takeUntoldSeparation(of: draft.id) { emit(.draftKeptSeparately) }
+        guard existingRemoteID != nil || draft.attachmentIDs.allSatisfy({ files[$0] != nil }) else {
+            throw Self.missingFileError
+        }
+
+        var serverCopy: ServerCopy?
+        if let existingRemoteID {
+            do {
+                try requireConnected()
+                serverCopy = try await self.serverCopy(existingRemoteID, since: known, scope: scope)
+            } catch MicrosoftGraphError.notFound {
+                return try await replaceMissingServerDraft(existingRemoteID, of: draft, isForSending: isForSending, scope: scope)
+            } catch where isOnServer && !isForSending && !(error is CancellationError) {
+                // Nothing waits for an answer: the server got this text from an earlier save.
+                return updatedDraft
             }
-
-            let savedMessage: MicrosoftGraphMessage
-            if let existingRemoteID {
-                savedMessage = try await client.updateDraft(id: existingRemoteID, payload: payload, scope: scope)
-            } else {
-                savedMessage = try await client.createDraft(payload, scope: scope)
+            if serverCopy == .changedElsewhere {
+                // The other app started from this text, so there is nothing newer here to keep.
+                if isOnServer, !isForSending { return updatedDraft }
+                try await separate(draft.id, from: existingRemoteID, asksBeforeSending: !isForSending, scope: scope)
+                if isForSending { throw Self.changedElsewhereError }
+                emit(.draftKeptSeparately)
+                return try await upload(draft, isForSending: false, scope: scope)
             }
+        }
+        try requireConnected()
+        // The text that the server draft has now, or `nil` when Brev never knew it.
+        var serverText = serverCopy?.text
+        let isCurrent = if case .current = serverCopy { true } else { false }
+        if isOnServer, isCurrent { return updatedDraft }
+        if isOnServer, case .changedByBrev(let serverText, let version, lost: .nothing) = serverCopy {
+            // Only the version is new.
+            _ = await recordSave(of: updatedDraft, version: version, text: serverText, scope: scope)
+            return updatedDraft
+        }
+        // Another app removed a file, which is uploaded again without touching the text. A picture that the window
+        // shows and the server's text does not needs the window's text.
+        let isMissingPicture = if case .changedByBrev(_, _, lost: .pictureInText) = serverCopy { true } else { false }
+        let keepsServerText = isOnServer && serverText != nil && !isMissingPicture
+        if keepsServerText, let serverText { text = serverText }
+        // The files the server draft has, when it is exactly as Brev left it.
+        let knownFileIDs = Set(draft.attachmentIDs.compactMap { files[$0]?.remoteAttachmentID })
+        let hasSameFiles = isCurrent && previous?.isUnsynced == false
+            && previous?.draft.attachmentIDs == draft.attachmentIDs && knownFileIDs.count == draft.attachmentIDs.count
+            && knownFileIDs.isDisjoint(with: known?.hiddenFileIDs ?? [])
 
-            let candidateDraftIDs = Set([draft.id, existingRemoteID, savedMessage.id].compactMap { $0 })
-            let allStagedForDraft = try await loadStagedAttachments(forDraftIDs: candidateDraftIDs, scope: scope)
-            var stagedByID = Dictionary(uniqueKeysWithValues: allStagedForDraft.map { ($0.id, $0) })
-            let wantedIDs = draft.attachmentIDs
-            let wantedIDSet = Set(wantedIDs)
+        if existingRemoteID == nil, let replyDraft = try await createReplyDraft(for: draft, scope: scope) {
+            // Record the server draft before filling it in, so a retry updates it instead of creating another.
+            // Until then it holds Graph's quote and images, which a retry may replace.
+            updatedDraft.remoteID = replyDraft.id
+            serverText = replyDraft.body == nil ? nil : MicrosoftGraphDraftText.digest(of: replyDraft)
+            record.hasCopiedImages = true
+            try await recordServerDraft(
+                replyDraft, text: serverText, for: record, wasListedLocally: state.isListedLocally, scope: scope
+            )
+        }
 
-            // Reconcile remote attachments when updating an existing remote draft so
-            // attachments/inline images removed by the user are deleted server-side.
-            if existingRemoteID != nil {
-                var keptRemoteAttachmentIDs = Set<String>()
-                for id in wantedIDs {
-                    if let staged = stagedByID[id] {
-                        if let remoteAttID = staged.remoteAttachmentID {
-                            keptRemoteAttachmentIDs.insert(remoteAttID)
-                        }
-                    } else {
-                        keptRemoteAttachmentIDs.insert(id)
-                    }
-                }
-                let remoteAttachments = try await client.listAttachments(messageID: savedMessage.id, scope: scope)
-                for remoteAttachment in remoteAttachments where !keptRemoteAttachmentIDs.contains(remoteAttachment.id) {
-                    try await client.deleteAttachment(
-                        messageID: savedMessage.id,
-                        attachmentID: remoteAttachment.id,
-                        scope: scope
-                    )
-                }
+        let savedMessage: MicrosoftGraphMessage
+        let startedFromServerDraft = updatedDraft.remoteID != nil
+        if let remoteID = updatedDraft.remoteID {
+            // Before the request, so Brev recognizes either text when the answer is lost.
+            if let serverText {
+                await recordServerTexts([serverText, text], version: nil, of: updatedDraft, scope: scope)
             }
+            do {
+                savedMessage = keepsServerText
+                    ? try await client.fetchMessage(id: remoteID, scope: scope, includeBody: false)
+                    : try await client.updateDraft(id: remoteID, payload: payload, scope: scope)
+            } catch MicrosoftGraphError.notFound where remoteID == existingRemoteID {
+                return try await replaceMissingServerDraft(remoteID, of: draft, isForSending: isForSending, scope: scope)
+            }
+            if serverText != nil {
+                await recordServerTexts([text], version: savedMessage.changeKey, of: updatedDraft, scope: scope)
+            }
+        } else {
+            savedMessage = try await client.createDraft(payload, scope: scope)
+            // Record the server draft before uploads, so a retry updates it instead of creating another.
+            updatedDraft.remoteID = savedMessage.id
+            try await recordServerDraft(
+                savedMessage, text: text, for: record, wasListedLocally: state.isListedLocally, scope: scope
+            )
+        }
+        // Each attachment change gives the server draft a new version, which Graph does not return.
+        var changesAttachments = false
 
-            let removedLocalIDs = allStagedForDraft.map(\.id).filter { !wantedIDSet.contains($0) }
-            if !removedLocalIDs.isEmpty {
-                try await store.removeStagedAttachments(
-                    ids: removedLocalIDs,
-                    accountID: account.id,
-                    mailboxKey: scope.mailboxKey
+        // Reconcile remote attachments when updating an existing remote draft so
+        // attachments/inline images removed by the user are deleted server-side. A new reply
+        // draft may hold inline images that Graph copied from the parent.
+        var serverFileIDs = hasSameFiles ? knownFileIDs : []
+        var inlineServerFileIDs: Set<String> = []
+        if startedFromServerDraft, !hasSameFiles {
+            let serverFiles = try await client.listAttachments(messageID: savedMessage.id, scope: scope)
+            serverFileIDs = Set(serverFiles.map(\.id))
+            inlineServerFileIDs = Set(serverFiles.filter { $0.isInline == true }.map(\.id))
+            guard draft.attachmentIDs.allSatisfy({ files[$0] != nil || serverFileIDs.contains($0) }) else {
+                throw Self.missingFileError
+            }
+            let wantedServerFileIDs = Set(draft.attachmentIDs.map { files[$0]?.remoteAttachmentID ?? $0 })
+            for id in serverFileIDs.subtracting(wantedServerFileIDs).sorted() {
+                changesAttachments = true
+                try await client.deleteAttachment(messageID: savedMessage.id, attachmentID: id, scope: scope)
+            }
+            if serverText == nil {
+                // Until now the server draft could hold text or files that Brev never read.
+                await recordServerTexts([text], version: savedMessage.changeKey, of: updatedDraft, scope: scope)
+            }
+        }
+
+        // Upload the files the server draft lacks, also one that another app removed from it,
+        // while keeping local staged payloads intact for LocalDraftAttachmentProviding.
+        for id in draft.attachmentIDs {
+            guard var item = files[id] else { continue }
+            // An inline file that the new text does not show would look like no attachment to the recipient.
+            var hiddenID = keepsServerText || item.isInline
+                ? nil : item.remoteAttachmentID.flatMap { inlineServerFileIDs.contains($0) ? $0 : nil }
+            // Graph takes no larger file in one request. The draft matters more than how its file is listed.
+            if item.data.count >= Self.maximumUploadBytes { hiddenID = nil }
+            if hiddenID != nil || item.remoteAttachmentID.map({ serverFileIDs.contains($0) }) != true {
+                let upload = MicrosoftGraphFileAttachmentUpload(
+                    name: item.filename,
+                    contentType: item.mimeType,
+                    data: item.data,
+                    isInline: item.isInline,
+                    contentId: item.contentID
                 )
-                lock.withLock {
-                    for id in removedLocalIDs {
-                        stagedAttachmentsByID.removeValue(forKey: id)
-                    }
-                }
-            }
-
-            // Upload newly staged attachments (matching both local and remote draft IDs)
-            // while keeping local staged payloads intact for LocalDraftAttachmentProviding.
-            for id in wantedIDs {
-                guard var item = stagedByID[id] else { continue }
-                if item.remoteAttachmentID == nil {
-                    let upload = MicrosoftGraphFileAttachmentUpload(
-                        name: item.filename,
-                        contentType: item.mimeType,
-                        data: item.data,
-                        isInline: item.isInline,
-                        contentId: item.contentID
-                    )
-                    let uploaded = try await client.addAttachment(
+                do {
+                    item.remoteAttachmentID = try await client.addAttachment(
                         messageID: savedMessage.id,
                         attachment: upload,
                         scope: scope
-                    )
-                    item.remoteAttachmentID = uploaded.id
-                }
-                if item.draftID != draft.id || stagedByID[id]?.remoteAttachmentID != item.remoteAttachmentID {
-                    item.draftID = draft.id
-                    try await store.upsertStagedAttachment(
-                        item,
-                        accountID: account.id,
-                        mailboxKey: scope.mailboxKey
-                    )
-                    stagedByID[id] = item
-                    lock.withLock {
-                        stagedAttachmentsByID[id] = item
-                    }
+                    ).id
+                    changesAttachments = true
+                } catch MicrosoftGraphError.httpError(statusCode: 413, _, _) where hiddenID != nil {
+                    hiddenID = nil
                 }
             }
-
-            var updatedDraft = draft
-            updatedDraft.remoteID = savedMessage.id
-            try await store.upsertStagedDraft(
-                updatedDraft,
-                remoteID: savedMessage.id,
-                accountID: account.id,
-                mailboxKey: scope.mailboxKey
-            )
-            lock.withLock {
-                draftRemoteIDByLocalID[draft.id] = savedMessage.id
-                stagedDraftsByRemoteID[savedMessage.id] = updatedDraft
+            if item.draftID != draft.id || files[id]?.remoteAttachmentID != item.remoteAttachmentID {
+                item.draftID = draft.id
+                try await store.upsertStagedAttachment(item, accountID: account.id, mailboxKey: scope.mailboxKey)
+                files[id] = item
+                lock.withLock { stagedAttachmentsByID[id] = item }
             }
-
-            let folders = try await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)
-            let draftsFolderID = savedMessage.parentFolderId
-                ?? folders.first(where: { $0.role == .drafts })?.id
-                ?? "drafts"
-            var header = savedMessage.toMessageHeader(fallbackFolderID: draftsFolderID)
-            if !updatedDraft.attachmentIDs.isEmpty, !header.hasAttachments {
-                header = MessageHeader(
-                    id: header.id,
-                    threadID: header.threadID,
-                    folderID: header.folderID,
-                    from: header.from,
-                    replyTo: header.replyTo,
-                    to: header.to,
-                    cc: header.cc,
-                    bcc: header.bcc,
-                    subject: header.subject,
-                    snippet: header.snippet,
-                    date: header.date,
-                    internalDate: header.internalDate,
-                    isRead: header.isRead,
-                    isFlagged: header.isFlagged,
-                    isAnswered: header.isAnswered,
-                    isForwarded: header.isForwarded,
-                    hasAttachments: true,
-                    flagColor: header.flagColor,
-                    messageID: header.messageID,
-                    inReplyTo: header.inReplyTo,
-                    references: header.references,
-                    labels: header.labels
-                )
+            if let hiddenID {
+                try await client.deleteAttachment(messageID: savedMessage.id, attachmentID: hiddenID, scope: scope)
             }
-            try await store.upsertMessages(
-                [header],
-                accountID: account.id,
-                mailboxKey: scope.mailboxKey
-            )
-            emit(.folderRefreshed(folderID: draftsFolderID))
-            return updatedDraft
-        } catch {
-            throw Self.mapError(error)
         }
+
+        let folders = try await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)
+        let draftsFolderID = savedMessage.parentFolderId
+            ?? folders.first(where: { $0.role == .drafts })?.id
+            ?? "drafts"
+        var header = savedMessage.toMessageHeader(fallbackFolderID: draftsFolderID)
+        if !updatedDraft.attachmentIDs.isEmpty, !header.hasAttachments {
+            header = MessageHeader(
+                id: header.id,
+                threadID: header.threadID,
+                folderID: header.folderID,
+                from: header.from,
+                replyTo: header.replyTo,
+                to: header.to,
+                cc: header.cc,
+                bcc: header.bcc,
+                subject: header.subject,
+                snippet: header.snippet,
+                date: header.date,
+                internalDate: header.internalDate,
+                isRead: header.isRead,
+                isFlagged: header.isFlagged,
+                isAnswered: header.isAnswered,
+                isForwarded: header.isForwarded,
+                hasAttachments: true,
+                flagColor: header.flagColor,
+                messageID: header.messageID,
+                inReplyTo: header.inReplyTo,
+                references: header.references,
+                labels: header.labels
+            )
+        }
+        // A body cached before this save would show older text.
+        try? await store.removeMessages(ids: [header.id], accountID: account.id, mailboxKey: scope.mailboxKey)
+        try await store.upsertMessages(
+            [header],
+            accountID: account.id,
+            mailboxKey: scope.mailboxKey
+        )
+        var version = savedMessage.changeKey
+        if changesAttachments {
+            version = try? await client.fetchMessage(id: savedMessage.id, scope: scope, includeBody: false).changeKey
+        }
+        if await recordSave(of: updatedDraft, version: version, text: text, scope: scope), !removedFileIDs.isEmpty {
+            // Until now, a file that the user had removed could still be on the server and had to be known as Brev's.
+            try? await store.removeStagedAttachments(
+                ids: removedFileIDs.sorted(), accountID: account.id, mailboxKey: scope.mailboxKey
+            )
+        }
+        emit(.folderRefreshed(folderID: draftsFolderID))
+        return updatedDraft
+    }
+
+    /// Whether exactly this draft is stored here, waits for the server and can be opened from Drafts. A draft with
+    /// a server copy is opened from the row of that copy.
+    public func keepsLocalCopy(of draft: Draft) async -> Bool {
+        guard let shared = try? await store.sharedMailboxes(accountID: account.id) else { return false }
+        for scope in [.me] + shared.map({ MicrosoftGraphMailboxScope.shared(email: $0.email) }) {
+            guard let stored = try? await stagedRecord(draft.id, scope: scope),
+                  stored.isUnsynced, stored.draft.hasSameContent(as: draft),
+                  await draftsFolder(scope: scope) != nil,
+                  let attachments = try? await store.stagedAttachments(
+                      forDraftIDs: [draft.id], accountID: account.id, mailboxKey: scope.mailboxKey
+                  ) else { continue }
+            return Set(draft.attachmentIDs).isSubset(of: attachments.map(\.id))
+        }
+        return false
+    }
+
+    /// Drafts in the primary and shared mailboxes with text or files that the server may lack. Every other mail
+    /// change on a Graph account is made on the server at once or fails, so nothing else waits on this device.
+    public func unsyncedChangeCount() async -> Int {
+        await (try? store.unsyncedDraftCount(accountID: account.id)) ?? 0
     }
 
     public func draft(for messageID: String) async throws -> Draft? {
         try await draft(for: messageID, sourceID: activeSourceID())
     }
 
+    /// The draft behind a row in Drafts, or the one with this local ID. The stored copy opens as long as the text and
+    /// files on the server are Brev's own, and also when the server does not answer. A version from another app
+    /// takes its place, unless this device holds newer text, which then becomes a separate draft.
     public func draft(for messageID: String, sourceID: MailSourceID) async throws -> Draft? {
         let scope = try await resolveScope(for: sourceID)
-        if let cached = lock.withLock({ () -> Draft? in
-            if let byRemote = stagedDraftsByRemoteID[messageID] {
-                return byRemote
+        let record = try await stagedRecord(messageID, scope: scope)
+        guard lock.withLock({ isConnected }), liveServerDraftID(messageID) != nil,
+              let drafts = await draftsFolder(scope: scope) else { return record?.draft }
+        if let record {
+            guard record.draft.remoteID == messageID else { return record.draft }
+            switch try? await serverCopy(
+                messageID, since: record, timeout: Self.draftVersionCheckTimeout, scope: scope
+            ) {
+            case .current, nil: return record.draft
+            case .changedByBrev where record.isUnsynced: return record.draft
+            case .changedByBrev(_, let version, lost: .nothing):
+                // Only the version is new. Another window may have saved since `record` was read.
+                _ = try? await store.changeStagedDraft(
+                    idOrRemoteID: record.draft.id, accountID: account.id, mailboxKey: scope.mailboxKey
+                ) { stored in
+                    guard stored == record else { return stored }
+                    var stored = stored
+                    stored.changeKey = version
+                    return stored
+                }
+                return record.draft
+            case .changedElsewhere where record.isUnsynced:
+                try await separate(record.draft.id, from: messageID, asksBeforeSending: true, scope: scope)
+                emit(.draftKeptSeparately)
+            case .changedByBrev, .changedElsewhere: break
             }
-            if let mappedRemote = draftRemoteIDByLocalID[messageID],
-               let byMapped = stagedDraftsByRemoteID[mappedRemote] {
-                return byMapped
-            }
-            return stagedDraftsByRemoteID.values.first(where: { $0.id == messageID })
-        }) {
-            return cached
+        } else {
+            let row = try await store.message(accountID: account.id, mailboxKey: scope.mailboxKey, messageID: messageID)
+            guard row?.folderID == drafts.id else { return nil }
         }
-        return try await store.stagedDraft(
-            idOrRemoteID: messageID,
-            accountID: account.id,
-            mailboxKey: scope.mailboxKey
+        do {
+            return try await adoptServerDraft(messageID, replacing: record, folderID: drafts.id, scope: scope)
+        } catch where record == nil && !(error is MailBackendError) {
+            // The caller reads the message itself, and reports why that fails.
+            return nil
+        } catch {
+            throw Self.mapError(error)
+        }
+    }
+
+    /// Makes the server's version of a draft the one Brev edits, with its files. When another app changed the text
+    /// or the files, a window that still shows the replaced copy saves its text as a separate draft. Returns `nil` when Graph
+    /// does not hand over a file, and throws when the composer could not open the result.
+    private func adoptServerDraft(
+        _ id: String,
+        replacing record: MicrosoftGraphStagedDraft?,
+        folderID: String,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws -> Draft? {
+        let message = try await client.fetchMessage(id: id, scope: scope, includeBody: true)
+        guard message.isDraft != false else { return nil }
+        // Graph does not count inline files as attachments, so always ask. A file missing here would be sent unseen.
+        let serverFiles = try await client.listAttachments(messageID: id, scope: scope)
+        let header = message.toMessageHeader(fallbackFolderID: folderID)
+        try await store.upsertMessages([header], accountID: account.id, mailboxKey: scope.mailboxKey)
+        try await store.storeBody(
+            message.toMessageBody(fetchedAttachments: serverFiles), accountID: account.id, mailboxKey: scope.mailboxKey
         )
+
+        var files: [MicrosoftGraphStagedAttachment] = []
+        for file in serverFiles {
+            guard let data = file.decodedBytes else { return nil }
+            let attachment = file.toDomainAttachment(messageID: id)
+            files.append(MicrosoftGraphStagedAttachment(
+                id: "staged-\(UUID().uuidString)", draftID: "", remoteAttachmentID: file.id, filename: attachment.name,
+                mimeType: attachment.mimeType, data: data, isInline: attachment.isInline, contentID: attachment.contentID
+            ))
+        }
+        let body = MicrosoftGraphComposerHTML(message.body.map(MicrosoftGraphDraftText.html) ?? "", files: files)
+        guard body.isWithinLimits else { throw Self.draftTooLargeError }
+        let draft = Draft(server: header, html: body.html, attachmentIDs: files.map(\.id), replacing: record?.draft)
+        let text = MicrosoftGraphDraftText.digest(of: message)
+        var isFromBrev = record?.knownServerTexts?.contains(text) == true
+        if isFromBrev, let record {
+            isFromBrev = try await areFromBrev(serverFiles, of: record, remoteID: id, scope: scope)
+        }
+        for var file in body.files {
+            file.draftID = draft.id
+            try await store.upsertStagedAttachment(file, accountID: account.id, mailboxKey: scope.mailboxKey)
+        }
+        var adopted = MicrosoftGraphStagedDraft(
+            draft: draft, changeKey: message.changeKey, serverTexts: [text], savedAt: now()
+        )
+        adopted.hiddenFileIDs = zip(files, body.files).filter { $0.isInline && !$1.isInline }
+            .compactMap(\.0.remoteAttachmentID)
+        // If another window stores newer text here in the meantime, the store keeps that as a separate draft.
+        try await store.upsertStagedDraft(adopted, accountID: account.id, mailboxKey: scope.mailboxKey)
+        if let record, !record.isUnsynced {
+            if !isFromBrev { leaveServerDraft(id, by: record.draft.id, isUntold: true, asksBeforeSending: true) }
+            try? await removeStoredFiles(draftIDs: [record.draft.id, id], scope: scope)
+        }
+        return draft
     }
 
     /// Read-only access to a saved draft's complete locally staged payloads (zero network calls).
@@ -1207,7 +1466,8 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         sourceID: MailSourceID
     ) async throws -> [MIMEMessageAttachment] {
         let scope = try await resolveScope(for: sourceID)
-        let canonical = try await canonicalStagedDraft(for: draft, scope: scope)
+        var canonical = try await stagedRecord(draft.remoteID ?? draft.id, scope: scope)?.draft
+        if canonical == nil { canonical = try await stagedRecord(draft.id, scope: scope)?.draft }
         guard canonical == draft else {
             throw MailBackendError.notFound(id: draft.id)
         }
@@ -1333,10 +1593,8 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
 
     public func discard(draftID: String, sourceID: MailSourceID) async throws {
         let scope = try await resolveScope(for: sourceID)
-        let staged = try await store.stagedDraft(
-            idOrRemoteID: draftID, accountID: account.id, mailboxKey: scope.mailboxKey
-        )
-        var remoteID = staged?.remoteID
+        let staged = try await stagedRecord(draftID, scope: scope)
+        var remoteID = staged?.draft.remoteID
         if staged == nil,
            let header = try await store.message(accountID: account.id, mailboxKey: scope.mailboxKey, messageID: draftID),
            try await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)
@@ -1344,28 +1602,105 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             // A draft opened from another device may only have a cached header.
             remoteID = header.id
         }
+        try await discard(draftID: draftID, confirmedRemoteID: remoteID, sourceID: sourceID)
+    }
+
+    /// Discards a draft, deleting only the server draft this composer confirmed and only while it still is the
+    /// version Brev last knew. Otherwise it throws once and keeps both the server draft and the local copy.
+    /// Discarding again then removes the local copy and leaves the server draft alone.
+    public func discard(draftID: String, confirmedRemoteID: String?, sourceID: MailSourceID?) async throws {
+        let scope = try await resolveScope(for: sourceID ?? activeSourceID())
+        try await discard(draftID: draftID, confirmedRemoteID: confirmedRemoteID, forgetsFiles: true, scope: scope)
+    }
+
+    private func discard(
+        draftID: String,
+        confirmedRemoteID: String?,
+        forgetsFiles: Bool,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws {
+        let staged = try await stagedRecord(draftID, scope: scope)
+        let localID = staged?.draft.id ?? draftID
+        if takeUntoldSeparation(of: localID) { throw Self.keptServerDraftError }
+        let knownID = serverDraftID(staged?.draft.remoteID, of: localID)
+        // A stored draft without a server draft has left the one its window may still name.
+        let isLeftAlone = (staged != nil && staged?.draft.remoteID == nil)
+            || confirmedRemoteID.map { separatedServerIDs(of: localID).contains($0) } == true
+        var remoteID = isLeftAlone ? nil : serverDraftID(confirmedRemoteID, of: localID)
+        if remoteID == nil, let knownID, lock.withLock({ unreportedServerDraftIDs.contains(knownID) }) {
+            // The save or send that created this server draft failed before the composer got its ID.
+            remoteID = knownID
+        }
+        if let knownID, knownID != remoteID {
+            throw MailBackendError.notFound(id: draftID)
+        }
+        if let remoteID, remoteID != draftID, let owner = try await stagedRecord(remoteID, scope: scope),
+           owner.draft.id != staged?.draft.id {
+            // Another window has saved this server draft since.
+            throw MailBackendError.notFound(id: draftID)
+        }
         // Preserve both the remote mapping and attachments until deletion is confirmed.
         if let remoteID {
             try requireConnected()
             do {
+                let known = staged?.draft.remoteID == remoteID
+                    ? staged : await cachedServerDraft(remoteID, scope: scope)
+                if try await serverCopy(remoteID, since: known, scope: scope) == .changedElsewhere {
+                    // The next discard removes only what is on this device.
+                    leaveServerDraft(remoteID, by: localID)
+                    throw Self.keptServerDraftError
+                }
                 try await client.deleteMessage(id: remoteID, scope: scope)
             } catch MicrosoftGraphError.notFound {
                 // The previous attempt may have failed during local cleanup.
             } catch {
                 throw Self.mapError(error)
             }
+        }
+        let goneID = remoteID ?? (confirmedRemoteID?.isEmpty == true || isLeftAlone ? nil : confirmedRemoteID)
+        let isRemoved = try await finishDraft(
+            localID, as: staged?.draft, remoteID: goneID, forgetsFiles: forgetsFiles, scope: scope
+        )
+        if isRemoved, let rowID = remoteID ?? staged?.draft.id ?? goneID { await emitDraftRemoved(rowID, scope: scope) }
+    }
+
+    /// Removes a draft that was discarded or sent from this device. Text that another window has stored since
+    /// `handled` was read is kept as a draft on this device. Returns whether the draft is gone.
+    private func finishDraft(
+        _ draftID: String,
+        as handled: Draft?,
+        remoteID: String?,
+        mayBeSent: Bool = false,
+        forgetsFiles: Bool = true,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws -> Bool {
+        let isNewer: @Sendable (MicrosoftGraphStagedDraft) -> Bool = { stored in
+            handled.map { !stored.draft.hasSameContent(as: $0) } ?? true
+        }
+        if let remoteID {
+            await serverDraftIsGone(remoteID, mayBeSent: mayBeSent, scope: scope, keeping: isNewer)
             try await store.removeMessages(ids: [remoteID], accountID: account.id, mailboxKey: scope.mailboxKey)
         }
-        let keys = Set([draftID, staged?.id, remoteID].compactMap { $0 })
-        try await store.removeStagedAttachments(forDraftIDs: keys, accountID: account.id, mailboxKey: scope.mailboxKey)
-        try await store.removeStagedDraft(idOrRemoteID: draftID, accountID: account.id, mailboxKey: scope.mailboxKey)
-        lock.withLock {
-            for key in keys {
-                draftRemoteIDByLocalID.removeValue(forKey: key)
-                stagedDraftsByRemoteID.removeValue(forKey: key)
-            }
-            stagedAttachmentsByID = stagedAttachmentsByID.filter { !keys.contains($0.value.draftID) }
+        let goneIDs = lock.withLock { Set(goneServerDrafts.keys) }.union(separatedServerIDs(of: draftID))
+        let remaining = try await store.changeStagedDraft(
+            idOrRemoteID: draftID, accountID: account.id, mailboxKey: scope.mailboxKey
+        ) { stored in
+            // Another window may have saved the same text as a new server draft.
+            let hasServerCopy = stored.draft.remoteID.map { !goneIDs.contains($0) } ?? false
+            return hasServerCopy || isNewer(stored) ? stored : nil
+        }.after
+        guard remaining == nil else {
+            await refreshDraftsList(scope: scope)
+            return false
         }
+        let draftIDs = Set([draftID, remoteID].compactMap { $0 })
+        try await removeStoredFiles(draftIDs: draftIDs, scope: scope)
+        if forgetsFiles {
+            lock.withLock {
+                stagedAttachmentsByID = stagedAttachmentsByID.filter { !draftIDs.contains($0.value.draftID) }
+            }
+        }
+        return true
     }
 
     public func send(draft: Draft) async throws -> SendResult {
@@ -1380,65 +1715,54 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         let scope = try await resolveScope(for: sourceID)
 
         do {
-            let existingRemoteID: String? = if let explicit = draft.remoteID {
-                explicit
-            } else if let inMemory = lock.withLock({ draftRemoteIDByLocalID[draft.id] }) {
-                inMemory
-            } else {
-                try await store.stagedDraft(
-                    idOrRemoteID: draft.id,
-                    accountID: account.id,
-                    mailboxKey: scope.mailboxKey
-                )?.remoteID
-            }
-
-            if let existingRemoteID {
-                let updated = try await save(draft: draft, sourceID: sourceID)
-                let sendID = updated.remoteID ?? existingRemoteID
-                try await client.sendDraft(id: sendID, scope: scope)
-                let draftKeys: Set<String> = [draft.id, existingRemoteID, sendID]
-                lock.withLock {
-                    draftRemoteIDByLocalID.removeValue(forKey: draft.id)
-                    stagedDraftsByRemoteID.removeValue(forKey: sendID)
-                    stagedAttachmentsByID = stagedAttachmentsByID.filter { !draftKeys.contains($0.value.draftID) }
+            let state = try await draftState(of: draft, scope: scope)
+            if let lostID = state.lostRemoteID {
+                // Ask once. The user can look in Sent and then send it again.
+                lock.withLock { goneServerDrafts[lostID] = false }
+                try await store.changeStagedDraft(
+                    idOrRemoteID: draft.id, accountID: account.id, mailboxKey: scope.mailboxKey
+                ) { stored in
+                    var stored = stored
+                    stored.lostRemoteID = nil
+                    return stored
                 }
-                try? await store.removeStagedDraft(
-                    idOrRemoteID: sendID,
-                    accountID: account.id,
-                    mailboxKey: scope.mailboxKey
-                )
-                try? await store.removeStagedAttachments(
-                    forDraftIDs: draftKeys,
-                    accountID: account.id,
-                    mailboxKey: scope.mailboxKey
-                )
-                try? await store.removeMessages(
-                    ids: [sendID],
-                    accountID: account.id,
-                    mailboxKey: scope.mailboxKey
-                )
-                return SendResult(sentMessageID: sendID)
+                throw Self.missingServerDraftError
+            }
+            if let question = try await takeSendQuestion(of: draft.id, scope: scope) { throw question }
+            let sent: Draft?
+            let sendID: String?
+            // `sendMail` cannot name a parent, so a reply is always sent from a saved draft.
+            if state.remoteID != nil || draft.inReplyToMessageID?.isEmpty == false {
+                let updated = try await upload(draft, isForSending: true, scope: scope)
+                guard let id = updated.remoteID else { throw MicrosoftGraphError.invalidResponse }
+                do {
+                    try await client.sendDraft(id: id, scope: scope)
+                } catch MicrosoftGraphError.notFound {
+                    await missingServerDraft(id, isReported: true, scope: scope)
+                    throw Self.missingServerDraftError
+                }
+                sent = updated
+                sendID = id
             } else {
-                let draftKeys = Set([draft.id, draft.remoteID].compactMap { $0 })
-                let staged = try await wantedStagedAttachments(for: draft, candidateDraftIDs: draftKeys, scope: scope)
-                let payload = buildDraftPayload(from: draft, stagedUploads: staged)
+                let files = try await stagedFiles(of: draft, draftIDs: [draft.id], storesThem: false, scope: scope).attached
+                let attachments = draft.attachmentIDs.compactMap { files[$0] }
+                guard attachments.count == draft.attachmentIDs.count else { throw Self.missingFileError }
+                let payload = buildDraftPayload(from: draft, stagedUploads: attachments)
                 try await client.sendMail(
                     MicrosoftGraphSendMailRequest(message: payload, saveToSentItems: true),
                     scope: scope
                 )
-                lock.withLock {
-                    stagedAttachmentsByID = stagedAttachmentsByID.filter { !draftKeys.contains($0.value.draftID) }
-                }
-                try? await store.removeStagedAttachments(
-                    forDraftIDs: draftKeys,
-                    accountID: account.id,
-                    mailboxKey: scope.mailboxKey
-                )
-                return SendResult(sentMessageID: draft.id)
+                sent = state.record?.draft
+                sendID = nil
             }
+            // The mail is sent, so a failed cleanup must not look like a failed send.
+            let isRemoved = try? await finishDraft(draft.id, as: sent, remoteID: sendID, mayBeSent: true, scope: scope)
+            if isRemoved == true, sendID == nil, state.isListedLocally { await emitDraftRemoved(draft.id, scope: scope) }
+            return SendResult(sentMessageID: sendID ?? draft.id)
         } catch let error as DraftValidationError {
             throw error
         } catch {
+            await refreshDraftsList(scope: scope)
             throw Self.mapError(error)
         }
     }
@@ -1522,13 +1846,16 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     ) async throws -> [MessageHeader] {
         let scope = try await resolveScope(for: sourceID)
         guard limit > 0 else { return [] }
-        return try await store.boundedMessages(
+        let cached = try await store.boundedMessages(
             accountID: account.id,
             mailboxKey: scope.mailboxKey,
             folderID: folder.id,
             since: since,
             limit: limit
         )
+        let localDrafts = await localDraftHeaders(in: folder, scope: scope).filter { $0.date >= since ?? .distantPast }
+        guard !localDrafts.isEmpty else { return cached }
+        return Array((localDrafts + cached).sorted { $0.date > $1.date }.prefix(limit))
     }
 
     public func cachedMessageHeader(
@@ -1541,7 +1868,8 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             mailboxKey: scope.mailboxKey,
             messageID: messageID
         ) else {
-            return nil
+            guard let drafts = await draftsFolder(scope: scope), drafts.id == folderID else { return nil }
+            return await localDraftHeaders(in: drafts, scope: scope).first { $0.id == messageID }
         }
         return header.folderID == folderID ? header : nil
     }
@@ -1557,11 +1885,14 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
     public func cachedBody(for messageID: MessageHeader.ID, sourceID: MailSourceID?) async -> MessageBody? {
         let resolvedSource = sourceID ?? activeSourceID()
         guard let scope = try? await resolveScope(for: resolvedSource) else { return nil }
-        return try? await store.cachedBody(
+        if let cached = try? await store.cachedBody(
             accountID: account.id,
             mailboxKey: scope.mailboxKey,
             messageID: messageID
-        )
+        ) {
+            return cached
+        }
+        return await localDraftBody(for: messageID, scope: scope)
     }
 
     public func cachedAttachmentData(_ attachment: Attachment, sourceID: MailSourceID?) async -> Data? {
@@ -1791,19 +2122,9 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
 
         do {
             for messageID in messageIDs {
-                let existingCategories: [String]
-                if let cached = try await store.message(
-                    accountID: account.id,
-                    mailboxKey: scope.mailboxKey,
-                    messageID: messageID
-                ) {
-                    existingCategories = cached.labels
-                } else {
-                    let remote = try await client.fetchMessage(id: messageID, scope: scope, includeBody: false)
-                    existingCategories = remote.categories ?? []
-                }
-
-                var updated = existingCategories
+                // The update replaces the whole list, and the cached copy may miss categories added in Outlook.
+                let current = try await client.fetchMessage(id: messageID, scope: scope, includeBody: false)
+                var updated = current.categories ?? []
                 if isEnabled {
                     for name in targetNames where !updated.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
                         updated.append(name)
@@ -1813,10 +2134,8 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                     updated.removeAll { removeSet.contains($0.lowercased()) }
                 }
 
-                try await client.updateMessage(
-                    id: messageID,
-                    patch: MicrosoftGraphMessagePatch(categories: updated),
-                    scope: scope
+                try await update(
+                    messageID, with: MicrosoftGraphMessagePatch(categories: updated), current: current, scope: scope
                 )
                 try await store.updateMessageCategories(
                     accountID: account.id,
@@ -2002,11 +2321,12 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             delta = try await client.deltaFolders(scope: scope, deltaLink: nil)
         }
 
+        let wellKnownIDs = try await resolveWellKnownFolders(scope: scope, refreshing: isFullSnapshotReset)
         let existingFolders = try await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)
         let knownIDs = Set(existingFolders.map(\.id) + delta.upserted.map(\.id))
         let visibleUpserts = delta.upserted
             .filter { $0.isHidden != true }
-            .map { $0.toDomainFolder(knownFolderIDs: knownIDs) }
+            .map { $0.toDomainFolder(knownFolderIDs: knownIDs).applyingWellKnownFolderIDs(wellKnownIDs) }
 
         if isFullSnapshotReset {
             try await store.replaceFolders(visibleUpserts, accountID: account.id, mailboxKey: scope.mailboxKey)
@@ -2021,11 +2341,75 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             if !visibleUpserts.isEmpty {
                 try await store.upsertFolders(visibleUpserts, accountID: account.id, mailboxKey: scope.mailboxKey)
             }
+            // An incremental delta omits unchanged folders, so correct roles cached before their IDs were known.
+            let corrected = try await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey)
+                .compactMap { folder -> Folder? in
+                    let updated = folder.applyingWellKnownFolderIDs(wellKnownIDs)
+                    return updated == folder ? nil : updated
+                }
+            try await store.upsertFolders(corrected, accountID: account.id, mailboxKey: scope.mailboxKey)
         }
 
         if let nextDeltaLink = delta.deltaLink {
             try await store.setFolderDeltaLink(nextDeltaLink, accountID: account.id, mailboxKey: scope.mailboxKey)
         }
+    }
+
+    /// Returns the folder IDs behind Exchange's well-known names, asking Graph only for the unknown ones.
+    ///
+    /// A failed lookup leaves the display name as fallback until the next sync asks again.
+    private func resolveWellKnownFolders(
+        scope: MicrosoftGraphMailboxScope,
+        refreshing: Bool
+    ) async throws -> [String: String] {
+        var folderIDs = try await store.wellKnownFolderIDs(accountID: account.id, mailboxKey: scope.mailboxKey)
+        let absent = lock.withLock { refreshing ? [] : absentWellKnownFolders[scope.mailboxKey] ?? [] }
+        for name in MicrosoftGraphMailFolder.wellKnownNames
+            where (refreshing || folderIDs[name] == nil) && !absent.contains(name) {
+            do {
+                if let folderID = try await lookUpWellKnownFolder(name, scope: scope) {
+                    folderIDs[name] = folderID
+                }
+            } catch let error as MicrosoftGraphError {
+                if case .httpError = error { continue }
+                break
+            }
+        }
+        return folderIDs
+    }
+
+    /// Asks Graph for one well-known folder and remembers the answer.
+    private func lookUpWellKnownFolder(_ name: String, scope: MicrosoftGraphMailboxScope) async throws -> String? {
+        guard let folderID = try await client.wellKnownFolderID(name, scope: scope) else {
+            _ = lock.withLock { absentWellKnownFolders[scope.mailboxKey, default: []].insert(name) }
+            return nil
+        }
+        _ = lock.withLock { absentWellKnownFolders[scope.mailboxKey]?.remove(name) }
+        try await store.setWellKnownFolderID(
+            folderID,
+            name: name,
+            accountID: account.id,
+            mailboxKey: scope.mailboxKey
+        )
+        return folderID
+    }
+
+    /// Resolves Deleted Items, or throws so a delete can never fall through to permanent removal.
+    private func resolveTrashFolderID(scope: MicrosoftGraphMailboxScope) async throws -> String {
+        let known = try await store.wellKnownFolderIDs(accountID: account.id, mailboxKey: scope.mailboxKey)
+        if let folderID = known["deleteditems"] {
+            return folderID
+        }
+        if let folderID = try await lookUpWellKnownFolder("deleteditems", scope: scope) {
+            return folderID
+        }
+        // A folder that is only named like Trash does not count: deleting mail in it would be permanent.
+        throw MailBackendError.backendSpecific(
+            message: String(
+                localized: "Brev could not find the Deleted Items folder in this mailbox, so nothing was deleted.",
+                bundle: .module
+            )
+        )
     }
 
     private func syncFolderMessagesDelta(folder: Folder, scope: MicrosoftGraphMailboxScope) async throws {
@@ -2034,7 +2418,12 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             mailboxKey: scope.mailboxKey,
             folderID: folder.id
         )
-        var isFullSnapshotReset = (existingDeltaLink == nil)
+        // Mail cached before a full sync that Graph has not listed yet. A large folder takes several runs, and
+        // only the last one can tell that these messages are gone. It is read before the request, so a draft
+        // saved while Graph answers is not taken for one that is gone.
+        var unlistedIDs = try await existingDeltaLink == nil
+            ? cachedIDs(in: folder, scope: scope)
+            : store.unlistedMessageIDs(accountID: account.id, mailboxKey: scope.mailboxKey, folderID: folder.id)
         let delta: MicrosoftGraphMessageDeltaResult
         do {
             delta = try await client.deltaMessages(
@@ -2050,7 +2439,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                 mailboxKey: scope.mailboxKey,
                 folderID: folder.id
             )
-            isFullSnapshotReset = true
+            unlistedIDs = try await cachedIDs(in: folder, scope: scope)
             delta = try await client.deltaMessages(
                 folderID: folder.id,
                 scope: scope,
@@ -2060,17 +2449,20 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         }
 
         let liveIDs = Set(delta.upserted.map(\.id))
-        let previous: [MessageHeader]
-        if isFullSnapshotReset {
-            previous = try await store.boundedMessages(accountID: account.id, mailboxKey: scope.mailboxKey,
-                                                       folderID: folder.id, since: nil, limit: Int.max)
-        } else {
-            previous = try await store.messages(accountID: account.id, mailboxKey: scope.mailboxKey,
-                                                ids: liveIDs.union(delta.removedIDs))
-        }
+        let isSnapshot = unlistedIDs != nil
+        unlistedIDs?.subtract(liveIDs)
+        var goneIDs = Set(delta.removedIDs)
+        if delta.isComplete, let unlistedIDs { goneIDs.formUnion(unlistedIDs) }
+        goneIDs.subtract(liveIDs)
+        let previous = try await store.messages(accountID: account.id, mailboxKey: scope.mailboxKey,
+                                                ids: liveIDs.union(goneIDs))
         let priorByID = Dictionary(uniqueKeysWithValues: previous.filter { $0.folderID == folder.id }.map { ($0.id, $0) })
-        let removedIDs = isFullSnapshotReset ? Set(priorByID.keys).subtracting(liveIDs) : Set(delta.removedIDs)
-            .intersection(priorByID.keys)
+        if folder.role == .drafts {
+            for id in goneIDs.sorted() {
+                await serverDraftIsGone(id, mayBeSent: true, scope: scope) { $0.isUnsynced }
+            }
+        }
+        let removedIDs = goneIDs.intersection(priorByID.keys)
         if !removedIDs.isEmpty {
             let sortedRemovedIDs = removedIDs.sorted()
             try await store.removeMessages(
@@ -2081,7 +2473,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             emit(.messagesRemoved(folderID: folder.id, messageIDs: sortedRemovedIDs))
         }
         if !delta.upserted.isEmpty {
-            let headers = delta.upserted.map { $0.toMessageHeader(fallbackFolderID: folder.id) }
+            let headers = try await deltaHeaders(delta.upserted, cached: previous, folder: folder, scope: scope)
             var added: [String] = []
             var updated: [String] = []
             for header in headers {
@@ -2093,7 +2485,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                 }
             }
             try await store.upsertMessages(headers, accountID: account.id, mailboxKey: scope.mailboxKey)
-            if !isFullSnapshotReset {
+            if !isSnapshot {
                 let timestamp = now()
                 lock.withLock {
                     for id in added {
@@ -2104,7 +2496,14 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             if !added.isEmpty { emit(.messagesAdded(folderID: folder.id, messageIDs: added)) }
             if !updated.isEmpty { emit(.messagesUpdated(folderID: folder.id, messageIDs: updated)) }
         }
-        if let newDeltaLink = delta.deltaLink {
+        await findMissingServerDrafts(in: folder, listed: liveIDs, scope: scope)
+        if isSnapshot {
+            // Before the link: if Brev stops in between, the next run reads this page again and removes nothing.
+            // After the final link, Graph would never list these messages again.
+            try await store.setUnlistedMessageIDs(delta.isComplete ? nil : unlistedIDs, accountID: account.id,
+                                                  mailboxKey: scope.mailboxKey, folderID: folder.id)
+        }
+        if let newDeltaLink = delta.nextLink ?? delta.deltaLink {
             try await store.setMessageDeltaLink(
                 newDeltaLink,
                 accountID: account.id,
@@ -2113,6 +2512,36 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             )
         }
         emit(.folderRefreshed(folderID: folder.id))
+    }
+
+    private func cachedIDs(in folder: Folder, scope: MicrosoftGraphMailboxScope) async throws -> Set<String> {
+        try await Set(store.boundedMessages(accountID: account.id, mailboxKey: scope.mailboxKey, folderID: folder.id,
+                                            since: nil, limit: Int.max).map(\.id))
+    }
+
+    /// Merges delta items over the cached headers and fetches partial items that have nothing to merge with.
+    private func deltaHeaders(
+        _ items: [MicrosoftGraphMessage],
+        cached: [MessageHeader],
+        folder: Folder,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws -> [MessageHeader] {
+        var known = Dictionary(cached.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var headers: [MessageHeader] = []
+        for item in items {
+            var complete = item
+            if item.isPartial, known[item.id] == nil {
+                do {
+                    complete = try await client.fetchMessage(id: item.id, scope: scope, includeBody: false)
+                } catch MicrosoftGraphError.notFound {
+                    continue
+                }
+            }
+            let header = complete.toMessageHeader(fallbackFolderID: folder.id, keeping: known[item.id])
+            known[item.id] = header
+            headers.append(header)
+        }
+        return headers
     }
 
     @discardableResult
@@ -2128,10 +2557,26 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         sourceID: MailSourceID
     ) async throws -> [String: String] {
         guard !messageIDs.isEmpty else { return [:] }
+        guard try await localOnlyDraftIDs(in: messageIDs, sourceID: sourceID).isEmpty else {
+            throw MailBackendError.backendSpecific(message: String(
+                localized: "A draft that is only on this device can't be moved. Open it and save it first.",
+                bundle: .module
+            ))
+        }
         try requireConnected()
         let scope = try await resolveScope(for: sourceID)
+        let messageIDs = Self.withoutDuplicates(messageIDs)
         var movedMap: [String: String] = [:]
         var removedByFolder: [String: [String]] = [:]
+        // Messages handled before a failure have really moved, so report them even when the batch throws.
+        defer {
+            for (oldFolderID, ids) in removedByFolder {
+                emit(.messagesRemoved(folderID: oldFolderID, messageIDs: ids))
+            }
+            if !movedMap.isEmpty {
+                emit(.messagesAdded(folderID: folder.id, messageIDs: Array(movedMap.values)))
+            }
+        }
         do {
             for id in messageIDs {
                 let previousFolderID = try await (store.message(
@@ -2139,30 +2584,96 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
                     mailboxKey: scope.mailboxKey,
                     messageID: id
                 ))?.folderID
-                let moved = try await client.moveMessage(
-                    id: id,
-                    destinationFolderID: folder.id,
-                    scope: scope
-                )
-                let header = moved.toMessageHeader(fallbackFolderID: folder.id)
-                try await store.moveMessageLocally(
-                    accountID: account.id,
-                    mailboxKey: scope.mailboxKey,
-                    oldMessageID: id,
-                    newHeader: header
-                )
-                movedMap[id] = moved.id
+                guard let movedID = try await moveMessage(id, to: folder.id, scope: scope) else { continue }
+                movedMap[id] = movedID
                 if let previousFolderID, !previousFolderID.isEmpty, previousFolderID != folder.id {
                     removedByFolder[previousFolderID, default: []].append(id)
                 }
             }
-            for (oldFolderID, ids) in removedByFolder {
-                emit(.messagesRemoved(folderID: oldFolderID, messageIDs: ids))
-            }
-            emit(.messagesAdded(folderID: folder.id, messageIDs: Array(movedMap.values)))
+            forgetCompletedMoves(messageIDs, scope: scope)
             return movedMap
         } catch {
             throw Self.mapError(error)
+        }
+    }
+
+    private struct CompletedMoveKey: Hashable {
+        let mailboxKey: String
+        let messageID: String
+    }
+
+    private struct CompletedMove {
+        let destinationFolderID: String
+        /// The message under its new ID, or `nil` after a permanent delete.
+        let header: MessageHeader?
+    }
+
+    /// Moves one message and returns its new ID. Exchange assigns a new ID on every move, so when an earlier
+    /// attempt at the same batch already moved the message, "not found" for the old ID means it is done.
+    /// Returns `nil` when that attempt deleted the message permanently.
+    private func moveMessage(
+        _ id: String,
+        to folderID: String,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws -> String? {
+        let key = CompletedMoveKey(mailboxKey: scope.mailboxKey, messageID: id)
+        let header: MessageHeader
+        do {
+            header = try await client.moveMessage(id: id, destinationFolderID: folderID, scope: scope)
+                .toMessageHeader(fallbackFolderID: folderID)
+            lock.withLock { completedMoves[key] = CompletedMove(destinationFolderID: folderID, header: header) }
+        } catch let error as MicrosoftGraphError {
+            guard case .notFound = error, let earlier = lock.withLock({ completedMoves[key] }),
+                  earlier.destinationFolderID == folderID else { throw error }
+            guard let movedHeader = earlier.header else { return nil }
+            header = movedHeader
+            // The cached row is only left when the earlier attempt failed after Graph had moved the message.
+            guard try await store.message(accountID: account.id, mailboxKey: scope.mailboxKey, messageID: id) != nil else {
+                return header.id
+            }
+        }
+        await serverDraftIsGone(id, scope: scope) { $0.isUnsynced }
+        try await store.moveMessageLocally(
+            accountID: account.id,
+            mailboxKey: scope.mailboxKey,
+            oldMessageID: id,
+            newHeader: header
+        )
+        return header.id
+    }
+
+    private func forgetCompletedMoves(_ messageIDs: [String], scope: MicrosoftGraphMailboxScope) {
+        lock.withLock {
+            for id in messageIDs {
+                completedMoves.removeValue(forKey: CompletedMoveKey(mailboxKey: scope.mailboxKey, messageID: id))
+            }
+        }
+    }
+
+    private static func withoutDuplicates(_ messageIDs: [String]) -> [String] {
+        var seen: Set<String> = []
+        return messageIDs.filter { seen.insert($0).inserted }
+    }
+
+    /// Creates the server draft for a new reply from its cached parent, or returns `nil` when the draft is not a
+    /// reply or the parent is unavailable. The caller then sends the threading data itself.
+    private func createReplyDraft(
+        for draft: Draft,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws -> MicrosoftGraphMessage? {
+        let brackets = CharacterSet(charactersIn: "<>").union(.whitespacesAndNewlines)
+        guard let replyID = draft.inReplyToMessageID?.trimmingCharacters(in: brackets), !replyID.isEmpty else { return nil }
+        var parent = try await store.message(accountID: account.id, mailboxKey: scope.mailboxKey, messageID: replyID)
+        if parent == nil, let threadID = draft.threadID, !threadID.isEmpty {
+            parent = try await store.conversationMessages(
+                accountID: account.id, mailboxKey: scope.mailboxKey, conversationID: threadID
+            ).first { $0.rfcMessageID == replyID }
+        }
+        guard let parent else { return nil }
+        do {
+            return try await client.createReply(messageID: parent.id, scope: scope)
+        } catch MicrosoftGraphError.notFound {
+            return nil
         }
     }
 
@@ -2170,11 +2681,10 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         from draft: Draft,
         stagedUploads: [MicrosoftGraphStagedAttachment]
     ) -> MicrosoftGraphDraftPayload {
-        var headers: [MicrosoftGraphInternetMessageHeader] = []
+        var threading: [MicrosoftGraphExtendedProperty]?
         if let inReplyTo = draft.inReplyToMessageID?.trimmingCharacters(in: .whitespacesAndNewlines), !inReplyTo.isEmpty {
             let formatted = inReplyTo.hasPrefix("<") ? inReplyTo : "<\(inReplyTo)>"
-            headers.append(MicrosoftGraphInternetMessageHeader(name: "In-Reply-To", value: formatted))
-            headers.append(MicrosoftGraphInternetMessageHeader(name: "References", value: formatted))
+            threading = [.inReplyTo(formatted), .references(formatted)]
         }
         let uploads: [MicrosoftGraphFileAttachmentUpload]? = stagedUploads.isEmpty
             ? nil
@@ -2193,87 +2703,594 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             toRecipients: draft.to.map(MicrosoftGraphRecipient.init(correspondent:)),
             ccRecipients: draft.cc.map(MicrosoftGraphRecipient.init(correspondent:)),
             bccRecipients: draft.bcc.map(MicrosoftGraphRecipient.init(correspondent:)),
-            internetMessageHeaders: headers.isEmpty ? nil : headers,
+            singleValueExtendedProperties: threading,
             attachments: uploads
         )
+    }
+
+    // MARK: Where a draft is saved
+
+    /// What Brev knows about a draft that a composer wants to save or send.
+    private struct DraftState {
+        /// The copy stored on this device.
+        var record: MicrosoftGraphStagedDraft?
+        /// The server draft that belongs to it, unless that one is known to be gone.
+        var remoteID: String?
+        /// A server draft that is gone and may have been sent without the user knowing it.
+        var lostRemoteID: String?
+
+        var isListedLocally: Bool { record != nil && record?.draft.remoteID == nil }
+    }
+
+    private func draftState(of draft: Draft, scope: MicrosoftGraphMailboxScope) async throws -> DraftState {
+        let ownID = serverDraftID(draft.remoteID, of: draft.id)
+        // Without a server ID a failed read must stop the save, which would create a second server draft.
+        let record: MicrosoftGraphStagedDraft? = if ownID == nil {
+            try await stagedRecord(draft.id, scope: scope)
+        } else {
+            try? await stagedRecord(draft.id, scope: scope)
+        }
+        let separatedIDs = separatedServerIDs(of: draft.id)
+        let lostID = lock.withLock {
+            draft.remoteID.flatMap { goneServerDrafts[$0] == true && !separatedIDs.contains($0) ? $0 : nil }
+        }
+        return DraftState(
+            record: record,
+            // A window may still carry the ID of a server draft that this draft no longer belongs to.
+            remoteID: record == nil ? ownID : serverDraftID(record?.draft.remoteID, of: draft.id),
+            lostRemoteID: record?.lostRemoteID ?? lostID
+        )
+    }
+
+    /// `id`, or `nil` when there is none or Brev knows that the server no longer has it.
+    private func liveServerDraftID(_ id: String?) -> String? {
+        guard let id, !id.isEmpty, lock.withLock({ goneServerDrafts[id] }) == nil else { return nil }
+        return id
+    }
+
+    /// Stops using a server draft after it was moved, deleted or sent, which uses up its ID. The stored copy stays
+    /// as a draft on this device when `isNeeded` accepts it, and is removed otherwise.
+    private func serverDraftIsGone(
+        _ id: String,
+        mayBeSent: Bool = false,
+        scope: MicrosoftGraphMailboxScope,
+        keeping isNeeded: @Sendable (MicrosoftGraphStagedDraft) -> Bool
+    ) async {
+        let isLost = lock.withLock {
+            unreportedServerDraftIDs.remove(id)
+            // A later sync also reports a draft that Brev itself removed.
+            let isLost = mayBeSent && goneServerDrafts[id] != false
+            goneServerDrafts[id] = isLost
+            return isLost
+        }
+        // If this fails, `goneServerDrafts` still keeps the ID from being used.
+        guard let change = try? await store.changeStagedDraft(
+            idOrRemoteID: id, accountID: account.id, mailboxKey: scope.mailboxKey, { stored in
+                guard stored.draft.remoteID == id else { return stored }
+                return isNeeded(stored) ? stored.withoutServerCopy(lost: isLost ? id : nil) : nil
+            }
+        ), let before = change.before, before.draft.remoteID == id else { return }
+        if change.after == nil {
+            try? await removeStoredFiles(draftIDs: [before.draft.id, id], scope: scope)
+        } else {
+            await refreshDraftsList(scope: scope)
+        }
+    }
+
+    /// Keeps the text of a draft that the server no longer has, and takes the server draft off the list.
+    private func missingServerDraft(_ id: String, isReported: Bool, scope: MicrosoftGraphMailboxScope) async {
+        await serverDraftIsGone(id, mayBeSent: !isReported, scope: scope) { _ in true }
+        try? await store.removeMessages(ids: [id], accountID: account.id, mailboxKey: scope.mailboxKey)
+        await emitDraftRemoved(id, scope: scope)
+    }
+
+    /// Sends stop and saves create a new server draft when the old one is gone.
+    private func replaceMissingServerDraft(
+        _ id: String,
+        of draft: Draft,
+        isForSending: Bool,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws -> Draft {
+        await missingServerDraft(id, isReported: isForSending, scope: scope)
+        if isForSending { throw Self.missingServerDraftError }
+        return try await upload(draft, isForSending: false, scope: scope)
+    }
+
+    /// Looks for newer text whose server draft is missing from a list the server just sent. When the server draft
+    /// is gone, the text becomes a draft on this device, so Drafts lists it. Normally there is nothing to look for.
+    private func findMissingServerDrafts(
+        in folder: Folder,
+        listed: Set<String>,
+        scope: MicrosoftGraphMailboxScope
+    ) async {
+        guard folder.role == .drafts,
+              let records = try? await store.unsyncedServerDrafts(accountID: account.id, mailboxKey: scope.mailboxKey)
+        else { return }
+        for case let id? in records.map(\.draft.remoteID) where !listed.contains(id) {
+            do {
+                _ = try await client.fetchMessage(id: id, scope: scope, includeBody: false)
+            } catch MicrosoftGraphError.notFound {
+                await missingServerDraft(id, isReported: false, scope: scope)
+            } catch {
+                // The text still belongs to the server draft as far as Brev knows. The next list asks again.
+                return
+            }
+        }
+    }
+
+    // MARK: Server drafts changed in another app
+
+    /// A draft that goes on by itself because another app changed its server draft.
+    private struct SeparatedDraft {
+        /// Server drafts it must leave alone, also when its window still carries their IDs.
+        var serverIDs: Set<String> = []
+        /// Whether the user has not been told yet.
+        var isUntold = false
+        /// Whether the next send stops once, so the user can look at the other version first.
+        var asksBeforeSending = false
+    }
+
+    /// A server draft compared with what Brev last wrote or read.
+    private enum ServerCopy: Equatable {
+        /// It is the version Brev knows.
+        case current(text: String)
+        /// It has another version, but all its text and files came from Brev. Brev may have missed the answer to
+        /// its own change, or something like a flag was set.
+        case changedByBrev(text: String, version: String, lost: Loss)
+        case changedElsewhere
+
+        /// What another app removed without changing a word of the text.
+        enum Loss {
+            case nothing, file, pictureInText
+        }
+
+        var text: String? {
+            switch self {
+            case .current(let text), .changedByBrev(let text, _, _): text
+            case .changedElsewhere: nil
+            }
+        }
+    }
+
+    /// Every change gives a message a new version, so the text and the files decide whether another app changed
+    /// it. Returns `nil` when Brev never knew what the server draft held, which leaves nothing to compare.
+    /// `timeout` is for the version alone, because the rest takes as long as the draft is large.
+    private func serverCopy(
+        _ id: String,
+        since known: MicrosoftGraphStagedDraft?,
+        timeout: Duration? = nil,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws -> ServerCopy? {
+        guard let known, let knownTexts = known.knownServerTexts, let knownText = knownTexts.first else { return nil }
+        let version = try await Self.withTimeout(timeout) { [client] in
+            try await client.fetchMessage(id: id, scope: scope, includeBody: false).changeKey
+        }
+        guard let version else { return nil }
+        if version == known.changeKey { return .current(text: knownText) }
+        let message = try await client.fetchMessage(id: id, scope: scope, includeBody: true)
+        let text = MicrosoftGraphDraftText.digest(of: message)
+        guard knownTexts.contains(text) else { return .changedElsewhere }
+        let files = try await client.listAttachments(messageID: id, scope: scope)
+        guard try await areFromBrev(files, of: known, remoteID: id, scope: scope) else { return .changedElsewhere }
+        let fileIDs = lock.withLock {
+            known.draft.attachmentIDs.map { stagedAttachmentsByID[$0]?.remoteAttachmentID ?? $0 }
+        }
+        let lost: ServerCopy.Loss = if !showsPictures(of: known.draft, in: message) {
+            .pictureInText
+        } else {
+            Set(fileIDs) == Set(files.map(\.id)) ? .nothing : .file
+        }
+        return .changedByBrev(text: text, version: message.changeKey ?? version, lost: lost)
+    }
+
+    /// Whether the text of a server draft still shows every inline picture that Brev's copy shows.
+    private func showsPictures(of draft: Draft, in message: MicrosoftGraphMessage) -> Bool {
+        let pictures = lock.withLock { draft.attachmentIDs.compactMap { stagedAttachmentsByID[$0] } }.filter(\.isInline)
+        guard !pictures.isEmpty else { return true }
+        func shownIDs(in html: String) -> Set<String> {
+            Set(MicrosoftGraphComposerHTML(html, files: pictures).files.filter(\.isInline).map(\.id))
+        }
+        return shownIDs(in: draft.htmlBody).isSubset(of: shownIDs(in: message.body.map(MicrosoftGraphDraftText.html) ?? ""))
+    }
+
+    /// Whether every file on a server draft was uploaded by Brev, or known when Brev last read the draft. Images
+    /// that Graph copied into a new reply count too, until Brev has removed them.
+    private func areFromBrev(
+        _ files: [MicrosoftGraphAttachment],
+        of known: MicrosoftGraphStagedDraft,
+        remoteID id: String,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws -> Bool {
+        guard !files.isEmpty else { return true }
+        // Only stored files count, so the answer is the same after a restart.
+        let storedIDs = try await loadStoredFiles(draftIDs: [known.draft.id, id], scope: scope)
+        let ownFiles = lock.withLock { storedIDs.compactMap { stagedAttachmentsByID[$0] } }
+        return files.allSatisfy { file in
+            // An upload whose answer was lost has an ID that Brev never got.
+            known.draft.attachmentIDs.contains(file.id) || (known.hasCopiedImages && file.isInline == true)
+                || ownFiles.contains { $0.remoteAttachmentID == file.id || $0.data == file.decodedBytes }
+        }
+    }
+
+    /// The version of a server draft that Brev has cached, for a window whose draft was never stored here.
+    private func cachedServerDraft(_ id: String, scope: MicrosoftGraphMailboxScope) async -> MicrosoftGraphStagedDraft? {
+        guard let header = try? await store.message(accountID: account.id, mailboxKey: scope.mailboxKey, messageID: id),
+              let body = try? await store.cachedBody(accountID: account.id, mailboxKey: scope.mailboxKey, messageID: id)
+        else { return nil }
+        let html = body.html ?? MicrosoftGraphDraftText.html(fromPlainText: body.plainText ?? "")
+        return MicrosoftGraphStagedDraft(
+            draft: Draft(server: header, html: html, attachmentIDs: body.attachments.map(\.id))
+        )
+    }
+
+    /// Keeps the stored text as a draft on this device, apart from the server draft that another app changed.
+    private func separate(
+        _ draftID: String,
+        from remoteID: String,
+        asksBeforeSending: Bool,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws {
+        try await store.changeStagedDraft(
+            idOrRemoteID: draftID, accountID: account.id, mailboxKey: scope.mailboxKey
+        ) { stored in
+            stored.draft.remoteID == remoteID ? stored.withoutServerCopy() : stored
+        }
+        leaveServerDraft(remoteID, by: draftID, asksBeforeSending: asksBeforeSending)
+        await refreshDraftsList(scope: scope)
+    }
+
+    private func leaveServerDraft(
+        _ remoteID: String,
+        by draftID: String,
+        isUntold: Bool = false,
+        asksBeforeSending: Bool = false
+    ) {
+        lock.withLock {
+            separatedDrafts[draftID, default: SeparatedDraft()].serverIDs.insert(remoteID)
+            separatedDrafts[draftID]?.isUntold = isUntold
+            separatedDrafts[draftID]?.asksBeforeSending = asksBeforeSending
+        }
+    }
+
+    private func separatedServerIDs(of draftID: String) -> Set<String> {
+        lock.withLock { separatedDrafts[draftID]?.serverIDs ?? [] }
+    }
+
+    /// `id`, unless the server no longer has it or `draftID` must leave it alone.
+    private func serverDraftID(_ id: String?, of draftID: String) -> String? {
+        liveServerDraftID(id).flatMap { separatedServerIDs(of: draftID).contains($0) ? nil : $0 }
+    }
+
+    /// Whether the user must be told now that another app changed this draft. Answers `true` once.
+    private func takeUntoldSeparation(of draftID: String) -> Bool {
+        lock.withLock {
+            defer { separatedDrafts[draftID]?.isUntold = false }
+            return separatedDrafts[draftID]?.isUntold == true
+        }
+    }
+
+    /// Why a send must stop so the user can look at the other version first. Answers once, and not at all when the
+    /// user has deleted that version in Brev.
+    private func takeSendQuestion(
+        of draftID: String,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws -> MailBackendError? {
+        let otherIDs = lock.withLock {
+            guard let separated = separatedDrafts[draftID], separated.asksBeforeSending else { return Set<String>() }
+            return separated.serverIDs.filter { goneServerDrafts[$0] != false }
+        }
+        var question: MailBackendError?
+        for id in otherIDs.sorted() {
+            do {
+                _ = try await client.fetchMessage(id: id, scope: scope, includeBody: false)
+                question = Self.changedElsewhereError
+                break
+            } catch MicrosoftGraphError.notFound {
+                await serverDraftIsGone(id, mayBeSent: true, scope: scope) { $0.isUnsynced }
+                try? await store.removeMessages(ids: [id], accountID: account.id, mailboxKey: scope.mailboxKey)
+                await emitDraftRemoved(id, scope: scope)
+                question = Self.missingServerDraftError
+            }
+        }
+        lock.withLock {
+            separatedDrafts[draftID]?.isUntold = false
+            separatedDrafts[draftID]?.asksBeforeSending = false
+        }
+        return question
+    }
+
+    private static var changedElsewhereError: MailBackendError {
+        .backendSpecific(message: String(
+            localized: "This draft was changed in another app, so the message was not sent. The other version is still in Drafts. Send the message again if you still want to send the text you see here.",
+            bundle: .module
+        ))
+    }
+
+    private static var keptServerDraftError: MailBackendError {
+        .backendSpecific(message: String(
+            localized: "This draft was changed in another app, so that version was not deleted. Discard again to remove only the text you see here.",
+            bundle: .module
+        ))
+    }
+
+    private static func withTimeout<Value: Sendable>(
+        _ timeout: Duration?,
+        _ operation: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value {
+        guard let timeout else { return try await operation() }
+        return try await withThrowingTaskGroup(of: Value.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                try await Task.sleep(for: timeout)
+                throw MicrosoftGraphError.networkFailure
+            }
+            defer { group.cancelAll() }
+            guard let value = try await group.next() else { throw CancellationError() }
+            return value
+        }
+    }
+
+    private static var missingServerDraftError: MailBackendError {
+        .backendSpecific(message: String(
+            localized: "A saved copy of this draft is no longer on the server, so the message was not sent. That copy may have been sent or deleted elsewhere. Check Sent, then send the message again if you still want to.",
+            bundle: .module
+        ))
+    }
+
+    /// Graph refuses a file of this size in the request that adds an attachment.
+    private static let maximumUploadBytes = 3 * 1024 * 1024
+
+    private static var draftTooLargeError: MailBackendError {
+        .backendSpecific(message: String(
+            localized: "This draft is too large to edit in Brev. Open it in the app where you last changed it.",
+            bundle: .module
+        ))
+    }
+
+    private static var missingFileError: MailBackendError {
+        .backendSpecific(message: String(
+            localized: "An image or attachment in this message is no longer on this device. Remove it, add it again and try once more.",
+            bundle: .module
+        ))
+    }
+
+    /// Stores the ID of a server draft that was just created, and lists it with the user's text, so it can be
+    /// found even when the rest of the save fails. The stored copy keeps text that another window has added.
+    /// `text` is the digest of what the server draft holds, or `nil` when Graph did not tell.
+    private func recordServerDraft(
+        _ message: MicrosoftGraphMessage,
+        text: String?,
+        for record: MicrosoftGraphStagedDraft,
+        wasListedLocally: Bool,
+        scope: MicrosoftGraphMailboxScope
+    ) async throws {
+        _ = lock.withLock { unreportedServerDraftIDs.insert(message.id) }
+        let withServerDraft: @Sendable (MicrosoftGraphStagedDraft) -> MicrosoftGraphStagedDraft = { stored in
+            var stored = stored
+            stored.draft.remoteID = message.id
+            stored.changeKey = text == nil ? nil : message.changeKey
+            stored.serverTexts = text.map { [$0] }
+            stored.hasCopiedImages = record.hasCopiedImages
+            return stored
+        }
+        let stored = try await store.changeStagedDraft(
+            idOrRemoteID: record.draft.id, accountID: account.id, mailboxKey: scope.mailboxKey, withServerDraft
+        ).after
+        if stored == nil {
+            try await store.upsertStagedDraft(
+                withServerDraft(record), accountID: account.id, mailboxKey: scope.mailboxKey
+            )
+        }
+        var folderID = message.parentFolderId
+        if folderID == nil { folderID = await draftsFolder(scope: scope)?.id }
+        if let folderID {
+            let header = draftHeader(
+                record.draft, id: message.id, threadID: message.conversationId ?? message.id, folderID: folderID,
+                date: now(), scope: scope
+            )
+            try? await store.upsertMessages([header], accountID: account.id, mailboxKey: scope.mailboxKey)
+        }
+        if wasListedLocally { await emitDraftRemoved(record.draft.id, scope: scope) }
+    }
+
+    /// Remembers which texts a server draft may have, and its version once Brev knows it.
+    private func recordServerTexts(
+        _ texts: [String],
+        version: String?,
+        of draft: Draft,
+        scope: MicrosoftGraphMailboxScope
+    ) async {
+        _ = try? await store.changeStagedDraft(
+            idOrRemoteID: draft.id, accountID: account.id, mailboxKey: scope.mailboxKey
+        ) { stored in
+            guard stored.draft.remoteID == draft.remoteID else { return stored }
+            var stored = stored
+            stored.serverTexts = texts
+            if let version {
+                stored.changeKey = version
+                // The server has the text now, but may still lack a file until `recordSave`.
+                stored.isUnsynced = true
+            }
+            return stored
+        }
+    }
+
+    /// Remembers that the server has the whole draft, and in which version. Newer text stored since then stays
+    /// unsynced. If this fails, the next save repeats what the server already has. Returns whether the server has
+    /// everything that is stored here.
+    private func recordSave(
+        of draft: Draft, version: String?, text: String, scope: MicrosoftGraphMailboxScope
+    ) async -> Bool {
+        let stored = try? await store.changeStagedDraft(
+            idOrRemoteID: draft.id, accountID: account.id, mailboxKey: scope.mailboxKey
+        ) { stored in
+            guard stored.draft.remoteID == draft.remoteID, stored.draft.hasSameContent(as: draft) else { return stored }
+            var stored = stored
+            stored.changeKey = version ?? stored.changeKey
+            stored.serverTexts = [text]
+            stored.hasCopiedImages = false
+            stored.isUnsynced = false
+            return stored
+        }.after
+        return stored?.isUnsynced == false
+    }
+
+    // MARK: Drafts that exist only on this device
+
+    private func stagedRecord(_ id: String, scope: MicrosoftGraphMailboxScope) async throws -> MicrosoftGraphStagedDraft? {
+        try await store.stagedDraftRecord(idOrRemoteID: id, accountID: account.id, mailboxKey: scope.mailboxKey)
+    }
+
+    private func draftsFolder(scope: MicrosoftGraphMailboxScope) async -> Folder? {
+        try? await store.folders(accountID: account.id, mailboxKey: scope.mailboxKey).first { $0.role == .drafts }
+    }
+
+    private func refreshDraftsList(scope: MicrosoftGraphMailboxScope) async {
+        if let drafts = await draftsFolder(scope: scope) { emit(.folderRefreshed(folderID: drafts.id)) }
+    }
+
+    private func emitDraftRemoved(_ id: String, scope: MicrosoftGraphMailboxScope) async {
+        guard let drafts = await draftsFolder(scope: scope) else { return }
+        emit(.messagesRemoved(folderID: drafts.id, messageIDs: [id]))
+    }
+
+    /// Rows for drafts without a server copy. They are never written to the message cache, where a full sync of
+    /// Drafts would remove them.
+    private func localDraftHeaders(in folder: Folder, scope: MicrosoftGraphMailboxScope) async -> [MessageHeader] {
+        guard folder.role == .drafts,
+              let records = try? await store.localOnlyDrafts(accountID: account.id, mailboxKey: scope.mailboxKey)
+        else { return [] }
+        return records.map { record in
+            var header = draftHeader(
+                record.draft, id: record.draft.id, threadID: record.draft.id, folderID: folder.id,
+                date: record.savedAt ?? now(), scope: scope
+            )
+            header.isOnlyOnThisDevice = true
+            return header
+        }
+    }
+
+    private func draftHeader(
+        _ draft: Draft,
+        id: String,
+        threadID: String,
+        folderID: String,
+        date: Date,
+        scope: MicrosoftGraphMailboxScope
+    ) -> MessageHeader {
+        let sender = switch scope {
+        case .me: Correspondent(name: account.displayName, email: account.emailAddress)
+        case .shared(let email): Correspondent(email: email)
+        }
+        return MessageHeader(
+            id: id,
+            threadID: threadID,
+            folderID: folderID,
+            from: sender,
+            to: draft.to,
+            cc: draft.cc,
+            bcc: draft.bcc,
+            subject: draft.subject,
+            snippet: String(HTMLTextStripper.plainText(from: draft.htmlBody)
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(200)),
+            date: date,
+            isRead: true,
+            hasAttachments: !draft.attachmentIDs.isEmpty
+        )
+    }
+
+    private func localDraftBody(for messageID: String, scope: MicrosoftGraphMailboxScope) async -> MessageBody? {
+        guard let draft = try? await stagedRecord(messageID, scope: scope)?.draft,
+              draft.id == messageID, draft.remoteID == nil else { return nil }
+        return MessageBody(
+            messageID: messageID, html: draft.htmlBody, plainText: HTMLTextStripper.plainText(from: draft.htmlBody)
+        )
+    }
+
+    /// The members of `messageIDs` that are drafts without a server copy.
+    private func localOnlyDraftIDs(in messageIDs: [String], sourceID: MailSourceID) async throws -> Set<String> {
+        let scope = try await resolveScope(for: sourceID)
+        let drafts = try await store.localOnlyDrafts(accountID: account.id, mailboxKey: scope.mailboxKey)
+        return Set(drafts.map(\.draft.id)).intersection(messageIDs)
+    }
+
+    /// Deletes drafts that have no server copy. The returned closure puts their text and attachments back.
+    private func removeLocalOnlyDrafts(
+        _ ids: Set<String>,
+        sourceID: MailSourceID
+    ) async throws -> @Sendable () async throws -> Void {
+        let scope = try await resolveScope(for: sourceID)
+        let attachments = try await store.stagedAttachments(
+            forDraftIDs: ids, accountID: account.id, mailboxKey: scope.mailboxKey
+        )
+        var removed: [MicrosoftGraphStagedDraft] = []
+        for id in ids {
+            guard let record = try await stagedRecord(id, scope: scope) else { continue }
+            try await discard(draftID: id, confirmedRemoteID: nil, forgetsFiles: false, scope: scope)
+            // A save that finished in the meantime gave it a server copy, which is gone now.
+            removed.append(record.withoutServerCopy())
+        }
+        let drafts = removed
+        return { [weak self] in
+            guard let self else { return }
+            for record in drafts {
+                // A window that is still open may have saved newer text under the same ID.
+                guard try await stagedRecord(record.draft.id, scope: scope) == nil else { continue }
+                for attachment in attachments where attachment.draftID == record.draft.id {
+                    try await store.upsertStagedAttachment(attachment, accountID: account.id, mailboxKey: scope.mailboxKey)
+                }
+                try await store.upsertStagedDraft(record, accountID: account.id, mailboxKey: scope.mailboxKey)
+            }
+            await refreshDraftsList(scope: scope)
+        }
     }
 
     private func resolveCanonicalLocalDraftID(
         for draftID: String,
         scope: MicrosoftGraphMailboxScope
     ) async -> String {
-        if let inMemory = lock.withLock({ stagedDraftsByRemoteID[draftID]?.id }) {
-            return inMemory
-        }
-        if let persisted = try? await store.stagedDraft(
-            idOrRemoteID: draftID,
-            accountID: account.id,
-            mailboxKey: scope.mailboxKey
-        ) {
-            return persisted.id
-        }
-        return draftID
+        await (try? stagedRecord(draftID, scope: scope))?.draft.id ?? draftID
     }
 
-    private func canonicalStagedDraft(
-        for draft: Draft,
+    /// The files that belong to `draftIDs` and are attached to `draft`, by ID, and the IDs of stored ones that
+    /// `draft` no longer has. With `storesThem`, an attached one that is missing in the store is stored again.
+    private func stagedFiles(
+        of draft: Draft,
+        draftIDs: Set<String>,
+        storesThem: Bool,
         scope: MicrosoftGraphMailboxScope
-    ) async throws -> Draft? {
-        if let inMemory = lock.withLock({ () -> Draft? in
-            if let remoteID = draft.remoteID, let byRemote = stagedDraftsByRemoteID[remoteID] {
-                return byRemote
-            }
-            if let mappedRemote = draftRemoteIDByLocalID[draft.id],
-               let byMapped = stagedDraftsByRemoteID[mappedRemote] {
-                return byMapped
-            }
-            return stagedDraftsByRemoteID.values.first(where: { $0.id == draft.id })
-        }) {
-            return inMemory
+    ) async throws -> (attached: [String: MicrosoftGraphStagedAttachment], removedIDs: Set<String>) {
+        let storedIDs = try await loadStoredFiles(draftIDs: draftIDs, scope: scope)
+        let wantedIDs = Set(draft.attachmentIDs)
+        let known = lock.withLock {
+            stagedAttachmentsByID.filter { wantedIDs.contains($0.key) && draftIDs.contains($0.value.draftID) }
         }
-        if let remoteID = draft.remoteID,
-           let byRemote = try await store.stagedDraft(
-               idOrRemoteID: remoteID,
-               accountID: account.id,
-               mailboxKey: scope.mailboxKey
-           ) {
-            return byRemote
+        for file in known.values where storesThem && !storedIDs.contains(file.id) {
+            try await store.upsertStagedAttachment(file, accountID: account.id, mailboxKey: scope.mailboxKey)
         }
-        return try await store.stagedDraft(
-            idOrRemoteID: draft.id,
-            accountID: account.id,
-            mailboxKey: scope.mailboxKey
+        return (known, storedIDs.subtracting(wantedIDs))
+    }
+
+    /// Removes the stored files of a draft that is no longer kept here. They stay in memory for a window that
+    /// still has it open.
+    private func removeStoredFiles(draftIDs: Set<String>, scope: MicrosoftGraphMailboxScope) async throws {
+        _ = try await loadStoredFiles(draftIDs: draftIDs, scope: scope)
+        try await store.removeStagedAttachments(
+            forDraftIDs: draftIDs, accountID: account.id, mailboxKey: scope.mailboxKey
         )
     }
 
-    private func loadStagedAttachments(
-        forDraftIDs draftIDs: Set<String>,
-        scope: MicrosoftGraphMailboxScope
-    ) async throws -> [MicrosoftGraphStagedAttachment] {
-        let persisted = try await store.stagedAttachments(
-            forDraftIDs: draftIDs,
-            accountID: account.id,
-            mailboxKey: scope.mailboxKey
+    /// Reads the stored files of a draft into memory and returns their IDs.
+    private func loadStoredFiles(draftIDs: Set<String>, scope: MicrosoftGraphMailboxScope) async throws -> Set<String> {
+        let stored = try await store.stagedAttachments(
+            forDraftIDs: draftIDs, accountID: account.id, mailboxKey: scope.mailboxKey
         )
-        var merged = Dictionary(uniqueKeysWithValues: persisted.map { ($0.id, $0) })
-        let inMemory = lock.withLock {
-            stagedAttachmentsByID.values.filter { draftIDs.contains($0.draftID) }
+        lock.withLock {
+            for file in stored where stagedAttachmentsByID[file.id] == nil {
+                stagedAttachmentsByID[file.id] = file
+            }
         }
-        for item in inMemory {
-            merged[item.id] = item
-        }
-        return Array(merged.values)
-    }
-
-    private func wantedStagedAttachments(
-        for draft: Draft,
-        candidateDraftIDs: Set<String>,
-        scope: MicrosoftGraphMailboxScope
-    ) async throws -> [MicrosoftGraphStagedAttachment] {
-        guard !draft.attachmentIDs.isEmpty else { return [] }
-        let all = try await loadStagedAttachments(forDraftIDs: candidateDraftIDs, scope: scope)
-        let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
-        return draft.attachmentIDs.compactMap { byID[$0] }
+        return Set(stored.map(\.id))
     }
 
     private func activeSourceID() -> MailSourceID {
@@ -2351,15 +3368,14 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
         }
     }
 
+    private static func requiresReauthentication(_ error: any Error) -> Bool {
+        if case MailBackendError.authenticationRequired = error { return true }
+        let graphError = error as? MicrosoftGraphError
+        return graphError == .reauthenticationRequired || graphError == .missingAccessToken
+    }
+
     private func recordFailure(_ error: any Error) {
-        let reauth: Bool = if let graphError = error as? MicrosoftGraphError {
-            graphError == .reauthenticationRequired || graphError == .missingAccessToken
-        } else if let backendError = error as? MailBackendError,
-                  case .authenticationRequired = backendError {
-            true
-        } else {
-            false
-        }
+        let reauth = Self.requiresReauthentication(error)
         lock.withLock {
             lastSyncError = error.localizedDescription
             lastSyncRequiresReauthentication = reauth
@@ -2420,7 +3436,7 @@ public final class MicrosoftGraphBackend: MailBackend, BoundedCachedHeaderProvid
             case .networkFailure:
                 return MailBackendError.network(underlying: graphError.localizedDescription)
             case .invalidURL, .insecureRedirect, .untrustedRedirect, .tooManyRedirects,
-                 .serverError, .httpError, .invalidResponse, .invalidMailboxAddress,
+                 .serverError, .httpError, .invalidResponse, .deliveryOutcomeUnknown, .invalidMailboxAddress,
                  .syncTokenExpired, .storeFailure:
                 return MailBackendError.backendSpecific(message: graphError.localizedDescription)
             }

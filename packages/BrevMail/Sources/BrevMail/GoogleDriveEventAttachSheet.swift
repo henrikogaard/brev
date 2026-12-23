@@ -25,90 +25,66 @@ struct GoogleDriveEventAttachSheet: View {
     @Environment(\.brevTheme) private var theme
     @Environment(\.dismiss) private var dismiss
 
-    /// The Gmail API account the calendar source is linked to.
-    let accountID: BrevAccount.ID
-    let feature: GoogleDriveFeature
+    private let accountID: BrevAccount.ID
+    private let feature: GoogleDriveFeature
     /// Receives the link attachment built from the pick.
-    let onAttach: (PIMEventAttachment) -> Void
+    private let onAttach: (PIMEventAttachment) -> Void
+    @State private var model: GoogleDriveAttachModel
 
-    private enum Step {
-        case optIn
-        case picking
+    /// - Parameter accountID: The Gmail API account the calendar source is
+    ///   linked to.
+    init(
+        accountID: BrevAccount.ID,
+        feature: GoogleDriveFeature,
+        onAttach: @escaping (PIMEventAttachment) -> Void
+    ) {
+        self.accountID = accountID
+        self.feature = feature
+        self.onAttach = onAttach
+        _model = State(initialValue: GoogleDriveAttachModel(accountID: accountID, feature: feature))
     }
-
-    @State private var step: Step = .optIn
-    @State private var accessToken: String?
-    @State private var pickerError: String?
 
     var body: some View {
         GoogleDriveSheetChrome(title: "Attach from Google Drive") {
-            content
+            VStack(spacing: 0) {
+                content
+                if let errorMessage = model.errorMessage {
+                    Text(errorMessage)
+                        .brevFont(.caption)
+                        .foregroundStyle(theme.danger.color)
+                        .padding(BrevSpacing.sm)
+                }
+            }
         }
-        .task { await advanceIfEnabled() }
+        .task { await model.start() }
     }
 
     @ViewBuilder
     private var content: some View {
-        switch step {
-        case .optIn:
+        if model.step == .optIn {
             GoogleDriveOptInPrompt(
                 accountID: accountID,
-                feature: feature
+                feature: feature,
+                operationOwned: true
             ) {
-                Task { await advanceIfEnabled() }
+                Task { await model.enable() }
             }
-        case .picking:
-            if let accessToken {
-                GoogleDrivePickerView(
-                    configuration: .init(
-                        accessToken: accessToken,
-                        developerKey: feature.pickerDeveloperKey,
-                        appID: feature.pickerAppID,
-                        mode: .files
-                    ),
-                    onPicked: { picks in
-                        if let pick = picks.first {
-                            attach(pick)
-                        }
-                    },
-                    onCancel: { dismiss() },
-                    onError: { message in pickerError = message }
-                )
-                .overlay(alignment: .bottom) {
-                    if let pickerError {
-                        Text(pickerError)
-                            .brevFont(.caption)
-                            .foregroundStyle(theme.danger.color)
-                            .padding(BrevSpacing.sm)
+        } else if let accessToken = model.accessToken {
+            GoogleDrivePickerView(
+                configuration: .init(
+                    accessToken: accessToken,
+                    developerKey: feature.pickerDeveloperKey,
+                    appID: feature.pickerAppID,
+                    mode: .files
+                ),
+                onPicked: { picks in
+                    if let pick = picks.first {
+                        attach(pick)
                     }
-                }
-            } else {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-    }
-
-    private func advanceIfEnabled() async {
-        guard await feature.isEnabled(accountID: accountID),
-              await feature.canPresentPicker(accountID: accountID),
-              let provider = feature.accessToken
-        else {
-            if await feature.isEnabled(accountID: accountID) {
-                // Granted but the build lacks picker credentials.
-                pickerError = String(
-                    localized:
-                    "The Google picker is not configured in this build.",
-                    bundle: .module
-                )
-            }
-            return
-        }
-        do {
-            accessToken = try await provider(accountID)
-            step = .picking
-        } catch {
-            pickerError = error.localizedDescription
+                },
+                onCancel: { dismiss() },
+                onError: { model.pickerFailed($0) }
+            )
         }
     }
 

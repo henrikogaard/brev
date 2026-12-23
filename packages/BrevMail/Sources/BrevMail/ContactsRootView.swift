@@ -154,7 +154,7 @@ public struct ContactsRootView: View {
                     },
                     onDiscardConflict: { conflict in
                         Task {
-                            await editing.discardConflict(conflict)
+                            await editing.discardConflict(conflict, restoringWith: model.contactSyncService)
                             await model.load()
                         }
                     }

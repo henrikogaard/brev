@@ -533,11 +533,14 @@ public final class MailNavigationState {
         public let folderID: Folder.ID
         public let isRead: Bool
         public let isFlagged: Bool
+        /// True for a draft without a server copy, which cannot be archived, moved or reported.
+        public let isOnlyOnThisDevice: Bool
 
-        public init(folderID: Folder.ID, isRead: Bool, isFlagged: Bool) {
+        public init(folderID: Folder.ID, isRead: Bool, isFlagged: Bool, isOnlyOnThisDevice: Bool = false) {
             self.folderID = folderID
             self.isRead = isRead
             self.isFlagged = isFlagged
+            self.isOnlyOnThisDevice = isOnlyOnThisDevice
         }
     }
 
@@ -577,7 +580,8 @@ public final class MailNavigationState {
             SelectedHeaderCommandSummary(
                 folderID: $0.folderID,
                 isRead: $0.isRead,
-                isFlagged: $0.isFlagged
+                isFlagged: $0.isFlagged,
+                isOnlyOnThisDevice: $0.isOnlyOnThisDevice
             )
         }
         if selectedHeaderCommandSummary != nextSummary {
@@ -1209,6 +1213,7 @@ public final class MailNavigationState {
             changedFolderID = folderID
         case .accountConnected,
              .accountDisconnected,
+             .draftKeptSeparately,
              .mailboxChanged,
              .syncProgress,
              .outboxChanged:

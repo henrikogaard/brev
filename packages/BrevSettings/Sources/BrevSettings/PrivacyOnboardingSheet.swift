@@ -714,7 +714,7 @@ private struct PrivacyOnboardingToggleRow: View {
         .toggleStyle(.switch)
         .tint(theme.accent.color)
         .disabled(!isEnabled)
-        .opacity(isEnabled ? 1 : 0.65)
+        .brevDisabledFade(!isEnabled, opacity: 0.65)
         .accessibilityLabel(title)
         .accessibilityHint(subtitle)
     }

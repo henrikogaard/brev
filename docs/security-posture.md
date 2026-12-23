@@ -141,7 +141,8 @@ and enforced by `scripts/privacy-audit.sh`.
 
 ## Reporting a problem
 
-See [SECURITY.md](../SECURITY.md). Use GitHub's private vulnerability reporting
-flow under the repository's Security tab rather than opening a public issue.
-The public website also publishes `https://brevmail.eu/security` and
+Report a suspected vulnerability through GitHub's private vulnerability
+reporting, as described in [SECURITY.md](../SECURITY.md). Expect an
+acknowledgement within seven days. Do not open a public issue. The public
+website also publishes `https://brevmail.eu/security` and
 `https://brevmail.eu/.well-known/security.txt`.

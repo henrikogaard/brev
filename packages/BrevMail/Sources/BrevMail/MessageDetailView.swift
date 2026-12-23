@@ -364,7 +364,8 @@ public struct MessageDetailView: View {
                 }
             }
             .confirmationDialog(
-                pendingListUnsubscribeAction?.confirmationTitle ?? "Confirm unsubscribe",
+                pendingListUnsubscribeAction?.confirmationTitle
+                    ?? String(localized: "Confirm unsubscribe", bundle: .module),
                 isPresented: $isShowingListUnsubscribeConfirmation,
                 titleVisibility: .visible
             ) {
@@ -2474,7 +2475,8 @@ public struct MessageDetailView: View {
                     revision: messageBodyRevision,
                     utf8Count: html.utf8.count
                 ),
-                allowRemoteContent: remoteContentState.allowsRemoteContent,
+                // Mail can hide a remote image from the detector, so the blocker stays on without consent.
+                allowRemoteContent: remoteContentState.hasConsent,
                 stripTrackingPixels: stripTrackingPixels,
                 fontFamily: mailboxFontFamily,
                 textSize: mailboxTextSize,
@@ -3296,7 +3298,9 @@ public struct MessageDetailView: View {
             return nil
         case .clientSideIMIP:
             guard let parsedInvite else {
-                throw MailBackendError.backendSpecific(message: "Calendar invite is not loaded.")
+                throw MailBackendError.backendSpecific(
+                    message: String(localized: "Calendar invite is not loaded.", bundle: .module)
+                )
             }
             let payload = try CalendarInviteClientReplyComposer.compose(
                 event: parsedInvite,

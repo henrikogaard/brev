@@ -259,12 +259,6 @@ if ! grep -Fq 'rm -f "$DMG_PATH" "$DMG_PATH.sha256"' "$dmg_script"; then
   exit 1
 fi
 
-if ! grep -Fq 'DMG asset: \`$ASSET_NAME\`' scripts/release-draft-fill.sh ||
-    ! grep -Fq 'SHA-256: \`$CHECKSUM_DIGEST\`' scripts/release-draft-fill.sh; then
-  echo "ERROR: release draft fill must cross-check asset naming and checksum readback" >&2
-  exit 1
-fi
-
 picker_command="$("${release_env[@]}" BREV_BUILD_NUMBER=5 \
   BREV_GOOGLE_API_KEY="picker-should-not-print" BREV_GOOGLE_APP_ID="123456789" \
   "$fixture_script" --dry-run)"

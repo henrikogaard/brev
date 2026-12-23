@@ -30,7 +30,8 @@ let package = Package(
         .testTarget(
             name: "BrevGmailTests",
             dependencies: ["BrevGmail"],
-            path: "Tests/BrevGmailTests"
+            path: "Tests/BrevGmailTests",
+            resources: [.copy("Fixtures")]
         )
     ]
 )

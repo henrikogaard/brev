@@ -632,6 +632,8 @@ public enum MessageCommandPresentation {
         // with no candidate folders). Copy to Folder additionally needs a move
         // target; Save As additionally needs the platform .eml export gate.
         let canCopyToFolder = extendedCapabilities.contains(.messageCopy) && canMove
+        // Filing acts on the server copy, which a draft that exists only on this device lacks.
+        let canFile = !header.isOnlyOnThisDevice
         let canViewSource = extendedCapabilities.contains(.rawMessageSource)
         let canShowHeaders = extendedCapabilities.contains(.rawMessageSource)
         let canSaveAs = extendedCapabilities.contains(.rawMessageBytes) && canExportEML
@@ -720,20 +722,22 @@ public enum MessageCommandPresentation {
             filingActions.append(.init(
                 action: .archive,
                 title: String(localized: "Archive", bundle: .module),
-                symbolName: "archivebox"
+                symbolName: "archivebox",
+                isEnabled: canFile
             ))
         }
         filingActions.append(.init(
             action: .move,
             title: String(localized: "move.menu", bundle: .module),
             symbolName: "folder",
-            isEnabled: canMove
+            isEnabled: canMove && canFile
         ))
         if canCopyToFolder {
             filingActions.append(.init(
                 action: .copyToFolder,
                 title: String(localized: "Copy to Folder…", bundle: .module),
-                symbolName: "folder.badge.plus"
+                symbolName: "folder.badge.plus",
+                isEnabled: canFile
             ))
         }
         // ADR-0077 decision 8: local-folder writes run on both platforms.
@@ -746,11 +750,14 @@ public enum MessageCommandPresentation {
             filingActions.append(.init(
                 action: .moveToLocalFolder,
                 title: String(localized: "moveToLocalFolder.menu", bundle: .module),
-                symbolName: "externaldrive.fill"
+                symbolName: "externaldrive.fill",
+                isEnabled: canFile
             ))
         }
         if let junkActionTitle {
-            filingActions.append(.init(action: .setJunk, title: junkActionTitle, symbolName: "xmark.octagon"))
+            filingActions.append(.init(
+                action: .setJunk, title: junkActionTitle, symbolName: "xmark.octagon", isEnabled: canFile
+            ))
         }
         if canBlockSender {
             filingActions.append(.init(

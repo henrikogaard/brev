@@ -196,7 +196,10 @@ struct IOSNativeAcceptanceHostedTests {
     }
 
     @available(iOS 18, *)
-    @Test("The web reader uses the chosen font and size, keeps links and blocks remote images", .timeLimit(.minutes(5)))
+    @Test(
+        "The web reader uses the chosen font and size, keeps emphasis and links and blocks remote images",
+        .timeLimit(.minutes(5))
+    )
     func webReader() async throws {
         // One test, so a WebKit that never starts costs one timeout instead of twelve.
         for family in MailboxFontFamily.allCases {
@@ -218,8 +221,11 @@ struct IOSNativeAcceptanceHostedTests {
         (() => {
           const style = getComputedStyle(document.body);
           const link = document.querySelector('a[href]');
+          const strong = getComputedStyle(document.querySelector('strong'));
+          const em = getComputedStyle(document.querySelector('em'));
           return JSON.stringify([
             style.fontSize, style.fontFamily.split(',')[0], link?.textContent, link?.getAttribute('href'),
+            style.fontWeight, style.fontStyle, strong.fontWeight, strong.fontStyle, em.fontWeight, em.fontStyle,
             document.querySelectorAll('.brev-blocked-img').length,
             document.querySelectorAll('img[src^="http"]').length
           ].map(String));
@@ -227,7 +233,8 @@ struct IOSNativeAcceptanceHostedTests {
         """
         let expected = [
             "\(Int(size.bodyPointSize))px", String(family.cssFamily.prefix { $0 != "," }),
-            "DNSSEC Portal", "https://example.invalid/dnssec", "1", "0"
+            "DNSSEC Portal", "https://example.invalid/dnssec",
+            "400", "normal", "700", "normal", "400", "italic", "1", "0"
         ]
         var rendered: [String] = []
         var problem = "The web view was never mounted"
@@ -247,7 +254,7 @@ struct IOSNativeAcceptanceHostedTests {
                 problem = "\(error)"
             }
         } while rendered != expected && ContinuousClock.now < deadline
-        try #require(rendered == expected, "\(family) \(size): \(problem)")
+        try #require(rendered == expected, "\(family) \(size): \(problem), last \(rendered)")
         for chrome in try Self.prints(of: ReaderFixture.chrome) {
             #expect(recorder.prints.contains { $0.matches(chrome) }, "\(chrome) missing from \(recorder.prints)")
         }
@@ -432,7 +439,7 @@ struct IOSNativeAcceptanceHostedTests {
 
 /// A laid-out `Text` as seen from outside: how many characters it shows and how
 /// wide they are together. The width identifies both the string and its font.
-private struct TextPrint: CustomStringConvertible {
+struct TextPrint: CustomStringConvertible {
     let characters: Int
     let width: CGFloat
     let isTruncated: Bool
@@ -445,11 +452,11 @@ private struct TextPrint: CustomStringConvertible {
 }
 
 @MainActor
-private final class TextRecorder {
+final class TextRecorder {
     var prints: [TextPrint] = []
 }
 
-private extension View {
+extension View {
     @available(iOS 18, *)
     func recordingText(in recorder: TextRecorder) -> some View {
         onPreferenceChange(Text.LayoutKey.self) { layouts in

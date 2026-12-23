@@ -138,7 +138,7 @@ struct MessageListDialogsHost<SwipeMoreContent: View>: View {
     let workflowSourceID: MailSourceID?
     let resolveHeader: (MessageHeader.ID) -> MessageHeader?
     let isPermanentDelete: (MessageHeader) -> Bool
-    let bulkSelectionCount: () -> Int
+    let bulkDeleteConfirmation: () -> MailDeleteConfirmation
     let onConfirmDelete: (MessageHeader) -> Void
     let onConfirmBulkPermanentDelete: () -> Void
     /// Receives the header the alert presented; dismissal clears dialog state first.
@@ -167,7 +167,7 @@ struct MessageListDialogsHost<SwipeMoreContent: View>: View {
                 }
             } message: { header in
                 if isPermanentDelete(header) {
-                    Text(MailUndoableDelete.permanentDeleteMessage(count: 1, folders: allFolders))
+                    Text(MailDeleteConfirmation(headers: [header], folders: allFolders).message)
                 } else {
                     Text("Delete \"\(header.subject)\"?", bundle: .module)
                 }
@@ -181,10 +181,7 @@ struct MessageListDialogsHost<SwipeMoreContent: View>: View {
                 }
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: {
-                Text(MailUndoableDelete.permanentDeleteMessage(
-                    count: bulkSelectionCount(),
-                    folders: allFolders
-                ))
+                Text(bulkDeleteConfirmation().message)
             }
             .alert(
                 String(localized: "Block Sender?", bundle: .module),

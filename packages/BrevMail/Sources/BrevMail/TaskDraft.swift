@@ -31,6 +31,7 @@ public struct TaskDraft: Sendable, Hashable {
 
     // Provider identity carried through edits; always nil on create.
     var uid: String?
+    var recurrenceID: Date?
     var providerItemKey: String?
     var providerVersion: String?
     var rawPayload: String?
@@ -60,6 +61,7 @@ public struct TaskDraft: Sendable, Hashable {
         targetID = task.collectionID
         originalCollectionID = task.collectionID
         uid = task.uid
+        recurrenceID = task.recurrenceID
         providerItemKey = task.providerItemKey
         providerVersion = task.providerVersion
         rawPayload = task.rawPayload
@@ -152,6 +154,7 @@ public struct TaskDraft: Sendable, Hashable {
             providerItemKey: providerItemKey ?? "",
             providerVersion: providerVersion,
             uid: uid,
+            recurrenceID: recurrenceID,
             title: title,
             notes: notes.isEmpty ? nil : notes,
             due: due,

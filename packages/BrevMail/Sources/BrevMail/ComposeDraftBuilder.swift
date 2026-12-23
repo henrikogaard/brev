@@ -746,10 +746,12 @@ public struct ComposeDraftRecoverySnapshot: Codable, Equatable, Sendable {
     }
 }
 
-/// What the compose window tells the user about new-message recovery.
+/// What the compose window tells the user about new-message recovery, or about
+/// a send that leaving Brev stopped.
 enum ComposeDraftRecoveryNotice: Equatable {
     case recovered
     case notReopened
+    case sendStoppedInBackground
 
     var message: String {
         switch self {
@@ -757,6 +759,8 @@ enum ComposeDraftRecoveryNotice: Equatable {
             String(localized: "Draft recovered from a previous session.", bundle: .module)
         case .notReopened:
             String(localized: "Your last draft couldn't be reopened here. Any saved copy is still in Drafts.", bundle: .module)
+        case .sendStoppedInBackground:
+            String(localized: "Not sent. You left Brev before Undo Send ended, so this is now a draft.", bundle: .module)
         }
     }
 }
@@ -851,6 +855,9 @@ func updateComposeDraftRecovery(
             return
         }
         ComposeDraftRecoveryStore.save(snapshot, accountID: accountID, sourceID: sourceID, defaults: defaults)
+    case .keptDraftOnDevice:
+        // The compose closes right after this and ends its own recovery.
+        break
     case .sentMessage(let draft, _, _):
         guard ComposeDraftRecoverySnapshot.recoverableNewMessageDraft(from: draft) != nil else {
             return

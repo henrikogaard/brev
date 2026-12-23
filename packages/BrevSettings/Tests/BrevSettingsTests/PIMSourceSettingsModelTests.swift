@@ -225,6 +225,46 @@ struct PIMSourceSettingsModelTests {
         #expect(model.lastError == nil)
     }
 
+    @Test("unsynced changes count waiting and rejected edits in the given sources")
+    @MainActor
+    func countsUnsyncedChanges() async throws {
+        let queue = PIMOfflineWriteQueue.inMemory()
+        let coordinator = PIMSourceCoordinator(
+            store: InMemorySourceStore(),
+            credentials: InMemoryCredentialStore(),
+            localData: InMemoryLocalDataStore(),
+            offlineWriteQueue: queue,
+            davClient: PIMDAVClient(transport: StubTransport { Self.response(207, url: $0.url!) })
+        )
+        let collection = PIMCollection(
+            id: "work-calendar", sourceID: "work", kind: .calendar, displayName: "Work", providerKey: "/cal/work/"
+        )
+        func change(_ sourceID: PIMSource.ID, _ uid: String) -> PIMOfflineWriteOperation {
+            let event = PIMEvent(
+                id: uid, sourceID: sourceID, collectionID: collection.id, providerItemKey: "/cal/work/\(uid).ics"
+            )
+            return PIMOfflineWriteOperation(
+                sourceID: sourceID,
+                payload: .updateEvent(event: event, collection: collection),
+                localItemID: event.id,
+                itemTitle: "Standup"
+            )
+        }
+        try await queue.enqueue(change("work", "standup"))
+        try await queue.enqueue(change("work", "retro"))
+        try await queue.enqueue(change("home", "dentist"))
+        try await queue.recordConflict(PIMOfflineWriteConflict(
+            operation: change("work", "budget"),
+            reason: .rejectedByServer,
+            message: "Rejected"
+        ))
+        let model = makeModel(coordinator: coordinator)
+
+        #expect(await model.unsyncedChangeCount(for: ["work"]) == 3)
+        #expect(await model.unsyncedChangeCount(for: ["work", "home"]) == 4)
+        #expect(await model.unsyncedChangeCount(for: []) == 0)
+    }
+
     @Test("observeSourceChanges reloads after a background status write")
     @MainActor
     func observeSourceChangesReloads() async throws {

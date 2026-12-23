@@ -6,8 +6,8 @@ mail-summary widget, iOS+macOS, ADR-0083), #145 (iOS store file protection
 "Sign in again" → pre-filled reconnect sheet), #152 (Microsoft OAuth client-ID
 wiring — env only). Environment: iPhone 17 simulator, iOS 27.0
 (UDID `8E780854-5816-4435-AD8F-8098DF847EB5`); Xcode 27.0 RC toolchain per repo
-blueprint; live accounts Gmail (`h3nrik.0gard@gmail.com`, Gmail API backend) and
-Mailo (`henrik.ogard@mailo.com`, IMAP/SMTP).
+blueprint; live accounts Gmail (the test account, Gmail API backend) and
+Mailo (the test account, IMAP/SMTP).
 
 ## ⚠️ Build blocker found on this machine's toolchain
 
@@ -50,7 +50,7 @@ a symbol name …" / "This key is too close to a reserved keyword in Swift. …"
 |---|-------|--------|----------|
 | 1 | iOS build installs fresh @3d882f9, `BrevMailWidgets.appex` in PlugIns | PASS | bundle `5FBC3240…`, widget appex + share ext + notification ext present; Google client ID baked; `BREVMicrosoftOAuthClientID` empty |
 | 2 | `WidgetSnapshot.json` written to `group.eu.brevmail.brev` (ADR-0083) | PASS | file appears on launch; schema `version:1, generatedAt, totalUnread:5, previews[3]` each `{senderName, subject, receivedAt, accountName}` |
-| 3 | #151 auth banner → "Sign in again" → pre-filled reconnect sheet | PASS | banner "Sign-in required / Sign in again to continue." + "Sign in again" button; tap opens sheet with `h3nrik.0gard@gmail.com` pre-filled and locked, "Found settings for Gmail.", "Sign in with Google" offered |
+| 3 | #151 auth banner → "Sign in again" → pre-filled reconnect sheet | PASS | banner "Sign-in required / Sign in again to continue." + "Sign in again" button; tap opens sheet with the Gmail test account's address pre-filled and locked, "Found settings for Gmail.", "Sign in with Google" offered |
 | 4 | Google OAuth token persists cold relaunch (no re-auth) | PASS | terminate → relaunch → Gmail INBOX clean, no banner; log: `oauth2.googleapis.com/token` → 200, `gmail.googleapis.com/…/history` → 200s |
 | 5 | macOS `Brev Test (2026-09-28).app` mock build runs | PASS | script build green post-patch; app launches into mock mailbox (list + threaded reader render); `/Applications/Brev.app` untouched |
 | 6 | Mailo IMAP send→receive roundtrip | PASS | composed self-send in app, received in Mailo INBOX ~40 s later as unread |

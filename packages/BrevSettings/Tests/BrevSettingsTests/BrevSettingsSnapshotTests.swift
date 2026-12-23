@@ -403,6 +403,14 @@ struct AIWriterSectionMacSnapshotTests {
                 theme: theme, name: "mailbox-view-" + mode, size: CGSize(width: 700, height: 720))
     }
 
+    @Test("Third-party licenses stay readable", arguments: ["light", "dark"])
+    func thirdPartyLicenses(_ mode: String) {
+        guard #available(macOS 26.0, *) else { return }
+        let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
+        capture(ThirdPartyLicensesSheet(), theme: theme, name: "third-party-licenses-" + mode,
+                size: CGSize(width: 560, height: 480))
+    }
+
     @Test("Conflict review shows delivery uncertainty before retry", arguments: ["light", "dark"])
     func conflictReview(_ mode: String) {
         guard #available(macOS 26.0, *) else { return }

@@ -69,6 +69,21 @@ printf 'BREV_LIVE_SMOKE_SEND_TO=a@example.invalid\n' >"$SCRATCH/.env.local"
 refuses "a recipient that only .env.local names" "BREV_LIVE_SMOKE_SEND_TO" "$SCRIPT" --require-live --exercise-delivery
 rm "$SCRATCH/.env.local"
 
+# With a Google sign-in the token names the account, so the run can only mail that account.
+google() {
+  local label="$1" expected="$2"
+  shift 2
+  refuses "$label" "$expected" BREV_LIVE_MAIL_AUTH=oauth BREV_LIVE_GMAIL_CLIENT_ID=x "$@"
+}
+google "Google sign-in without a refresh token" "BREV_LIVE_GMAIL_REFRESH_TOKEN" "$SCRIPT" --require-live --daily-driver
+google "Google sign-in without --require-live" "pass --require-live" \
+  BREV_LIVE_GMAIL_REFRESH_TOKEN=x "$SCRIPT" --daily-driver
+google "another recipient with a Google sign-in" "only mails the account itself" BREV_LIVE_GMAIL_REFRESH_TOKEN=x \
+  BREV_LIVE_SMOKE_SEND_TO=someone@example.invalid "$SCRIPT" --require-live --daily-driver
+google "a full index of a Gmail account" "--exercise-full-index" \
+  BREV_LIVE_GMAIL_REFRESH_TOKEN=x "$SCRIPT" --require-live --exercise-full-index
+refuses "--token-file without a path" "--token-file needs a path" "$SCRIPT" --require-live --token-file
+
 # The delivery proof must keep using the app's connector and scoped, permanent deletes.
 grep -q 'IMAPAccountConnector.standard(' "$ROOT/scripts/LiveMailAccount.swift" \
   || fail "the delivery proof must connect through IMAPAccountConnector.standard"
@@ -79,6 +94,12 @@ if grep -Eq '_ = try await backend\.send\(draft: (saved|savedDraft)' "$ROOT/scri
   fail "a send result must be checked for warnings"
 fi
 pass "delivery uses the app connector, checks warnings and deletes only through the scope"
+
+# A dropped connection stays open until the process ends, and Gmail refuses the sixteenth.
+[[ "$(grep -c 'IMAPSessionClient(' "$ROOT/scripts/imap-smtp-live-smoke.sh")" -eq 1 &&
+  "$(grep -A3 'IMAPSessionClient(' "$ROOT/scripts/imap-smtp-live-smoke.sh")" == *loginAndIdleEvents* ]] ||
+  fail "only the IDLE stream may open an IMAP connection outside withIMAPSession"
+pass "every IMAP command closes its connection"
 
 # Outside a test harness the index defaults to the installed app's Keychain key.
 # Asking for it opens a system dialog on a Mac that has Brev.
@@ -142,6 +163,8 @@ for leak in ["kari", "AGthcmk", "login.example", "418302", "hunter2", "\n"] {
     precondition(!printed.contains(leak), "\(leak) was printed")
 }
 precondition(printed.contains("535"), "the server status was lost")
+precondition(SmokeRedaction.clean("application/octet-stream{data}") == "application/octet-stream{data}")
+precondition(!SmokeRedaction.clean("application/octet-stream/hunter2").contains("hunter2"))
 
 let scope = IMAPSmokeScope()
 let invalidGenerations: [Int?] = [nil, 0, -1, Int(UInt32.max) + 1]

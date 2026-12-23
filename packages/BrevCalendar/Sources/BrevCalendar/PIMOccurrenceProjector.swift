@@ -187,8 +187,13 @@ public enum PIMOccurrenceProjector {
                     // An in-window exception whose original start the
                     // pattern never produces means the cached series and
                     // its exceptions disagree; fail closed for the series.
-                    let unmatched = overriddenStarts.contains { start in
-                        start >= interval.start && start < interval.end
+                    // Google names the series of each exception and never
+                    // changes its original start. After the series got a new
+                    // time, both the pattern and the exception are there.
+                    let unmatched = linked.contains { exception in
+                        guard exception.seriesMasterItemKey != master.providerItemKey,
+                              let start = exception.recurrenceID else { return false }
+                        return start >= interval.start && start < interval.end
                             && !generatedStarts.contains(start)
                     }
                     if unmatched {

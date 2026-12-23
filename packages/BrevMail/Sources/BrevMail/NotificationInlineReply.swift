@@ -52,7 +52,22 @@ enum NotificationInlineReplyComposer {
 
 enum NotificationInlineReplyOutcome: Equatable, Sendable {
     case sent
-    case failed(draftWasSaved: Bool)
+    /// `reason` is the account's own explanation, when it has one the user can act on.
+    case failed(draftWasSaved: Bool, reason: String? = nil)
+
+    /// What the quick reply bar says about a failure. Nil leaves its general text.
+    var quickReplyFailureMessage: String? {
+        guard case .failed(let draftWasSaved, let reason) = self else { return nil }
+        if let reason { return Self.explanation(reason, draftWasSaved: draftWasSaved) }
+        return draftWasSaved
+            ? String(localized: "Couldn't send. Your reply was saved as a draft.", bundle: .module)
+            : nil
+    }
+
+    fileprivate static func explanation(_ reason: String, draftWasSaved: Bool) -> String {
+        guard draftWasSaved else { return reason }
+        return reason + "\n" + String(localized: "Your reply was saved as a draft.", bundle: .module)
+    }
 }
 
 enum NotificationInlineReplyPipeline {
@@ -71,7 +86,7 @@ enum NotificationInlineReplyPipeline {
         do {
             saved = try await save(draft)
         } catch {
-            return .failed(draftWasSaved: false)
+            return .failed(draftWasSaved: false, reason: ComposePresentation.replyFailureReason(for: error))
         }
 
         do {
@@ -79,7 +94,7 @@ enum NotificationInlineReplyPipeline {
             store.recordDelivery(of: saved, result: result, accountID: accountID)
             return .sent
         } catch {
-            return .failed(draftWasSaved: true)
+            return .failed(draftWasSaved: true, reason: ComposePresentation.replyFailureReason(for: error))
         }
     }
 }
@@ -94,13 +109,24 @@ struct NotificationReplyFailurePayload: Equatable, Sendable {
 enum NotificationReplyFailurePolicy {
     static func payload(
         route: NotificationMailRoute,
-        draftWasSaved: Bool
+        draftWasSaved: Bool,
+        reason: String? = nil
     ) -> NotificationReplyFailurePayload {
-        return NotificationReplyFailurePayload(
-            title: String(localized: "Reply not sent", bundle: .module),
-            body: draftWasSaved
+        let title: String
+        let body: String
+        if let reason {
+            // The reason can be that the reply may have been delivered after all.
+            title = String(localized: "Check your reply", bundle: .module)
+            body = NotificationInlineReplyOutcome.explanation(reason, draftWasSaved: draftWasSaved)
+        } else {
+            title = String(localized: "Reply not sent", bundle: .module)
+            body = draftWasSaved
                 ? String(localized: "Your reply is saved in Drafts. Open Brev to try again.", bundle: .module)
-                : String(localized: "Open Brev to review the message and try again.", bundle: .module),
+                : String(localized: "Open Brev to review the message and try again.", bundle: .module)
+        }
+        return NotificationReplyFailurePayload(
+            title: title,
+            body: body,
             threadIdentifier: "\(route.accountID):\(route.folderID)",
             userInfo: NotificationRoutingPolicy.userInfo(for: route)
         )

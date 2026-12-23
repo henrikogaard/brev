@@ -111,7 +111,7 @@ if ! grep -q 'NetworkIMAPSessionTransport' "$standard_connector_source" ||
 fi
 
 if ! grep -q 'IMAPAccountConnector(' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
-    ! grep -q 'provisionAndConnect' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
+    ! grep -q 'provisionAndConnect' "$ROOT/scripts/LiveMailAccount.swift" ||
     ! grep -q 'backend.messages(' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
     ! grep -q 'backend.search(' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||
     ! grep -q 'allFoldersQuery' "$ROOT/scripts/imap-smtp-live-smoke.sh" ||

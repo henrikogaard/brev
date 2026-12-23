@@ -50,6 +50,80 @@ struct IMAPFolderRoleTests {
         #expect(IMAPFolderListing.role(for: "INBOX", flags: []) == .inbox)
     }
 
+    @Test("Norwegian, Swedish, Danish and German Trash names are detected without special-use", arguments: [
+        "Papirkurv", "[Gmail]/Papirkurv", "INBOX.Papirkurv", "Slettede elementer", "Slettet", "Slettede meldinger",
+        "Papperskorgen", "Borttaget", "Slettet post", "Papierkorb", "Gel\u{f6}schte Elemente", "GELO\u{308}SCHT",
+    ])
+    func localizedTrashNamesDetected(path: String) {
+        #expect(IMAPFolderListing.role(for: path, flags: []) == .trash)
+    }
+
+    @Test("Norwegian, Swedish, Danish and German Junk names are detected without special-use", arguments: [
+        "S\u{f8}ppelpost", "[Gmail]/S\u{f8}ppelpost", "S\u{f8}ppel-e-post", "Nettsøppel", "Skr\u{e4}ppost", "Uønsket post",
+        "Uønsket mail", "Junk-E-Mail", "Spamverdacht",
+    ])
+    func localizedJunkNamesDetected(path: String) {
+        #expect(IMAPFolderListing.role(for: path, flags: []) == .spam)
+    }
+
+    @Test("a modified UTF-7 Trash name keeps deletes recoverable")
+    func encodedTrashNameDetected() {
+        #expect(IMAPFolderListing.parse(#"* LIST (\HasNoChildren) "/" "Gel&APY-schte Elemente""#)?.role == .trash)
+        #expect(IMAPFolderListing.role(for: "Kunder/Slettet", flags: []) == .custom)
+    }
+
+    @Test("a flagged Trash or Junk folder is the only one with that role", arguments: [false, true])
+    func specialUseFolderIsTheOnlyTrashAndJunk(flaggedFirst: Bool) async throws {
+        // Outlook can add its own localized folders beside the ones the server flags.
+        let localized = [#"* LIST (\HasNoChildren) "/" "Slettede elementer""#, #"* LIST (\HasNoChildren) "/" "Nettsøppel""#]
+        let flagged = [#"* LIST (\HasNoChildren \Trash) "/" "Trash""#, #"* LIST (\HasNoChildren \Junk) "/" "Spam""#]
+        let roles = try await Self.installedRoles(flaggedFirst ? flagged + localized : localized + flagged)
+        #expect(roles == ["Trash": .trash, "Spam": .spam, "Slettede elementer": .custom, "Nettsøppel": .custom])
+    }
+
+    @Test("without flags, the names Brev knew first keep Trash and Junk")
+    func unflaggedNamesGiveOneTrashAndJunk() async throws {
+        let both = try await Self.installedRoles([
+            #"* LIST (\HasNoChildren) "/" "Papirkurv""#, #"* LIST (\HasNoChildren) "/" "Trash""#,
+            #"* LIST (\HasNoChildren) "/" "Søppelpost""#, #"* LIST (\HasNoChildren) "/" "Junk""#,
+        ])
+        #expect(both == ["Papirkurv": .custom, "Trash": .trash, "Søppelpost": .custom, "Junk": .spam])
+        let localized = try await Self.installedRoles([
+            #"* LIST (\HasNoChildren) "/" "Papirkurv""#, #"* LIST (\HasNoChildren) "/" "Slettede elementer""#,
+        ])
+        #expect(localized == ["Papirkurv": .trash, "Slettede elementer": .custom])
+        // A folder that cannot hold mail does not take the role from one that can.
+        let container = try await Self.installedRoles([
+            #"* LIST (\Noselect \Trash) "/" "Bin""#, #"* LIST (\HasNoChildren) "/" "Papirkurv""#,
+        ])
+        #expect(container == ["Papirkurv": .trash])
+    }
+
+    /// The roles the rest of Brev sees after connecting to a server with these folders.
+    private static func installedRoles(_ lines: [String]) async throws -> [String: FolderRole] {
+        let accountID = "imap-smtp:roles@example.org"
+        let backend = IMAPSMTPBackend(
+            account: BrevAccount(id: accountID, displayName: "Person", emailAddress: "roles@example.org"),
+            configuration: IMAPAccountConfiguration(
+                accountID: accountID, emailAddress: "roles@example.org", displayName: "Person",
+                incoming: MailServerSettings(
+                    kind: .imap, host: "imap.example.org", port: 993, tlsMode: .implicit, authentication: .password
+                ),
+                outgoing: MailServerSettings(
+                    kind: .smtp, host: "smtp.example.org", port: 587, tlsMode: .startTLS, authentication: .password
+                ),
+                credentialID: accountID
+            ),
+            credential: MailAccountCredential(
+                incomingUsername: "roles", outgoingUsername: "roles", secret: "secret", authentication: .password
+            ),
+            listFolders: { _, _ in lines.compactMap(IMAPFolderListing.parse) }
+        )
+        try await backend.connect()
+        let folders = try await backend.folders()
+        return Dictionary(folders.map { ($0.id, $0.role) }, uniquingKeysWith: { first, _ in first })
+    }
+
     @Test("Gmail special-use folders map to existing semantic roles")
     func gmailSpecialUseRolesDetected() {
         #expect(IMAPFolderListing.role(for: "[Gmail]/All Mail", flags: ["all"]) == .allMail)

@@ -85,6 +85,17 @@
         }
       }
     },
+    "Earlier changes to this event are not sent yet. Try to move it again when they are.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tidligere endringer i denne hendelsen er ikke sendt ennå. Prøv å flytte den igjen når de er sendt."
+          }
+        }
+      }
+    },
     "Editing needs a fresh Google grant. Reconnect the calendar in Settings.": {
       "extractionState": "manual",
       "localizations": {
@@ -327,6 +338,17 @@
         }
       }
     },
+    "Some dates of this repeating event were changed or deleted, and Brev cannot move them to this calendar. The event stays where it is.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Noen datoer i denne gjentakende hendelsen er endret eller slettet, og Brev kan ikke flytte dem til denne kalenderen. Hendelsen blir værende der den er."
+          }
+        }
+      }
+    },
     "Syncing…": {
       "extractionState": "manual",
       "localizations": {
@@ -373,6 +395,45 @@
           "stringUnit": {
             "state": "translated",
             "value": "Samlingen finnes ikke lenger på denne kilden."
+          }
+        }
+      }
+    },
+    "The connection was lost before the server answered. The change may already be saved. Sync and check before you try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection was lost before the server answered. The change may already be saved. Sync and check before you try again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forbindelsen ble brutt før serveren svarte. Endringen kan allerede være lagret. Synkroniser og kontroller før du prøver igjen."
+          }
+        }
+      }
+    },
+    "The event was copied, but the original could not be deleted. It is now in both calendars.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hendelsen ble kopiert, men originalen kunne ikke slettes. Den ligger nå i begge kalenderne."
+          }
+        }
+      }
+    },
+    "The photo Google has now may be one that Brev sent earlier, or one from another device. Check it in Google Contacts before you try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bildet Google har nå, kan være et som Brev sendte tidligere, eller et fra en annen enhet. Kontroller det i Google Kontakter før du prøver igjen."
           }
         }
       }
@@ -608,6 +669,39 @@
         }
       }
     },
+    "This event has details that Brev cannot move to this calendar, such as guests, files or a video call. The event stays where it is.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne hendelsen har opplysninger som Brev ikke kan flytte til denne kalenderen, for eksempel gjester, filer eller en videosamtale. Hendelsen blir værende der den er."
+          }
+        }
+      }
+    },
+    "This event was deleted or never reached the server, so it cannot be changed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hendelsen er slettet eller kom aldri fram til serveren, så den kan ikke endres."
+          }
+        }
+      }
+    },
+    "This repeating event no longer has the date you changed, so the change cannot be made.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne gjentakende hendelsen har ikke lenger datoen du endret, så endringen kan ikke gjøres."
+          }
+        }
+      }
+    },
     "This server does not support CalDAV or CardDAV.": {
       "extractionState": "manual",
       "localizations": {
@@ -703,6 +797,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "Denne oppgavelisten er skrivebeskyttet."
+          }
+        }
+      }
+    },
+    "The Google API this source uses (Calendar, People, or Tasks) is not enabled for Brev's sign-in project. Enable it in Google Cloud Console — reconnecting cannot fix this.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Google API this source uses (Calendar, People, or Tasks) is not enabled for Brev's sign-in project. Enable it in Google Cloud Console — reconnecting cannot fix this."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google-API-et denne kilden bruker (Calendar, People eller Tasks), er ikke slått på for innloggingsprosjektet til Brev. Slå det på i Google Cloud Console. Dette kan ikke løses ved å koble til på nytt."
+          }
+        }
+      }
+    },
+    "The server does not allow this change. The item may be read-only.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server does not allow this change. The item may be read-only."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren tillater ikke denne endringen. Elementet kan være skrivebeskyttet."
+          }
+        }
+      }
+    },
+    "The server had a problem and may already have saved the change. Sync and check before you try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server had a problem and may already have saved the change. Sync and check before you try again."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren hadde et problem og kan allerede ha lagret endringen. Synkroniser og sjekk før du prøver igjen."
+          }
+        }
+      }
+    },
+    "The server is busy. Try again in a few minutes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server is busy. Try again in a few minutes."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren er opptatt. Prøv igjen om noen minutter."
+          }
+        }
+      }
+    },
+    "The server rejected the change (%@).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server rejected the change (%@)."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveren avviste endringen (%@)."
           }
         }
       }

@@ -249,19 +249,25 @@ public extension IMAPAccountConnector {
                 )
                 return result.uid
             },
-            appendDraftMessage: { configuration, credential, folderID, messageData, flags in
+            appendDraftMessageWithResult: { configuration, credential, folderID, messageData, flags in
                 let client = await imapSessionPool.client(for: configuration)
-                let result = try await client.loginAndAppendMessage(
+                return try await client.loginAndAppendMessage(
                     configuration: configuration,
                     credential: credential,
                     folderPath: folderID,
                     messageData: messageData,
                     flags: flags
                 )
-                guard let uid = result.uid else {
-                    throw IMAPClientError.malformedResponse("APPEND missing APPENDUID")
-                }
-                return uid
+            },
+            deleteDraft: { configuration, credential, folderID, uid, uidValidity in
+                let client = await imapSessionPool.client(for: configuration)
+                try await client.loginAndPermanentlyDeleteMessages(
+                    configuration: configuration,
+                    credential: credential,
+                    folderPath: folderID,
+                    uids: [uid],
+                    expectedUIDValidity: uidValidity
+                )
             },
             idleEvents: { configuration, credential, folderID in
                 // Dedicated idle lease (max one) so IDLE never steals the command

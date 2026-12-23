@@ -94,15 +94,14 @@ struct SQLiteMicrosoftGraphAccountStoreEncryptionTests {
                 attachmentID: "att-1"
             )
             try await store.upsertStagedDraft(
-                Draft(
+                MicrosoftGraphStagedDraft(draft: Draft(
                     id: "draft-local-1",
                     remoteID: "draft-remote-1",
                     to: [Correspondent(name: "Alice", email: "alice@contoso.com")],
                     subject: secretDraftSubject,
                     htmlBody: "<p>\(secretDraftBody)</p>",
                     attachmentIDs: ["staged-att-1"]
-                ),
-                remoteID: "draft-remote-1",
+                )),
                 accountID: accountID,
                 mailboxKey: mailboxKey
             )
