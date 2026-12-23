@@ -136,9 +136,15 @@ final class ComposeForwardedFiles {
 
     /// Waits until every file has loaded or failed.
     func finishLoading() async {
-        while let task = loading?.task {
-            await task.value
-        }
+        while await finishNextFile() {}
+    }
+
+    /// Waits until the file that loads now has loaded or failed.
+    /// - Returns: `false` when nothing was loading.
+    func finishNextFile() async -> Bool {
+        guard let task = loading?.task else { return false }
+        await task.value
+        return true
     }
 
     /// Returns why the file could not be added.

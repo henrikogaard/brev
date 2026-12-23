@@ -458,8 +458,9 @@ public struct ComposeView: View {
         var restagedIDs: [String: String] = [:]
         /// The original message, loaded once for the quote and the files of a forward.
         var quotedOriginalTask: Task<MessageBody?, Never>?
-        /// Files of the original message that arrived after the closing save took its copy of the message.
-        var lateForwardedFiles: [PendingAttachment] = []
+        /// The files of a compose that closed, for its closing saves: files of the original message that arrive
+        /// later are added, and a file that is in the draft already is not uploaded again.
+        var closingFiles: [PendingAttachment] = []
         var activeAutoSaveTask: Task<Void, Never>?
         var latestSavedRemoteID: String?
         /// A save or send handed the draft to the account. A failed one counts too: the account can keep its text.
@@ -484,6 +485,11 @@ public struct ComposeView: View {
             return id
         }
 
+        func markClosingFileUploaded(id: PendingAttachment.ID, remoteID: String) {
+            guard let index = closingFiles.firstIndex(where: { $0.id == id }) else { return }
+            closingFiles[index] = ComposeAttachmentUploadState.markUploaded(closingFiles[index], remoteID: remoteID)
+        }
+
         /// Only on the Mac. An iPhone shows one composer, and iPadOS arranges its own windows.
         @MainActor
         func bringForward() {
@@ -502,7 +508,6 @@ public struct ComposeView: View {
         let draft: Draft
         let cidSourceHTML: String
         let activeCIDs: Set<String>
-        let pendingAttachments: [PendingAttachment]
     }
 
     // #251 Rich-compose: inline images + link sheet
@@ -1899,16 +1904,26 @@ public struct ComposeView: View {
         }
         ComposeBackgroundTime.finishPendingSaves()
     }
-
-    private func saveForBackground() async {
-        cancelAutoSaveDraftTask()
-        // An autosave already writing finishes first: this save then reuses its
-        // remote ID, or finds nothing left to add.
-        await inlineAttachmentSession.activeAutoSaveTask?.value
-        guard !isDismissalSaveInFlight, !hasCompletedExplicitOperation, !isStoredAsShown else { return }
-        await autoSaveDraft(requireApplicableResponse: true, dismissalSnapshot: nil, isLastChance: true)
-    }
     #endif
+
+    /// Saves what the message has now, because iOS may end Brev before the files of a forward arrive. Each
+    /// file is added when it does. Only iOS calls this; tests also run it on the Mac.
+    func saveForBackground() async {
+        cancelAutoSaveDraftTask()
+        // A file or the full quote that arrives during a save stops that save, so the next one follows at once.
+        var arrivals: [String] { pendingAttachments.map(\.id.uuidString) + [quotedOriginal ?? ""] }
+        var saved: [String]?
+        repeat {
+            // An autosave already writing finishes first: this save then reuses its
+            // remote ID, or finds nothing left to add.
+            await inlineAttachmentSession.activeAutoSaveTask?.value
+            while arrivals != saved {
+                guard !isDismissalSaveInFlight, !hasCompletedExplicitOperation, !isStoredAsShown else { return }
+                saved = arrivals
+                await autoSaveDraft(requireApplicableResponse: true, dismissalSnapshot: nil, isLastChance: true)
+            }
+        } while await forwardedFiles.finishNextFile()
+    }
 
     #if os(macOS)
     /// The toolbar's Close and the window's close button, Command-W and
@@ -5495,11 +5510,10 @@ public struct ComposeView: View {
             let dismissalSnapshot = DismissalSaveSnapshot(
                 draft: currentDraft(),
                 cidSourceHTML: fullInlineCIDSourceHTML,
-                activeCIDs: activeInlineContentIDs,
-                pendingAttachments: pendingAttachments
+                activeCIDs: activeInlineContentIDs
             )
             let inFlightAutoSave = inlineAttachmentSession.activeAutoSaveTask
-            inlineAttachmentSession.lateForwardedFiles = []
+            inlineAttachmentSession.closingFiles = pendingAttachments
             inlineAttachmentSession.dismissalOwnsRecovery = true
             inlineAttachmentSession.isDismissalSaveInFlight = true
             // Tracked so quitting Brev waits for this save (bounded).
@@ -5511,7 +5525,14 @@ public struct ComposeView: View {
                 if let inFlightAutoSave {
                     await inFlightAutoSave.value
                 }
+                let savedCount = inlineAttachmentSession.closingFiles.count
                 await autoSaveDraftOnDismiss(snapshot: dismissalSnapshot)
+                // Quitting may not wait for the files of a forward, so the rest is safe before they arrive.
+                await forwardedFiles.finishLoading()
+                let arrived = inlineAttachmentSession.closingFiles.dropFirst(savedCount)
+                if arrived.contains(where: { $0.uploadedAttachmentID == nil }) {
+                    await autoSaveDraftOnDismiss(snapshot: dismissalSnapshot)
+                }
             }
         } else {
             forgetNewMessageRecovery(draftID: closingDraftID, remoteID: savedDraftRemoteID)
@@ -5750,7 +5771,7 @@ public struct ComposeView: View {
         if dismissalSnapshot == nil {
             htmlPublicationFlushBox.performFlush()
         }
-        var attachmentsToPersist = dismissalSnapshot?.pendingAttachments ?? pendingAttachments
+        var attachmentsToPersist = dismissalSnapshot == nil ? pendingAttachments : inlineAttachmentSession.closingFiles
         let shouldUploadAttachments = uploadsAttachments || ComposeAttachmentUploadState.shouldUploadAttachments(
             for: request.kind,
             isDismissal: effectiveDismissal
@@ -5798,15 +5819,11 @@ public struct ComposeView: View {
         if hasUnresolvedAttachment {
             throw ComposeAttachmentRetryRequiredError()
         }
-        if request.kind == .saveDraft, refusesWithoutForwardedFiles() {
+        if request.kind == .saveDraft {
             // The compose stays open and says why.
-            throw CancellationError()
-        }
-        if request.kind == .autoSaveDraft, shouldUploadAttachments {
-            // Nobody can wait for these files after this save, so it waits itself.
-            await forwardedFiles.finishLoading()
-            attachmentsToPersist = dismissalSnapshot.map { $0.pendingAttachments + inlineAttachmentSession.lateForwardedFiles }
-                ?? pendingAttachments
+            if refusesWithoutForwardedFiles() { throw CancellationError() }
+            // The last file can have arrived while the text was saved.
+            attachmentsToPersist = pendingAttachments
         }
         if !effectiveDismissal {
             guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
@@ -5827,6 +5844,9 @@ public struct ComposeView: View {
                         attachmentsToPersist[index],
                         remoteID: attID
                     )
+                }
+                if dismissalSnapshot != nil {
+                    inlineAttachmentSession.markClosingFileUploaded(id: att.id, remoteID: attID)
                 }
                 if !effectiveDismissal {
                     guard canApplyComposeOperationResponse(request) else { throw CancellationError() }
@@ -6054,7 +6074,7 @@ public struct ComposeView: View {
             attached: { pendingAttachments },
             attach: { file in
                 pendingAttachments.append(file)
-                if inlineAttachmentSession.isDismissalSaveInFlight { inlineAttachmentSession.lateForwardedFiles.append(file) }
+                if inlineAttachmentSession.isDismissalSaveInFlight { inlineAttachmentSession.closingFiles.append(file) }
                 // The files are part of what the forward opened with, so an untouched one closes without a draft.
                 dismissalBaseline?.attachmentCount += 1
                 closeBaseline?.includeOpeningAttachments([file.id])
