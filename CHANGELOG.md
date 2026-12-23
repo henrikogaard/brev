@@ -42,7 +42,7 @@ All notable changes to Brev are documented here.
 - IMAP drafts keep their newest text and attachments after a full disk or an interrupted save.
 - Undo after deleting drafts can be tried again if the server refuses, and it brings back every draft you deleted while offline. A Gmail draft that you save again after deleting it offline is kept. A failed message can be sent again even if its draft is gone from the server.
 - After a crash, Brev reopens the latest version of a formatted draft with its text, formatting, inline images and attachments in place.
-- If the connection drops before a send is confirmed, Brev keeps the draft and asks you to check Sent before you try again. If it drops right after the server accepted the message, Brev counts it as sent and doesn't send it twice.
+- If the connection drops before a send is confirmed, Brev keeps the draft and asks you to check Sent before you try again. On Gmail accounts it also asks if Brev quit in the middle of sending. If the connection drops right after the server accepted the message, Brev counts it as sent and doesn't send it twice.
 - Closing a draft that you only opened leaves it as it is. When an IMAP server renumbers the Drafts folder, Brev no longer mixes up drafts.
 - Text typed right after a picture, or a signature added there, is no longer lost when the message is saved or sent.
 - A recipient name with a comma or other special characters, such as "Doe, John", is sent as one recipient.

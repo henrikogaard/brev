@@ -575,6 +575,129 @@ struct GmailDraftConflictTests {
         await backend.disconnect()
     }
 
+    @Test(
+        "a message that may already have been sent stops the next send once, also after a restart",
+        arguments: [OutboundMessageSecurityMode.none, .sign], [false, true]
+    )
+    func unconfirmedSendStopsOnce(_ mode: OutboundMessageSecurityMode, isSaved: Bool) async throws {
+        for (isRestarted, isScheduled) in [(false, false), (true, false), (false, true), (true, true)] {
+            // A send from a Gmail draft uses that draft up. Brev looks for it when a schedule is due, not before.
+            if isScheduled, isSaved, mode == .none { continue }
+            let mailbox = try TestMailbox()
+            defer { mailbox.remove() }
+            var backend = try await mailbox.connect()
+            var draft = Draft(id: "local", to: [.init(email: "to@example.org")], subject: "Draft", htmlBody: "<p>First</p>")
+            if isSaved { draft = try await Self.savedDraft(backend) }
+            draft.securityMode = mode
+            await mailbox.server.loseNextAnswer()
+            await #expect(throws: GmailAPIError.ambiguousSendOutcome) { _ = try await backend.send(draft: draft) }
+            if isRestarted {
+                await backend.disconnect()
+                backend = try await mailbox.connect()
+            }
+            try await backend.refresh(folder: TestMailbox.drafts)
+
+            if isScheduled { draft.scheduledFor = Date().addingTimeInterval(3600) }
+            let error = await #expect(throws: MailBackendError.self) { _ = try await backend.send(draft: draft) }
+            #expect(error?.localizedDescription.contains("Check Sent") == true)
+            #expect(await mailbox.server.sent.count == 1)
+            #expect(backend.pendingScheduledSends().isEmpty)
+            #expect(try await mailbox.rows(backend).count == 1)
+            _ = try await backend.send(draft: draft)
+            #expect(await mailbox.server.sent.count == (isScheduled ? 1 : 2))
+            #expect(backend.pendingScheduledSends().count == (isScheduled ? 1 : 0))
+            await backend.disconnect()
+        }
+    }
+
+    @Test("a message that Brev quit in the middle of sending stops the next send once", arguments: [
+        OutboundMessageSecurityMode.none, .sign
+    ])
+    func quitWhileSending(_ mode: OutboundMessageSecurityMode) async throws {
+        let mailbox = try TestMailbox()
+        defer { mailbox.remove() }
+        let beforeQuit = try await mailbox.connect()
+        await mailbox.server.holdNextSend()
+        let draft = Draft(id: "local", to: [.init(email: "to@example.org")], subject: "Draft", securityMode: mode)
+        let unfinished = Task { try await beforeQuit.send(draft: draft) }
+        try await mailbox.server.waitForSend()
+
+        // The next launch has only what was stored.
+        let backend = try await mailbox.connect()
+        #expect(try await mailbox.rows(backend).map(\.id) == ["local"])
+        let opened = try #require(try await mailbox.open("local", backend: backend))
+        let error = await #expect(throws: MailBackendError.self) { _ = try await backend.send(draft: opened) }
+        #expect(error?.localizedDescription.contains("Check Sent") == true)
+        #expect(await mailbox.server.sent.count == 1)
+        await mailbox.server.releaseSend()
+        _ = try await unfinished.value
+        await beforeQuit.disconnect()
+        await backend.disconnect()
+    }
+
+    @Test("a message that was certainly not sent can be sent again at once", arguments: [
+        OutboundMessageSecurityMode.none, .sign
+    ], [false, true])
+    func refusedSendRepeats(_ mode: OutboundMessageSecurityMode, isRestarted: Bool) async throws {
+        let mailbox = try TestMailbox()
+        defer { mailbox.remove() }
+        var backend = try await mailbox.connect()
+        let draft = Draft(id: "local", to: [.init(email: "to@example.org")], subject: "Draft", securityMode: mode)
+        await mailbox.server.setOffline(true)
+        await #expect(throws: GmailAPIError.transportFailure) { _ = try await backend.send(draft: draft) }
+        await mailbox.server.setOffline(false)
+        if isRestarted {
+            await backend.disconnect()
+            backend = try await mailbox.connect()
+        }
+        _ = try await backend.send(draft: draft)
+        #expect(await mailbox.server.sent.count == 1)
+        #expect(await backend.unsyncedChangeCount() == 0)
+        await backend.disconnect()
+    }
+
+    @Test("saving a message that may already have been sent keeps the warning")
+    func unconfirmedSendSurvivesSave() async throws {
+        let mailbox = try TestMailbox()
+        defer { mailbox.remove() }
+        let backend = try await mailbox.connect()
+        var draft = Draft(id: "local", to: [.init(email: "to@example.org")], subject: "Draft", htmlBody: "<p>First</p>")
+        await mailbox.server.loseNextAnswer()
+        await #expect(throws: GmailAPIError.ambiguousSendOutcome) { _ = try await backend.send(draft: draft) }
+        draft.htmlBody = "<p>Second</p>"
+        draft = try await backend.save(draft: draft)
+        draft.htmlBody = "<p>Third</p>"
+        draft = try await backend.save(draft: draft)
+
+        let error = await #expect(throws: MailBackendError.self) { _ = try await backend.send(draft: draft) }
+        #expect(error?.localizedDescription.contains("Check Sent") == true)
+        #expect(await mailbox.server.sent.count == 1)
+        _ = try await backend.send(draft: draft)
+        #expect(await mailbox.server.sent.count == 2)
+        await backend.disconnect()
+    }
+
+    @Test("a window that still shows a message that may have been sent stops once after its draft was removed elsewhere")
+    func unconfirmedSendSurvivesRemoval() async throws {
+        let mailbox = try TestMailbox()
+        defer { mailbox.remove() }
+        let backend = try await mailbox.connect()
+        var draft = Draft(id: "local", to: [.init(email: "to@example.org")], subject: "Draft", htmlBody: "<p>First</p>")
+        await mailbox.server.loseNextAnswer()
+        await #expect(throws: GmailAPIError.ambiguousSendOutcome) { _ = try await backend.send(draft: draft) }
+        draft = try await backend.save(draft: draft)
+        try await backend.refresh(folder: TestMailbox.drafts)
+        await mailbox.server.removeElsewhere(draftID: draft.remoteID ?? "", sends: false)
+        try await backend.refresh(folder: TestMailbox.drafts)
+        #expect(try await backend.draft(for: "local") == nil)
+
+        let error = await #expect(throws: MailBackendError.self) { _ = try await backend.send(draft: draft) }
+        #expect(error?.localizedDescription.contains("Check Sent") == true)
+        _ = try await backend.send(draft: draft)
+        #expect(await mailbox.server.sent.count == 2)
+        await backend.disconnect()
+    }
+
     @Test("deleting the row of a message that could not be sent removes its text")
     func deleteAfterFailedSend() async throws {
         let mailbox = try TestMailbox()
