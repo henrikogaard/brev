@@ -375,8 +375,9 @@ struct LoginViewSnapshotTests {
         defer { window.contentViewController = nil; window.close() }
 
         assertSnapshot(
-            of: host,
-            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 680)),
+            // In a window, the plain strategy takes the colour profile and scale of the screen.
+            of: organizerImage(of: host, size: CGSize(width: 560, height: 680)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "imap-email-first",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

@@ -44,6 +44,7 @@ struct ReaderToolbarSnapshotTests {
 
     @Test("resizing keeps the account cards and restores the preferred inspector", arguments: [true, false])
     func adaptiveInspector(_ compact: Bool) async throws {
+        try await Self.waitForTaskPool()
         let suite = "MailInspectorResize-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -140,6 +141,7 @@ struct ReaderToolbarSnapshotTests {
     /// Hosts the real root view with a mock message open, then crops the
     /// window's titlebar, where SwiftUI bridges the toolbar.
     private static func renderToolbar(windowWidth: CGFloat, dark: Bool) async throws -> NSImage {
+        try await waitForTaskPool()
         let suiteName = "ReaderToolbarSnapshotTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -190,8 +192,30 @@ struct ReaderToolbarSnapshotTests {
         return image
     }
 
-    /// Pumps the main run loop alongside SwiftUI layout so `.task` mailbox loads
-    /// run even on headless CI VMs where offscreen windows stay unserviced otherwise.
+    /// Waits until Swift's shared task pool answers within a second at the priority
+    /// SwiftUI uses for `.task`. On hosted runners, hung Contacts calls can hold its
+    /// threads, and then no mailbox loads. A thread can also come free between two
+    /// hung calls, so one slow answer is not enough.
+    private static func waitForTaskPool() async throws {
+        let deadline = ContinuousClock.now + .seconds(180)
+        var delay = Duration.seconds(180)
+        while delay > .seconds(1) {
+            let probe = TaskPoolProbe()
+            let start = ContinuousClock.now
+            Task.detached(priority: .userInitiated) {
+                let ranAt = ContinuousClock.now
+                await probe.finish(at: ranAt)
+            }
+            // Polls, because awaiting the task could raise its priority.
+            while probe.ranAt == nil {
+                try #require(ContinuousClock.now < deadline, "Swift's shared task pool stayed blocked for 3 minutes")
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            if let ranAt = probe.ranAt { delay = start.duration(to: ranAt) }
+        }
+    }
+
+    /// Pumps the main run loop and SwiftUI layout while the mailbox loads.
     private static func waitForHeaders(
         in navigation: MailNavigationState,
         window: NSWindow,
@@ -214,6 +238,13 @@ struct ReaderToolbarSnapshotTests {
             try? await Task.sleep(for: .milliseconds(20))
         }
     }
+}
+
+/// Records when a background task got a thread.
+@MainActor
+private final class TaskPoolProbe {
+    private(set) var ranAt: ContinuousClock.Instant?
+    func finish(at instant: ContinuousClock.Instant) { ranAt = instant }
 }
 
 /// Preserves requested test window widths (such as 1600 pt) on headless CI VMs

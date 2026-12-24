@@ -222,6 +222,14 @@ struct CalendarEventEditorSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: theme.mode == .dark ? .darkAqua : .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 440, height: 640)
+        // Without a window the attendee field settled at different heights on different Macs.
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 440, height: 640),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = host
+        defer { window.contentViewController = nil; window.close() }
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 440, height: 640)),

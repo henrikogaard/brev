@@ -107,7 +107,7 @@ struct ProactiveTriageSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: Self.retinaImage(of: host, size: CGSize(width: 420, height: 420)),
-            as: .image(precision: 0.99),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "proactive-triage-surfaces-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

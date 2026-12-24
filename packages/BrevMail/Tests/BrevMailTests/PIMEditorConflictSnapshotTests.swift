@@ -314,9 +314,11 @@ struct PIMEditorConflictSnapshotTests {
             source: Self.source(kind: .contacts)
         )
         .brevTheme(theme)
+        .environment(\.colorScheme, theme.mode.colorScheme)
         .background(theme.bgPrimary.color)
         .frame(width: 440, height: 640)
         let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 440, height: 640)
 
         assertSnapshot(
@@ -349,9 +351,12 @@ struct PIMEditorConflictSnapshotTests {
         let theme = BrevTheme.brevPaper
         let view = TaskEditorView(model: model, task: task)
             .brevTheme(theme)
+            .tint(theme.accent.color)
+            .environment(\.colorScheme, theme.mode.colorScheme)
             .background(theme.bgPrimary.color)
             .frame(width: 440, height: 560)
         let host = NSHostingController(rootView: view)
+        host.view.appearance = NSAppearance(named: .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 440, height: 560)
 
         assertSnapshot(

@@ -109,6 +109,7 @@ struct SavedSearchEditorViewSnapshotTests {
         let view = SmartViewsSection(settingsStore: .init(defaults: defaults))
             .frame(width: 680, height: 570)
             .brevTheme(theme)
+            .tint(theme.accent.color)
             .environment(\.colorScheme, dark ? .dark : .light)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
