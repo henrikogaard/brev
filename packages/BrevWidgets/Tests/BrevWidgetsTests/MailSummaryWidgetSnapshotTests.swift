@@ -21,9 +21,10 @@ import WidgetKit
 @Suite("Mail summary widget snapshots", .serialized)
 @MainActor
 struct MailSummaryWidgetSnapshotTests {
-    // The widget shows the age of each date against the real clock, so keep the age fixed instead of the date.
-    // The extra 15 minutes keep the hours the same while a test runs.
-    private let fixedDate = Date(timeIntervalSinceNow: -(2 * 86400 + 3 * 3600 + 900))
+    // The widget shows the age of each date against the real clock, so keep the age fixed instead of the date:
+    // 2 days, 3 hours and 15 minutes. The extra minutes keep the hours the same while a test runs.
+    // It is one number, because the compiler on CI gives up on the sum.
+    private let fixedDate = Date(timeIntervalSinceNow: -184_500)
 
     private var populatedEntry: MailSummaryEntry {
         MailSummaryEntry(
