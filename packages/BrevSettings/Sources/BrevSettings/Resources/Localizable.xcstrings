@@ -10445,6 +10445,17 @@
         }
       }
     },
+    "Provided by": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Levert av"
+          }
+        }
+      }
+    },
     "Provider action": {
       "extractionState": "manual",
       "localizations": {

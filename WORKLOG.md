@@ -1,5 +1,20 @@
 # Worklog
 
+## 2026-12-24 — Agent — Ogard Labs AS is Brev's operator (#429)
+
+- Ogard Labs AS (Norwegian organisation number 938 990 948) is Brev's operator and data controller from 24 December 2026.
+- The privacy policy, design reference, changelog and README name Ogard Labs AS. Settings → About has a "Provided by" row. "Author", `LICENSE`, `NOTICE` and the copyright notices keep the copyright holder's name, because the copyright has not been assigned.
+- The website texts are in `henrikogaard/brev-site#3`, and the provider register is in `Ogard-Labs/ogard-labs-site#6`. The register must be live first, because the policy links to it.
+- Next: the Google consent screen must name the same operator before the verification request is sent.
+
+## 2026-12-23 — Operator and provider register (#429)
+
+Kept the current Google data and retired relay disclosures and aligned the controller and connected services link with the Brev website. This remains a draft.
+
+## 2026-12-20 — Refresh operator handover draft (#429)
+
+Integrated `main` (`c257bd08`) into the operator handover draft and removed the stale `push registration data` phrase from `PRIVACY.md` now that the closed-app push relay is retired (`#428`). Remains in Draft until AS registration, effective handover date, and companion site PRs (`Ogard-Labs/ogard-labs-site#6`, `henrikogaard/brev-site#3`) are confirmed and published.
+
 ## 2026-12-24 — Agent — Google sign-out notice and Contacts photos
 
 - Goal: say before a Google account is removed or signed out that other devices may be signed out too, and make sender photos follow the "Use Contacts photos" setting.
@@ -1230,6 +1245,14 @@
   - `scripts/privacy-audit.sh` and `scripts/test-telemetry-artifacts.sh`: `rg` (ripgrep) is not installed on this local host (`command not found`); equivalent `grep -rnE` checks passed locally and GitHub Actions CI runs the full scripts.
   - Full `tuist build BrevMacOS` / `tuist build BrevIOS`: deferred to CI for this package-layer slice (no `Project.swift`, entitlements, or app-target files modified).
 - Next: open Slice 1 PR targeting `main`, then branch Slice 2 (`feat/proactive-today-and-assistant-briefing`) off `feat/expand-agent-harness`.
+
+## 2026-12-13 — Connected services
+
+Linked the Brev register from the handover draft and explained which optional connections can involve processing outside the EEA. Publish the register before the app and website notices.
+
+## 2026-12-10 — Operator handover draft
+
+Prepared the controller details for Ogard Labs AS in the policy, design reference and unreleased notes. Coordinate the effective date and publication with the Brev website after registration and handover.
 
 ## 2026-12-07 — Agent — Polish nested inline mail thread list hierarchy
 

@@ -6,7 +6,7 @@
 ## Hard Invariants
 
 1. **Zero telemetry, mechanically enforced.** Brev contains no analytics SDK, no crash reporter, no usage beacons, and no opt-in telemetry. Imports of `Matomo`, `Sentry`, `FirebaseAnalytics`, `Mixpanel`, and `Amplitude` are banned by SwiftLint and verified against built artifacts by `scripts/test-telemetry-artifacts.sh` and `scripts/privacy-audit.sh`.
-2. **No Brev-operated mail proxy or cloud server.** Brev connects directly from the user's device to the user's chosen mail, DAV, or AI endpoints. Ogard Labs (`privacy@brevmail.eu`) stores no user mailbox data, credentials, or analytics.
+2. **No Brev-operated mail proxy or cloud server.** Brev connects directly from the user's device to the user's chosen mail, DAV, or AI endpoints. Ogard Labs AS (`privacy@brevmail.eu`) stores no user mailbox data, credentials, or analytics.
    **No push intermediary either:** information about arriving mail never leaves the device except in direct connections to the user's own mail server. Brev ships no push relay, no APNs registration or `aps-environment` entitlement, no JMAP WebPush subscription, and no Gmail `users.watch`; the optional self-hosted relay was retired in #428. `scripts/privacy-audit.sh` and `scripts/test-remote-push-retired.sh` fail if any of it returns. `RetiredPushRelayCleanup` deletes leftover relay preferences and Keychain secrets locally on launch, and watches registered by earlier builds expire on Google's side within seven days without a `users.stop` call. A JMAP `PushSubscription` or user-hosted relay registration from an earlier build lives on the user's own server and can keep receiving notices there until the user deletes it; PRIVACY.md and the changelog tell users to remove it, and Brev never reads or renews it.
 3. **Keychain-only secrets.** IMAP/SMTP passwords, app passwords, OAuth tokens, and BYOK AI API keys live exclusively in the macOS or iOS Keychain—never in `UserDefaults`, logs, crash reports, or portable backups.
 4. **No silent third-party leaks.** Tracking pixels are stripped before rendering, the sandboxed `WKWebView` reader disables sender-provided JavaScript, and every new external network call must be documented both in the ledger below and in [PRIVACY.md](../../PRIVACY.md).
@@ -144,5 +144,5 @@ commands, stop rules and results are in
 
 ## GDPR & Crash Reporting
 
-- **Controller:** Ogard Labs (`privacy@brevmail.eu`). Right to erasure is uninstalling the app; mail stays on the user's provider.
+- **Controller:** Ogard Labs AS (Norwegian organisation number 938 990 948, `privacy@brevmail.eu`). Users erase local data by removing accounts in Brev. Uninstalling alone can leave files on macOS. Mail stays with the user's provider.
 - **Crash logs:** No third-party crash SDK. Diagnostics come only from Apple's opt-in App Store Connect crash aggregation or logs a user deliberately attaches to a GitHub issue.

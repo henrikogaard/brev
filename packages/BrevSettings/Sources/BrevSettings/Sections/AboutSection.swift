@@ -22,6 +22,8 @@ struct AboutSectionInfoRow: Equatable {
 
 enum AboutSectionPresentation {
     static let authorName = "Henrik Øgård"
+    /// The company that provides Brev. The terms and the privacy policy name the same one.
+    static let providerName = "Ogard Labs AS"
     static let repositoryDisplayName = "henrikogaard/brev"
     static let repositoryURL = URL(string: "https://github.com/henrikogaard/brev")!
     static let newIssueURL = URL(string: "https://github.com/henrikogaard/brev/issues/new/choose")!
@@ -52,7 +54,8 @@ enum AboutSectionPresentation {
         [
             AboutSectionInfoRow(label: String(localized: "Version", bundle: .module), value: version),
             AboutSectionInfoRow(label: String(localized: "License", bundle: .module), value: "MIT"),
-            AboutSectionInfoRow(label: String(localized: "Author", bundle: .module), value: authorName)
+            AboutSectionInfoRow(label: String(localized: "Author", bundle: .module), value: authorName),
+            AboutSectionInfoRow(label: String(localized: "Provided by", bundle: .module), value: providerName)
         ]
     }
 }
