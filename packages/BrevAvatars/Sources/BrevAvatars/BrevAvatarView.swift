@@ -87,7 +87,7 @@ final class AvatarPreferencesObserver {
     }
 
     private static func readPreferences(from defaults: UserDefaults) -> AvatarPreferences {
-        let useContacts = defaults.object(forKey: "avatar.useContacts") as? Bool ?? true
+        let useContacts = defaults.bool(forKey: "avatar.useContacts")
         let useGravatar = defaults.bool(forKey: "avatar.useGravatar")
         let useBIMI = defaults.bool(forKey: "avatar.useBIMI")
         let useFavicon = defaults.bool(forKey: "avatar.useFavicon")

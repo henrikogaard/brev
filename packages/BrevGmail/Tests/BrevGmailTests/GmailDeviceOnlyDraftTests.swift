@@ -459,6 +459,88 @@ struct GmailDeviceOnlyDraftTests {
         await backend.disconnect()
     }
 
+    @Test("a message that is due while Brev starts without a network is listed and goes out later", arguments: [false, true])
+    func scheduledAfterOfflineStart(hasGmailDraft: Bool) async throws {
+        let mailbox = try TestMailbox()
+        defer { mailbox.remove() }
+        var backend = try await mailbox.connect()
+        var draft = Draft(id: "local", to: [.init(email: "to@example.org")], subject: "Once")
+        if hasGmailDraft { draft = try await backend.save(draft: draft) }
+        draft.scheduledFor = Date().addingTimeInterval(3600)
+        _ = try await backend.send(draft: draft)
+        try await backend.rescheduleSend(id: "local", for: .distantPast)
+        await backend.disconnect()
+
+        await mailbox.server.setOffline(true)
+        backend = try await mailbox.connect()
+        // Nobody asks for the first attempt here, so it shows that Brev looks for due messages by itself.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while backend.pendingScheduledSends().first?.lastError == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let waiting = try #require(backend.pendingScheduledSends().first)
+        #expect(waiting.id == "local")
+        #expect(waiting.state == .waiting)
+        #expect(waiting.nextAttemptAt != nil)
+
+        await mailbox.server.setOffline(false)
+        try await backend.rescheduleSend(id: "local", for: .distantPast)
+        await backend.deliverDueScheduledSends()
+        #expect(await mailbox.server.sent.count == 1)
+        #expect(await mailbox.server.drafts.isEmpty)
+        #expect(backend.pendingScheduledSends().isEmpty)
+        await backend.disconnect()
+    }
+
+    @Test("a message that is due while Google refuses the sign-in goes out at once when it works again", arguments: [false, true])
+    func scheduledAfterRefusedSignIn(isNewSignIn: Bool) async throws {
+        let mailbox = try TestMailbox()
+        defer { mailbox.remove() }
+        var backend = try await mailbox.connect()
+        _ = try await backend.send(draft: Draft(id: "local", to: [.init(email: "to@example.org")], subject: "Once",
+                                                scheduledFor: Date().addingTimeInterval(3600)))
+        try await backend.rescheduleSend(id: "local", for: .distantPast)
+        await backend.disconnect()
+
+        await mailbox.server.setSignedOut(true)
+        backend = try await mailbox.connect()
+        #expect(await backend.syncHealth(for: mailbox.source).state == .authenticationRequired)
+        // A failed attempt here would make the message wait longer afterwards.
+        await backend.deliverDueScheduledSends()
+
+        await mailbox.server.setSignedOut(false)
+        if isNewSignIn {
+            await backend.disconnect()
+            backend = try await mailbox.connect()
+        } else {
+            try await backend.refresh(folder: TestMailbox.drafts)
+        }
+        await backend.deliverDueScheduledSends()
+        #expect(await mailbox.server.sent.count == 1)
+        await backend.disconnect()
+    }
+
+    @Test("other sender addresses are there after a start without a network")
+    func sendersAfterOfflineStart() async throws {
+        let mailbox = try TestMailbox()
+        defer { mailbox.remove() }
+        await mailbox.server.setSendAs([
+            GmailSendAs(sendAsEmail: "primary@example.com", signature: "<p>Primary</p>", isPrimary: true),
+            GmailSendAs(sendAsEmail: "sales@example.com", verificationStatus: "accepted")
+        ])
+        let scopes: Set = ["https://www.googleapis.com/auth/gmail.settings.basic"]
+        try await mailbox.connect(grantedScopes: scopes).disconnect()
+        await mailbox.server.setOffline(true)
+        let backend = try await mailbox.connect(grantedScopes: scopes)
+        #expect(!backend.capabilities.contains(.aliases))
+
+        await mailbox.server.setOffline(false)
+        try await backend.refresh(folder: TestMailbox.drafts)
+        #expect(backend.capabilities.isSuperset(of: [.aliases, .serverSignatures]))
+        #expect(try await backend.listAliases().map(\.email) == ["primary@example.com", "sales@example.com"])
+        await backend.disconnect()
+    }
+
     // MARK: Cleaning up
 
     @Test("deleting a device-only row removes its text and files, and undo brings them back", arguments: [false, true])

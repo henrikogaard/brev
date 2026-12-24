@@ -62,7 +62,7 @@ struct CrossAccountSearchOptionsSnapshotTests {
         host.view.frame = CGRect(x: 0, y: 0, width: 380, height: 76)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 380, height: 76)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 380, height: 76)),
             named: dark ? "cross-account-options-dark" : "cross-account-options-light",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

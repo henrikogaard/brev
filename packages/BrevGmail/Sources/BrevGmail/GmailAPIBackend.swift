@@ -685,7 +685,14 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                     do {
                         try await performConnectSync(generation: generation, draftGeneration: draftGeneration)
                     } catch {
-                        if !(error is CancellationError) { recordSyncFailure(error, generation: generation) }
+                        guard !(error is CancellationError) else { return }
+                        recordSyncFailure(error, generation: generation)
+                        // Scheduled messages are stored on this device. So Outbox lists them also after a start without
+                        // a network, and they go out once Gmail answers. When Google refuses the sign-in, they wait for
+                        // the next sync that succeeds, so they use up no attempts here.
+                        guard !Self.isReauthenticationError(Self.providerNeutralError(error)) else { return }
+                        do { try await prepareScheduledDelivery(generation: generation) }
+                        catch { recordSyncFailure(error, generation: generation) }
                     }
                 }
             }
@@ -5412,7 +5419,9 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
             freshDeliveryIDs = outcome.freshDeliveryIDs
         } catch let error as GmailSyncError {
             switch error {
-            case .missingHistoryCursor, .fullSyncRequired:
+            // Too many changes for one pass would stop every later pass at the same place, so they also start over
+            // from the newest mail.
+            case .missingHistoryCursor, .fullSyncRequired, .historyPaginationLimitExceeded, .historyEventLimitExceeded:
                 before = try await messageSummaries(ids: nil)
                 try Task.checkCancellation()
                 let snapshot = try await reconciler.fullSyncWithCoverage()
@@ -5464,6 +5473,12 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
         }
         // The first sync after connecting checks them all.
         await settleStoredDrafts(changedIDs: changedIDs, isFirstSync: !allowsFreshDeliveries)
+        guard allowsFreshDeliveries else { return }
+        // A failed first sync never got to the sender addresses, and after a refused sign-in not to scheduled messages.
+        if !lock.withLock({ sendAsProbeCompleted }) { await probeSendAsMetadata(generation: generation) }
+        guard lock.withLock({ scheduledPollTask == nil }) else { return }
+        do { try await prepareScheduledDelivery(generation: generation) }
+        catch { recordSyncFailure(error, generation: generation) }
     }
 
     private func recordSyncFailure(_ error: Error, generation: UUID? = nil) {

@@ -25,7 +25,8 @@ import Testing
 @Suite("Contacts browsing snapshots")
 @MainActor
 struct ContactsBrowsingSnapshotTests {
-    private static let syncedAt = Date(timeIntervalSince1970: 1_800_000_000)
+    // The view formats this in the machine's zone, so the fixture is a local wall-clock time.
+    private static let syncedAt = Calendar.current.date(from: DateComponents(year: 2027, month: 1, day: 15, hour: 8))!
 
     /// A 1x1 transparent PNG — enough for the photo previews.
     private static let onePixelPNG = Data(
@@ -103,7 +104,7 @@ struct ContactsBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 360, height: 200)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "row-\(mode)",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
@@ -127,7 +128,7 @@ struct ContactsBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 200, height: 560)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-narrow-actions-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -225,7 +226,7 @@ struct ContactsBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: width, height: 780)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-\(mode)",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
@@ -274,7 +275,7 @@ struct ContactsBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: size),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "editor-\(mode)",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil

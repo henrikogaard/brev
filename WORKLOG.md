@@ -1,5 +1,12 @@
 # Worklog
 
+## 2026-12-24 — Agent — Ogard Labs AS is Brev's operator (#429)
+
+- Ogard Labs AS (Norwegian organisation number 938 990 948) is Brev's operator and data controller from 24 December 2026.
+- The privacy policy, design reference, changelog and README name Ogard Labs AS. Settings → About has a "Provided by" row. "Author", `LICENSE`, `NOTICE` and the copyright notices keep the copyright holder's name, because the copyright has not been assigned.
+- The website texts are in `henrikogaard/brev-site#3`, and the provider register is in `Ogard-Labs/ogard-labs-site#6`. The register must be live first, because the policy links to it.
+- Next: the Google consent screen must name the same operator before the verification request is sent.
+
 ## 2026-12-23 — Operator and provider register (#429)
 
 Kept the current Google data and retired relay disclosures and aligned the controller and connected services link with the Brev website. This remains a draft.
@@ -7,6 +14,14 @@ Kept the current Google data and retired relay disclosures and aligned the contr
 ## 2026-12-20 — Refresh operator handover draft (#429)
 
 Integrated `main` (`c257bd08`) into the operator handover draft and removed the stale `push registration data` phrase from `PRIVACY.md` now that the closed-app push relay is retired (`#428`). Remains in Draft until AS registration, effective handover date, and companion site PRs (`Ogard-Labs/ogard-labs-site#6`, `henrikogaard/brev-site#3`) are confirmed and published.
+
+## 2026-12-24 — Agent — Google sign-out notice and Contacts photos
+
+- Goal: say before a Google account is removed or signed out that other devices may be signed out too, and make sender photos follow the "Use Contacts photos" setting.
+- Sign-out notice: both dialogs in Settings → Accounts revoke Brev's token at Google. Google's documentation says that this ends access for every client in the same Google project, so the Mac and iPhone apps affect each other. Settings asks `AppSession.revokesProviderAccessOnRemoval(of:)` when a dialog opens. The answer comes from what is stored on the device, so it also covers accounts that are not running. For IMAP, `IMAPAccountConnector` uses the same lookup for the notice and for the revocation. A new provider that revokes access must be added to `AppSessionFactory.revokesProviderAccessOnRemoval`.
+- Contacts photos: `AvatarPreferencesObserver` treated a missing setting as on, while Settings, the launch code and the design document say off. The old test expected on. Anyone who relied on that must now turn the setting on. Turning it on waits for the system's access question and then clears the avatar cache, because senders looked up without access are cached with initials for a week.
+- Calendar image test: on #528, `conflict-callout` was drawn before the editor had its final layout. The test waited a fixed 100 ms. It now waits until the picture stops changing.
+- Verification on Linux (`devbox01`): the string catalog parses, `git diff --check`, line length, and the privacy and telemetry scripts. Swift builds and tests, SwiftFormat and SwiftLint run in CI. The effect on a second device has not been tried with a real account.
 
 ## 2026-12-23 — Duplicate sends, wrong senders and lost changes
 
@@ -11863,3 +11878,25 @@ buttons, and package-aware localization.
   - On iOS, `BrevMailRootView` now suspends live change subscriptions while `.background`, gates periodic fetch ticks on `scenePhase == .active`, debounces rapid `.inactive -> .active` foreground refreshes (15s minimum interval), and defers to `MailSyncPauseLabel` instead of flashing a duplicate error banner when a selected-folder refresh hits an active rate-limit pause; `BrevApp` suspends/resumes `PIMSyncScheduler` on `.background`/`.active`; `BackgroundRecentIndexingCoordinator` skips accounts with an active `retryAvailableAt`.
 - Verification run on Linux (`devbox01`): `scripts/privacy-audit.sh`, `scripts/test-telemetry-artifacts.sh`, `scripts/test-public-source-markers.sh`, `bash scripts/test-openpgp-retired.sh`, and `git diff --check`.
 - Skipped local verification: Swift compiler, SwiftFormat, SwiftLint, Tuist, and Xcode/iOS Simulator tests are unavailable on Linux `devbox01`; full compile, lint, format, and unit test verification runs in GitHub Actions macOS CI on the PR.
+
+## 2026-12-23 — Agent — Fix non-blocking CI snapshot and walkthrough failures
+
+- Goal: Fix the failures in `iOS pixel comparison`, `iPhone UI walkthrough` and `macOS pixel comparison`, the non-blocking jobs in `snapshot-review.yml`.
+- Changes on `fix/nonblocking-ci-snapshots` (#528):
+  - **iOS pixels:** `MessagePropertiesSheet` passes the environment's time zone to `MessagePropertiesPresentation.dateText(for:locale:timeZone:)`, with a regression test. The iOS snapshot cases that took the time zone from the Mac are pinned to `Europe/Oslo`, where their references were recorded.
+  - **macOS runner:** the comparison now runs on `xcode-27` (macOS 27.0.1) instead of `macos-26` (26.7.3). The references were recorded on macOS 27. macOS 26 draws text differently and leaves the sidebar of a split view blank in an offscreen picture.
+  - **macOS tests:** Reduce Transparency, scroll bars, appearance, time zone, region and dates are pinned in the suites that took them from the Mac. `MailCommandPalette.rootView` is split out of `contentController` for this, without a change in behavior. `FolderSidebarSnapshotTests` and `ReaderToolbarSnapshotTests` no longer depend on the size of the CI display.
+  - **Last macOS references:** `task-conflict-callout`, `management-dark`, `management-light` and the toolbar's `wide` and `wide-dark` were replaced after two attempts of run `51553396058` drew all five exactly the same. The first three changed because their tests now set the theme's accent color.
+  - **macOS references:** 41 were replaced with images from the macOS 27 runner. Two CI runs (`51437211460`, `51545375953`) drew them pixel for pixel the same, and two reviewers checked each one against the source. The new text, colors and layout come from earlier app changes and from the pinned settings. No app defect was found.
+  - **Toolbar tests:** hung Contacts calls on the hosted runner hold Swift's shared task pool, so the mock mailbox never loaded. The tests now wait until the pool answers.
+  - **macOS tolerance:** 138 calls in 59 test files use `precision: 0.99, perceptualPrecision: 0.98`. Henrik chose this and confirmed it after the cause below was known.
+  - **Walkthrough:** unnamed word suggestions in the iOS 27 keyboard no longer fail the audit. A new step names a Brev deadlock found in the spindumps.
+  - **Gmail:** the doorbell test in `GmailRuntimeSyncTests` waits for its result instead of a fixed time.
+  - **Google:** `docs/google-oauth-casa-prep.md` no longer says that CASA is certain. Google decides that during verification.
+- Correction: an earlier version of this entry put the 333 macOS mismatches down to 1 px anti-aliasing. A review of every image found 219 drawn differently by macOS 26, 63 that depended on settings of the Mac, 25 with a blank or missing part, 23 outdated references and 3 timing cases. Of the 205 images that passed with the tolerance on macOS 26, 33 had real differences.
+- Open: the walkthrough failure in `testScreensInEnglishAtAccessibilitySize3` is a real deadlock between the main thread and SwiftUI's async renderer when Compose opens. It showed up in 1 of about 69 openings, in the iOS 27.2 simulator only. All blocked frames are Apple code, so there is no fix yet, and no retry that would hide it. The more common stall "The reader does not open" (6 cases) is unexplained.
+- Verification on Linux (`devbox01`): `git diff --check`, `scripts/privacy-audit.sh`, `scripts/test-telemetry-artifacts.sh`, `scripts/test-public-source-markers.sh`, `bash scripts/test-openpgp-retired.sh`, a check for lines over 130 characters, and a test merge with `main` at `d040bb9a`.
+- Skipped locally: Swift builds and tests, SwiftFormat and SwiftLint (Linux host). CI runs them on #528.
+- Handoff:
+  - The wide toolbar references (`wide`, `wide-dark`) come from the hosted runner, which has Reduce Transparency on. macOS then seems to draw no layer of its own behind the buttons, so expect these two to fail on a Mac where the setting is off. The buttons are in the same places. The toolbar comparison is too coarse to notice one missing button.
+  - Some light Settings references are outdated but pass because of the tolerance, for example `compose-light` ("Off" instead of "5 seconds").

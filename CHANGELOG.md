@@ -48,6 +48,7 @@ All notable changes to Brev are documented here.
 - A recipient name with a comma or other special characters, such as "Doe, John", is sent as one recipient.
 - An edit to an IMAP draft that couldn't be uploaded stays in Drafts, even if another device sent or deleted the server's copy.
 - Send Later holds a message for review if its draft changed or can't be verified. Canceling a schedule keeps newer edits, and the message is always back in Drafts. A Gmail message that is due while you are offline is tried again later. On IMAP accounts, Brev tells you at once if an attachment is missing.
+- Opening Brev without a network no longer leaves a Gmail account half working until the next start. Outbox lists your scheduled messages, they go out when the network is back, and your other sender addresses and signatures appear after the next sync.
 - The attachment reminder, the external recipient warning and S/MIME errors appear when you press Send, before the Undo Send countdown. The reminder also works in Norwegian.
 - Preview attachments before sending, insert images into the text, and pick recipients from contacts and recent mail.
 - Bulleted and numbered lists show their markers, and Return on an empty item ends the list.
@@ -63,6 +64,7 @@ All notable changes to Brev are documented here.
 - New-mail notifications are on by default after you add an account. Choose all Inbox mail, people and VIPs, or VIPs only. They appear only for unread Inbox mail and can play one of three new tones.
 - Home on iPhone and iPad and Today on Mac gather replies, events and tasks.
 - All Attachments, Subscriptions, Smart Views and saved searches show cached results at once and say when a list is incomplete.
+- A Gmail account no longer gets stuck when very many changes are waiting, for example after a big cleanup in another app. Before, it stopped with "Gmail history exceeded the page limit (100)" and got no new mail. Now Brev starts over from the newest messages.
 - Gmail sync, folder scrolling, and search pace batched requests below Gmail's per-second quota ceiling, retry brief rate limits cleanly instead of immediately locking out the account for 30 seconds, and pause background live-sync loops on iOS to prevent resume bursts.
 - Subscriptions, saved searches and the assistant stay open when Brev reloads your mailboxes. Before, Brev could jump back to Inbox.
 - Changing an IMAP password or signing in again keeps cached mail, drafts and queued changes. The offer to update a password goes away when you remove that account or sign in again.
@@ -119,8 +121,10 @@ All notable changes to Brev are documented here.
 
 ### Security and privacy
 
-- The privacy policy identifies Ogard Labs AS (Norwegian organisation number 938 990 948) as Brev’s operator and data controller. Privacy requests go to privacy@brevmail.eu. The notice links to Brev’s connected services and explains possible processing outside the EEA.
+- Ogard Labs AS (Norwegian organisation number 938 990 948) provides Brev and is its data controller from 24 December 2026. The privacy policy, the terms and the About page name the company. Privacy requests still go to privacy@brevmail.eu. The policy links to the services Brev can connect to and explains that they may process information outside the EEA.
 - Removing a native Gmail API or Google XOAUTH2 IMAP account sends a best-effort token revocation request (`https://oauth2.googleapis.com/revoke`) after local data and Keychain credentials are cleared.
+- Before you remove or sign out of a Google account, Brev now says that you may need to sign in again on your other devices.
+- Photos from Contacts now follow the "Use Contacts photos" setting. If you never turned it on, Brev could still show them when it had access to Contacts. Turn it on in Settings to keep them.
 - Rendered HTML messages use a non-persistent WebKit data store (`no-referrer`, reset across reused readers) and keep unencrypted `http://` subresources blocked even when remote images are allowed (HTTPS-only remote assets).
 - Updated `PRIVACY.md`, `docs/design/privacy-and-security.md`, `docs/security-posture.md`, and added `docs/google-oauth-casa-prep.md` with Google API Services User Data Policy (Limited Use) disclosures, exact Google scopes, cryptography inventory, and ADA-CASA AL1 submission readiness documentation.
 - Mail works again after you restore a backup to a new device or reset the Keychain. Brev downloads it again and tells you which drafts and scheduled messages could not be restored.

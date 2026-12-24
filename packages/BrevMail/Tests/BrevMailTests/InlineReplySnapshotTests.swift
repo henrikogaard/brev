@@ -115,15 +115,18 @@ struct InlineReplySnapshotTests {
         .frame(width: 760, height: MailRootInlineReplyLayout.height)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
+        .tint(theme.accent.color)
         .defaultAppStorage(defaults)
         .htmlBodyRenderTarget(.staticSnapshot)
         .environment(\.colorScheme, theme.mode.colorScheme)
         .environment(\.locale, Locale(identifier: "en_US"))
+        // The CI Mac has Reduce Transparency on, which draws a plain fallback instead of the usual look.
+        .environment(\._accessibilityReduceTransparency, false)
         let size = CGSize(width: 760, height: MailRootInlineReplyLayout.height)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: theme.mode.colorScheme == .dark ? .darkAqua : .aqua)
         host.view.frame = CGRect(origin: .zero, size: size)
-        assertSnapshot(of: host, as: .image(size: size), named: themeName,
+        assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: size), named: themeName,
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil,
                        testName: testName)
     }

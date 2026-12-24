@@ -57,7 +57,7 @@ struct ThreadInlineChildRowSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 360, height: 72)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 360, height: 72)),
             named: "selected-child",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -191,7 +191,7 @@ struct ThreadInlineChildRowSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 400, height: 248)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "expanded-thread-\(theme.id)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

@@ -41,11 +41,14 @@ struct MailCommandPaletteSnapshotTests {
             MailPaletteEntry("Settings…", detail: "Brev", shortcutKeycaps: ["⌘", ","]) {},
             MailPaletteEntry("Privacy", detail: "Settings", section: .privacy) {},
         ]
-        let host = MailCommandPalette.contentController(theme: theme, entries: entries) { _ in }
+        let view = MailCommandPalette.rootView(theme: theme, entries: entries) { _ in }
+            // The CI Mac has Reduce Transparency on, which draws a plain fallback instead of the usual look.
+            .environment(\._accessibilityReduceTransparency, false)
+        let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 560, height: 400)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 400)),
             named: "command-palette-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

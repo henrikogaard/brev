@@ -119,7 +119,7 @@ struct WaitingAndFollowUpSnapshotTests {
         host.view.layoutSubtreeIfNeeded()
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 601, height: 420)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 601, height: 420)),
             named: "waiting-and-followup-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

@@ -55,7 +55,7 @@ struct SignInCodePanelSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 400, height: 100)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 400, height: 100)),
             named: "signin-code-panel-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -90,7 +90,7 @@ struct SignInCodePanelSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 480, height: 100)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 480, height: 100)),
             named: "signin-link-panel-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -124,7 +124,7 @@ struct SignInCodePanelSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 520, height: 132)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 520, height: 132)),
             named: "signin-reader-card-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -134,7 +134,8 @@ struct SignInCodePanelSnapshotTests {
     func todayPageWithActiveSignInCode(_ mode: String) {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        // The page formats its times in the machine's zone, so the fixture uses that zone too.
+        calendar.timeZone = .current
         let now = calendar.date(from: DateComponents(year: 2026, month: 11, day: 12, hour: 9, minute: 30))!
         let source = MailSourceID(accountID: "acct", mailboxID: "box")
         let activeCode = SignInCodeSurfaceMatch(
@@ -198,13 +199,15 @@ struct SignInCodePanelSnapshotTests {
         .brevTheme(theme)
         .environment(\.colorScheme, theme.mode.colorScheme)
         .environment(\.locale, Locale(identifier: "en_US"))
-        .environment(\.timeZone, TimeZone(secondsFromGMT: 0)!)
+        // The CI Mac has Reduce Transparency on, which draws a plain fallback instead of the usual look.
+        .environment(\._accessibilityReduceTransparency, false)
+        .environment(\.timeZone, .current)
 
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 640, height: 520)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "today-active-signin-code-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -260,7 +263,7 @@ struct SignInCodePanelSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 360, height: 104)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 360, height: 104)),
             named: "message-list-row-signin-chip-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

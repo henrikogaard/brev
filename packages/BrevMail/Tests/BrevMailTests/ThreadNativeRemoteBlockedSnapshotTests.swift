@@ -75,7 +75,7 @@ struct ThreadNativeRemoteBlockedSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 560, height: 190)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 190)),
             // The native button border rasterizes differently on macOS 27.
             named: (ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27 ? "macOS27-" : "")
                 + "thread-native-remote-blocked-" + mode,

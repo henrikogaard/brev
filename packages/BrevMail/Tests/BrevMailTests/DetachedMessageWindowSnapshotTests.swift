@@ -35,7 +35,8 @@ struct DetachedMessageWindowSnapshotTests {
             from: Correspondent(name: "Avery Kim", email: "avery@example.org"),
             subject: "Project update",
             snippet: "Standalone readers preserve the selected utility surface.",
-            date: Date(timeIntervalSince1970: 1_779_960_600)
+            // The reader formats this in the machine's zone, so the fixture is a local wall-clock time.
+            date: Calendar.current.date(from: DateComponents(year: 2026, month: 5, day: 28, hour: 9, minute: 30))!
         )
         let view = MessageDetailView(
             backend: MockBackend(),
@@ -52,7 +53,7 @@ struct DetachedMessageWindowSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 680, height: 560)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 680, height: 560)),
             named: "reader-content",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

@@ -656,3 +656,5 @@ on local storage, provider connections and optional services.
 ## Author
 
 Henrik Øgård — [`@henrikogaard`](https://github.com/henrikogaard)
+
+Brev is provided by Ogard Labs AS (Norwegian organisation number 938 990 948).

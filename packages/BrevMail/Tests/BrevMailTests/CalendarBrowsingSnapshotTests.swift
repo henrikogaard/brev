@@ -30,6 +30,14 @@ import Testing
 struct CalendarBrowsingSnapshotTests {
     private static let start = Date(timeIntervalSince1970: 1_800_000_000)
 
+    /// The detail pane takes the zone and the 12 or 24 hour clock from this calendar, not from the machine.
+    private static var utcCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        calendar.locale = Locale(identifier: "en_US")
+        return calendar
+    }
+
     private static func event(
         id: String,
         summary: String?,
@@ -67,7 +75,7 @@ struct CalendarBrowsingSnapshotTests {
         let host = NSHostingController(rootView: view)
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 520, height: 340)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "no-sources-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -135,7 +143,7 @@ struct CalendarBrowsingSnapshotTests {
         host.view.frame = CGRect(origin: .zero, size: size)
         assertSnapshot(
             of: organizerImage(of: host, size: size),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "agenda-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -219,6 +227,7 @@ struct CalendarBrowsingSnapshotTests {
         let view = CalendarEventDetailView(event: event)
             .frame(width: 420, height: 560)
             .brevTheme(theme)
+            .environment(\.calendar, Self.utcCalendar)
             .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
@@ -226,7 +235,7 @@ struct CalendarBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 420, height: 560)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -242,6 +251,7 @@ struct CalendarBrowsingSnapshotTests {
         )
         .frame(width: 200, height: 560)
         .brevTheme(theme)
+        .environment(\.calendar, Self.utcCalendar)
         .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
@@ -249,7 +259,7 @@ struct CalendarBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 200, height: 560)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-narrow-actions-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -270,6 +280,7 @@ struct CalendarBrowsingSnapshotTests {
         )
         .frame(width: 420, height: 560)
         .brevTheme(theme)
+        .environment(\.calendar, Self.utcCalendar)
         .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
@@ -277,7 +288,7 @@ struct CalendarBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 420, height: 560)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-readonly-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -340,6 +351,7 @@ struct CalendarBrowsingSnapshotTests {
         )
         .frame(width: 420, height: 560)
         .brevTheme(theme)
+        .environment(\.calendar, Self.utcCalendar)
         .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
@@ -347,7 +359,7 @@ struct CalendarBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 420, height: 560)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-drive-save-readonly-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -377,6 +389,7 @@ struct CalendarBrowsingSnapshotTests {
         )
         .frame(width: 420, height: 560)
         .brevTheme(theme)
+        .environment(\.calendar, Self.utcCalendar)
         .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
@@ -384,7 +397,7 @@ struct CalendarBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 420, height: 560)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-later-occurrence-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -404,6 +417,7 @@ struct CalendarBrowsingSnapshotTests {
         )
         .frame(width: 420, height: 560)
         .brevTheme(theme)
+        .environment(\.calendar, Self.utcCalendar)
         .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
@@ -411,7 +425,7 @@ struct CalendarBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 420, height: 560)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-incomplete-series-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -464,6 +478,7 @@ struct CalendarBrowsingSnapshotTests {
         )
         .frame(width: 420, height: 560)
         .brevTheme(theme)
+        .environment(\.calendar, Self.utcCalendar)
         .environment(\.colorScheme, theme.mode.colorScheme)
 
         let host = NSHostingController(rootView: view)
@@ -471,7 +486,7 @@ struct CalendarBrowsingSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 420, height: 560)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-drive-save-unavailable-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

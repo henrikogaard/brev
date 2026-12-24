@@ -568,8 +568,8 @@ Submitting Gmail Send Later stores a frozen draft, complete MIME content,
 delivery time and attempt state in the same account-owned database. An in-process
 poller checks submitted schedules every 30 seconds and uses the existing Gmail
 send endpoint when due. It also checks on connection and during permitted app
-refresh windows. It cannot deliver while Brev is fully quit. Rate-limit and
-authentication failures may wait for retry; uncertain delivery requires explicit
+refresh windows. It cannot deliver while Brev is fully quit. Rate-limit, network
+and authentication failures may wait for retry; uncertain delivery requires explicit
 review before another attempt. Canceling retains an editable local draft; account
 removal clears the queue. Changing an autosaved draft does not itself schedule mail.
 
@@ -1117,8 +1117,9 @@ provider's own synchronization settings apply.
   reporting (which you can opt out of in macOS Settings → Privacy
   → Analytics) is outside Brev's control.
 - **Your contacts.** When you allow Contacts access, Brev reads local
-  macOS/iOS Contacts to display saved photos and suggest recipients while
-  composing. It never uploads, creates, edits, or merges Apple Contacts. The
+  macOS/iOS Contacts to suggest recipients while composing. It also shows
+  saved photos if you turn on "Use Contacts photos" in Settings; that is off
+  by default. It never uploads, creates, edits, or merges Apple Contacts. The
   synthetic demo mailbox never requests or reads Contacts, including when
   access was granted during an earlier real-mailbox run.
 - **Recent recipients.** Brev keeps a separate, local-only list of addresses
@@ -1446,4 +1447,4 @@ notes. The current version of this document lives at
 
 **Data controller:** Ogard Labs AS (Norwegian organisation number 938 990 948).
 **Contact:** `privacy@brevmail.eu`.
-**Last updated:** 23 December 2026.
+**Last updated:** 24 December 2026.

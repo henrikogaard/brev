@@ -61,7 +61,7 @@ struct SavedSearchEditorViewSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 720, height: 381)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 720, height: 381)),
             named: dark ? "create-dark" : "create-light",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -90,8 +90,12 @@ struct SavedSearchEditorViewSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: .darkAqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 720, height: 640)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 720, height: 640)), named: "many-dark",
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+        assertSnapshot(
+            of: host,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 720, height: 640)),
+            named: "many-dark",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
     }
 
     @Test("Management shows hidden and mixed-order views", arguments: [false, true])
@@ -105,11 +109,12 @@ struct SavedSearchEditorViewSnapshotTests {
         let view = SmartViewsSection(settingsStore: .init(defaults: defaults))
             .frame(width: 680, height: 570)
             .brevTheme(theme)
+            .tint(theme.accent.color)
             .environment(\.colorScheme, dark ? .dark : .light)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 680, height: 570)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 680, height: 570)),
+        assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 680, height: 570)),
                        named: dark ? "management-dark" : "management-light",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }

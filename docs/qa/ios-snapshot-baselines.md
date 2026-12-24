@@ -107,9 +107,11 @@ These references were visually inspected and are now part of the required
 lane; the previously pending references are no longer deferred debt.
 
 The AppKit suites that are compiled out of an iOS destination are listed in
-`.github/snapshots/macos.txt` and compared on `macos-26`. Both comparisons fail
-when a listed suite runs no tests, so neither job can report success for
-comparing nothing.
+`.github/snapshots/macos.txt` and compared on `xcode-27`, which runs macOS 27.
+Record macOS references on macOS 27 too: macOS 26 draws text differently and
+leaves the sidebar of a split view blank in an offscreen picture. Both
+comparisons fail when a listed suite runs no tests, so neither job can report
+success for comparing nothing.
 
 ## Explicitly deferred suites
 

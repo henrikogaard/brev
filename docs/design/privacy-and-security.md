@@ -144,5 +144,5 @@ commands, stop rules and results are in
 
 ## GDPR & Crash Reporting
 
-- **Controller:** Ogard Labs AS (Norwegian organisation number 938 990 948) (`privacy@brevmail.eu`). Right to erasure is uninstalling the app; mail stays on the user's provider.
+- **Controller:** Ogard Labs AS (Norwegian organisation number 938 990 948, `privacy@brevmail.eu`). Users erase local data by removing accounts in Brev. Uninstalling alone can leave files on macOS. Mail stays with the user's provider.
 - **Crash logs:** No third-party crash SDK. Diagnostics come only from Apple's opt-in App Store Connect crash aggregation or logs a user deliberately attaches to a GitHub issue.

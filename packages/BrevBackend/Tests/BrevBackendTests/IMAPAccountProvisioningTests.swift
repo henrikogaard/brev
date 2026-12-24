@@ -1699,11 +1699,16 @@ struct IMAPAccountProvisioningTests {
             for: outlookConnected.account.id
         )
 
+        // Settings asks this before the dialog opens, so that it can warn.
+        #expect(await connector.revokesAccessOnRemoval(gmailConnected.account.id))
+        #expect(await !connector.revokesAccessOnRemoval(outlookConnected.account.id))
+
         await connector.removeAccount(outlookConnected.account.id)
         #expect(await recorder.tokens.isEmpty)
 
         await connector.removeAccount(gmailConnected.account.id)
         #expect(await recorder.tokens == [gmailToken])
+        #expect(await !connector.revokesAccessOnRemoval(gmailConnected.account.id))
     }
 
     @Test("provisioning rollback for a failed Google XOAUTH2 IMAP setup does not revoke the OAuth grant")

@@ -15,14 +15,15 @@ import Testing
 
 @Suite("AboutSectionPresentation")
 struct AboutSectionPresentationTests {
-    @Test("About metadata credits the author and Brev repository")
-    func aboutMetadataCreditsAuthorAndRepository() {
+    @Test("About metadata names the author, the provider and the Brev repository")
+    func aboutMetadataNamesAuthorProviderAndRepository() {
         let rows = AboutSectionPresentation.infoRows(version: "1.2.3 (45)")
 
         #expect(rows == [
             AboutSectionInfoRow(label: "Version", value: "1.2.3 (45)"),
             AboutSectionInfoRow(label: "License", value: "MIT"),
-            AboutSectionInfoRow(label: "Author", value: "Henrik Øgård")
+            AboutSectionInfoRow(label: "Author", value: "Henrik Øgård"),
+            AboutSectionInfoRow(label: "Provided by", value: "Ogard Labs AS")
         ])
         #expect(AboutSectionPresentation.authorName == "Henrik Øgård")
         #expect(AboutSectionPresentation.repositoryDisplayName == "henrikogaard/brev")

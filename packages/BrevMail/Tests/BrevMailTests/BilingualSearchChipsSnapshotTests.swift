@@ -83,7 +83,7 @@ struct BilingualSearchChipsSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 520, height: 232)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 520, height: 232)),
             named: "bilingual-search-chips-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

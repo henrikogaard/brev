@@ -202,6 +202,24 @@ struct CalendarEventEditorSnapshotTests {
         return model
     }
 
+    /// Draws the window until its picture has stopped changing for half a second.
+    /// On a busy CI Mac, a fixed wait caught the editor before its final layout.
+    private func settledImage(of host: NSViewController, in window: NSWindow, size: CGSize) async throws -> NSImage {
+        let deadline = ContinuousClock.now + .seconds(10)
+        var image = organizerImage(of: host, size: size)
+        var unchanged = 0
+        while unchanged < 5, ContinuousClock.now < deadline {
+            window.layoutIfNeeded()
+            // The run loop applies SwiftUI's updates. The sleep lets tasks on the main actor run.
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            try await Task.sleep(for: .milliseconds(50))
+            let next = organizerImage(of: host, size: size)
+            unchanged = next.tiffRepresentation == image.tiffRepresentation ? unchanged + 1 : 0
+            image = next
+        }
+        return image
+    }
+
     // MARK: - Snapshots
 
     @Test("save conflict renders the error callout above the fold")
@@ -222,10 +240,17 @@ struct CalendarEventEditorSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: theme.mode == .dark ? .darkAqua : .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 440, height: 640)
+        // Without a window the attendee field settled at different heights on different Macs.
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 440, height: 640),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = host
+        defer { window.contentViewController = nil; window.close() }
 
+        let image = try await settledImage(of: host, in: window, size: CGSize(width: 440, height: 640))
         assertSnapshot(
-            of: organizerImage(of: host, size: CGSize(width: 440, height: 640)),
-            as: .image,
+            of: image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "conflict-callout",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil

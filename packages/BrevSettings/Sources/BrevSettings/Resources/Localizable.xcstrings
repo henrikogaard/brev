@@ -10445,6 +10445,17 @@
         }
       }
     },
+    "Provided by": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Levert av"
+          }
+        }
+      }
+    },
     "Provider action": {
       "extractionState": "manual",
       "localizations": {
@@ -15772,6 +15783,17 @@
         }
       },
       "extractionState": "manual"
+    },
+    "If you use Brev with this Google account on other devices, you may need to sign in again there.": {
+      "extractionState": "manual",
+      "localizations": {
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hvis du bruker Brev med denne Google-kontoen på andre enheter, må du kanskje logge inn på nytt der."
+          }
+        }
+      }
     },
     "You will need to sign in again to read this account's mail in Brev.": {
       "extractionState": "manual",

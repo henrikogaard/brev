@@ -154,10 +154,21 @@ struct NativeUtilitySheetsSnapshotTests {
         Self.snapshot(view, style: style, named: dark ? "move-to-dark" : "move-to-light")
     }
 
+    /// Time zone in which the committed utility-sheet baselines were recorded
+    /// so CI runners in UTC render matching wall-clock times.
+    private static let baselineTimeZone = TimeZone(identifier: "Europe/Oslo")!
+
+    private static var baselineCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = baselineTimeZone
+        return calendar
+    }
+
     @Test("Properties is a grouped list with Done in the navigation bar")
     func properties() throws {
         let view = try Self.themed(
-            MessagePropertiesSheet(header: Self.header(), onClose: {}),
+            MessagePropertiesSheet(header: Self.header(), onClose: {})
+                .environment(\.timeZone, Self.baselineTimeZone),
             mode: .followSystem,
             system: .light
         )
@@ -188,7 +199,13 @@ struct NativeUtilitySheetsSnapshotTests {
             create: { _ in throw CancellationError() },
             onClose: {}
         )
-        let view = try Self.themed(sheet, mode: .followSystem, system: .light)
+        let view = try Self.themed(
+            sheet
+                .environment(\.timeZone, Self.baselineTimeZone)
+                .environment(\.calendar, Self.baselineCalendar),
+            mode: .followSystem,
+            system: .light
+        )
         Self.snapshot(view, style: .light, named: "meeting-light")
     }
 

@@ -54,11 +54,16 @@ struct InitialsAvatarContrastTests {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let observer = AvatarPreferencesObserver(defaults: defaults)
-        #expect(observer.preferences == .default)
+        // Every source, Contacts included, stays off until the user turns it on in Settings.
+        #expect(observer.preferences == .initialsOnly)
 
         defaults.set(true, forKey: "avatar.useGravatar")
         observer.refresh()
         #expect(observer.preferences.useGravatar)
+        #expect(!observer.preferences.useContacts)
+
+        defaults.set(true, forKey: "avatar.useContacts")
+        observer.refresh()
         #expect(observer.preferences.useContacts)
 
         defaults.set(false, forKey: "avatar.useContacts")

@@ -84,7 +84,11 @@ struct GmailScheduledSendStoreTests {
         #expect(GmailScheduledRetryPolicy.retryDate(for: GmailAPIError.missingAccessToken, attempt: 3, now: now)
             == Date(timeIntervalSince1970: 1240))
         #expect(GmailScheduledRetryPolicy.retryDate(for: GmailAPIError.ambiguousSendOutcome, attempt: 1, now: now) == nil)
-        #expect(GmailScheduledRetryPolicy.retryDate(for: GmailAPIError.transportFailure, attempt: 1, now: now) == nil)
+        // The message never left this device, so it waits for a network as long as it takes.
+        #expect(GmailScheduledRetryPolicy.retryDate(for: GmailAPIError.transportFailure, attempt: 1, now: now)
+            == Date(timeIntervalSince1970: 1060))
+        #expect(GmailScheduledRetryPolicy.retryDate(for: GmailAPIError.transportFailure, attempt: 50, now: now)
+            == Date(timeIntervalSince1970: 4600))
         #expect(GmailScheduledRetryPolicy.retryDate(
             for: GmailAPIError.retryable(statusCode: 503, retryAfter: nil),
             attempt: 1,

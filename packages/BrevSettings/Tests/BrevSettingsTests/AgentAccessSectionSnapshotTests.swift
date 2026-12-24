@@ -75,7 +75,8 @@ struct AgentAccessSectionSnapshotTests {
         .defaultAppStorage(defaults)
         .transaction { $0.animation = nil }
 
-        let host = NSHostingController(rootView: view)
+        // The CI Mac always shows scroll bars, which would narrow the text and push the audit log out of the picture.
+        let host = NSHostingController(rootView: view.scrollIndicators(.never))
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: Self.retinaImage(of: host, size: CGSize(width: 700, height: 1680)),
