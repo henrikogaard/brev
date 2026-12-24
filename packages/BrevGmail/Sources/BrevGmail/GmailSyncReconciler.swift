@@ -447,7 +447,9 @@ public final class GmailSyncReconciler: @unchecked Sendable {
                     labels.removeAll { $0 == label }
                 }
             }
-            return labels == message.labelIDs ? nil : message.withLabelIDs(labels)
+            guard labels != message.labelIDs else { return nil }
+            // The same commit removes labels that were deleted in Gmail. Saving one again would fail the whole commit.
+            return message.withLabelIDs(labels.filter(known.contains))
         }
     }
 

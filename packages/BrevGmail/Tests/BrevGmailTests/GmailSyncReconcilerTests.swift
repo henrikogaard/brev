@@ -441,6 +441,29 @@ struct GmailSyncReconcilerTests {
         #expect(await client.requestedMessageIDs() == ["new"])
     }
 
+    @Test("older mail loses a label that was deleted in Gmail", arguments: [false, true], [false, true])
+    func correctedMailDropsDeletedLabel(sqlite: Bool, startOver: Bool) async throws {
+        let store = try Self.store(sqlite: sqlite)
+        try await store.replaceSnapshot(Self.snapshot(
+            messages: [GmailMessage(id: "archived", labelIDs: ["INBOX", "gone", "work"])],
+            extraLabels: [GmailLabel(id: "gone", name: "Gone", type: "user")]
+        ))
+        let inbox = GmailLabel(id: "INBOX", name: "Inbox", type: "system", messagesTotal: 0, messagesUnread: 0)
+        let client = FakeGmailClient(
+            profile: GmailProfile(emailAddress: "user@example.com", historyID: "30"),
+            labels: Self.systemLabels, labelDetails: ["INBOX": inbox],
+            messagePages: [GmailMessagePage(messages: [.init(id: "new")], nextPageToken: "more")],
+            historyPages: [GmailHistoryPage(historyID: "30")]
+        )
+        let reconciler = GmailSyncReconciler(
+            client: client, store: store, accountID: "acct", configuration: GmailSyncConfiguration(maxInitialMessages: 1)
+        )
+        let state = startOver ? try await reconciler.fullSync() : try await reconciler.deltaSync()
+        #expect(state.historyID == "30")
+        #expect(try await store.message(accountID: "acct", messageID: "archived")?.labelIDs == ["work"])
+        #expect(try await store.messageLabelIDs(accountID: "acct", messageID: "archived") == ["work"])
+    }
+
     @Test("a label with more mail than Brev lists only gains members")
     func boundedResyncKeepsLabelsOfAnUnfinishedList() async throws {
         let store = InMemoryGmailAccountStore()
@@ -535,14 +558,14 @@ struct GmailSyncReconcilerTests {
         GmailLabel(id: $0, name: $0, type: "system")
     } + [GmailLabel(id: "work", name: "Work", type: "user")]
 
-    private static func snapshot(messages: [GmailMessage]) -> GmailAccountSnapshot {
+    private static func snapshot(messages: [GmailMessage], extraLabels: [GmailLabel] = []) -> GmailAccountSnapshot {
         GmailAccountSnapshot(
             accountID: "acct",
             state: GmailAccountState(
                 accountID: "acct", emailAddress: "user@example.com", historyID: "20",
                 metadataHeadersVersion: GmailAPIClient.metadataHeadersVersion
             ),
-            labels: systemLabels,
+            labels: systemLabels + extraLabels,
             messages: messages
         )
     }
