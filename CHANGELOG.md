@@ -123,6 +123,8 @@ All notable changes to Brev are documented here.
 ### Security and privacy
 
 - Removing a native Gmail API or Google XOAUTH2 IMAP account sends a best-effort token revocation request (`https://oauth2.googleapis.com/revoke`) after local data and Keychain credentials are cleared.
+- Before you remove or sign out of a Google account, Brev now says that you may need to sign in again on your other devices.
+- Photos from Contacts now follow the "Use Contacts photos" setting. If you never turned it on, Brev could still show them when it had access to Contacts. Turn it on in Settings to keep them.
 - Rendered HTML messages use a non-persistent WebKit data store (`no-referrer`, reset across reused readers) and keep unencrypted `http://` subresources blocked even when remote images are allowed (HTTPS-only remote assets).
 - Updated `PRIVACY.md`, `docs/design/privacy-and-security.md`, `docs/security-posture.md`, and added `docs/google-oauth-casa-prep.md` with Google API Services User Data Policy (Limited Use) disclosures, exact Google scopes, cryptography inventory, and ADA-CASA AL1 submission readiness documentation.
 - Mail works again after you restore a backup to a new device or reset the Keychain. Brev downloads it again and tells you which drafts and scheduled messages could not be restored.

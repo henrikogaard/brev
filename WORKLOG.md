@@ -1,5 +1,13 @@
 # Worklog
 
+## 2026-12-24 — Agent — Google sign-out notice and Contacts photos
+
+- Goal: say before a Google account is removed or signed out that other devices may be signed out too, and make sender photos follow the "Use Contacts photos" setting.
+- Sign-out notice: both dialogs in Settings → Accounts revoke Brev's token at Google. Google's documentation says that this ends access for every client in the same Google project, so the Mac and iPhone apps affect each other. Settings asks `AppSession.revokesProviderAccessOnRemoval(of:)` when a dialog opens. The answer comes from what is stored on the device, so it also covers accounts that are not running. For IMAP, `IMAPAccountConnector` uses the same lookup for the notice and for the revocation. A new provider that revokes access must be added to `AppSessionFactory.revokesProviderAccessOnRemoval`.
+- Contacts photos: `AvatarPreferencesObserver` treated a missing setting as on, while Settings, the launch code and the design document say off. The old test expected on. Anyone who relied on that must now turn the setting on. Turning it on waits for the system's access question and then clears the avatar cache, because senders looked up without access are cached with initials for a week.
+- Calendar image test: on #528, `conflict-callout` was drawn before the editor had its final layout. The test waited a fixed 100 ms. It now waits until the picture stops changing.
+- Verification on Linux (`devbox01`): the string catalog parses, `git diff --check`, line length, and the privacy and telemetry scripts. Swift builds and tests, SwiftFormat and SwiftLint run in CI. The effect on a second device has not been tried with a real account.
+
 ## 2026-12-23 — Duplicate sends, wrong senders and lost changes
 
 - A Gmail send counts as not sent only when the request never left or Gmail refused it. A message that has no Gmail draft leaves nothing to look for afterwards, so its stored draft is marked (`gmailMayBeSent`) before the request leaves. Any new way to send without a Gmail draft must do the same.

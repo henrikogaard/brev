@@ -274,6 +274,8 @@ public final class AppSession {
     /// Called when the user signs out: lets the host clear any
     /// non-Brev-owned state (revoke tokens server-side, etc).
     public typealias SignOutCoordinator = @MainActor (BrevAccount) async throws -> Void
+    /// Answers whether signing out of an account also revokes Brev's access at its provider.
+    public typealias ProviderAccessRevocationCheck = @MainActor (BrevAccount) async -> Bool
     public typealias AccountDataCleanup = @MainActor (BrevAccount.ID) async -> Void
     public typealias AIProviderAssignmentCleanup = @MainActor (BrevAccount.ID) async -> Void
     public typealias PendingMutationCleanup = @MainActor (BrevAccount.ID) async -> Void
@@ -295,6 +297,7 @@ public final class AppSession {
     private let googleMailSettingsEnablementCoordinator: (@MainActor (BrevAccount.ID) async throws -> Void)?
     private let cardDAVContactSyncStarter: CardDAVContactSyncStarter
     private let signOutCoordinator: SignOutCoordinator
+    private let providerAccessRevocationCheck: ProviderAccessRevocationCheck
     private let accountDataCleanup: AccountDataCleanup
     private let aiProviderAssignmentCleanup: AIProviderAssignmentCleanup
     private let aiProviderBackendResolver: AIProviderBackendResolver
@@ -533,6 +536,7 @@ public final class AppSession {
             }
         },
         signOutCoordinator: @escaping SignOutCoordinator = { _ in },
+        providerAccessRevocationCheck: @escaping ProviderAccessRevocationCheck = { _ in false },
         accountDataCleanup: @escaping AccountDataCleanup = { _ in },
         pimSourceCoordinator: PIMSourceCoordinator? = nil,
         pimCollectionService: PIMCollectionService? = nil,
@@ -607,6 +611,7 @@ public final class AppSession {
         self.demoLoginCoordinator = demoLoginCoordinator
         self.cardDAVContactSyncStarter = cardDAVContactSyncStarter
         self.signOutCoordinator = signOutCoordinator
+        self.providerAccessRevocationCheck = providerAccessRevocationCheck
         self.accountDataCleanup = accountDataCleanup
         self.aiProviderAssignmentCleanup = aiProviderAssignmentCleanup
         self.aiProviderBackendResolver = aiProviderBackendResolver
@@ -2439,6 +2444,13 @@ public final class AppSession {
             shouldRunSignOutCoordinator: true,
             deleteLinkedSourceCache: deleteLinkedSourceCache
         )
+    }
+
+    /// Whether `signOut(account:)` and `removeAccount(_:)` also revoke Brev's
+    /// access at the provider, which can sign the account out on the user's
+    /// other devices. Works for accounts that are not running too.
+    public func revokesProviderAccessOnRemoval(of account: BrevAccount) async -> Bool {
+        await providerAccessRevocationCheck(account)
     }
 
     /// PIM sources linked to a mail account (ADR-0072). The account-removal
