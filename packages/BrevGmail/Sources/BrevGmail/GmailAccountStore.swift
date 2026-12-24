@@ -693,7 +693,8 @@ public actor InMemoryGmailAccountStore: GmailAccountStore, GmailStoreAccelerated
 
 extension InMemoryGmailAccountStore: GmailReadCacheStore {}
 
-private extension GmailMessage {
+extension GmailMessage {
+    /// The same message with other labels.
     func withLabelIDs(_ labels: [String]) -> GmailMessage {
         GmailMessage(
             id: id,
