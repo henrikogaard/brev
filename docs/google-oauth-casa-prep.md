@@ -1,4 +1,4 @@
-# Google OAuth Verification & ADA-CASA AL1 Preparation Pack
+# Google OAuth Verification & CASA Preparation Pack
 
 This document prepares Brev for **Google OAuth App Verification** (Brand,
 Sensitive, and Restricted Scopes) so public macOS and iOS users can sign in
@@ -33,8 +33,8 @@ case Google asks for one.
   native**) is evaluated together during verification. Remove any unused or
   experimental OAuth clients from the production project before submitting.
 - Keep **Project Owner / Editor contacts** up to date in Google Cloud Console;
-  Google Trust & Safety and annual CASA recertification notices go there, and
-  missed deadlines suspend API access.
+  Google Trust & Safety notices, and any CASA notices, go there, and missed
+  deadlines suspend API access.
 - Verify ownership of `brevmail.eu` in **Google Search Console** using an
   account that is an Owner/Editor on the production GCP project.
 
@@ -177,9 +177,9 @@ other local-only native mail clients).
 
 ## 6. Manual Execution Checklist (Maintainer)
 
-1. **Merge & deploy pre-CASA prep:**
-   - Merge the `brev` PR (token revocation + `HTMLBodyWebView` hardening + `PRIVACY.md` Limited Use + this prep pack).
-   - Merge and deploy the `brev-site` PR (`/privacy` sync, `/security` page, `/.well-known/security.txt`, nginx security headers).
+1. **Check the public pages:**
+   - The first version is live: brev #519 and brev-site #5, merged 23 December 2026.
+   - Settle the operator name first (Section 2). The homepage must name the operator too.
    - Verify live endpoints return HTTP 200 with TLS 1.2/1.3 only and security headers:
      - `https://brevmail.eu/`
      - `https://brevmail.eu/privacy`
@@ -193,7 +193,7 @@ other local-only native mail clients).
 4. **Submit OAuth App Verification** in Google Cloud Console (Brand + Sensitive + Restricted Scopes).
 5. **Only if Google asks for it:** complete the ADA-CASA assessment at the level Google names:
    - Engage an ADA-authorized lab (e.g., TAC Security or another lab from `https://appdefensealliance.dev/authorized-labs`).
-   - Supply the CASA AL1 SAQ + Section 4 Cryptography Inventory + Section 5 Evidence Map + Burp/OWASP scan results for `brevmail.eu` and app builds.
+   - Supply the lab's questionnaire + Section 4 Cryptography Inventory + Section 5 Evidence Map + Burp/OWASP scan results for `brevmail.eu` and app builds.
    - Remediate any findings and confirm the lab sends the **Letter of Assessment (LOA)** to Google.
 6. **Post-approval follow-up:**
    - Confirm Google sign-in no longer displays *"Google hasn't verified this app"* on both macOS and iOS release builds.
