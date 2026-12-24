@@ -26,6 +26,8 @@ struct AccountUnsyncedChangesTests {
     )
     private static let removal = "Brev removes this account from the local app. Server mail is not deleted."
     private static let signOut = "You will need to sign in again to read this account's mail in Brev."
+    private static let otherDevices = " If you use Brev with this Google account on other devices,"
+        + " you may need to sign in again there."
     private static let mailKey = "%lld mail drafts and changes exist only on this device and will be lost."
     private static let sourceKey = "%lld unsynced calendar, contact and task changes will be lost."
 
@@ -52,6 +54,36 @@ struct AccountUnsyncedChangesTests {
         #expect(AccountsSectionPresentation.signOutMessage(unsyncedChanges: .init(mail: 4, linkedSources: 2))
             == Self.signOut + " 4 mail drafts and changes exist only on this device and will be lost."
             + " 2 unsynced calendar, contact and task changes will be lost.")
+    }
+
+    @Test("both dialogs say that a Google account may be signed out on other devices")
+    func googleAccountsNameOtherDevices() {
+        let lost = " 2 mail drafts and changes exist only on this device and will be lost."
+        #expect(AccountsSectionPresentation.removalMessage(
+            linkedSources: [], affectsOtherDevices: true, unsyncedChanges: .init(mail: 2)
+        ) == Self.removal + Self.otherDevices + lost)
+        #expect(AccountsSectionPresentation.removalMessage(
+            linkedSources: [Self.calendar], affectsOtherDevices: true, unsyncedChanges: .init(mail: 2)
+        ).hasSuffix("provider data is never deleted." + Self.otherDevices + lost))
+        #expect(AccountsSectionPresentation.signOutMessage(affectsOtherDevices: true, unsyncedChanges: .init(mail: 2))
+            == Self.signOut + Self.otherDevices + lost)
+    }
+
+    @Test("only accounts whose access Brev revokes at Google affect other devices")
+    func onlyRevokedAccountsAffectOtherDevices() {
+        let imap = BrevAccount(id: "imap", displayName: "Me", emailAddress: "me@example.org")
+        let gmail = BrevAccount(
+            id: "gmail", displayName: "Me", emailAddress: "me@gmail.com",
+            backendIdentifier: BrevAccount.gmailAPIBackendIdentifier,
+            backendDisplayName: BrevAccount.gmailAPIBackendDisplayName
+        )
+        let revoking = MockBackend(account: imap, extendedCapabilities: [.revokesProviderAccessOnRemoval])
+
+        #expect(AccountsSectionPresentation.affectsOtherDevices(imap, backend: revoking))
+        #expect(!AccountsSectionPresentation.affectsOtherDevices(imap, backend: MockBackend(account: imap)))
+        // Accounts that are not running, for example because sign-in failed.
+        #expect(AccountsSectionPresentation.affectsOtherDevices(gmail, backend: nil))
+        #expect(!AccountsSectionPresentation.affectsOtherDevices(imap, backend: nil))
     }
 
     @Test("the counts come from the account's backend and its linked sources")

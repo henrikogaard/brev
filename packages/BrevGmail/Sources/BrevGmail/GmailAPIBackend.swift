@@ -608,7 +608,8 @@ public final class GmailAPIBackend: MailBackend, SourceRetentionApplying, Messag
                 .rawMessageSource,
                 .rawMessageBytes,
                 .cachedConversations,
-                .cachedMessageHeaders
+                .cachedMessageHeaders,
+                .revokesProviderAccessOnRemoval
             ]
             if isConnected, sendAsProbeCompleted, let aliases = sendAsAliases {
                 result.insert(.serverAliases)

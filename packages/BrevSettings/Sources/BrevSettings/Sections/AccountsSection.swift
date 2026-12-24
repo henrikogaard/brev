@@ -145,28 +145,59 @@ enum AccountsSectionPresentation {
     /// single-line message (ADR-0072). Both end with what only this device has.
     static func removalMessage(
         linkedSources: [PIMSource],
+        affectsOtherDevices: Bool = false,
         unsyncedChanges: AccountUnsyncedChanges = AccountUnsyncedChanges()
     ) -> String {
         guard !linkedSources.isEmpty else {
-            return unsyncedChanges.appended(to: String(
-                localized: "Brev removes this account from the local app. Server mail is not deleted.",
-                bundle: .module
-            ))
+            return dialogMessage(
+                String(
+                    localized: "Brev removes this account from the local app. Server mail is not deleted.",
+                    bundle: .module
+                ),
+                affectsOtherDevices: affectsOtherDevices,
+                unsyncedChanges: unsyncedChanges
+            )
         }
         let names = linkedSources.map(\.displayName).joined(separator: ", ")
         let message = String(
             localized: "Brev removes this account from the local app. Server mail is not deleted. Linked sources: \(names). They and their unsent drafts are removed too; provider data is never deleted.",
             bundle: .module
         )
-        return unsyncedChanges.appended(to: message)
+        return dialogMessage(message, affectsOtherDevices: affectsOtherDevices, unsyncedChanges: unsyncedChanges)
     }
 
     /// Sign-out dialog copy. Signing out deletes the same local data as removing the account.
-    static func signOutMessage(unsyncedChanges: AccountUnsyncedChanges) -> String {
-        unsyncedChanges.appended(to: String(
-            localized: "You will need to sign in again to read this account's mail in Brev.",
+    static func signOutMessage(affectsOtherDevices: Bool = false, unsyncedChanges: AccountUnsyncedChanges) -> String {
+        dialogMessage(
+            String(
+                localized: "You will need to sign in again to read this account's mail in Brev.",
+                bundle: .module
+            ),
+            affectsOtherDevices: affectsOtherDevices,
+            unsyncedChanges: unsyncedChanges
+        )
+    }
+
+    /// Whether removing the account here can sign Brev out of it on other devices. Both dialogs revoke Brev's
+    /// access at Google, and Google ends it for every Brev app the account is signed in to.
+    static func affectsOtherDevices(_ account: BrevAccount, backend: (any MailBackend)?) -> Bool {
+        // An account that is not running has no backend to ask. A native Gmail account is revoked anyway,
+        // as long as its token is still stored.
+        backend?.extendedCapabilities.contains(.revokesProviderAccessOnRemoval)
+            ?? (account.backendIdentifier == BrevAccount.gmailAPIBackendIdentifier)
+    }
+
+    private static func dialogMessage(
+        _ message: String,
+        affectsOtherDevices: Bool,
+        unsyncedChanges: AccountUnsyncedChanges
+    ) -> String {
+        guard affectsOtherDevices else { return unsyncedChanges.appended(to: message) }
+        let notice = String(
+            localized: "If you use Brev with this Google account on other devices, you may need to sign in again there.",
             bundle: .module
-        ))
+        )
+        return unsyncedChanges.appended(to: "\(message) \(notice)")
     }
 }
 
@@ -218,6 +249,7 @@ struct AccountUnsyncedChanges: Equatable, Sendable {
 /// Asks before an account signs out and says what only this device has.
 private struct AccountSignOutConfirmation: ViewModifier {
     @Binding var account: BrevAccount?
+    let affectsOtherDevices: (BrevAccount) -> Bool
     let unsyncedChanges: AccountUnsyncedChanges
     let onConfirm: (BrevAccount) -> Void
 
@@ -231,8 +263,11 @@ private struct AccountSignOutConfirmation: ViewModifier {
                 onConfirm(account)
             }
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        } message: { _ in
-            Text(AccountsSectionPresentation.signOutMessage(unsyncedChanges: unsyncedChanges))
+        } message: { account in
+            Text(AccountsSectionPresentation.signOutMessage(
+                affectsOtherDevices: affectsOtherDevices(account),
+                unsyncedChanges: unsyncedChanges
+            ))
         }
     }
 }
@@ -404,10 +439,11 @@ struct AccountsSection: View {
                 }
             }
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
-        } message: { _ in
+        } message: { account in
             // No accessibility label: VoiceOver must read what will be lost.
             Text(AccountsSectionPresentation.removalMessage(
                 linkedSources: linkedSourcesForRemoval,
+                affectsOtherDevices: affectsOtherDevices(account),
                 unsyncedChanges: unsyncedChanges
             ))
         }
@@ -955,8 +991,15 @@ struct AccountsSection: View {
 
     private var signOutConfirmation: AccountSignOutConfirmation {
         AccountSignOutConfirmation(
-            account: $accountPendingSignOut, unsyncedChanges: unsyncedChanges, onConfirm: startSignOut
+            account: $accountPendingSignOut,
+            affectsOtherDevices: affectsOtherDevices,
+            unsyncedChanges: unsyncedChanges,
+            onConfirm: startSignOut
         )
+    }
+
+    private func affectsOtherDevices(_ account: BrevAccount) -> Bool {
+        AccountsSectionPresentation.affectsOtherDevices(account, backend: backendProvider(account.id))
     }
 
     private var removeConfirmationBinding: Binding<Bool> {

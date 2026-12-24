@@ -1187,6 +1187,11 @@ public struct IMAPAccountConnector: Sendable {
         return lowercased == "imap.gmail.com" || lowercased == "imap.googlemail.com"
     }
 
+    /// Whether removing the account revokes Brev's access at Google: only Google mailboxes signed in with OAuth.
+    static func revokesGoogleAccess(configuration: IMAPAccountConfiguration, credential: MailAccountCredential?) -> Bool {
+        credential?.authentication == .xoauth2 && isGoogleIMAPHost(configuration.incoming.host)
+    }
+
     public func removeAccount(_ accountID: String) async {
         let configuration = await configurationStore.configuration(for: accountID)
         let credential: MailAccountCredential?
@@ -1196,9 +1201,7 @@ public struct IMAPAccountConnector: Sendable {
             credential = nil
         }
         let googleTokenToRevoke: Token?
-        if let configuration,
-           credential?.authentication == .xoauth2,
-           Self.isGoogleIMAPHost(configuration.incoming.host) {
+        if let configuration, Self.revokesGoogleAccess(configuration: configuration, credential: credential) {
             googleTokenToRevoke = await tokenStore?.token(for: accountID)
         } else {
             googleTokenToRevoke = nil

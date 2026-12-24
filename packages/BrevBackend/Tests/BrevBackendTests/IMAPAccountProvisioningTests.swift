@@ -1699,6 +1699,10 @@ struct IMAPAccountProvisioningTests {
             for: outlookConnected.account.id
         )
 
+        // Settings reads this flag to warn before the account is removed.
+        #expect(gmailConnected.backend.extendedCapabilities.contains(.revokesProviderAccessOnRemoval))
+        #expect(!outlookConnected.backend.extendedCapabilities.contains(.revokesProviderAccessOnRemoval))
+
         await connector.removeAccount(outlookConnected.account.id)
         #expect(await recorder.tokens.isEmpty)
 
