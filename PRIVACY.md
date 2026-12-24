@@ -9,7 +9,7 @@ If you email us or submit a GitHub issue, you choose what information
 to share with us. Your mail provider, optional services you enable,
 and the platform distributing Brev process data under their own policies.
 
-Brev connects directly to your mail provider. Your settings and choices determine which services receive mail, selected settings or AI requests. These services may process information outside the EEA. Our [connected service disclosures](https://ogard.no/legal/subprocessors#brev) form part of this notice.
+Brev connects directly to your mail provider. Your settings and choices determine which services receive mail, selected settings or AI requests. These services may process information outside the EEA. Our [connected service disclosures](https://ogard.no/legal/subprocessors/#brev) form part of this notice.
 
 This document explains the data that *does* leave your device and
 where it goes. A fresh App Store or iOS install does not contact
