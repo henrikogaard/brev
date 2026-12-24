@@ -221,6 +221,34 @@ struct GmailRuntimeSyncTests {
         #expect(await client.fullListCalls() == 1)
     }
 
+    @Test("more waiting changes than one pass takes start over from the newest mail", arguments: GmailBacklog.allCases)
+    func backlogFallsBackToFullSync(_ backlog: GmailBacklog) async throws {
+        let client = RuntimeClient(backlog: backlog)
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(GmailAccountSnapshot(
+            accountID: Self.account.id,
+            state: GmailAccountState(accountID: Self.account.id, emailAddress: Self.account.emailAddress, historyID: "h0"),
+            labels: Self.labels,
+            messages: []
+        ))
+        let backend = Self.backend(client: client, store: store)
+        try await backend.connect()
+        await backend.initialSyncSettled()
+
+        #expect(try await store.accountState(accountID: Self.account.id)?.historyID == "h1")
+        #expect(try await store.messages(accountID: Self.account.id).map(\.id) == ["m1"])
+
+        // The next pass reads only what is new since then.
+        let calls = await client.historyCalls()
+        let source = MailSourceID(accountID: Self.account.id, mailboxID: Self.account.id)
+        try await backend.refreshMailbox(for: source)
+        #expect(await client.historyCalls() == calls + 1)
+        #expect(await client.fullListCalls() == 1)
+        let health = try #require(backend.extensionService(SyncHealthReporting.self))
+        #expect(await health.syncHealth(for: source).state == .healthy)
+        await backend.disconnect()
+    }
+
     @Test("cancellation does not advance the persisted cursor")
     func cancellationDoesNotAdvanceCursor() async throws {
         let client = RuntimeClient(cancelFullSync: true)
@@ -453,17 +481,25 @@ private final class StubGmailWakeDoorbell: GmailLiveWakeDoorbell, @unchecked Sen
     }
 }
 
+/// How the changes since the last sync are too many for one pass.
+enum GmailBacklog: CaseIterable {
+    case pages, changes
+}
+
 private actor RuntimeClient: GmailAPIClientProtocol, GmailAPITransporting {
     private var deltaMessage: GmailMessage?
     private let emptyHistory: Bool
+    private let backlog: GmailBacklog?
     private let historyExpired: Bool
     private let cancelFullSync: Bool
     private let failWithReauth: Bool
     private var fullCalls = 0
     private var historyCallsValue = 0
 
-    init(emptyHistory: Bool = false, historyExpired: Bool = false, cancelFullSync: Bool = false, failWithReauth: Bool = false) {
+    init(emptyHistory: Bool = false, backlog: GmailBacklog? = nil, historyExpired: Bool = false,
+         cancelFullSync: Bool = false, failWithReauth: Bool = false) {
         self.emptyHistory = emptyHistory
+        self.backlog = backlog
         self.historyExpired = historyExpired
         self.cancelFullSync = cancelFullSync
         self.failWithReauth = failWithReauth
@@ -515,7 +551,13 @@ private actor RuntimeClient: GmailAPIClientProtocol, GmailAPITransporting {
         historyTypes: [GmailHistoryType]
     ) async throws -> GmailHistoryPage {
         historyCallsValue += 1
-        if emptyHistory { return GmailHistoryPage(history: [], historyID: "h1") }
+        if let backlog, startHistoryID == "h0" {
+            switch backlog {
+            case .pages: return GmailHistoryPage(history: [], nextPageToken: "page-\(historyCallsValue)", historyID: "h1")
+            case .changes: return GmailHistoryPage(history: (0 ... 10000).map { GmailHistory(id: "\($0)") }, historyID: "h1")
+            }
+        }
+        if emptyHistory || backlog != nil { return GmailHistoryPage(history: [], historyID: "h1") }
         if historyExpired { throw GmailAPIError.httpFailure(statusCode: 404) }
         let message = deltaMessage ?? GmailMessage(id: "m1", threadID: "t1", labelIDs: ["INBOX", "STARRED"], snippet: "Runtime")
         return GmailHistoryPage(

@@ -134,6 +134,7 @@ actor GmailDraftServer: GmailAPIClientProtocol, GmailAPITransporting {
     private var history: [GmailHistory] = []
     private var nextID = 0
     private var isOffline = false
+    private var isSignedOut = false
     private var failsCreates = false
     private var losesNextAnswer = false
     private var trashKeepsDraft = false
@@ -146,6 +147,8 @@ actor GmailDraftServer: GmailAPIClientProtocol, GmailAPITransporting {
 
     func setSendAs(_ value: [GmailSendAs]) { sendAs = value }
     func setOffline(_ value: Bool) { isOffline = value }
+    /// Gmail answers every request with a demand for a new sign-in.
+    func setSignedOut(_ value: Bool) { isSignedOut = value }
     func failCreates(_ value: Bool) { failsCreates = value }
     func setTrashKeepsDraft(_ value: Bool) { trashKeepsDraft = value }
     /// The next change reaches Gmail, but Brev never hears about it.
@@ -415,6 +418,7 @@ actor GmailDraftServer: GmailAPIClientProtocol, GmailAPITransporting {
     private func answer(_ draftRequest: String? = nil) throws {
         if let draftRequest { draftRequests.append(draftRequest) }
         if isOffline { throw GmailAPIError.transportFailure }
+        if isSignedOut { throw GmailAPIError.reauthenticationRequired }
     }
 
     private func loseAnswer(as error: GmailAPIError) throws {

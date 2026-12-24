@@ -113,12 +113,13 @@ actor GmailScheduledDeliveryDriver {
 enum GmailScheduledRetryPolicy {
     /// `isSubmitted` tells whether Gmail may have received the message before the error.
     static func retryDate(for error: Error, attempt: Int, now: Date, isSubmitted: Bool = true) -> Date? {
-        guard attempt < 10, let error = error as? GmailAPIError else { return nil }
+        // After a transport failure the message never left this device, so it waits for a network as long as it takes.
+        guard let error = error as? GmailAPIError, attempt < 10 || error == .transportFailure else { return nil }
         let providerDelay: TimeInterval?
         switch error {
-        case .missingAccessToken, .reauthenticationRequired: providerDelay = nil
+        case .missingAccessToken, .reauthenticationRequired, .transportFailure: providerDelay = nil
         case .quotaExceeded(_, let delay), .retryable(429, let delay): providerDelay = delay
-        case .transportFailure, .retryable: if isSubmitted { return nil } else { providerDelay = error.retryAfter }
+        case .retryable: if isSubmitted { return nil } else { providerDelay = error.retryAfter }
         default: return nil // No proof of non-delivery: never retry a timeout/5xx/unknown outcome automatically.
         }
         let backoff = min(3600, 60 * pow(2, Double(min(max(0, attempt - 1), 6))))
