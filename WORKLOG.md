@@ -11847,6 +11847,8 @@ buttons, and package-aware localization.
   - **iOS pixels:** `MessagePropertiesSheet` passes the environment's time zone to `MessagePropertiesPresentation.dateText(for:locale:timeZone:)`, with a regression test. The iOS snapshot cases that took the time zone from the Mac are pinned to `Europe/Oslo`, where their references were recorded.
   - **macOS runner:** the comparison now runs on `xcode-27` (macOS 27.0.1) instead of `macos-26` (26.7.3). The references were recorded on macOS 27. macOS 26 draws text differently and leaves the sidebar of a split view blank in an offscreen picture.
   - **macOS tests:** Reduce Transparency, scroll bars, appearance, time zone, region and dates are pinned in the suites that took them from the Mac. `MailCommandPalette.rootView` is split out of `contentController` for this, without a change in behavior. `FolderSidebarSnapshotTests` and `ReaderToolbarSnapshotTests` no longer depend on the size of the CI display.
+  - **macOS references:** 41 were replaced with images from the macOS 27 runner. Two CI runs (`51437211460`, `51545375953`) drew them pixel for pixel the same, and two reviewers checked each one against the source. The new text, colors and layout come from earlier app changes and from the pinned settings. No app defect was found.
+  - **Toolbar tests:** hung Contacts calls on the hosted runner hold Swift's shared task pool, so the mock mailbox never loaded. The tests now wait until the pool answers.
   - **macOS tolerance:** 138 calls in 59 test files use `precision: 0.99, perceptualPrecision: 0.98`. Henrik chose this and confirmed it after the cause below was known.
   - **Walkthrough:** unnamed word suggestions in the iOS 27 keyboard no longer fail the audit. A new step names a Brev deadlock found in the spindumps.
   - **Gmail:** the doorbell test in `GmailRuntimeSyncTests` waits for its result instead of a fixed time.
@@ -11855,4 +11857,7 @@ buttons, and package-aware localization.
 - Open: the walkthrough failure in `testScreensInEnglishAtAccessibilitySize3` is a real deadlock between the main thread and SwiftUI's async renderer when Compose opens. It showed up in 1 of about 69 openings, in the iOS 27.2 simulator only. All blocked frames are Apple code, so there is no fix yet, and no retry that would hide it. The more common stall "The reader does not open" (6 cases) is unexplained.
 - Verification on Linux (`devbox01`): `git diff --check`, `scripts/privacy-audit.sh`, `scripts/test-telemetry-artifacts.sh`, `scripts/test-public-source-markers.sh`, `bash scripts/test-openpgp-retired.sh`, a check for lines over 130 characters, and a test merge with `main` at `d040bb9a`.
 - Skipped locally: Swift builds and tests, SwiftFormat and SwiftLint (Linux host). CI runs them on #528.
-- Handoff: look at the first macOS 27 images before replacing a reference, and never adopt a blank one. `LoginViewSnapshotTests` `imap-email-first` varied between CI runs, so it must match in three runs first.
+- Handoff:
+  - `task-conflict-callout`, `management-dark` and `management-light` get new references from the next run, because their tests now set the theme's accent color. The calendar `conflict-callout` keeps its reference: it matched in one of two runs, and the test now uses a window.
+  - The four toolbar images have never been compared on a hosted runner, so they may differ.
+  - Some light Settings references are outdated but pass because of the tolerance, for example `compose-light` ("Off" instead of "5 seconds").
