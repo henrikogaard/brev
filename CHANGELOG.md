@@ -58,13 +58,14 @@ All notable changes to Brev are documented here.
 ### Mail
 
 - Search results stay visible while you type. On iPhone, use the filters above the list to narrow a search.
+- On IMAP accounts, a search for a phrase in quotation marks finds messages with exactly those words together. Before, it found almost nothing.
 - On Mac, point at a message to archive, delete, flag or mark it. Arrow keys open and close conversations and step through replies.
 - Large folders open, scroll and refresh faster. The Mac window is ready sooner at launch.
 - Faster responsiveness across Mac, iPhone and iPad: stepping between single messages and conversations reuses warm WebKit readers instead of rebuilding them, 50+ message conversations fold intermediate runs and bound concurrent WebKit cards while preserving measured heights, link-safety scanning runs off the main thread, typing and moving the cursor in Compose skip unnecessary draft/Handoff rescans, opening sparse Gmail labels, searching 100k+ cached Gmail and IMAP headers and bodies via in-memory trigram and concurrent WAL SQLite FTS5, and reading cached mail or conversations during background sync no longer stall behind full-account scans, actor queues or single-lane IMAP queues, unchanged IMAP page refreshes skip redundant re-encryption and WAL writes, scrolling through large folders appends pages incrementally, and Calendar, Contacts and Tasks cache filtered projections across selections.
 - New-mail notifications are on by default after you add an account. Choose all Inbox mail, people and VIPs, or VIPs only. They appear only for unread Inbox mail and can play one of three new tones.
 - Home on iPhone and iPad and Today on Mac gather replies, events and tasks.
 - All Attachments, Subscriptions, Smart Views and saved searches show cached results at once and say when a list is incomplete.
-- A Gmail account no longer gets stuck when very many changes are waiting, for example after a big cleanup in another app. Before, it stopped with "Gmail history exceeded the page limit (100)" and got no new mail. Now Brev starts over from the newest messages.
+- A Gmail account no longer gets stuck when very many changes are waiting, for example after a big cleanup in another app. Before, it stopped with "Gmail history exceeded the page limit (100)" and got no new mail. Now Brev starts over from the newest messages. Older mail that you archived, read, starred or deleted in another app meanwhile is corrected too.
 - Gmail sync, folder scrolling, and search pace batched requests below Gmail's per-second quota ceiling, retry brief rate limits cleanly instead of immediately locking out the account for 30 seconds, and pause background live-sync loops on iOS to prevent resume bursts.
 - Subscriptions, saved searches and the assistant stay open when Brev reloads your mailboxes. Before, Brev could jump back to Inbox.
 - Changing an IMAP password or signing in again keeps cached mail, drafts and queued changes. The offer to update a password goes away when you remove that account or sign in again.

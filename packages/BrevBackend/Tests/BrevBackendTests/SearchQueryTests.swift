@@ -309,6 +309,24 @@ struct SearchQueryMatchesTests {
         #expect(!SearchQuery(text: "fravar").matches(header))
     }
 
+    @Test("a quoted phrase matches cached mail without its quotation marks", arguments: [
+        "\"quarterly budget\"", "“Quarterly budget”", "«quarterly budget»", " \"quarterly budget\" "
+    ])
+    func quotedPhraseMatchesCachedMail(text: String) {
+        let query = SearchQuery(text: text)
+        let match = Self.makeHeader(subject: "The quarterly budget is ready")
+        let other = Self.makeHeader(subject: "Budget for the quarterly report")
+        #expect(query.matches(match) && query.prepared().matches(match) && query.matchesText(match.subject))
+        #expect(!query.matches(other) && !query.prepared().matches(other) && !query.matchesText(other.subject))
+        #expect(query.prepared().matchesText(match.subject))
+    }
+
+    @Test("text that only contains quotation marks is matched as typed")
+    func otherQuotationMarksStay() {
+        #expect(SearchQuery(text: "5\" pipe").matches(Self.makeHeader(subject: "A 5\" pipe")))
+        #expect(!SearchQuery(text: "\"quarterly budget\" x").matches(Self.makeHeader(subject: "quarterly budget")))
+    }
+
     @Test("whitespace-only string needles normalize to empty and match")
     func whitespaceOnlyNeedlesMatchEveryHeader() {
         // A needle that trims to nothing normalizes to "" and therefore
