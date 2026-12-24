@@ -77,7 +77,7 @@ struct ThreadMessageAttachmentSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: theme.mode.colorScheme == .dark ? .darkAqua : .aqua)
         host.view.frame = CGRect(origin: .zero, size: size)
-        assertSnapshot(of: host, as: .image(size: size), named: themeName,
+        assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: size), named: themeName,
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 

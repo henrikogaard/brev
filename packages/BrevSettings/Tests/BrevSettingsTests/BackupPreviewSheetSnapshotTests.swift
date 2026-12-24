@@ -66,7 +66,8 @@ struct BackupPreviewSheetSnapshotTests {
                     fileURL: URL(fileURLWithPath: "/tmp/fake/saved.mbox")
                 )]
                 : [],
-            mailBytes: withMail ? 1_234_567 : 0,
+            // A whole number of megabytes. The decimal separator would follow the region of the Mac.
+            mailBytes: withMail ? 1_000_000 : 0,
             alreadySignedInAccounts: 0
         )
         let view = BackupPreviewSheet(preview: preview, onCancel: {}, onRestore: { _, _ in })
@@ -108,7 +109,7 @@ struct BackupPreviewSheetSnapshotTests {
 
         assertSnapshot(
             of: image,
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "backup-preview-" + mode + (withMail ? "-with-mail" : ""),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES"
         )

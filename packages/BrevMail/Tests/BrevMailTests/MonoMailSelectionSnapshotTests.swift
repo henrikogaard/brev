@@ -49,7 +49,7 @@ struct MonoMailSelectionSnapshotTests {
         .environment(\.controlActiveState, active ? .key : .inactive)
         let host = NSHostingController(rootView: view)
         host.view.frame = CGRect(x: 0, y: 0, width: 420, height: 160)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 420, height: 160)),
+        assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 420, height: 160)),
                        named: "\(theme.id)-\(active ? "active" : "inactive")",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }

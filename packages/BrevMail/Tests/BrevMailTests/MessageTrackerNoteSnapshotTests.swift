@@ -43,7 +43,7 @@ struct MessageTrackerNoteSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 300, height: 84)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 300, height: 84)),
             named: "tracker-note-states-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

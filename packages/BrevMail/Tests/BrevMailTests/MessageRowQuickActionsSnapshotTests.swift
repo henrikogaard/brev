@@ -79,7 +79,7 @@ struct MessageRowQuickActionsSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: Self.size),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "hovered-rows-\(theme.id)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

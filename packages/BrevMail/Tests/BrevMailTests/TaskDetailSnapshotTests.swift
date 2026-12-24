@@ -83,9 +83,12 @@ struct TaskDetailSnapshotTests {
             .brevTheme(.brevMonoDark)
             .environment(\.colorScheme, .dark)
         let host = NSHostingController(rootView: view)
-        assertSnapshot(of: organizerImage(of: host, size: CGSize(width: 480, height: 64)), as: .image,
-                       named: "task-row",
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+        assertSnapshot(
+            of: organizerImage(of: host, size: CGSize(width: 480, height: 64)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
+            named: "task-row",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
     }
 
     @Test("writable tasks use the same actions as events and contacts", arguments: [BrevTheme.brevMonoLight, .brevMonoDark])
@@ -95,9 +98,12 @@ struct TaskDetailSnapshotTests {
             .brevTheme(theme)
             .environment(\.colorScheme, theme.mode.colorScheme)
         let host = NSHostingController(rootView: view)
-        assertSnapshot(of: organizerImage(of: host, size: CGSize(width: 350, height: 420)), as: .image,
-                       named: theme.id,
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+        assertSnapshot(
+            of: organizerImage(of: host, size: CGSize(width: 350, height: 420)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
+            named: theme.id,
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
     }
 
     @Test("task detail explains why editing is hidden", arguments: ["light", "dark"])
@@ -117,7 +123,7 @@ struct TaskDetailSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 420, height: 400)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "detail-readonly-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

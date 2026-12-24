@@ -62,12 +62,16 @@ jobs:
     name: macOS pixel comparison (non-blocking)
     needs: after-build-queue
     if: ${{ !cancelled() && github.event.action != 'closed' }}
-    runs-on: macos-26
+    # This image is macOS 27, like the Macs that recorded the references. macOS 26 draws text differently.
+    runs-on: xcode-27
     continue-on-error: true
     timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Select Xcode 27.2
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
 
       - name: Compare every suite in macos.txt
         run: .github/snapshots/compare.sh .github/snapshots/macos.txt 'platform=macOS,arch=arm64' "$RUNNER_TEMP/images"
@@ -207,6 +211,14 @@ jobs:
           xcrun xcresulttool export attachments \
             --path "$RUNNER_TEMP/walkthrough.xcresult" \
             --output-path "$RUNNER_TEMP/walkthrough"
+
+      # XCTest attaches a spindump when a query times out. Name a deadlock in Brev,
+      # so nobody takes it for a slow runner.
+      - name: Report a frozen app
+        if: ${{ !cancelled() }}
+        run: |
+          grep -rhE '^Deadlock: +BrevIOS' "$RUNNER_TEMP/walkthrough" --include='*.txt' | sort -u |
+            while read -r line; do echo "::error title=Brev froze::$line"; done
 
       - name: Upload the walkthrough
         if: ${{ !cancelled() }}

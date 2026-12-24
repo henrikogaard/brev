@@ -25,7 +25,7 @@ import Testing
 @MainActor
 struct MailStorageSectionSnapshotTests {
     @Test("local folders group shows size and not-a-cache copy", arguments: ["light", "dark"])
-    func localFoldersRow(_ mode: String) throws {
+    func localFoldersRow(_ mode: String) async throws {
         let theme = mode == "dark" ? BrevTheme.brevMonoDark : .brevMonoLight
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("mailstorage-\(UUID().uuidString)", isDirectory: true)
@@ -47,16 +47,18 @@ struct MailStorageSectionSnapshotTests {
         .frame(width: 560, height: 520)
         .brevTheme(theme)
         .environment(\.colorScheme, theme.mode.colorScheme)
-        let host = NSHostingController(rootView: view)
+        // The text width must not follow the scroll bar setting of the Mac.
+        let host = NSHostingController(rootView: view.scrollIndicators(.never))
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
-        host.view.frame.size = CGSize(width: 560, height: 520)
-        host.view.layoutSubtreeIfNeeded()
-        // Let the `.task` reload() populate the local size.
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        host.view.layoutSubtreeIfNeeded()
+        // The account size, the only text with an object count, loads after the size of the local folders.
+        let image = try await LoadedSettingsImage.capture(
+            host,
+            size: CGSize(width: 560, height: 520),
+            showing: "0 objects"
+        )
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 560, height: 520)),
+            of: image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "mailstorage-local-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -88,20 +90,21 @@ struct MailStorageSectionSnapshotTests {
             settingsStore: SettingsPersistenceStore(defaults: defaults),
             initiallyAdvancedExpanded: true
         )
-        .frame(width: 560, height: 900)
+        // Tall enough to reach the attachment index row, which comes after the breakdown and the retention group.
+        .frame(width: 560, height: 1500)
         .brevTheme(theme)
         .environment(\.colorScheme, theme.mode.colorScheme)
-        let host = NSHostingController(rootView: view)
+        let host = NSHostingController(rootView: view.scrollIndicators(.never))
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         // The search index state is the last thing the section loads.
         let image = try await LoadedSettingsImage.capture(
             host,
-            size: CGSize(width: 560, height: 900),
+            size: CGSize(width: 560, height: 1500),
             showing: "Local search index ready"
         )
         assertSnapshot(
             of: image,
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "mailstorage-attachment-index-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

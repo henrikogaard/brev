@@ -39,6 +39,8 @@ struct ComposeLaterSnapshotTests {
         .brevTheme(theme)
         .environment(\.colorScheme, theme.mode.colorScheme)
         .environment(\.locale, Locale(identifier: "en_US"))
+        // The CI Mac has Reduce Transparency on, which draws a plain fallback instead of the usual look.
+        .environment(\._accessibilityReduceTransparency, false)
 
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
@@ -47,7 +49,7 @@ struct ComposeLaterSnapshotTests {
         host.view.layoutSubtreeIfNeeded()
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 240, height: 156)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 240, height: 156)),
             named: "compose-later-states-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

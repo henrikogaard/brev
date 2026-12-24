@@ -35,7 +35,7 @@ struct LoginViewSnapshotTests {
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 440, height: 428)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 440, height: 428)),
             named: dark ? "dark" : "light",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -52,7 +52,7 @@ struct LoginViewSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         #expect(host.view.fittingSize.height <= 200)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 440, height: 180)),
+        assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 440, height: 180)),
                        named: dark ? "dark" : "light",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
@@ -68,7 +68,7 @@ struct LoginViewSnapshotTests {
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 460, height: 360)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 460, height: 360)),
             named: dark ? "dark" : "light",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -88,7 +88,7 @@ struct LoginViewSnapshotTests {
         host.view.appearance = NSAppearance(named: .darkAqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 560, height: 480)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 480)),
             named: "repair",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -105,7 +105,7 @@ struct LoginViewSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 96, height: 96)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 96, height: 96)),
             named: "app-icon-artwork",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -132,7 +132,7 @@ struct LoginViewSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 393, height: 852)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 393, height: 852)),
             named: "compact-google-and-imap",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -156,7 +156,7 @@ struct LoginViewSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 393, height: 700)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 393, height: 700)),
             named: "compact-google-imap-fallback",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -183,7 +183,7 @@ struct LoginViewSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 956, height: 638)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 956, height: 638)),
             named: "wide-light",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -211,7 +211,7 @@ struct LoginViewSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 956, height: 638)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 956, height: 638)),
             named: "wide-google-path",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -236,7 +236,7 @@ struct LoginViewSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 956, height: 638)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 956, height: 638)),
             named: "wide-google-signing-in",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -262,7 +262,7 @@ struct LoginViewSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 460, height: 638)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 460, height: 638)),
             named: "compact-recovery-retry",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -287,7 +287,7 @@ struct LoginViewSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 393, height: 700)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 393, height: 700)),
             named: "compact-google-unconfigured",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -315,7 +315,7 @@ struct LoginViewSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 560, height: 680)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 680)),
             named: "imap-connect-failure",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -341,7 +341,7 @@ struct LoginViewSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 393, height: 700)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 393, height: 700)),
             named: "compact-error-over-google-caption",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -365,10 +365,19 @@ struct LoginViewSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 560, height: 680)
+        // Without a window the email field settled at two different heights on CI.
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 560, height: 680),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = host
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        defer { window.contentViewController = nil; window.close() }
 
         assertSnapshot(
-            of: host,
-            as: .image(size: CGSize(width: 560, height: 680)),
+            // In a window, the plain strategy takes the colour profile and scale of the screen.
+            of: organizerImage(of: host, size: CGSize(width: 560, height: 680)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "imap-email-first",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

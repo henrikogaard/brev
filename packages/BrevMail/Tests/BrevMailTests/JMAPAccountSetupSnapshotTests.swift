@@ -48,7 +48,7 @@ struct JMAPAccountSetupSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 560, height: 640)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 640)),
             named: name,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

@@ -61,8 +61,14 @@ public enum MailCommandPalette {
 
     static func contentController(theme: BrevTheme, entries: [MailPaletteEntry],
                                   choose: @escaping (MailPaletteEntry?) -> Void) -> NSViewController {
-        NSHostingController(rootView: MailCommandPaletteView(entries: entries, choose: choose)
-            .brevSheetAppearance(theme))
+        NSHostingController(rootView: rootView(theme: theme, entries: entries, choose: choose))
+    }
+
+    /// The themed palette without its type-erased controller, so snapshots can pin environment values.
+    static func rootView(theme: BrevTheme, entries: [MailPaletteEntry],
+                         choose: @escaping (MailPaletteEntry?) -> Void) -> some View {
+        MailCommandPaletteView(entries: entries, choose: choose)
+            .brevSheetAppearance(theme)
     }
 }
 
