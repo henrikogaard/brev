@@ -247,7 +247,6 @@ public struct MessageDetailView: View {
     @AppStorage(LocalMessageWorkflowStateStorage.storageKey) private var localWorkflowStateData = Data()
 
     #if os(iOS)
-    @Environment(\.openWindow) private var openWindow
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.isSideBySideMailReader) private var isSideBySideMailReader
     #endif
@@ -1330,16 +1329,6 @@ public struct MessageDetailView: View {
             if let command = DetachedMessageCommand(menuAction: action) {
                 readerCommandAction?(.init(command: command, header: header, sourceID: sourceID))
             }
-            #endif
-        case .openInNewWindow:
-            #if os(iOS)
-            openWindow(value: DetachedReaderWindowPayload(
-                sourceID: sourceID,
-                messageID: header.id,
-                folderID: header.folderID
-            ))
-            #else
-            readerCommandAction?(.init(command: .openInNewWindow, header: header, sourceID: sourceID))
             #endif
         default:
             if let command = DetachedMessageCommand(menuAction: action) {

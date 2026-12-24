@@ -16,6 +16,16 @@ All visual colors flow through `@Environment(\.brevTheme)` (`BrevTheme` in `pack
 - **Dark terminal palettes:** Basalt Shore draws on the Ghostty palette of the same name. Carbon Night draws on Ghostty’s GitHub Dark High Contrast palette. Each has distinct panel and selection surfaces. Both are optional dark slots in Appearance.
 - **Window materials (macOS):** Optional window translucency (`Off`, `Sidebars only`, `Full windows`) with live opacity controls and strict respect for macOS `Reduce Transparency` (solid surfaces when enabled).
 
+## Values in the SwiftUI Environment
+
+SwiftUI compares an environment value byte by byte until it has prepared the value's type on a background thread. `==` is ignored until then, and a busy device can delay that work. A rebuilt closure, a rebuilt struct with strings, or a struct with gaps between its fields then counts as changed and redraws every view that reads it. On iPhone that can keep the mail list and reader in an endless layout pass.
+
+- Share one object that stays the same for as long as its owner lives. `Equatable` is not enough. Keep the object in `@State` or in the session, and update the closure inside it. `ReaderCommandAction`, `ReaderAskAIAction`, `BrevWorkspace` and `AccountPermissionGrantAction` work this way.
+- `BrevTheme` is a struct around one shared object. Equal themes are the same object, also when they are built again.
+- `Binding(get:set:)` and `.constant` count as changed on every change in the environment, also when the value is the same. A view in the mail list or reader that takes such a binding and reads the environment stores it in `@StableBinding`.
+- `openWindow` counts as changed too until its type is prepared. Readers send `DetachedMessageCommand.openInNewWindow` to the window's root instead of reading it.
+- `EnvironmentIdentityTests` and `BrevThemeEnvironmentTests` check that a new pass with equal values redraws nothing. In such a test, put the reader inside a view without fields.
+
 ## Sender Avatars (Relaxed from Former ADR-0003)
 
 - Cascading resolution chain in `packages/BrevAvatars/`: **Apple Contacts (opt-in) → in-memory cache → BIMI → Domain favicon → Gravatar → themed initials**.

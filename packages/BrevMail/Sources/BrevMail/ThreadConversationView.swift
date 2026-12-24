@@ -130,7 +130,6 @@ public struct ThreadConversationView: View {
     #if os(iOS)
     @Environment(\.relatedConversationController) private var relatedConversation
     @Environment(\.readerAskAIAction) private var askAIAction
-    @Environment(\.openWindow) private var openWindow
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
 
@@ -1357,9 +1356,7 @@ public struct ThreadConversationView: View {
                ),
                let header = threadHeaders.first(where: { $0.id == messageID }) {
                 Button {
-                    openWindow(value: DetachedReaderWindowPayload(
-                        sourceID: sourceID, messageID: messageID, folderID: header.folderID
-                    ))
+                    readerCommandAction?(.init(command: .openInNewWindow, header: header, sourceID: sourceID))
                 } label: {
                     Label(String(localized: "Open in New Window", bundle: .module), systemImage: "macwindow.on.rectangle")
                 }

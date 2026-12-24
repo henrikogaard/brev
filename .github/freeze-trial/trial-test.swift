@@ -26,7 +26,7 @@ extension MailWalkthroughUITests {
             launch(
                 language: norwegian ? "nb" : "en",
                 size: (round - 1) % 4 < 2 ? .standard : .accessibility3,
-                environment: ["BREV_TRIAL_DIR": folder]
+                environment: ["BREV_TRIAL_DIR": folder, "BREV_TRIAL_STARVE": environment["TRIAL_STARVE"] ?? "0"]
             )
             note("LAUNCH \(round) audits=\(audits)")
             try? showMailboxes()

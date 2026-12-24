@@ -4792,7 +4792,7 @@ public struct BrevMailRootView: View {
     /// compose, where it replaced the in-pane filter strip.
     private var mailboxFilterToolbarControl: some View {
         MailboxFilterMenu(
-            activeFilter: Binding(
+            activeFilter: StableBinding(Binding(
                 get: { navigation.mailboxFilter },
                 set: { newValue in
                     // The VIP quick filter only matches when the query carries
@@ -4802,8 +4802,8 @@ public struct BrevMailRootView: View {
                     resolved.vipEmails = Set(cachedVIPSenderEmails.map { $0.lowercased() })
                     navigation.mailboxFilter = resolved
                 }
-            ),
-            sortOrder: mailboxSortOrderBinding,
+            )),
+            sortOrder: StableBinding(mailboxSortOrderBinding),
             lockedFilters: selectedSmartView?.query.activeFilters ?? [],
             openHome: toolbarPlatform == .iOS && !navigation.hasActiveSearch ? { navigation.selectHome() } : nil
         )

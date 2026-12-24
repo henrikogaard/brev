@@ -15,6 +15,13 @@ enum FreezeTrial {
         freopen(folder + "/app.log", "a", stdout)
         setvbuf(stdout, nil, _IOLBF, 0)
         note("START pid=\(getpid())")
+        if ProcessInfo.processInfo.environment["BREV_TRIAL_STARVE"] == "1" {
+            // SwiftUI prepares its types on this queue. Blocks that never end keep it waiting for good,
+            // which is the worst a busy iPhone can do for a while.
+            for _ in 0 ..< ProcessInfo.processInfo.activeProcessorCount * 2 {
+                DispatchQueue.global(qos: .utility).async { while true {} }
+            }
+        }
         Thread.detachNewThread {
             while true {
                 let sent = Date()

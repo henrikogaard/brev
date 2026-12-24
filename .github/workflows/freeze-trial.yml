@@ -22,11 +22,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { code: before, load: normal, part: 1 }
-          - { code: before, load: busy, part: 1 }
-          - { code: before, load: busy, part: 2 }
+          - { code: before, load: starved, part: 1 }
+          - { code: after, load: starved, part: 1 }
+          - { code: after, load: starved, part: 2 }
           - { code: after, load: normal, part: 1 }
-          - { code: after, load: busy, part: 1 }
+          - { code: after, load: normal, part: 2 }
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -66,13 +66,12 @@ jobs:
           xcodebuild build-for-testing "${options[@]}" > "$folder/build.log" 2>&1 || { tail -80 "$folder/build.log"; exit 1; }
           xcrun simctl bootstatus "$device" -b
           .github/freeze-trial/watch.sh "$folder" & watcher=$!
-          # Work with more priority than SwiftUI's background thread keeps it waiting.
-          if [[ "${{ matrix.load }}" == busy ]]; then for _ in 1 2 3; do yes > /dev/null & done; fi
+          if [[ "${{ matrix.load }}" == starved ]]; then export TEST_RUNNER_TRIAL_STARVE=1; fi
           # XCTest reports the app that the watcher stops as a crash. The log decides.
           TEST_RUNNER_TRIAL_DIR="$folder" TEST_RUNNER_TRIAL_MINUTES=25 \
             xcodebuild test-without-building "${options[@]}" -parallel-testing-enabled NO \
             -only-testing:BrevIOSUITests/MailWalkthroughUITests/testFreezeTrial > "$folder/test.log" 2>&1 || true
-          kill "$watcher"; pkill -x yes || true
+          kill "$watcher"
           grep -E "TEST|FROZEN|RECOVERED" "$folder/app.log" | cut -c1-160
           echo "openings: $(grep -c 'TEST TAP' "$folder/app.log"), frozen: $(grep -c FROZEN "$folder/app.log")"
 

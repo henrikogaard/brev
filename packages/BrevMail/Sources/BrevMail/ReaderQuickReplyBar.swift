@@ -390,8 +390,8 @@ struct ReaderQuickReplyBar: View {
     @ScaledMetric(relativeTo: .body) private var sendGlyphSize: CGFloat = 14
     #endif
     /// What the last failed send said; nil shows the general text.
-    @Binding private var failureMessage: String?
-    @Binding private var draftText: String
+    @StableBinding private var failureMessage: String?
+    @StableBinding private var draftText: String
     @State private var isSending = false
     @Environment(\.brevWorkspace) private var workspace
     @State private var remainingSeconds: Int?
@@ -414,8 +414,8 @@ struct ReaderQuickReplyBar: View {
         self.onSend = onSend
         self.onExpand = onExpand
         self.isDisabled = isDisabled
-        _failureMessage = failureMessage
-        _draftText = draft
+        _failureMessage = StableBinding(failureMessage)
+        _draftText = StableBinding(draft)
     }
 
     private var failureText: String {

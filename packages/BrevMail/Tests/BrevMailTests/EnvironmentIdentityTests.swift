@@ -51,6 +51,21 @@ struct EnvironmentIdentityTests {
         #expect(first.route.section == .calendar)
     }
 
+    @Test("a binding with closures follows its value and ignores the rest of the environment")
+    func stableBinding() {
+        let model = PassModel()
+        let host = host(FilterWriter(model: model))
+        #expect(model.filters == ["all"])
+
+        redraw(host, model)
+        #expect(model.filters == ["all"])
+
+        model.filter = "unread"
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        host.layoutSubtreeIfNeeded()
+        #expect(model.filters == ["all", "unread"])
+    }
+
     @Test("a session shares one permission action")
     func permissionGrant() {
         let session = Self.session()
@@ -90,6 +105,8 @@ private actor NoTokenStore: TokenStore {
 @Observable
 private final class PassModel {
     var pass = 0
+    var filter = "all"
+    @ObservationIgnored var filters: [String] = []
     @ObservationIgnored var writerPasses = 0
     @ObservationIgnored var readerPasses = 0
     @ObservationIgnored var askAI: ReaderAskAIAction?
@@ -122,6 +139,43 @@ private struct AskAIReader: View {
         let _ = model.readerPasses += 1
         let _ = model.askAI = action
         Color.clear
+    }
+}
+
+private struct FilterWriter: View {
+    let model: PassModel
+
+    var body: some View {
+        let pass = model.pass
+        let _ = model.writerPasses += 1
+        FilterPane()
+            .environment(\.locale, Locale(identifier: pass == 0 ? "en_US" : "nb_NO"))
+            .environment(model)
+    }
+}
+
+/// Has no input, so only the environment can redraw what is inside.
+private struct FilterPane: View {
+    var body: some View { FilterOwner() }
+}
+
+private struct FilterOwner: View {
+    @Environment(PassModel.self) private var model
+
+    var body: some View {
+        FilterReader(filter: StableBinding(Binding(get: { model.filter }, set: { model.filter = $0 })))
+    }
+}
+
+/// Reads the environment, but not the locale that changes.
+private struct FilterReader: View {
+    @Environment(\.brevTheme) private var theme
+    @Environment(PassModel.self) private var model
+    @StableBinding var filter: String
+
+    var body: some View {
+        let _ = model.filters.append(filter)
+        Text(verbatim: filter).foregroundStyle(theme.textPrimary.color)
     }
 }
 
