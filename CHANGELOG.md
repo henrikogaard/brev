@@ -121,7 +121,7 @@ All notable changes to Brev are documented here.
 
 ### Security and privacy
 
-- Ogard Labs AS (Norwegian organisation number 938 990 948) provides Brev and is its data controller from 24 December 2026. The privacy policy, the terms and the About page name the company. Privacy requests still go to privacy@brevmail.eu. The policy links to the services Brev can connect to and explains that they may process information outside the EEA.
+- Ogard Labs AS (Norwegian organisation number 938 990 948) provides Brev and is its data controller from 24 December 2026. The privacy policy, the terms and the About page name the company. The privacy contact is still privacy@brevmail.eu. The policy links to the services Brev can connect to and explains that they may process information outside the EEA.
 - Removing a native Gmail API or Google XOAUTH2 IMAP account sends a best-effort token revocation request (`https://oauth2.googleapis.com/revoke`) after local data and Keychain credentials are cleared.
 - Before you remove or sign out of a Google account, Brev now says that you may need to sign in again on your other devices.
 - Photos from Contacts now follow the "Use Contacts photos" setting. If you never turned it on, Brev could still show them when it had access to Contacts. Turn it on in Settings to keep them.
