@@ -530,9 +530,6 @@ public final class IMAPSMTPBackend: DeferredStartupWorking, MailBackend, Mutatio
         if outboundMessagePreparer != nil {
             advertisedExtendedCapabilities.insert(.outboundSMIME)
         }
-        if IMAPAccountConnector.revokesGoogleAccess(configuration: configuration, credential: credential) {
-            advertisedExtendedCapabilities.insert(.revokesProviderAccessOnRemoval)
-        }
         extendedCapabilities = advertisedExtendedCapabilities
 
         // Constructed last: its closures capture `self`, so every stored

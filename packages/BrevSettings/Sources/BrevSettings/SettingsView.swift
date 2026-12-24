@@ -71,6 +71,7 @@ public struct SettingsView: View {
     private let onSignOut: (BrevAccount) async -> Void
     private let onRemoveAccount: (BrevAccount, Bool) async -> Void
     private let linkedSourcesProvider: @MainActor (BrevAccount.ID) async -> [PIMSource]
+    private let affectsOtherDevicesProvider: @MainActor (BrevAccount) async -> Bool
     private let onSignInRestoredAccount: (AccountBackupEntry) -> Void
     private let onAIProviderConfigurationChanged: () async -> Void
     private let agentMemoryController: AgentMemorySettingsController?
@@ -114,6 +115,7 @@ public struct SettingsView: View {
         onSignOut: @escaping (BrevAccount) async -> Void = { _ in },
         onRemoveAccount: ((BrevAccount, Bool) async -> Void)? = nil,
         linkedSourcesProvider: @MainActor @escaping (BrevAccount.ID) async -> [PIMSource] = { _ in [] },
+        affectsOtherDevicesProvider: @MainActor @escaping (BrevAccount) async -> Bool = { _ in false },
         onSignInRestoredAccount: @escaping (AccountBackupEntry) -> Void = { _ in },
         onAIProviderConfigurationChanged: @escaping () async -> Void = {},
         agentMemoryController: AgentMemorySettingsController? = nil,
@@ -176,6 +178,7 @@ public struct SettingsView: View {
             await accountStore.remove(account.id)
         }
         self.linkedSourcesProvider = linkedSourcesProvider
+        self.affectsOtherDevicesProvider = affectsOtherDevicesProvider
         self.onAIProviderConfigurationChanged = onAIProviderConfigurationChanged
         self.agentMemoryController = agentMemoryController
         #if os(macOS)
@@ -768,6 +771,7 @@ public struct SettingsView: View {
                 onSignOut: onSignOut,
                 onRemoveAccount: onRemoveAccount,
                 linkedSourcesProvider: linkedSourcesProvider,
+                affectsOtherDevicesProvider: affectsOtherDevicesProvider,
                 unsyncedChangeCountProvider: { [pimSourceModel] sourceIDs in
                     await pimSourceModel?.unsyncedChangeCount(for: sourceIDs) ?? 0
                 },

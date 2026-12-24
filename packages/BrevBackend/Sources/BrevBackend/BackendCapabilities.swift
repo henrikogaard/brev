@@ -218,10 +218,6 @@ public struct BackendExtendedCapabilities: OptionSet, Sendable, Hashable {
     /// Backends without an injected engine reject protected sends and omit
     /// this capability so compose defaults never preselect unsupported security.
     public static let outboundSMIME = BackendExtendedCapabilities(rawValue: 1 << 18)
-
-    /// Signing out or removing the account also ends Brev's access at the
-    /// provider, which can sign the account out on the user's other devices.
-    public static let revokesProviderAccessOnRemoval = BackendExtendedCapabilities(rawValue: 1 << 19)
 }
 
 /// Admin policy restrictions discovered for an account or tenant.

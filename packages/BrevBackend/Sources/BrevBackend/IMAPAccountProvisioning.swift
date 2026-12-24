@@ -1187,28 +1187,28 @@ public struct IMAPAccountConnector: Sendable {
         return lowercased == "imap.gmail.com" || lowercased == "imap.googlemail.com"
     }
 
-    /// Whether removing the account revokes Brev's access at Google: only Google mailboxes signed in with OAuth.
-    static func revokesGoogleAccess(configuration: IMAPAccountConfiguration, credential: MailAccountCredential?) -> Bool {
-        credential?.authentication == .xoauth2 && isGoogleIMAPHost(configuration.incoming.host)
+    /// The stored Google token that removing the account revokes. Nil when the
+    /// account does not sign in to a Google mailbox with OAuth.
+    private func googleTokenToRevoke(for accountID: String) async -> Token? {
+        guard let configuration = await configurationStore.configuration(for: accountID),
+              Self.isGoogleIMAPHost(configuration.incoming.host),
+              let credential = await credentialStore.credential(for: configuration.credentialID),
+              credential.authentication == .xoauth2
+        else { return nil }
+        return await tokenStore?.token(for: accountID)
+    }
+
+    /// Whether `removeAccount(_:)` also revokes Brev's access at the provider.
+    /// Reads stored state only, so it also answers for an account that is not running.
+    public func revokesAccessOnRemoval(_ accountID: String) async -> Bool {
+        await googleTokenToRevoke(for: accountID) != nil
     }
 
     public func removeAccount(_ accountID: String) async {
-        let configuration = await configurationStore.configuration(for: accountID)
-        let credential: MailAccountCredential?
-        if let configuration {
-            credential = await credentialStore.credential(for: configuration.credentialID)
-        } else {
-            credential = nil
-        }
-        let googleTokenToRevoke: Token?
-        if let configuration, Self.revokesGoogleAccess(configuration: configuration, credential: credential) {
-            googleTokenToRevoke = await tokenStore?.token(for: accountID)
-        } else {
-            googleTokenToRevoke = nil
-        }
+        let tokenToRevoke = await googleTokenToRevoke(for: accountID)
         await removeAccountLocally(accountID)
-        if let googleTokenToRevoke {
-            await googleTokenRevoker?(googleTokenToRevoke)
+        if let tokenToRevoke {
+            await googleTokenRevoker?(tokenToRevoke)
         }
     }
 

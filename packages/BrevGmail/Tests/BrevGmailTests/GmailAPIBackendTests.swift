@@ -184,14 +184,6 @@ struct GmailAPIBackendTests {
         #expect(await transport.networkCalls == 0)
     }
 
-    @Test("the backend says that removing the account ends Brev's access at Google")
-    func advertisesRevocationOnRemoval() {
-        let backend = GmailAPIBackend(
-            account: Self.account, transport: StubGmailTransport(), store: InMemoryGmailAccountStore()
-        )
-        #expect(backend.extendedCapabilities.contains(.revokesProviderAccessOnRemoval))
-    }
-
     @Test("cached header point lookup respects label membership without network access")
     func cachedHeaderPointLookup() async throws {
         let store = InMemoryGmailAccountStore()

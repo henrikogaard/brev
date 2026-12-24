@@ -69,23 +69,6 @@ struct AccountUnsyncedChangesTests {
             == Self.signOut + Self.otherDevices + lost)
     }
 
-    @Test("only accounts whose access Brev revokes at Google affect other devices")
-    func onlyRevokedAccountsAffectOtherDevices() {
-        let imap = BrevAccount(id: "imap", displayName: "Me", emailAddress: "me@example.org")
-        let gmail = BrevAccount(
-            id: "gmail", displayName: "Me", emailAddress: "me@gmail.com",
-            backendIdentifier: BrevAccount.gmailAPIBackendIdentifier,
-            backendDisplayName: BrevAccount.gmailAPIBackendDisplayName
-        )
-        let revoking = MockBackend(account: imap, extendedCapabilities: [.revokesProviderAccessOnRemoval])
-
-        #expect(AccountsSectionPresentation.affectsOtherDevices(imap, backend: revoking))
-        #expect(!AccountsSectionPresentation.affectsOtherDevices(imap, backend: MockBackend(account: imap)))
-        // Accounts that are not running, for example because sign-in failed.
-        #expect(AccountsSectionPresentation.affectsOtherDevices(gmail, backend: nil))
-        #expect(!AccountsSectionPresentation.affectsOtherDevices(imap, backend: nil))
-    }
-
     @Test("the counts come from the account's backend and its linked sources")
     func countsComeFromTheAccount() async {
         let changes = await AccountUnsyncedChanges.load(
