@@ -391,7 +391,10 @@ final class MailWalkthroughUITests: XCTestCase {
     /// It can also report text without saying where it is. Both stay in the attached findings.
     private static func isFalseAlarm(_ issue: XCUIAccessibilityAuditIssue) -> Bool {
         guard let element = issue.element else { return true }
-        return issue.auditType == .sufficientElementDescription && element.label.contains("@")
+        guard issue.auditType == .sufficientElementDescription else { return false }
+        // The iOS 27 keyboard has empty word suggestions without a name while a field is focused.
+        return element.label.contains("@")
+            || (element.label.isEmpty && issue.detailedDescription.contains("TUIPredictionViewCell"))
     }
 
     /// XCTest has no public name for "Audit failed to complete in time".

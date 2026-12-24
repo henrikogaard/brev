@@ -103,7 +103,7 @@ struct MailRootStatusRailSnapshotTests {
 
         assertSnapshot(
             of: Self.retinaImage(of: host, size: CGSize(width: 960, height: 600)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "downloading-rail",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

@@ -21,13 +21,14 @@ import SwiftUI
 /// backend round-trip.
 struct MessagePropertiesSheet: View {
     @Environment(\.brevTheme) private var theme
+    @Environment(\.timeZone) private var timeZone
     let header: MessageHeader
     let onClose: () -> Void
 
     private var rows: [MessagePropertyRow] {
         MessagePropertiesPresentation.rows(
             for: header,
-            dateText: MessagePropertiesPresentation.dateText(for: header.date)
+            dateText: MessagePropertiesPresentation.dateText(for: header.date, timeZone: timeZone)
         )
     }
 

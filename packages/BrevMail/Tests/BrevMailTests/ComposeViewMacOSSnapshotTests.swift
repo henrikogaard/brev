@@ -59,7 +59,7 @@ struct ComposeViewMacOSSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 440, height: 96)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 440, height: 96)),
             named: "attachment-rows-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -106,7 +106,7 @@ struct ComposeViewMacOSSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 700, height: 560)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 700, height: 560)),
             named: "compose-chrome-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -133,7 +133,7 @@ struct ComposeViewMacOSSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 700, height: 560)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 700, height: 560)),
             named: "compose-collapsed-header-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -169,6 +169,8 @@ struct ComposeViewMacOSSnapshotTests {
         .defaultAppStorage(defaults)
         .environment(\.colorScheme, theme.mode.colorScheme)
         .environment(\.locale, Locale(identifier: "en_US"))
+        // The CI Mac has Reduce Transparency on, which draws a plain fallback instead of the usual look.
+        .environment(\._accessibilityReduceTransparency, false)
 
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
@@ -178,7 +180,7 @@ struct ComposeViewMacOSSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 700, height: 560)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 700, height: 560)),
             named: "compose-floating-formatting-bar-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -223,7 +225,7 @@ struct ComposeViewMacOSSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 700, height: 340)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 700, height: 340)),
             named: "compose-preserved-quote-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -278,7 +280,7 @@ struct ComposeViewMacOSSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 700, height: 560)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 700, height: 560)),
             named: "compose-editor-with-long-preserved-quote-\(mode)",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

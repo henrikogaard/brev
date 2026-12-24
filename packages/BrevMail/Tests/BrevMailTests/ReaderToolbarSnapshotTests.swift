@@ -35,15 +35,17 @@ struct ReaderToolbarSnapshotTests {
     ])
     func toolbar(_ name: String, width: CGFloat) async throws {
         let image = try await Self.renderToolbar(windowWidth: width, dark: name.hasSuffix("-dark"))
-        // A real window's titlebar picks up a faint tint from the desktop
-        // behind it, so allow small colour shifts; moved or missing buttons
-        // still fail.
+        // macOS draws its own layer behind the buttons, and it seems to follow
+        // the Mac's Reduce Transparency setting. The wide references come from
+        // the CI Mac, where the setting is on, so expect them to fail where it
+        // is off. One missing button is too few pixels to fail this comparison.
         assertSnapshot(of: image, as: .image(precision: 0.98, perceptualPrecision: 0.95), named: name,
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
 
     @Test("resizing keeps the account cards and restores the preferred inspector", arguments: [true, false])
     func adaptiveInspector(_ compact: Bool) async throws {
+        try await Self.waitForTaskPool()
         let suite = "MailInspectorResize-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -60,16 +62,14 @@ struct ReaderToolbarSnapshotTests {
         .environment(\.locale, .init(identifier: "nb_NO"))
         let host = NSHostingController(rootView: Self.mailWindow(root))
         host.sceneBridgingOptions = [.toolbars]
-        let window = NSWindow(contentViewController: host)
+        let window = UnconstrainedToolbarTestWindow(contentViewController: host)
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         window.isReleasedWhenClosed = false
         window.setContentSize(NSSize(width: 1280, height: 720))
         window.setFrameOrigin(NSPoint(x: -4000, y: -4000))
         window.orderBack(nil)
         defer { window.close() }
-        for _ in 0 ..< 200 where navigation.currentFolderHeaders.isEmpty {
-            try await Task.sleep(for: .milliseconds(30))
-        }
+        await Self.waitForHeaders(in: navigation, window: window)
         let headers = navigation.currentFolderHeaders
         let header = try #require(headers.first { $0.id == "m18" })
         navigation.selectMessage(header, from: headers)
@@ -81,6 +81,7 @@ struct ReaderToolbarSnapshotTests {
                 ? MailContextColumnVisibility.toolbarLabel
                 : String(localized: "Hide AI Sidebar", bundle: .module)
             for _ in 0 ..< 100 where window.toolbar?.items.contains(where: { $0.label == title }) != true {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
                 try await Task.sleep(for: .milliseconds(25))
             }
             await Self.settle(seconds: 0.4)
@@ -141,6 +142,7 @@ struct ReaderToolbarSnapshotTests {
     /// Hosts the real root view with a mock message open, then crops the
     /// window's titlebar, where SwiftUI bridges the toolbar.
     private static func renderToolbar(windowWidth: CGFloat, dark: Bool) async throws -> NSImage {
+        try await waitForTaskPool()
         let suiteName = "ReaderToolbarSnapshotTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -162,7 +164,7 @@ struct ReaderToolbarSnapshotTests {
         .environment(\.colorScheme, theme.mode.colorScheme)
         let host = NSHostingController(rootView: Self.mailWindow(root))
         host.sceneBridgingOptions = [.toolbars]
-        let window = NSWindow(contentViewController: host)
+        let window = UnconstrainedToolbarTestWindow(contentViewController: host)
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.setContentSize(NSSize(width: windowWidth, height: 720))
@@ -172,9 +174,7 @@ struct ReaderToolbarSnapshotTests {
 
         // Select from the mounted list. Replacing the root while the mailbox
         // was loading could capture the empty reader instead of its actions.
-        for _ in 0 ..< 200 where navigation.currentFolderHeaders.isEmpty {
-            try await Task.sleep(for: .milliseconds(30))
-        }
+        await waitForHeaders(in: navigation, window: window)
         let headers = navigation.currentFolderHeaders
         let header = try #require(headers.first)
         navigation.selectMessage(header, from: headers)
@@ -193,6 +193,43 @@ struct ReaderToolbarSnapshotTests {
         return image
     }
 
+    /// Waits until Swift's shared task pool answers within a second at the priority
+    /// SwiftUI uses for `.task`. On hosted runners, hung Contacts calls can hold its
+    /// threads, and then no mailbox loads. A thread can also come free between two
+    /// hung calls, so one slow answer is not enough.
+    private static func waitForTaskPool() async throws {
+        let deadline = ContinuousClock.now + .seconds(180)
+        var delay = Duration.seconds(180)
+        while delay > .seconds(1) {
+            let probe = TaskPoolProbe()
+            let start = ContinuousClock.now
+            Task.detached(priority: .userInitiated) {
+                let ranAt = ContinuousClock.now
+                await probe.finish(at: ranAt)
+            }
+            // Polls, because awaiting the task could raise its priority.
+            while probe.ranAt == nil {
+                try #require(ContinuousClock.now < deadline, "Swift's shared task pool stayed blocked for 3 minutes")
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            if let ranAt = probe.ranAt { delay = start.duration(to: ranAt) }
+        }
+    }
+
+    /// Pumps the main run loop and SwiftUI layout while the mailbox loads.
+    private static func waitForHeaders(
+        in navigation: MailNavigationState,
+        window: NSWindow,
+        timeoutSeconds: Double = 15
+    ) async {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while navigation.currentFolderHeaders.isEmpty, Date() < deadline {
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+    }
+
     /// Lets both the main run loop (SwiftUI transactions, toolbar bridging)
     /// and main-actor tasks (mailbox loading) make progress.
     private static func settle(seconds: Double) async {
@@ -201,6 +238,21 @@ struct ReaderToolbarSnapshotTests {
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
             try? await Task.sleep(for: .milliseconds(20))
         }
+    }
+}
+
+/// Records when a background task got a thread.
+@MainActor
+private final class TaskPoolProbe {
+    private(set) var ranAt: ContinuousClock.Instant?
+    func finish(at instant: ContinuousClock.Instant) { ranAt = instant }
+}
+
+/// Preserves requested test window widths (such as 1600 pt) on headless CI VMs
+/// whose virtual display is 1024 pt wide.
+private final class UnconstrainedToolbarTestWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
     }
 }
 #endif

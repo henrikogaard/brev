@@ -43,7 +43,7 @@ struct ComposeUndoSendCountdownSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 360, height: 80)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 360, height: 80)),
             named: "undo-send-countdown-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

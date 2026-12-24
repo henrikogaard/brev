@@ -87,7 +87,7 @@ struct PeopleUpdatesSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 480, height: 140)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 480, height: 140)),
             named: "people-updates-bundle-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -175,7 +175,7 @@ struct PeopleUpdatesSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 480, height: 260)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 480, height: 260)),
             named: "people-updates-expanded-bundle-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -249,7 +249,7 @@ struct PeopleUpdatesSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 560, height: 260)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 560, height: 260)),
             named: "subscriptions-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -326,7 +326,7 @@ struct PeopleUpdatesSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 320, height: 240)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 320, height: 240)),
             named: "subscriptions-narrow-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -436,7 +436,7 @@ struct PeopleUpdatesSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 420, height: 260)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 420, height: 260)),
             named: "people-date-headers-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

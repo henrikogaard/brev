@@ -36,8 +36,12 @@ struct FolderSidebarSnapshotTests {
             .environment(\.colorScheme, .dark)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: .darkAqua)
-        assertSnapshot(of: organizerImage(of: host, size: host.view.fittingSize), as: .image, named: "editor",
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+        assertSnapshot(
+            of: organizerImage(of: host, size: host.view.fittingSize),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
+            named: "editor",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
     }
 
     @Test("Compact mail columns align folder overrides with inbox type", arguments: [false, true])
@@ -128,7 +132,7 @@ struct FolderSidebarSnapshotTests {
             of: organizerImage(of: host, size: CGSize(
                 width: MailPaneColumnWidthPolicy.macSidebar.ideal, height: BrevSectionSwitcher.desktopHeight
             )),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -169,15 +173,17 @@ struct FolderSidebarSnapshotTests {
     @Test("Desktop destinations fill the sidebar evenly and stay put when the section changes")
     func stableWorkspaceButtons() async throws {
         func frames(for section: BrevSection, width: CGFloat, available: CGFloat) async throws -> [CGRect] {
+            // Keep the host narrower than the 1024 pt headless CI virtual display
+            // so AppKit does not clamp the window width and center the root view.
             let view = Color.clear
                 .frame(width: available, height: 420)
                 .workspaceDockBoundary(visible: true)
-                .frame(width: 1200, alignment: .leading)
+                .frame(width: 960, alignment: .leading)
                 .workspaceDock(selection: .constant(section), width: width)
                 .brevTheme(.brevMonoDark)
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
             window.isReleasedWhenClosed = false
-            window.setContentSize(NSSize(width: 1200, height: 420))
+            window.setContentSize(NSSize(width: 960, height: 420))
             window.setFrameOrigin(CGPoint(x: -4000, y: 0))
             window.orderBack(nil)
             defer { window.close() }

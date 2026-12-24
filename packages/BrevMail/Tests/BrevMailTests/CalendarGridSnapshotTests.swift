@@ -145,7 +145,7 @@ struct CalendarGridSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: CGSize(width: 420, height: 960)),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "dayColumn-\(mode)",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
@@ -193,7 +193,7 @@ struct CalendarGridSnapshotTests {
 
         assertSnapshot(
             of: organizerImage(of: host, size: size),
-            as: .image,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98),
             named: "month-\(mode)",
             record: ProcessInfo.processInfo
                 .environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil

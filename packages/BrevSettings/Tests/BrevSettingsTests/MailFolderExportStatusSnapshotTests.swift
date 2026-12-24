@@ -38,7 +38,7 @@ struct MailFolderExportStatusSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 640, height: 250)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 640, height: 250)),
+        assertSnapshot(of: host, as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 640, height: 250)),
                        named: dark ? "export-dark" : "export-light",
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }

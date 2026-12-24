@@ -25,6 +25,10 @@ import UIKit
 @Suite("Phone message list snapshots")
 @MainActor
 struct PhoneMessageListSnapshotTests {
+    /// Time zone in which the committed phone list baselines below were recorded
+    /// (`smallestRows` keeps its own explicit UTC baseline).
+    private static let baselineTimeZone = TimeZone(identifier: "Europe/Oslo")!
+
     private static func header(isRead: Bool) -> MessageHeader {
         MessageHeader(
             id: "m1",
@@ -83,6 +87,7 @@ struct PhoneMessageListSnapshotTests {
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .environment(\.colorScheme, dark ? .dark : .light)
+        .environment(\.timeZone, Self.baselineTimeZone)
         assertSnapshot(
             of: host(view, width: 390, height: 220, dark: dark),
             as: .image(size: CGSize(width: 390, height: 220), traits: .init(displayScale: 2)),
@@ -123,6 +128,7 @@ struct PhoneMessageListSnapshotTests {
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .environment(\.colorScheme, .dark)
+        .environment(\.timeZone, Self.baselineTimeZone)
         assertSnapshot(
             of: host(view, width: 401, height: 200, dark: true),
             as: .image(size: CGSize(width: 401, height: 200), traits: .init(displayScale: 2)),
@@ -138,6 +144,7 @@ struct PhoneMessageListSnapshotTests {
             .frame(width: 390, height: 110)
             .background(theme.bgPrimary.color)
             .brevTheme(theme)
+            .environment(\.timeZone, Self.baselineTimeZone)
         assertSnapshot(
             of: host(view, width: 390, height: 110, dark: false),
             as: .image(size: CGSize(width: 390, height: 110), traits: .init(displayScale: 2)),
@@ -156,6 +163,7 @@ struct PhoneMessageListSnapshotTests {
         .frame(width: 390, height: 230)
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
+        .environment(\.timeZone, Self.baselineTimeZone)
         assertSnapshot(
             of: host(view, width: 390, height: 230, dark: false),
             as: .image(size: CGSize(width: 390, height: 230), traits: .init(displayScale: 2)),
@@ -183,6 +191,7 @@ struct PhoneMessageListSnapshotTests {
         .background(theme.bgPrimary.color)
         .brevTheme(theme)
         .environment(\.colorScheme, dark ? .dark : .light)
+        .environment(\.timeZone, Self.baselineTimeZone)
         assertSnapshot(
             of: host(view, width: 320, height: 260, dark: dark),
             as: .image(size: CGSize(width: 320, height: 260), traits: .init(displayScale: 2)),
@@ -199,6 +208,7 @@ struct PhoneMessageListSnapshotTests {
             .background(theme.bgPrimary.color)
             .brevTheme(theme)
             .dynamicTypeSize(.accessibility5)
+            .environment(\.timeZone, Self.baselineTimeZone)
         assertSnapshot(
             of: host(view, width: 390, height: 520, dark: false),
             as: .image(size: CGSize(width: 390, height: 520), traits: .init(displayScale: 2)),

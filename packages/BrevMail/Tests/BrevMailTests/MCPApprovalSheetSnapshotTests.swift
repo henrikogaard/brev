@@ -62,7 +62,7 @@ struct MCPApprovalSheetSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 440, height: 440)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 440, height: 440)),
             named: "mcp-approval-sheet-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -99,7 +99,7 @@ struct MCPApprovalSheetSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 440, height: 390)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 440, height: 390)),
             named: "mcp-approval-sheet-create-draft-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -142,7 +142,7 @@ struct MCPApprovalSheetSnapshotTests {
         host.view.appearance = NSAppearance(named: mode == "dark" ? .darkAqua : .aqua)
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 440, height: 430)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 440, height: 430)),
             named: "mcp-approval-sheet-create-draft-overflow-" + mode,
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

@@ -26,7 +26,7 @@ stop when the pull request closes.
 
 | Job | Runner | What it reports |
 | --- | --- | --- |
-| macOS pixel comparison | `macos-26` | Every suite in `.github/snapshots/macos.txt` against its reference |
+| macOS pixel comparison | `xcode-27` (macOS 27), Xcode 27.2 | Every suite in `.github/snapshots/macos.txt` against its reference |
 | iOS pixel comparison | `xcode-27`, Xcode 27.2, iPhone 17 Pro on iOS 27.2 | Every suite in `.github/snapshots/ios.txt` against its reference |
 | Compile with the newest SDKs | `xcode-27` and `macos-26` | `BrevIOS` and `BrevMacOS` including `#if compiler(>=6.2)` branches, which Build skips |
 | iPhone UI walkthrough | `xcode-27` | `BrevIOSUITests` on synthetic mail, with screenshots, accessibility trees and audit findings |

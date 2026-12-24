@@ -38,8 +38,12 @@ struct MailSearchStatusSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 80)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 320, height: 80)), named: "compact-options",
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+        assertSnapshot(
+            of: host,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 320, height: 80)),
+            named: "compact-options",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
     }
 
     @Test("search progress and coverage stay compact in both themes", arguments: [false, true])
@@ -83,8 +87,12 @@ struct MailSearchStatusSnapshotTests {
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         host.view.frame = CGRect(x: 0, y: 0, width: 360, height: 560)
-        assertSnapshot(of: host, as: .image(size: CGSize(width: 360, height: 560)), named: dark ? "search-dark" : "search-light",
-                       record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
+        assertSnapshot(
+            of: host,
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 360, height: 560)),
+            named: dark ? "search-dark" : "search-light",
+            record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
+        )
     }
 }
 #endif

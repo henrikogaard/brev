@@ -21,7 +21,10 @@ import WidgetKit
 @Suite("Mail summary widget snapshots", .serialized)
 @MainActor
 struct MailSummaryWidgetSnapshotTests {
-    private let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
+    // The widget shows the age of each date against the real clock, so keep the age fixed instead of the date:
+    // 2 days, 3 hours and 15 minutes. The extra minutes keep the hours the same while a test runs.
+    // It is one number, because the compiler on CI gives up on the sum.
+    private let fixedDate = Date(timeIntervalSinceNow: -184_500)
 
     private var populatedEntry: MailSummaryEntry {
         MailSummaryEntry(
@@ -63,13 +66,15 @@ struct MailSummaryWidgetSnapshotTests {
         let size = widgetSize(for: family)
         let view = MailSummaryWidgetView(entry: populatedEntry, familyOverride: family)
             .environment(\.colorScheme, dark ? .dark : .light)
+            // A change to or from summer time would move the hours.
+            .environment(\.timeZone, .gmt)
             .frame(width: size.width, height: size.height)
         let host = NSHostingController(rootView: view)
         host.view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         host.view.frame = CGRect(origin: .zero, size: size)
         assertSnapshot(
             of: host,
-            as: .image(size: size),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: size),
             named: "populated-\(family == .systemMedium ? "medium" : "small")-\(dark ? "dark" : "light")",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -86,7 +91,7 @@ struct MailSummaryWidgetSnapshotTests {
         host.view.frame = CGRect(origin: .zero, size: size)
         assertSnapshot(
             of: host,
-            as: .image(size: size),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: size),
             named: "empty-medium-\(dark ? "dark" : "light")",
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )

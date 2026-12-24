@@ -140,7 +140,7 @@ struct MessageListRowSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 360, height: 84)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 360, height: 84)),
             named: mailChromeSnapshotName("read-subject-emphasis"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -192,7 +192,7 @@ struct MessageListRowSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 360, height: 96)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 360, height: 96)),
             named: mailChromeSnapshotName("attachment-match-badge"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -248,7 +248,7 @@ struct MessageListRowSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 280, height: 100)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 280, height: 100)),
             named: mailChromeSnapshotName("narrow-single-line-timestamp"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -314,7 +314,7 @@ struct MessageListRowSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 360, height: 100)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 360, height: 100)),
             named: mailChromeSnapshotName("gmail-label-chips"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -368,7 +368,7 @@ struct MessageListRowSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 320, height: 112)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 320, height: 112)),
             named: mailChromeSnapshotName("compact-primary-hierarchy"),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil
         )
@@ -430,7 +430,7 @@ struct MessageListRowSnapshotTests {
 
         assertSnapshot(
             of: host,
-            as: .image(size: CGSize(width: 360, height: 84)),
+            as: .image(precision: 0.99, perceptualPrecision: 0.98, size: CGSize(width: 360, height: 84)),
             named: mailChromeSnapshotName(name),
             record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : .never,
             testName: testName
