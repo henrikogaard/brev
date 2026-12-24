@@ -1115,8 +1115,9 @@ provider's own synchronization settings apply.
   reporting (which you can opt out of in macOS Settings → Privacy
   → Analytics) is outside Brev's control.
 - **Your contacts.** When you allow Contacts access, Brev reads local
-  macOS/iOS Contacts to display saved photos and suggest recipients while
-  composing. It never uploads, creates, edits, or merges Apple Contacts. The
+  macOS/iOS Contacts to suggest recipients while composing. It also shows
+  saved photos if you turn on "Use Contacts photos" in Settings; that is off
+  by default. It never uploads, creates, edits, or merges Apple Contacts. The
   synthetic demo mailbox never requests or reads Contacts, including when
   access was granted during an earlier real-mailbox run.
 - **Recent recipients.** Brev keeps a separate, local-only list of addresses
@@ -1444,4 +1445,4 @@ notes. The current version of this document lives at
 
 **Data controller:** Ogard Labs.
 **Contact:** `privacy@brevmail.eu`.
-**Last updated:** 22 December 2026.
+**Last updated:** 24 December 2026.

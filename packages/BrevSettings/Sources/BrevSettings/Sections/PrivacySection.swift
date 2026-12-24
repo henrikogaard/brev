@@ -510,21 +510,25 @@ struct PrivacySection: View {
         let previouslyUsedContacts = avatarSettings.useContacts
         mutate(&avatarSettings)
         settingsStore.save(avatarSettings)
-        if !previouslyUsedContacts, avatarSettings.useContacts {
-            requestContactsAccessFromExplicitSettingsAction()
-        }
+        let turnedOnContacts = !previouslyUsedContacts && avatarSettings.useContacts
         let preferences = avatarSettings.avatarPreferences
         Task {
             await AvatarResolver.shared.updatePreferences(preferences)
+            guard turnedOnContacts, await requestContactsAccessFromExplicitSettingsAction() else { return }
+            // Senders looked up without access are cached with initials for a week.
+            await AvatarResolver.shared.clearCache()
         }
     }
 
-    private func requestContactsAccessFromExplicitSettingsAction() {
+    /// Asks for Contacts access unless the user has already answered. Returns whether Brev may read Contacts.
+    private func requestContactsAccessFromExplicitSettingsAction() async -> Bool {
         #if canImport(Contacts)
-        guard CNContactStore.authorizationStatus(for: .contacts) == .notDetermined else { return }
-        Task {
+        if CNContactStore.authorizationStatus(for: .contacts) == .notDetermined {
             _ = try? await CNContactStore().requestAccess(for: .contacts)
         }
+        return CNContactStore.authorizationStatus(for: .contacts) == .authorized
+        #else
+        return false
         #endif
     }
 
