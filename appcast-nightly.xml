@@ -1,12 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261222</title><pubDate>Wed, 23 Dec 2026 00:20:20 GMT</pubDate><sparkle:version>2026122223</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261222</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at 1d10e7c7e48f6e13c209e5941e6c0b04536e811a.
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Brev Nightly changelog</title><link>https://henrikogaard.github.io/brev/</link><description>Brev update feed</description><language>en</language><item><title>0.3.0-nightly.20261223</title><pubDate>Thu, 24 Dec 2026 00:26:36 GMT</pubDate><sparkle:version>2026122323</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261223</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description><![CDATA[<pre>Nightly build of main at d040bb9a2f14d419f7ed91fb224ee3e0b511b209.
+
+- fix: prevent duplicate sends, wrong senders and silent calendar changes (#527) (d040bb9a)
+- fix(gmail): prevent HTTP 429 bursts, retry transient limits, and suspend iOS background loops (#520) (fc11cc9b)
+- feat(security): add Google token revocation, HTTPS-only HTML reader, and CASA AL1 prep (#519) (294def1c)
+- fix: save attachments on iPhone and never send from another address than chosen (#525) (48fc95ea)
+- perf: accelerate IMAP WAL search, delta sync, selection and CI budgets (#526) (2d898c03)
+- perf: speed up reader, compose, sync, search, lists and mega-threads (#523) (13f5c62c)
+- fix: close the gaps found in the live Google test (#524) (da35479f)
+- fix: close the gaps found while checking the open issues (#521) (7e674d96)
+- fix: prevent mail and calendar data loss (#518) (b629f017)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261223.dmg" length="50242544" type="application/octet-stream" sparkle:edSignature="qDnvt2WDDhpMZ+tAt+Bzc2xVU3R9xTw7LkmMzY1wTaD3ozwttUWas3FypC7gUkLsZ/u0jI95J5Y7I1v0D7BDCQ==" /></item><item><title>0.3.0-nightly.20261222</title><pubDate>Wed, 23 Dec 2026 00:20:20 GMT</pubDate><sparkle:version>2026122223</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261222</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 1d10e7c7e48f6e13c209e5941e6c0b04536e811a.
 
 - ci: compare snapshot pixels, build with new SDKs and verify live mail delivery (#517) (1d10e7c7)
 - fix: protect draft recovery, Gmail Trash, sign-in alerts and calendar sync (#516) (1c00e447)
 - fix: protect Gmail drafts, expire sign-in actions and resume task moves safely (#515) (b30fd379)
 - fix: protect queued mail, sign-in notices and calendar edits during retries (#514) (405cabdc)
 - fix: preserve edits across mail delivery, sign-in notices and calendar moves (#513) (0f0eb54e)
-- fix(mail): preserve draft edits and prevent stale IMAP and CalDAV deletes (#512) (40256618)</pre>]]></description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261222.dmg" length="47333989" type="application/octet-stream" sparkle:edSignature="bYXsmsmE5E8DQNPsBeKzI5KiGLuigJd8816AFs/Pz6vBccFyroAh/jfrOQD/GWPlV94np1FyvsE5PfEhNewLBw==" /></item><item><title>0.3.0-nightly.20261221</title><pubDate>Tue, 22 Dec 2026 00:16:53 GMT</pubDate><sparkle:version>2026122123</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261221</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 048132be0893b235f5d49b381ebff172144088ec.
+- fix(mail): preserve draft edits and prevent stale IMAP and CalDAV deletes (#512) (40256618)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261222.dmg" length="47333989" type="application/octet-stream" sparkle:edSignature="bYXsmsmE5E8DQNPsBeKzI5KiGLuigJd8816AFs/Pz6vBccFyroAh/jfrOQD/GWPlV94np1FyvsE5PfEhNewLBw==" /></item><item><title>0.3.0-nightly.20261221</title><pubDate>Tue, 22 Dec 2026 00:16:53 GMT</pubDate><sparkle:version>2026122123</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261221</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at 048132be0893b235f5d49b381ebff172144088ec.
 
 - fix(mail): preserve IMAP drafts, compose choices and contact edits (#511) (048132be)
 - fix(mail): protect Gmail changes, recover Drive saves and keep the iPhone reader open (#510) (d4136884)
@@ -474,31 +484,4 @@
 - review: revalidate live Trash membership on permanent delete, add lossless memory Undo receipt, and expose structured fromEmail (#438) (987cad1a)
 - review: enforce pause-aware memory reads, strict undo coverage, Trash-only deletePermanently, and fail-closed exclusion (#438) (2d72c50a)
 - review: preserve cleanup undo on partial failure, commit memory after persist, isolate demo memory (#438) (20e43be2)
-- feat(agent): add shared MailboxToolRuntime, CalendarConflictAnalyzer, and encrypted AgentMemoryStore (227e647f)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261213.dmg" length="45838843" type="application/octet-stream" sparkle:edSignature="rX9hLowCO2RJayQmOkg/x/husp6PS0Hv5r+ULbiRyCHEgUdm/Yd5Eo7K9fNreDscPDCiLm7Gv5mElNlhfYK9Bw==" /></item><item><title>0.3.0-nightly.20261213</title><pubDate>Sun, 13 Dec 2026 19:36:41 GMT</pubDate><sparkle:version>2026121319</sparkle:version><sparkle:shortVersionString>0.3.0-nightly.20261213</sparkle:shortVersionString><sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion><description>&lt;pre&gt;Nightly build of main at d64b6e129bc8f1f5640b8edd212ad7e68a5d4587.
-
-- Merge pull request #449 from henrikogaard/feature/search-settings-consistency (d64b6e12)
-- Merge pull request #448 from henrikogaard/feature/mail-usability (2b739b65)
-- fix(mail): preserve singular Assistant counts without compiled plural tables (de303d1e)
-- feat(ui): unify search, simplify Settings and clarify empty mail views (3866e62a)
-- feat(mail): keep replies on target and preview draft attachments on Mac and iPhone (42e805ee)
-- Merge pull request #447 from henrikogaard/fix/mail-list-interactions (3cafc7e0)
-- Merge pull request #446 from henrikogaard/feature/mail-and-settings-polish (29cf650d)
-- Merge pull request #436 from henrikogaard/fix/mailbox-onboarding-ui (d418d5d1)
-- fix(mail): target nested replies and align search result controls (95bd9e54)
-- test(mail): wait for the retried message to load before checking its content (b4026533)
-- fix(macos): inherit window appearance in mailbox and empty-state controls (fd6980d8)
-- fix(macos): match the inbox search field to its full click target (3b883c20)
-- fix(mail): skip disabled preview credentials and align macOS 26 thread references (2ab34052)
-- feat(mail): refine setup, mailbox headers and reader recovery across devices (d89ef166)
-- feat(ui): align mail and settings and streamline the unfolded inbox (fb3ac24b)
-- fix(mail): inherit window appearance and stabilize inbox and Find checks (93f2ffce)
-- test(sync): compare alternating warm search medians and exact matches (a1765244)
-- test(mail): match macOS 26 references to the taller thread rows (7862a4f1)
-- test(mail): align inbox references with persistent thread disclosure (c6f7a8ef)
-- fix(mail): refine inbox and settings typography and soften pane boundaries (c993b6b3)
-- feat(mail): align account setup and inbox layouts across Mac, iPhone and Duo (5ac12de4)
-- feat(macos): unify welcome and add-account provider selection (9e060675)
-- Merge pull request #437 from henrikogaard/fix/nightly-microsoft-oauth (716db818)
-- docs: keep Microsoft setup notes alongside other December 12 changes (3ea28139)
-- test(ci): isolate hosted Find and concurrent mailbox tests from main actor contention (53b1ed9a)
-- fix(mail): enable Microsoft 365 sign-in in Nightly and recognize work domains (a84215aa)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261213.dmg" length="42410263" type="application/octet-stream" sparkle:edSignature="xO+9MFwvBqMVKF/rlde1EI7j7ADwbMwzwEKk6dx2C7JrKQjMR+jZw+noWhkg2p2UfHUDXWdp7OhG8hWL6ITYBg==" /></item></channel></rss>
+- feat(agent): add shared MailboxToolRuntime, CalendarConflictAnalyzer, and encrypted AgentMemoryStore (227e647f)&lt;/pre&gt;</description><enclosure url="https://github.com/henrikogaard/brev/releases/download/nightly/Brev-Nightly-20261213.dmg" length="45838843" type="application/octet-stream" sparkle:edSignature="rX9hLowCO2RJayQmOkg/x/husp6PS0Hv5r+ULbiRyCHEgUdm/Yd5Eo7K9fNreDscPDCiLm7Gv5mElNlhfYK9Bw==" /></item></channel></rss>
