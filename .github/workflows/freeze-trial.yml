@@ -15,17 +15,18 @@ permissions:
 
 jobs:
   trial:
-    name: ${{ matrix.mode }} ${{ matrix.part }}
+    name: ${{ matrix.code }} ${{ matrix.load }} ${{ matrix.part }}
     runs-on: xcode-27
     timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { mode: audit, part: 1 }
-          - { mode: audit, part: 2 }
-          - { mode: plain, part: 1 }
-          - { mode: textsize, part: 1 }
+          - { code: before, load: normal, part: 1 }
+          - { code: before, load: busy, part: 1 }
+          - { code: before, load: busy, part: 2 }
+          - { code: after, load: normal, part: 1 }
+          - { code: after, load: busy, part: 1 }
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -38,6 +39,12 @@ jobs:
 
       - name: Select Xcode 27.2
         run: sudo xcode-select -s /Applications/Xcode_27.2.app
+
+      - name: Put back the code from before the fix
+        if: ${{ matrix.code == 'before' }}
+        run: |
+          git fetch --depth 1 origin b6aac0f493bb3b3ecf247469468015aa411b26b3
+          git restore --source FETCH_HEAD -- packages/BrevMail/Sources packages/BrevSettings/Sources packages/BrevThemes/Sources
 
       - name: Add the logging
         run: python3 .github/freeze-trial/instrument.py
@@ -58,12 +65,14 @@ jobs:
           options=(-workspace Brev.xcworkspace -scheme BrevIOSUITests -destination "$destination" -skipMacroValidation)
           xcodebuild build-for-testing "${options[@]}" > "$folder/build.log" 2>&1 || { tail -80 "$folder/build.log"; exit 1; }
           xcrun simctl bootstatus "$device" -b
-          .github/freeze-trial/watch.sh "$folder" "$device" & watcher=$!
+          .github/freeze-trial/watch.sh "$folder" & watcher=$!
+          # Work with more priority than SwiftUI's background thread keeps it waiting.
+          if [[ "${{ matrix.load }}" == busy ]]; then for _ in 1 2 3; do yes > /dev/null & done; fi
           # XCTest reports the app that the watcher stops as a crash. The log decides.
-          TEST_RUNNER_TRIAL_DIR="$folder" TEST_RUNNER_TRIAL_MODE="${{ matrix.mode }}" TEST_RUNNER_TRIAL_MINUTES=22 \
+          TEST_RUNNER_TRIAL_DIR="$folder" TEST_RUNNER_TRIAL_MINUTES=25 \
             xcodebuild test-without-building "${options[@]}" -parallel-testing-enabled NO \
             -only-testing:BrevIOSUITests/MailWalkthroughUITests/testFreezeTrial > "$folder/test.log" 2>&1 || true
-          kill "$watcher"
+          kill "$watcher"; pkill -x yes || true
           grep -E "TEST|FROZEN|RECOVERED" "$folder/app.log" | cut -c1-160
           echo "openings: $(grep -c 'TEST TAP' "$folder/app.log"), frozen: $(grep -c FROZEN "$folder/app.log")"
 
@@ -71,7 +80,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: freeze-trial-${{ matrix.mode }}-${{ matrix.part }}
+          name: freeze-trial-${{ matrix.code }}-${{ matrix.load }}-${{ matrix.part }}
           retention-days: 3
           path: |
             ${{ runner.temp }}/trial/app.log

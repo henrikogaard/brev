@@ -14,14 +14,37 @@ import SwiftUI
 
 /// Opens the mailbox chat for the message in the reader.
 ///
-/// Always compares equal: the closure only flips root-owned `@State`, so a
-/// freshly built copy is equivalent. Without this, a new closure in the
-/// environment on every root body pass would invalidate the whole reader
-/// subtree each time.
-struct ReaderAskAIAction: Equatable {
-    let perform: @MainActor () -> Void
+/// One object per reader with the latest closure. A new closure in the environment on
+/// every root body pass would invalidate the whole reader subtree each time, also when
+/// the value is `Equatable`: SwiftUI compares raw bytes until it has prepared the type.
+@MainActor
+final class ReaderAskAIAction {
+    private var handler: (@MainActor () -> Void)?
 
-    static func == (lhs: ReaderAskAIAction, rhs: ReaderAskAIAction) -> Bool { true }
+    func update(_ handler: @escaping @MainActor () -> Void) {
+        self.handler = handler
+    }
+
+    func perform() {
+        handler?()
+    }
+}
+
+private struct ReaderAskAIActionModifier: ViewModifier {
+    let handler: @MainActor () -> Void
+    @State private var action = ReaderAskAIAction()
+
+    func body(content: Content) -> some View {
+        action.update(handler)
+        return content.environment(\.readerAskAIAction, action)
+    }
+}
+
+extension View {
+    /// Offers "Ask AI" in the menu of the readers below.
+    func readerAskAIAction(_ handler: @escaping @MainActor () -> Void) -> some View {
+        modifier(ReaderAskAIActionModifier(handler: handler))
+    }
 }
 
 private struct ReaderAskAIActionKey: EnvironmentKey {

@@ -11,6 +11,7 @@
  */
 
 import Foundation
+import os
 import SwiftUI
 
 /// Light / dark intent declared by a theme. Mirrors `ColorScheme` but
@@ -32,48 +33,47 @@ public enum BrevThemeMode: String, Codable, Sendable, Hashable {
 /// See ADR-0002 §Theme definition. The token set is deliberately
 /// fixed; new UI roles get new tokens via a follow-up ADR rather than
 /// per-view colors.
+///
+/// Equal themes share one stored object. SwiftUI ignores `==` and compares raw bytes
+/// until it has prepared a type in the background, so an equal theme that was built
+/// again would count as changed and redraw every view that reads it. On a device too
+/// busy for that background work, those redraws could freeze the iPhone reader.
 public struct BrevTheme: Identifiable, Codable, Sendable, Hashable {
+    private let storage: Storage
+
     // Metadata
-    public let id: String
-    public let name: String
-    public let mode: BrevThemeMode
-    public let author: String
-    public let license: String
+    public var id: String { storage.tokens.id }
+    public var name: String { storage.tokens.name }
+    public var mode: BrevThemeMode { storage.tokens.mode }
+    public var author: String { storage.tokens.author }
+    public var license: String { storage.tokens.license }
 
     // Surfaces
-    public let bgPrimary: BrevColor
-    public let bgSecondary: BrevColor
-    public let bgTertiary: BrevColor
+    public var bgPrimary: BrevColor { storage.tokens.bgPrimary }
+    public var bgSecondary: BrevColor { storage.tokens.bgSecondary }
+    public var bgTertiary: BrevColor { storage.tokens.bgTertiary }
 
     // Text
-    public let textPrimary: BrevColor
-    public let textSecondary: BrevColor
-    public let textTertiary: BrevColor
+    public var textPrimary: BrevColor { storage.tokens.textPrimary }
+    public var textSecondary: BrevColor { storage.tokens.textSecondary }
+    public var textTertiary: BrevColor { storage.tokens.textTertiary }
 
     // Accents
-    public private(set) var accent: BrevColor
-    // A neutral system or custom accent is intentional. Keep resolution state out of palette JSON.
-    private(set) var hasExplicitAccent = false
-
-    private enum CodingKeys: CodingKey {
-        case id, name, mode, author, license, bgPrimary, bgSecondary, bgTertiary
-        case textPrimary, textSecondary, textTertiary, accent, accentMuted, success, warning, danger, info
-        case border, separator, selection, avatarPalette
-    }
-
-    public let accentMuted: BrevColor
-    public let success: BrevColor
-    public let warning: BrevColor
-    public let danger: BrevColor
-    public let info: BrevColor
+    public var accent: BrevColor { storage.tokens.accent }
+    var hasExplicitAccent: Bool { storage.tokens.hasExplicitAccent }
+    public var accentMuted: BrevColor { storage.tokens.accentMuted }
+    public var success: BrevColor { storage.tokens.success }
+    public var warning: BrevColor { storage.tokens.warning }
+    public var danger: BrevColor { storage.tokens.danger }
+    public var info: BrevColor { storage.tokens.info }
 
     // Structure
-    public let border: BrevColor
-    public let separator: BrevColor
-    public let selection: BrevColor
+    public var border: BrevColor { storage.tokens.border }
+    public var separator: BrevColor { storage.tokens.separator }
+    public var selection: BrevColor { storage.tokens.selection }
 
     // Avatar fallback palette (ADR-0003)
-    public let avatarPalette: [BrevColor]
+    public var avatarPalette: [BrevColor] { storage.tokens.avatarPalette }
 
     public init(
         id: String,
@@ -98,27 +98,43 @@ public struct BrevTheme: Identifiable, Codable, Sendable, Hashable {
         selection: BrevColor,
         avatarPalette: [BrevColor]
     ) {
-        self.id = id
-        self.name = name
-        self.mode = mode
-        self.author = author
-        self.license = license
-        self.bgPrimary = bgPrimary
-        self.bgSecondary = bgSecondary
-        self.bgTertiary = bgTertiary
-        self.textPrimary = textPrimary
-        self.textSecondary = textSecondary
-        self.textTertiary = textTertiary
-        self.accent = accent
-        self.accentMuted = accentMuted
-        self.success = success
-        self.warning = warning
-        self.danger = danger
-        self.info = info
-        self.border = border
-        self.separator = separator
-        self.selection = selection
-        self.avatarPalette = avatarPalette
+        self.init(Tokens(
+            id: id,
+            name: name,
+            mode: mode,
+            author: author,
+            license: license,
+            bgPrimary: bgPrimary,
+            bgSecondary: bgSecondary,
+            bgTertiary: bgTertiary,
+            textPrimary: textPrimary,
+            textSecondary: textSecondary,
+            textTertiary: textTertiary,
+            accent: accent,
+            accentMuted: accentMuted,
+            success: success,
+            warning: warning,
+            danger: danger,
+            info: info,
+            border: border,
+            separator: separator,
+            selection: selection,
+            avatarPalette: avatarPalette
+        ))
+    }
+
+    private init(_ tokens: Tokens) {
+        storage = .shared(for: tokens)
+    }
+
+    /// Reads the theme's tokens from a theme file.
+    public init(from decoder: any Decoder) throws {
+        try self.init(Tokens(from: decoder))
+    }
+
+    /// Writes the theme's tokens as a theme file.
+    public func encode(to encoder: any Encoder) throws {
+        try storage.tokens.encode(to: encoder)
     }
 
     /// Returns this theme with its semantic accent token replaced.
@@ -126,10 +142,74 @@ public struct BrevTheme: Identifiable, Codable, Sendable, Hashable {
     /// All other palette roles remain unchanged so a user accent override
     /// does not silently alter surfaces, status colors, or avatar fallbacks.
     public func withAccent(_ accent: BrevColor) -> BrevTheme {
-        var result = self
-        result.accent = accent
-        result.hasExplicitAccent = true
-        return result
+        var tokens = storage.tokens
+        tokens.accent = accent
+        tokens.hasExplicitAccent = true
+        return BrevTheme(tokens)
+    }
+}
+
+private extension BrevTheme {
+    struct Tokens: Codable, Sendable, Hashable {
+        let id: String
+        let name: String
+        let mode: BrevThemeMode
+        let author: String
+        let license: String
+        let bgPrimary: BrevColor
+        let bgSecondary: BrevColor
+        let bgTertiary: BrevColor
+        let textPrimary: BrevColor
+        let textSecondary: BrevColor
+        let textTertiary: BrevColor
+        var accent: BrevColor
+        // A neutral system or custom accent is intentional. Keep resolution state out of palette JSON.
+        var hasExplicitAccent = false
+        let accentMuted: BrevColor
+        let success: BrevColor
+        let warning: BrevColor
+        let danger: BrevColor
+        let info: BrevColor
+        let border: BrevColor
+        let separator: BrevColor
+        let selection: BrevColor
+        let avatarPalette: [BrevColor]
+
+        private enum CodingKeys: CodingKey {
+            case id, name, mode, author, license, bgPrimary, bgSecondary, bgTertiary
+            case textPrimary, textSecondary, textTertiary, accent, accentMuted, success, warning, danger, info
+            case border, separator, selection, avatarPalette
+        }
+    }
+
+    final class Storage: Sendable, Hashable {
+        let tokens: Tokens
+
+        private static let known = OSAllocatedUnfairLock(initialState: [Tokens: Storage]())
+        /// Previewing custom accents creates many themes. The ones in use stay alive without this list.
+        private static let limit = 64
+
+        private init(_ tokens: Tokens) {
+            self.tokens = tokens
+        }
+
+        static func shared(for tokens: Tokens) -> Storage {
+            known.withLock { known in
+                if let storage = known[tokens] { return storage }
+                if known.count >= limit { known.removeAll() }
+                let storage = Storage(tokens)
+                known[tokens] = storage
+                return storage
+            }
+        }
+
+        static func == (lhs: Storage, rhs: Storage) -> Bool {
+            lhs === rhs || lhs.tokens == rhs.tokens
+        }
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(tokens)
+        }
     }
 }
 

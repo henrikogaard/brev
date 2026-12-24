@@ -56,4 +56,6 @@ edit(mail / "BrevMailRootView.swift", ".onChange(of: preferredCompactColumn) { _
      '\n                FreezeTrial.note("COLUMN \\(column) reader=\\(compactReaderHeader != nil)")\n')
 shutil.copy(here / "FreezeTrial.swift", mail / "FreezeTrial.swift")
 test = pathlib.Path("apps/iOSUITests/MailWalkthroughUITests.swift")
-test.write_text(test.read_text() + (here / "trial-test.swift").read_text())
+# A frozen app fails steps. The trial goes on with the next launch.
+walk = test.read_text().replace("continueAfterFailure = false", "continueAfterFailure = true")
+test.write_text(walk + (here / "trial-test.swift").read_text())
