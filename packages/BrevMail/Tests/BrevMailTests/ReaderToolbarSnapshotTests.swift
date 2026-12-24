@@ -35,9 +35,10 @@ struct ReaderToolbarSnapshotTests {
     ])
     func toolbar(_ name: String, width: CGFloat) async throws {
         let image = try await Self.renderToolbar(windowWidth: width, dark: name.hasSuffix("-dark"))
-        // A real window's titlebar picks up a faint tint from the desktop
-        // behind it, so allow small colour shifts; moved or missing buttons
-        // still fail.
+        // macOS draws its own layer behind the buttons, and it seems to follow
+        // the Mac's Reduce Transparency setting. The wide references come from
+        // the CI Mac, where the setting is on, so expect them to fail where it
+        // is off. One missing button is too few pixels to fail this comparison.
         assertSnapshot(of: image, as: .image(precision: 0.98, perceptualPrecision: 0.95), named: name,
                        record: ProcessInfo.processInfo.environment["RECORD_SNAPSHOTS"] == "YES" ? .all : nil)
     }
