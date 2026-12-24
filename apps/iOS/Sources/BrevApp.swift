@@ -180,6 +180,9 @@ struct BrevApp: App {
             linkedSourcesProvider: { accountID in
                 await session.linkedPIMSources(for: accountID)
             },
+            affectsOtherDevicesProvider: { account in
+                await session.revokesProviderAccessOnRemoval(of: account)
+            },
             onAIProviderConfigurationChanged: {
                 await session.reloadConfiguredAIBackends()
             },

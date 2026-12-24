@@ -1764,6 +1764,43 @@ struct AppSessionTests {
         #expect(signedOutAccounts == [account])
     }
 
+    @Test("only an account whose stored token is revoked affects other devices, without a running backend")
+    func providerAccessRevocationComesFromStoredState() async {
+        let gmail = Self.account("gmail", backendIdentifier: BrevAccount.gmailAPIBackendIdentifier)
+        let graph = Self.account("graph", backendIdentifier: BrevAccount.microsoftGraphBackendIdentifier)
+        let imap = Self.account("imap")
+        let accountStore = InMemoryAccountStore()
+        let tokenStore = InMemoryTokenStore()
+        let connector = IMAPAccountConnector(
+            accountStore: accountStore,
+            configurationStore: InMemoryIMAPAccountConfigurationStore(),
+            credentialStore: InMemoryMailCredentialStore(),
+            listFolders: { _, _ in [] },
+            tokenStore: tokenStore
+        )
+        let session = AppSession(
+            accountStore: accountStore,
+            tokenStore: tokenStore,
+            providerAccessRevocationCheck: { account in
+                await AppSessionFactory.revokesProviderAccessOnRemoval(
+                    of: account, tokenStore: tokenStore, imapConnector: connector
+                )
+            }
+        )
+
+        // A Gmail account without a stored token has nothing to revoke.
+        #expect(await !session.revokesProviderAccessOnRemoval(of: gmail))
+
+        let token = Token(accessToken: "access", refreshToken: "refresh", expiresAt: .distantFuture)
+        for account in [gmail, graph, imap] {
+            await tokenStore.setToken(token, for: account.id)
+        }
+        #expect(await session.revokesProviderAccessOnRemoval(of: gmail))
+        #expect(await !session.revokesProviderAccessOnRemoval(of: graph))
+        #expect(await !session.revokesProviderAccessOnRemoval(of: imap))
+        #expect(session.backends.isEmpty)
+    }
+
     @Test("duplicate signOut(account:) requests for the same account are ignored")
     func duplicateSignOutRequestsForSameAccountAreIgnored() async {
         let account = BrevAccount(

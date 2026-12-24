@@ -145,28 +145,52 @@ enum AccountsSectionPresentation {
     /// single-line message (ADR-0072). Both end with what only this device has.
     static func removalMessage(
         linkedSources: [PIMSource],
+        affectsOtherDevices: Bool = false,
         unsyncedChanges: AccountUnsyncedChanges = AccountUnsyncedChanges()
     ) -> String {
         guard !linkedSources.isEmpty else {
-            return unsyncedChanges.appended(to: String(
-                localized: "Brev removes this account from the local app. Server mail is not deleted.",
-                bundle: .module
-            ))
+            return dialogMessage(
+                String(
+                    localized: "Brev removes this account from the local app. Server mail is not deleted.",
+                    bundle: .module
+                ),
+                affectsOtherDevices: affectsOtherDevices,
+                unsyncedChanges: unsyncedChanges
+            )
         }
         let names = linkedSources.map(\.displayName).joined(separator: ", ")
         let message = String(
             localized: "Brev removes this account from the local app. Server mail is not deleted. Linked sources: \(names). They and their unsent drafts are removed too; provider data is never deleted.",
             bundle: .module
         )
-        return unsyncedChanges.appended(to: message)
+        return dialogMessage(message, affectsOtherDevices: affectsOtherDevices, unsyncedChanges: unsyncedChanges)
     }
 
     /// Sign-out dialog copy. Signing out deletes the same local data as removing the account.
-    static func signOutMessage(unsyncedChanges: AccountUnsyncedChanges) -> String {
-        unsyncedChanges.appended(to: String(
-            localized: "You will need to sign in again to read this account's mail in Brev.",
+    static func signOutMessage(affectsOtherDevices: Bool = false, unsyncedChanges: AccountUnsyncedChanges) -> String {
+        dialogMessage(
+            String(
+                localized: "You will need to sign in again to read this account's mail in Brev.",
+                bundle: .module
+            ),
+            affectsOtherDevices: affectsOtherDevices,
+            unsyncedChanges: unsyncedChanges
+        )
+    }
+
+    /// Both dialogs revoke Brev's access at Google for a Google account, and Google then ends it for every
+    /// Brev app the account is signed in to.
+    private static func dialogMessage(
+        _ message: String,
+        affectsOtherDevices: Bool,
+        unsyncedChanges: AccountUnsyncedChanges
+    ) -> String {
+        guard affectsOtherDevices else { return unsyncedChanges.appended(to: message) }
+        let notice = String(
+            localized: "If you use Brev with this Google account on other devices, you may need to sign in again there.",
             bundle: .module
-        ))
+        )
+        return unsyncedChanges.appended(to: "\(message) \(notice)")
     }
 }
 
@@ -218,6 +242,7 @@ struct AccountUnsyncedChanges: Equatable, Sendable {
 /// Asks before an account signs out and says what only this device has.
 private struct AccountSignOutConfirmation: ViewModifier {
     @Binding var account: BrevAccount?
+    let affectsOtherDevices: Bool
     let unsyncedChanges: AccountUnsyncedChanges
     let onConfirm: (BrevAccount) -> Void
 
@@ -232,7 +257,10 @@ private struct AccountSignOutConfirmation: ViewModifier {
             }
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: { _ in
-            Text(AccountsSectionPresentation.signOutMessage(unsyncedChanges: unsyncedChanges))
+            Text(AccountsSectionPresentation.signOutMessage(
+                affectsOtherDevices: affectsOtherDevices,
+                unsyncedChanges: unsyncedChanges
+            ))
         }
     }
 }
@@ -310,6 +338,8 @@ struct AccountsSection: View {
     /// Lists PIM sources linked to an account so the removal dialog can
     /// name them instead of silently orphaning them (ADR-0072).
     let linkedSourcesProvider: @MainActor (BrevAccount.ID) async -> [PIMSource]
+    /// Whether removing the account or signing out of it can sign Brev out on other devices.
+    let affectsOtherDevicesProvider: @MainActor (BrevAccount) async -> Bool
     /// Counts the offline changes that removing these sources would delete.
     let unsyncedChangeCountProvider: @MainActor ([PIMSource.ID]) async -> Int
     /// Invoked when the user chooses Sign in on a restored account row; the
@@ -338,6 +368,8 @@ struct AccountsSection: View {
     @State private var linkedSourcesForRemoval: [PIMSource] = []
     /// What the account in the open removal or sign-out dialog would lose.
     @State private var unsyncedChanges = AccountUnsyncedChanges()
+    /// Whether the account in the open dialog may be signed out on other devices too.
+    @State private var affectsOtherDevices = false
     /// Per-account undismissed replay conflicts. Keyed by `BrevAccount.ID`.
     @State private var conflictsByAccountID: [BrevAccount.ID: [ReplayConflict]] = [:]
     /// The account whose conflict review sheet is currently open.
@@ -354,6 +386,7 @@ struct AccountsSection: View {
         onSignOut: @escaping (BrevAccount) async -> Void,
         onRemoveAccount: @escaping (BrevAccount, Bool) async -> Void,
         linkedSourcesProvider: @MainActor @escaping (BrevAccount.ID) async -> [PIMSource] = { _ in [] },
+        affectsOtherDevicesProvider: @MainActor @escaping (BrevAccount) async -> Bool = { _ in false },
         unsyncedChangeCountProvider: @MainActor @escaping ([PIMSource.ID]) async -> Int = { _ in 0 },
         pendingRestoredStore: PendingRestoredAccountsStore = .init(),
         onSignInRestoredAccount: @escaping (AccountBackupEntry) -> Void = { _ in }
@@ -368,6 +401,7 @@ struct AccountsSection: View {
         self.onSignOut = onSignOut
         self.onRemoveAccount = onRemoveAccount
         self.linkedSourcesProvider = linkedSourcesProvider
+        self.affectsOtherDevicesProvider = affectsOtherDevicesProvider
         self.unsyncedChangeCountProvider = unsyncedChangeCountProvider
         self.pendingRestoredStore = pendingRestoredStore
         self.onSignInRestoredAccount = onSignInRestoredAccount
@@ -408,6 +442,7 @@ struct AccountsSection: View {
             // No accessibility label: VoiceOver must read what will be lost.
             Text(AccountsSectionPresentation.removalMessage(
                 linkedSources: linkedSourcesForRemoval,
+                affectsOtherDevices: affectsOtherDevices,
                 unsyncedChanges: unsyncedChanges
             ))
         }
@@ -955,7 +990,10 @@ struct AccountsSection: View {
 
     private var signOutConfirmation: AccountSignOutConfirmation {
         AccountSignOutConfirmation(
-            account: $accountPendingSignOut, unsyncedChanges: unsyncedChanges, onConfirm: startSignOut
+            account: $accountPendingSignOut,
+            affectsOtherDevices: affectsOtherDevices,
+            unsyncedChanges: unsyncedChanges,
+            onConfirm: startSignOut
         )
     }
 
@@ -1015,6 +1053,7 @@ struct AccountsSection: View {
     private func prepareRemoval(_ account: BrevAccount) {
         Task { @MainActor in
             linkedSourcesForRemoval = await linkedSourcesProvider(account.id)
+            affectsOtherDevices = await affectsOtherDevicesProvider(account)
             unsyncedChanges = await loadUnsyncedChanges(of: account, linkedSources: linkedSourcesForRemoval)
             accountPendingRemoval = account
         }
@@ -1024,6 +1063,7 @@ struct AccountsSection: View {
     private func prepareSignOut(_ account: BrevAccount) {
         Task { @MainActor in
             let linkedSources = await linkedSourcesProvider(account.id)
+            affectsOtherDevices = await affectsOtherDevicesProvider(account)
             unsyncedChanges = await loadUnsyncedChanges(of: account, linkedSources: linkedSources)
             accountPendingSignOut = account
         }

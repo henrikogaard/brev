@@ -20,8 +20,8 @@ import Foundation
 /// cache by `(email, preferences)` and re-resolve when the user flips
 /// a toggle.
 public struct AvatarPreferences: Sendable, Hashable, Codable {
-    /// Look up senders in the user's system Contacts. On by default
-    /// because system Contacts data never leaves the device.
+    /// Look up senders in the user's system Contacts. The data never
+    /// leaves the device. Brev's setting is off until the user turns it on.
     public var useContacts: Bool
 
     /// Query Gravatar with the SHA-256 of the sender's email.
@@ -56,6 +56,7 @@ public struct AvatarPreferences: Sendable, Hashable, Codable {
         useFavicon: false
     )
 
-    /// Out-of-the-box Brev defaults — Contacts only, no network.
+    /// Contacts only, no network. The app replaces this with the user's
+    /// stored choices, where Contacts is off until turned on.
     public static let `default` = AvatarPreferences()
 }

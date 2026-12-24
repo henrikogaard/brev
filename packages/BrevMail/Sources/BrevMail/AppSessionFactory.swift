@@ -667,6 +667,9 @@ public enum AppSessionFactory {
                 }
                 await connector.removeAccount(account.id)
             },
+            providerAccessRevocationCheck: { account in
+                await revokesProviderAccessOnRemoval(of: account, tokenStore: tokenStore, imapConnector: connector)
+            },
             pimSourceCoordinator: pimSourceCoordinator,
             pimCollectionService: pimCollectionService,
             pimEventSyncService: pimEventSyncService,
@@ -722,6 +725,21 @@ public enum AppSessionFactory {
     /// Returns the number of locally trusted encryption identities.
     public static func trustedEncryptionIdentityCount(for _: BrevAccount) -> Int {
         SecurityKeyMaterialSettings.load().trustedEncryptionRecordCount
+    }
+
+    /// Whether the sign-out coordinator also revokes Brev's access at the provider.
+    ///
+    /// A native Gmail account needs only a stored token for that. Microsoft and
+    /// JMAP accounts have no IMAP configuration, so the connector answers no.
+    static func revokesProviderAccessOnRemoval(
+        of account: BrevAccount,
+        tokenStore: any TokenStore,
+        imapConnector: IMAPAccountConnector
+    ) async -> Bool {
+        if account.backendIdentifier == BrevAccount.gmailAPIBackendIdentifier {
+            return await tokenStore.token(for: account.id) != nil
+        }
+        return await imapConnector.revokesAccessOnRemoval(account.id)
     }
 
     @MainActor
