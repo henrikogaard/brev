@@ -3713,18 +3713,12 @@ public actor IMAPSessionClient {
         _ value: String,
         to tokens: inout [IMAPSearchToken]
     ) {
-        let terms = searchTerms(in: value)
+        let terms = SearchPhrases.terms(in: value)
         guard !terms.isEmpty else { return }
         for term in terms {
             tokens.append(.atom("TEXT"))
             tokens.append(.astring(term))
         }
-    }
-
-    private static func searchTerms(in value: String) -> [String] {
-        value
-            .split(whereSeparator: { $0.isWhitespace })
-            .map { String($0) }
     }
 
     private static func appendValueKey(

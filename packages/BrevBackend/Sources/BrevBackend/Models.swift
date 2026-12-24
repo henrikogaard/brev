@@ -980,7 +980,7 @@ public struct SearchQuery: Sendable, Hashable, Codable {
     /// Text matching is case- and diacritic-insensitive.
     public func matches(_ header: MessageHeader) -> Bool {
         guard matchesMetadata(header) else { return false }
-        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedText = SearchPhrases.textToMatch(text)
         if !trimmedText.isEmpty {
             let needle = Self.normalizedSearchString(trimmedText)
             let matchText = Self.normalizedContains(header.subject, needle)
@@ -1057,7 +1057,7 @@ public struct SearchQuery: Sendable, Hashable, Codable {
     /// Returns `true` when `value` contains the normalized free-text `text`
     /// query (or when `text` is empty).
     public func matchesText(_ value: String) -> Bool {
-        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedText = SearchPhrases.textToMatch(text)
         guard !trimmedText.isEmpty else { return true }
         let needle = Self.normalizedSearchString(trimmedText)
         return Self.normalizedContains(value, needle)
@@ -1091,7 +1091,7 @@ public struct PreparedSearchQuery: Sendable {
 
     public init(query: SearchQuery) {
         self.query = query
-        let trimmedText = query.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedText = SearchPhrases.textToMatch(query.text)
         normalizedText = trimmedText.isEmpty ? "" : SearchTextNormalizer.normalized(trimmedText)
         normalizedFrom = query.from.map {
             SearchTextNormalizer.normalized($0.trimmingCharacters(in: .whitespacesAndNewlines))

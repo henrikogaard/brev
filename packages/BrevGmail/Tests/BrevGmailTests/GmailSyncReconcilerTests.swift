@@ -23,10 +23,11 @@ struct GmailSyncReconcilerTests {
         let listPages = Int(ceil(Double(configuration.maxInitialMessages) / Double(configuration.pageSize)))
         let listUnits = listPages * 5
         let profileAndLabelsUnits = 2
+        let relistUnits = GmailSyncReconciler.relistedLabelIDs.count * GmailSyncReconciler.maxLabelPages * 5
 
         #expect(configuration.maxConcurrentDetailFetches == 10)
         #expect(configuration.maxInitialMessages == 250)
-        #expect(detailUnits + listUnits + profileAndLabelsUnits <= 6000)
+        #expect(detailUnits + listUnits + profileAndLabelsUnits + relistUnits <= 6000)
     }
 
     @Test("full sync paginates references, deduplicates IDs, and commits cursor atomically")
@@ -134,7 +135,8 @@ struct GmailSyncReconcilerTests {
         let client = FakeGmailClient(
             profile: profile, labels: labels,
             messagePages: [GmailMessagePage(messages: [.init(id: "new"), .init(id: "missing")], nextPageToken: "more")],
-            messages: ["new": fresh], detailErrors: ["missing": .httpFailure(statusCode: 404)]
+            messages: ["new": fresh], detailErrors: ["missing": .httpFailure(statusCode: 404)],
+            labelMembers: ["INBOX": ["new", "old"]]
         )
         let reconciler = GmailSyncReconciler(
             client: client, store: store, accountID: "acct", configuration: GmailSyncConfiguration(maxInitialMessages: 2)
@@ -149,6 +151,7 @@ struct GmailSyncReconcilerTests {
         #expect(try await store.cachedRawSource(accountID: "acct", messageID: "missing") == nil)
         #expect(try await store.cachedAttachment(accountID: "acct", attachmentID: part) == nil)
         #expect(await client.listMessageRequestCount() == 1)
+        #expect(await client.relistedLabelIDs() == ["INBOX"])
 
         let complete = FakeGmailClient(profile: profile, labels: labels, messagePages: [
             GmailMessagePage(messages: [.init(id: "new")])
@@ -407,6 +410,173 @@ struct GmailSyncReconcilerTests {
         #expect(try await store.accountState(accountID: "acct")?.historyID == "20")
     }
 
+    @Test("starting over corrects the labels of older cached mail", arguments: [false, true])
+    func boundedResyncCorrectsOlderLabels(sqlite: Bool) async throws {
+        let store = try Self.store(sqlite: sqlite)
+        try await store.replaceSnapshot(Self.snapshot(messages: [
+            GmailMessage(id: "archived", labelIDs: ["INBOX", "work"], snippet: "Kept text"),
+            GmailMessage(id: "read", labelIDs: ["INBOX", "UNREAD"]),
+            GmailMessage(id: "restored", labelIDs: ["work"]),
+            GmailMessage(id: "trashed", labelIDs: ["INBOX", "STARRED"]),
+            GmailMessage(id: "same", labelIDs: ["INBOX", "UNREAD", "work"])
+        ]))
+        let client = FakeGmailClient(
+            profile: GmailProfile(emailAddress: "user@example.com", historyID: "30"), labels: Self.systemLabels,
+            messagePages: [GmailMessagePage(messages: [.init(id: "new")], nextPageToken: "more")],
+            messages: ["new": GmailMessage(id: "new", labelIDs: ["INBOX", "UNREAD"])],
+            labelMembers: ["INBOX": ["new", "read", "restored", "same"], "UNREAD": ["new", "same"], "TRASH": ["trashed"]]
+        )
+        _ = try await GmailSyncReconciler(
+            client: client, store: store, accountID: "acct", configuration: GmailSyncConfiguration(maxInitialMessages: 1)
+        ).fullSync()
+
+        let messages = try await store.messages(accountID: "acct")
+        let labels = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, Set($0.labelIDs)) })
+        #expect(labels == [
+            "new": ["INBOX", "UNREAD"], "archived": ["work"], "read": ["INBOX"], "restored": ["INBOX", "work"],
+            "trashed": ["TRASH"], "same": ["INBOX", "UNREAD", "work"]
+        ])
+        #expect(try await store.message(accountID: "acct", messageID: "archived")?.snippet == "Kept text")
+        // Lists of IDs are enough. Only the newest mail is fetched.
+        #expect(await client.requestedMessageIDs() == ["new"])
+    }
+
+    @Test("older mail loses a label that was deleted in Gmail", arguments: [false, true], [false, true])
+    func correctedMailDropsDeletedLabel(sqlite: Bool, startOver: Bool) async throws {
+        let store = try Self.store(sqlite: sqlite)
+        try await store.replaceSnapshot(Self.snapshot(
+            messages: [GmailMessage(id: "archived", labelIDs: ["INBOX", "gone", "work"])],
+            extraLabels: [GmailLabel(id: "gone", name: "Gone", type: "user")]
+        ))
+        let inbox = GmailLabel(id: "INBOX", name: "Inbox", type: "system", messagesTotal: 0, messagesUnread: 0)
+        let client = FakeGmailClient(
+            profile: GmailProfile(emailAddress: "user@example.com", historyID: "30"),
+            labels: Self.systemLabels, labelDetails: ["INBOX": inbox],
+            messagePages: [GmailMessagePage(messages: [.init(id: "new")], nextPageToken: "more")],
+            historyPages: [GmailHistoryPage(historyID: "30")]
+        )
+        let reconciler = GmailSyncReconciler(
+            client: client, store: store, accountID: "acct", configuration: GmailSyncConfiguration(maxInitialMessages: 1)
+        )
+        let state = startOver ? try await reconciler.fullSync() : try await reconciler.deltaSync()
+        #expect(state.historyID == "30")
+        #expect(try await store.message(accountID: "acct", messageID: "archived")?.labelIDs == ["work"])
+        #expect(try await store.messageLabelIDs(accountID: "acct", messageID: "archived") == ["work"])
+    }
+
+    @Test("a label with more mail than Brev lists only gains members")
+    func boundedResyncKeepsLabelsOfAnUnfinishedList() async throws {
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(Self.snapshot(messages: [
+            GmailMessage(id: "listed", labelIDs: []), GmailMessage(id: "beyond", labelIDs: ["INBOX"])
+        ]))
+        let client = FakeGmailClient(
+            profile: GmailProfile(emailAddress: "user@example.com", historyID: "30"), labels: Self.systemLabels,
+            messagePages: [GmailMessagePage(messages: [.init(id: "new")], nextPageToken: "more")],
+            labelMembers: ["INBOX": ["listed"]], endlessLabels: ["INBOX"]
+        )
+        _ = try await GmailSyncReconciler(
+            client: client, store: store, accountID: "acct", configuration: GmailSyncConfiguration(maxInitialMessages: 1)
+        ).fullSync()
+        #expect(try await store.message(accountID: "acct", messageID: "listed")?.labelIDs == ["INBOX"])
+        #expect(try await store.message(accountID: "acct", messageID: "beyond")?.labelIDs == ["INBOX"])
+        #expect(await client.relistedLabelIDs().filter { $0 == "INBOX" }.count == GmailSyncReconciler.maxLabelPages)
+    }
+
+    @Test("a failed list keeps the old position, so the next sync starts over again")
+    func boundedResyncIsAtomic() async throws {
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(Self.snapshot(messages: [GmailMessage(id: "old", labelIDs: ["INBOX"])]))
+        let client = FakeGmailClient(
+            profile: GmailProfile(emailAddress: "user@example.com", historyID: "30"), labels: Self.systemLabels,
+            messagePages: [GmailMessagePage(messages: [.init(id: "new")], nextPageToken: "more")],
+            labelListError: .httpFailure(statusCode: 503)
+        )
+        await #expect(throws: GmailSyncError.self) {
+            _ = try await GmailSyncReconciler(
+                client: client, store: store, accountID: "acct", configuration: GmailSyncConfiguration(maxInitialMessages: 1)
+            ).fullSync()
+        }
+        #expect(try await store.accountState(accountID: "acct")?.historyID == "20")
+        #expect(try await store.messages(accountID: "acct").map(\.id) == ["old"])
+    }
+
+    @Test("a quiet sync repairs an inbox that holds more mail than Gmail has there, once", arguments: [false, true])
+    func quietSyncRepairsInbox(sqlite: Bool) async throws {
+        let store = try Self.store(sqlite: sqlite)
+        try await store.replaceSnapshot(Self.snapshot(messages: [
+            GmailMessage(id: "archived", labelIDs: ["INBOX"]), GmailMessage(id: "kept", labelIDs: ["INBOX"])
+        ]))
+        // A count that stays too low must not repeat the repair.
+        let inbox = GmailLabel(id: "INBOX", name: "Inbox", type: "system", messagesTotal: 0, messagesUnread: 0)
+        let client = FakeGmailClient(
+            profile: GmailProfile(emailAddress: "user@example.com", historyID: "20"),
+            labels: Self.systemLabels, labelDetails: ["INBOX": inbox], historyPages: [GmailHistoryPage(historyID: "20")],
+            labelMembers: ["INBOX": ["kept"]]
+        )
+        let reconciler = GmailSyncReconciler(client: client, store: store, accountID: "acct")
+        var committed: [String]?
+        _ = try await reconciler.deltaSyncWithProvenance { committed = $0 }
+        #expect(committed == ["archived"])
+        #expect(try await store.message(accountID: "acct", messageID: "archived")?.labelIDs == [])
+        #expect(try await store.message(accountID: "acct", messageID: "kept")?.labelIDs == ["INBOX"])
+
+        let lists = await client.relistedLabelIDs().count
+        _ = try await reconciler.deltaSync()
+        #expect(await client.relistedLabelIDs().count == lists)
+    }
+
+    @Test("a quiet sync succeeds when the inbox can't be repaired")
+    func quietSyncSurvivesFailedRepair() async throws {
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(Self.snapshot(messages: [GmailMessage(id: "old", labelIDs: ["INBOX"])]))
+        let inbox = GmailLabel(id: "INBOX", name: "Inbox", type: "system", messagesTotal: 0, messagesUnread: 0)
+        let client = FakeGmailClient(
+            profile: GmailProfile(emailAddress: "user@example.com", historyID: "20"),
+            labels: Self.systemLabels, labelDetails: ["INBOX": inbox], historyPages: [GmailHistoryPage(historyID: "21")],
+            labelListError: .httpFailure(statusCode: 503)
+        )
+        let state = try await GmailSyncReconciler(client: client, store: store, accountID: "acct").deltaSync()
+        #expect(state.historyID == "21")
+        #expect(try await store.message(accountID: "acct", messageID: "old")?.labelIDs == ["INBOX"])
+    }
+
+    @Test("a quiet sync lists nothing when the inbox can be right")
+    func quietSyncLeavesInboxAlone() async throws {
+        let store = InMemoryGmailAccountStore()
+        try await store.replaceSnapshot(Self.snapshot(messages: [GmailMessage(id: "one", labelIDs: ["INBOX"])]))
+        let inbox = GmailLabel(id: "INBOX", name: "Inbox", type: "system", messagesTotal: 1, messagesUnread: 0)
+        let client = FakeGmailClient(
+            profile: GmailProfile(emailAddress: "user@example.com", historyID: "20"),
+            labels: Self.systemLabels, labelDetails: ["INBOX": inbox], historyPages: [GmailHistoryPage(historyID: "20")]
+        )
+        _ = try await GmailSyncReconciler(client: client, store: store, accountID: "acct").deltaSync()
+        #expect(await client.relistedLabelIDs().isEmpty)
+    }
+
+    private static let systemLabels = ["INBOX", "UNREAD", "STARRED", "SPAM", "TRASH"].map {
+        GmailLabel(id: $0, name: $0, type: "system")
+    } + [GmailLabel(id: "work", name: "Work", type: "user")]
+
+    private static func snapshot(messages: [GmailMessage], extraLabels: [GmailLabel] = []) -> GmailAccountSnapshot {
+        GmailAccountSnapshot(
+            accountID: "acct",
+            state: GmailAccountState(
+                accountID: "acct", emailAddress: "user@example.com", historyID: "20",
+                metadataHeadersVersion: GmailAPIClient.metadataHeadersVersion
+            ),
+            labels: systemLabels + extraLabels,
+            messages: messages
+        )
+    }
+
+    private static func store(sqlite: Bool) throws -> any GmailReadCacheStore {
+        guard sqlite else { return InMemoryGmailAccountStore() }
+        return try SQLiteGmailAccountStore(
+            databaseURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        )
+    }
+
     @Test("cancellation stops a full sync before replacing the snapshot")
     func cancellation() async throws {
         let client = FakeGmailClient(
@@ -510,6 +680,10 @@ private final class FakeGmailClient: GmailAPIClientProtocol, @unchecked Sendable
     let messagesValue: [String: GmailMessage]
     let historyError: GmailAPIError?
     let detailErrors: [String: GmailAPIError]
+    let labelMembers: [String: [String]]
+    let endlessLabels: Set<String>
+    let labelListError: GmailAPIError?
+    private var relistedLabels: [String] = []
     private let lock = NSLock()
     private var ids: [String] = []
     private var requestedLabels: [String] = []
@@ -527,7 +701,10 @@ private final class FakeGmailClient: GmailAPIClientProtocol, @unchecked Sendable
         historyPages: [GmailHistoryPage] = [GmailHistoryPage()],
         messages: [String: GmailMessage] = [:],
         historyError: GmailAPIError? = nil,
-        detailErrors: [String: GmailAPIError] = [:]
+        detailErrors: [String: GmailAPIError] = [:],
+        labelMembers: [String: [String]] = [:],
+        endlessLabels: Set<String> = [],
+        labelListError: GmailAPIError? = nil
     ) {
         profileValue = profile
         labelsValue = labels
@@ -537,6 +714,9 @@ private final class FakeGmailClient: GmailAPIClientProtocol, @unchecked Sendable
         messagesValue = messages
         self.historyError = historyError
         self.detailErrors = detailErrors
+        self.labelMembers = labelMembers
+        self.endlessLabels = endlessLabels
+        self.labelListError = labelListError
     }
 
     func getProfile() async throws -> GmailProfile { profileValue }
@@ -549,6 +729,17 @@ private final class FakeGmailClient: GmailAPIClientProtocol, @unchecked Sendable
 
     func listMessages(maxResults: Int, pageToken: String?, labelIDs: [String], query: String?,
                       includeSpamTrash: Bool) async throws -> GmailMessagePage {
+        if let label = labelIDs.first {
+            let calls = lock.withLock {
+                relistedLabels.append(label)
+                return relistedLabels.count
+            }
+            if let labelListError { throw labelListError }
+            return GmailMessagePage(
+                messages: (labelMembers[label] ?? []).map { GmailMessageReference(id: $0) },
+                nextPageToken: endlessLabels.contains(label) ? "page-\(calls)" : nil
+            )
+        }
         lock.withLock { listMessageRequests += 1 }
         let index = pageToken == nil ? 0 : 1
         return messagePagesValue[min(index, messagePagesValue.count - 1)]
@@ -595,6 +786,7 @@ private final class FakeGmailClient: GmailAPIClientProtocol, @unchecked Sendable
     func requestedLabelIDs() async -> [String] { lock.withLock { requestedLabels } }
     func maxConcurrentDetails() async -> Int { lock.withLock { maximum } }
     func listMessageRequestCount() async -> Int { lock.withLock { listMessageRequests } }
+    func relistedLabelIDs() async -> [String] { lock.withLock { relistedLabels } }
     func metadataHeaders() async -> [String] { lock.withLock { metadataHeaderValues.last ?? [] } }
 
     private func recordStart(_ id: String) {

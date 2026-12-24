@@ -945,6 +945,29 @@ struct IMAPSessionClientTests {
         #expect(messages.map(\.uid) == [91])
     }
 
+    @Test("client sends a quoted phrase as one criterion without the quotation marks", arguments: [
+        (#""quarterly budget""#, #"TEXT "quarterly budget""#),
+        ("“quarterly budget” finance", #"TEXT "quarterly budget" TEXT "finance""#),
+        ("finance «quarterly budget»", #"TEXT "finance" TEXT "quarterly budget""#),
+        (#""quarterly bud"#, #"TEXT "quarterly" TEXT "bud""#),
+        (#"5" pipe"#, #"TEXT "5\"" TEXT "pipe""#),
+        ("\"\"", "ALL"),
+    ])
+    func clientSendsQuotedPhraseAsOneCriterion(text: String, criteria: String) async throws {
+        let transport = ScriptedIMAPTransport(lines: [
+            "* OK [CAPABILITY IMAP4rev1 CONDSTORE] IMAP4rev1 ready",
+            "A0001 OK LOGIN completed",
+            "A0002 OK [READ-WRITE] SELECT completed",
+            "* SEARCH",
+            "A0003 OK SEARCH completed",
+        ])
+        _ = try await IMAPSessionClient(transport: transport).loginAndSearchMessages(
+            configuration: Self.configuration(), credential: Self.credential(), folderPath: "INBOX",
+            query: SearchQuery(text: text, execution: .serverOnly), limit: 25
+        )
+        #expect(await transport.sentLines.last == "A0003 UID SEARCH \(criteria)")
+    }
+
     @Test("client searches recipient filter across to cc and bcc")
     func clientSearchesRecipientFilterAcrossToCcAndBcc() async throws {
         let transport = ScriptedIMAPTransport(lines: [

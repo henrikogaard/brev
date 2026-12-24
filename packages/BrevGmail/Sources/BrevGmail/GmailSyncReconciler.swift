@@ -97,6 +97,8 @@ public final class GmailSyncReconciler: @unchecked Sendable {
     private let store: any GmailAccountStore
     private let accountID: String
     private let configuration: GmailSyncConfiguration
+    private let inboxRepairLock = NSLock()
+    private var didRepairInbox = false
 
     /// Creates a reconciler for one stable Gmail account identifier.
     public init(
@@ -144,12 +146,15 @@ public final class GmailSyncReconciler: @unchecked Sendable {
                 // deletion. Only the label catalog and explicit 404s are authoritative.
                 let priorLabels = try await store.labels(accountID: accountID)
                 let removed = Set(priorLabels.map(\.id)).subtracting(labels.map(\.id))
+                let corrected = try await cachedMessagesWithCorrectedLabels(
+                    excluding: Set(references.map(\.id)), catalog: labels
+                )
                 try Task.checkCancellation()
                 try await store.apply(GmailStoreDelta(
                     accountID: accountID,
                     upsertedLabels: labels,
                     removedLabelIDs: labels.isEmpty ? [] : removed.sorted(),
-                    upsertedMessages: details.messages,
+                    upsertedMessages: details.messages + corrected,
                     removedMessageIDs: details.missingIDs,
                     historyID: profile.historyID,
                     lastDeltaSyncAt: state.lastFullSyncAt
@@ -165,6 +170,8 @@ public final class GmailSyncReconciler: @unchecked Sendable {
             return (state, complete)
         } catch is CancellationError {
             throw CancellationError()
+        } catch let error as GmailSyncError {
+            throw error
         } catch let error as GmailAccountStoreError {
             throw GmailSyncError.store(error)
         } catch {
@@ -267,11 +274,17 @@ public final class GmailSyncReconciler: @unchecked Sendable {
         let currentLabelIDs = Set(currentLabels.map(\.id))
         let nextLabelIDs = Set(labels.map(\.id))
         let finalHistoryID = pages.reversed().compactMap(\.historyID).first ?? historyID
+        // Only a quiet pass can compare: otherwise the cache lags behind the counts by the changes in this pass.
+        var corrected: [GmailMessage] = []
+        if finalActions.isEmpty {
+            corrected = try await messagesToRepairInOverfullInbox(catalog: labels)
+        }
+        let backfilled = Set(details.messages.map(\.id))
         let delta = GmailStoreDelta(
             accountID: accountID,
             upsertedLabels: changedLabels,
             removedLabelIDs: labels.isEmpty ? [] : currentLabelIDs.subtracting(nextLabelIDs).sorted(),
-            upsertedMessages: details.messages,
+            upsertedMessages: details.messages + corrected.filter { !backfilled.contains($0.id) },
             // A changed message whose detail fetch returns 404 no longer exists
             // server-side, so it is removed locally instead of aborting the delta.
             removedMessageIDs: (removedIDs + details.missingIDs).sorted(),
@@ -405,6 +418,76 @@ public final class GmailSyncReconciler: @unchecked Sendable {
             pageToken = page.nextPageToken
         } while pageToken != nil
         return (references, true)
+    }
+
+    /// Labels that decide where a cached message shows and how it looks there.
+    static let relistedLabelIDs = ["INBOX", "UNREAD", "STARRED", "SPAM", "TRASH"]
+    /// Pages of 500 IDs read per label. A page costs 5 quota units, a single message 20.
+    static let maxLabelPages = 20
+
+    /// Starting over skips the changes since the saved position, so older cached messages would keep labels that they
+    /// have lost in the meantime. This lists the members of each label and returns the cached messages that differ.
+    /// Only a finished list proves that a message has lost its label.
+    private func cachedMessagesWithCorrectedLabels(
+        excluding fetched: Set<String>, catalog: [GmailLabel]
+    ) async throws -> [GmailMessage] {
+        let known = Set(catalog.map(\.id))
+        var members: [(label: String, ids: Set<String>, complete: Bool)] = []
+        for label in Self.relistedLabelIDs where known.contains(label) {
+            let (ids, complete) = try await collectMemberIDs(labelID: label)
+            members.append((label, ids, complete))
+        }
+        return try await store.messages(accountID: accountID).compactMap { message in
+            guard !fetched.contains(message.id) else { return nil }
+            var labels = message.labelIDs
+            for (label, ids, complete) in members {
+                if ids.contains(message.id) {
+                    if !labels.contains(label) { labels.append(label) }
+                } else if complete {
+                    labels.removeAll { $0 == label }
+                }
+            }
+            guard labels != message.labelIDs else { return nil }
+            // The same commit removes labels that were deleted in Gmail. Saving one again would fail the whole commit.
+            return message.withLabelIDs(labels.filter(known.contains))
+        }
+    }
+
+    /// Repairs an account that started over before Brev corrected older labels. More cached mail in Inbox than Gmail
+    /// has there can't be right. Runs at most once per reconciler, so a wrong count can't repeat it. If a list can't be
+    /// read, the sync goes on without the repair, and the next launch tries again.
+    private func messagesToRepairInOverfullInbox(catalog: [GmailLabel]) async throws -> [GmailMessage] {
+        guard !inboxRepairLock.withLock({ didRepairInbox }),
+              let total = catalog.first(where: { $0.id == "INBOX" })?.messagesTotal,
+              let cached = try await store.labelCounts(accountID: accountID)["INBOX"]?.total, cached > total
+        else { return [] }
+        var corrected: [GmailMessage] = []
+        do {
+            corrected = try await cachedMessagesWithCorrectedLabels(excluding: [], catalog: catalog)
+        } catch {
+            // A sync that was stopped repairs the inbox next time.
+            try Task.checkCancellation()
+        }
+        inboxRepairLock.withLock { didRepairInbox = true }
+        return corrected
+    }
+
+    private func collectMemberIDs(labelID: String) async throws -> (ids: Set<String>, complete: Bool) {
+        var ids = Set<String>()
+        var pageToken: String?
+        for _ in 0 ..< Self.maxLabelPages {
+            try Task.checkCancellation()
+            let page = try await api {
+                try await client.listMessages(
+                    maxResults: 500, pageToken: pageToken, labelIDs: [labelID], query: nil, includeSpamTrash: true
+                )
+            }
+            ids.formUnion(page.messages.map(\.id))
+            guard let next = page.nextPageToken else { return (ids, true) }
+            guard next != pageToken else { throw GmailSyncError.api(.malformedResponse) }
+            pageToken = next
+        }
+        return (ids, false)
     }
 
     private func collectHistoryPages(startHistoryID: String) async throws -> [GmailHistoryPage] {
